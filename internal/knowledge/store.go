@@ -52,6 +52,7 @@ type Store struct {
 	Ignore     []string
 	StaleLines int
 	Limits     Limits
+	Git        Git
 	// LockWait is the bounded wait of writers (cairn knowledge add/edit/...,
 	// Task 6), which must use it; Refresh never waits (see Report.Busy).
 	LockWait time.Duration
