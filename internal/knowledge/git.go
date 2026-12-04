@@ -19,6 +19,9 @@ import (
 type Git struct {
 	// Timeout per call; 0 means 10 s.
 	Timeout time.Duration
+	// MaxOutput bounds the stdout kept per call; 0 means 64 MiB. A call
+	// whose output is larger fails with ErrGitOutput.
+	MaxOutput int64
 	// hook observes every call's args and may fail it (tests only).
 	hook func(args []string) error
 }
@@ -48,6 +51,28 @@ func (g Git) env() []string {
 // ErrNotRepo is wrapped by Run errors when git reports that dir is not inside
 // a repository. Every other git failure is a real error.
 var ErrNotRepo = errors.New("not a git repository")
+
+// ErrGitOutput is wrapped by Run errors when stdout exceeds Git.MaxOutput.
+var ErrGitOutput = errors.New("git output too large")
+
+// capBuffer keeps at most max bytes and drops the rest, so the child never
+// blocks on a full pipe and memory stays bounded.
+type capBuffer struct {
+	buf  bytes.Buffer
+	max  int64
+	over bool
+}
+
+func (c *capBuffer) Write(p []byte) (int, error) {
+	if left := c.max - int64(c.buf.Len()); int64(len(p)) > left {
+		c.over = true
+		if left > 0 {
+			c.buf.Write(p[:left])
+		}
+		return len(p), nil
+	}
+	return c.buf.Write(p)
+}
 
 // cleanMsg makes git's stderr one short printable line, cut on a rune boundary.
 func cleanMsg(b []byte) string {
@@ -88,8 +113,13 @@ func (g Git) Run(ctx context.Context, dir string, stdin []byte, args ...string) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, to)
 	defer cancel()
-	var stdout, stderr bytes.Buffer
-	r := execx.OSRunner{Env: g.env(), Stdout: &stdout, Stderr: &stderr}
+	max := g.MaxOutput
+	if max <= 0 {
+		max = 64 << 20
+	}
+	stdout := &capBuffer{max: max}
+	var stderr bytes.Buffer
+	r := execx.OSRunner{Env: g.env(), Stdout: stdout, Stderr: &stderr}
 	if stdin != nil {
 		r.Stdin = bytes.NewReader(stdin)
 	}
@@ -104,5 +134,8 @@ func (g Git) Run(ctx context.Context, dir string, stdin []byte, args ...string) 
 		}
 		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, msg)
 	}
-	return stdout.Bytes(), nil
+	if stdout.over {
+		return nil, fmt.Errorf("git %s: %w (over %d bytes)", args[0], ErrGitOutput, max)
+	}
+	return stdout.buf.Bytes(), nil
 }

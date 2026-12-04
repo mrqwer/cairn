@@ -36,39 +36,82 @@ type item struct {
 }
 
 // top is a cached toplevel answer; repo "" with a nil err means outside git.
+// With tops.head it also holds HEAD of that checkout (or why there is none).
 type top struct {
-	repo string
-	err  error
+	repo    string
+	err     error
+	head    string
+	headErr error
 }
+
+// tops caches toplevel answers per directory. head asks the same rev-parse
+// call for HEAD as well, so evaluation costs one rev-parse per checkout.
+type tops struct {
+	m    map[string]top
+	head bool
+}
+
+func newTops(head bool) *tops { return &tops{m: map[string]top{}, head: head} }
 
 // toplevel returns the repo containing dir (nearest existing ancestor). Only
 // "not a git repository" means outside git (""); any other failure is an error.
-func (s Store) toplevel(ctx context.Context, dir string, cache map[string]top) (string, error) {
+func (s Store) toplevel(ctx context.Context, dir string, cache *tops) (string, error) {
+	t := s.topOf(ctx, dir, cache)
+	return t.repo, t.err
+}
+
+func existingDir(dir string) string {
 	for dir != "/" && dir != "." {
 		if st, err := os.Stat(dir); err == nil && st.IsDir() {
 			break
 		}
 		dir = filepath.Dir(dir)
 	}
-	if t, ok := cache[dir]; ok {
-		return t.repo, t.err
+	return dir
+}
+
+func (s Store) topOf(ctx context.Context, dir string, cache *tops) top {
+	dir = existingDir(dir)
+	if cache != nil {
+		if t, ok := cache.m[dir]; ok {
+			return t
+		}
 	}
 	var t top
-	out, err := s.Git.Run(ctx, dir, nil, "rev-parse", "--show-toplevel")
+	withHead := cache != nil && cache.head
+	args := []string{"rev-parse", "--show-toplevel"}
+	if withHead {
+		args = append(args, "--verify", "HEAD")
+	}
+	out, err := s.Git.Run(ctx, dir, nil, args...)
+	if err != nil && withHead && !errors.Is(err, ErrNotRepo) && ctx.Err() == nil {
+		// HEAD did not resolve (no commits yet?): ask for the toplevel alone.
+		t.headErr = err
+		out, err = s.Git.Run(ctx, dir, nil, "rev-parse", "--show-toplevel")
+	}
 	switch {
 	case errors.Is(err, ErrNotRepo):
+		t.headErr = nil
 	case err != nil:
 		t.err = fmt.Errorf("repo lookup for %s: %w", dir, err)
 	default:
-		t.repo = strings.TrimSpace(string(out))
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		t.repo = strings.TrimSpace(lines[0])
 		if !filepath.IsAbs(t.repo) {
 			t.repo = ""
 		}
+		if withHead && t.headErr == nil {
+			if len(lines) == 2 && isHexN(strings.TrimSpace(lines[1]), 40, 64) {
+				t.head = strings.TrimSpace(lines[1])
+			} else {
+				t.headErr = errors.New("unexpected rev-parse answer")
+			}
+		}
 	}
 	if cache != nil {
-		cache[dir] = t
+		cache.m[dir] = t
 	}
-	return t.repo, t.err
+	return t
 }
 
 // realJoin resolves symlinks of the longest existing prefix of p.
@@ -95,7 +138,7 @@ func (s Store) Resolve(ctx context.Context, a Anchor, noteProject string) (Resol
 	return s.resolveAnchor(ctx, a, noteProject, nil)
 }
 
-func (s Store) resolveAnchor(ctx context.Context, a Anchor, noteProject string, cache map[string]top) (Resolved, error) {
+func (s Store) resolveAnchor(ctx context.Context, a Anchor, noteProject string, cache *tops) (Resolved, error) {
 	res := Resolved{Anchor: a}
 	switch {
 	case strings.HasPrefix(a.Path, "/") || strings.HasPrefix(a.Path, "~/"):
@@ -166,7 +209,7 @@ func (s Store) Baseline(ctx context.Context, as []Anchor, noteProject, commit st
 	}
 	byRepo := map[string][]item{}
 	var order []string
-	cache := map[string]top{}
+	cache := newTops(false)
 	out := make([]*Anchor, len(as))
 	why := make([]string, len(as))
 	for i, a := range as {
