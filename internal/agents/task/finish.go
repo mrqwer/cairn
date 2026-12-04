@@ -467,6 +467,30 @@ func Finish(g Git, t Task, p FinishPlan, o FinishOptions) (res FinishResult, err
 	return res, nil
 }
 
+// FinishCommit is the commit a finished task's record is anchored at: for
+// ModeMerge the commit the base branch points at after the merge, for
+// ModePR the branch tip that was pushed; "" for the other modes.
+func FinishCommit(g Git, t Task, mode string) (string, error) {
+	if len(t.Repos) != 1 {
+		return "", fmt.Errorf("task %s has %d repositories; finishing handles one", t.Slug, len(t.Repos))
+	}
+	r := t.Repos[0]
+	g = g.in(r.Repo)
+	switch mode {
+	case ModeMerge:
+		if err := checkBranch(r.Base); err != nil {
+			return "", fmt.Errorf("the base %s is not a local branch", r.Base)
+		}
+		return g.ResolveCommit("refs/heads/" + r.Base)
+	case ModePR:
+		if err := checkBranch(r.Branch); err != nil {
+			return "", err
+		}
+		return g.ResolveCommit("refs/heads/" + r.Branch)
+	}
+	return "", nil
+}
+
 // removeWorktree removes the worktree wt when what it would lose now is
 // within allowed (the plan's Loss, which only force lets go). It returns
 // what was lost, or why it was kept.

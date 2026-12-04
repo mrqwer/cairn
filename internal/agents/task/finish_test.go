@@ -703,3 +703,66 @@ func TestCleanupPlanForFinishedTask(t *testing.T) {
 		t.Fatal("cleanup deleted the branch")
 	}
 }
+
+func TestFinishMergeSetsFinishCommit(t *testing.T) {
+	repo := tempRepo(t)
+	g := newGit(repo)
+	tk := worktreeTask(t, repo, "x")
+	commitFile(t, tk.Repos[0].Worktree, "a.txt", "a\n")
+	// main moves too, so the merge makes a merge commit.
+	commitFile(t, repo, "m.txt", "m\n")
+	p, err := Plan(g, tk, ModeMerge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Finish(g, tk, p, FinishOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	fc, err := FinishCommit(g, tk, ModeMerge)
+	if err != nil || fc != run(t, repo, "rev-parse", "main") || len(fc) != 40 {
+		t.Fatalf("finish commit %q %v", fc, err)
+	}
+	if parents := strings.Fields(run(t, repo, "rev-list", "--parents", "-n1", fc)); len(parents) != 3 {
+		t.Fatalf("not the merge commit: %v", parents)
+	}
+	tk.FinishCommit = fc
+	if err := tk.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if fc, err := FinishCommit(g, tk, ModeAbandon); err != nil || fc != "" {
+		t.Fatalf("abandon: %q %v", fc, err)
+	}
+}
+
+func TestFinishPRSetsPushedHead(t *testing.T) {
+	repo := tempRepo(t)
+	g := newGit(repo)
+	bare := filepath.Join(t.TempDir(), "origin.git")
+	run(t, repo, "init", "-q", "--bare", bare)
+	run(t, repo, "remote", "add", "origin", bare)
+	tk := worktreeTask(t, repo, "x")
+	commitFile(t, tk.Repos[0].Worktree, "a.txt", "a\n")
+	p, err := Plan(g, tk, ModePR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Finish(g, tk, p, FinishOptions{Remote: "origin", OpenPR: func() error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	fc, err := FinishCommit(g, tk, ModePR)
+	if err != nil || fc != run(t, bare, "rev-parse", "task/x") || fc == run(t, repo, "rev-parse", "main") {
+		t.Fatalf("finish commit %q %v", fc, err)
+	}
+}
+
+func TestFinishCommitMustBeACommitID(t *testing.T) {
+	tk := recTask()
+	tk.FinishCommit = "--upload-pack=x"
+	if err := tk.Validate(); err == nil || !strings.Contains(err.Error(), "finish_commit") {
+		t.Fatalf("%v", err)
+	}
+	b, err := recTask().Encode()
+	if err != nil || strings.Contains(string(b), "finish_commit") {
+		t.Fatalf("empty finish_commit written: %v\n%s", err, b)
+	}
+}

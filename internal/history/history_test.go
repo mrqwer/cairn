@@ -591,3 +591,141 @@ func TestAppendRejectsUndoKind(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// confinedStore keeps notes below /kb, a confined root: undo must never
+// follow a symlink there.
+func confinedStore(t *testing.T) (history.Store, fsx.Root) {
+	t.Helper()
+	s, root := newStore(t)
+	s.AllowedRoots = append(s.AllowedRoots, "/kb")
+	s.Confined = []string{"/kb"}
+	return s, root
+}
+
+func TestUndoConfinedRefusesSymlink(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		swap func(t *testing.T, root fsx.Root, outside string)
+	}{
+		{"file", func(t *testing.T, root fsx.Root, outside string) {
+			if err := os.Remove(root.Path("/kb/a/n.md")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside+"/n.md", root.Path("/kb/a/n.md")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"dir", func(t *testing.T, root fsx.Root, outside string) {
+			if err := os.RemoveAll(root.Path("/kb/a")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, root.Path("/kb/a")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, root := confinedStore(t)
+			write(t, root, "/kb/a/n.md", "after\n")
+			e, err := s.Append("knowledge.edit", "edit a/n.md", []history.FileChange{{
+				Path: "/kb/a/n.md", Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			outside := t.TempDir()
+			// The outside file holds the event's After bytes, so an undo that
+			// followed the symlink would see a clean state and overwrite it.
+			if err := os.WriteFile(outside+"/n.md", []byte("after\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			tc.swap(t, root, outside)
+			if _, err := s.Undo(e.ID); err == nil {
+				t.Fatal("undo through a symlink succeeded")
+			}
+			if b, _ := os.ReadFile(outside + "/n.md"); string(b) != "after\n" {
+				t.Fatalf("symlink target changed: %q", b)
+			}
+			if _, err := s.Restore(e.ID); err == nil {
+				t.Fatal("restore through a symlink succeeded")
+			}
+		})
+	}
+}
+
+func TestUndoConfinedRestoresRemovedFile(t *testing.T) {
+	s, root := confinedStore(t)
+	if err := root.MkdirAll("/kb", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e, err := s.Append("knowledge.rm", "remove a/n.md", []history.FileChange{{
+		Path: "/kb/a/n.md", Before: []byte("note\n"), BeforeExists: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Undo(e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, root, "/kb/a/n.md"); got != "note\n" {
+		t.Fatalf("got %q", got)
+	}
+	u, err := s.List(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Undo(u[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.Stat("/kb/a/n.md"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("undo of the undo left the file: %v", err)
+	}
+}
+
+// An unmounted or moved vault: undo must not recreate the root and put the
+// note under the bare mountpoint.
+func TestUndoConfinedRootMissingRefused(t *testing.T) {
+	s, root := confinedStore(t)
+	e, err := s.Append("knowledge.rm", "remove a/n.md", []history.FileChange{{
+		Path: "/kb/a/n.md", Before: []byte("note\n"), BeforeExists: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, op := range map[string]func(string) (history.Event, error){"undo": s.Undo, "restore": s.Restore} {
+		_, err := op(e.ID)
+		if !errors.Is(err, history.ErrRootMissing) || !strings.Contains(err.Error(), "/kb") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if _, err := root.Stat("/kb"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("root recreated: %v", err)
+	}
+}
+
+// Undo and restore take the writers' lock first (the knowledge write lock in
+// the CLI); a busy lock writes nothing.
+func TestUndoTakesWriterLock(t *testing.T) {
+	s, root := confinedStore(t)
+	write(t, root, "/kb/n.md", "after\n")
+	e, err := s.Append("knowledge.edit", "edit n.md", []history.FileChange{{
+		Path: "/kb/n.md", Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := errors.New("busy")
+	s.Lock = func() (func(), error) { return nil, busy }
+	for name, op := range map[string]func(string) (history.Event, error){"undo": s.Undo, "restore": s.Restore} {
+		if _, err := op(e.ID); !errors.Is(err, busy) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if got := read(t, root, "/kb/n.md"); got != "after\n" {
+		t.Fatalf("written while locked: %q", got)
+	}
+	held, released := 0, 0
+	s.Lock = func() (func(), error) { held++; return func() { released++ }, nil }
+	if _, err := s.Undo(e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if held != 1 || released != 1 || read(t, root, "/kb/n.md") != "before\n" {
+		t.Fatalf("held %d released %d", held, released)
+	}
+}

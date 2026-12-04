@@ -1,0 +1,26 @@
+{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"method not found: no/such"}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"batch requests are not supported"}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"batch requests are not supported"}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"invalid request: id must be a string or an integer"}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"invalid request: id must be a string or an integer"}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"invalid request: id must be a string or an integer"}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"invalid request: id must be a string or an integer"}}
+{"jsonrpc":"2.0","id":9,"error":{"code":-32600,"message":"invalid request: jsonrpc must be \"2.0\""}}
+{"jsonrpc":"2.0","id":10,"error":{"code":-32600,"message":"invalid request: jsonrpc must be \"2.0\""}}
+{"jsonrpc":"2.0","id":11,"error":{"code":-32600,"message":"invalid request: method must be a string"}}
+{"jsonrpc":"2.0","id":12,"error":{"code":-32602,"message":"invalid params: params must be an object"}}
+{"jsonrpc":"2.0","id":13,"error":{"code":-32602,"message":"unknown tool: knowledge_write"}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"invalid request: not an object"}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"invalid request: not an object"}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"invalid request: not an object"}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}
+{"jsonrpc":"2.0","id":"str-15","result":{}}
+{"jsonrpc":"2.0","id":123456789012345678901234567890,"result":{}}
+{"jsonrpc":"2.0","id":17,"error":{"code":-32602,"message":"invalid params: params must be an object"}}
+{"jsonrpc":"2.0","id":18,"error":{"code":-32601,"message":"method not found: notifications/cancelled"}}
+{"jsonrpc":"2.0","id":19,"result":{}}
+{"jsonrpc":"2.0","id":20,"error":{"code":-32601,"message":"method not found: PING"}}
+{"jsonrpc":"2.0","id":21,"error":{"code":-32601,"message":"method not found: resources/list"}}
+{"jsonrpc":"2.0","id":-22,"result":{}}
+{"jsonrpc":"2.0","id":"","result":{}}

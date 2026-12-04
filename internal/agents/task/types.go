@@ -73,6 +73,10 @@ type Task struct {
 	// Profile is the agent profile of the task's conversations unless a
 	// conversation names its own.
 	Profile string `toml:"profile,omitempty"`
+	// FinishCommit is set by task finish: the commit the base branch points
+	// at after --merge, the pushed branch tip for --pr. It is the baseline
+	// of the record's anchors; tasks finished before it existed have none.
+	FinishCommit string `toml:"finish_commit,omitempty"`
 }
 
 // Window is the key of the tmux window of a task in its project.
@@ -178,6 +182,9 @@ func (t Task) Validate() error {
 	}
 	if t.Profile != "" && !projectRe.MatchString(t.Profile) {
 		add("profile %q is not a valid profile name", t.Profile)
+	}
+	if t.FinishCommit != "" && !shaRe.MatchString(t.FinishCommit) {
+		add("finish_commit %q is not a commit id", t.FinishCommit)
 	}
 	switch t.Status {
 	case StatusOpen, StatusReview, StatusDone, StatusAbandoned:

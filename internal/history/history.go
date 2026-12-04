@@ -3,8 +3,9 @@
 //
 // The AllowedRoots guard is defence in depth for a user-owned config
 // directory: paths are cleaned and must be strict descendants of a root, but
-// symlinked intermediate directories inside the roots are followed, and a
-// root of "/" allows everything. Undo and Restore write files with mode 0644.
+// symlinked intermediate directories inside the roots are followed (except
+// below a Confined root), and a root of "/" allows everything. Undo and
+// Restore write new files with mode 0644.
 package history
 
 import (
@@ -62,12 +63,26 @@ type Event struct {
 
 // Store is an append-only JSONL history file at Path under Root (mode 0600).
 // Undo and Restore only write paths inside AllowedRoots; with none, they
-// refuse every path.
+// refuse every path. Below a Confined root (the knowledge root, which may be
+// a synced vault other programs write to) they read, write and remove
+// relative to that root without following any symlink inside it.
 type Store struct {
 	Root         fsx.Root
 	Path         string
 	AllowedRoots []string
+	Confined     []string
+	// Lock, when set, is taken by Undo and Restore before anything else (the
+	// CLI passes the knowledge write lock with its bounded wait), so they
+	// never race a cairn writer; its error is returned as is.
+	Lock func() (release func(), err error)
 }
+
+// ErrRootMissing is returned by Undo and Restore when a confined root does
+// not exist (an unmounted or moved vault): nothing is recreated.
+var ErrRootMissing = errors.New("history: root is missing")
+
+// maxConfinedRead bounds a snapshot read below a confined root.
+const maxConfinedRead = 64 << 20
 
 // header is the cheap per-line view used to scan the file without
 // materialising snapshots.
@@ -294,8 +309,42 @@ func (s Store) checkPaths(e Event) (Event, error) {
 	return e, nil
 }
 
+// confined returns the confined root p lies strictly below (the longest
+// one) and p relative to it.
+func (s Store) confined(p string) (base, rel string, ok bool) {
+	for _, r := range s.Confined {
+		r = filepath.Clean(r)
+		if rest, found := strings.CutPrefix(p, strings.TrimSuffix(r, "/")+"/"); found && rest != "" && len(r) > len(base) {
+			base, rel, ok = r, rest, true
+		}
+	}
+	return s.Root.Path(base), rel, ok
+}
+
+// confinedBase checks that a confined root is an existing directory.
+func confinedBase(base string) error {
+	st, err := os.Stat(base)
+	if err != nil || !st.IsDir() {
+		return fmt.Errorf("%w: %s; not undoing (is the vault mounted?)", ErrRootMissing, base)
+	}
+	return nil
+}
+
 // current reads the file's present content and existence.
 func (s Store) current(p string) ([]byte, bool, error) {
+	if base, rel, ok := s.confined(p); ok {
+		if err := confinedBase(base); err != nil {
+			return nil, false, err
+		}
+		b, _, err := s.Root.ReadFileBeneath(base, rel, maxConfinedRead)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		return b, true, nil
+	}
 	b, err := s.Root.ReadFile(p)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
@@ -307,6 +356,15 @@ func (s Store) current(p string) ([]byte, bool, error) {
 }
 
 func (s Store) put(p string, data []byte, exists bool) error {
+	if base, rel, ok := s.confined(p); ok {
+		if !exists {
+			return s.Root.RemoveBeneath(base, rel)
+		}
+		if err := confinedBase(base); err != nil {
+			return err
+		}
+		return s.Root.WriteAtomicBeneath(base, rel, data, 0o644)
+	}
 	if !exists {
 		return s.Root.Remove(p)
 	}
@@ -326,6 +384,13 @@ func at(cur []byte, exists bool, want []byte, wantExists bool) bool {
 // reverted and a re-run completes and records it. When every file is already
 // reverted and an undo of id is recorded, ErrAlreadyApplied is returned.
 func (s Store) Undo(id string) (Event, error) {
+	if s.Lock != nil {
+		release, err := s.Lock()
+		if err != nil {
+			return Event{}, err
+		}
+		defer release()
+	}
 	f, unlock, err := s.lock()
 	if err != nil {
 		return Event{}, err
@@ -373,6 +438,13 @@ func (s Store) Undo(id string) (Event, error) {
 // later changes (a file already there is skipped) and records a "restore"
 // event. Failure handling matches Undo.
 func (s Store) Restore(id string) (Event, error) {
+	if s.Lock != nil {
+		release, err := s.Lock()
+		if err != nil {
+			return Event{}, err
+		}
+		defer release()
+	}
 	f, unlock, err := s.lock()
 	if err != nil {
 		return Event{}, err

@@ -185,10 +185,10 @@ type jsonResult struct {
 func newDoctorCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use:       "doctor [host|workspace|agents]",
-		Short:     "Run health checks (host, workspace, agents, or all)",
+		Use:       "doctor [host|workspace|agents|knowledge]",
+		Short:     "Run health checks (host, workspace, agents, knowledge, or all)",
 		Args:      cobra.MatchAll(cobra.MaximumNArgs(1), cobra.OnlyValidArgs),
-		ValidArgs: []string{"host", "workspace", "agents"},
+		ValidArgs: []string{"host", "workspace", "agents", "knowledge"},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := ctxOf(cmd)
 			scope, title := "", "cairn doctor"
@@ -219,6 +219,15 @@ func newDoctorCmd() *cobra.Command {
 					}}}
 				}
 				checks = append(checks, ac...)
+			}
+			if scope == "" || scope == "knowledge" {
+				kc, err := knowledgeChecks(ctx)
+				if err != nil {
+					kc = []doctor.Check{check{IDKnowledgeRoot, "Knowledge root", func(context.Context) doctor.Result {
+						return doctor.Result{Status: doctor.Crit, Evidence: err.Error()}
+					}}}
+				}
+				checks = append(checks, kc...)
 			}
 			rs := doctor.Run(ctx, checks)
 			if asJSON {

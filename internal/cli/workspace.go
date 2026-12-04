@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
@@ -20,6 +21,7 @@ import (
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/history"
+	"github.com/mrqwer/cairn/internal/knowledge"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
@@ -176,15 +178,18 @@ func checkID(id string) error {
 // historyStore is the config history. Undo may write project files and the
 // curated overlays of agent conversations (names, tags, archive, removal).
 func historyStore(d xdg.Dirs) history.Store {
-	roots := []string{projectsDir(d), agentStore(d).CuratedDir(), task.Dir(d), knowledgeDir(d, "")}
 	// Finish records are history events too: their directory is allowed
-	// as configured now (an unreadable configuration allows the default only).
-	if cfg, _, err := config.Load(wsRoot, d, os.Getenv); err == nil && cfg.Knowledge.Root != "" && len(cfg.Validate()) == 0 {
-		if kb := knowledgeDir(d, cfg.Knowledge.Root); checkKnowledgeRoot(d, kb) == nil {
-			roots = append(roots, kb)
-		}
+	// as configured now (an unreadable configuration allows the defaults only).
+	configured := ""
+	if cfg, _, err := config.Load(wsRoot, d, os.Getenv); err == nil && len(cfg.Validate()) == 0 {
+		configured = cfg.Knowledge.Root
 	}
-	return history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots}
+	kroots := knowledge.HistoryRoots(d, configured)
+	roots := append([]string{projectsDir(d), agentStore(d).CuratedDir(), task.Dir(d)}, kroots...)
+	// Knowledge roots are confined: undo never follows a symlink below them.
+	// Undo and restore take the knowledge write lock (bounded wait) first.
+	return history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots, Confined: kroots,
+		Lock: knowledge.WriterLock(d, 30*time.Second)}
 }
 
 // prompting is true while ask waits for an answer; main does not announce

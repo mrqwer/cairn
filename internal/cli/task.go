@@ -24,6 +24,7 @@ import (
 	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/history"
+	"github.com/mrqwer/cairn/internal/knowledge"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
@@ -104,10 +105,8 @@ func trustStore(d xdg.Dirs) task.TrustStore {
 type taskSettings struct {
 	isolation, prefix, worktreeRoot string
 	diffViewer, prTool, prRemote    string
-	// knowledgeRoot is where finish records go (knowledge.root resolved,
-	// <State>/records when unset); gateBanned extends the quality gate.
-	knowledgeRoot string
-	gateBanned    []string
+	// gateBanned extends the quality gate of finish records.
+	gateBanned []string
 }
 
 func loadTaskSettings(d xdg.Dirs) (taskSettings, error) {
@@ -131,13 +130,14 @@ func loadTaskSettings(d xdg.Dirs) (taskSettings, error) {
 	case strings.HasPrefix(root, "~/"):
 		root = filepath.Join(d.Home, root[2:])
 	}
-	kb := knowledgeDir(d, cfg.Knowledge.Root)
-	if err := checkKnowledgeRoot(d, kb); err != nil {
+	// Records go to the knowledge root: a root cairn refuses fails every
+	// task command that may write one, before anything else happens.
+	if _, err := knowledge.ResolveRoot(d, cfg.Knowledge.Root, isDirectory); err != nil {
 		return taskSettings{}, fmt.Errorf("invalid configuration: knowledge.root: %w", err)
 	}
 	return taskSettings{isolation: cfg.Tasks.DefaultIsolation, prefix: cfg.Tasks.BranchPrefix, worktreeRoot: root,
 		diffViewer: cfg.Tasks.DiffViewer, prTool: cfg.Tasks.PRTool, prRemote: cfg.Tasks.PRRemote,
-		knowledgeRoot: kb, gateBanned: cfg.Tasks.GateBanned}, nil
+		gateBanned: cfg.Tasks.GateBanned}, nil
 }
 
 // agentQueue is the concurrency queue with agents.max_running from the
@@ -1017,38 +1017,7 @@ func (e *agentsEnv) archiveTaskConvs(cs []conv.Conversation, out io.Writer) {
 	}
 }
 
-// knowledgeDir is knowledge.root as a path: <State>/records when unset,
-// "~/" the home directory.
-func knowledgeDir(d xdg.Dirs, root string) string {
-	switch {
-	case root == "":
-		return filepath.Join(d.State, "records")
-	case strings.HasPrefix(root, "~/"):
-		return filepath.Join(d.Home, root[2:])
-	}
-	return root
-}
-
-// checkKnowledgeRoot refuses a records directory that is, or contains, the
-// home, state or config directory, or lies in a secrets directory of the
-// home: history may restore files below it, so it must stay narrow.
-func checkKnowledgeRoot(d xdg.Dirs, kb string) error {
-	kb = filepath.Clean(kb)
-	within := func(p, root string) bool {
-		r, err := filepath.Rel(root, p)
-		return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
-	}
-	for _, p := range []string{d.Home, d.State, d.Config} {
-		if p != "" && within(p, kb) {
-			return fmt.Errorf("%q is or contains %s; use a directory of its own", kb, p)
-		}
-	}
-	if d.Home != "" {
-		for _, sec := range []string{".ssh", ".gnupg", ".aws", ".kube"} {
-			if within(kb, filepath.Join(d.Home, sec)) {
-				return fmt.Errorf("%q is inside ~/%s", kb, sec)
-			}
-		}
-	}
-	return nil
+func isDirectory(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
 }

@@ -14,7 +14,7 @@ const Mask = "[redacted]"
 
 // RedactorVersion changes whenever the rules below change, so index
 // entries written under older rules are redacted again.
-const RedactorVersion = "2"
+const RedactorVersion = "3"
 
 // Secret patterns. Order matters: whole blocks first, then credentials in
 // URLs and command lines, prefixed tokens, assignments, and last anything
@@ -27,9 +27,13 @@ var (
 	authScheme = regexp.MustCompile(`(?i)\b(bearer|basic|token)[ \t]+([A-Za-z0-9._~+/=-]{3,})`)
 	curlUser   = regexp.MustCompile(`(^|\s)(-u|--user)([ \t]+|=)([^\s:/]+):([^\s@]+)`)
 	shortPass  = regexp.MustCompile(`(^|\s)-p([^\s-]\S{5,})`)
-	prefixed   = regexp.MustCompile(`\b(?:` +
-		`(?:sk|pk|rk)-[A-Za-z0-9_-]{10,}` +
-		`|(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{10,}` +
+	// prefixed: distinctive token formats match even glued to the word
+	// before them ("abcghp_..."); a leaked token needs no space in front
+	// of it. The short generic prefixes (sk-, pk-, rk-, SK) keep a word
+	// boundary, or they would match inside "task-management-plan" and
+	// "risk-assessment-framework".
+	prefixed = regexp.MustCompile(`(?:` +
+		`(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{10,}` +
 		`|gh[pousr]_[A-Za-z0-9]{16,}` +
 		`|github_pat_[A-Za-z0-9_]{20,}` +
 		`|glpat-[A-Za-z0-9_-]{20,}` +
@@ -42,6 +46,8 @@ var (
 		`|ya29\.[A-Za-z0-9_-]{20,}` +
 		`|(?:AKIA|ASIA)[0-9A-Z]{16}` +
 		`|AIza[0-9A-Za-z_-]{35}` +
+		`)|\b(?:` +
+		`(?:sk|pk|rk)-[A-Za-z0-9_-]{10,}` +
 		`|SK[0-9a-fA-F]{32}` +
 		`)`)
 	// An assignment, a flag or a "key value" pair whose key mentions a
