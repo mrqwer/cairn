@@ -44,6 +44,9 @@ var (
 	// ErrNotAdoptable means a note cannot be adopted (already managed, an id
 	// of its own, anchors cairn cannot read as its own).
 	ErrNotAdoptable = errors.New("cannot adopt")
+	// ErrRootMissing means a configured knowledge root does not exist (an
+	// unmounted or moved vault); cairn never creates it.
+	ErrRootMissing = errors.New("knowledge root is missing")
 	// ErrNotImplemented is returned for verbs a later task implements.
 	ErrNotImplemented = errors.New("not implemented")
 	// ErrChanged means the file changed between Prepare and Apply (an editor,
@@ -295,6 +298,9 @@ func (s Store) prepareAdd(ctx context.Context, c Change) (Edit, error) {
 				break
 			}
 		}
+		if !s.indexed(rel) {
+			return Edit{}, fmt.Errorf("%s: %w", ui.SafeLine(rel), ErrNotIndexed)
+		}
 	}
 	anchors, msgs, err := s.baseline(ctx, c.Anchors, c.Project)
 	if err != nil {
@@ -485,10 +491,8 @@ func (s Store) Apply(ctx context.Context, e Edit, h history.Store) (history.Even
 	case !e.AfterExists:
 		err = s.FS.RemoveBeneath(base, e.Ref)
 	case !e.BeforeExists:
-		// The first note of a fresh install creates the root (never done
-		// by undo: a missing root there means an unmounted vault).
-		if err = os.MkdirAll(s.Root.Path, 0o700); err != nil {
-			break
+		if err = s.ensureRoot(); err != nil {
+			return history.Event{}, err
 		}
 		err = s.FS.CreateExclusiveBeneath(base, e.Ref, e.After, 0o644)
 		if errors.Is(err, fs.ErrExist) {
@@ -530,7 +534,8 @@ func (s Store) indexed(rel string) bool {
 const maxNoteSlug = 60
 
 // noteSlug is a readable file name of a title: lower case, Unicode letters
-// and digits kept, every other run one "-", no "-" at either end; "" when
+// and digits kept (with their combining marks, so Devanagari, Thai and NFD
+// titles stay whole), every other run one "-", no "-" at either end; "" when
 // nothing is left (the caller then uses the id).
 func noteSlug(title string) string {
 	var b strings.Builder
@@ -538,6 +543,11 @@ func noteSlug(title string) string {
 	for _, r := range strings.ToLower(title) {
 		if n >= maxNoteSlug {
 			break
+		}
+		if unicode.Is(unicode.M, r) && b.Len() > 0 && !dash {
+			b.WriteRune(r) // combining mark: part of the letter before it
+			n++
+			continue
 		}
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			if dash && b.Len() > 0 {
@@ -552,4 +562,18 @@ func noteSlug(title string) string {
 		dash = true
 	}
 	return strings.TrimRight(b.String(), "-")
+}
+
+// ensureRoot makes sure the root exists before the first note is created.
+// Only the default root is created (0700, a fresh install); a configured or
+// legacy root that is missing is an unmounted or moved vault and is refused,
+// so a note never lands under a bare mountpoint.
+func (s Store) ensureRoot() error {
+	if st, err := os.Stat(s.Root.Path); err == nil && st.IsDir() {
+		return nil
+	}
+	if !s.Root.Default {
+		return fmt.Errorf("%w: %s does not exist; is the vault mounted?", ErrRootMissing, ui.SafeLine(s.Root.Path))
+	}
+	return os.MkdirAll(s.Root.Path, 0o700)
 }

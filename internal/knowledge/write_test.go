@@ -635,3 +635,47 @@ func TestPrepareAddUnicodeSlug(t *testing.T) {
 		t.Fatalf("ref %s id %s", e.Ref, id)
 	}
 }
+
+// A configured root that is missing (unmounted vault) is never created:
+// add refuses and writes nothing, not even the missing parents.
+func TestApplyAddRefusesMissingConfiguredRoot(t *testing.T) {
+	d := testDirs(t)
+	base := t.TempDir()
+	vault := filepath.Join(base, "media", "usb", "Vault")
+	s, err := NewStore(d, config.Knowledge{Root: vault, StaleLines: 10}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := history.Store{Root: fsx.Root{Dir: "/"}, Path: filepath.Join(d.State, "history.jsonl")}
+	e := prep(t, s, Change{Verb: VerbAdd, Title: "First", Body: "b\n"})
+	_, err = s.Apply(context.Background(), e, h)
+	if !errors.Is(err, ErrRootMissing) || !strings.Contains(err.Error(), vault+" does not exist; is the vault mounted?") {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(base, "media")); !os.IsNotExist(err) {
+		t.Fatalf("parents created: %v", err)
+	}
+	if len(events(t, h)) != 0 {
+		t.Fatal("event recorded")
+	}
+}
+
+func TestPrepareAddAutoPathMustBeIndexed(t *testing.T) {
+	s, _ := writeStore(t)
+	s.Ignore = []string{"notes/"}
+	if _, err := s.Prepare(context.Background(), Change{Verb: VerbAdd, Title: "x", Body: "b\n"}); !errors.Is(err, ErrNotIndexed) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestNoteSlugKeepsCombiningMarks(t *testing.T) {
+	for in, want := range map[string]string{
+		"हिन्दी नोट":     "हिन्दी-नोट",
+		"ภาษาไทย":        "ภาษาไทย",
+		"Cafe\u0301 Bar": "cafe\u0301-bar",
+	} {
+		if got := noteSlug(in); got != want {
+			t.Fatalf("%q: got %q want %q", in, got, want)
+		}
+	}
+}

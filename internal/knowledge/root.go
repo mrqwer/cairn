@@ -17,7 +17,10 @@ import (
 type Root struct {
 	Path, Resolved string
 	Legacy         bool
-	Notice         string
+	// Default is set for the default <Data>/knowledge root (unset config,
+	// not legacy): the only root cairn creates when it is missing.
+	Default bool
+	Notice  string
 }
 
 // ResolveRoot is knowledge.root ("~/" is the home directory), else
@@ -29,9 +32,9 @@ func ResolveRoot(d xdg.Dirs, configured string, isDir func(string) bool) (Root, 
 	old := filepath.Join(d.State, "records")
 	switch {
 	case configured == "":
-		r.Path = newDefault
+		r.Path, r.Default = newDefault, true
 		if isDir(old) && !isDir(newDefault) {
-			r.Path, r.Legacy = old, true
+			r.Path, r.Legacy, r.Default = old, true, false
 			r.Notice = fmt.Sprintf("notes still live in the old default %s\n  mv %s %s\n  knowledge.root = %q",
 				old, old, newDefault, newDefault)
 		}
