@@ -1,0 +1,31 @@
+{"jsonrpc":"2.0","id":1,"method":"no/such"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call"
+[{"jsonrpc":"2.0","id":3,"method":"ping"},{"jsonrpc":"2.0","id":4,"method":"ping"}]
+[]
+{"jsonrpc":"2.0","id":null,"method":"ping"}
+{"jsonrpc":"2.0","id":{"a":1},"method":"ping"}
+{"jsonrpc":"2.0","id":true,"method":"ping"}
+{"jsonrpc":"2.0","id":1.5,"method":"ping"}
+{"id":9,"method":"ping"}
+{"jsonrpc":"1.0","id":10,"method":"ping"}
+{"jsonrpc":"2.0","id":11,"method":12}
+{"jsonrpc":"2.0","id":12,"method":"tools/call","params":[1,2]}
+{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"knowledge_write","arguments":{}}}
+{"jsonrpc":"2.0","method":"notifications/whatever"}
+{"jsonrpc":"2.0","method":"tools/call","params":{"name":"knowledge_search","arguments":{"query":"pgxpool"}}}
+{"jsonrpc":"2.0","id":99,"result":{}}
+
+   
+"just a string"
+42
+null
+{"jsonrpc":"2.0","id":14,"method":"ping"} trailing
+{"jsonrpc":"2.0","id":"str-15","method":"ping"}
+{"jsonrpc":"2.0","id":123456789012345678901234567890,"method":"ping"}
+{"jsonrpc":"2.0","id":17,"method":"initialize","params":"x"}
+{"jsonrpc":"2.0","id":18,"method":"notifications/cancelled","params":{"requestId":1}}
+{"jsonrpc":"2.0","id":19,"method":"ping","params":{"_meta":{}}}
+{"jsonrpc":"2.0","id":20,"method":"PING"}
+{"jsonrpc":"2.0","id":21,"method":"resources/list"}
+{"jsonrpc":"2.0","id":-22,"method":"ping"}
+{"jsonrpc":"2.0","id":"","method":"ping"}

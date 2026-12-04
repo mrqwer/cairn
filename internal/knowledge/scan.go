@@ -25,6 +25,10 @@ func (s Store) Refresh(ctx context.Context) (Report, error) {
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
+	if s.NoRefresh {
+		m := s.loadManifest()
+		return Report{Notes: len(m.Notes), Skipped: m.Skipped}, nil
+	}
 	release, err := s.tryLock()
 	if errors.Is(err, ErrBusy) {
 		m := s.loadManifest()

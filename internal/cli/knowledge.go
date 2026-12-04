@@ -244,7 +244,7 @@ func newKnowledgeCmd() *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(find, ls, show, reindex, newKnowledgeStatusCmd())
+	cmd.AddCommand(find, ls, show, reindex, newKnowledgeStatusCmd(), newKnowledgeMCPCmd())
 	addKnowledgeWriteCmds(cmd)
 	return cmd
 }

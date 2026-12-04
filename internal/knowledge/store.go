@@ -57,6 +57,10 @@ type Store struct {
 	// Task 6), which must use it; Refresh never waits (see Report.Busy).
 	LockWait time.Duration
 	Now      func() time.Time
+	// NoRefresh makes Refresh return the last complete manifest without
+	// walking, so a caller that refreshes on its own schedule (the MCP
+	// server, at most every 2 s) can query without a walk per call.
+	NoRefresh bool
 }
 
 // NewStore resolves the root and derives the cache, lock and edit paths.

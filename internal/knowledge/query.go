@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -27,12 +28,17 @@ const (
 // Filter narrows a search. Anchor keeps the notes with an anchor on the path
 // or on a directory containing it (the path is repo-relative, project:path
 // or absolute); Stale keeps the notes with a stale anchor, which makes the
-// search evaluate them first.
+// search evaluate them first. Within, when not nil, keeps only the notes
+// whose project is one of its entries ("" = notes without a project); it is
+// the scope of an MCP server. Line, with Anchor, drops anchors with a line
+// range that does not contain it (file and directory anchors always count).
 type Filter struct {
 	Project      string
+	Within       []string
 	Tags         []string
 	Type         string
 	Anchor, Task string
+	Line         int
 	Stale        bool
 	Archived     bool
 	Limit        int
@@ -58,8 +64,9 @@ func (f Filter) limit() int {
 // with: per project the project-relative paths it can mean, and absolute
 // paths for anchors outside any project.
 type anchorMatcher struct {
-	rel map[string][]string
-	abs []string
+	rel  map[string][]string
+	abs  []string
+	line int
 }
 
 func isAbsAnchor(p string) bool { return strings.HasPrefix(p, "/") || strings.HasPrefix(p, "~/") }
@@ -81,7 +88,7 @@ func (s Store) anchorMatcher(ctx context.Context, f Filter) (*anchorMatcher, err
 	if err != nil {
 		return nil, bad(err.Error())
 	}
-	m := &anchorMatcher{rel: map[string][]string{}}
+	m := &anchorMatcher{rel: map[string][]string{}, line: f.Line}
 	wp := path.Clean(want.Path)
 	if isAbsAnchor(wp) {
 		m.abs = append(m.abs, wp)
@@ -149,6 +156,9 @@ func (m *anchorMatcher) keeps(s Summary) bool {
 		if err != nil {
 			continue
 		}
+		if m.line > 0 && len(st.Lines) == 2 && (m.line < st.Lines[0] || m.line > st.Lines[1]) {
+			continue
+		}
 		ap := path.Clean(a.Path)
 		cands := m.abs
 		if !isAbsAnchor(ap) {
@@ -177,6 +187,9 @@ func (f Filter) keeps(s Summary) bool {
 		return false
 	}
 	if f.Project != "" && s.Project != f.Project {
+		return false
+	}
+	if f.Within != nil && !slices.Contains(f.Within, s.Project) {
 		return false
 	}
 	if f.Type != "" && s.Type != f.Type {
@@ -460,7 +473,10 @@ func (s Store) resolveBusy(ctx context.Context, ref string) (Entry, bool, error)
 }
 
 func (s Store) lookup(ref, norm string, perr error, isID bool) (Entry, error) {
-	ents := s.Entries()
+	return lookupIn(s.Entries(), ref, norm, perr, isID)
+}
+
+func lookupIn(ents []Entry, ref, norm string, perr error, isID bool) (Entry, error) {
 	if perr == nil {
 		for _, e := range ents {
 			if e.Ref == norm {
@@ -504,11 +520,7 @@ func (s Store) Raw(ctx context.Context, ref string) ([]byte, Note, error) {
 		}
 		return nil, Note{}, err
 	}
-	ids := make([]string, len(s.Projects))
-	for i, p := range s.Projects {
-		ids[i] = p.ID
-	}
-	parsed := ParseNote(e.Ref, data, FileMeta{Size: info.Size(), Mtime: info.ModTime()}, ids)
+	parsed := ParseNote(e.Ref, data, FileMeta{Size: info.Size(), Mtime: info.ModTime()}, s.projectIDs())
 	sums, err := s.Evaluate(ctx, []Summary{e.Summary})
 	if err != nil {
 		return nil, Note{}, err
@@ -521,6 +533,59 @@ func (s Store) Raw(ctx context.Context, ref string) ([]byte, Note, error) {
 func (s Store) Get(ctx context.Context, ref string) (Note, error) {
 	_, n, err := s.Raw(ctx, ref)
 	return n, err
+}
+
+// GetFiltered is Get for a note that passes f (project, Within, archived;
+// other fields are ignored): both the indexed entry and the file as read now
+// must pass, so a note changed since the index cannot slip through. A note
+// that does not pass is ErrNotFound, indistinguishable from a missing one.
+func (s Store) GetFiltered(ctx context.Context, ref string, f Filter) (Note, error) {
+	notFound := fmt.Errorf("%w: %s", ErrNotFound, ui.SafeLine(ref))
+	scope := Filter{Project: f.Project, Within: f.Within, Archived: f.Archived}
+	norm, perr := NormRef(ref)
+	isID := ValidNoteID(ref)
+	if perr != nil && !isID {
+		return Note{}, fmt.Errorf("invalid note reference %q: %v", ui.SafeLine(ref), perr)
+	}
+	if _, err := s.Refresh(ctx); err != nil {
+		return Note{}, err
+	}
+	// Only entries that pass the filter are candidates, so an ambiguous id
+	// never names a note outside it.
+	var kept []Entry
+	for _, e := range s.Entries() {
+		if scope.keeps(e.Summary) {
+			kept = append(kept, e)
+		}
+	}
+	e, err := lookupIn(kept, ref, norm, perr, isID)
+	if err != nil {
+		return Note{}, err
+	}
+	data, info, err := s.FS.ReadFileBeneath(s.Root.Resolved, e.Ref, s.Limits.MaxNoteBytes)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return Note{}, notFound
+		}
+		return Note{}, err
+	}
+	parsed := ParseNote(e.Ref, data, FileMeta{Size: info.Size(), Mtime: info.ModTime()}, s.projectIDs())
+	if !scope.keeps(parsed.Summary) {
+		return Note{}, notFound
+	}
+	sums, err := s.Evaluate(ctx, []Summary{e.Summary})
+	if err != nil {
+		return Note{}, err
+	}
+	return Note{Summary: sums[0], Body: index.Redact(parsed.Body)}, nil
+}
+
+func (s Store) projectIDs() []string {
+	ids := make([]string, len(s.Projects))
+	for i, p := range s.Projects {
+		ids[i] = p.ID
+	}
+	return ids
 }
 
 // RedactedSkips is skips as the manifest keeps them (redacted and capped),
