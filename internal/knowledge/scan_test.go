@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/agents/index"
 	"github.com/mrqwer/cairn/internal/config"
 )
 
@@ -454,22 +455,47 @@ func TestManifestSkipsCappedButReportCounts(t *testing.T) {
 	}
 }
 
-func TestManifestRedactsRefsAndSkips(t *testing.T) {
+func TestManifestRedactsSkipsButKeepsNoteIdentity(t *testing.T) {
 	s, root := newStore(t)
-	tok := "ghp_" + strings.Repeat("aB3dE5gH7j", 3) + "abcdef"
-	put(t, root, tok+".md", "# T\n")
+	skipTok := "ghp_" + strings.Repeat("aB3dE5gH7j", 3) + "abcdef"
 	outside := t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(root, tok+"-link")); err != nil {
+	if err := os.Symlink(outside, filepath.Join(root, skipTok+"-link")); err != nil {
 		t.Fatal(err)
 	}
 	refresh(t, s)
-	refresh(t, s) // the secret-named note is still found and unchanged
 	for _, f := range cacheFiles(t, s.CacheDir) {
-		if b, _ := os.ReadFile(f); strings.Contains(string(b), tok) {
-			t.Errorf("%s holds the token in a name", f)
+		if b, _ := os.ReadFile(f); strings.Contains(string(b), skipTok) {
+			t.Errorf("%s holds the token in a skip", f)
 		}
 	}
-	if r := refresh(t, s); r.Notes != 1 || r.Unchanged != 1 {
+}
+
+// A file name that matches a redaction pattern is still the note's identity:
+// found, unchanged on the next run and openable by its Entry.Ref.
+func TestNoteWithRedactableNameStaysOpenable(t *testing.T) {
+	s, root := newStore(t)
+	name := "sk_" + "test_" + strings.Repeat("4eC39HqLyjWDarjtT1zdp7dc", 1) + "XyZ"
+	if index.Redact(name) == name {
+		name = "ghp_" + strings.Repeat("aB3dE5gH7j", 3) + "abcdef"
+	}
+	if index.Redact(name) == name {
+		t.Fatal("test name is not redactable")
+	}
+	put(t, root, "dir/"+name+".md", "# Secret named\n")
+	refresh(t, s)
+	r := refresh(t, s)
+	if r.Notes != 1 || r.Unchanged != 1 || r.Read != 0 {
 		t.Fatalf("%+v", r)
+	}
+	es := s.Entries()
+	if len(es) != 1 || es[0].Ref != "dir/"+name+".md" {
+		t.Fatalf("%+v", es)
+	}
+	data, _, err := s.FS.ReadFileBeneath(s.Root.Resolved, es[0].Ref, 1<<20)
+	if err != nil || !strings.Contains(string(data), "Secret named") {
+		t.Fatalf("open: %v", err)
+	}
+	if txt, err := s.Text(es[0]); err != nil || !strings.Contains(txt, "Secret named") {
+		t.Fatalf("text: %q %v", txt, err)
 	}
 }

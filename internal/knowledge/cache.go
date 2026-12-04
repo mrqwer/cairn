@@ -71,7 +71,7 @@ func (s Store) loadManifestRaw() (manifest, []byte) {
 		return emptyManifest(s.Root.Resolved), nil
 	}
 	for ref, e := range m.Notes {
-		if len(e.Key) != 32 {
+		if len(e.Key) != 32 || e.Key != textKey(ref) {
 			delete(m.Notes, ref)
 		}
 	}

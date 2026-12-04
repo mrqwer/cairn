@@ -189,7 +189,7 @@ func (w *walker) note(de fs.DirEntry, ref string) error {
 		return nil
 	}
 	ct, ino := statOf(info)
-	rref := index.Redact(ref) // manifest key; ref itself stays the file name
+	rref := ref // file identity: the key and Entry.Ref stay the real relative path
 	if e, ok := w.old.Notes[rref]; ok && w.sameProjects && e.Size == info.Size() && e.MtimeNS == info.ModTime().UnixNano() &&
 		e.CtimeNS == ct && e.Inode == ino && e.Redactor == index.RedactorVersion && w.s.hasText(e.Key) {
 		w.next.Notes[rref] = e
@@ -235,7 +235,6 @@ func indexedText(n Note) string {
 // files, must never hold a secret a note contains.
 func redactSummary(s Summary) Summary {
 	r := index.Redact
-	s.Ref = r(s.Ref)
 	s.Title, s.Type, s.Project, s.Task, s.StaleWhy = r(s.Title), r(s.Type), r(s.Project), r(s.Task), r(s.StaleWhy)
 	s.Tags = redactAll(s.Tags)
 	s.Conversations = redactAll(s.Conversations)
