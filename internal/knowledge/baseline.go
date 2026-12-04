@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,23 +30,45 @@ func (s Store) project(id string) (Project, bool) {
 	return Project{}, false
 }
 
-// toplevel returns the repo containing dir (nearest existing ancestor), or "".
-func (s Store) toplevel(ctx context.Context, dir string) string {
+type item struct {
+	idx int
+	res Resolved
+}
+
+// top is a cached toplevel answer; repo "" with a nil err means outside git.
+type top struct {
+	repo string
+	err  error
+}
+
+// toplevel returns the repo containing dir (nearest existing ancestor). Only
+// "not a git repository" means outside git (""); any other failure is an error.
+func (s Store) toplevel(ctx context.Context, dir string, cache map[string]top) (string, error) {
 	for dir != "/" && dir != "." {
 		if st, err := os.Stat(dir); err == nil && st.IsDir() {
 			break
 		}
 		dir = filepath.Dir(dir)
 	}
+	if t, ok := cache[dir]; ok {
+		return t.repo, t.err
+	}
+	var t top
 	out, err := s.Git.Run(ctx, dir, nil, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return ""
+	switch {
+	case errors.Is(err, ErrNotRepo):
+	case err != nil:
+		t.err = fmt.Errorf("repo lookup for %s: %w", dir, err)
+	default:
+		t.repo = strings.TrimSpace(string(out))
+		if !filepath.IsAbs(t.repo) {
+			t.repo = ""
+		}
 	}
-	top := strings.TrimSpace(string(out))
-	if top == "" || !filepath.IsAbs(top) {
-		return ""
+	if cache != nil {
+		cache[dir] = t
 	}
-	return top
+	return t.repo, t.err
 }
 
 // realJoin resolves symlinks of the longest existing prefix of p.
@@ -68,6 +92,10 @@ func realJoin(p string) string {
 // relative to the project root's primary repo (R6); /abs and ~/ targets use
 // the repo that contains them, if any.
 func (s Store) Resolve(ctx context.Context, a Anchor, noteProject string) (Resolved, error) {
+	return s.resolveAnchor(ctx, a, noteProject, nil)
+}
+
+func (s Store) resolveAnchor(ctx context.Context, a Anchor, noteProject string, cache map[string]top) (Resolved, error) {
 	res := Resolved{Anchor: a}
 	switch {
 	case strings.HasPrefix(a.Path, "/") || strings.HasPrefix(a.Path, "~/"):
@@ -81,15 +109,18 @@ func (s Store) Resolve(ctx context.Context, a Anchor, noteProject string) (Resol
 		}
 		res.Abs = filepath.Clean(abs)
 		real := realJoin(res.Abs)
-		top := s.toplevel(ctx, filepath.Dir(real))
-		if top == "" {
+		tl, err := s.toplevel(ctx, filepath.Dir(real), cache)
+		if err != nil {
+			return res, err
+		}
+		if tl == "" {
 			return res, nil
 		}
-		rel, err := filepath.Rel(top, real)
+		rel, err := filepath.Rel(tl, real)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
 			return res, nil
 		}
-		res.Repo, res.RepoRel, res.InGit = top, filepath.ToSlash(rel), true
+		res.Repo, res.RepoRel, res.InGit = tl, filepath.ToSlash(rel), true
 		return res, nil
 	}
 	id := a.Project
@@ -105,17 +136,20 @@ func (s Store) Resolve(ctx context.Context, a Anchor, noteProject string) (Resol
 	}
 	root := realJoin(p.Root)
 	res.Abs = filepath.Join(root, a.Path)
-	top := s.toplevel(ctx, root)
-	if top == "" {
+	tl, err := s.toplevel(ctx, root, cache)
+	if err != nil {
+		return res, err
+	}
+	if tl == "" {
 		return res, nil
 	}
-	pre, err := filepath.Rel(top, root)
+	pre, err := filepath.Rel(tl, root)
 	if err != nil || pre == ".." || strings.HasPrefix(pre, "../") {
 		return res, nil
 	}
-	res.Repo, res.InGit = top, true
+	res.Repo, res.InGit = tl, true
 	res.RepoRel = filepath.ToSlash(filepath.Join(pre, a.Path))
-	res.Abs = filepath.Join(top, res.RepoRel)
+	res.Abs = filepath.Join(tl, res.RepoRel)
 	return res, nil
 }
 
@@ -130,16 +164,13 @@ func (s Store) Baseline(ctx context.Context, as []Anchor, noteProject, commit st
 	if strings.HasPrefix(commit, "-") || strings.ContainsAny(commit, " \n\x00") {
 		return nil, nil, fmt.Errorf("invalid commit %q", commit)
 	}
-	type item struct {
-		idx int
-		res Resolved
-	}
 	byRepo := map[string][]item{}
 	var order []string
+	cache := map[string]top{}
 	out := make([]*Anchor, len(as))
 	why := make([]string, len(as))
 	for i, a := range as {
-		res, err := s.Resolve(ctx, a, noteProject)
+		res, err := s.resolveAnchor(ctx, a, noteProject, cache)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -174,13 +205,15 @@ func (s Store) Baseline(ctx context.Context, as []Anchor, noteProject, commit st
 		if len(lines) != len(items) {
 			return nil, nil, fmt.Errorf("repo %s: cat-file answered %d lines for %d targets", repo, len(lines), len(items))
 		}
+		var absent []item
 		for j, it := range items {
 			f := strings.Fields(lines[j])
 			a := as[it.idx]
 			switch {
 			case len(f) == 2 && f[1] == "missing":
 				why[it.idx] = "not present at " + shortSHA(sha)
-			case len(f) == 3 && f[1] == "commit":
+				absent = append(absent, it)
+			case len(f) >= 2 && (f[1] == "submodule" || f[1] == "commit"):
 				why[it.idx] = "submodule path, not anchored"
 			case len(f) == 3 && (f[1] == "blob" || f[1] == "tree"):
 				a.Commit, a.Object, a.SHA256 = sha, f[0], ""
@@ -188,6 +221,9 @@ func (s Store) Baseline(ctx context.Context, as []Anchor, noteProject, commit st
 			default:
 				why[it.idx] = "unexpected git answer"
 			}
+		}
+		if err := s.markInSubmodule(ctx, repo, sha, absent, why); err != nil {
+			return nil, nil, err
 		}
 	}
 	for i := range as {
@@ -198,6 +234,52 @@ func (s Store) Baseline(ctx context.Context, as []Anchor, noteProject, commit st
 		}
 	}
 	return done, missing, nil
+}
+
+// markInSubmodule gives a better reason to targets that are absent because an
+// ancestor is a submodule (one more batch-check, only when something is absent).
+func (s Store) markInSubmodule(ctx context.Context, repo, sha string, absent []item, why []string) error {
+	var in strings.Builder
+	var prefixes []string
+	seen := map[string]bool{}
+	for _, it := range absent {
+		parts := strings.Split(it.res.RepoRel, "/")
+		for n := 1; n < len(parts); n++ {
+			p := strings.Join(parts[:n], "/")
+			if !seen[p] {
+				seen[p] = true
+				prefixes = append(prefixes, p)
+				in.WriteString(sha + ":" + p + "\n")
+			}
+		}
+	}
+	if len(prefixes) == 0 {
+		return nil
+	}
+	o, err := s.Git.Run(ctx, repo, []byte(in.String()), "cat-file", "--batch-check")
+	if err != nil {
+		return fmt.Errorf("repo %s: %w", repo, err)
+	}
+	lines := strings.Split(strings.TrimRight(string(o), "\n"), "\n")
+	if len(lines) != len(prefixes) {
+		return fmt.Errorf("repo %s: cat-file answered %d lines for %d targets", repo, len(lines), len(prefixes))
+	}
+	sub := map[string]bool{}
+	for i, l := range lines {
+		if f := strings.Fields(l); len(f) >= 2 && (f[1] == "submodule" || f[1] == "commit") {
+			sub[prefixes[i]] = true
+		}
+	}
+	for _, it := range absent {
+		parts := strings.Split(it.res.RepoRel, "/")
+		for n := 1; n < len(parts); n++ {
+			if p := strings.Join(parts[:n], "/"); sub[p] {
+				why[it.idx] = "inside submodule " + p + ", not anchored"
+				break
+			}
+		}
+	}
+	return nil
 }
 
 func shortSHA(s string) string {
@@ -214,9 +296,18 @@ func (s Store) outsideGit(res Resolved) (Anchor, string) {
 	if res.Abs == "" {
 		return a, "no repository for the target"
 	}
-	st, err := s.FS.Stat(res.Abs)
+	limit := s.Limits.MaxNoteBytes
+	if limit <= 0 {
+		limit = DefaultLimits.MaxNoteBytes
+	}
+	st, err := s.FS.Lstat(res.Abs)
 	if err != nil {
 		return a, "not found"
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		if st, err = s.FS.Stat(res.Abs); err != nil {
+			return a, "not found"
+		}
 	}
 	if st.IsDir() {
 		return a, "directory outside git cannot be anchored"
@@ -224,11 +315,22 @@ func (s Store) outsideGit(res Resolved) (Anchor, string) {
 	if !st.Mode().IsRegular() {
 		return a, "not a regular file"
 	}
-	data, err := s.FS.ReadFile(res.Abs)
+	f, err := os.Open(s.FS.Path(res.Abs))
 	if err != nil {
 		return a, "unreadable"
 	}
-	sum := sha256.Sum256(data)
-	a.Commit, a.Object, a.SHA256 = "", "", hex.EncodeToString(sum[:])
+	defer func() { _ = f.Close() }()
+	if fst, err := f.Stat(); err != nil || !fst.Mode().IsRegular() {
+		return a, "not a regular file"
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, limit+1))
+	if err != nil {
+		return a, "unreadable"
+	}
+	if n > limit {
+		return a, fmt.Sprintf("file larger than %d bytes cannot be anchored", limit)
+	}
+	a.Commit, a.Object, a.SHA256 = "", "", hex.EncodeToString(h.Sum(nil))
 	return a, ""
 }

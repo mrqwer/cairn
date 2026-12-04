@@ -3,10 +3,12 @@ package knowledge
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mrqwer/cairn/internal/execx"
 )
@@ -17,8 +19,8 @@ import (
 type Git struct {
 	// Timeout per call; 0 means 10 s.
 	Timeout time.Duration
-	// hook observes every call's args (tests only).
-	hook func(args []string)
+	// hook observes every call's args and may fail it (tests only).
+	hook func(args []string) error
 }
 
 // envKeep lists the inherited variables a read-only git needs. Every other
@@ -43,11 +45,42 @@ func (g Git) env() []string {
 	return append(env, "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "GIT_ASKPASS=true")
 }
 
-// Run runs `git --no-pager -C dir args...` and returns its output. A failure
-// carries git's message.
+// ErrNotRepo is wrapped by Run errors when git reports that dir is not inside
+// a repository. Every other git failure is a real error.
+var ErrNotRepo = errors.New("not a git repository")
+
+// cleanMsg makes git's stderr one short printable line, cut on a rune boundary.
+func cleanMsg(b []byte) string {
+	s := strings.ToValidUTF8(string(b), "?")
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	const max = 300
+	if len(s) > max {
+		s = s[:max]
+		for !utf8.ValidString(s) {
+			s = s[:len(s)-1]
+		}
+	}
+	return s
+}
+
+// Run runs `git --no-pager -C dir args...` and returns its stdout. Stderr is
+// kept apart (a warning never corrupts the output) and only appears, cleaned
+// and truncated, in the error. The error text may embed a directory name, so
+// callers print it through ui.SafeLine.
+//
+// Any future diff call must also pass --no-ext-diff --no-textconv: repo
+// config can name external programs for both.
 func (g Git) Run(ctx context.Context, dir string, stdin []byte, args ...string) ([]byte, error) {
 	if g.hook != nil {
-		g.hook(args)
+		if err := g.hook(args); err != nil {
+			return nil, err
+		}
 	}
 	to := g.Timeout
 	if to <= 0 {
@@ -55,21 +88,21 @@ func (g Git) Run(ctx context.Context, dir string, stdin []byte, args ...string) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, to)
 	defer cancel()
-	r := execx.OSRunner{Env: g.env()}
+	var stdout, stderr bytes.Buffer
+	r := execx.OSRunner{Env: g.env(), Stdout: &stdout, Stderr: &stderr}
 	if stdin != nil {
 		r.Stdin = bytes.NewReader(stdin)
 	}
 	full := append([]string{"--no-pager", "-c", "core.fsmonitor=false", "-C", dir}, args...)
-	out, err := r.Run(ctx, "git", full...)
-	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if len(msg) > 300 {
-			msg = msg[:300]
+	if _, err := r.Run(ctx, "git", full...); err != nil {
+		msg := cleanMsg(stderr.Bytes())
+		if strings.Contains(msg, "not a git repository") {
+			err = fmt.Errorf("%w: %w", ErrNotRepo, err)
 		}
 		if msg == "" {
-			return out, fmt.Errorf("git %s: %w", args[0], err)
+			return nil, fmt.Errorf("git %s: %w", args[0], err)
 		}
-		return out, fmt.Errorf("git %s: %w: %s", args[0], err, msg)
+		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, msg)
 	}
-	return out, nil
+	return stdout.Bytes(), nil
 }
