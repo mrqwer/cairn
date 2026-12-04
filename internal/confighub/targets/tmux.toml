@@ -12,6 +12,6 @@ kind = "snippet"
 scope = "user"
 base = "tmux"
 path = "hub.conf"
-format = "markdown"
+format = "raw"
 ownership = "file"
 enabled = false

@@ -11,6 +11,6 @@ kind = "snippet"
 scope = "user"
 base = "nvim"
 path = "hub.lua"
-format = "markdown"
+format = "raw"
 ownership = "file"
 enabled = true

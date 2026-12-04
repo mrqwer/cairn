@@ -140,9 +140,10 @@ func Resolve(e Env, d Descriptor, t Target, it Item, project string) (Resolved, 
 	if err != nil {
 		return Resolved{}, err
 	}
-	if !filepath.IsAbs(expanded) || filepath.Clean(expanded) != expanded {
-		return Resolved{}, serr("%s base %q expands to %q, not a clean absolute path", d.Tool, t.Base, expanded)
+	if !filepath.IsAbs(expanded) {
+		return Resolved{}, serr("%s base %q does not expand to an absolute path", d.Tool, t.Base)
 	}
+	expanded = filepath.Clean(expanded)
 	rel, err := expand(t.Path, idVars, e.getenv)
 	if err != nil {
 		return Resolved{}, err
@@ -237,8 +238,10 @@ func checkSecrets(e Env, p string) error {
 	}
 	for _, h := range forms(e.XDG.Home) {
 		for _, sec := range secretDirs {
-			if within(p, filepath.Join(h, sec)) {
-				return fmt.Errorf("%w: %s is inside ~/%s", ErrBaseOutside, ui.SafeLine(p), sec)
+			for _, f := range forms(filepath.Join(h, sec)) {
+				if within(p, f) {
+					return fmt.Errorf("%w: %s is inside ~/%s", ErrBaseOutside, ui.SafeLine(p), sec)
+				}
 			}
 		}
 	}

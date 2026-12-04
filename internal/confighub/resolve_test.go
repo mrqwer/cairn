@@ -366,3 +366,36 @@ func TestFakeHomeCatchesEscape(t *testing.T) {
 		fh.mustInside(t, os.Getenv(k))
 	}
 }
+
+func TestResolveCleansTrailingSlashAndHidesEnvValue(t *testing.T) {
+	e, fh := newFakeHome(t)
+	ds := loadDescs(t, e)
+	cl := descOf(t, ds, "claude")
+	ctx := targetOf(t, cl, "context", "user")
+	fh.setenv("CLAUDE_CONFIG_DIR", fh.path(".claude")+"//")
+	r, err := fh.resolve(e.WithMemo(), cl, ctx, itemOf("context", "", "m"), "")
+	if err != nil || r.Base != fh.path(".claude") {
+		t.Fatalf("trailing slash: %+v %v", r, err)
+	}
+	fh.setenv("CLAUDE_CONFIG_DIR", "relative-secret-value")
+	_, err = confighub.Resolve(e.WithMemo(), cl, ctx, itemOf("context", "", "m"), "")
+	if err == nil || strings.Contains(err.Error(), "relative-secret-value") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCheckBaseResolvesSymlinkedSecretsDir(t *testing.T) {
+	e, fh := newFakeHome(t)
+	real := fh.path("vault/ssh-real")
+	if err := os.MkdirAll(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, fh.path(".ssh")); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{real, filepath.Join(real, "sub"), fh.path(".ssh")} {
+		if err := confighub.CheckBase(e, p); err == nil {
+			t.Errorf("%s accepted", p)
+		}
+	}
+}

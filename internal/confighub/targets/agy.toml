@@ -110,7 +110,7 @@ format = "json"
 ownership = "entry"
 enabled = true
 
-[[targets]] # V: agy plugin install/enable/disable
+[[targets]] # U: uninstall verb and read-back key unverified (only install/enable/disable are V for claude; agy plugins unverified)
 kind = "plugin"
 scope = "user"
 base = "agy_cli"
@@ -119,7 +119,7 @@ format = "native"
 ownership = "native"
 add = ["plugin", "install", "{id}"]
 remove = ["plugin", "uninstall", "{id}"]
-enabled = true
+enabled = false
 [targets.read_back]
 base = "agy_cli"
 path = "settings.json"

@@ -62,7 +62,7 @@ type Descriptor struct {
 }
 
 var (
-	formats    = []string{"markdown", "json", "toml", "dir", "native"}
+	formats    = []string{"markdown", "json", "toml", "dir", "native", "raw"}
 	ownerships = []string{"file", "block", "entry", "native"}
 	envRefs    = []string{"", "native", "wrapper"}
 	shapes     = []string{"", "claude-mcp", "codex-mcp", "agy-mcp", "claude-hook", "agy-hook"}
@@ -74,12 +74,19 @@ var (
 // file is a Problem and leaves the built-in in place. The result is sorted
 // by tool.
 func LoadDescriptors(e Env) ([]Descriptor, []Problem) {
+	ds, ps, _ := LoadDescriptorsNotes(e)
+	return ds, ps
+}
+
+// LoadDescriptorsNotes is LoadDescriptors plus the override notes.
+func LoadDescriptorsNotes(e Env) ([]Descriptor, []Problem, []OverrideNote) {
 	var ps []Problem
+	var notes []OverrideNote
 	byTool := map[string]Descriptor{}
 
 	ents, err := targetsFS.ReadDir("targets")
 	if err != nil {
-		return nil, []Problem{{File: "builtin/targets", Msg: err.Error()}}
+		return nil, []Problem{problem("builtin/targets", 0, err.Error())}, nil
 	}
 	for _, ent := range ents {
 		file := "builtin/" + ent.Name()
@@ -118,6 +125,7 @@ func LoadDescriptors(e Env) ([]Descriptor, []Problem) {
 		if hasError(dps) {
 			continue
 		}
+		notes = append(notes, overrideNotes(byTool[d.Tool], d, file)...)
 		byTool[d.Tool] = d
 	}
 
@@ -126,7 +134,8 @@ func LoadDescriptors(e Env) ([]Descriptor, []Problem) {
 		out = append(out, d)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Tool < out[j].Tool })
-	return out, ps
+	sort.Slice(notes, func(i, j int) bool { return notes[i].Tool+notes[i].Msg < notes[j].Tool+notes[j].Msg })
+	return out, ps, notes
 }
 
 // KnownTools reports whether a tool has a descriptor.
@@ -184,6 +193,17 @@ func parseDescriptor(file string, data []byte, want string) (Descriptor, []Probl
 	case d.Tool != want:
 		bad("tool %q does not match file name %q", d.Tool, want)
 	}
+	if d.Binary == "" || strings.ContainsAny(d.Binary, "/\\") || hasCtl(d.Binary) {
+		bad("binary %q must be a bare command name", d.Binary)
+	}
+	if err := checkArgv(d.VersionCheck, false); err != nil {
+		bad("version_check: %v", err)
+	}
+	for i, p := range d.Probes {
+		if err := checkArgv(p, true); err != nil {
+			bad("probes[%d]: %v", i, err)
+		}
+	}
 	for name, tmpl := range d.Bases {
 		if !keyRe.MatchString(name) {
 			bad("invalid base name %q", name)
@@ -230,11 +250,16 @@ func parseDescriptor(file string, data []byte, want string) (Descriptor, []Probl
 		if (t.Format == "native") != (t.Ownership == "native") {
 			bad("%s: format and ownership are native together", who)
 		}
-		if t.Ownership == "native" && (len(t.Add) == 0 || len(t.Remove) == 0) {
-			bad("%s: native target needs add and remove", who)
-		}
-		if t.Ownership == "native" && t.ReadBack != (ReadBack{}) {
-			if _, ok := d.Bases[t.ReadBack.Base]; !ok {
+		if t.Ownership == "native" {
+			if err := checkArgv(t.Add, true); err != nil {
+				bad("%s: add: %v", who, err)
+			}
+			if err := checkArgv(t.Remove, true); err != nil {
+				bad("%s: remove: %v", who, err)
+			}
+			if t.ReadBack.Base == "" || t.ReadBack.Path == "" {
+				bad("%s: native target needs read_back base and path", who)
+			} else if _, ok := d.Bases[t.ReadBack.Base]; !ok {
 				bad("%s: read_back: unknown base %q", who, t.ReadBack.Base)
 			}
 			if err := checkRel(t.ReadBack.Path); err != nil {
@@ -247,6 +272,36 @@ func parseDescriptor(file string, data []byte, want string) (Descriptor, []Probl
 	}
 	return d, ps
 }
+
+func hasCtl(s string) bool {
+	for _, c := range []byte(s) {
+		if c < 0x20 || c == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+// checkArgv validates an argv list: no empty or control-character element.
+func checkArgv(a []string, required bool) error {
+	if required && len(a) == 0 {
+		return errors.New("must not be empty")
+	}
+	for _, s := range a {
+		if s == "" || hasCtl(s) {
+			return errors.New("empty or unsafe argument")
+		}
+	}
+	return nil
+}
+
+// DisabledNote is the plan and status text of a target that is not enabled:
+// it is listed, never silently dropped.
+const DisabledNote = "unsupported: not verified on this install, run cairn config doctor"
+
+// OverrideNote records a user descriptor that loosens a built-in: it enables
+// a target the built-in ships disabled, or drops exec_keys. Doctor prints it.
+type OverrideNote struct{ Tool, File, Msg string }
 
 // checkRel validates a relative path template: {id} stands for a safe name.
 func checkRel(p string) error {
@@ -271,4 +326,31 @@ func checkTemplate(s string, allowID bool) error {
 		return "", false
 	}, func(string) string { return "" })
 	return err
+}
+
+// overrideNotes compares a user descriptor with the one it replaces.
+func overrideNotes(old, nw Descriptor, file string) []OverrideNote {
+	if old.Tool == "" {
+		return nil
+	}
+	var out []OverrideNote
+	add := func(msg string) {
+		out = append(out, OverrideNote{Tool: nw.Tool, File: ui.SafeLine(file), Msg: ui.SafeLine(msg)})
+	}
+	for _, t := range nw.Targets {
+		if !t.Enabled {
+			continue
+		}
+		for _, o := range old.Targets {
+			if o.Kind == t.Kind && o.Scope == t.Scope && !o.Enabled {
+				add(fmt.Sprintf("enables %s/%s, which the built-in descriptor ships disabled (unverified)", t.Kind, t.Scope))
+			}
+		}
+	}
+	for _, k := range old.ExecKeys {
+		if !slices.Contains(nw.ExecKeys, k) {
+			add(fmt.Sprintf("drops exec key %s from exec_keys", k))
+		}
+	}
+	return out
 }

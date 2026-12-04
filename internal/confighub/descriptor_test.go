@@ -98,6 +98,8 @@ func TestUnverifiedTargetsDisabled(t *testing.T) {
 		{"agy", "context", "user"},
 		{"agy", "mcp", "project"},
 		{"tmux", "snippet", "user"},
+		{"claude", "plugin", "user"},
+		{"agy", "plugin", "user"},
 	} {
 		tg := targetOf(t, descOf(t, ds, c.tool), c.kind, c.scope)
 		if tg.Enabled {
@@ -180,10 +182,10 @@ enabled = true
 func TestUserDescriptorProblems(t *testing.T) {
 	e, _ := newFakeHome(t)
 	dir := filepath.Join(userHub(e), "targets")
-	put(t, dir, "claude.toml", "tool = \"claude\"\nbogus = 1\n")                                                                                                                                          // unknown key
-	put(t, dir, "codex.toml", "tool = \"claude\"\n")                                                                                                                                                      // name mismatch
-	put(t, dir, "agy.toml", "tool = \"agy\"\n[bases]\nb = \"{nope}\"\n")                                                                                                                                  // unknown template var
-	put(t, dir, "tmux.toml", "tool = \"tmux\"\n[bases]\nb = \"{home}\"\n[[targets]]\nkind = \"snippet\"\nscope = \"user\"\nbase = \"b\"\npath = \"../x\"\nformat = \"markdown\"\nownership = \"file\"\n") // unsafe path
+	put(t, dir, "claude.toml", "tool = \"claude\"\nbogus = 1\n")                                                                                                                                                             // unknown key
+	put(t, dir, "codex.toml", "tool = \"claude\"\nbinary = \"x\"\n")                                                                                                                                                         // name mismatch
+	put(t, dir, "agy.toml", "tool = \"agy\"\nbinary = \"agy\"\n[bases]\nb = \"{nope}\"\n")                                                                                                                                   // unknown template var
+	put(t, dir, "tmux.toml", "tool = \"tmux\"\nbinary = \"tmux\"\n[bases]\nb = \"{home}\"\n[[targets]]\nkind = \"snippet\"\nscope = \"user\"\nbase = \"b\"\npath = \"../x\"\nformat = \"markdown\"\nownership = \"file\"\n") // unsafe path
 	target := filepath.Join(e.XDG.Config, "outside.toml")
 	put(t, e.XDG.Config, "outside.toml", "tool = \"nvim\"\n")
 	if err := os.Symlink(target, filepath.Join(dir, "nvim.toml")); err != nil {
@@ -200,5 +202,93 @@ func TestUserDescriptorProblems(t *testing.T) {
 		if strings.ContainsAny(p.String(), "\x1b\r") {
 			t.Fatalf("unsafe problem text %q", p.String())
 		}
+	}
+}
+
+func TestSnippetTargetsAreRaw(t *testing.T) {
+	e, _ := newFakeHome(t)
+	ds := loadDescs(t, e)
+	for _, tool := range []string{"tmux", "nvim"} {
+		if f := targetOf(t, descOf(t, ds, tool), "snippet", "user").Format; f != "raw" {
+			t.Errorf("%s snippet format = %q", tool, f)
+		}
+	}
+}
+
+func TestDisabledTargetsStayListedWithNote(t *testing.T) {
+	e, _ := newFakeHome(t)
+	ds := loadDescs(t, e)
+	tg := targetOf(t, descOf(t, ds, "claude"), "plugin", "user")
+	if tg.Enabled || !strings.HasPrefix(confighub.DisabledNote, "unsupported: not verified") || !strings.Contains(confighub.DisabledNote, "cairn config doctor") {
+		t.Fatalf("%+v %q", tg, confighub.DisabledNote)
+	}
+}
+
+func TestDescriptorValidationRejects(t *testing.T) {
+	base := func(extra string) string {
+		return "tool = \"x\"\nbinary = \"x\"\n[bases]\nb = \"{home}\"\n" + extra
+	}
+	native := func(fields string) string {
+		return base("[[targets]]\nkind = \"plugin\"\nscope = \"user\"\nbase = \"b\"\npath = \"p\"\nformat = \"native\"\nownership = \"native\"\n" + fields)
+	}
+	good := "add = [\"a\"]\nremove = [\"r\"]\n[targets.read_back]\nbase = \"b\"\npath = \"p\"\n"
+	cases := map[string]string{
+		"no binary":       "tool = \"x\"\n",
+		"binary path":     "tool = \"x\"\nbinary = \"/bin/x\"\n",
+		"bad probe":       base("probes = [[]]\n"),
+		"empty arg":       "tool = \"x\"\nbinary = \"x\"\nversion_check = [\"\"]\n",
+		"native no read":  native("add = [\"a\"]\nremove = [\"r\"]\n"),
+		"native no add":   native("remove = [\"r\"]\n[targets.read_back]\nbase = \"b\"\npath = \"p\"\n"),
+		"native empty rm": native("add = [\"a\"]\nremove = [\"\"]\n[targets.read_back]\nbase = \"b\"\npath = \"p\"\n"),
+	}
+	for name, body := range cases {
+		e, _ := newFakeHome(t)
+		put(t, filepath.Join(userHub(e), "targets"), "x.toml", body)
+		if _, ps := confighub.LoadDescriptors(e); len(ps) == 0 {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	e, _ := newFakeHome(t)
+	put(t, filepath.Join(userHub(e), "targets"), "x.toml", native(good))
+	if _, ps := confighub.LoadDescriptors(e); len(ps) != 0 {
+		t.Fatalf("valid native rejected:\n%s", problems(ps))
+	}
+}
+
+func TestOverrideNotes(t *testing.T) {
+	e, _ := newFakeHome(t)
+	if _, _, notes := confighub.LoadDescriptorsNotes(e); len(notes) != 0 {
+		t.Fatalf("built-ins carry notes: %v", notes)
+	}
+	put(t, filepath.Join(userHub(e), "targets"), "codex.toml", `
+tool = "codex"
+binary = "codex"
+exec_keys = []
+[bases]
+codex = "{home}/.codex"
+[[targets]]
+kind = "context"
+scope = "user"
+base = "codex"
+path = "AGENTS.md"
+format = "markdown"
+ownership = "block"
+enabled = true
+[[targets]]
+kind = "skill"
+scope = "user"
+base = "codex"
+path = "skills/{id}"
+format = "dir"
+ownership = "file"
+enabled = true
+`)
+	_, ps, notes := confighub.LoadDescriptorsNotes(e)
+	if len(ps) != 0 || len(notes) != 2 {
+		t.Fatalf("problems %s notes %+v", problems(ps), notes)
+	}
+	joined := notes[0].Msg + "|" + notes[1].Msg
+	if !strings.Contains(joined, "enables context/user") || !strings.Contains(joined, "drops exec key notify") || notes[0].Tool != "codex" {
+		t.Fatalf("notes = %+v", notes)
 	}
 }
