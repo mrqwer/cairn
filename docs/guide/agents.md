@@ -157,13 +157,30 @@ After a merge or pull request, `task finish` prints a draft record (Goal, Change
 Verify, Links) and saves it to `<State>/agents/drafts/<task>.md` (owner only). Changed lists the
 real files of the diff and Links the branch and commit range; what cannot be known stays `TODO`.
 Fill it in with `cairn task record <task> --edit` (or `--text-file FILE`, `-` for standard input).
-The record is written to `<knowledge.root>/<project>/<slug>.md` (default `<State>/records`) only
+The record is written to `<knowledge.root>/<project>/<slug>.md` (default `<Data>/knowledge`; an
+existing `<State>/records` from before keeps being used while `<Data>/knowledge` does not exist) only
 when the quality gate passes: at most 120 words, at least 2 distinct concrete references (paths,
 7-hex commits, `go test`, `make <target>`, `pnpm`), no `TODO`, none of the filler phrases (robust,
 seamless, leverage, cutting-edge, state-of-the-art, best practices, plus `tasks.gate_banned`).
-Each check is printed as pass or fail. Run `task record` again to redo it; the write is in
-history, so `cairn undo` restores the previous record. A file at that path that is not the
-record of the same task is never overwritten. The draft is private (0600); the record is a note meant to be read by other tools and people (0644). `knowledge.root` may not be, or contain, your home, state or config directory, nor lie inside `~/.ssh`, `~/.gnupg`, `~/.aws` or `~/.kube`. `task record --edit` does not hold the task lock while the editor is open.
+Each check is printed as pass or fail. The record is a managed knowledge note (`cairn: 1`, `id`,
+`title`, `type: record`, `project`, `task`, `conversations`, `anchors`), found by
+`cairn knowledge find` and `ls`. Its anchors are the files the text names, taken at the task's
+finish commit: `task finish` stores it in the task as `finish_commit` (the commit the base points
+at after `--merge`, the pushed branch tip for `--pr`). For a task finished before that field
+existed, `task record` uses the branch tip while the branch exists, else the HEAD of the base
+branch; it prints which one (`baseline: 3f2a9c1 (finish commit)`). A file the text names that does
+not exist at that commit is listed as `not anchored` and left out.
+
+Run `task record` again to redo it (the note keeps its `id`, its `created` time and keys you added
+yourself); the write is a `knowledge.record` event in history, so `cairn undo` restores the previous
+record (records written by earlier versions as `task.record` events undo the same way). A file at
+that path that is not the record of the same task is never overwritten; a record written by an
+earlier version (no `cairn:` key) is replaced in place. A configured `knowledge.root` that does not
+exist (an unmounted vault) is refused, never created. The draft is private (0600); the record is a
+note meant to be read by other tools and people (0644). `knowledge.root` may not be, or contain, your
+home, state or config directory, nor lie inside `~/.ssh`, `~/.gnupg`, `~/.aws` or `~/.kube`.
+`task record --edit` does not hold the task lock while the editor is open, and no lock is held while
+any prompt or editor waits.
 
 ## Concurrency limit
 

@@ -105,10 +105,8 @@ func trustStore(d xdg.Dirs) task.TrustStore {
 type taskSettings struct {
 	isolation, prefix, worktreeRoot string
 	diffViewer, prTool, prRemote    string
-	// knowledgeRoot is where finish records go (knowledge.root resolved,
-	// <State>/records when unset); gateBanned extends the quality gate.
-	knowledgeRoot string
-	gateBanned    []string
+	// gateBanned extends the quality gate of finish records.
+	gateBanned []string
 }
 
 func loadTaskSettings(d xdg.Dirs) (taskSettings, error) {
@@ -132,14 +130,14 @@ func loadTaskSettings(d xdg.Dirs) (taskSettings, error) {
 	case strings.HasPrefix(root, "~/"):
 		root = filepath.Join(d.Home, root[2:])
 	}
-	kr, err := knowledge.ResolveRoot(d, cfg.Knowledge.Root, isDirectory)
-	if err != nil {
+	// Records go to the knowledge root: a root cairn refuses fails every
+	// task command that may write one, before anything else happens.
+	if _, err := knowledge.ResolveRoot(d, cfg.Knowledge.Root, isDirectory); err != nil {
 		return taskSettings{}, fmt.Errorf("invalid configuration: knowledge.root: %w", err)
 	}
-	kb := kr.Path
 	return taskSettings{isolation: cfg.Tasks.DefaultIsolation, prefix: cfg.Tasks.BranchPrefix, worktreeRoot: root,
 		diffViewer: cfg.Tasks.DiffViewer, prTool: cfg.Tasks.PRTool, prRemote: cfg.Tasks.PRRemote,
-		knowledgeRoot: kb, gateBanned: cfg.Tasks.GateBanned}, nil
+		gateBanned: cfg.Tasks.GateBanned}, nil
 }
 
 // agentQueue is the concurrency queue with agents.max_running from the

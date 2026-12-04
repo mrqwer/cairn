@@ -494,6 +494,24 @@ func TestFinishResumesAfterInterruptedMerge(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "state/cairn/agents/tasks-finishing", tk.ID+".json")); !os.IsNotExist(err) {
 		t.Fatal("finish intent left behind")
 	}
+	// The completed finish still knows its finish commit, written in the
+	// same history event as the status.
+	if fc := loadTaskFiles(t)[0].FinishCommit; fc != git(t, repo, "rev-parse", "main") {
+		t.Fatalf("finish_commit %q", fc)
+	}
+	hs, err := openHistory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, err := hs.Get(lastEventID(t, "task.finish"))
+	if err != nil || len(ev.Files) != 1 || !strings.Contains(string(ev.Files[0].After), "finish_commit = ") ||
+		!strings.Contains(string(ev.Files[0].After), "status = 'done'") {
+		t.Fatalf("%v %+v", err, ev)
+	}
+	out = mustRun(t, "Goal: a.\nChanged: a.txt, internal/x.go.\nVerify: go test ./...\n", "task", "record", "fix-login", "--text-file", "-")
+	if !strings.Contains(out, "(finish commit)") || !strings.Contains(out, "record saved") {
+		t.Fatalf("%s", out)
+	}
 }
 
 func TestFinishWithBranchDeletedByHandNeedsAbandon(t *testing.T) {

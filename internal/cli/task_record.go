@@ -13,6 +13,8 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/agents/task"
+	"github.com/mrqwer/cairn/internal/knowledge"
+	"github.com/mrqwer/cairn/internal/ui"
 )
 
 // maxRecordBytes bounds a record text read from a file or a pipe.
@@ -111,7 +113,8 @@ func newTaskRecordCmd() *cobra.Command {
 			"This checks the text against the quality gate (at most 120 words, at least 2 concrete\n" +
 			"references such as files, commits or commands, no TODO and no filler phrases; extend the\n" +
 			"filler list with tasks.gate_banned) and writes it to <knowledge.root>/<project>/<slug>.md\n" +
-			"only when every check passes. --edit opens the draft in $VISUAL/$EDITOR first;\n" +
+			"only when every check passes, as a knowledge note of type record whose anchors (the files\n" +
+			"the text names) are taken at the task's finish commit. --edit opens the draft in $VISUAL/$EDITOR first;\n" +
 			"--text-file takes the text from FILE (- is standard input). Running it again redoes the\n" +
 			"record; the write is recorded in history, so cairn undo restores the previous one.",
 		Args: cobra.ExactArgs(1),
@@ -124,6 +127,10 @@ func newTaskRecordCmd() *cobra.Command {
 				return err
 			}
 			st, err := loadTaskSettings(e.dirs)
+			if err != nil {
+				return err
+			}
+			k, err := loadKnowledge()
 			if err != nil {
 				return err
 			}
@@ -150,7 +157,7 @@ func newTaskRecordCmd() *cobra.Command {
 			if t, err = findFinished(e, cmd, args[0]); err != nil {
 				return err
 			}
-			return saveRecord(cmd, e, st, t, text)
+			return saveRecord(cmd, e, k, st, t, text)
 		},
 	}
 	cmd.Flags().BoolVar(&edit, "edit", false, "edit the draft in $VISUAL/$EDITOR first")
@@ -245,9 +252,12 @@ func draftText(cmd *cobra.Command, e *agentsEnv, t task.Task, edit bool) (string
 	return string(after), nil
 }
 
-// saveRecord runs the gate, prints each check and writes the record only
-// when all pass, through history so it can be undone.
-func saveRecord(cmd *cobra.Command, e *agentsEnv, st taskSettings, t task.Task, text string) error {
+// saveRecord runs the gate, prints each check and, when all pass, writes
+// the record as a managed knowledge note (type record) through history, so
+// it can be undone. Its anchors are taken at the task's finish commit (or
+// the fallback RecordBaseline names). Nothing here waits for the user: the
+// tasks lock is held, and the knowledge write lock only inside Apply.
+func saveRecord(cmd *cobra.Command, e *agentsEnv, k *knowledgeEnv, st taskSettings, t task.Task, text string) error {
 	out := cmd.OutOrStdout()
 	ok := true
 	for _, c := range task.Gate(text, st.gateBanned...) {
@@ -260,19 +270,37 @@ func saveRecord(cmd *cobra.Command, e *agentsEnv, st taskSettings, t task.Task, 
 	if !ok {
 		return fmt.Errorf("the record of task %s is not saved: fix the failed checks and run: cairn task record %s --edit", t.Slug, t.Slug)
 	}
-	p, data, err := task.PrepareRecord(wsRoot, st.knowledgeRoot, t, text, st.gateBanned...)
+	ctx := ctxOf(cmd)
+	cs, err := e.store.List(conv.Filter{Task: t.ID, Archived: true})
 	if err != nil {
 		return err
 	}
-	// The record is a note for other tools and people to read (0644); the
-	// draft is private work in progress (0600).
-	ed := fileEdit{path: p, after: data, afterExists: true, perm: 0o644}
-	if old, err := wsRoot.ReadFile(p); err == nil {
-		ed.before, ed.beforeExists = old, true
+	var ids []string
+	for _, c := range cs {
+		ids = append(ids, c.ID)
 	}
-	if err := commitEdits(e.dirs, "task.record", "record task "+t.Slug, []fileEdit{ed}); err != nil {
-		return err
+	commit, source := knowledge.RecordBaseline(newGit(ctx, t.Repos[0].Repo), t)
+	if commit == "" {
+		_, _ = fmt.Fprintf(out, "baseline: HEAD of %s (no finish commit, branch or base found)\n", ui.SafeLine(t.Repos[0].Repo))
+	} else {
+		_, _ = fmt.Fprintf(out, "baseline: %s (%s)\n", commit[:7], source)
 	}
-	_, _ = fmt.Fprintf(out, "record saved: %s\n", p)
+	ed, err := knowledge.PrepareRecord(ctx, k.store, t, ids, text, commit, st.gateBanned...)
+	if err != nil {
+		return safeErr(err)
+	}
+	for _, m := range ed.Messages {
+		_, _ = fmt.Fprintln(out, ui.SafeLine(m))
+	}
+	p := filepath.Join(k.store.Root.Path, filepath.FromSlash(ed.Ref))
+	_, err = k.store.Apply(ctx, ed, k.hist)
+	switch {
+	case errors.Is(err, knowledge.ErrUnchanged):
+		_, _ = fmt.Fprintf(out, "record unchanged: %s\n", ui.SafeLine(p))
+		return nil
+	case err != nil:
+		return safeErr(err)
+	}
+	_, _ = fmt.Fprintf(out, "record saved: %s\n", ui.SafeLine(p))
 	return nil
 }

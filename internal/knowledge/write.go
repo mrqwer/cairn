@@ -161,7 +161,9 @@ func (s Store) Prepare(ctx context.Context, c Change) (Edit, error) {
 		return s.prepareAdd(ctx, c)
 	case VerbEdit, VerbArchive, VerbUnarchive, VerbRm, VerbAdopt:
 		return s.prepareExisting(ctx, c)
-	case VerbRecord, VerbConfirm:
+	case VerbRecord:
+		return Edit{}, fmt.Errorf("%w: task records are prepared with PrepareRecord", ErrInvalid)
+	case VerbConfirm:
 		return Edit{}, fmt.Errorf("knowledge %s: %w", c.Verb, ErrNotImplemented)
 	}
 	return Edit{}, fmt.Errorf("%w: unknown knowledge verb %q", ErrInvalid, ui.SafeLine(c.Verb))

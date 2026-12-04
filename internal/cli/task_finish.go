@@ -343,6 +343,14 @@ func finishTask(cmd *cobra.Command, e *agentsEnv, st taskSettings, t task.Task, 
 	}
 
 	e.archiveFinished(cmd, t, cs)
+	// The record's anchors are taken at this commit; it is stored with the
+	// status, in the same history event. Not knowing it never fails a finish
+	// (task record then falls back to the branch tip or the base HEAD).
+	if fc, err := task.FinishCommit(g, t, mode); err == nil {
+		t.FinishCommit = fc
+	} else {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: the finish commit is unknown (%v); task record will use the base HEAD\n", err)
+	}
 	t.Status = task.StatusDone
 	if mode == task.ModeAbandon {
 		t.Status = task.StatusAbandoned

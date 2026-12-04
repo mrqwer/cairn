@@ -258,12 +258,14 @@ func TestAdoptKeepsForeignFrontmatterBytes(t *testing.T) {
 	}
 }
 
-func TestPrepareRecordAndConfirmNotImplemented(t *testing.T) {
+func TestPrepareRecordVerbAndConfirmNotImplemented(t *testing.T) {
 	s, _ := writeStore(t)
-	for _, v := range []string{VerbRecord, VerbConfirm} {
-		if _, err := s.Prepare(context.Background(), Change{Verb: v, Ref: "x"}); !errors.Is(err, ErrNotImplemented) {
-			t.Fatalf("%s: %v", v, err)
-		}
+	if _, err := s.Prepare(context.Background(), Change{Verb: VerbConfirm, Ref: "x"}); !errors.Is(err, ErrNotImplemented) {
+		t.Fatalf("confirm: %v", err)
+	}
+	// Records are prepared by PrepareRecord (it needs the task), never by Prepare.
+	if _, err := s.Prepare(context.Background(), Change{Verb: VerbRecord, Ref: "x"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "PrepareRecord") {
+		t.Fatalf("record: %v", err)
 	}
 	if _, err := s.Prepare(context.Background(), Change{Verb: "bogus", Ref: "x"}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("bogus: %v", err)
