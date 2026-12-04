@@ -1,0 +1,445 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/mrqwer/cairn/internal/agents/task"
+	"github.com/mrqwer/cairn/internal/knowledge"
+	"github.com/mrqwer/cairn/internal/ui"
+)
+
+// safeError prints its message through ui.SafeLine (errors echo user input:
+// titles, refs, file names) and keeps the wrapped error for errors.Is.
+type safeError struct{ err error }
+
+func (e safeError) Error() string { return ui.SafeLine(e.err.Error()) }
+func (e safeError) Unwrap() error { return e.err }
+
+func safeErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ee *ExitError
+	if errors.As(err, &ee) {
+		return err
+	}
+	return safeError{err}
+}
+
+// knowledgeWriteJSON is the --json result of the write verbs.
+type knowledgeWriteJSON struct {
+	Verb      string   `json:"verb"`
+	Ref       string   `json:"ref"`
+	Changed   bool     `json:"changed"`
+	Messages  []string `json:"messages"`
+	Checks    []string `json:"checks,omitempty"`
+	KeptCopy  string   `json:"kept_copy,omitempty"`
+	Undoable  bool     `json:"undoable"`
+	EventKind string   `json:"event_kind,omitempty"`
+}
+
+var unsafeNameRe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// editCopyPath picks a fresh private file below dir for name, creating dir
+// (0700) and the file (0600, exclusive) so an earlier kept copy is never
+// overwritten.
+func editCopyPath(dir, name string, content []byte) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	name = strings.Trim(unsafeNameRe.ReplaceAllString(name, "_"), "._")
+	if name == "" {
+		name = "note"
+	}
+	if len(name) > 80 {
+		name = name[:80]
+	}
+	for n := 1; n < 1000; n++ {
+		p := filepath.Join(dir, name+".md")
+		if n > 1 {
+			p = filepath.Join(dir, fmt.Sprintf("%s-%d.md", name, n))
+		}
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if os.IsExist(err) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		_, werr := f.Write(content)
+		if cerr := f.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr != nil {
+			_ = os.Remove(p)
+			return "", werr
+		}
+		return p, nil
+	}
+	return "", errors.New("no free file name in " + dir)
+}
+
+// withKept adds the kept-copy hint to err.
+func withKept(err error, kept string) error {
+	if err == nil || kept == "" {
+		return safeErr(err)
+	}
+	return safeError{fmt.Errorf("%w\nyour edit is kept at %s", err, kept)}
+}
+
+// readCopy reads an edited copy, at most maxRecordBytes.
+func readCopy(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	s, err := readLimited(f)
+	return []byte(s), err
+}
+
+// commitKnowledge prepares and applies c. expect, when set, is what the
+// caller read earlier: a note that differs by now is refused. A no-op says
+// "nothing to change" and exits 0. kept is the editor copy: removed on
+// success or no-op, named in the error otherwise.
+func commitKnowledge(cmd *cobra.Command, e *knowledgeEnv, c knowledge.Change, expect []byte, kept string, asJSON bool, extra []string) error {
+	out := cmd.OutOrStdout()
+	ed, err := e.store.Prepare(cmd.Context(), c)
+	if err != nil {
+		return withKept(err, kept)
+	}
+	if expect != nil && !bytes.Equal(ed.Before, expect) {
+		return withKept(fmt.Errorf("%s: %w while the editor was open; nothing written", ed.Ref, knowledge.ErrChanged), kept)
+	}
+	res := knowledgeWriteJSON{Verb: c.Verb, Ref: ed.Ref, Messages: append([]string{}, ed.Messages...), Checks: extra}
+	_, err = e.store.Apply(cmd.Context(), ed, e.hist)
+	switch {
+	case errors.Is(err, knowledge.ErrUnchanged):
+		if kept != "" {
+			_ = os.Remove(kept)
+		}
+		if asJSON {
+			return writeJSON(out, res)
+		}
+		_, _ = fmt.Fprintf(out, "nothing to change: %s\n", ui.SafeLine(ed.Ref))
+		return nil
+	case err != nil:
+		return withKept(err, kept)
+	}
+	if kept != "" {
+		_ = os.Remove(kept)
+	}
+	res.Changed, res.Undoable, res.EventKind = true, true, "knowledge."+c.Verb
+	if asJSON {
+		return writeJSON(out, res)
+	}
+	for _, m := range ed.Messages {
+		_, _ = fmt.Fprintln(out, ui.SafeLine(m))
+	}
+	if c.Verb == knowledge.VerbRm {
+		_, _ = fmt.Fprintf(out, "removed: %s (cairn undo restores it)\n", ui.SafeLine(ed.Ref))
+	} else {
+		_, _ = fmt.Fprintf(out, "saved: %s\n", ui.SafeLine(ed.Ref))
+	}
+	return nil
+}
+
+func parseAnchors(specs []string) ([]knowledge.Anchor, error) {
+	var as []knowledge.Anchor
+	for _, s := range specs {
+		a, err := knowledge.ParseAnchor(s)
+		if err != nil {
+			return nil, err
+		}
+		as = append(as, a)
+	}
+	return as, nil
+}
+
+// confirmKnowledge asks before a destructive verb unless yes; a stdin that
+// is not a terminal refuses instead of waiting for an answer.
+func confirmKnowledge(cmd *cobra.Command, yes bool, what string) (bool, error) {
+	if yes {
+		return true, nil
+	}
+	if !interactive(cmd.InOrStdin()) {
+		return false, fmt.Errorf("%s needs confirmation: re-run with --yes", what)
+	}
+	return ask(ctxOf(cmd), cmd.InOrStdin(), cmd.OutOrStdout(), what+"?")
+}
+
+func addTemplate(title string) string { return "# " + ui.SafeLine(title) + "\n\n" }
+
+func newKnowledgeAddCmd() *cobra.Command {
+	var typ, project, task_, path, textFile string
+	var tags, anchors, convs []string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "add <title>",
+		Short: "Write a note (editor on a template, or --text-file)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			title := strings.TrimSpace(args[0])
+			if title == "" {
+				return errors.New("a note needs a title")
+			}
+			as, err := parseAnchors(anchors)
+			if err != nil {
+				return safeErr(err)
+			}
+			e, err := loadKnowledge()
+			if err != nil {
+				return safeErr(err)
+			}
+			if project == "" {
+				if cwd, err := os.Getwd(); err == nil {
+					if p, ok := knowledge.ProjectOfDir(knowledgeProjects(e.ws), cwd); ok {
+						project = p.ID
+					}
+				}
+			}
+			var body, kept string
+			switch {
+			case cmd.Flags().Changed("text-file"):
+				var r io.Reader = cmd.InOrStdin()
+				if textFile != "-" {
+					f, err := os.Open(textFile)
+					if err != nil {
+						return safeErr(err)
+					}
+					defer func() { _ = f.Close() }()
+					r = f
+				}
+				if body, err = readLimited(r); err != nil {
+					return safeErr(err)
+				}
+			default:
+				tpl := addTemplate(title)
+				if kept, err = editCopyPath(e.store.EditDir, "add-"+title, []byte(tpl)); err != nil {
+					return safeErr(err)
+				}
+				argv := append(editorArgv(), kept)
+				if err := runEditor(argv); err != nil {
+					return withKept(fmt.Errorf("editor %s: %w; nothing saved", argv[0], err), kept)
+				}
+				if err := cmd.Context().Err(); err != nil {
+					return withKept(fmt.Errorf("interrupted; nothing saved"), kept)
+				}
+				b, err := readCopy(kept)
+				if err != nil {
+					return withKept(err, kept)
+				}
+				body = string(b)
+				if strings.TrimSpace(body) == "" || strings.TrimSpace(body) == strings.TrimSpace(tpl) {
+					_ = os.Remove(kept)
+					return errors.New("empty note: nothing saved")
+				}
+			}
+			if strings.TrimSpace(body) == "" {
+				return errors.New("empty note: nothing saved")
+			}
+			cfg, _, err := loadConfig()
+			if err != nil {
+				return withKept(err, kept)
+			}
+			var failed []string
+			var report []string
+			for _, c := range task.Gate(body, cfg.Tasks.GateBanned...) {
+				if !c.OK {
+					failed = append(failed, c.Text)
+				}
+				report = append(report, c.Text)
+			}
+			out := cmd.OutOrStdout()
+			if len(failed) > 0 {
+				w := out
+				if asJSON {
+					w = cmd.ErrOrStderr()
+				}
+				for _, f := range failed {
+					_, _ = fmt.Fprintf(w, "  fail  %s\n", ui.SafeLine(f))
+				}
+				if typ == knowledge.TypeRecord {
+					return withKept(errors.New("a record note must pass the quality gate; nothing saved"), kept)
+				}
+				_, _ = fmt.Fprintln(w, "advice only: saved anyway (the gate is enforced for --type record)")
+			}
+			return commitKnowledge(cmd, e, knowledge.Change{
+				Verb: knowledge.VerbAdd, Title: title, Type: typ, Project: project, Task: task_, Path: path,
+				Body: body, Tags: tags, Conversations: convs, Anchors: as,
+			}, nil, kept, asJSON, failed)
+		},
+	}
+	fl := cmd.Flags()
+	fl.StringVar(&typ, "type", "", "decision, runbook, how-to, record, incident or note (default note)")
+	fl.StringVar(&project, "project", "", "project (default: the one containing the current directory)")
+	fl.StringArrayVar(&tags, "tag", nil, "tag (repeatable)")
+	fl.StringArrayVar(&anchors, "anchor", nil, "anchor project:path[#Lstart-end] (repeatable)")
+	fl.StringVar(&task_, "task", "", "task id")
+	fl.StringArrayVar(&convs, "conversation", nil, "conversation id (repeatable)")
+	fl.StringVar(&path, "path", "", "path below the knowledge root (default <project or notes>/<slug>.md)")
+	fl.StringVar(&textFile, "text-file", "", "take the body from FILE (- is standard input) instead of the editor")
+	fl.BoolVar(&asJSON, "json", false, "machine-readable result")
+	return cmd
+}
+
+func newKnowledgeEditCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "edit <note>",
+		Short: "Edit a note in $VISUAL/$EDITOR on a private copy",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, err := loadKnowledge()
+			if err != nil {
+				return safeErr(err)
+			}
+			raw, n, err := e.store.Raw(cmd.Context(), args[0])
+			if err != nil {
+				return safeErr(err)
+			}
+			name := n.Ref
+			if n.ID != nil {
+				name = *n.ID
+			}
+			// The lock is not held while the editor runs; Apply compares the
+			// note with what was read here.
+			kept, err := editCopyPath(e.store.EditDir, name, raw)
+			if err != nil {
+				return safeErr(err)
+			}
+			argv := append(editorArgv(), kept)
+			if err := runEditor(argv); err != nil {
+				return withKept(fmt.Errorf("editor %s: %w; the note is unchanged", argv[0], err), kept)
+			}
+			if err := cmd.Context().Err(); err != nil {
+				return withKept(errors.New("interrupted; the note is unchanged"), kept)
+			}
+			edited, err := readCopy(kept)
+			if err != nil {
+				return withKept(err, kept)
+			}
+			if bytes.Equal(edited, raw) {
+				_ = os.Remove(kept)
+				if asJSON {
+					return writeJSON(cmd.OutOrStdout(), knowledgeWriteJSON{Verb: knowledge.VerbEdit, Ref: n.Ref, Messages: []string{}})
+				}
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "nothing to change: %s\n", ui.SafeLine(n.Ref))
+				return nil
+			}
+			return commitKnowledge(cmd, e, knowledge.Change{Verb: knowledge.VerbEdit, Ref: n.Ref, Edited: edited}, raw, kept, asJSON, nil)
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable result")
+	return cmd
+}
+
+func newKnowledgeSimpleCmd(verb, short string) *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   verb + " <note>",
+		Short: short,
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, err := loadKnowledge()
+			if err != nil {
+				return safeErr(err)
+			}
+			return commitKnowledge(cmd, e, knowledge.Change{Verb: verb, Ref: args[0]}, nil, "", asJSON, nil)
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable result")
+	return cmd
+}
+
+func newKnowledgeRmCmd() *cobra.Command {
+	var yes, asJSON bool
+	cmd := &cobra.Command{
+		Use:   "rm <note>",
+		Short: "Delete a note (cairn undo restores it)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, err := loadKnowledge()
+			if err != nil {
+				return safeErr(err)
+			}
+			_, n, err := e.store.Raw(cmd.Context(), args[0])
+			if err != nil {
+				return safeErr(err)
+			}
+			ok, err := confirmKnowledge(cmd, yes, "remove "+ui.SafeLine(n.Ref))
+			if err != nil {
+				return safeErr(err)
+			}
+			if !ok {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "nothing removed")
+				return nil
+			}
+			return commitKnowledge(cmd, e, knowledge.Change{Verb: knowledge.VerbRm, Ref: n.Ref}, nil, "", asJSON, nil)
+		},
+	}
+	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable result")
+	return cmd
+}
+
+func newKnowledgeAdoptCmd() *cobra.Command {
+	var yes, asJSON bool
+	var anchors []string
+	var project string
+	cmd := &cobra.Command{
+		Use:   "adopt <note>",
+		Short: "Make a foreign note managed (adds cairn: 1, an id and the given keys)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			as, err := parseAnchors(anchors)
+			if err != nil {
+				return safeErr(err)
+			}
+			e, err := loadKnowledge()
+			if err != nil {
+				return safeErr(err)
+			}
+			_, n, err := e.store.Raw(cmd.Context(), args[0])
+			if err != nil {
+				return safeErr(err)
+			}
+			ok, err := confirmKnowledge(cmd, yes, "adopt "+ui.SafeLine(n.Ref)+" (rewrites its frontmatter)")
+			if err != nil {
+				return safeErr(err)
+			}
+			if !ok {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "nothing changed")
+				return nil
+			}
+			return commitKnowledge(cmd, e, knowledge.Change{Verb: knowledge.VerbAdopt, Ref: n.Ref, Anchors: as, Project: project}, nil, "", asJSON, nil)
+		},
+	}
+	fl := cmd.Flags()
+	fl.StringArrayVar(&anchors, "anchor", nil, "anchor project:path[#Lstart-end] (repeatable)")
+	fl.StringVar(&project, "project", "", "project of the note")
+	fl.BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	fl.BoolVar(&asJSON, "json", false, "machine-readable result")
+	return cmd
+}
+
+// addKnowledgeWriteCmds registers the write verbs.
+func addKnowledgeWriteCmds(parent *cobra.Command) {
+	parent.AddCommand(
+		newKnowledgeAddCmd(),
+		newKnowledgeEditCmd(),
+		newKnowledgeSimpleCmd(knowledge.VerbArchive, "Hide a managed note from find and ls"),
+		newKnowledgeSimpleCmd(knowledge.VerbUnarchive, "Show an archived managed note again"),
+		newKnowledgeRmCmd(),
+		newKnowledgeAdoptCmd(),
+	)
+}
