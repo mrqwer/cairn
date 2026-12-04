@@ -31,6 +31,8 @@ type AnchorState struct {
 	Object string `json:"object"`
 	State  string `json:"state"`
 	Why    string `json:"why,omitempty"`
+	// unreadable marks an anchor line that did not parse (no Parsed entry).
+	unreadable bool
 }
 
 // Summary is a note without its body.
@@ -257,7 +259,7 @@ func ParseNote(ref string, data []byte, m FileMeta, projects []string) Note {
 		for _, line := range list(fm, "anchors") {
 			a, err := ParseAnchor(line)
 			if err != nil {
-				s.Anchors = append(s.Anchors, AnchorState{Target: line, State: "unknown", Why: "unreadable anchor"})
+				s.Anchors = append(s.Anchors, AnchorState{Target: line, State: "unknown", Why: "unreadable anchor", unreadable: true})
 				continue
 			}
 			s.Parsed = append(s.Parsed, a)

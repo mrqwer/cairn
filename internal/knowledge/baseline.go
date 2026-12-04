@@ -42,6 +42,8 @@ type top struct {
 	err     error
 	head    string
 	headErr error
+	// branches fingerprints the local branch tips (pending depends on them).
+	branches string
 }
 
 // tops caches toplevel answers per directory. head asks the same rev-parse
@@ -81,7 +83,7 @@ func (s Store) topOf(ctx context.Context, dir string, cache *tops) top {
 	withHead := cache != nil && cache.head
 	args := []string{"rev-parse", "--show-toplevel"}
 	if withHead {
-		args = append(args, "--verify", "HEAD")
+		args = append(args, "HEAD", "--branches", "--")
 	}
 	out, err := s.Git.Run(ctx, dir, nil, args...)
 	if err != nil && withHead && !errors.Is(err, ErrNotRepo) && ctx.Err() == nil {
@@ -101,8 +103,15 @@ func (s Store) topOf(ctx context.Context, dir string, cache *tops) top {
 			t.repo = ""
 		}
 		if withHead && t.headErr == nil {
-			if len(lines) == 2 && isHexN(strings.TrimSpace(lines[1]), 40, 64) {
+			if len(lines) >= 2 && isHexN(strings.TrimSpace(lines[1]), 40, 64) {
 				t.head = strings.TrimSpace(lines[1])
+				h := sha256.New()
+				for _, l := range lines[2:] {
+					if l = strings.TrimSpace(l); l != "--" {
+						h.Write([]byte(l + "\n"))
+					}
+				}
+				t.branches = hex.EncodeToString(h.Sum(nil))[:16]
 			} else {
 				t.headErr = errors.New("unexpected rev-parse answer")
 			}

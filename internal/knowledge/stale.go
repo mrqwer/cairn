@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/mrqwer/cairn/internal/agents/index"
 )
 
 // Anchor states (knowledge spec 7.3).
@@ -54,9 +56,12 @@ type evalItem struct {
 }
 
 // verdict is an evaluated anchor; cache is false for transient failures.
+// branches marks a verdict that depends on the local branch tips (at is not
+// an ancestor of HEAD), so its cache entry is also keyed by them.
 type verdict struct {
 	state, why string
 	cache      bool
+	branches   bool
 }
 
 // Evaluate sets the state of every anchor of the non-archived summaries, and
@@ -81,7 +86,7 @@ func (s Store) Evaluate(ctx context.Context, sums []Summary) ([]Summary, error) 
 		pairs := s.anchorPairs(sum)
 		for _, p := range pairs {
 			st, a := &sum.Anchors[p.idx], p.a
-			if a.Commit == "" && a.Object == "" && a.SHA256 == "" {
+			if a.Object == "" && a.SHA256 == "" {
 				st.State, st.Why = StateUnknown, "no baseline"
 				continue
 			}
@@ -133,6 +138,10 @@ func (s Store) Evaluate(ctx context.Context, sums []Summary) ([]Summary, error) 
 			continue
 		}
 		sum.Stale, sum.StaleWhy = false, ""
+		for j := range sum.Anchors {
+			// Redacted like the cache keeps it, so a hit equals a fresh pass.
+			sum.Anchors[j].Why = index.Redact(sum.Anchors[j].Why)
+		}
 		for j, st := range sum.Anchors {
 			if IsStale(st.State) {
 				sum.Stale = true
@@ -162,24 +171,20 @@ type anchorPair struct {
 }
 
 // anchorPairs maps each readable AnchorState to its parsed anchor. Summaries
-// from the index carry no parsed anchors (and redacted targets), so the
-// note is read again; a note that changed since indexing gives its current
-// anchors.
+// from the index carry no parsed anchors (and redacted targets), so the note
+// is read again and its current anchors replace the indexed ones (targets
+// and symbols redacted as the index keeps them): a note edited since
+// indexing is evaluated as it is now.
 func (s Store) anchorPairs(sum *Summary) []anchorPair {
-	readable := func(st AnchorState) bool { return !(st.State == StateUnknown && st.Why == "unreadable anchor") }
-	n := 0
+	needRead := false
 	for _, st := range sum.Anchors {
-		if readable(st) {
-			n++
-		}
+		needRead = needRead || !st.unreadable
 	}
-	if len(sum.Parsed) != n {
+	if sum.Parsed == nil && needRead {
 		data, info, err := s.FS.ReadFileBeneath(s.Root.Resolved, sum.Ref, s.maxRead())
 		if err != nil {
 			for i := range sum.Anchors {
-				if readable(sum.Anchors[i]) {
-					sum.Anchors[i].State, sum.Anchors[i].Why = StateUnknown, "note not readable"
-				}
+				sum.Anchors[i].State, sum.Anchors[i].Why = StateUnknown, "note not readable"
 			}
 			return nil
 		}
@@ -188,15 +193,17 @@ func (s Store) anchorPairs(sum *Summary) []anchorPair {
 			ids[i] = p.ID
 		}
 		fresh := ParseNote(sum.Ref, data, FileMeta{Size: info.Size(), Mtime: info.ModTime()}, ids).Summary
-		if len(fresh.Anchors) != len(sum.Anchors) {
-			sum.Anchors = fresh.Anchors
+		sum.Anchors = fresh.Anchors
+		for i := range sum.Anchors {
+			st := &sum.Anchors[i]
+			st.Target, st.Symbol, st.Why = index.Redact(st.Target), index.Redact(st.Symbol), index.Redact(st.Why)
 		}
 		sum.Parsed = fresh.Parsed
 	}
 	var out []anchorPair
 	j := 0
 	for i, st := range sum.Anchors {
-		if readable(st) && j < len(sum.Parsed) {
+		if !st.unreadable && j < len(sum.Parsed) {
 			out = append(out, anchorPair{i, sum.Parsed[j]})
 			j++
 		}
@@ -284,10 +291,15 @@ type objInfo struct {
 	ok       bool
 }
 
+// parseCheck reads "<oid> <type> <size>", or "<oid> submodule" for a
+// gitlink whose commit is not in the repo; "<input> missing" is absent.
 func parseCheck(line string) objInfo {
 	f := strings.Fields(line)
-	if len(f) == 3 {
+	switch {
+	case len(f) == 3:
 		return objInfo{oid: f[0], typ: f[1], ok: true}
+	case len(f) == 2 && f[1] == "submodule":
+		return objInfo{oid: f[0], typ: "submodule", ok: true}
 	}
 	return objInfo{}
 }
@@ -309,7 +321,7 @@ func (s Store) evalRepo(ctx context.Context, repo string, t top, items []*evalIt
 	var miss []*evalItem
 	for _, it := range items {
 		it.key = anchorKey(repo, head, it.res.RepoRel, it.a, s.staleLines())
-		if v, ok := cache.get(it.key); ok {
+		if v, ok := cache.get(it.key, t.branches); ok {
 			it.st.State, it.st.Why = v.State, v.Why
 			continue
 		}
@@ -337,7 +349,9 @@ func (s Store) evalRepo(ctx context.Context, repo string, t top, items []*evalIt
 		return false, nil
 	}
 	lines := strings.Split(strings.TrimRight(string(o), "\n"), "\n")
-	ev := &repoEval{s: s, ctx: ctx, repo: repo, head: head, renames: map[string]map[string]string{}}
+	ev := &repoEval{s: s, ctx: ctx, repo: repo, head: head,
+		renames: map[string]renameSet{}, pend: map[string]pendAnswer{}}
+	cache.dropOtherHeads(repo, head)
 	dirty := false
 	k := 0
 	for _, it := range miss {
@@ -361,7 +375,11 @@ func (s Store) evalRepo(ctx context.Context, repo string, t top, items []*evalIt
 		}
 		it.st.State, it.st.Why = v.state, v.why
 		if v.cache {
-			cache.put(it.key, repo, head, v)
+			br := ""
+			if v.branches {
+				br = t.branches
+			}
+			cache.put(it.key, repo, head, br, v)
 			dirty = true
 		}
 	}
@@ -373,82 +391,105 @@ type repoEval struct {
 	ctx     context.Context
 	repo    string
 	head    string
-	renames map[string]map[string]string // at -> old -> new
+	renames map[string]renameSet  // per at
+	pend    map[string]pendAnswer // per at
+}
+
+type renameSet struct {
+	m       map[string]string // old -> new
+	skipped bool              // git hit its rename limit
+}
+
+type pendAnswer struct {
+	notAncestor, pending bool
+	err                  error
 }
 
 func (e *repoEval) git(stdin []byte, args ...string) ([]byte, error) {
 	return e.s.Git.Run(e.ctx, e.repo, stdin, args...)
 }
 
-func failed(err error) verdict { return verdict{StateUnknown, "git: " + err.Error(), false} }
+// final is a cacheable verdict.
+func final(state, why string) verdict { return verdict{state: state, why: why, cache: true} }
+
+func failed(err error) verdict { return verdict{state: StateUnknown, why: "git: " + err.Error()} }
 
 func (e *repoEval) eval(it *evalItem, cur, obj, at objInfo) verdict {
 	a := it.a
 	if cur.ok && strings.EqualFold(cur.oid, a.Object) {
-		return verdict{StateFresh, "", true}
+		return verdict{state: StateFresh, cache: true}
 	}
 	if !obj.ok {
-		return verdict{StateUnknown, "baseline object " + shortSHA(a.Object) + " missing (garbage-collected?)", true}
+		return verdict{state: StateUnknown, why: "baseline object " + shortSHA(a.Object) + " missing (garbage-collected?)", cache: true}
 	}
+	// Spec 7.3: pending is decided first, for any differing object.
+	branches := false
+	if at.ok {
+		p := e.pending(a.Commit)
+		if p.err != nil {
+			return failed(p.err)
+		}
+		if p.pending {
+			return verdict{StatePending, "baseline " + a.Commit[:7] + " is on a local branch, not yet in HEAD", true, true}
+		}
+		branches = p.notAncestor
+	}
+	v := e.change(it, cur, obj, at)
+	v.branches = branches
+	return v
+}
+
+func (e *repoEval) change(it *evalItem, cur, obj, at objInfo) verdict {
+	a := it.a
 	var v verdict
 	var n int
 	var rng string
-	counted := false
 	switch {
 	case !cur.ok:
-		v = e.gone(it, at)
+		return e.gone(it, at)
 	case obj.typ == "blob" && cur.typ == "tree":
-		v = verdict{StateChanged, "now a directory", true}
+		return verdict{state: StateChanged, why: "now a directory", cache: true}
 	case obj.typ == "tree" && cur.typ == "blob":
-		v = verdict{StateChanged, "now a file", true}
+		return verdict{state: StateChanged, why: "now a file", cache: true}
+	case cur.typ == "submodule" || cur.typ == "commit":
+		return verdict{state: StateChanged, why: "now a submodule", cache: true}
 	case cur.typ != obj.typ:
-		v = verdict{StateChanged, "now a " + cur.typ, true}
+		return verdict{state: StateChanged, why: "now a " + cur.typ, cache: true}
 	case cur.typ == "blob":
 		v, n, rng = e.blobChange(a, cur.oid)
-		counted = v.state == StateChanged && v.why == ""
 	case cur.typ == "tree":
 		v, n = e.treeChange(a.Object, cur.oid)
-		counted = v.state == StateChanged && v.why == ""
 	default:
-		v = verdict{StateUnknown, "unexpected object type " + cur.typ, true}
+		return verdict{state: StateUnknown, why: "unexpected object type " + cur.typ, cache: true}
 	}
-	if v.state != StateUnknown && IsStale(v.state) && at.ok {
-		p, err := e.pending(a.Commit)
+	if v.state != StateChanged || v.why != "" {
+		return v
+	}
+	why := strconv.Itoa(n) + " lines changed"
+	if rng != "" {
+		why += " in " + rng
+	}
+	if at.ok {
+		o, err := e.git(nil, "rev-list", "--count", a.Commit+".."+e.head, "--", it.res.RepoRel)
 		if err != nil {
 			return failed(err)
 		}
-		if p {
-			// Not cached: deleting or merging the branch changes the answer
-			// without moving HEAD.
-			return verdict{StatePending, "baseline " + a.Commit[:7] + " is on a local branch, not yet in HEAD", false}
-		}
+		why += " across " + strings.TrimSpace(string(o)) + " commits since " + a.Commit[:7]
 	}
-	if counted {
-		why := strconv.Itoa(n) + " lines changed"
-		if rng != "" {
-			why += " in " + rng
-		}
-		if at.ok {
-			o, err := e.git(nil, "rev-list", "--count", a.Commit+".."+e.head, "--", it.res.RepoRel)
-			if err != nil {
-				return failed(err)
-			}
-			why += " across " + strings.TrimSpace(string(o)) + " commits since " + a.Commit[:7]
-		}
-		v.why = why
-	}
+	v.why = why
 	return v
 }
 
 // gone is a target absent at HEAD: moved when git finds a rename since at.
 func (e *repoEval) gone(it *evalItem, at objInfo) verdict {
 	if !at.ok {
-		return verdict{StateDeleted, "not present at HEAD", true}
+		return final(StateDeleted, "not present at HEAD")
 	}
-	ren, err := e.renamesSince(it.a.Commit)
+	rs, err := e.renamesSince(it.a.Commit)
 	if err != nil {
 		return failed(err)
 	}
+	ren := rs.m
 	old := it.res.RepoRel
 	to, ok := ren[old]
 	if !ok {
@@ -466,9 +507,12 @@ func (e *repoEval) gone(it *evalItem, at objInfo) verdict {
 		}
 	}
 	if !ok {
-		return verdict{StateDeleted, "not present at HEAD", true}
+		if rs.skipped {
+			return final(StateUnknown, "rename detection skipped (too many changes since "+it.a.Commit[:7]+")")
+		}
+		return final(StateDeleted, "not present at HEAD")
 	}
-	return verdict{StateMoved, "moved to " + e.display(it, to), true}
+	return final(StateMoved, "moved to "+e.display(it, to))
 }
 
 // display shows a repo path as the anchor would name it: relative to the
@@ -485,16 +529,19 @@ func (e *repoEval) display(it *evalItem, repoRel string) string {
 	return repoRel
 }
 
-// renamesSince maps old to new paths of the renames between at and HEAD.
-func (e *repoEval) renamesSince(at string) (map[string]string, error) {
-	if m, ok := e.renames[at]; ok {
-		return m, nil
+// renamesSince maps old to new paths of the renames between at and HEAD;
+// only deletions and renames are listed. When git skips rename detection
+// (diff.renameLimit) the set says so instead of reporting false deletions.
+func (e *repoEval) renamesSince(at string) (renameSet, error) {
+	if rs, ok := e.renames[at]; ok {
+		return rs, nil
 	}
-	o, err := e.git(nil, "diff", "--no-ext-diff", "--no-textconv", "-M", "--name-status", "-z", at, e.head)
+	o, warn, err := e.s.Git.run(e.ctx, e.repo, nil, "diff", "--no-ext-diff", "--no-textconv", "-M",
+		"--diff-filter=DR", "--name-status", "-z", at, e.head)
 	if err != nil {
-		return nil, err
+		return renameSet{}, err
 	}
-	m := map[string]string{}
+	rs := renameSet{m: map[string]string{}, skipped: strings.Contains(warn, "rename detection was skipped")}
 	f := strings.Split(string(o), "\x00")
 	for i := 0; i < len(f); {
 		st := f[i]
@@ -502,34 +549,38 @@ func (e *repoEval) renamesSince(at string) (map[string]string, error) {
 			i++
 			continue
 		}
-		if (st[0] == 'R' || st[0] == 'C') && i+2 < len(f) {
-			if st[0] == 'R' {
-				m[f[i+1]] = f[i+2]
-			}
+		if st[0] == 'R' && i+2 < len(f) {
+			rs.m[f[i+1]] = f[i+2]
 			i += 3
 			continue
 		}
 		i += 2
 	}
-	e.renames[at] = m
-	return m, nil
+	e.renames[at] = rs
+	return rs, nil
 }
 
-// pending: at is not an ancestor of HEAD but some local branch contains it.
-func (e *repoEval) pending(at string) (bool, error) {
+// pending answers, once per at in a call, whether at is not an ancestor of
+// HEAD and whether a local branch contains it.
+func (e *repoEval) pending(at string) pendAnswer {
+	if p, ok := e.pend[at]; ok {
+		return p
+	}
+	var p pendAnswer
 	_, err := e.git(nil, "merge-base", "--is-ancestor", at, e.head)
-	if err == nil {
-		return false, nil
-	}
 	var xe *exec.ExitError
-	if !errors.As(err, &xe) || xe.ExitCode() != 1 {
-		return false, err
+	switch {
+	case err == nil:
+	case errors.As(err, &xe) && xe.ExitCode() == 1:
+		p.notAncestor = true
+		o, err := e.git(nil, "branch", "--contains", at, "--format=%(refname)")
+		p.err = err
+		p.pending = err == nil && len(bytes.TrimSpace(o)) > 0
+	default:
+		p.err = err
 	}
-	o, err := e.git(nil, "branch", "--contains", at, "--format=%(refname)")
-	if err != nil {
-		return false, err
-	}
-	return len(bytes.TrimSpace(o)) > 0, nil
+	e.pend[at] = p
+	return p
 }
 
 func (e *repoEval) blob(oid string) ([]byte, error) { return e.git(nil, "cat-file", "blob", oid) }
@@ -543,12 +594,15 @@ func (e *repoEval) blobChange(a Anchor, cur string) (verdict, int, string) {
 			return failed(err), 0, ""
 		}
 		if !bytes.Contains(b, []byte(a.Symbol)) {
-			return verdict{StateChanged, "symbol " + a.Symbol + " not found", true}, 0, ""
+			return final(StateChanged, "symbol "+a.Symbol+" not found"), 0, ""
 		}
 	}
 	o, err := e.git(nil, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-w", "-U0", a.Object, cur)
 	if err != nil {
 		return failed(err), 0, ""
+	}
+	if bytes.Contains(o, []byte("\nBinary files ")) || bytes.HasPrefix(o, []byte("Binary files ")) {
+		return final(StateChanged, "binary file changed"), 0, ""
 	}
 	hunks := parseHunks(o)
 	total := 0
@@ -556,7 +610,7 @@ func (e *repoEval) blobChange(a Anchor, cur string) (verdict, int, string) {
 		total += h.n
 	}
 	if total == 0 {
-		return verdict{StateTouched, "whitespace-only change", true}, 0, ""
+		return final(StateTouched, "whitespace-only change"), 0, ""
 	}
 	if a.Start > 0 {
 		end := a.End
@@ -569,11 +623,14 @@ func (e *repoEval) blobChange(a Anchor, cur string) (verdict, int, string) {
 				n += h.n
 			}
 		}
-		rng := "L" + strconv.Itoa(a.Start) + "-" + strconv.Itoa(end)
-		if n == 0 {
-			return verdict{StateTouched, strconv.Itoa(total) + " lines changed outside " + rng, true}, 0, ""
+		rng := "L" + strconv.Itoa(a.Start)
+		if end != a.Start {
+			rng += "-" + strconv.Itoa(end)
 		}
-		return verdict{StateChanged, "", true}, n, rng
+		if n == 0 {
+			return final(StateTouched, strconv.Itoa(total)+" lines changed outside "+rng), 0, ""
+		}
+		return final(StateChanged, ""), n, rng
 	}
 	old, err := e.blob(a.Object)
 	if err != nil {
@@ -582,9 +639,9 @@ func (e *repoEval) blobChange(a Anchor, cur string) (verdict, int, string) {
 	thr := min(e.s.staleLines(), (lineCount(old)+3)/4)
 	thr = max(thr, 1)
 	if total < thr {
-		return verdict{StateTouched, fmt.Sprintf("%d lines changed, below %d", total, thr), true}, 0, ""
+		return final(StateTouched, fmt.Sprintf("%d lines changed, below %d", total, thr)), 0, ""
 	}
-	return verdict{StateChanged, "", true}, total, ""
+	return final(StateChanged, ""), total, ""
 }
 
 // treeChange sums --numstat over the tree diff (a binary file counts 1).
@@ -608,12 +665,12 @@ func (e *repoEval) treeChange(obj, cur string) (verdict, int) {
 		n += ad + de
 	}
 	if n == 0 {
-		return verdict{StateTouched, "whitespace-only change", true}, 0
+		return final(StateTouched, "whitespace-only change"), 0
 	}
 	if n < e.s.staleLines() {
-		return verdict{StateTouched, fmt.Sprintf("%d lines changed, below %d", n, e.s.staleLines()), true}, 0
+		return final(StateTouched, fmt.Sprintf("%d lines changed, below %d", n, e.s.staleLines())), 0
 	}
-	return verdict{StateChanged, "", true}, n
+	return final(StateChanged, ""), n
 }
 
 func lineCount(b []byte) int {

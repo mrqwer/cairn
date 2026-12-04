@@ -100,7 +100,7 @@ func TestStaleWhitespaceOnlyTouched(t *testing.T) {
 	e.r.write("a.go", strings.ReplaceAll(numbered(1, 20), "line ", "line   "))
 	e.r.commit("ws")
 	sum := e.eval(a)
-	wantState(t, sum, 0, StateTouched, "*")
+	wantState(t, sum, 0, StateTouched, "whitespace-only change")
 	if sum.Stale {
 		t.Fatal("whitespace-only change is not stale")
 	}
@@ -118,8 +118,8 @@ func TestStaleBelowAndAboveThreshold(t *testing.T) {
 	e.r.write("small.go", numbered(1, 9))
 	e.r.commit("below")
 	sum := e.eval(big, small)
-	wantState(t, sum, 0, StateTouched, "*")
-	wantState(t, sum, 1, StateTouched, "*")
+	wantState(t, sum, 0, StateTouched, "9 lines changed, below 10")
+	wantState(t, sum, 1, StateTouched, "1 lines changed, below 2")
 
 	e.r.write("big.go", numbered(1, 110))
 	e.r.write("small.go", numbered(1, 10))
@@ -141,7 +141,7 @@ func TestStaleRangeOverlapAndMiss(t *testing.T) {
 	at := strings.Fields(a)[1][3:10]
 	e.r.write("a.go", strings.Replace(numbered(1, 40), "line 30\n", "line thirty\n", 1))
 	e.r.commit("miss")
-	wantState(t, e.eval(a), 0, StateTouched, "*")
+	wantState(t, e.eval(a), 0, StateTouched, "2 lines changed outside L10-20")
 	e.r.write("a.go", strings.Replace(strings.Replace(numbered(1, 40), "line 30\n", "line thirty\n", 1), "line 15\n", "line fifteen\n", 1))
 	e.r.commit("hit")
 	wantState(t, e.eval(a), 0, StateChanged, "2 lines changed in L10-20 across 2 commits since "+at)
@@ -192,7 +192,7 @@ func TestStaleDeleted(t *testing.T) {
 	e.r.rm("a.go")
 	e.r.commit("rm")
 	sum := e.eval(a)
-	wantState(t, sum, 0, StateDeleted, "*")
+	wantState(t, sum, 0, StateDeleted, "not present at HEAD")
 	if !sum.Stale {
 		t.Fatal("deleted is stale")
 	}
@@ -253,6 +253,86 @@ func TestStaleFileBecameDirectory(t *testing.T) {
 	e.r.write("cfg/inner.toml", "y\n")
 	e.r.commit("dir")
 	wantState(t, e.eval(a), 0, StateChanged, "now a directory")
+
+	d := e.base("cfg", "")
+	e.r.rm("cfg")
+	e.r.write("cfg", "file again\n")
+	e.r.commit("file")
+	wantState(t, e.eval(d), 0, StateChanged, "now a file")
+}
+
+// Review finding 7: a path that became a submodule (gitlink) is changed.
+func TestStaleBecameSubmodule(t *testing.T) {
+	e := newStaleEnv(t)
+	e.r.write("vendor/lib", "x\n")
+	e.r.write("keep", "k\n")
+	e.r.commit("one")
+	a := e.base("vendor/lib", "")
+	e.r.rm("vendor/lib")
+	e.r.git("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+",vendor/lib")
+	e.r.git("commit", "-q", "-m", "gitlink")
+	wantState(t, e.eval(a), 0, StateChanged, "now a submodule")
+}
+
+// Review finding 1: a binary file has no hunks; any change is material.
+func TestStaleBinaryFileChanged(t *testing.T) {
+	e := newStaleEnv(t)
+	e.r.write("img.bin", "a\x00b\x00"+numbered(1, 50))
+	e.r.commit("one")
+	whole, rng := e.base("img.bin", ""), e.base("img.bin#L2-3", "")
+	e.r.write("img.bin", "a\x00c\x00"+numbered(1, 50))
+	e.r.commit("two")
+	sum := e.eval(whole, rng)
+	wantState(t, sum, 0, StateChanged, "binary file changed")
+	wantState(t, sum, 1, StateChanged, "binary file changed")
+}
+
+// Review finding 3: at= without obj= or sha256= has no baseline.
+func TestStaleAtWithoutObjectNoBaseline(t *testing.T) {
+	e := newStaleEnv(t)
+	e.r.write("a.go", "x\n")
+	at := e.r.commit("one")
+	wantState(t, e.eval("a.go at="+at), 0, StateUnknown, "no baseline")
+}
+
+// An insertion strictly inside a range touches it; one right after its end
+// does not; a single-line range renders as L<n>.
+func TestStaleRangeInsertionAndSingleLine(t *testing.T) {
+	e := newStaleEnv(t)
+	e.r.write("a.go", numbered(1, 40))
+	e.r.commit("one")
+	inside, after, single := e.base("a.go#L10-20", ""), e.base("a.go#L5-9", ""), e.base("a.go#L30", "")
+	at := strings.Fields(inside)[1][3:10]
+	body := strings.Replace(numbered(1, 40), "line 15\n", "line 15\nnew a\nnew b\n", 1)
+	body = strings.Replace(body, "line 30\n", "line XXX\n", 1)
+	e.r.write("a.go", body)
+	e.r.commit("insert")
+	sum := e.eval(inside, after, single)
+	wantState(t, sum, 0, StateChanged, "2 lines changed in L10-20 across 1 commits since "+at)
+	wantState(t, sum, 1, StateTouched, "4 lines changed outside L5-9")
+	wantState(t, sum, 2, StateChanged, "2 lines changed in L30 across 1 commits since "+at)
+}
+
+// Review finding 8: when git skips rename detection the anchor is unknown,
+// not a false deletion.
+func TestStaleRenameLimitUnknown(t *testing.T) {
+	e := newStaleEnv(t)
+	for i := 1; i <= 3; i++ {
+		e.r.write(fmt.Sprintf("a%d", i), strings.ReplaceAll(numbered(1, 50), "line", fmt.Sprintf("f%d", i)))
+	}
+	e.r.commit("one")
+	a := e.base("a1", "")
+	at := strings.Fields(a)[1][3:10]
+	for i := 1; i <= 3; i++ {
+		e.r.mv(fmt.Sprintf("a%d", i), fmt.Sprintf("b%d", i))
+		e.r.write(fmt.Sprintf("b%d", i), strings.ReplaceAll(numbered(1, 50), "line", fmt.Sprintf("f%d", i))+"extra\n")
+	}
+	e.r.commit("inexact renames")
+	wantState(t, e.eval(a), 0, StateMoved, "moved to b1")
+	e.r.git("config", "diff.renameLimit", "1")
+	e.r.write("c", "new HEAD\n")
+	e.r.commit("bump")
+	wantState(t, e.eval(a), 0, StateUnknown, "rename detection skipped (too many changes since "+at+")")
 }
 
 func TestStalePendingOnBranch(t *testing.T) {
@@ -264,18 +344,56 @@ func TestStalePendingOnBranch(t *testing.T) {
 	e.r.write("new.go", "package n\n")
 	e.r.commit("pr work")
 	f, n := e.base("f.go", ""), e.base("new.go", "")
+	at := strings.Fields(f)[1][3:10]
 	e.r.git("checkout", "-q", "main")
+	var calls [][]string
+	e.s.Git.hook = func(args []string) error { calls = append(calls, args); return nil }
 	sum := e.eval(f, n)
-	wantState(t, sum, 0, StatePending, "*")
-	wantState(t, sum, 1, StatePending, "*")
+	pend := "baseline " + at + " is on a local branch, not yet in HEAD"
+	wantState(t, sum, 0, StatePending, pend)
+	wantState(t, sum, 1, StatePending, pend)
 	if sum.Stale {
 		t.Fatal("pending is not stale")
 	}
+	// Both anchors share at: one merge-base and one branch --contains.
+	nm, nb := 0, 0
+	for _, c := range calls {
+		switch c[0] {
+		case "merge-base":
+			nm++
+		case "branch":
+			nb++
+		}
+	}
+	if nm != 1 || nb != 1 {
+		t.Fatalf("pending not memoised per at: %v", calls)
+	}
+	// Unchanged HEAD and branch tips: cached, one rev-parse.
+	calls = nil
+	sum = e.eval(f, n)
+	wantState(t, sum, 0, StatePending, pend)
+	if len(calls) != 1 || calls[0][0] != "rev-parse" {
+		t.Fatalf("cached pending ran %v", calls)
+	}
+	e.s.Git.hook = nil
 	// Once the branch is gone the PR commit is in no local branch: stale.
 	e.r.git("branch", "-q", "-D", "pr")
 	sum = e.eval(f, n)
-	wantState(t, sum, 0, StateChanged, "*")
-	wantState(t, sum, 1, StateDeleted, "*")
+	wantState(t, sum, 0, StateChanged, "60 lines changed across 0 commits since "+at)
+	wantState(t, sum, 1, StateDeleted, "not present at HEAD")
+}
+
+// Review finding 4: pending is decided before touched/changed.
+func TestStalePendingSmallChange(t *testing.T) {
+	e := newStaleEnv(t)
+	e.r.write("f.go", numbered(1, 100))
+	e.r.commit("base")
+	e.r.git("checkout", "-q", "-b", "pr")
+	e.r.write("f.go", numbered(1, 101))
+	e.r.commit("tiny")
+	f := e.base("f.go", "")
+	e.r.git("checkout", "-q", "main")
+	wantState(t, e.eval(f), 0, StatePending, "baseline "+strings.Fields(f)[1][3:10]+" is on a local branch, not yet in HEAD")
 }
 
 func TestStaleDirectoryAnchorNumstat(t *testing.T) {
@@ -287,7 +405,7 @@ func TestStaleDirectoryAnchorNumstat(t *testing.T) {
 	at := strings.Fields(a)[1][3:10]
 	e.r.write("d/a.go", numbered(1, 23))
 	e.r.commit("small")
-	wantState(t, e.eval(a), 0, StateTouched, "*")
+	wantState(t, e.eval(a), 0, StateTouched, "3 lines changed, below 10")
 	e.r.write("d/b.go", numbered(1, 29))
 	e.r.commit("more")
 	wantState(t, e.eval(a), 0, StateChanged, "12 lines changed across 2 commits since "+at)
@@ -314,11 +432,11 @@ func TestStaleOutsideGitSHA256(t *testing.T) {
 	if err := os.WriteFile(p, []byte("two\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wantState(t, e.eval(a), 0, StateChanged, "*")
+	wantState(t, e.eval(a), 0, StateChanged, "content changed (sha256 differs)")
 	if err := os.Remove(p); err != nil {
 		t.Fatal(err)
 	}
-	wantState(t, e.eval(a), 0, StateDeleted, "*")
+	wantState(t, e.eval(a), 0, StateDeleted, "not found")
 }
 
 func TestStaleRepoDeletedUnknown(t *testing.T) {
@@ -351,7 +469,7 @@ func TestStaleNoBaselineAndUnreadable(t *testing.T) {
 func TestStaleDetachedHeadAndShallow(t *testing.T) {
 	e := newStaleEnv(t)
 	e.r.write("a.go", numbered(1, 10))
-	first := e.r.commit("one")
+	e.r.commit("one")
 	old := e.base("a.go", "")
 	e.r.write("a.go", numbered(1, 40))
 	e.r.commit("two")
@@ -360,7 +478,7 @@ func TestStaleDetachedHeadAndShallow(t *testing.T) {
 	e.r.git("checkout", "-q", "--detach", "HEAD")
 	cur := e.base("a.go", "")
 	sum := e.eval(old, cur)
-	wantState(t, sum, 0, StateChanged, "*")
+	wantState(t, sum, 0, StateChanged, "30 lines changed across 1 commits since "+strings.Fields(old)[1][3:10])
 	wantState(t, sum, 1, StateFresh, "")
 
 	shallow, err := filepath.EvalSymlinks(t.TempDir())
@@ -374,9 +492,54 @@ func TestStaleDetachedHeadAndShallow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantState(t, out[0], 0, StateUnknown, "*") // baseline object not in the shallow clone
+	// The baseline object is not in the shallow clone.
+	wantState(t, out[0], 0, StateUnknown, "baseline object "+strings.Fields(old)[2][4:16]+" missing (garbage-collected?)")
 	wantState(t, out[0], 1, StateFresh, "")
-	_ = first
+}
+
+// Review finding 6: a fresh why is redacted exactly like a cached one.
+func TestStaleWhyRedactedLikeCache(t *testing.T) {
+	e := newStaleEnv(t)
+	sym := "AKIA" + strings.Repeat("Z", 16)
+	e.r.write("k.go", "var "+sym+" = 1\n")
+	e.r.commit("one")
+	a := e.base("k.go sym="+sym, "")
+	e.r.write("k.go", "var other = 1\n")
+	e.r.commit("two")
+	fresh := e.eval(a).Anchors[0].Why
+	cached := e.eval(a).Anchors[0].Why
+	if fresh != cached || strings.Contains(fresh, sym) {
+		t.Fatalf("fresh %q cached %q", fresh, cached)
+	}
+}
+
+// Review finding 11: an indexed note edited since (same anchor count) is
+// evaluated with its current anchors and labels.
+func TestStaleIndexedNoteEditedSameCount(t *testing.T) {
+	e := newStaleEnv(t)
+	e.r.write("a.go", "a\n")
+	e.r.write("b.go", "b\n")
+	e.r.commit("one")
+	a, b := e.base("a.go", ""), e.base("b.go", "")
+	e.r.rm("a.go")
+	e.r.commit("rm a")
+	p := put(t, e.s.Root.Resolved, "n.md", "---\ncairn: 1\nproject: p\nanchors:\n  - "+a+"\n---\n# n\n")
+	refresh(t, e.s)
+	sums, err := e.s.List(context.Background(), Filter{})
+	if err != nil || len(sums) != 1 {
+		t.Fatalf("%v %v", sums, err)
+	}
+	if err := os.WriteFile(p, []byte("---\ncairn: 1\nproject: p\nanchors:\n  - "+b+"\n---\n# n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.s.Evaluate(context.Background(), sums)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out[0].Anchors[0].Target != "b.go" {
+		t.Fatalf("label %q", out[0].Anchors[0].Target)
+	}
+	wantState(t, out[0], 0, StateFresh, "")
 }
 
 func TestStaleWhyFormat(t *testing.T) {
@@ -482,7 +645,7 @@ func TestStaleFromIndexedSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantState(t, out[0], 0, StateDeleted, "*")
+	wantState(t, out[0], 0, StateDeleted, "not present at HEAD")
 }
 
 func TestGitOutputBounded(t *testing.T) {

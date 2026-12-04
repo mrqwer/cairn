@@ -102,9 +102,16 @@ func cleanMsg(b []byte) string {
 // Any future diff call must also pass --no-ext-diff --no-textconv: repo
 // config can name external programs for both.
 func (g Git) Run(ctx context.Context, dir string, stdin []byte, args ...string) ([]byte, error) {
+	out, _, err := g.run(ctx, dir, stdin, args...)
+	return out, err
+}
+
+// run is Run that also returns git's cleaned stderr of a successful call
+// (warnings such as a skipped rename detection).
+func (g Git) run(ctx context.Context, dir string, stdin []byte, args ...string) ([]byte, string, error) {
 	if g.hook != nil {
 		if err := g.hook(args); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
 	to := g.Timeout
@@ -130,12 +137,12 @@ func (g Git) Run(ctx context.Context, dir string, stdin []byte, args ...string) 
 			err = fmt.Errorf("%w: %w", ErrNotRepo, err)
 		}
 		if msg == "" {
-			return nil, fmt.Errorf("git %s: %w", args[0], err)
+			return nil, "", fmt.Errorf("git %s: %w", args[0], err)
 		}
-		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, msg)
+		return nil, "", fmt.Errorf("git %s: %w: %s", args[0], err, msg)
 	}
 	if stdout.over {
-		return nil, fmt.Errorf("git %s: %w (over %d bytes)", args[0], ErrGitOutput, max)
+		return nil, "", fmt.Errorf("git %s: %w (over %d bytes)", args[0], ErrGitOutput, max)
 	}
-	return stdout.buf.Bytes(), nil
+	return stdout.buf.Bytes(), cleanMsg(stderr.Bytes()), nil
 }

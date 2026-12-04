@@ -20,10 +20,11 @@ const (
 // cachedVerdict is one evaluated anchor. Repo is a hash of the repo path;
 // Why is redacted like everything else in the cache.
 type cachedVerdict struct {
-	Repo  string `json:"repo"`
-	Head  string `json:"head"`
-	State string `json:"state"`
-	Why   string `json:"why,omitempty"`
+	Repo     string `json:"repo"`
+	Head     string `json:"head"`
+	Branches string `json:"branches,omitempty"`
+	State    string `json:"state"`
+	Why      string `json:"why,omitempty"`
 }
 
 type anchorCache struct {
@@ -61,23 +62,34 @@ func (s Store) loadAnchorCache() *anchorCache {
 	return &got
 }
 
-func (c *anchorCache) get(key string) (cachedVerdict, bool) {
+// get is the cached verdict of key. An entry that depends on the local
+// branches (pending, or at not yet in HEAD) holds only while their tips
+// are unchanged.
+func (c *anchorCache) get(key, branches string) (cachedVerdict, bool) {
 	v, ok := c.Entries[key]
-	return v, ok && v.State != ""
+	if !ok || v.State == "" || (v.Branches != "" && v.Branches != branches) {
+		return cachedVerdict{}, false
+	}
+	return v, true
 }
 
-// put records v and drops the entries of the same repo at another HEAD.
-func (c *anchorCache) put(key, repo, head string, v verdict) {
+// dropOtherHeads removes the entries of repo at another HEAD; called once
+// per repo and evaluation before its puts.
+func (c *anchorCache) dropOtherHeads(repo, head string) {
 	rk := repoKey(repo)
 	for k, e := range c.Entries {
 		if e.Repo == rk && e.Head != head {
 			delete(c.Entries, k)
 		}
 	}
+}
+
+// put records v; branches is the branch-tip fingerprint when v depends on it.
+func (c *anchorCache) put(key, repo, head, branches string, v verdict) {
 	if len(c.Entries) >= maxAnchorEntries {
 		c.Entries = map[string]cachedVerdict{}
 	}
-	c.Entries[key] = cachedVerdict{Repo: rk, Head: head, State: v.state, Why: index.Redact(v.why)}
+	c.Entries[key] = cachedVerdict{Repo: repoKey(repo), Head: head, Branches: branches, State: v.state, Why: index.Redact(v.why)}
 }
 
 // saveAnchorCache writes anchors.json atomically under the write lock, and
