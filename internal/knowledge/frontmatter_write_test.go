@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"bytes"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -36,10 +37,10 @@ func TestSetKeysForeignTable(t *testing.T) {
 			want: "---\nmeta:\n  a: 1\n  b: [x]\ndesc: |\n  line one\n  line two\ntitle: new\ncairn: 1\n---\nbody\n",
 		},
 		{
-			name: "duplicate key: first replaced, second kept",
-			in:   "---\nid: one\nfoo: bar\nid: two\n---\n",
+			name: "duplicate set key: first replaced, later dropped; foreign duplicate kept",
+			in:   "---\nid: one\nfoo: bar\nid: two\nfoo: baz\n---\n",
 			set:  []KV{kvs("id", "X")},
-			want: "---\nid: X\nfoo: bar\nid: two\n---\n",
+			want: "---\nid: X\nfoo: bar\nfoo: baz\n---\n",
 		},
 		{
 			name: "tags scalar becomes a list, comments kept",
@@ -90,6 +91,19 @@ func TestSetKeysForeignTable(t *testing.T) {
 			want: "---\ntitle: \"a: b # c\"\ntype: \"\"\ntags:\n  - x,y\n  - \"#z\"\np: \"line\\nbreak\\r\\t\\\"q\\\"\\\\\"\n---\n",
 		},
 		{
+			name: "YAML specials quoted, cairn marker plain",
+			in:   "---\n---\n",
+			set: []KV{kvs("cairn", "1"), kvs("title", "true"), kvs("type", "NULL"), kvs("project", "2026"),
+				kvs("task", "0x1F"), kvs("a", "~"), kvs("b", "Off"), kv("tags", ls("yes", "1.5", "ok")), kvs("c", "2026-12-04T10:00:00Z")},
+			want: "---\ncairn: 1\ntitle: \"true\"\ntype: \"NULL\"\nproject: \"2026\"\ntask: \"0x1F\"\na: \"~\"\nb: \"Off\"\ntags:\n  - \"yes\"\n  - \"1.5\"\n  - ok\nc: 2026-12-04T10:00:00Z\n---\n",
+		},
+		{
+			name: "nothing to set on a note without frontmatter: unchanged",
+			in:   "# Title\n",
+			del:  []string{"archived"},
+			want: "# Title\n",
+		},
+		{
 			name: "closing --- at EOF without newline",
 			in:   "---\nfoo: 1\n---",
 			set:  []KV{kvs("cairn", "1")},
@@ -122,6 +136,22 @@ func TestSetKeysForeignTable(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Review Focus 1: a closed frontmatter beyond the reader's limits is the
+// user's; cairn refuses instead of prepending a block that pushes it into the
+// body. An unclosed block still gets one prepended (table above).
+func TestSetKeysClosedBlockBeyondLimitsRefused(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("---\n")
+	for i := 0; i < 450; i++ {
+		b.WriteString("alias_x: y\n")
+	}
+	b.WriteString("---\nbody\n")
+	_, err := SetKeys([]byte(b.String()), []KV{kvs("cairn", "1")}, nil)
+	if !errors.Is(err, ErrFrontmatterTooLarge) {
+		t.Fatalf("err %v", err)
 	}
 }
 
@@ -212,12 +242,18 @@ func FuzzSetKeysPreservesForeignBytes(f *testing.F) {
 		}
 		out, err := SetKeys(data, set, del)
 		if err != nil {
-			if strings.Contains(err.Error(), "frontmatter too large") {
+			if errors.Is(err, ErrFrontmatterTooLarge) {
 				return
 			}
 			t.Fatalf("SetKeys: %v", err)
 		}
 		in := ParseFrontmatter(data)
+		if !in.Present && len(set) == 0 {
+			if !bytes.Equal(out, data) {
+				t.Fatalf("changed without anything to set: %q", out)
+			}
+			return
+		}
 		fm := ParseFrontmatter(out)
 		if !fm.Present {
 			t.Fatalf("no frontmatter in %q", out)
@@ -241,7 +277,16 @@ func FuzzSetKeysPreservesForeignBytes(f *testing.F) {
 		}
 		// Every byte outside the cairn key lines is identical.
 		// Appended keys are first occurrences in out, so they are dropped too.
-		if a, b := withoutKeys(data, first, all), withoutKeys(out, first, nil); a != b {
+		// In the input every occurrence of a set key goes (later duplicates
+		// are dropped); in out the set keys occur once.
+		inDrop := map[string]bool{}
+		for k := range first {
+			inDrop[k] = true
+		}
+		for k := range all {
+			inDrop[k] = true
+		}
+		if a, b := withoutKeys(data, nil, inDrop), withoutKeys(out, first, nil); a != b {
 			t.Fatalf("foreign bytes changed:\n%q\n%q", a, b)
 		}
 		// Foreign keys read the same.

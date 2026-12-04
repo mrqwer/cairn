@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -340,13 +341,17 @@ func validKeyName(n string) bool {
 }
 
 // SetKeys is a surgical frontmatter write: it replaces only the lines of the
-// keys in set (their first occurrence, a block list's item lines included),
-// appends the missing ones in set order before the closing "---", and removes
-// every occurrence of the keys in del. Every other byte (BOM, line endings,
-// foreign keys, comments, order, body) is kept. Data without a frontmatter
-// block (including an unclosed one) gets a new block at the start, after the
-// BOM; new lines end in CRLF when the first line does. The result is read
-// back and must yield exactly the set values.
+// keys in set (written at their first occurrence, which is the one the reader
+// takes, a block list's item lines included; later duplicates of a set key
+// are dropped), appends the missing ones in set order before the closing
+// "---", and removes every occurrence of the keys in del. Every other byte
+// (BOM, line endings, foreign keys, comments, order, body) is kept. Data
+// without a frontmatter block gets a new block at the start, after the BOM
+// (none when set is empty: data is returned as is); a block that is closed
+// but beyond the reader's limits is ErrFrontmatterTooLarge, an unclosed one
+// counts as none. New lines end in CRLF when the first line does. Values a
+// YAML reader would take for null, a boolean or a number are quoted. The
+// result is read back and must yield exactly the set values.
 func SetKeys(data []byte, set []KV, del []string) ([]byte, error) {
 	setm := map[string]bool{}
 	for _, k := range set {
@@ -377,6 +382,12 @@ func SetKeys(data []byte, set []KV, del []string) ([]byte, error) {
 	out.Grow(len(data) + 256)
 	out.Write(data[:start])
 	if !fm.Present {
+		if len(set) == 0 {
+			return data, nil // nothing to set, nothing to delete
+		}
+		if closedBeyondLimits(data[start:]) {
+			return nil, ErrFrontmatterTooLarge
+		}
 		_, _, crlf := nextLine(data[start:])
 		eol := eolOf(crlf)
 		out.WriteString("---" + eol)
@@ -394,8 +405,10 @@ func SetKeys(data []byte, set []KV, del []string) ([]byte, error) {
 		replace := map[int]string{}
 		drop := map[int]bool{}
 		done := map[string]bool{}
+		// The reader takes the first occurrence of a key; cairn's own keys
+		// (those set) are written there and their later duplicates dropped.
 		for _, k := range fm.Keys {
-			hit := delm[k.Name]
+			hit := delm[k.Name] || setm[k.Name]
 			if setm[k.Name] && !done[k.Name] {
 				done[k.Name] = true
 				hit = true
@@ -446,6 +459,24 @@ func SetKeys(data []byte, set []KV, del []string) ([]byte, error) {
 	return b, nil
 }
 
+// closedBeyondLimits reports whether b opens a frontmatter block whose
+// closing "---" lies past the reader's limits: such a block is the user's
+// frontmatter even though cairn cannot read it, so nothing is prepended.
+func closedBeyondLimits(b []byte) bool {
+	first, n, _ := nextLine(b)
+	if n == 0 || first != "---" {
+		return false
+	}
+	for pos := n; pos < len(b); {
+		l, m, _ := nextLine(b[pos:])
+		pos += m
+		if l == "---" {
+			return true
+		}
+	}
+	return false
+}
+
 func eolOf(crlf bool) string {
 	if crlf {
 		return "\r\n"
@@ -491,6 +522,9 @@ func equalValue(a, b Value) bool {
 func renderKey(k KV, eol string) string {
 	v := k.Value
 	if !v.IsList {
+		if k.Name == "cairn" && v.Scalar == "1" {
+			return "cairn: 1" + eol // the marker is written as the spec shows it
+		}
 		return k.Name + ": " + scalarText(v.Scalar) + eol
 	}
 	if len(v.List) == 0 {
@@ -531,10 +565,28 @@ func plainOK(s string) bool {
 	return !strings.Contains(s, " #") && !strings.Contains(s, ": ") && !strings.HasSuffix(s, ":")
 }
 
-func inlineOK(s string) bool { return plainOK(s) && !strings.ContainsAny(s, ",[]{}\"'") }
+func inlineOK(s string) bool {
+	return plainOK(s) && !yamlSpecial(s) && !strings.ContainsAny(s, ",[]{}\"'")
+}
+
+// yamlSpecial reports whether a YAML reader (Obsidian) would read s as
+// something other than a string: null, a boolean or a number.
+func yamlSpecial(s string) bool {
+	switch strings.ToLower(s) {
+	case "null", "~", "yes", "no", "y", "n", "true", "false", "on", "off":
+		return true
+	}
+	if _, err := strconv.ParseFloat(s, 64); err == nil {
+		return true
+	}
+	if _, err := strconv.ParseInt(strings.ReplaceAll(s, "_", ""), 0, 64); err == nil {
+		return true
+	}
+	return false
+}
 
 func scalarText(s string) string {
-	if plainOK(s) {
+	if plainOK(s) && !yamlSpecial(s) {
 		return s
 	}
 	var b strings.Builder
