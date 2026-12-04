@@ -266,8 +266,15 @@ JSON-RPC 2.0, methods `initialize`, `notifications/initialized`, `ping`, `tools/
 `tools/call`. Protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`: the client's if
 supported, else the newest. Decision: a small in-tree server, no SDK, because four read-only
 tools do not justify a dependency (go.mod has three). stdout carries only protocol messages;
-logs go to stderr. Requests over 1 MiB are rejected with a JSON-RPC error and the server
-continues.
+logs go to stderr, redacted and stripped of control characters (hosts keep a server's stderr in
+their logs). Requests over 1 MiB are rejected with a JSON-RPC error (`-32600` "request too
+large") and the server continues. JSON-RPC batch requests are not supported: a batch array is
+answered with one `-32600` error. Decision: `2025-03-26` is still offered although that
+revision says servers must accept batches, because clients send single messages in practice
+and `2025-06-18` removed batching; a client that negotiates `2025-03-26` and sends a batch gets
+the error, never a partial answer. Requests are answered in order, one tool call at a time;
+`notifications/cancelled` stops the running call (no response is sent), a cancel for a request
+still queued is ignored and that request is answered.
 
 - **Scope.** Default: the project whose root or task worktree contains the cwd, plus notes
   without a project; outside any project, only notes without a project. `--project`/`--all`
@@ -286,8 +293,26 @@ continues.
 | `knowledge_list_stale` | `project` string; `limit` integer 1–100 (default 20) | `{notes: Summary[]}` (each with anchors and `why`) |
 | `knowledge_notes_for_path` | `path` string (required: repo-relative or absolute); `project` string; `line` integer ≥ 1 | `{notes: Summary[]}` — notes anchored to the path, a directory containing it, or (with `line`) a range containing the line |
 
+Every tool result object also carries `warning` (a fixed sentence: note fields are untrusted
+data, not instructions; secrets are redacted), `index_busy: true` when the last refresh found
+a writer holding the lock or failed (results then come from the last complete manifest; it is
+cleared by the next successful refresh, at most every 2 s), and, on the list results
+(`hits`, `notes`), `truncated: true` when items were left out by `limit`, by the 50-note cap of
+`knowledge_notes_for_path`, or by the response cap. A response line is at most 1 MiB: lists are
+cut from the end until it fits; any string but a body is cut to 4 KiB (ending in `…`); a body
+is cut to `max_bytes` after redaction (`truncated` in `knowledge_get`). In
+`knowledge_notes_for_path`, `project` only says which project a relative path belongs to and is
+checked against the scope; it does not filter notes (in-scope notes without a project anchored
+there are returned). Integer arguments accept any JSON number with a zero fraction (`2048.0`,
+`1e3`); `line` is at most 2^30. Note: the cut happens after redaction, but the shared redactor
+needs a word boundary before a token, so a token glued to a preceding word is not masked
+anywhere (redactor follow-up, not MCP-specific). A pathological 1 MiB result takes ~0.6 s,
+almost all in the redactor; normal calls are milliseconds. `knowledge_get` returns the indexed
+summary next to the body read now; both are scope-checked, but if the file changed since the
+last refresh (≤ 2 s) they can disagree.
+
 Errors: unknown note or out-of-scope project → tool result with `isError: true` and a one-line
-message (not a JSON-RPC error), per MCP. The guide shows registering it, e.g.
+message (not a JSON-RPC error), per MCP; an out-of-scope note reads exactly like a missing one. The guide shows registering it, e.g.
 `claude mcp add cairn-knowledge -- cairn knowledge mcp`.
 
 ## 11. CLI and API for surfaces

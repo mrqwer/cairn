@@ -99,9 +99,12 @@ type Server struct {
 	budget   int
 }
 
+// logf writes one log entry to Log, redacted and stripped of terminal
+// controls: MCP hosts keep a server's stderr in their logs, and error text
+// can quote note content.
 func (s *Server) logf(format string, args ...any) {
 	if s.Log != nil {
-		fmt.Fprintf(s.Log, "cairn knowledge mcp: "+format+"\n", args...)
+		_, _ = io.WriteString(s.Log, "cairn knowledge mcp: "+clean(fmt.Sprintf(format, args...))+"\n")
 	}
 }
 
@@ -365,6 +368,9 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 					eof = true
 					continue
 				}
+				// Only the running call can be cancelled; a cancel for a
+				// request still queued is ignored (MCP allows it), and that
+				// request is answered.
 				if !f.big {
 					if id, ok := cancelOf(f.data); ok && bytes.Equal(id, req.id) {
 						cancelled = true

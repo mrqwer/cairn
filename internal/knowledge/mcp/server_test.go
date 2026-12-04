@@ -559,13 +559,141 @@ func TestMCPBusyIndexUsesLastManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := snapshot(t, e.root)
-	out := run(t, e.server(Scope{Project: "api"}), []byte(call(1, "knowledge_search", `{"query":"pgxpool"}`)))
-	rs := checkProtocol(t, out)
-	if rs[0].Result.IsError || !bytes.Contains(out, []byte(`"index_busy":true`)) || !bytes.Contains(out, []byte("api/pool.md")) {
-		t.Fatalf("busy: %s", out)
+	s := newSession(t, e.server(Scope{Project: "api"}))
+	defer s.close()
+	r := s.do(call(1, "knowledge_search", `{"query":"pgxpool"}`))
+	if r.Result.IsError || !bytes.Contains(r.Result.Structured, []byte(`"index_busy":true`)) || !bytes.Contains(r.Result.Structured, []byte("api/pool.md")) {
+		t.Fatalf("busy: %s", r.Result.Structured)
 	}
 	if snapshot(t, e.root) != before {
 		t.Fatal("vault changed")
+	}
+	// the writer finishes: the next refresh (2 s later) clears index_busy
+	_ = f.Close()
+	if r = s.do(call(2, "knowledge_search", `{"query":"pgxpool"}`)); !bytes.Contains(r.Result.Structured, []byte(`"index_busy":true`)) {
+		t.Fatal("refreshed before 2 s")
+	}
+	e.clock.add(2 * time.Second)
+	if r = s.do(call(3, "knowledge_search", `{"query":"pgxpool"}`)); bytes.Contains(r.Result.Structured, []byte("index_busy")) {
+		t.Fatalf("index_busy not reset: %s", r.Result.Structured)
+	}
+}
+
+func TestMCPCancelledRefreshDoesNotMarkBusy(t *testing.T) {
+	e := newEnv(t)
+	srv := e.server(Scope{Project: "api"})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	srv.refresh(ctx)
+	if srv.busy || !srv.refreshed.IsZero() {
+		t.Fatalf("busy %v refreshed %v after a cancelled refresh", srv.busy, srv.refreshed)
+	}
+	srv.refresh(context.Background())
+	if srv.busy || srv.refreshed.IsZero() {
+		t.Fatalf("busy %v refreshed %v", srv.busy, srv.refreshed)
+	}
+}
+
+func TestMCPIntegralNumbersAccepted(t *testing.T) {
+	e := newEnv(t)
+	out := run(t, e.server(Scope{Project: "api"}), []byte(
+		call(1, "knowledge_get", `{"note":"pool-note","max_bytes":2048.0}`)+
+			call(2, "knowledge_search", `{"query":"pgxpool","limit":1e1}`)+
+			call(3, "knowledge_notes_for_path", `{"path":"internal/db/pool.go","line":15.000}`)+
+			call(4, "knowledge_list_stale", `{"limit":2E0}`)))
+	for _, r := range checkProtocol(t, out) {
+		if r.Error != nil || r.Result.IsError {
+			t.Fatalf("id %s rejected: %s", r.ID, out)
+		}
+	}
+	if !bytes.Contains(out, []byte("api/pool.md")) {
+		t.Fatalf("%s", out)
+	}
+}
+
+func TestMCPSecretAtMaxBytesBoundary(t *testing.T) {
+	e := newEnv(t)
+	// each secret starts after a space: the redactor needs a word boundary
+	// before a token (a glued token is a known redactor gap, not this cut)
+	var q strings.Builder
+	n := 0
+	for _, secret := range []string{ghToken, "password=" + password, "Bearer " + ghToken[4:]} {
+		for off := 1024 - len(secret) - 2; off <= 1024+2; off++ {
+			n++
+			e.put(fmt.Sprintf("b/n%03d.md", n), "# t\n"+strings.Repeat("a", off-len("# t\n")-1)+" "+secret+" tail\n")
+			q.WriteString(call(n, "knowledge_get", fmt.Sprintf(`{"note":"b/n%03d.md","max_bytes":1024}`, n)))
+		}
+	}
+	out := run(t, e.server(Scope{All: true}), []byte(q.String()))
+	rs := checkProtocol(t, out)
+	if len(rs) != n {
+		t.Fatalf("%d responses for %d calls", len(rs), n)
+	}
+	for _, r := range rs {
+		if r.Result.IsError {
+			t.Fatalf("id %s: %s", r.ID, r.Result.Content[0].Text)
+		}
+		var got struct {
+			Note struct{ Body string } `json:"note"`
+		}
+		if err := json.Unmarshal(r.Result.Structured, &got); err != nil || len(got.Note.Body) > 1024 {
+			t.Fatalf("id %s: %v, %d bytes", r.ID, err, len(got.Note.Body))
+		}
+	}
+	// no piece of a secret longer than 6 bytes survives the cut
+	for _, secret := range []string{ghToken[4:], password} {
+		for i := 0; i+6 <= len(secret); i++ {
+			if bytes.Contains(out, []byte(secret[i:i+6])) {
+				t.Fatalf("piece %q of a secret reached stdout", secret[i:i+6])
+			}
+		}
+	}
+}
+
+func TestMCPAbsolutePathIntoOtherProject(t *testing.T) {
+	e := newEnv(t)
+	webFile, webDir := filepath.Join(e.web, "internal/db/pool.go"), filepath.Join(e.web, "internal")
+	args := func(s string, a ...any) string { b, _ := json.Marshal(fmt.Sprintf(s, a...)); return string(b) }
+	q := call(1, "knowledge_notes_for_path", `{"path":`+args("%s", webFile)+`}`) +
+		call(2, "knowledge_notes_for_path", `{"path":`+args("%s", webDir)+`,"line":5}`) +
+		call(3, "knowledge_notes_for_path", `{"path":`+args("%s", webFile)+`,"project":"api"}`) +
+		call(4, "knowledge_search", `{"query":"pgxpool","path":`+args("%s", webFile)+`}`) +
+		call(5, "knowledge_search", `{"query":"pgxpool","project":"api","path":`+args("%s", webFile)+`}`) +
+		call(6, "knowledge_notes_for_path", `{"path":`+args("%s/../web/internal/db/pool.go", e.api)+`}`)
+	out := run(t, e.server(Scope{Project: "api"}), []byte(q))
+	for _, r := range checkProtocol(t, out) {
+		if r.Error == nil && !r.Result.IsError {
+			var s struct {
+				Hits  []json.RawMessage `json:"hits"`
+				Notes []json.RawMessage `json:"notes"`
+			}
+			_ = json.Unmarshal(r.Result.Structured, &s)
+			if len(s.Hits)+len(s.Notes) != 0 {
+				t.Fatalf("id %s returned notes: %s", r.ID, r.Result.Structured)
+			}
+		}
+	}
+	for _, leak := range []string{"WEBONLY", "web client", "web/secret.md", "web-note"} {
+		if bytes.Contains(out, []byte(leak)) {
+			t.Fatalf("%q leaked:\n%s", leak, out)
+		}
+	}
+	// the same path with --all does find the web note (the probe is meaningful)
+	out = run(t, e.server(Scope{All: true}), []byte(call(1, "knowledge_notes_for_path", `{"path":`+args("%s", webFile)+`}`)))
+	if !bytes.Contains(out, []byte("web/secret.md")) {
+		t.Fatalf("absolute path does not resolve with --all: %s", out)
+	}
+}
+
+func TestMCPLogsRedacted(t *testing.T) {
+	e := newEnv(t)
+	srv := e.server(Scope{Project: "api"})
+	srv.testHook = func(context.Context) { panic("boom password=" + password + " " + ghToken + "\x1b[31m") }
+	out := run(t, srv, []byte(call(1, "knowledge_search", `{"query":"x"}`)))
+	checkProtocol(t, out)
+	log := e.log.String()
+	if !strings.Contains(log, "boom") || strings.Contains(log, password) || strings.Contains(log, ghToken[4:]) || strings.Contains(log, "\x1b") {
+		t.Fatalf("log not redacted: %q", log)
 	}
 }
 

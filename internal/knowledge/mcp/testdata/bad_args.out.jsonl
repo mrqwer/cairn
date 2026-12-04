@@ -19,10 +19,12 @@
 {"jsonrpc":"2.0","id":19,"result":{"content":[{"text":"invalid arguments: argument \"line\": must be at least 1","type":"text"}],"isError":true}}
 {"jsonrpc":"2.0","id":20,"result":{"content":[{"text":"invalid arguments: missing required argument \"path\"","type":"text"}],"isError":true}}
 {"jsonrpc":"2.0","id":21,"result":{"content":[{"text":"invalid arguments: argument \"line\": must be at least 1","type":"text"}],"isError":true}}
-{"jsonrpc":"2.0","id":22,"result":{"content":[{"text":"invalid arguments: argument \"limit\": must be an integer","type":"text"}],"isError":true}}
+{"jsonrpc":"2.0","id":22,"result":{"content":[{"text":"invalid arguments: argument \"limit\": must be at most 50","type":"text"}],"isError":true}}
 {"jsonrpc":"2.0","id":23,"result":{"content":[{"text":"invalid arguments: arguments must be an object","type":"text"}],"isError":true}}
 {"jsonrpc":"2.0","id":24,"result":{"content":[{"text":"invalid arguments: arguments must be an object","type":"text"}],"isError":true}}
 {"jsonrpc":"2.0","id":25,"result":{"content":[{"text":"invalid arguments: missing required argument \"query\"","type":"text"}],"isError":true}}
-{"jsonrpc":"2.0","id":26,"result":{"content":[{"text":"invalid arguments: argument \"limit\": must be an integer","type":"text"}],"isError":true}}
+{"jsonrpc":"2.0","id":26,"result":{"content":[{"text":"invalid arguments: argument \"limit\": must be at most 50","type":"text"}],"isError":true}}
 {"jsonrpc":"2.0","id":27,"result":{"content":[{"text":"invalid arguments: argument \"path\": must be at most 4096 characters","type":"text"}],"isError":true}}
-{"jsonrpc":"2.0","id":28,"result":{"content":[{"text":"invalid arguments: argument \"max_bytes\": must be an integer","type":"text"}],"isError":true}}
+{"jsonrpc":"2.0","id":28,"result":{"content":[{"text":"invalid arguments: argument \"tags\": items must be non-empty strings of at most 200 characters","type":"text"}],"isError":true}}
+{"jsonrpc":"2.0","id":29,"result":{"content":[{"text":"invalid arguments: argument \"line\": must be at most 1073741824","type":"text"}],"isError":true}}
+{"jsonrpc":"2.0","id":30,"result":{"content":[{"text":"invalid arguments: argument \"max_bytes\": must be an integer","type":"text"}],"isError":true}}

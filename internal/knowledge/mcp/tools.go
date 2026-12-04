@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -76,7 +76,7 @@ func init() {
 				str("project", "Only notes of this project (must be in the server's scope).", 0, maxNameArg, false),
 				str("type", "Only notes of this type (decision, record, runbook, ...).", 0, maxNameArg, false),
 				str("path", "Only notes anchored to this path or a directory containing it (repo-relative, project:path or absolute).", 0, maxPathArg, false),
-				{"tags", map[string]any{"type": "array", "items": map[string]any{"type": "string", "maxLength": maxNameArg}, "maxItems": 10,
+				{"tags", map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1, "maxLength": maxNameArg}, "maxItems": 10,
 					"description": "Only notes with all of these tags."}, false},
 				{"stale", map[string]any{"type": "boolean", "description": "Only notes whose anchored code changed since they were written."}, false},
 				integer("limit", "Maximum number of hits.", 1, 50, 10),
@@ -107,7 +107,7 @@ func init() {
 			props: []prop{
 				str("path", "File or directory: repo-relative, project:path or absolute.", 1, maxPathArg, true),
 				str("project", "Project the path belongs to (must be in the server's scope).", 0, maxNameArg, false),
-				integer("line", "Only range anchors containing this line (file and directory anchors always count).", 1, 0, 0),
+				integer("line", "Only range anchors containing this line (file and directory anchors always count).", 1, maxLineArg, 0),
 			},
 			run: (*Server).notesForPath,
 		},
@@ -208,18 +208,21 @@ func check(p prop, v json.RawMessage) error {
 			return fmt.Errorf("must be at most %d characters", max)
 		}
 	case "integer":
-		n, err := strconv.ParseInt(string(v), 10, 64)
-		if err != nil {
+		// JSON Schema "integer" is any number with a zero fraction, so
+		// 2048.0 and 1e3 are integers; 1.5 and "10" are not.
+		if len(v) == 0 || (v[0] != '-' && (v[0] < '0' || v[0] > '9')) {
 			return errors.New("must be an integer")
 		}
-		if min, ok := intOf(p.schema, "minimum"); ok && n < int64(min) {
+		f, _, err := big.ParseFloat(string(v), 10, 256, big.ToNearestEven)
+		if err != nil || !f.IsInt() {
+			return errors.New("must be an integer")
+		}
+		min, _ := intOf(p.schema, "minimum")
+		max, _ := intOf(p.schema, "maximum")
+		if f.Cmp(big.NewFloat(float64(min))) < 0 {
 			return fmt.Errorf("must be at least %d", min)
 		}
-		max, ok := intOf(p.schema, "maximum")
-		if !ok {
-			max = maxLineArg
-		}
-		if n > int64(max) {
+		if f.Cmp(big.NewFloat(float64(max))) > 0 {
 			return fmt.Errorf("must be at most %d", max)
 		}
 	case "boolean":
@@ -249,10 +252,13 @@ func (a args) str(k string) string {
 	return s
 }
 
+// int is a validated integer argument (check accepted it, so it is
+// integral and within the schema's bounds).
 func (a args) int(k string, def int) int {
 	if v, ok := a[k]; ok {
-		n, _ := strconv.Atoi(string(v))
-		return n
+		f, _, _ := big.ParseFloat(string(v), 10, 256, big.ToNearestEven)
+		n, _ := f.Int64()
+		return int(n)
 	}
 	return def
 }
@@ -284,7 +290,8 @@ func (s *Server) call(ctx context.Context, t tool, raw json.RawMessage) any {
 
 // refresh updates the index at most every MinRefresh. A busy index (a
 // writer holds the lock) or a failed refresh leaves the last complete
-// manifest in use, and results say index_busy.
+// manifest in use, and results say index_busy until the next successful
+// refresh. A refresh cut short by a cancelled call changes nothing.
 func (s *Server) refresh(ctx context.Context) {
 	now := s.now()
 	every := s.MinRefresh
@@ -297,8 +304,10 @@ func (s *Server) refresh(ctx context.Context) {
 	st := s.Store
 	st.NoRefresh = false
 	rep, err := st.Refresh(ctx)
-	s.refreshed = now
 	switch {
+	case err != nil && ctx.Err() != nil:
+		// a cancelled call says nothing about the index: retry next call
+		return
 	case err != nil:
 		s.logf("refresh: %v; using the last complete index", err)
 		s.busy = true
@@ -308,6 +317,7 @@ func (s *Server) refresh(ctx context.Context) {
 	default:
 		s.busy = false
 	}
+	s.refreshed = now
 }
 
 // message is the one-line tool error for err; unexpected errors are logged
