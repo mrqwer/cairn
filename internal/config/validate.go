@@ -88,6 +88,19 @@ func (c *Config) validateAgents() []FieldError {
 			errs = append(errs, FieldError{"knowledge.root", fmt.Sprintf("%q must be an absolute clean path or start with ~/", r)})
 		}
 	}
+	if c.Knowledge.StaleLines < 1 {
+		errs = append(errs, FieldError{"knowledge.stale_lines", fmt.Sprintf("%d must be at least 1", c.Knowledge.StaleLines)})
+	}
+	for _, g := range c.Knowledge.Ignore {
+		switch {
+		case strings.TrimSpace(g) == "":
+			errs = append(errs, FieldError{"knowledge.ignore", "a pattern is empty or blank"})
+		case strings.HasPrefix(g, "!"):
+			errs = append(errs, FieldError{"knowledge.ignore", fmt.Sprintf("%q: negation (!) is not supported", g)})
+		case strings.HasPrefix(g, "/") || strings.HasPrefix(g, "~/"):
+			errs = append(errs, FieldError{"knowledge.ignore", fmt.Sprintf("%q: patterns are relative to the root, not absolute", g)})
+		}
+	}
 	if c.Agents.MaxRunning < 0 {
 		errs = append(errs, FieldError{"agents.max_running", fmt.Sprintf("%d is negative (0 is no limit)", c.Agents.MaxRunning)})
 	}

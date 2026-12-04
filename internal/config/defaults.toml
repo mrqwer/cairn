@@ -25,6 +25,8 @@ gate_banned = []
 
 [knowledge]
 root = ""
+ignore = []
+stale_lines = 10
 
 [agents]
 max_running = 4

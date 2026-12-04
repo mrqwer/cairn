@@ -21,9 +21,15 @@ type Config struct {
 // Knowledge configures where finish records are written for the
 // knowledge module.
 type Knowledge struct {
-	// Root is the directory of records, <root>/<project>/<slug>.md; empty
-	// is <State>/records; "~/" is the home directory.
+	// Root is the directory of notes; empty is <Data>/knowledge (or the
+	// old <State>/records while that is all there is); "~/" is the home
+	// directory.
 	Root string `toml:"root"`
+	// Ignore are gitignore-style globs relative to the root that the walk
+	// skips.
+	Ignore []string `toml:"ignore"`
+	// StaleLines is the line distance after which an anchor counts as moved.
+	StaleLines int `toml:"stale_lines"`
 }
 
 // Tasks configures cairn task new, review and finish.

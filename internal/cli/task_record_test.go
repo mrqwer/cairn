@@ -31,7 +31,9 @@ func draftPath(t *testing.T, dir string) string {
 	return filepath.Join(dir, "state/cairn/agents/drafts", loadTaskFiles(t)[0].ID+".md")
 }
 
-func recordPath(dir string) string { return filepath.Join(dir, "state/cairn/records/api/fix-login.md") }
+func recordPath(dir string) string {
+	return filepath.Join(dir, "data/cairn/knowledge/api/fix-login.md")
+}
 
 func TestFinishPrintsAndSavesDraftFromTheDiff(t *testing.T) {
 	dir, _, _ := taskTestEnv(t)
@@ -194,7 +196,7 @@ func TestRecordCyrillicTitle(t *testing.T) {
 	}
 	text := "Цель: починить вход.\nИзменено: docs/заметка.md.\nПроверка: go test ./...\n"
 	mustRun(t, text, "task", "record", tk.Slug, "--text-file", "-")
-	b, err := os.ReadFile(filepath.Join(dir, "state/cairn/records/api", tk.Slug+".md"))
+	b, err := os.ReadFile(filepath.Join(dir, "data/cairn/knowledge/api", tk.Slug+".md"))
 	if err != nil || !strings.Contains(string(b), "anchors:\n  - docs/заметка.md\n") {
 		t.Fatalf("%v\n%s", err, b)
 	}

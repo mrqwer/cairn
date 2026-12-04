@@ -353,3 +353,38 @@ func TestGlobalRiskAcknowledgementRefused(t *testing.T) {
 		t.Fatalf("a global i_understand_the_risk must be an error, got %v", err)
 	}
 }
+
+func TestConfigKnowledgeKeys(t *testing.T) {
+	root := fsx.Root{Dir: t.TempDir()}
+	cfg, _, err := config.Load(root, testDirs, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Knowledge.Ignore) != 0 || cfg.Knowledge.StaleLines != 10 {
+		t.Fatalf("defaults %+v", cfg.Knowledge)
+	}
+	if v, ok := cfg.Value("knowledge.stale_lines"); !ok || v != "10" {
+		t.Fatalf("stale_lines %q %v", v, ok)
+	}
+	cfg = loadUser(t, "[knowledge]\nignore = [\"Archive/\", \"**/*.draft.md\"]\nstale_lines = 3\n")
+	if errs := cfg.Validate(); len(errs) != 0 {
+		t.Fatalf("valid refused: %v", errs)
+	}
+	if v, ok := cfg.Value("knowledge.ignore"); !ok || v != "Archive/, **/*.draft.md" {
+		t.Fatalf("ignore %q %v", v, ok)
+	}
+	if out, err := config.Explain(cfg, config.Provenance{}, "knowledge.stale_lines"); err != nil || !strings.HasPrefix(out, "3") {
+		t.Fatalf("explain %q %v", out, err)
+	}
+	keys0 := strings.Join(config.Keys(), " ")
+	if !strings.Contains(keys0, "knowledge.ignore") || !strings.Contains(keys0, "knowledge.stale_lines") {
+		t.Fatalf("keys %s", keys0)
+	}
+	for _, bad := range []string{"stale_lines = 0", "ignore = [\"!x\"]", "ignore = [\"\"]", "ignore = [\"/abs\"]"} {
+		cfg = loadUser(t, "[knowledge]\n"+bad+"\n")
+		got := keys(cfg.Validate())
+		if !got["knowledge.stale_lines"] && !got["knowledge.ignore"] {
+			t.Errorf("%s accepted: %v", bad, got)
+		}
+	}
+}
