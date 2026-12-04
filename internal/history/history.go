@@ -3,8 +3,9 @@
 //
 // The AllowedRoots guard is defence in depth for a user-owned config
 // directory: paths are cleaned and must be strict descendants of a root, but
-// symlinked intermediate directories inside the roots are followed, and a
-// root of "/" allows everything. Undo and Restore write files with mode 0644.
+// symlinked intermediate directories inside the roots are followed (except
+// below a Confined root), and a root of "/" allows everything. Undo and
+// Restore write new files with mode 0644.
 package history
 
 import (
@@ -62,12 +63,18 @@ type Event struct {
 
 // Store is an append-only JSONL history file at Path under Root (mode 0600).
 // Undo and Restore only write paths inside AllowedRoots; with none, they
-// refuse every path.
+// refuse every path. Below a Confined root (the knowledge root, which may be
+// a synced vault other programs write to) they read, write and remove
+// relative to that root without following any symlink inside it.
 type Store struct {
 	Root         fsx.Root
 	Path         string
 	AllowedRoots []string
+	Confined     []string
 }
+
+// maxConfinedRead bounds a snapshot read below a confined root.
+const maxConfinedRead = 64 << 20
 
 // header is the cheap per-line view used to scan the file without
 // materialising snapshots.
@@ -294,8 +301,30 @@ func (s Store) checkPaths(e Event) (Event, error) {
 	return e, nil
 }
 
+// confined returns the confined root p lies strictly below (the longest
+// one) and p relative to it.
+func (s Store) confined(p string) (base, rel string, ok bool) {
+	for _, r := range s.Confined {
+		r = filepath.Clean(r)
+		if rest, found := strings.CutPrefix(p, strings.TrimSuffix(r, "/")+"/"); found && rest != "" && len(r) > len(base) {
+			base, rel, ok = r, rest, true
+		}
+	}
+	return s.Root.Path(base), rel, ok
+}
+
 // current reads the file's present content and existence.
 func (s Store) current(p string) ([]byte, bool, error) {
+	if base, rel, ok := s.confined(p); ok {
+		b, _, err := s.Root.ReadFileBeneath(base, rel, maxConfinedRead)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		return b, true, nil
+	}
 	b, err := s.Root.ReadFile(p)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
@@ -307,6 +336,17 @@ func (s Store) current(p string) ([]byte, bool, error) {
 }
 
 func (s Store) put(p string, data []byte, exists bool) error {
+	if base, rel, ok := s.confined(p); ok {
+		if !exists {
+			return s.Root.RemoveBeneath(base, rel)
+		}
+		// The root itself is trusted (configured by the user); only what
+		// lies below it is confined.
+		if err := os.MkdirAll(base, 0o755); err != nil {
+			return err
+		}
+		return s.Root.WriteAtomicBeneath(base, rel, data, 0o644)
+	}
 	if !exists {
 		return s.Root.Remove(p)
 	}

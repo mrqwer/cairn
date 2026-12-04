@@ -4,7 +4,11 @@ package knowledge
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -257,6 +261,8 @@ func unquote(s string) string {
 						b.WriteByte('\n')
 					case 't':
 						b.WriteByte('\t')
+					case 'r':
+						b.WriteByte('\r')
 					default:
 						b.WriteByte(in[i])
 					}
@@ -309,4 +315,245 @@ func splitInline(s string) ([]string, bool) {
 	}
 	flush()
 	return items, true
+}
+
+// KV is one frontmatter key cairn writes.
+type KV struct {
+	Name  string
+	Value Value
+}
+
+// ErrFrontmatterTooLarge means a write would push the frontmatter past the
+// reader's limits (16 KiB, 400 lines), so it could not be read back.
+var ErrFrontmatterTooLarge = errors.New("frontmatter too large")
+
+func validKeyName(n string) bool {
+	if n == "" || !isKeyStart(n[0]) {
+		return false
+	}
+	for i := 1; i < len(n); i++ {
+		if !isKeyChar(n[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// SetKeys is a surgical frontmatter write: it replaces only the lines of the
+// keys in set (their first occurrence, a block list's item lines included),
+// appends the missing ones in set order before the closing "---", and removes
+// every occurrence of the keys in del. Every other byte (BOM, line endings,
+// foreign keys, comments, order, body) is kept. Data without a frontmatter
+// block (including an unclosed one) gets a new block at the start, after the
+// BOM; new lines end in CRLF when the first line does. The result is read
+// back and must yield exactly the set values.
+func SetKeys(data []byte, set []KV, del []string) ([]byte, error) {
+	setm := map[string]bool{}
+	for _, k := range set {
+		if !validKeyName(k.Name) {
+			return nil, fmt.Errorf("invalid frontmatter key %q", k.Name)
+		}
+		if setm[k.Name] {
+			return nil, fmt.Errorf("frontmatter key %q set twice", k.Name)
+		}
+		setm[k.Name] = true
+	}
+	delm := map[string]bool{}
+	for _, d := range del {
+		if !validKeyName(d) {
+			return nil, fmt.Errorf("invalid frontmatter key %q", d)
+		}
+		if setm[d] {
+			return nil, fmt.Errorf("frontmatter key %q both set and deleted", d)
+		}
+		delm[d] = true
+	}
+	fm := ParseFrontmatter(data)
+	start := 0
+	if fm.BOM {
+		start = len(bomBytes)
+	}
+	var out bytes.Buffer
+	out.Grow(len(data) + 256)
+	out.Write(data[:start])
+	if !fm.Present {
+		_, _, crlf := nextLine(data[start:])
+		eol := eolOf(crlf)
+		out.WriteString("---" + eol)
+		for _, k := range set {
+			out.WriteString(renderKey(k, eol))
+		}
+		out.WriteString("---" + eol)
+		out.Write(data[start:])
+	} else {
+		eol := eolOf(fm.CRLF)
+		segs := splitRaw(data[start:fm.BodyOffset])
+		if len(segs) != len(fm.Lines)+2 {
+			return nil, errors.New("frontmatter: internal line count mismatch")
+		}
+		replace := map[int]string{}
+		drop := map[int]bool{}
+		done := map[string]bool{}
+		for _, k := range fm.Keys {
+			hit := delm[k.Name]
+			if setm[k.Name] && !done[k.Name] {
+				done[k.Name] = true
+				hit = true
+				for _, kv := range set {
+					if kv.Name == k.Name {
+						replace[k.First] = renderKey(kv, eol)
+					}
+				}
+			}
+			if hit {
+				for i := k.First; i <= k.Last; i++ {
+					drop[i] = true
+				}
+			}
+		}
+		out.Write(segs[0])
+		for i := range fm.Lines {
+			if r, ok := replace[i]; ok {
+				out.WriteString(r)
+			}
+			if !drop[i] {
+				out.Write(segs[i+1])
+			}
+		}
+		for _, k := range set {
+			if !done[k.Name] {
+				out.WriteString(renderKey(k, eol))
+			}
+		}
+		out.Write(segs[len(segs)-1])
+		out.Write(data[fm.BodyOffset:])
+	}
+	b := out.Bytes()
+	got := ParseFrontmatter(b)
+	if !got.Present {
+		return nil, ErrFrontmatterTooLarge
+	}
+	for _, k := range set {
+		if v, ok := got.Get(k.Name); !ok || !equalValue(v, k.Value) {
+			return nil, fmt.Errorf("frontmatter key %q cannot be written", k.Name)
+		}
+	}
+	for _, d := range del {
+		if _, ok := got.Get(d); ok {
+			return nil, fmt.Errorf("frontmatter key %q cannot be removed", d)
+		}
+	}
+	return b, nil
+}
+
+func eolOf(crlf bool) string {
+	if crlf {
+		return "\r\n"
+	}
+	return "\n"
+}
+
+// splitRaw splits b into lines that keep their terminators.
+func splitRaw(b []byte) [][]byte {
+	var out [][]byte
+	for len(b) > 0 {
+		i := bytes.IndexByte(b, '\n')
+		if i < 0 {
+			out = append(out, b)
+			break
+		}
+		out = append(out, b[:i+1])
+		b = b[i+1:]
+	}
+	return out
+}
+
+func equalValue(a, b Value) bool {
+	if a.IsList != b.IsList {
+		return false
+	}
+	if !a.IsList {
+		return a.Scalar == b.Scalar
+	}
+	if len(a.List) != len(b.List) {
+		return false
+	}
+	for i := range a.List {
+		if a.List[i] != b.List[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// renderKey writes one key: a scalar on its line, a list inline when every
+// item is simple (anchors always as a block list, one per line).
+func renderKey(k KV, eol string) string {
+	v := k.Value
+	if !v.IsList {
+		return k.Name + ": " + scalarText(v.Scalar) + eol
+	}
+	if len(v.List) == 0 {
+		return k.Name + ": []" + eol
+	}
+	inline := k.Name != "anchors"
+	for _, it := range v.List {
+		if !inlineOK(it) {
+			inline = false
+		}
+	}
+	if inline {
+		return k.Name + ": [" + strings.Join(v.List, ", ") + "]" + eol
+	}
+	var b strings.Builder
+	b.WriteString(k.Name + ":" + eol)
+	for _, it := range v.List {
+		b.WriteString("  - " + scalarText(it) + eol)
+	}
+	return b.String()
+}
+
+// plainOK reports whether s reads back as itself when written unquoted, as
+// a scalar value or a block list item.
+func plainOK(s string) bool {
+	if s == "" || !utf8.ValidString(s) || strings.TrimSpace(s) != s {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(s)
+	if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("/._~", r) {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return false
+		}
+	}
+	return !strings.Contains(s, " #") && !strings.Contains(s, ": ") && !strings.HasSuffix(s, ":")
+}
+
+func inlineOK(s string) bool { return plainOK(s) && !strings.ContainsAny(s, ",[]{}\"'") }
+
+func scalarText(s string) string {
+	if plainOK(s) {
+		return s
+	}
+	var b strings.Builder
+	b.WriteByte('"')
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '"', '\\':
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		case '\n':
+			b.WriteString("\\n")
+		case '\r':
+			b.WriteString("\\r")
+		case '\t':
+			b.WriteString("\\t")
+		default:
+			b.WriteByte(c)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }

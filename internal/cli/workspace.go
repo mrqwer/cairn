@@ -183,8 +183,10 @@ func historyStore(d xdg.Dirs) history.Store {
 	if cfg, _, err := config.Load(wsRoot, d, os.Getenv); err == nil && len(cfg.Validate()) == 0 {
 		configured = cfg.Knowledge.Root
 	}
-	roots := append([]string{projectsDir(d), agentStore(d).CuratedDir(), task.Dir(d)}, knowledge.HistoryRoots(d, configured)...)
-	return history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots}
+	kroots := knowledge.HistoryRoots(d, configured)
+	roots := append([]string{projectsDir(d), agentStore(d).CuratedDir(), task.Dir(d)}, kroots...)
+	// Knowledge roots are confined: undo never follows a symlink below them.
+	return history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots, Confined: kroots}
 }
 
 // prompting is true while ask waits for an answer; main does not announce
