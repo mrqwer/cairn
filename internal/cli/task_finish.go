@@ -349,7 +349,7 @@ func finishTask(cmd *cobra.Command, e *agentsEnv, st taskSettings, t task.Task, 
 	if fc, err := task.FinishCommit(g, t, mode); err == nil {
 		t.FinishCommit = fc
 	} else {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: the finish commit is unknown (%v); task record will use the base HEAD\n", err)
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), finishCommitNote(err))
 	}
 	t.Status = task.StatusDone
 	if mode == task.ModeAbandon {
@@ -368,6 +368,14 @@ func finishTask(cmd *cobra.Command, e *agentsEnv, st taskSettings, t task.Task, 
 		offerRecord(cmd, e, t, info)
 	}
 	return nil
+}
+
+// finishCommitNote says that the finish commit is unknown and what task
+// record falls back to (knowledge.RecordBaseline); git's message is
+// printed safely.
+func finishCommitNote(err error) string {
+	return "note: the finish commit is unknown (" + ui.SafeLine(err.Error()) +
+		"); task record will use the branch tip while the branch exists, else the base HEAD"
 }
 
 // printFinishPlan shows the steps before anything runs.

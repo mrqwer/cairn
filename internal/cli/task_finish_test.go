@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -647,5 +648,15 @@ func TestPRToolTimeout(t *testing.T) {
 	}
 	if taskStatus(t) != task.StatusOpen {
 		t.Fatalf("status %s", taskStatus(t))
+	}
+}
+
+func TestFinishCommitNoteIsSafeAndAccurate(t *testing.T) {
+	n := finishCommitNote(errors.New("git rev-parse: bad \x1b[31mref\x1b]0;x\x07\nnext"))
+	if strings.ContainsAny(n, "\x1b\x07\n") {
+		t.Fatalf("unescaped: %q", n)
+	}
+	if !strings.Contains(n, "branch tip while the branch exists, else the base HEAD") {
+		t.Fatalf("%q", n)
 	}
 }

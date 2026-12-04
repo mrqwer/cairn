@@ -251,33 +251,123 @@ func TestPrepareRecordNoTraversal(t *testing.T) {
 }
 
 func TestRecordBaselineFallbacks(t *testing.T) {
-	r, base := recordRepo(t)
-	g := task.Git{R: execx.OSRunner{}, Dir: r.Dir}
-	r.git("branch", "task/fix-login")
-	r.git("switch", "-q", "task/fix-login")
-	r.write("b.go", "package b\n")
-	tip := r.commit("on the branch")
-	r.git("switch", "-q", "main")
-
+	gone := strings.Repeat("ab", 20)
 	for _, c := range []struct {
-		name, finish, deleteBranch string
-		wantCommit, wantSource     string
+		name, finish string
+		deleteBranch bool
+		want         string // "finish", "tip" or "base"
+		wantSource   string
 	}{
-		{"finish commit", base, "", base, "finish commit"},
-		{"branch tip", "", "", tip, "branch tip"},
-		{"base HEAD", "", "task/fix-login", base, "base HEAD"},
-		{"finish commit gone", strings.Repeat("ab", 20), "", base, "base HEAD"},
+		{"finish commit", "finish", false, "base", "finish commit"},
+		{"branch tip", "", false, "tip", "branch tip"},
+		{"base HEAD", "", true, "base", "base HEAD"},
+		{"finish commit gone, branch kept", gone, false, "tip", "branch tip"},
+		{"finish commit gone, branch deleted", gone, true, "base", "base HEAD"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if c.deleteBranch != "" {
-				r.git("branch", "-q", "-D", c.deleteBranch)
+			// A repo of its own per case: no case depends on another.
+			r, base := recordRepo(t)
+			g := task.Git{R: execx.OSRunner{}, Dir: r.Dir}
+			r.git("branch", "task/fix-login")
+			r.git("switch", "-q", "task/fix-login")
+			r.write("b.go", "package b\n")
+			tip := r.commit("on the branch")
+			r.git("switch", "-q", "main")
+			if c.deleteBranch {
+				r.git("branch", "-q", "-D", "task/fix-login")
 			}
 			tk := recTask(r.Dir)
 			tk.FinishCommit = c.finish
+			if c.finish == "finish" {
+				tk.FinishCommit = base
+			}
+			want := map[string]string{"base": base, "tip": tip}[c.want]
 			commit, source := RecordBaseline(g, tk)
-			if commit != c.wantCommit || source != c.wantSource {
-				t.Fatalf("got %s (%s), want %s (%s)", commit, source, c.wantCommit, c.wantSource)
+			if commit != want || source != c.wantSource {
+				t.Fatalf("got %s (%s), want %s (%s)", commit, source, want, c.wantSource)
 			}
 		})
+	}
+}
+
+// A baseline that cannot be taken never refuses the record: the anchors are
+// written without a baseline (state unknown) and named in the messages.
+func TestPrepareRecordKeepsUnbaselinedAnchors(t *testing.T) {
+	empty := newTestRepo(t) // no commits
+	empty.write("internal/db/pool.go", "package db\n")
+	s, h := writeStore(t, Project{ID: "demo", Root: empty.Dir})
+	e, err := PrepareRecord(context.Background(), s, recTask(empty.Dir), nil, goodRecordText, "")
+	if err != nil {
+		t.Fatalf("record refused: %v", err)
+	}
+	if !strings.Contains(strings.Join(e.Messages, "\n"), "unbaselined: internal/db/pool.go") {
+		t.Fatalf("messages %q", e.Messages)
+	}
+	apply(t, s, h, e)
+	n := ParseNote(e.Ref, []byte(readNote(t, s, e.Ref)), FileMeta{}, []string{"demo"})
+	if len(n.Anchors) == 0 {
+		t.Fatalf("anchors dropped:\n%s", readNote(t, s, e.Ref))
+	}
+	for _, a := range n.Anchors {
+		if a.State != "unknown" || a.Commit != "" {
+			t.Fatalf("anchor %+v", a)
+		}
+	}
+}
+
+// A task in a repo that is not the project's primary repo (task --repo):
+// the finish commit and the baselines come from the task's repo.
+func TestPrepareRecordUsesTheTasksRepo(t *testing.T) {
+	primary, _ := recordRepo(t)
+	other := &testRepo{t: t, Dir: t.TempDir()}
+	other.git("init", "-q", "-b", "main")
+	other.write("internal/db/pool.go", "package db // other\n")
+	finish := other.commit("other")
+	s, h := writeStore(t, Project{ID: "demo", Root: primary.Dir})
+	e, err := PrepareRecord(context.Background(), s, recTask(other.Dir), nil, goodRecordText, finish)
+	if err != nil {
+		t.Fatalf("record refused: %v", err)
+	}
+	apply(t, s, h, e)
+	fm := ParseFrontmatter([]byte(readNote(t, s, e.Ref)))
+	a, err := ParseAnchor(list(fm, "anchors")[0])
+	if err != nil || a.Commit != finish || a.Object != other.git("rev-parse", finish+":internal/db/pool.go") {
+		t.Fatalf("anchor %+v %v", a, err)
+	}
+}
+
+// An unregistered project keeps its anchors, as bare paths (unknown).
+func TestPrepareRecordUnregisteredProjectKeepsAnchors(t *testing.T) {
+	r, finish := recordRepo(t)
+	s, h := writeStore(t) // no projects
+	e := prepRecord(t, s, recTask(r.Dir), nil, goodRecordText, finish)
+	apply(t, s, h, e)
+	got := readNote(t, s, e.Ref)
+	if !strings.Contains(got, "anchors:\n  - internal/db/pool.go\n") {
+		t.Fatalf("anchors not kept bare:\n%s", got)
+	}
+	if !strings.Contains(strings.Join(e.Messages, "\n"), "not registered") {
+		t.Fatalf("messages %q", e.Messages)
+	}
+}
+
+// A hand-written note of the same task that is not its record is never
+// overwritten by a redo.
+func TestPrepareRecordRefusesSameTaskNonRecord(t *testing.T) {
+	r, finish := recordRepo(t)
+	s, _ := writeStore(t, Project{ID: "demo", Root: r.Dir})
+	for _, body := range []string{
+		"---\ncairn: 1\nid: 01JNOTEID00000000000000000\ntype: decision\ntask: " + recTaskID + "\n---\nmy decision\n",
+		"---\ncairn: 1\nid: 01JNOTEID00000000000000000\ntask: " + recTaskID + "\n---\nno type\n",
+		"---\ntask: " + recTaskID + "\n---\nforeign, not a legacy record (no anchors)\n",
+	} {
+		put(t, s.Root.Resolved, "demo/fix-login.md", body)
+		_, err := PrepareRecord(context.Background(), s, recTask(r.Dir), nil, goodRecordText, finish)
+		if err == nil || !strings.Contains(err.Error(), "not overwritten") {
+			t.Fatalf("%q: %v", body, err)
+		}
+		if readNote(t, s, "demo/fix-login.md") != body {
+			t.Fatal("changed")
+		}
 	}
 }

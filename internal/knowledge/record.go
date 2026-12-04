@@ -108,15 +108,12 @@ func PrepareRecord(ctx context.Context, s Store, t task.Task, convIDs []string, 
 		return Edit{}, fmt.Errorf("%s: %w", ui.SafeLine(rel), ErrTooLarge)
 	}
 	fm := ParseFrontmatter(before)
-	if exists && scalar(fm, "task") != t.ID {
-		return Edit{}, fmt.Errorf("%s exists and is not a record of task %s; not overwritten",
+	if exists && !isRecordOf(rel, before, fm, t.ID) {
+		return Edit{}, fmt.Errorf("%s exists and is not the record of task %s (only a type: record note of the task, or an M2 record, is replaced); not overwritten",
 			ui.SafeLine(filepath.Join(s.Root.Path, filepath.FromSlash(rel))), t.ID)
 	}
 
-	anchors, msgs, err := s.recordAnchors(ctx, t, text, commit)
-	if err != nil {
-		return Edit{}, err
-	}
+	anchors, msgs := s.recordAnchors(ctx, t, text, commit)
 	managed := exists && isManaged(fm)
 	id := scalar(fm, "id")
 	if !managed || !ValidNoteID(id) {
@@ -175,9 +172,11 @@ func PrepareRecord(ctx context.Context, s Store, t task.Task, convIDs []string, 
 	return e, nil
 }
 
-// recordAnchors are the anchors of a record text, baselined at commit,
-// with a message for each reference that is not anchored.
-func (s Store) recordAnchors(ctx context.Context, t task.Task, text, commit string) ([]string, []string, error) {
+// recordAnchors are the anchors of a record text, baselined at commit in
+// the task's repo, with a message for each reference not anchored (absent
+// at commit: left out) or unbaselined (unregistered project, git failure:
+// kept without a baseline, so it reads as unknown).
+func (s Store) recordAnchors(ctx context.Context, t task.Task, text, commit string) ([]string, []string) {
 	var as []Anchor
 	var msgs []string
 	for _, ref := range task.Anchors(text, t.Repos[0].Branch) {
@@ -189,17 +188,31 @@ func (s Store) recordAnchors(ctx context.Context, t task.Task, text, commit stri
 		as = append(as, a)
 	}
 	if len(as) == 0 {
-		return nil, msgs, nil
+		return nil, msgs
 	}
-	if _, ok := s.project(t.Project); !ok {
-		for _, a := range as {
-			msgs = append(msgs, "not anchored: "+a.Target()+": project "+t.Project+" is not registered")
+	bare := func(why string) []string {
+		out := make([]string, len(as))
+		for i, a := range as {
+			out[i] = a.String()
+			msgs = append(msgs, "unbaselined: "+a.Target()+": "+why)
 		}
-		return nil, msgs, nil
+		return out
 	}
-	done, missing, err := s.Baseline(ctx, as, t.Project, commit)
+	p, ok := s.project(t.Project)
+	if !ok {
+		out := bare("project " + t.Project + " is not registered")
+		return out, msgs
+	}
+	// The anchors are taken in the task's own repo (a task may live in a
+	// repo other than the project's primary one), where its commit is.
+	bs := s
+	bs.Projects = append([]Project{{ID: p.ID, Root: t.Repos[0].Repo, Worktrees: p.Worktrees}}, s.Projects...)
+	done, missing, err := bs.Baseline(ctx, as, t.Project, commit)
 	if err != nil {
-		return nil, nil, fmt.Errorf("anchors of the record: %w", err)
+		// Never a reason to lose the record: the anchors are kept without
+		// a baseline (state unknown; cairn knowledge confirm fixes it).
+		out := bare(oneLine(err.Error()))
+		return out, msgs
 	}
 	out := make([]string, len(done))
 	for i, a := range done {
@@ -208,5 +221,21 @@ func (s Store) recordAnchors(ctx context.Context, t task.Task, text, commit stri
 	for _, m := range missing {
 		msgs = append(msgs, "not anchored: "+m)
 	}
-	return out, msgs, nil
+	return out, msgs
 }
+
+// isRecordOf reports whether a note is the record of task id: a managed
+// note of that task with type record, or a legacy M2 record of it. Any
+// other note (a decision of the task, a hand-written note) is not.
+func isRecordOf(rel string, data []byte, fm Frontmatter, id string) bool {
+	if scalar(fm, "task") != id {
+		return false
+	}
+	if isManaged(fm) {
+		return scalar(fm, "type") == TypeRecord
+	}
+	n := ParseNote(rel, data, FileMeta{}, nil)
+	return n.Managed && n.Type == TypeRecord
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
