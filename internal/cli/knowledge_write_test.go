@@ -343,3 +343,164 @@ func TestWriteVerbsJSON(t *testing.T) {
 		t.Fatalf("%s", out)
 	}
 }
+
+type readHook struct {
+	r  io.Reader
+	fn func()
+}
+
+func (h *readHook) Read(p []byte) (int, error) {
+	if h.fn != nil {
+		h.fn()
+		h.fn = nil
+	}
+	return h.r.Read(p)
+}
+
+func runIn(t *testing.T, in io.Reader, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	cmd := NewRootCmd()
+	var o, e strings.Builder
+	cmd.SetOut(&o)
+	cmd.SetErr(&e)
+	cmd.SetIn(in)
+	cmd.SetArgs(args)
+	err = cmd.Execute()
+	return o.String(), e.String(), err
+}
+
+func TestEditEmptyFileRefused(t *testing.T) {
+	_, root := kbEnv(t)
+	managed := "---\ncairn: 1\nid: 01JDQ8ABCDEFGHJKMNPQRSTVWX\ntitle: M\n---\nbody\n"
+	kbPut(t, root, "m.md", managed)
+	kbPut(t, root, "f.md", "foreign\n")
+	for ref, orig := range map[string]string{"m": managed, "f": "foreign\n"} {
+		fakeEditor(t, func(p string) error { return os.WriteFile(p, []byte(" \n\n"), 0o600) })
+		_, err := runHost(t, "", "knowledge", "edit", ref)
+		if err == nil || !strings.Contains(err.Error(), "your edit is kept at") {
+			t.Fatalf("%s: %v", ref, err)
+		}
+		if got := kbRead(t, root, ref+".md"); got != orig {
+			t.Fatalf("%s changed: %q", ref, got)
+		}
+	}
+}
+
+func TestRmAndAdoptBoundToReadContent(t *testing.T) {
+	_, root := kbEnv(t)
+	interactive = func(io.Reader) bool { return true }
+	for _, verb := range []string{"rm", "adopt"} {
+		kbPut(t, root, "f.md", "original\n")
+		in := &readHook{r: strings.NewReader("y\n"), fn: func() { kbPut(t, root, "f.md", "replaced meanwhile\n") }}
+		_, _, err := runIn(t, in, "knowledge", verb, "f")
+		if err == nil || !strings.Contains(err.Error(), "changed") {
+			t.Fatalf("%s: %v", verb, err)
+		}
+		if got := kbRead(t, root, "f.md"); got != "replaced meanwhile\n" {
+			t.Fatalf("%s touched the replaced note: %q", verb, got)
+		}
+	}
+}
+
+func TestAddBadFlagsRefusedBeforeEditor(t *testing.T) {
+	kbEnv(t)
+	fakeEditor(t, func(string) error { t.Fatal("editor opened"); return nil })
+	for _, args := range [][]string{{"--type", "bogus"}, {"--path", "../x.md"}, {"--project", "nope"}} {
+		if _, err := runHost(t, "", append([]string{"knowledge", "add", "T"}, args...)...); err == nil {
+			t.Errorf("%v accepted", args)
+		}
+	}
+}
+
+func TestAddAdviceOnlyAfterSuccessfulWrite(t *testing.T) {
+	_, root := kbEnv(t)
+	kbPut(t, root, "taken.md", "x\n")
+	long := strings.Repeat("word ", 200)
+	out, err := runHost(t, long, "knowledge", "add", "T", "--path", "taken.md", "--text-file", "-")
+	if err == nil || strings.Contains(out, "fail") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestUndoRestoresAddEditArchiveAdopt(t *testing.T) {
+	_, root := kbEnv(t)
+	// add then undo removes it
+	mustRun(t, "body one\n", "knowledge", "add", "Undo me", "--text-file", "-")
+	mustRun(t, "", "undo")
+	if exists(filepath.Join(root, "notes/undo-me.md")) {
+		t.Fatal("add not undone")
+	}
+	kbPut(t, root, "m.md", "---\ncairn: 1\nid: 01JDQ8ABCDEFGHJKMNPQRSTVWX\ntitle: M\n---\r\nbody\r\n")
+	kbPut(t, root, "f.md", "---\naliases: [x]\n---\n# F\n")
+	orig := kbRead(t, root, "m.md")
+	fakeEditor(t, func(p string) error {
+		b, _ := os.ReadFile(p)
+		return os.WriteFile(p, []byte(strings.Replace(string(b), "body", "BODY", 1)), 0o600)
+	})
+	mustRun(t, "", "knowledge", "edit", "m")
+	got := kbRead(t, root, "m.md")
+	if !strings.Contains(got, "BODY\r\n") || !strings.Contains(got, "updated: ") {
+		t.Fatalf("%q", got)
+	}
+	mustRun(t, "", "undo")
+	if kbRead(t, root, "m.md") != orig {
+		t.Fatal("edit not undone")
+	}
+	mustRun(t, "", "knowledge", "archive", "m")
+	mustRun(t, "", "undo")
+	if kbRead(t, root, "m.md") != orig {
+		t.Fatal("archive not undone")
+	}
+	forig := kbRead(t, root, "f.md")
+	mustRun(t, "", "knowledge", "adopt", "f", "--yes", "--project", "")
+	mustRun(t, "", "undo")
+	if kbRead(t, root, "f.md") != forig {
+		t.Fatal("adopt not undone")
+	}
+}
+
+func TestEditCRLFForeignByteIdentical(t *testing.T) {
+	_, root := kbEnv(t)
+	kbPut(t, root, "f.md", "line one\r\nline two \xff\r\nline three\r\n")
+	fakeEditor(t, func(p string) error {
+		b, _ := os.ReadFile(p)
+		return os.WriteFile(p, []byte(strings.Replace(string(b), "one", "ONE", 1)), 0o600)
+	})
+	mustRun(t, "", "knowledge", "edit", "f")
+	if got := kbRead(t, root, "f.md"); got != "line ONE\r\nline two \xff\r\nline three\r\n" {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestEditDirTightenedAndUntouchedCopyDropped(t *testing.T) {
+	dir, root := kbEnv(t)
+	ed := filepath.Join(dir, "state/cairn/knowledge/edit")
+	if err := os.MkdirAll(ed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(ed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	kbPut(t, root, "f.md", "plain\n")
+	fakeEditor(t, func(string) error { return errors.New("exit status 1") })
+	_, err := runHost(t, "", "knowledge", "edit", "f")
+	if err == nil || strings.Contains(err.Error(), "kept at") {
+		t.Fatalf("%v", err)
+	}
+	if ents, _ := os.ReadDir(ed); len(ents) != 0 {
+		t.Fatalf("copy left: %v", ents)
+	}
+	if st, _ := os.Stat(ed); st.Mode().Perm() != 0o700 {
+		t.Fatalf("mode %v", st.Mode())
+	}
+}
+
+func TestJSONPromptGoesToStderr(t *testing.T) {
+	_, root := kbEnv(t)
+	kbPut(t, root, "m.md", managedNote)
+	interactive = func(io.Reader) bool { return true }
+	stdout, stderr, err := runIn(t, strings.NewReader("y\n"), "knowledge", "rm", "m", "--json")
+	if err != nil || strings.Contains(stdout, "[y/N]") || !strings.Contains(stderr, "[y/N]") || !strings.HasPrefix(strings.TrimSpace(stdout), "{") {
+		t.Fatalf("%v\nout %q\nerr %q", err, stdout, stderr)
+	}
+}

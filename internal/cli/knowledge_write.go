@@ -56,6 +56,9 @@ func editCopyPath(dir, name string, content []byte) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", err
+	}
 	name = strings.Trim(unsafeNameRe.ReplaceAllString(name, "_"), "._")
 	if name == "" {
 		name = "note"
@@ -94,6 +97,27 @@ func withKept(err error, kept string) error {
 		return safeErr(err)
 	}
 	return safeError{fmt.Errorf("%w\nyour edit is kept at %s", err, kept)}
+}
+
+// editorFailed is the error of an editor that failed or was interrupted: the
+// copy is kept and named only when the editor changed it.
+func editorFailed(err error, kept string, orig []byte) error {
+	if cur, rerr := readCopy(kept); rerr == nil && bytes.Equal(cur, orig) {
+		_ = os.Remove(kept)
+		return safeErr(err)
+	}
+	return withKept(err, kept)
+}
+
+// interrupted reports an interrupt after the editor: the message goes to
+// stderr, the exit code is the interrupt code.
+func interrupted(cmd *cobra.Command, kept, what string) error {
+	msg := "interrupted; " + what
+	if kept != "" {
+		msg += "\nyour edit is kept at " + kept
+	}
+	_, _ = fmt.Fprintln(cmd.ErrOrStderr(), ui.SafeText(msg))
+	return &ExitError{Code: exitInterrupted}
 }
 
 // readCopy reads an edited copy, at most maxRecordBytes.
@@ -167,14 +191,18 @@ func parseAnchors(specs []string) ([]knowledge.Anchor, error) {
 
 // confirmKnowledge asks before a destructive verb unless yes; a stdin that
 // is not a terminal refuses instead of waiting for an answer.
-func confirmKnowledge(cmd *cobra.Command, yes bool, what string) (bool, error) {
+func confirmKnowledge(cmd *cobra.Command, yes, asJSON bool, what string) (bool, error) {
 	if yes {
 		return true, nil
 	}
 	if !interactive(cmd.InOrStdin()) {
 		return false, fmt.Errorf("%s needs confirmation: re-run with --yes", what)
 	}
-	return ask(ctxOf(cmd), cmd.InOrStdin(), cmd.OutOrStdout(), what+"?")
+	w := cmd.OutOrStdout()
+	if asJSON {
+		w = cmd.ErrOrStderr()
+	}
+	return ask(ctxOf(cmd), cmd.InOrStdin(), w, what+"?")
 }
 
 func addTemplate(title string) string { return "# " + ui.SafeLine(title) + "\n\n" }
@@ -223,16 +251,23 @@ func newKnowledgeAddCmd() *cobra.Command {
 					return safeErr(err)
 				}
 			default:
+				// Refuse a bad --type, --path or --project before the user writes.
+				if _, err := e.store.Prepare(cmd.Context(), knowledge.Change{
+					Verb: knowledge.VerbAdd, Title: title, Type: typ, Project: project, Task: task_, Path: path,
+					Body: "x\n", Tags: tags, Conversations: convs,
+				}); err != nil {
+					return safeErr(err)
+				}
 				tpl := addTemplate(title)
 				if kept, err = editCopyPath(e.store.EditDir, "add-"+title, []byte(tpl)); err != nil {
 					return safeErr(err)
 				}
 				argv := append(editorArgv(), kept)
 				if err := runEditor(argv); err != nil {
-					return withKept(fmt.Errorf("editor %s: %w; nothing saved", argv[0], err), kept)
+					return editorFailed(fmt.Errorf("editor %s: %w; nothing saved", argv[0], err), kept, []byte(tpl))
 				}
-				if err := cmd.Context().Err(); err != nil {
-					return withKept(fmt.Errorf("interrupted; nothing saved"), kept)
+				if cmd.Context().Err() != nil {
+					return interrupted(cmd, kept, "nothing saved")
 				}
 				b, err := readCopy(kept)
 				if err != nil {
@@ -252,31 +287,34 @@ func newKnowledgeAddCmd() *cobra.Command {
 				return withKept(err, kept)
 			}
 			var failed []string
-			var report []string
 			for _, c := range task.Gate(body, cfg.Tasks.GateBanned...) {
 				if !c.OK {
 					failed = append(failed, c.Text)
 				}
-				report = append(report, c.Text)
 			}
-			out := cmd.OutOrStdout()
-			if len(failed) > 0 {
-				w := out
-				if asJSON {
-					w = cmd.ErrOrStderr()
-				}
+			advice := cmd.OutOrStdout()
+			if asJSON {
+				advice = cmd.ErrOrStderr()
+			}
+			if len(failed) > 0 && typ == knowledge.TypeRecord {
 				for _, f := range failed {
-					_, _ = fmt.Fprintf(w, "  fail  %s\n", ui.SafeLine(f))
+					_, _ = fmt.Fprintf(advice, "  fail  %s\n", ui.SafeLine(f))
 				}
-				if typ == knowledge.TypeRecord {
-					return withKept(errors.New("a record note must pass the quality gate; nothing saved"), kept)
-				}
-				_, _ = fmt.Fprintln(w, "advice only: saved anyway (the gate is enforced for --type record)")
+				return withKept(errors.New("a record note must pass the quality gate; nothing saved"), kept)
 			}
-			return commitKnowledge(cmd, e, knowledge.Change{
+			err = commitKnowledge(cmd, e, knowledge.Change{
 				Verb: knowledge.VerbAdd, Title: title, Type: typ, Project: project, Task: task_, Path: path,
 				Body: body, Tags: tags, Conversations: convs, Anchors: as,
 			}, nil, kept, asJSON, failed)
+			if err == nil {
+				for _, f := range failed {
+					_, _ = fmt.Fprintf(advice, "  fail  %s\n", ui.SafeLine(f))
+				}
+				if len(failed) > 0 {
+					_, _ = fmt.Fprintln(advice, "advice only: saved anyway (the gate is enforced for --type record)")
+				}
+			}
+			return err
 		},
 	}
 	fl := cmd.Flags()
@@ -319,14 +357,17 @@ func newKnowledgeEditCmd() *cobra.Command {
 			}
 			argv := append(editorArgv(), kept)
 			if err := runEditor(argv); err != nil {
-				return withKept(fmt.Errorf("editor %s: %w; the note is unchanged", argv[0], err), kept)
+				return editorFailed(fmt.Errorf("editor %s: %w; the note is unchanged", argv[0], err), kept, raw)
 			}
-			if err := cmd.Context().Err(); err != nil {
-				return withKept(errors.New("interrupted; the note is unchanged"), kept)
+			if cmd.Context().Err() != nil {
+				return interrupted(cmd, kept, "the note is unchanged")
 			}
 			edited, err := readCopy(kept)
 			if err != nil {
 				return withKept(err, kept)
+			}
+			if len(bytes.TrimSpace(edited)) == 0 && len(bytes.TrimSpace(raw)) > 0 {
+				return withKept(errors.New("the editor left an empty file; the note is unchanged"), kept)
 			}
 			if bytes.Equal(edited, raw) {
 				_ = os.Remove(kept)
@@ -372,11 +413,11 @@ func newKnowledgeRmCmd() *cobra.Command {
 			if err != nil {
 				return safeErr(err)
 			}
-			_, n, err := e.store.Raw(cmd.Context(), args[0])
+			raw, n, err := e.store.Raw(cmd.Context(), args[0])
 			if err != nil {
 				return safeErr(err)
 			}
-			ok, err := confirmKnowledge(cmd, yes, "remove "+ui.SafeLine(n.Ref))
+			ok, err := confirmKnowledge(cmd, yes, asJSON, "remove "+ui.SafeLine(n.Ref))
 			if err != nil {
 				return safeErr(err)
 			}
@@ -384,7 +425,7 @@ func newKnowledgeRmCmd() *cobra.Command {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "nothing removed")
 				return nil
 			}
-			return commitKnowledge(cmd, e, knowledge.Change{Verb: knowledge.VerbRm, Ref: n.Ref}, nil, "", asJSON, nil)
+			return commitKnowledge(cmd, e, knowledge.Change{Verb: knowledge.VerbRm, Ref: n.Ref}, raw, "", asJSON, nil)
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
@@ -409,11 +450,11 @@ func newKnowledgeAdoptCmd() *cobra.Command {
 			if err != nil {
 				return safeErr(err)
 			}
-			_, n, err := e.store.Raw(cmd.Context(), args[0])
+			raw, n, err := e.store.Raw(cmd.Context(), args[0])
 			if err != nil {
 				return safeErr(err)
 			}
-			ok, err := confirmKnowledge(cmd, yes, "adopt "+ui.SafeLine(n.Ref)+" (rewrites its frontmatter)")
+			ok, err := confirmKnowledge(cmd, yes, asJSON, "adopt "+ui.SafeLine(n.Ref)+" (rewrites its frontmatter)")
 			if err != nil {
 				return safeErr(err)
 			}
@@ -421,7 +462,7 @@ func newKnowledgeAdoptCmd() *cobra.Command {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "nothing changed")
 				return nil
 			}
-			return commitKnowledge(cmd, e, knowledge.Change{Verb: knowledge.VerbAdopt, Ref: n.Ref, Anchors: as, Project: project}, nil, "", asJSON, nil)
+			return commitKnowledge(cmd, e, knowledge.Change{Verb: knowledge.VerbAdopt, Ref: n.Ref, Anchors: as, Project: project}, raw, "", asJSON, nil)
 		},
 	}
 	fl := cmd.Flags()
