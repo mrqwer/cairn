@@ -4,6 +4,7 @@
 package confighub
 
 import (
+	"sync"
 	"time"
 
 	"github.com/mrqwer/cairn/internal/execx"
@@ -28,6 +29,22 @@ type Env struct {
 	// KnownTool reports whether a tool has a descriptor; nil skips the
 	// check (descriptors arrive with the target model).
 	KnownTool func(string) bool
+
+	memo *baseMemo
+}
+
+// baseMemo caches the symlink-resolved bases of one Env; only successes are
+// kept, so a base created later is found.
+type baseMemo struct {
+	mu sync.Mutex
+	m  map[string]string
+}
+
+// WithMemo returns e with a fresh base cache: Resolve computes each base's
+// EvalSymlinks once per returned Env.
+func (e Env) WithMemo() Env {
+	e.memo = &baseMemo{m: map[string]string{}}
+	return e
 }
 
 // Project is a registered project: its id and root directory.

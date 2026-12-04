@@ -1,0 +1,135 @@
+# Claude Code. V = seen on the reference machine (2.1.336), U = unverified
+# (spec section 18) and disabled until checked.
+tool = "claude"
+binary = "claude"
+version_check = ["--version"]
+tested_versions = ["2.1.336"]
+exec_keys = ["statusLine.command", "apiKeyHelper", "awsAuthRefresh"]
+probes = [["mcp", "add-json", "--help"], ["mcp", "remove", "--help"]]
+
+[bases]
+claude = "{env:CLAUDE_CONFIG_DIR|{home}/.claude}"
+home = "{home}"
+project = "{repo}"
+
+[[targets]] # V
+kind = "context"
+scope = "user"
+base = "claude"
+path = "CLAUDE.md"
+format = "markdown"
+ownership = "block"
+enabled = true
+
+[[targets]] # V
+kind = "context"
+scope = "project"
+base = "project"
+path = "CLAUDE.md"
+format = "markdown"
+ownership = "block"
+enabled = true
+
+[[targets]] # U: rules/ and paths: frontmatter
+kind = "rule"
+scope = "user"
+base = "claude"
+path = "rules/{id}.md"
+format = "markdown"
+ownership = "file"
+enabled = false
+
+[[targets]] # V file, U flags (add-json / remove --scope), U env expansion
+kind = "mcp"
+scope = "user"
+base = "home"
+path = ".claude.json"
+key = "mcpServers.{id}"
+format = "native"
+ownership = "native"
+env_refs = "wrapper"
+shape = "claude-mcp"
+add = ["mcp", "add-json", "{id}", "{json}", "--scope", "user"]
+remove = ["mcp", "remove", "{id}", "--scope", "user"]
+enabled = false
+[targets.read_back]
+base = "home"
+path = ".claude.json"
+key = "mcpServers.{id}"
+
+[[targets]] # U: .mcp.json shape and type values
+kind = "mcp"
+scope = "project"
+base = "project"
+path = ".mcp.json"
+key = "mcpServers.{id}"
+format = "json"
+ownership = "entry"
+env_refs = "wrapper"
+shape = "claude-mcp"
+enabled = false
+
+[[targets]] # V
+kind = "skill"
+scope = "user"
+base = "claude"
+path = "skills/{id}"
+format = "dir"
+ownership = "file"
+enabled = true
+
+[[targets]] # U: commands/ frontmatter keys
+kind = "command"
+scope = "user"
+base = "claude"
+path = "commands/{id}.md"
+format = "markdown"
+ownership = "file"
+enabled = false
+
+[[targets]] # U: agents/ frontmatter keys
+kind = "agent"
+scope = "user"
+base = "claude"
+path = "agents/{id}.md"
+format = "markdown"
+ownership = "file"
+enabled = false
+
+[[targets]] # V
+kind = "hook"
+scope = "user"
+base = "claude"
+path = "settings.json"
+key = "hooks"
+format = "json"
+ownership = "entry"
+shape = "claude-hook"
+rewritten_by_tool = true
+enabled = true
+
+[[targets]] # V
+kind = "setting"
+scope = "user"
+base = "claude"
+path = "settings.json"
+key = "{id}"
+format = "json"
+ownership = "entry"
+rewritten_by_tool = true
+enabled = true
+
+[[targets]] # V: claude plugin install/enable/disable
+kind = "plugin"
+scope = "user"
+base = "claude"
+path = "plugins/installed_plugins.json"
+format = "native"
+ownership = "native"
+add = ["plugin", "install", "{id}"]
+remove = ["plugin", "uninstall", "{id}"]
+enabled = true
+[targets.read_back]
+base = "claude"
+path = "plugins/installed_plugins.json"
+key = "plugins"

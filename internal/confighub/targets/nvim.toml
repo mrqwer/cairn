@@ -1,0 +1,16 @@
+# nvim snippet: cairn's own hub.lua, loaded by one line shown in the guide.
+tool = "nvim"
+binary = "nvim"
+version_check = ["--version"]
+
+[bases]
+nvim = "{cairn_config}/nvim"
+
+[[targets]]
+kind = "snippet"
+scope = "user"
+base = "nvim"
+path = "hub.lua"
+format = "markdown"
+ownership = "file"
+enabled = true
