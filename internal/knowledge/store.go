@@ -72,7 +72,7 @@ func NewStore(d xdg.Dirs, cfg config.Knowledge, projects []Project) (Store, erro
 		Root:       root,
 		FS:         fsx.Root{Dir: "/"},
 		CacheDir:   filepath.Join(d.Cache, "knowledge", RootKey(root.Resolved)),
-		LockPath:   filepath.Join(d.State, "knowledge", "lock"),
+		LockPath:   LockPath(d),
 		EditDir:    filepath.Join(d.State, "knowledge", "edit"),
 		Projects:   projects,
 		Ignore:     cfg.Ignore,

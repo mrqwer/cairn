@@ -71,7 +71,15 @@ type Store struct {
 	Path         string
 	AllowedRoots []string
 	Confined     []string
+	// Lock, when set, is taken by Undo and Restore before anything else (the
+	// CLI passes the knowledge write lock with its bounded wait), so they
+	// never race a cairn writer; its error is returned as is.
+	Lock func() (release func(), err error)
 }
+
+// ErrRootMissing is returned by Undo and Restore when a confined root does
+// not exist (an unmounted or moved vault): nothing is recreated.
+var ErrRootMissing = errors.New("history: root is missing")
 
 // maxConfinedRead bounds a snapshot read below a confined root.
 const maxConfinedRead = 64 << 20
@@ -313,9 +321,21 @@ func (s Store) confined(p string) (base, rel string, ok bool) {
 	return s.Root.Path(base), rel, ok
 }
 
+// confinedBase checks that a confined root is an existing directory.
+func confinedBase(base string) error {
+	st, err := os.Stat(base)
+	if err != nil || !st.IsDir() {
+		return fmt.Errorf("%w: %s; not undoing (is the vault mounted?)", ErrRootMissing, base)
+	}
+	return nil
+}
+
 // current reads the file's present content and existence.
 func (s Store) current(p string) ([]byte, bool, error) {
 	if base, rel, ok := s.confined(p); ok {
+		if err := confinedBase(base); err != nil {
+			return nil, false, err
+		}
 		b, _, err := s.Root.ReadFileBeneath(base, rel, maxConfinedRead)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, false, nil
@@ -340,9 +360,7 @@ func (s Store) put(p string, data []byte, exists bool) error {
 		if !exists {
 			return s.Root.RemoveBeneath(base, rel)
 		}
-		// The root itself is trusted (configured by the user); only what
-		// lies below it is confined.
-		if err := os.MkdirAll(base, 0o755); err != nil {
+		if err := confinedBase(base); err != nil {
 			return err
 		}
 		return s.Root.WriteAtomicBeneath(base, rel, data, 0o644)
@@ -366,6 +384,13 @@ func at(cur []byte, exists bool, want []byte, wantExists bool) bool {
 // reverted and a re-run completes and records it. When every file is already
 // reverted and an undo of id is recorded, ErrAlreadyApplied is returned.
 func (s Store) Undo(id string) (Event, error) {
+	if s.Lock != nil {
+		release, err := s.Lock()
+		if err != nil {
+			return Event{}, err
+		}
+		defer release()
+	}
 	f, unlock, err := s.lock()
 	if err != nil {
 		return Event{}, err
@@ -413,6 +438,13 @@ func (s Store) Undo(id string) (Event, error) {
 // later changes (a file already there is skipped) and records a "restore"
 // event. Failure handling matches Undo.
 func (s Store) Restore(id string) (Event, error) {
+	if s.Lock != nil {
+		release, err := s.Lock()
+		if err != nil {
+			return Event{}, err
+		}
+		defer release()
+	}
 	f, unlock, err := s.lock()
 	if err != nil {
 		return Event{}, err

@@ -10,11 +10,11 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
-	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/ui"
@@ -24,8 +24,28 @@ import (
 const MaxWrite = 256 << 10
 
 var (
-	// ErrTooLarge means a note cairn would write exceeds MaxWrite.
-	ErrTooLarge = fmt.Errorf("note larger than %d KiB; cairn does not write it", MaxWrite>>10)
+	// ErrTooLarge means a note cairn would write, or one it would change or
+	// remove, exceeds MaxWrite: history keeps full snapshots of at most that.
+	ErrTooLarge = fmt.Errorf("note larger than %d KiB; cairn writes, removes and keeps history only for notes up to that size", MaxWrite>>10)
+	// ErrUnchanged means the edit would leave the note as it is; nothing
+	// was written and no history event recorded.
+	ErrUnchanged = errors.New("nothing changed")
+	// ErrInvalid is a change cairn refuses as given (title, type, project,
+	// conversation id, verb).
+	ErrInvalid = errors.New("invalid change")
+	// ErrExists means an explicit --path is taken.
+	ErrExists = errors.New("already exists")
+	// ErrNotIndexed means a path the walk never indexes (dot directories,
+	// node_modules, knowledge.ignore): the note would be invisible.
+	ErrNotIndexed = errors.New("path is not indexed (dot directory, node_modules or knowledge.ignore)")
+	// ErrManagedEdit means an edit of a managed note dropped "cairn: 1",
+	// changed its id or left anchors cairn cannot read.
+	ErrManagedEdit = errors.New("a managed note must keep cairn: 1, its id and readable anchors")
+	// ErrNotAdoptable means a note cannot be adopted (already managed, an id
+	// of its own, anchors cairn cannot read as its own).
+	ErrNotAdoptable = errors.New("cannot adopt")
+	// ErrNotImplemented is returned for verbs a later task implements.
+	ErrNotImplemented = errors.New("not implemented")
 	// ErrChanged means the file changed between Prepare and Apply (an editor,
 	// Obsidian or Syncthing wrote it); nothing was written.
 	ErrChanged = errors.New("changed since read; run again")
@@ -44,6 +64,10 @@ const (
 	VerbRecord    = "record"
 	VerbConfirm   = "confirm"
 )
+
+// beforeWrite is a test seam called after the compare-and-swap, right
+// before the write.
+var beforeWrite func()
 
 func knownVerb(v string) bool {
 	switch v {
@@ -135,9 +159,9 @@ func (s Store) Prepare(ctx context.Context, c Change) (Edit, error) {
 	case VerbEdit, VerbArchive, VerbUnarchive, VerbRm, VerbAdopt:
 		return s.prepareExisting(ctx, c)
 	case VerbRecord, VerbConfirm:
-		return Edit{}, fmt.Errorf("knowledge %s: not implemented", c.Verb)
+		return Edit{}, fmt.Errorf("knowledge %s: %w", c.Verb, ErrNotImplemented)
 	}
-	return Edit{}, fmt.Errorf("unknown knowledge verb %q", ui.SafeLine(c.Verb))
+	return Edit{}, fmt.Errorf("%w: unknown knowledge verb %q", ErrInvalid, ui.SafeLine(c.Verb))
 }
 
 // exists reports whether rel is taken below the root (a symlink counts).
@@ -167,13 +191,13 @@ func (s Store) keys(c Change, typeDefault string) ([]KV, error) {
 	}
 	if typ != "" {
 		if !knownType(typ) {
-			return nil, fmt.Errorf("unknown note type %q (decision, runbook, how-to, record, incident, note)", ui.SafeLine(typ))
+			return nil, fmt.Errorf("%w: unknown note type %q (decision, runbook, how-to, record, incident, note)", ErrInvalid, ui.SafeLine(typ))
 		}
 		kv = append(kv, KV{"type", Value{Scalar: typ}})
 	}
 	if c.Project != "" {
 		if _, ok := s.project(c.Project); !ok {
-			return nil, fmt.Errorf("unknown project %q", ui.SafeLine(c.Project))
+			return nil, fmt.Errorf("%w: unknown project %q", ErrInvalid, ui.SafeLine(c.Project))
 		}
 		kv = append(kv, KV{"project", Value{Scalar: c.Project}})
 	}
@@ -192,7 +216,7 @@ func (s Store) keys(c Change, typeDefault string) ([]KV, error) {
 	if len(c.Conversations) > 0 {
 		for _, id := range c.Conversations {
 			if !conv.ValidID(id) {
-				return nil, fmt.Errorf("invalid conversation id %q", ui.SafeLine(id))
+				return nil, fmt.Errorf("%w: invalid conversation id %q", ErrInvalid, ui.SafeLine(id))
 			}
 		}
 		kv = append(kv, KV{"conversations", Value{List: c.Conversations, IsList: true}})
@@ -224,30 +248,37 @@ func (s Store) baseline(ctx context.Context, as []Anchor, project string) ([]str
 func (s Store) prepareAdd(ctx context.Context, c Change) (Edit, error) {
 	title := strings.TrimSpace(c.Title)
 	if title == "" {
-		return Edit{}, errors.New("a note needs a title")
+		return Edit{}, fmt.Errorf("%w: a note needs a title", ErrInvalid)
 	}
 	given, err := s.keys(c, TypeNote)
 	if err != nil {
 		return Edit{}, err
 	}
+	id := conv.NewID(s.now(), nil)
 	var rel string
 	if c.Path != "" {
 		if rel, err = NormRef(c.Path); err != nil {
 			return Edit{}, err
+		}
+		if !s.indexed(rel) {
+			return Edit{}, fmt.Errorf("%s: %w", ui.SafeLine(rel), ErrNotIndexed)
 		}
 		taken, err := s.exists(rel)
 		if err != nil {
 			return Edit{}, err
 		}
 		if taken {
-			return Edit{}, fmt.Errorf("%s already exists", ui.SafeLine(rel))
+			return Edit{}, fmt.Errorf("%s: %w", ui.SafeLine(rel), ErrExists)
 		}
 	} else {
 		dir := c.Project
 		if dir == "" {
 			dir = "notes"
 		}
-		slug := task.Slug(title)
+		slug := noteSlug(title)
+		if slug == "" {
+			slug = strings.ToLower(id)
+		}
 		for n := 1; ; n++ {
 			if n > 1000 {
 				return Edit{}, fmt.Errorf("no free name for %s/%s.md", dir, slug)
@@ -270,7 +301,7 @@ func (s Store) prepareAdd(ctx context.Context, c Change) (Edit, error) {
 		return Edit{}, err
 	}
 	now := s.stamp()
-	kv := append([]KV{{"cairn", Value{Scalar: "1"}}, {"id", Value{Scalar: conv.NewID(s.now(), nil)}}}, given...)
+	kv := append([]KV{{"cairn", Value{Scalar: "1"}}, {"id", Value{Scalar: id}}}, given...)
 	if len(anchors) > 0 {
 		kv = append(kv, KV{"anchors", Value{List: anchors, IsList: true}})
 	}
@@ -282,9 +313,16 @@ func (s Store) prepareAdd(ctx context.Context, c Change) (Edit, error) {
 	return Edit{Verb: VerbAdd, Ref: rel, Summary: "add " + rel, After: after, AfterExists: true, Messages: msgs}, nil
 }
 
-// read resolves ref and reads the note confined to the root.
+// read resolves ref and reads the note confined to the root. While the
+// index refresh is busy a path ref missing from the last manifest is read
+// directly (the note may be newer than the manifest).
 func (s Store) read(ctx context.Context, ref string) (string, []byte, error) {
-	e, err := s.resolve(ctx, ref)
+	e, busy, err := s.resolveBusy(ctx, ref)
+	if errors.Is(err, ErrNotFound) && busy {
+		if norm, nerr := NormRef(ref); nerr == nil && s.indexed(norm) {
+			e, err = Entry{Ref: norm}, nil
+		}
+	}
 	if err != nil {
 		return "", nil, err
 	}
@@ -300,6 +338,9 @@ func (s Store) prepareExisting(ctx context.Context, c Change) (Edit, error) {
 	if err != nil {
 		return Edit{}, err
 	}
+	if len(before) > MaxWrite {
+		return Edit{}, fmt.Errorf("%s: %w", ui.SafeLine(rel), ErrTooLarge)
+	}
 	fm := ParseFrontmatter(before)
 	e := Edit{Verb: c.Verb, Ref: rel, Summary: c.Verb + " " + rel, Before: before, BeforeExists: true, After: before, AfterExists: true}
 	foreign := func() error {
@@ -308,7 +349,7 @@ func (s Store) prepareExisting(ctx context.Context, c Change) (Edit, error) {
 	switch c.Verb {
 	case VerbEdit:
 		if c.Edited == nil {
-			return Edit{}, errors.New("edit: no new content")
+			return Edit{}, fmt.Errorf("%w: edit without new content", ErrInvalid)
 		}
 		if !isManaged(fm) {
 			e.After = c.Edited
@@ -316,13 +357,13 @@ func (s Store) prepareExisting(ctx context.Context, c Change) (Edit, error) {
 		}
 		nf := ParseFrontmatter(c.Edited)
 		if !isManaged(nf) {
-			return Edit{}, fmt.Errorf("%s is managed by cairn: the edit must keep \"cairn: 1\"", ui.SafeLine(rel))
+			return Edit{}, fmt.Errorf("%s: %w (\"cairn: 1\" was removed)", ui.SafeLine(rel), ErrManagedEdit)
 		}
 		if old, nu := scalar(fm, "id"), scalar(nf, "id"); old != nu {
-			return Edit{}, fmt.Errorf("%s: the edit must keep id %s", ui.SafeLine(rel), ui.SafeLine(old))
+			return Edit{}, fmt.Errorf("%s: %w (id %s changed)", ui.SafeLine(rel), ErrManagedEdit, ui.SafeLine(old))
 		}
 		if _, err := ownAnchors(nf); err != nil {
-			return Edit{}, fmt.Errorf("%s: anchors: %w", ui.SafeLine(rel), err)
+			return Edit{}, fmt.Errorf("%s: %w (anchors: %v)", ui.SafeLine(rel), ErrManagedEdit, err)
 		}
 		e.After, err = SetKeys(c.Edited, []KV{{"updated", Value{Scalar: s.stamp()}}}, nil)
 	case VerbArchive:
@@ -348,16 +389,22 @@ func (s Store) prepareExisting(ctx context.Context, c Change) (Edit, error) {
 
 func (s Store) adopt(ctx context.Context, c Change, rel string, before []byte, fm Frontmatter) ([]byte, []string, error) {
 	if isManaged(fm) {
-		return nil, nil, fmt.Errorf("%s is already managed by cairn", ui.SafeLine(rel))
+		return nil, nil, fmt.Errorf("%s: %w: already managed by cairn", ui.SafeLine(rel), ErrNotAdoptable)
 	}
 	if hasKey(fm, "id") {
-		return nil, nil, fmt.Errorf("%s has an id key of its own; cairn does not adopt it", ui.SafeLine(rel))
+		return nil, nil, fmt.Errorf("%s: %w: it has an id key of its own", ui.SafeLine(rel), ErrNotAdoptable)
 	}
 	have, err := ownAnchors(fm)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s has an anchors key cairn cannot read as its own (%v); cairn does not adopt it", ui.SafeLine(rel), err)
+		return nil, nil, fmt.Errorf("%s: %w: it has an anchors key cairn cannot read as its own (%v)", ui.SafeLine(rel), ErrNotAdoptable, err)
 	}
-	given, err := s.keys(c, "")
+	typeDefault := ""
+	if n := ParseNote(rel, before, FileMeta{}, nil); n.Managed && n.Type == TypeRecord {
+		// A legacy M2 record reads as a record only while it has no cairn
+		// key; adopting it must keep it one.
+		typeDefault = TypeRecord
+	}
+	given, err := s.keys(c, typeDefault)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -397,8 +444,8 @@ func (s Store) current(rel string) (data []byte, exists, tooBig bool, err error)
 // still what Prepare read (compare-and-swap); then it writes confined to the
 // root (new file: exclusive create 0644; existing: atomic replace keeping
 // its mode; removal) and records one history event "knowledge.<verb>" with
-// the note's absolute path. An edit that changes nothing writes nothing and
-// returns a zero event.
+// the note's absolute path. An edit that changes nothing (checked after the
+// compare-and-swap) writes nothing and returns ErrUnchanged.
 func (s Store) Apply(ctx context.Context, e Edit, h history.Store) (history.Event, error) {
 	if !knownVerb(e.Verb) {
 		return history.Event{}, fmt.Errorf("unknown knowledge verb %q", ui.SafeLine(e.Verb))
@@ -412,11 +459,8 @@ func (s Store) Apply(ctx context.Context, e Edit, h history.Store) (history.Even
 	if !e.BeforeExists && !e.AfterExists {
 		return history.Event{}, errors.New("knowledge: empty edit")
 	}
-	if e.AfterExists && len(e.After) > MaxWrite {
+	if e.AfterExists && len(e.After) > MaxWrite || e.BeforeExists && len(e.Before) > MaxWrite {
 		return history.Event{}, fmt.Errorf("%s: %w", ui.SafeLine(e.Ref), ErrTooLarge)
-	}
-	if e.BeforeExists && e.AfterExists && bytes.Equal(e.Before, e.After) {
-		return history.Event{}, nil
 	}
 	release, err := s.lock(ctx)
 	if err != nil {
@@ -430,11 +474,22 @@ func (s Store) Apply(ctx context.Context, e Edit, h history.Store) (history.Even
 	if tooBig || exists != e.BeforeExists || exists && !bytes.Equal(cur, e.Before) {
 		return history.Event{}, fmt.Errorf("%s: %w", ui.SafeLine(e.Ref), ErrChanged)
 	}
+	if e.BeforeExists && e.AfterExists && bytes.Equal(e.Before, e.After) {
+		return history.Event{}, fmt.Errorf("%s: %w", ui.SafeLine(e.Ref), ErrUnchanged)
+	}
+	if beforeWrite != nil {
+		beforeWrite()
+	}
 	base := s.Root.Resolved
 	switch {
 	case !e.AfterExists:
 		err = s.FS.RemoveBeneath(base, e.Ref)
 	case !e.BeforeExists:
+		// The first note of a fresh install creates the root (never done
+		// by undo: a missing root there means an unmounted vault).
+		if err = os.MkdirAll(s.Root.Path, 0o700); err != nil {
+			break
+		}
 		err = s.FS.CreateExclusiveBeneath(base, e.Ref, e.After, 0o644)
 		if errors.Is(err, fs.ErrExist) {
 			err = ErrChanged
@@ -453,4 +508,48 @@ func (s Store) Apply(ctx context.Context, e Edit, h history.Store) (history.Even
 		return history.Event{}, fmt.Errorf("note written but not recorded in history: %w", err)
 	}
 	return ev, nil
+}
+
+// indexed reports whether the walk would index rel: no dot directory or
+// node_modules on the way, nothing matched by knowledge.ignore, within the
+// depth limit.
+func (s Store) indexed(rel string) bool {
+	parts := strings.Split(rel, "/")
+	if lim := s.Limits.MaxDepth; lim > 0 && len(parts) > lim {
+		return false
+	}
+	for i, p := range parts[:len(parts)-1] {
+		if strings.HasPrefix(p, ".") || p == "node_modules" || Match(s.Ignore, strings.Join(parts[:i+1], "/"), true) {
+			return false
+		}
+	}
+	return !Match(s.Ignore, rel, false)
+}
+
+// maxNoteSlug bounds the file name made of a title, in runes.
+const maxNoteSlug = 60
+
+// noteSlug is a readable file name of a title: lower case, Unicode letters
+// and digits kept, every other run one "-", no "-" at either end; "" when
+// nothing is left (the caller then uses the id).
+func noteSlug(title string) string {
+	var b strings.Builder
+	n, dash := 0, false
+	for _, r := range strings.ToLower(title) {
+		if n >= maxNoteSlug {
+			break
+		}
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			if dash && b.Len() > 0 {
+				b.WriteByte('-')
+				n++
+			}
+			dash = false
+			b.WriteRune(r)
+			n++
+			continue
+		}
+		dash = true
+	}
+	return strings.TrimRight(b.String(), "-")
 }

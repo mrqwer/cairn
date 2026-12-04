@@ -654,6 +654,9 @@ func TestUndoConfinedRefusesSymlink(t *testing.T) {
 
 func TestUndoConfinedRestoresRemovedFile(t *testing.T) {
 	s, root := confinedStore(t)
+	if err := root.MkdirAll("/kb", 0o700); err != nil {
+		t.Fatal(err)
+	}
 	e, err := s.Append("knowledge.rm", "remove a/n.md", []history.FileChange{{
 		Path: "/kb/a/n.md", Before: []byte("note\n"), BeforeExists: true}})
 	if err != nil {
@@ -674,5 +677,55 @@ func TestUndoConfinedRestoresRemovedFile(t *testing.T) {
 	}
 	if _, err := root.Stat("/kb/a/n.md"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("undo of the undo left the file: %v", err)
+	}
+}
+
+// An unmounted or moved vault: undo must not recreate the root and put the
+// note under the bare mountpoint.
+func TestUndoConfinedRootMissingRefused(t *testing.T) {
+	s, root := confinedStore(t)
+	e, err := s.Append("knowledge.rm", "remove a/n.md", []history.FileChange{{
+		Path: "/kb/a/n.md", Before: []byte("note\n"), BeforeExists: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, op := range map[string]func(string) (history.Event, error){"undo": s.Undo, "restore": s.Restore} {
+		_, err := op(e.ID)
+		if !errors.Is(err, history.ErrRootMissing) || !strings.Contains(err.Error(), "/kb") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if _, err := root.Stat("/kb"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("root recreated: %v", err)
+	}
+}
+
+// Undo and restore take the writers' lock first (the knowledge write lock in
+// the CLI); a busy lock writes nothing.
+func TestUndoTakesWriterLock(t *testing.T) {
+	s, root := confinedStore(t)
+	write(t, root, "/kb/n.md", "after\n")
+	e, err := s.Append("knowledge.edit", "edit n.md", []history.FileChange{{
+		Path: "/kb/n.md", Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := errors.New("busy")
+	s.Lock = func() (func(), error) { return nil, busy }
+	for name, op := range map[string]func(string) (history.Event, error){"undo": s.Undo, "restore": s.Restore} {
+		if _, err := op(e.ID); !errors.Is(err, busy) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if got := read(t, root, "/kb/n.md"); got != "after\n" {
+		t.Fatalf("written while locked: %q", got)
+	}
+	held, released := 0, 0
+	s.Lock = func() (func(), error) { held++; return func() { released++ }, nil }
+	if _, err := s.Undo(e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if held != 1 || released != 1 || read(t, root, "/kb/n.md") != "before\n" {
+		t.Fatalf("held %d released %d", held, released)
 	}
 }

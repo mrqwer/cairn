@@ -190,15 +190,17 @@ func (s Store) Text(e Entry) (string, error) {
 }
 
 // tryLock takes the write lock without waiting.
-func (s Store) tryLock() (release func(), err error) {
-	dir := filepath.Dir(s.LockPath)
+func (s Store) tryLock() (release func(), err error) { return tryLockPath(s.LockPath) }
+
+func tryLockPath(lockPath string) (release func(), err error) {
+	dir := filepath.Dir(lockPath)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(s.LockPath, os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW, 0o600)
+	f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, err
 	}

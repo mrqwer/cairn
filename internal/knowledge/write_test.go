@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/history"
 )
@@ -108,7 +109,7 @@ func TestPrepareAddPathCollision(t *testing.T) {
 		t.Fatalf("refs %v", refs)
 	}
 	// An explicit --path that exists is refused, never renamed.
-	if _, err := s.Prepare(context.Background(), Change{Verb: VerbAdd, Title: "x", Path: "notes/pool-size", Body: "b\n"}); err == nil {
+	if _, err := s.Prepare(context.Background(), Change{Verb: VerbAdd, Title: "x", Path: "notes/pool-size", Body: "b\n"}); !errors.Is(err, ErrExists) {
 		t.Fatal("existing --path accepted")
 	}
 	if _, err := s.Prepare(context.Background(), Change{Verb: VerbAdd, Title: "x", Path: "../x.md", Body: "b\n"}); !errors.Is(err, fsx.ErrUnsafePath) {
@@ -141,8 +142,8 @@ func TestPrepareAddRefusesUnknownProjectAndType(t *testing.T) {
 		{Verb: VerbAdd, Title: "t", Type: "weird", Body: "b\n"},
 		{Verb: VerbAdd, Title: "  ", Body: "b\n"},
 	} {
-		if _, err := s.Prepare(context.Background(), c); err == nil {
-			t.Fatalf("accepted %+v", c)
+		if _, err := s.Prepare(context.Background(), c); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%+v: %v", c, err)
 		}
 	}
 }
@@ -158,8 +159,8 @@ func TestPrepareEditManagedMustKeepID(t *testing.T) {
 		"broken anchor":  strings.Replace(before, "title:", "anchors:\n  - a.go sym\ntitle:", 1),
 		"opaque anchors": strings.Replace(before, "title:", "anchors: |\n  x\ntitle:", 1),
 	} {
-		if _, err := s.Prepare(context.Background(), Change{Verb: VerbEdit, Ref: ref, Edited: []byte(edited)}); err == nil {
-			t.Fatalf("%s accepted", name)
+		if _, err := s.Prepare(context.Background(), Change{Verb: VerbEdit, Ref: ref, Edited: []byte(edited)}); !errors.Is(err, ErrManagedEdit) {
+			t.Fatalf("%s: %v", name, err)
 		}
 	}
 	later := fixedNow.Add(time.Hour)
@@ -227,8 +228,8 @@ func TestPrepareAdoptRefusesExistingID(t *testing.T) {
 	put(t, s.Root.Resolved, "anch.md", "---\nanchors:\n  - not an anchor\n---\nx\n")
 	put(t, s.Root.Resolved, "mine.md", "---\ncairn: 1\n---\nx\n")
 	for _, ref := range []string{"id.md", "anch.md", "mine.md"} {
-		if _, err := s.Prepare(context.Background(), Change{Verb: VerbAdopt, Ref: ref}); err == nil {
-			t.Fatalf("%s adopted", ref)
+		if _, err := s.Prepare(context.Background(), Change{Verb: VerbAdopt, Ref: ref}); !errors.Is(err, ErrNotAdoptable) {
+			t.Fatalf("%s: %v", ref, err)
 		}
 	}
 }
@@ -259,10 +260,13 @@ func TestAdoptKeepsForeignFrontmatterBytes(t *testing.T) {
 
 func TestPrepareRecordAndConfirmNotImplemented(t *testing.T) {
 	s, _ := writeStore(t)
-	for _, v := range []string{VerbRecord, VerbConfirm, "bogus"} {
-		if _, err := s.Prepare(context.Background(), Change{Verb: v, Ref: "x"}); err == nil {
-			t.Fatalf("%s accepted", v)
+	for _, v := range []string{VerbRecord, VerbConfirm} {
+		if _, err := s.Prepare(context.Background(), Change{Verb: v, Ref: "x"}); !errors.Is(err, ErrNotImplemented) {
+			t.Fatalf("%s: %v", v, err)
 		}
+	}
+	if _, err := s.Prepare(context.Background(), Change{Verb: "bogus", Ref: "x"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bogus: %v", err)
 	}
 }
 
@@ -304,11 +308,22 @@ func TestApplyExclusiveCreateNeverOverwrites(t *testing.T) {
 	s, h := writeStore(t)
 	e := prep(t, s, Change{Verb: VerbAdd, Title: "New", Body: "b\n"})
 	put(t, s.Root.Resolved, e.Ref, "someone else\n")
-	if _, err := s.Apply(context.Background(), e, h); err == nil {
-		t.Fatal("overwrote")
+	if _, err := s.Apply(context.Background(), e, h); !errors.Is(err, ErrChanged) {
+		t.Fatalf("err %v", err)
 	}
 	if got := readNote(t, s, e.Ref); got != "someone else\n" {
 		t.Fatalf("got %q", got)
+	}
+	// The file appears after the compare-and-swap, right before the create:
+	// the exclusive create refuses and the outside bytes stay.
+	e = prep(t, s, Change{Verb: VerbAdd, Title: "Later", Body: "b\n"})
+	beforeWrite = func() { put(t, s.Root.Resolved, e.Ref, "raced in\n") }
+	defer func() { beforeWrite = nil }()
+	if _, err := s.Apply(context.Background(), e, h); !errors.Is(err, ErrChanged) {
+		t.Fatalf("race: %v", err)
+	}
+	if got := readNote(t, s, e.Ref); got != "raced in\n" {
+		t.Fatalf("race overwrote: %q", got)
 	}
 	if len(events(t, h)) != 0 {
 		t.Fatal("event recorded")
@@ -330,8 +345,8 @@ func TestApplyRefusesSymlinkTarget(t *testing.T) {
 	if err := os.Symlink(outside, p); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Apply(context.Background(), e, h); err == nil {
-		t.Fatal("wrote through a symlink")
+	if _, err := s.Apply(context.Background(), e, h); !errors.Is(err, fsx.ErrSymlink) {
+		t.Fatalf("err %v", err)
 	}
 	if b, _ := os.ReadFile(outside); string(b) != string(e.Before) {
 		t.Fatal("symlink target changed")
@@ -356,13 +371,14 @@ func TestHelperHoldLock(t *testing.T) {
 	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 }
 
-func TestApplyBusyAfterWait(t *testing.T) {
-	s, h := writeStore(t)
-	if err := os.MkdirAll(filepath.Dir(s.LockPath), 0o700); err != nil {
+// holdLockChild holds the flock at path in a child process until release.
+func holdLockChild(t *testing.T, path string) (release func()) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperHoldLock$")
-	cmd.Env = append(os.Environ(), "CAIRN_TEST_HOLD_LOCK="+s.LockPath)
+	cmd.Env = append(os.Environ(), "CAIRN_TEST_HOLD_LOCK="+path)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -374,14 +390,21 @@ func TestApplyBusyAfterWait(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = stdin.Close(); _ = cmd.Wait() }()
+	release = func() { _ = stdin.Close(); _ = cmd.Wait() }
+	t.Cleanup(release)
 	if l, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || l != "locked\n" {
 		t.Fatalf("helper: %q %v", l, err)
 	}
+	return release
+}
+
+func TestApplyBusyAfterWait(t *testing.T) {
+	s, h := writeStore(t)
+	release := holdLockChild(t, s.LockPath)
 	s.LockWait = 200 * time.Millisecond
 	e := prep(t, s, Change{Verb: VerbAdd, Title: "Busy", Body: "b\n"})
 	start := time.Now()
-	_, err = s.Apply(context.Background(), e, h)
+	_, err := s.Apply(context.Background(), e, h)
 	if !errors.Is(err, ErrBusy) {
 		t.Fatalf("err %v", err)
 	}
@@ -392,8 +415,7 @@ func TestApplyBusyAfterWait(t *testing.T) {
 		t.Fatal("written while busy")
 	}
 	// Released: the same edit goes through.
-	_ = stdin.Close()
-	_ = cmd.Wait()
+	release()
 	apply(t, s, h, e)
 }
 
@@ -444,12 +466,172 @@ func TestApplyOneHistoryEventAndUndo(t *testing.T) {
 	}
 }
 
-func TestApplyNoChangeWritesNothing(t *testing.T) {
+func TestApplyNoChangeIsErrUnchanged(t *testing.T) {
 	s, h := writeStore(t)
 	put(t, s.Root.Resolved, "f.md", "x\n")
 	e := prep(t, s, Change{Verb: VerbEdit, Ref: "f.md", Edited: []byte("x\n")})
-	ev, err := s.Apply(context.Background(), e, h)
-	if err != nil || ev.ID != "" || len(events(t, h)) != 0 {
-		t.Fatalf("%+v %v", ev, err)
+	if _, err := s.Apply(context.Background(), e, h); !errors.Is(err, ErrUnchanged) {
+		t.Fatalf("err %v", err)
+	}
+	// The compare-and-swap comes first: a file changed since Prepare is
+	// ErrChanged, not "nothing to do".
+	put(t, s.Root.Resolved, "f.md", "outside\n")
+	if _, err := s.Apply(context.Background(), e, h); !errors.Is(err, ErrChanged) {
+		t.Fatalf("err %v", err)
+	}
+	if len(events(t, h)) != 0 {
+		t.Fatal("event recorded")
+	}
+}
+
+func TestWriterLockBusyForUndo(t *testing.T) {
+	d := testDirs(t)
+	release := holdLockChild(t, LockPath(d))
+	if _, err := WriterLock(d, 100*time.Millisecond)(); !errors.Is(err, ErrBusy) {
+		t.Fatalf("err %v", err)
+	}
+	release()
+	rel, err := WriterLock(d, 100*time.Millisecond)()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel()
+}
+
+func TestAdoptLegacyRecordKeepsType(t *testing.T) {
+	s, h := writeStore(t)
+	put(t, s.Root.Resolved, "api/fix.md", "---\ntask: 01JDQ7A1B2C3D4E5F6G7H8J9K0\nanchors:\n  - x.go\n---\nRecord.\n")
+	if n := ParseNote("api/fix.md", []byte(readNote(t, s, "api/fix.md")), FileMeta{}, nil); n.Type != TypeRecord {
+		t.Fatalf("legacy type %s", n.Type)
+	}
+	apply(t, s, h, prep(t, s, Change{Verb: VerbAdopt, Ref: "api/fix.md"}))
+	got := readNote(t, s, "api/fix.md")
+	n := ParseNote("api/fix.md", []byte(got), FileMeta{}, nil)
+	if !n.Managed || n.Type != TypeRecord || !strings.Contains(got, "\ntype: record\n") {
+		t.Fatalf("adopted legacy record:\n%s", got)
+	}
+}
+
+// The first add on a fresh install creates the default root (0700).
+func TestApplyAddCreatesMissingRoot(t *testing.T) {
+	d := testDirs(t)
+	s, err := NewStore(d, config.Knowledge{StaleLines: 10}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.Root.Path); !os.IsNotExist(err) {
+		t.Fatalf("root exists: %v", err)
+	}
+	h := history.Store{Root: fsx.Root{Dir: "/"}, Path: filepath.Join(d.State, "history.jsonl")}
+	e := prep(t, s, Change{Verb: VerbAdd, Title: "First", Body: "b\n"})
+	apply(t, s, h, e)
+	st, err := os.Stat(s.Root.Path)
+	if err != nil || st.Mode().Perm() != 0o700 {
+		t.Fatalf("root %v %v", st, err)
+	}
+	if _, err := os.Stat(filepath.Join(s.Root.Path, e.Ref)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Undo of rm after the root is gone (unmounted vault) is refused and does
+// not recreate the root.
+func TestUndoRmAfterRootRemovedRefused(t *testing.T) {
+	s, h := writeStore(t)
+	ref := addManaged(t, s, h, "Gone")
+	ev := apply(t, s, h, prep(t, s, Change{Verb: VerbRm, Ref: ref}))
+	if err := os.RemoveAll(s.Root.Path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Undo(ev.ID); !errors.Is(err, history.ErrRootMissing) {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := os.Stat(s.Root.Path); !os.IsNotExist(err) {
+		t.Fatal("root recreated")
+	}
+}
+
+func TestUndoAddArchiveAdopt(t *testing.T) {
+	s, h := writeStore(t)
+	e := prep(t, s, Change{Verb: VerbAdd, Title: "U", Body: "b\n"})
+	ev := apply(t, s, h, e)
+	if _, err := h.Undo(ev.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(s.Root.Resolved, e.Ref)); !os.IsNotExist(err) {
+		t.Fatal("undo of add left the note")
+	}
+	ref := addManaged(t, s, h, "A")
+	before := readNote(t, s, ref)
+	ev = apply(t, s, h, prep(t, s, Change{Verb: VerbArchive, Ref: ref}))
+	if _, err := h.Undo(ev.ID); err != nil {
+		t.Fatal(err)
+	}
+	if readNote(t, s, ref) != before {
+		t.Fatal("undo of archive")
+	}
+	foreign := "---\naliases: [x]\n---\nbody\n"
+	put(t, s.Root.Resolved, "f.md", foreign)
+	ev = apply(t, s, h, prep(t, s, Change{Verb: VerbAdopt, Ref: "f.md"}))
+	if _, err := h.Undo(ev.ID); err != nil {
+		t.Fatal(err)
+	}
+	if readNote(t, s, "f.md") != foreign {
+		t.Fatal("undo of adopt")
+	}
+}
+
+// The history keeps full snapshots of at most MaxWrite: a larger note is
+// refused up front for every verb, rm included.
+func TestPrepareRefusesNoteOverMaxWrite(t *testing.T) {
+	s, h := writeStore(t)
+	put(t, s.Root.Resolved, "big.md", strings.Repeat("x", MaxWrite+1))
+	for _, v := range []string{VerbRm, VerbAdopt} {
+		if _, err := s.Prepare(context.Background(), Change{Verb: v, Ref: "big.md"}); !errors.Is(err, ErrTooLarge) {
+			t.Fatalf("%s: %v", v, err)
+		}
+	}
+	e := Edit{Verb: VerbRm, Ref: "big.md", Before: []byte(strings.Repeat("x", MaxWrite+1)), BeforeExists: true}
+	if _, err := s.Apply(context.Background(), e, h); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("apply: %v", err)
+	}
+}
+
+// A note created while the index refresh is busy is still found by path.
+func TestPrepareFindsNewNoteWhileRefreshBusy(t *testing.T) {
+	s, _ := writeStore(t)
+	refresh(t, s)
+	put(t, s.Root.Resolved, "new.md", "fresh\n")
+	release, err := s.tryLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	e, err := s.Prepare(context.Background(), Change{Verb: VerbRm, Ref: "new"})
+	if err != nil || e.Ref != "new.md" {
+		t.Fatalf("%+v %v", e, err)
+	}
+}
+
+func TestPrepareAddPathMustBeIndexed(t *testing.T) {
+	s, _ := writeStore(t)
+	s.Ignore = []string{"drafts/"}
+	for _, p := range []string{".obsidian/x.md", "a/.git/x.md", ".trash/x.md", "node_modules/x.md", "drafts/x.md"} {
+		if _, err := s.Prepare(context.Background(), Change{Verb: VerbAdd, Title: "x", Path: p, Body: "b\n"}); !errors.Is(err, ErrNotIndexed) {
+			t.Fatalf("%s: %v", p, err)
+		}
+	}
+}
+
+func TestPrepareAddUnicodeSlug(t *testing.T) {
+	s, _ := writeStore(t)
+	e := prep(t, s, Change{Verb: VerbAdd, Title: "Пул соединений: 20!", Body: "b\n"})
+	if e.Ref != "notes/пул-соединений-20.md" {
+		t.Fatalf("ref %s", e.Ref)
+	}
+	e = prep(t, s, Change{Verb: VerbAdd, Title: "!!!", Body: "b\n"})
+	id := scalar(ParseFrontmatter(e.After), "id")
+	if e.Ref != "notes/"+strings.ToLower(id)+".md" {
+		t.Fatalf("ref %s id %s", e.Ref, id)
 	}
 }

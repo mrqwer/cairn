@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
@@ -186,7 +187,9 @@ func historyStore(d xdg.Dirs) history.Store {
 	kroots := knowledge.HistoryRoots(d, configured)
 	roots := append([]string{projectsDir(d), agentStore(d).CuratedDir(), task.Dir(d)}, kroots...)
 	// Knowledge roots are confined: undo never follows a symlink below them.
-	return history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots, Confined: kroots}
+	// Undo and restore take the knowledge write lock (bounded wait) first.
+	return history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots, Confined: kroots,
+		Lock: knowledge.WriterLock(d, 30*time.Second)}
 }
 
 // prompting is true while ask waits for an answer; main does not announce

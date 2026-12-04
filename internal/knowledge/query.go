@@ -234,14 +234,27 @@ func (s Store) List(ctx context.Context, f Filter) ([]Summary, error) {
 // before any I/O. An exact path (with or without .md) wins; only a string
 // that can be a note id is tried as one, and several matches are an error.
 func (s Store) resolve(ctx context.Context, ref string) (Entry, error) {
+	e, _, err := s.resolveBusy(ctx, ref)
+	return e, err
+}
+
+// resolveBusy is resolve that also says whether the refresh was busy (the
+// answer then comes from the last manifest and may miss a new note).
+func (s Store) resolveBusy(ctx context.Context, ref string) (Entry, bool, error) {
 	norm, perr := NormRef(ref)
 	isID := ValidNoteID(ref)
 	if perr != nil && !isID {
-		return Entry{}, fmt.Errorf("invalid note reference %q: %v", ui.SafeLine(ref), perr)
+		return Entry{}, false, fmt.Errorf("invalid note reference %q: %v", ui.SafeLine(ref), perr)
 	}
-	if _, err := s.Refresh(ctx); err != nil {
-		return Entry{}, err
+	rep, err := s.Refresh(ctx)
+	if err != nil {
+		return Entry{}, false, err
 	}
+	e, err := s.lookup(ref, norm, perr, isID)
+	return e, rep.Busy, err
+}
+
+func (s Store) lookup(ref, norm string, perr error, isID bool) (Entry, error) {
 	ents := s.Entries()
 	if perr == nil {
 		for _, e := range ents {
