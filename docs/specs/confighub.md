@@ -138,7 +138,10 @@ model_reasoning_effort = "high"    # also [plugin.claude.<id>] source, [snippet.
 - **Shared sections.** A target's managed block is every applicable `context` section in
   (`order`, id) order, each headed `<!-- cairn:section <id> -->`. Decision: no include syntax
   of our own, because each tool has its own or none and a third dialect is one more thing to
-  learn. Codex receives `rule` items folded into its block (it has no Markdown rules).
+  learn. Decision: a `setting` cannot be disabled by a later layer, because each top-level
+  key under `[setting.<tool>]` is the tool's own key (`disabled` is an ordinary key); a later
+  layer replaces the key's value instead.
+  Codex receives `rule` items folded into its block (it has no Markdown rules).
 
 ## 7. Targets — where each tool keeps what
 
@@ -295,6 +298,13 @@ conflict for that target only, with `cairn history restore` offered.
   `*KEY*`, `*SECRET*`, `*PASSWORD*`, `Authorization` …) or whose value `index.Redact` would
   mask is a validation error naming the key and the fix. Decision: reuse
   `internal/agents/index` rules, because a second rule set would drift.
+- Decision: the literal check also covers what shares a rendered file with `env` and
+  `headers`: a reference's `prefix` and `secret_cmd` arguments, mcp `command` and `args`,
+  hook argv, and an mcp `url` (userinfo, or a query parameter named like a secret), because
+  a token pasted there reaches the rendered file just the same. A plain number under a
+  count-like key (`max_tokens`, `*_limit`, `*_count`, `*_size`, `*_ttl`, `*_timeout`,
+  `*_max`) is not a credential; under any other secret key it is. Messages name the item
+  and key, never the value.
 - **Rendering references:** natively where the format expands them (Claude `"${NAME}"`; Codex
   `env_vars`/`bearer_token_env_var`, U); otherwise, and always for `secret_cmd`, the server
   is rendered as `cairn config exec <item> -- <command> <args>`, which resolves the references

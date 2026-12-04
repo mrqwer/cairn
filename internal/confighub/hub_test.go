@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/confighub"
 	"github.com/mrqwer/cairn/internal/xdg"
@@ -347,5 +349,119 @@ func TestVersionRequired(t *testing.T) {
 	put(t, userHub(e), "hub.toml", "version = 2\n")
 	if _, ps := confighub.Load(e); len(ps) != 1 || !strings.Contains(ps[0].Msg, "version") {
 		t.Fatalf("problems:\n%s", problems(ps))
+	}
+}
+
+func TestTypeErrorDoesNotAbortLayer(t *testing.T) {
+	e := newEnv(t)
+	put(t, userHub(e), "hub.toml", "version = 1\n[context.a]\norder = \"x\"\n[mcp.Bad]\ncommand = \"x\"\n[mcp.ok]\ncommand = \"x\"\n[hook.claude]\nevent = \"E\"\n")
+	h, ps := confighub.Load(e)
+	all := problems(ps)
+	if len(ps) != 3 {
+		t.Fatalf("want 3 problems:\n%s", all)
+	}
+	if _, ok := find(h, "mcp.ok"); !ok {
+		t.Fatalf("valid item dropped: %+v", h.Items)
+	}
+	if !strings.Contains(all, "hub.toml:3: ") || !strings.Contains(all, "hub.toml:4: ") {
+		t.Fatalf("lines:\n%s", all)
+	}
+}
+
+func TestLinesForDottedInlineAndMultilineSpellings(t *testing.T) {
+	e := newEnv(t)
+	body := "version = 1\n" +
+		"mcp.dotted.command = \"a\"\n" + // line 2
+		"mcp.dotted.url = \"u\"\n" + // line 3: command and url both set
+		"[skill.s]\n" + // line 4
+		"[rule.r]\npaths = [\"\"\"\n[mcp.fake]\nx = 1\n\"\"\"]\n" +
+		"[hook.claude.h]\nevent = \"E\"\ncommand = [\"x\"]\n"
+	put(t, userHub(e), "hub.toml", body)
+	put(t, userHub(e), "skills/s/SKILL.md", "---\nname: s\ndescription: d\n---\n")
+	h, ps := confighub.Load(e)
+	all := problems(ps)
+	if len(ps) != 1 || !strings.HasPrefix(ps[0].String(), "hub.toml:2: ") {
+		t.Fatalf("problems:\n%s", all)
+	}
+	if c, ok := find(h, "rule.r"); !ok || c.Line != 5 {
+		t.Fatalf("rule.r line: %+v", c)
+	}
+	if hk, ok := find(h, "hook.claude.h"); !ok || hk.Line != 10 {
+		t.Fatalf("hook line: %+v", hk)
+	}
+	put(t, userHub(e), "hub.toml", "version = 1\nmcp = { inl = { command = \"a\", url = \"u\" } }\n")
+	if _, ps := confighub.Load(e); len(ps) != 1 || ps[0].Line != 2 {
+		t.Fatalf("inline table:\n%s", problems(ps))
+	}
+}
+
+func TestHubFileFIFOAndSymlink(t *testing.T) {
+	e := newEnv(t)
+	d := userHub(e)
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(d, "hub.toml"), 0o600); err != nil {
+		t.Skip("no mkfifo:", err)
+	}
+	done := make(chan []confighub.Problem, 1)
+	go func() { _, ps := confighub.Load(e); done <- ps }()
+	select {
+	case ps := <-done:
+		if len(ps) != 1 || !strings.Contains(ps[0].Msg, "not a regular file") {
+			t.Fatalf("problems:\n%s", problems(ps))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Load blocked on a FIFO")
+	}
+	if err := os.Remove(filepath.Join(d, "hub.toml")); err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(t.TempDir(), "real.toml")
+	if err := os.WriteFile(real, []byte("version = 1\n[mcp.x]\ncommand = \"x\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, filepath.Join(d, "hub.toml")); err != nil {
+		t.Fatal(err)
+	}
+	h, ps := confighub.Load(e)
+	if len(ps) != 0 || len(h.Items) != 1 {
+		t.Fatalf("symlinked hub.toml: %v\n%s", h.Items, problems(ps))
+	}
+}
+
+func TestSettingCannotBeDisabledByLaterLayer(t *testing.T) {
+	e := newEnv(t)
+	e.Profile = "p"
+	put(t, userHub(e), "hub.toml", "version = 1\n[setting.codex]\nmodel = \"a\"\n")
+	put(t, profileHub(e, "p"), "hub.toml", "version = 1\n[setting.codex]\ndisabled = true\nmodel = \"b\"\n")
+	h, ps := confighub.Load(e)
+	if len(ps) != 0 {
+		t.Fatalf("problems:\n%s", problems(ps))
+	}
+	// "disabled" is a setting key of the tool; the profile replaces model only.
+	if m, _ := find(h, "setting.codex.model"); m.Setting != "b" {
+		t.Fatalf("model = %+v", m)
+	}
+	if _, ok := find(h, "setting.codex.disabled"); !ok {
+		t.Fatal("disabled must be an ordinary setting key")
+	}
+}
+
+func TestCrossLayerHookReplacement(t *testing.T) {
+	e := newEnv(t)
+	e.Profile = "p"
+	put(t, userHub(e), "hub.toml", "version = 1\n[hook.claude.n]\nevent = \"A\"\ncommand = [\"a\"]\n[snippet.tmux.s]\nfile = \"snippets/s.conf\"\n")
+	put(t, profileHub(e, "p"), "hub.toml", "version = 1\n[hook.claude.n]\nevent = \"B\"\ncommand = [\"b\"]\n[snippet.tmux.s]\ndisabled = true\n")
+	h, ps := confighub.Load(e)
+	if len(ps) != 0 {
+		t.Fatalf("problems:\n%s", problems(ps))
+	}
+	hk, _ := find(h, "hook.claude.n")
+	if hk.Event != "B" || hk.Layer != "profile" || len(h.Replaced) != 2 {
+		t.Fatalf("hook %+v replaced %d", hk, len(h.Replaced))
+	}
+	if _, ok := find(h, "snippet.tmux.s"); ok {
+		t.Fatal("snippet not disabled")
 	}
 }

@@ -4,66 +4,85 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/knowledge"
+	"github.com/pelletier/go-toml/v2/unstable"
 )
 
-// positions maps dotted TOML paths (tables and keys) to 1-based lines.
+// positions maps dotted TOML paths (every table, key and intermediate
+// path) to 1-based lines, as the TOML parser saw them.
 type positions map[string]int
 
-var (
-	headerRe = regexp.MustCompile(`^\s*\[\s*([A-Za-z0-9_.\-"' ]+?)\s*\]\s*(?:#.*)?$`)
-	keyLine  = regexp.MustCompile(`^\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))\s*=`)
-)
-
-// scanPositions records where every table header and `key =` line sits. It
-// is a line scanner, not a parser: the document was already parsed, this
-// only finds the lines to name in problems.
-func scanPositions(src string) positions {
+// scanPositions walks the document with go-toml's own parser, so dotted
+// keys, inline tables and multi-line strings map to the right line. A
+// document that does not parse yields what was seen before the error (Load
+// has already reported the syntax error).
+func scanPositions(src []byte) positions {
 	pos := positions{}
-	table := ""
-	for i, line := range strings.Split(src, "\n") {
-		if m := headerRe.FindStringSubmatch(line); m != nil {
-			parts := strings.Split(m[1], ".")
-			for j, p := range parts {
-				parts[j] = strings.Trim(strings.TrimSpace(p), `"'`)
-			}
-			table = strings.Join(parts, ".")
-			if _, ok := pos[table]; !ok {
-				pos[table] = i + 1
-			}
-			continue
+	var starts []int // byte offset of each line start
+	starts = append(starts, 0)
+	for i, c := range src {
+		if c == '\n' {
+			starts = append(starts, i+1)
 		}
-		if m := keyLine.FindStringSubmatch(line); m != nil {
-			k := m[1] + m[2] + m[3]
-			if table != "" {
-				k = table + "." + k
-			}
+	}
+	lineOf := func(off uint32) int {
+		return sort.Search(len(starts), func(i int) bool { return starts[i] > int(off) })
+	}
+	record := func(parts []string, line int) {
+		for i := range parts {
+			k := strings.Join(parts[:i+1], ".")
 			if _, ok := pos[k]; !ok {
-				pos[k] = i + 1
+				pos[k] = line
 			}
+		}
+	}
+	keyParts := func(it unstable.Iterator) ([]string, int) {
+		var parts []string
+		line := 0
+		for it.Next() {
+			n := it.Node()
+			if line == 0 {
+				line = lineOf(n.Raw.Offset)
+			}
+			parts = append(parts, string(n.Data))
+		}
+		return parts, line
+	}
+	var walk func(kv *unstable.Node, prefix []string)
+	walk = func(kv *unstable.Node, prefix []string) {
+		parts, line := keyParts(kv.Key())
+		full := append(append([]string(nil), prefix...), parts...)
+		record(full, line)
+		if v := kv.Value(); v != nil && v.Kind == unstable.InlineTable {
+			for c := v.Child(); c != nil; c = c.Next() {
+				if c.Kind == unstable.KeyValue {
+					walk(c, full)
+				}
+			}
+		}
+	}
+	var p unstable.Parser
+	p.Reset(src)
+	var table []string
+	for p.NextExpression() {
+		n := p.Expression()
+		switch n.Kind {
+		case unstable.Table, unstable.ArrayTable:
+			parts, line := keyParts(n.Key())
+			table = parts
+			record(table, line)
+		case unstable.KeyValue:
+			walk(n, table)
 		}
 	}
 	return pos
 }
 
-// first is the line of the earliest declaration at or below path.
-func (p positions) first(path string) int {
-	best := 0
-	for k, line := range p {
-		if (k == path || strings.HasPrefix(k, path+".")) && (best == 0 || line < best) {
-			best = line
-		}
-	}
-	if best == 0 {
-		return 1
-	}
-	return best
-}
-
+// at is the line of path, or fallback when the parser never saw it.
 func (p positions) at(path string, fallback int) int {
 	if l, ok := p[path]; ok {
 		return l
@@ -91,7 +110,7 @@ func (c *layerCtx) checkTool(tool string, line int, who string) {
 // problem that makes it unusable.
 func (c *layerCtx) build(kind, tool, id string, r rawItem) (Item, bool) {
 	p := itemPath(kind, tool, id)
-	line := c.pos.at(p, c.pos.first(kind))
+	line := c.pos.at(p, 0)
 	nBefore := len(c.ps)
 	who := p
 	it := Item{
@@ -329,7 +348,7 @@ func parseRef(v map[string]any) (Value, string) {
 // buildSetting makes the item for one top-level key of [setting.<tool>].
 func (c *layerCtx) buildSetting(tool, key string, val any) (Item, bool) {
 	p := itemPath(KindSetting, tool, key)
-	line := c.pos.at(p, c.pos.first(KindSetting+"."+tool))
+	line := c.pos.at(p, c.pos.at(KindSetting+"."+tool, 0))
 	nBefore := len(c.ps)
 	if !keyRe.MatchString(key) {
 		c.problem(line, "%s: key %q must match [A-Za-z0-9_-]+", p, key)

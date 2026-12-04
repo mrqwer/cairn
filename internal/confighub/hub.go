@@ -4,13 +4,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 
+	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -138,7 +141,12 @@ type Item struct {
 }
 
 // Source is "<file>:<line>" of the declaration.
-func (it Item) Source() string { return fmt.Sprintf("%s:%d", it.File, it.Line) }
+func (it Item) Source() string {
+	if it.Line < 1 {
+		return it.File
+	}
+	return fmt.Sprintf("%s:%d", it.File, it.Line)
+}
 
 // Executable reports whether the item runs code and so needs trust: an mcp
 // with a command, every hook, plugin and snippet, and a setting whose key
@@ -168,7 +176,14 @@ type Problem struct {
 }
 
 // String is "file:line: msg".
-func (p Problem) String() string { return fmt.Sprintf("%s:%d: %s", p.File, p.Line, p.Msg) }
+// Control characters never reach the terminal. A Line of 0 means the line is
+// not known and is left out.
+func (p Problem) String() string {
+	if p.Line < 1 {
+		return ui.SafeLine(fmt.Sprintf("%s: %s", p.File, p.Msg))
+	}
+	return ui.SafeLine(fmt.Sprintf("%s:%d: %s", p.File, p.Line, p.Msg))
+}
 
 // Layer is one hub source: its name, directory and hub.toml path.
 type Layer struct{ Name, Dir, File string }
@@ -251,20 +266,6 @@ type rawItem struct {
 	Marketplace string         `toml:"marketplace"`
 }
 
-type rawFile struct {
-	Version int                           `toml:"version"`
-	Context map[string]rawItem            `toml:"context"`
-	Rule    map[string]rawItem            `toml:"rule"`
-	MCP     map[string]rawItem            `toml:"mcp"`
-	Skill   map[string]rawItem            `toml:"skill"`
-	Command map[string]rawItem            `toml:"command"`
-	Agent   map[string]rawItem            `toml:"agent"`
-	Hook    map[string]map[string]rawItem `toml:"hook"`
-	Plugin  map[string]map[string]rawItem `toml:"plugin"`
-	Snippet map[string]map[string]rawItem `toml:"snippet"`
-	Setting map[string]map[string]any     `toml:"setting"`
-}
-
 type layerCtx struct {
 	e      Env
 	l      Layer
@@ -275,10 +276,10 @@ type layerCtx struct {
 }
 
 func (c *layerCtx) problem(line int, format string, a ...any) {
-	if line < 1 {
-		line = 1
+	if line < 0 {
+		line = 0
 	}
-	c.ps = append(c.ps, Problem{File: c.label, Line: line, Msg: fmt.Sprintf(format, a...)})
+	c.ps = append(c.ps, Problem{File: c.label, Line: line, Msg: ui.SafeLine(fmt.Sprintf(format, a...))})
 }
 
 func loadLayer(e Env, l Layer) ([]Item, []Problem) {
@@ -288,95 +289,139 @@ func loadLayer(e Env, l Layer) ([]Item, []Problem) {
 		return nil, nil
 	}
 	if err != nil {
-		c.problem(1, "cannot read hub file: %v", errors.Unwrap(err))
+		c.problem(0, "cannot read hub file: %s", reason(err))
 		return nil, c.ps
 	}
-	c.pos = scanPositions(string(data))
-
 	var top map[string]any
 	if err := toml.Unmarshal(data, &top); err != nil {
 		c.decodeProblem(err)
 		return nil, c.ps
 	}
-	unknown := map[string]bool{}
-	for k := range top {
+	c.pos = scanPositions(data)
+	for _, k := range sortedKeys(top) {
 		if k != "version" && !slices.Contains(kinds, k) {
-			unknown[k] = true
-			c.problem(c.pos.first(k), "unknown kind %q (known: %s)", k, strings.Join(kinds, ", "))
+			c.problem(c.pos.at(k, 0), "unknown kind %q (known: %s)", k, strings.Join(kinds, ", "))
 		}
+	}
+	if v, ok := top["version"].(int64); !ok || v != 1 {
+		c.problem(c.pos.at("version", 0), "version must be 1")
 	}
 
-	var raw rawFile
-	dec := toml.NewDecoder(strings.NewReader(string(data)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&raw); err != nil {
-		var sm *toml.StrictMissingError
-		if errors.As(err, &sm) {
-			for i := range sm.Errors {
-				de := &sm.Errors[i]
-				key := de.Key()
-				if len(key) > 0 && unknown[key[0]] {
-					continue
-				}
-				line, _ := de.Position()
-				c.problem(line, "unknown key %q in [%s]", key[len(key)-1], strings.Join(key[:len(key)-1], "."))
-			}
-		} else {
-			c.decodeProblem(err)
-			return nil, c.ps
+	var tables []declared
+	count := 0
+	for _, kind := range kinds {
+		raw, ok := top[kind]
+		if !ok {
+			continue
 		}
-	}
-	if _, ok := top["version"]; !ok || raw.Version != 1 {
-		c.problem(c.pos.first("version"), "version must be 1")
-	}
-
-	count := len(raw.Context) + len(raw.Rule) + len(raw.MCP) + len(raw.Skill) + len(raw.Command) + len(raw.Agent)
-	for _, m := range []map[string]map[string]rawItem{raw.Hook, raw.Plugin, raw.Snippet} {
-		for _, in := range m {
-			count += len(in)
+		level := 1
+		if IsPerTool(kind) {
+			level = 2
 		}
-	}
-	for _, in := range raw.Setting {
-		count += len(in)
+		count += c.collect(kind, kind, raw, level, &tables)
+		if count > maxItems {
+			break
+		}
 	}
 	if count > maxItems {
-		c.problem(1, "hub holds %d items; the limit is %d", count, maxItems)
+		c.problem(0, "hub holds more than %d items; the limit is %d", maxItems, maxItems)
 		return nil, c.ps
 	}
 
 	var items []Item
-	add := func(kind, tool, id string, r rawItem) {
-		if it, ok := c.build(kind, tool, id, r); ok {
+	for _, d := range tables {
+		if d.kind == KindSetting {
+			if it, ok := c.buildSetting(d.tool, d.id, d.value); ok {
+				items = append(items, it)
+			}
+			continue
+		}
+		r, ok := c.decodeItem(d.path, d.table)
+		if !ok {
+			continue
+		}
+		if it, ok := c.build(d.kind, d.tool, d.id, r); ok {
 			items = append(items, it)
 		}
 	}
-	for _, kv := range []struct {
-		kind string
-		m    map[string]rawItem
-	}{{KindContext, raw.Context}, {KindRule, raw.Rule}, {KindMCP, raw.MCP}, {KindSkill, raw.Skill},
-		{KindCommand, raw.Command}, {KindAgent, raw.Agent}} {
-		for _, id := range sortedKeys(kv.m) {
-			add(kv.kind, "", id, kv.m[id])
-		}
-	}
-	for _, kv := range []struct {
-		kind string
-		m    map[string]map[string]rawItem
-	}{{KindHook, raw.Hook}, {KindPlugin, raw.Plugin}, {KindSnippet, raw.Snippet}} {
-		for _, tool := range sortedKeys(kv.m) {
-			for _, id := range sortedKeys(kv.m[tool]) {
-				add(kv.kind, tool, id, kv.m[tool][id])
-			}
-		}
-	}
-	for _, tool := range sortedKeys(raw.Setting) {
-		for _, key := range sortedKeys(raw.Setting[tool]) {
-			if it, ok := c.buildSetting(tool, key, raw.Setting[tool][key]); ok {
-				items = append(items, it)
-			}
-		}
-	}
 	return items, c.ps
+}
+
+// declared is one item table found in the document, before field decoding.
+type declared struct {
+	kind, tool, id, path string
+	table                map[string]any
+	value                any // setting value
+}
+
+// collect walks kind's tables ([kind.id] or [kind.tool.id]) and returns how
+// many items it found; a wrong shape is one problem.
+func (c *layerCtx) collect(kind, path string, raw any, level int, out *[]declared) int {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		c.problem(c.pos.at(path, 0), "%s must be a table of tables", path)
+		return 0
+	}
+	n := 0
+	for _, k := range sortedKeys(m) {
+		sub := path + "." + k
+		if level > 1 {
+			n += c.collect(kind, sub, m[k], level-1, out)
+			continue
+		}
+		tool := ""
+		id := k
+		if IsPerTool(kind) {
+			tool = strings.Split(path, ".")[1]
+		}
+		if kind == KindSetting {
+			*out = append(*out, declared{kind: kind, tool: tool, id: id, path: sub, value: m[k]})
+			n++
+			continue
+		}
+		t, ok := m[k].(map[string]any)
+		if !ok {
+			c.problem(c.pos.at(sub, 0), "%s must be a table", sub)
+			continue
+		}
+		*out = append(*out, declared{kind: kind, tool: tool, id: id, path: sub, table: t})
+		n++
+	}
+	return n
+}
+
+// decodeItem strictly decodes one item table into rawItem; every problem of
+// the table is reported with the line of its key.
+func (c *layerCtx) decodeItem(path string, m map[string]any) (rawItem, bool) {
+	var r rawItem
+	data, err := toml.Marshal(m)
+	if err != nil {
+		c.problem(c.pos.at(path, 0), "%s: %s", path, reason(err))
+		return r, false
+	}
+	dec := toml.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	err = dec.Decode(&r)
+	if err == nil {
+		return r, true
+	}
+	var sm *toml.StrictMissingError
+	if errors.As(err, &sm) {
+		for i := range sm.Errors {
+			key := sm.Errors[i].Key()
+			name := strings.Join(key, ".")
+			c.problem(c.pos.at(path+"."+name, c.pos.at(path, 0)), "%s: unknown key %q", path, name)
+		}
+		return r, false
+	}
+	var de *toml.DecodeError
+	if errors.As(err, &de) {
+		name := strings.Join(de.Key(), ".")
+		c.problem(c.pos.at(path+"."+name, c.pos.at(path, 0)), "%s: %s", path, strings.TrimPrefix(de.Error(), "toml: "))
+		return r, false
+	}
+	c.problem(c.pos.at(path, 0), "%s: %s", path, reason(err))
+	return r, false
 }
 
 func (c *layerCtx) decodeProblem(err error) {
@@ -386,21 +431,40 @@ func (c *layerCtx) decodeProblem(err error) {
 		c.problem(line, "%s", strings.TrimPrefix(de.Error(), "toml: "))
 		return
 	}
-	c.problem(1, "%v", err)
+	c.problem(0, "%s", reason(err))
 }
 
+// reason is err's message without a file path.
+func reason(err error) string {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err.Error()
+	}
+	return err.Error()
+}
+
+// readLimited reads a regular file (a symlink to one is followed, as stowed
+// dotfiles need) of at most maxHubFile bytes; a FIFO or device is refused
+// without blocking.
 func readLimited(path string) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxHubFile+1))
 	if err != nil {
-		return nil, fmt.Errorf("read: %w", err)
+		return nil, err
 	}
 	if len(data) > maxHubFile {
-		return nil, fmt.Errorf("read: %w", errors.New("hub file is larger than 8 MiB"))
+		return nil, errors.New("larger than 8 MiB")
 	}
 	return data, nil
 }
