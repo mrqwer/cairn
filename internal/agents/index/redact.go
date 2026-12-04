@@ -374,3 +374,9 @@ func entropy(s string) float64 {
 	}
 	return h
 }
+
+// SecretName reports whether name is an assignment, flag or header name
+// that holds a credential (GITHUB_TOKEN, API_KEY, Authorization, db_pass),
+// by the same rules Redact applies to keys. A name that only contains such a
+// word (KEYBOARD, author) is not one.
+func SecretName(name string) bool { return classify(name) >= keyMedium }

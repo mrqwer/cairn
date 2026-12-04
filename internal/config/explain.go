@@ -56,6 +56,10 @@ func (c *Config) Value(key string) (string, bool) {
 		return strings.Join(c.Knowledge.Ignore, ", "), true
 	case "knowledge.stale_lines":
 		return strconv.Itoa(c.Knowledge.StaleLines), true
+	case "confighub.tools":
+		return strings.Join(c.Confighub.Tools, ", "), true
+	case "confighub.follow_roots":
+		return strings.Join(c.Confighub.FollowRoots, ", "), true
 	case "agents.max_running":
 		return strconv.Itoa(c.Agents.MaxRunning), true
 	}

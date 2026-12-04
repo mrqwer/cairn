@@ -112,3 +112,16 @@ func TestRedactDeclaredFields(t *testing.T) {
 		t.Fatalf("Redact without fields masked otp: %q", got)
 	}
 }
+
+func TestSecretName(t *testing.T) {
+	for _, n := range []string{"GITHUB_TOKEN", "API_KEY", "Authorization", "db_pass", "client_secret", "X-Auth-Token"} {
+		if !index.SecretName(n) {
+			t.Errorf("SecretName(%q) = false, want true", n)
+		}
+	}
+	for _, n := range []string{"KEYBOARD", "author", "LOG", "monkey", "PATH", ""} {
+		if index.SecretName(n) {
+			t.Errorf("SecretName(%q) = true, want false", n)
+		}
+	}
+}
