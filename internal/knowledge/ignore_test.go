@@ -1,6 +1,9 @@
 package knowledge
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestMatchTable(t *testing.T) {
 	cases := []struct {
@@ -43,5 +46,23 @@ func TestMatchTable(t *testing.T) {
 	}
 	if Match(nil, "a", false) || !Match([]string{"no", "a"}, "a", false) {
 		t.Fatal("pattern list")
+	}
+}
+
+func TestMatchPathologicalPatternIsFast(t *testing.T) {
+	pat := "**/**/**/**/**/**/**/**/**/**/a/**/**/**/**/**/**/**/**/**/b.md"
+	rel := ""
+	for i := 0; i < 32; i++ {
+		rel += "d/"
+	}
+	rel += "z.md"
+	start := time.Now()
+	for i := 0; i < 50; i++ {
+		if Match([]string{pat, "**/x/**/y/**/z/**/q/**/w/**/e/**/r.md"}, rel, false) {
+			t.Fatal("matched")
+		}
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("too slow: %v", d)
 	}
 }

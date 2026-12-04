@@ -5,13 +5,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/agents/index"
 	"golang.org/x/sys/unix"
 )
 
@@ -36,10 +39,12 @@ type Entry struct {
 }
 
 type manifest struct {
-	Version int              `json:"version"`
-	Root    string           `json:"root"`
-	Notes   map[string]Entry `json:"notes"`
-	Skipped []Skip           `json:"skipped"`
+	Version int    `json:"version"`
+	Root    string `json:"root"`
+	// Projects hashes the project ids the summaries were built with.
+	Projects string           `json:"projects"`
+	Notes    map[string]Entry `json:"notes"`
+	Skipped  []Skip           `json:"skipped"`
 }
 
 func emptyManifest(root string) manifest {
@@ -66,7 +71,7 @@ func (s Store) loadManifestRaw() (manifest, []byte) {
 		return emptyManifest(s.Root.Resolved), nil
 	}
 	for ref, e := range m.Notes {
-		if len(e.Key) != 32 || e.Key != textKey(ref) {
+		if len(e.Key) != 32 {
 			delete(m.Notes, ref)
 		}
 	}
@@ -81,7 +86,41 @@ func (s Store) loadManifest() manifest {
 	return m
 }
 
+// maxStoredSkips bounds the skips kept in the manifest; the report of the
+// refresh that found them still counts every one.
+const maxStoredSkips = 1000
+
+// storedSkips is what the manifest keeps of skips: redacted (names and error
+// texts are not note text but may carry secrets), the first maxStoredSkips
+// plus one entry that counts the rest.
+func storedSkips(in []Skip) []Skip {
+	n := len(in)
+	if n > maxStoredSkips {
+		n = maxStoredSkips
+	}
+	out := make([]Skip, 0, n+1)
+	for _, k := range in[:n] {
+		out = append(out, Skip{index.Redact(k.Ref), index.Redact(k.Reason)})
+	}
+	if len(in) > n {
+		out = append(out, Skip{"...", fmt.Sprintf("%d more skipped", len(in)-n)})
+	}
+	return out
+}
+
+// projectsKey hashes the sorted project ids.
+func projectsKey(ps []Project) string {
+	ids := make([]string, len(ps))
+	for i, p := range ps {
+		ids[i] = p.ID
+	}
+	sort.Strings(ids)
+	h := sha256.Sum256([]byte(strings.Join(ids, "\x00")))
+	return hex.EncodeToString(h[:8])
+}
+
 func encodeManifest(m manifest) ([]byte, error) {
+	m.Skipped = storedSkips(m.Skipped)
 	return json.Marshal(m)
 }
 

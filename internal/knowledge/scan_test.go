@@ -416,3 +416,60 @@ func TestRefreshCancelled(t *testing.T) {
 		t.Fatal("cancelled context ignored")
 	}
 }
+
+func TestRefreshRereadsWhenProjectSetChanges(t *testing.T) {
+	s, root := newStore(t)
+	put(t, root, "api/a.md", "# A\n")
+	s.Projects = []Project{{ID: "web"}}
+	refresh(t, s)
+	if got := s.Entries()[0].Summary.Project; got != "" {
+		t.Fatalf("project %q", got)
+	}
+	if r := refresh(t, s); r.Read != 0 {
+		t.Fatalf("same set re-read: %+v", r)
+	}
+	s.Projects = []Project{{ID: "web"}, {ID: "api"}}
+	if r := refresh(t, s); r.Read != 1 {
+		t.Fatalf("changed set: %+v", r)
+	}
+	if got := s.Entries()[0].Summary.Project; got != "api" {
+		t.Fatalf("project %q", got)
+	}
+}
+
+func TestManifestSkipsCappedButReportCounts(t *testing.T) {
+	s, root := newStore(t)
+	s.Limits.MaxNotes = 1
+	n := maxStoredSkips + 50
+	for i := 0; i < n+1; i++ {
+		put(t, root, fmt.Sprintf("n%05d.md", i), "# x\n")
+	}
+	r := refresh(t, s)
+	if len(r.Skipped) != n {
+		t.Fatalf("report skips %d, want %d", len(r.Skipped), n)
+	}
+	st := s.Skipped()
+	if len(st) != maxStoredSkips+1 || !strings.Contains(st[len(st)-1].Reason, "50 more skipped") {
+		t.Fatalf("stored %d, last %+v", len(st), st[len(st)-1])
+	}
+}
+
+func TestManifestRedactsRefsAndSkips(t *testing.T) {
+	s, root := newStore(t)
+	tok := "ghp_" + strings.Repeat("aB3dE5gH7j", 3) + "abcdef"
+	put(t, root, tok+".md", "# T\n")
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, tok+"-link")); err != nil {
+		t.Fatal(err)
+	}
+	refresh(t, s)
+	refresh(t, s) // the secret-named note is still found and unchanged
+	for _, f := range cacheFiles(t, s.CacheDir) {
+		if b, _ := os.ReadFile(f); strings.Contains(string(b), tok) {
+			t.Errorf("%s holds the token in a name", f)
+		}
+	}
+	if r := refresh(t, s); r.Notes != 1 || r.Unchanged != 1 {
+		t.Fatalf("%+v", r)
+	}
+}

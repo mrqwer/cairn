@@ -52,25 +52,41 @@ func matchOne(pat string, segs []string, dir bool) bool {
 
 // globSegs matches all of segs against ps; a "**" segment takes zero or more
 // segments, but a trailing "**" needs at least one (a/** is what is inside a).
+// Adjacent "**" are collapsed and (pattern, path) positions memoized, so the
+// cost is bounded by len(ps)*len(segs) segment matches.
 func globSegs(ps, segs []string) bool {
-	if len(ps) == 0 {
-		return len(segs) == 0
-	}
-	if ps[0] == "**" {
-		if len(ps) == 1 {
-			return len(segs) > 0
+	c := ps[:0:0]
+	for _, p := range ps {
+		if p == "**" && len(c) > 0 && c[len(c)-1] == "**" {
+			continue
 		}
-		for i := 0; i <= len(segs); i++ {
-			if globSegs(ps[1:], segs[i:]) {
-				return true
+		c = append(c, p)
+	}
+	memo := map[[2]int]bool{}
+	var rec func(i, j int) bool
+	rec = func(i, j int) bool {
+		if i == len(c) {
+			return j == len(segs)
+		}
+		key := [2]int{i, j}
+		if v, ok := memo[key]; ok {
+			return v
+		}
+		var v bool
+		switch {
+		case c[i] == "**" && i == len(c)-1:
+			v = j < len(segs)
+		case c[i] == "**":
+			for k := j; k <= len(segs) && !v; k++ {
+				v = rec(i+1, k)
 			}
+		case j < len(segs):
+			v = globSeg(c[i], segs[j]) && rec(i+1, j+1)
 		}
-		return false
+		memo[key] = v
+		return v
 	}
-	if len(segs) == 0 {
-		return false
-	}
-	return globSeg(ps[0], segs[0]) && globSegs(ps[1:], segs[1:])
+	return rec(0, 0)
 }
 
 func globSeg(p, s string) bool {

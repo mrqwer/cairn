@@ -52,8 +52,10 @@ type Store struct {
 	Ignore     []string
 	StaleLines int
 	Limits     Limits
-	LockWait   time.Duration
-	Now        func() time.Time
+	// LockWait is the bounded wait of writers (cairn knowledge add/edit/...,
+	// Task 6), which must use it; Refresh never waits (see Report.Busy).
+	LockWait time.Duration
+	Now      func() time.Time
 }
 
 // NewStore resolves the root and derives the cache, lock and edit paths.

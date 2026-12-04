@@ -37,6 +37,9 @@ func (s Store) Refresh(ctx context.Context) (Report, error) {
 
 	old, oldRaw := s.loadManifestRaw()
 	w := walker{s: s, ctx: ctx, old: old, next: emptyManifest(s.Root.Resolved)}
+	// Summaries depend on the project set (ParseNote infers Project from it).
+	w.next.Projects = projectsKey(s.Projects)
+	w.sameProjects = old.Projects == w.next.Projects
 	if err := s.ensureCacheDir(); err != nil {
 		return Report{}, err
 	}
@@ -73,6 +76,8 @@ type walker struct {
 	read        int
 	unchanged   int
 	rootMissing bool
+	// sameProjects: the project set is the one the old entries were built with.
+	sameProjects bool
 }
 
 func (w *walker) skip(ref, reason string) {
@@ -184,9 +189,10 @@ func (w *walker) note(de fs.DirEntry, ref string) error {
 		return nil
 	}
 	ct, ino := statOf(info)
-	if e, ok := w.old.Notes[ref]; ok && e.Size == info.Size() && e.MtimeNS == info.ModTime().UnixNano() &&
+	rref := index.Redact(ref) // manifest key; ref itself stays the file name
+	if e, ok := w.old.Notes[rref]; ok && w.sameProjects && e.Size == info.Size() && e.MtimeNS == info.ModTime().UnixNano() &&
 		e.CtimeNS == ct && e.Inode == ino && e.Redactor == index.RedactorVersion && w.s.hasText(e.Key) {
-		w.next.Notes[ref] = e
+		w.next.Notes[rref] = e
 		w.unchanged++
 		return nil
 	}
@@ -206,12 +212,12 @@ func (w *walker) note(de fs.DirEntry, ref string) error {
 	}
 	n := ParseNote(ref, data, FileMeta{Size: finfo.Size(), Mtime: finfo.ModTime(), Ctime: time.Unix(0, ct), Inode: ino}, ids)
 	text := index.Redact(indexedText(n))
-	e := Entry{Ref: ref, Size: finfo.Size(), MtimeNS: finfo.ModTime().UnixNano(), CtimeNS: ct, Inode: ino,
+	e := Entry{Ref: rref, Size: finfo.Size(), MtimeNS: finfo.ModTime().UnixNano(), CtimeNS: ct, Inode: ino,
 		Redactor: index.RedactorVersion, Key: textKey(ref), Summary: redactSummary(n.Summary)}
 	if err := w.s.writeText(e.Key, []byte(text)); err != nil {
 		return err
 	}
-	w.next.Notes[ref] = e
+	w.next.Notes[rref] = e
 	w.read++
 	return nil
 }
@@ -229,6 +235,7 @@ func indexedText(n Note) string {
 // files, must never hold a secret a note contains.
 func redactSummary(s Summary) Summary {
 	r := index.Redact
+	s.Ref = r(s.Ref)
 	s.Title, s.Type, s.Project, s.Task, s.StaleWhy = r(s.Title), r(s.Type), r(s.Project), r(s.Task), r(s.StaleWhy)
 	s.Tags = redactAll(s.Tags)
 	s.Conversations = redactAll(s.Conversations)
