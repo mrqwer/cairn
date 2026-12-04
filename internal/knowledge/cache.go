@@ -168,9 +168,12 @@ func (s Store) hasText(key string) bool {
 // Entries are the notes of the last complete manifest, sorted by ref.
 // Readers never take the lock: the manifest is replaced atomically.
 func (s Store) Entries() []Entry {
-	m := s.loadManifest()
-	out := make([]Entry, 0, len(m.Notes))
-	for _, e := range m.Notes {
+	return sortedEntries(s.loadManifest().Notes)
+}
+
+func sortedEntries(notes map[string]Entry) []Entry {
+	out := make([]Entry, 0, len(notes))
+	for _, e := range notes {
 		out = append(out, e)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Ref < out[j].Ref })

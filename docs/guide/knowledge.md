@@ -16,8 +16,14 @@ any editor works. When the code a note is anchored to changes, cairn marks the n
    (opens `$EDITOR`; `--text-file FILE` or `-` takes the body instead). `kb` is short for `knowledge`.
 3. Link it to code: add `--anchor api:internal/db/pool.go#L12-40` (repeatable), or later
    `cairn knowledge adopt` / edit the `anchors:` list. `#L12-40` and a directory are optional.
-4. See what went stale: `cairn knowledge status`. Nothing printed but `stale 0` means all is true.
-5. Say a note is still true: `cairn knowledge confirm api/pool-max-20`.
+4. See what went stale: `cairn knowledge status`. When all is true it prints one line,
+   `notes 1 · stale 0 · unknown 0 · skipped 0`. After the code changed it also lists the note:
+   ```
+   notes 1 · stale 1 · unknown 0 · skipped 0
+   api/pgxpool-max-20.md  api:internal/db/pool.go  changed  21 lines changed in L12-40 across 1 commits since 11d98d4
+     fix: cairn knowledge confirm api/pgxpool-max-20.md
+   ```
+5. Say a note is still true: `cairn knowledge confirm api/pgxpool-max-20`.
 6. Search: `cairn knowledge find pool connections` (every word must match), `ls`, `show <note>`.
 7. Give it to your agents: see MCP below.
 
@@ -67,6 +73,10 @@ stale_lines = 20
 Every write (`add`, `edit`, `archive`, `rm`, `confirm`, `adopt`, `task record`) is one history
 event: `cairn undo` restores the previous bytes, and brings back a deleted note.
 A change made by another program while cairn was working is refused, not overwritten.
+History keeps full, unredacted snapshots of the note (before and after) in
+`~/.local/state/cairn/history.jsonl` (mode 0600) so that `cairn undo` can restore them. `rm` does
+not purge them, and `cairn history show <id>` prints them (control characters removed). Keep
+secrets out of notes.
 `rm` asks first (`--yes` skips it).
 
 ## Search index
@@ -75,7 +85,8 @@ The index is a cache under `~/.cache/cairn/knowledge/` and is rebuilt any time
 (`cairn knowledge reindex`). It holds redacted text only. Never indexed:
 
 - secrets: private keys, tokens (`ghp_`, `sk-`, `AKIA`...), passwords, URL credentials are masked
-  before anything is stored, and again in every result;
+  in the index and in every search or MCP result. Your note files themselves are not changed, and
+  `show` prints the file as it is;
 - symlinks, dot-folders (`.obsidian`, `.git`, `.trash`), `node_modules`, non-`.md` files;
 - notes over 1 MiB, more than 50 000 notes, folders deeper than 32; they are listed as skipped;
 - paths you list in `knowledge.ignore` (gitignore-style, no `!`):
@@ -84,8 +95,8 @@ The index is a cache under `~/.cache/cairn/knowledge/` and is rebuilt any time
   ignore = ["private/", "*.draft.md"]
   ```
 
-The first search over a big vault is slow (about 30 s for 10 000 notes / 50 MB, because of the
-redaction); later ones take well under a second.
+The first search over a big vault is slow (about 8 s for 10 000 notes / 50 MB on 16 cores, because
+of the redaction, which runs in parallel); later ones take well under a second.
 
 ## MCP: let agents read your notes
 

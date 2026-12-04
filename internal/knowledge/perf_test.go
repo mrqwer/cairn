@@ -40,6 +40,18 @@ func genVault(t *testing.T, root string, n, size int, anchorLines []string) {
 	}
 }
 
+// perfOnly skips unless CAIRN_PERF=1 (run them with `just perf`) and under
+// -race, whose slowdown makes timings meaningless.
+func perfOnly(t *testing.T) {
+	t.Helper()
+	if os.Getenv("CAIRN_PERF") != "1" {
+		t.Skip("timed performance test: set CAIRN_PERF=1 (just perf)")
+	}
+	if raceEnabled {
+		t.Skip("timed performance test skipped under -race")
+	}
+}
+
 func measure(f func()) time.Duration {
 	start := time.Now()
 	f()
@@ -59,9 +71,7 @@ func best(runs int, f func()) time.Duration {
 
 func perfStore(t *testing.T, n, size int) (Store, *testRepo) {
 	t.Helper()
-	if testing.Short() {
-		t.Skip("performance targets skipped under -short")
-	}
+	perfOnly(t)
 	r := newTestRepo(t)
 	var lines []string
 	for i := 0; i < 10; i++ {

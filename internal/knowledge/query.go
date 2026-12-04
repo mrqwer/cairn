@@ -285,7 +285,7 @@ func Snippet(text string, ts []string) string {
 // Search refreshes the index and returns the hits with the refresh report
 // (Busy says the results come from the last complete manifest).
 func (s Store) Search(ctx context.Context, q Query) ([]Hit, Report, error) {
-	rep, err := s.Refresh(ctx)
+	rep, ents, err := s.refreshEntries(ctx)
 	if err != nil {
 		return nil, rep, err
 	}
@@ -299,7 +299,7 @@ func (s Store) Search(ctx context.Context, q Query) ([]Hit, Report, error) {
 		title bool
 	}
 	var found []scored
-	for _, e := range s.Entries() {
+	for _, e := range ents {
 		if err := ctx.Err(); err != nil {
 			return nil, rep, err
 		}
@@ -389,7 +389,7 @@ func (s Store) Status(ctx context.Context, f Filter) ([]Summary, error) {
 
 // StatusReport is Status with the refresh report (skipped notes, Busy).
 func (s Store) StatusReport(ctx context.Context, f Filter) ([]Summary, Report, error) {
-	rep, err := s.Refresh(ctx)
+	rep, ents, err := s.refreshEntries(ctx)
 	if err != nil {
 		return nil, rep, err
 	}
@@ -398,7 +398,7 @@ func (s Store) StatusReport(ctx context.Context, f Filter) ([]Summary, Report, e
 		return nil, rep, err
 	}
 	var sums []Summary
-	for _, e := range s.Entries() {
+	for _, e := range ents {
 		if f.keeps(e.Summary) && want.keeps(e.Summary) {
 			sums = append(sums, e.Summary)
 		}

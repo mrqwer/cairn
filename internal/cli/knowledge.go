@@ -299,9 +299,18 @@ var knowledgeChecks = func(ctx context.Context) ([]doctor.Check, error) {
 		if err != nil {
 			return doctor.Result{Status: doctor.Unknown, Evidence: ui.SafeLine(err.Error())}
 		}
-		rep, err := st.Refresh(ctx)
+		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		rep, err := st.Refresh(rctx)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return doctor.Result{Status: doctor.Warn, Evidence: "index build incomplete (over 20 s)", Fix: "cairn knowledge reindex"}
+		}
 		if err != nil {
 			return doctor.Result{Status: doctor.Crit, Evidence: ui.SafeLine(err.Error()), Fix: "cairn knowledge reindex"}
+		}
+		if rep.Busy {
+			return doctor.Result{Status: doctor.Warn, Evidence: fmt.Sprintf("index busy, results may be out of date (%d notes)", rep.Notes),
+				Fix: "run again when the other cairn command has finished"}
 		}
 		if n := len(rep.Skipped); n > 0 {
 			var first []string

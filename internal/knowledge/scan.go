@@ -7,8 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/index"
@@ -22,20 +24,32 @@ import (
 // taken without waiting: when another writer holds it, the last complete
 // manifest is reported with Busy set. Nothing is written inside the root.
 func (s Store) Refresh(ctx context.Context) (Report, error) {
+	rep, _, err := s.refresh(ctx)
+	return rep, err
+}
+
+// refreshEntries is Refresh plus the entries it ended with, so a caller
+// needs not load the manifest again.
+func (s Store) refreshEntries(ctx context.Context) (Report, []Entry, error) {
+	rep, notes, err := s.refresh(ctx)
+	return rep, sortedEntries(notes), err
+}
+
+func (s Store) refresh(ctx context.Context) (Report, map[string]Entry, error) {
 	if err := ctx.Err(); err != nil {
-		return Report{}, err
+		return Report{}, nil, err
 	}
 	if s.NoRefresh {
 		m := s.loadManifest()
-		return Report{Notes: len(m.Notes), Skipped: m.Skipped}, nil
+		return Report{Notes: len(m.Notes), Skipped: m.Skipped}, m.Notes, nil
 	}
 	release, err := s.tryLock()
 	if errors.Is(err, ErrBusy) {
 		m := s.loadManifest()
-		return Report{Notes: len(m.Notes), Busy: true, Skipped: m.Skipped}, nil
+		return Report{Notes: len(m.Notes), Busy: true, Skipped: m.Skipped}, m.Notes, nil
 	}
 	if err != nil {
-		return Report{}, err
+		return Report{}, nil, err
 	}
 	defer release()
 
@@ -45,23 +59,28 @@ func (s Store) Refresh(ctx context.Context) (Report, error) {
 	w.next.Projects = projectsKey(s.Projects)
 	w.sameProjects = old.Projects == w.next.Projects
 	if err := s.ensureCacheDir(); err != nil {
-		return Report{}, err
+		return Report{}, nil, err
 	}
-	if err := w.dir("."); err != nil {
+	w.startPool()
+	derr := w.dir(".")
+	if perr := w.finish(); derr == nil {
+		derr = perr
+	}
+	if derr != nil {
 		var pe *fs.PathError
-		if !w.rootMissing || !errors.As(err, &pe) {
-			return Report{}, err
+		if !w.rootMissing || !errors.As(derr, &pe) {
+			return Report{}, nil, derr
 		}
 	}
 	sort.Slice(w.next.Skipped, func(i, j int) bool { return w.next.Skipped[i].Ref < w.next.Skipped[j].Ref })
 
 	b, err := encodeManifest(w.next)
 	if err != nil {
-		return Report{}, err
+		return Report{}, nil, err
 	}
 	if string(b) != string(oldRaw) {
 		if err := s.saveManifest(w.next); err != nil {
-			return Report{}, err
+			return Report{}, nil, err
 		}
 	}
 	for ref, e := range old.Notes {
@@ -70,7 +89,7 @@ func (s Store) Refresh(ctx context.Context) (Report, error) {
 		}
 	}
 	s.touchAndPrune()
-	return Report{Notes: len(w.next.Notes), Read: w.read, Unchanged: w.unchanged, Skipped: w.next.Skipped}, nil
+	return Report{Notes: len(w.next.Notes), Read: w.read, Unchanged: w.unchanged, Skipped: w.next.Skipped}, w.next.Notes, nil
 }
 
 type walker struct {
@@ -82,6 +101,47 @@ type walker struct {
 	rootMissing bool
 	// sameProjects: the project set is the one the old entries were built with.
 	sameProjects bool
+
+	// Parsing and redacting a note is the slow part of a cold build, so it
+	// runs on a bounded pool; mu guards next.Notes, read and err.
+	mu    sync.Mutex
+	count int // notes accepted so far (kept or queued), for the note limit
+	jobs  chan func()
+	wg    sync.WaitGroup
+	err   error
+}
+
+// poolSize is the number of redaction workers: the CPU count, at most 8.
+func poolSize() int {
+	n := runtime.NumCPU()
+	if n > 8 {
+		n = 8
+	}
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
+func (w *walker) startPool() {
+	n := poolSize()
+	w.jobs = make(chan func(), n)
+	for i := 0; i < n; i++ {
+		w.wg.Add(1)
+		go func() {
+			defer w.wg.Done()
+			for f := range w.jobs {
+				f()
+			}
+		}()
+	}
+}
+
+// finish waits for the queued notes and returns the first worker error.
+func (w *walker) finish() error {
+	close(w.jobs)
+	w.wg.Wait()
+	return w.err
 }
 
 func (w *walker) skip(ref, reason string) {
@@ -188,7 +248,7 @@ func (w *walker) note(de fs.DirEntry, ref string) error {
 		w.skip(ref, tooBig)
 		return nil
 	}
-	if len(w.next.Notes) >= lim.MaxNotes {
+	if w.count >= lim.MaxNotes {
 		w.skip(ref, fmt.Sprintf("over %d notes", lim.MaxNotes))
 		return nil
 	}
@@ -196,8 +256,11 @@ func (w *walker) note(de fs.DirEntry, ref string) error {
 	rref := ref // file identity: the key and Entry.Ref stay the real relative path
 	if e, ok := w.old.Notes[rref]; ok && w.sameProjects && e.Size == info.Size() && e.MtimeNS == info.ModTime().UnixNano() &&
 		e.CtimeNS == ct && e.Inode == ino && e.Redactor == index.RedactorVersion && w.s.hasText(e.Key) {
+		w.mu.Lock()
 		w.next.Notes[rref] = e
+		w.mu.Unlock()
 		w.unchanged++
+		w.count++
 		return nil
 	}
 	data, finfo, err := w.s.FS.ReadFileBeneath(w.s.Root.Resolved, ref, lim.MaxNoteBytes)
@@ -214,15 +277,25 @@ func (w *walker) note(de fs.DirEntry, ref string) error {
 	for i, p := range w.s.Projects {
 		ids[i] = p.ID
 	}
-	n := ParseNote(ref, data, FileMeta{Size: finfo.Size(), Mtime: finfo.ModTime(), Ctime: time.Unix(0, ct), Inode: ino}, ids)
-	text := index.Redact(indexedText(n))
-	e := Entry{Ref: rref, Size: finfo.Size(), MtimeNS: finfo.ModTime().UnixNano(), CtimeNS: ct, Inode: ino,
-		Redactor: index.RedactorVersion, Key: textKey(ref), Summary: redactSummary(n.Summary)}
-	if err := w.s.writeText(e.Key, []byte(text)); err != nil {
-		return err
+	w.count++
+	meta := FileMeta{Size: finfo.Size(), Mtime: finfo.ModTime(), Ctime: time.Unix(0, ct), Inode: ino}
+	w.jobs <- func() {
+		n := ParseNote(ref, data, meta, ids)
+		text := index.Redact(indexedText(n))
+		e := Entry{Ref: rref, Size: meta.Size, MtimeNS: meta.Mtime.UnixNano(), CtimeNS: ct, Inode: ino,
+			Redactor: index.RedactorVersion, Key: textKey(ref), Summary: redactSummary(n.Summary)}
+		err := w.s.writeText(e.Key, []byte(text))
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if err != nil {
+			if w.err == nil {
+				w.err = err
+			}
+			return
+		}
+		w.next.Notes[rref] = e
+		w.read++
 	}
-	w.next.Notes[rref] = e
-	w.read++
 	return nil
 }
 

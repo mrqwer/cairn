@@ -304,9 +304,10 @@ is cut to `max_bytes` after redaction (`truncated` in `knowledge_get`). In
 `knowledge_notes_for_path`, `project` only says which project a relative path belongs to and is
 checked against the scope; it does not filter notes (in-scope notes without a project anchored
 there are returned). Integer arguments accept any JSON number with a zero fraction (`2048.0`,
-`1e3`); `line` is at most 2^30. Note: the cut happens after redaction, but the shared redactor
-needs a word boundary before a token, so a token glued to a preceding word is not masked
-anywhere (redactor follow-up, not MCP-specific). A pathological 1 MiB result takes ~0.6 s,
+`1e3`); `line` is at most 2^30. Note: the cut happens after redaction. Since RedactorVersion 3 the shared redactor masks
+distinctive token prefixes (`ghp_`, `sk-`, `AKIA`, ...) even when glued to preceding text; only
+a Bearer or other token-scheme credential glued to the word before it (`xBearer x`) is not
+masked (redactor follow-up, not MCP-specific). A pathological 1 MiB result takes ~0.6 s,
 almost all in the redactor; normal calls are milliseconds. `knowledge_get` returns the indexed
 summary next to the body read now; both are scope-checked, but if the file changed since the
 last refresh (≤ 2 s) they can disagree.

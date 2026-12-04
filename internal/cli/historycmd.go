@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"github.com/mrqwer/cairn/internal/ui"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,10 +54,10 @@ func newHistoryCmd() *cobra.Command {
 				}
 				ts := e.TS.Local().Format("2006-01-02 15:04")
 				if styled {
-					_, _ = fmt.Fprintf(out, "%s  %s  %-16s %s%s\n", st.Bold(e.ID), st.Dim(ts), e.Kind, e.Summary, st.Dim(mark))
+					_, _ = fmt.Fprintf(out, "%s  %s  %-16s %s%s\n", st.Bold(e.ID), st.Dim(ts), ui.SafeLine(e.Kind), ui.SafeLine(e.Summary), st.Dim(mark))
 					continue
 				}
-				_, _ = fmt.Fprintf(out, "%s  %s  %-16s %s%s\n", e.ID, ts, e.Kind, e.Summary, mark)
+				_, _ = fmt.Fprintf(out, "%s  %s  %-16s %s%s\n", e.ID, ts, ui.SafeLine(e.Kind), ui.SafeLine(e.Summary), mark)
 			}
 			return nil
 		},
@@ -76,9 +77,9 @@ func newHistoryCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			_, _ = fmt.Fprintf(out, "%s  %s  %s  %s\n", e.ID, e.TS.Local().Format("2006-01-02 15:04:05"), e.Kind, e.Summary)
+			_, _ = fmt.Fprintf(out, "%s  %s  %s  %s\n", e.ID, e.TS.Local().Format("2006-01-02 15:04:05"), ui.SafeLine(e.Kind), ui.SafeLine(e.Summary))
 			for _, f := range e.Files {
-				_, _ = fmt.Fprint(out, history.Diff(f))
+				_, _ = fmt.Fprint(out, ui.SafeText(history.Diff(f)))
 			}
 			return nil
 		},
@@ -95,7 +96,7 @@ func newHistoryCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "restored (event %s): %s\nRun: cairn apply   (config only; tmux was not changed)\n", e.ID, e.Summary)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "restored (event %s): %s\nRun: cairn apply   (config only; tmux was not changed)\n", e.ID, ui.SafeLine(e.Summary))
 			return nil
 		},
 	})
@@ -148,14 +149,14 @@ func newUndoCmd() *cobra.Command {
 				return nil
 			case errors.Is(err, history.ErrConflict):
 				w := cmd.ErrOrStderr()
-				_, _ = fmt.Fprintf(w, "cannot undo event %s: %v\n", id, err)
+				_, _ = fmt.Fprintf(w, "cannot undo event %s: %s\n", id, ui.SafeLine(err.Error()))
 				_, _ = fmt.Fprintf(w, "The files changed after that event; nothing was written. See: cairn history show %s\n", id)
 				_, _ = fmt.Fprintln(w, "To put back the state a recorded event produced, use: cairn history restore <id>")
 				return &ExitError{Code: 1}
 			case err != nil:
 				return err
 			}
-			_, _ = fmt.Fprintf(out, "%s\nRun: cairn apply   (config only; tmux was not changed)\n", e.Summary)
+			_, _ = fmt.Fprintf(out, "%s\nRun: cairn apply   (config only; tmux was not changed)\n", ui.SafeLine(e.Summary))
 			if undoing.Kind == "task.new" {
 				afterTaskUndo(cmd, undoing, force)
 			}

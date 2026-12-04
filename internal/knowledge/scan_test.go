@@ -499,3 +499,35 @@ func TestNoteWithRedactableNameStaysOpenable(t *testing.T) {
 		t.Fatalf("text: %q %v", txt, err)
 	}
 }
+
+// The redaction pool must index every note, mask the planted secret, and
+// leave a manifest that a second refresh reproduces byte for byte (run with
+// -race).
+func TestRefreshParallelDeterministic(t *testing.T) {
+	s, root := newStore(t)
+	for i := 0; i < 150; i++ {
+		put(t, root, fmt.Sprintf("d%d/n%03d.md", i%7, i),
+			fmt.Sprintf("---\ncairn: 1\nid: n%03d\ntitle: note %d\n---\ntoken ghp_Abcdefghijklmnopqrstuvwxyz0123456789 body %d\n", i, i, i))
+	}
+	r := refresh(t, s)
+	if r.Notes != 150 || r.Read != 150 {
+		t.Fatalf("report %+v", r)
+	}
+	for _, e := range s.Entries() {
+		txt, err := s.Text(e)
+		if err != nil || strings.Contains(txt, "Abcdefghijklmnopqrstuvwxyz0123456789") {
+			t.Fatalf("%s: %v %q", e.Ref, err, txt)
+		}
+	}
+	first, err := os.ReadFile(filepath.Join(s.CacheDir, manifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := refresh(t, s); r.Read != 0 || r.Unchanged != 150 {
+		t.Fatalf("second refresh %+v", r)
+	}
+	second, _ := os.ReadFile(filepath.Join(s.CacheDir, manifestFile))
+	if string(first) != string(second) {
+		t.Fatal("manifest changed on an unchanged refresh")
+	}
+}

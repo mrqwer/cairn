@@ -1,6 +1,7 @@
 package index_test
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -93,6 +94,9 @@ func TestRedactorVersionBumped(t *testing.T) {
 }
 
 func TestRedactLargeInputStaysFast(t *testing.T) {
+	if os.Getenv("CAIRN_PERF") != "1" || raceEnabled {
+		t.Skip("timed performance test: set CAIRN_PERF=1 (just perf); skipped under -race")
+	}
 	var b strings.Builder
 	for b.Len() < 1<<20 {
 		b.WriteString("the quick brown fox ghp_short hf_ npm_ AKIA sk-a task-management-plan abcghp_ ")

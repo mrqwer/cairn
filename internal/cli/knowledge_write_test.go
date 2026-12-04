@@ -504,3 +504,20 @@ func TestJSONPromptGoesToStderr(t *testing.T) {
 		t.Fatalf("%v\nout %q\nerr %q", err, stdout, stderr)
 	}
 }
+
+func TestHistoryShowSanitisesNoteBytes(t *testing.T) {
+	_, root := kbEnv(t)
+	kbPut(t, root, "evil.md", "# Evil\n\x1b]0;PWNED\x07 red \x1b[31mtext\x1b[0m\n")
+	mustRun(t, "", "knowledge", "rm", "evil", "--yes")
+	ls := mustRun(t, "", "history")
+	id := strings.Fields(ls)[0]
+	for _, args := range [][]string{{"history", "show", id}, {"history"}} {
+		out := mustRun(t, "", args...)
+		if strings.ContainsRune(out, 0x1b) || strings.ContainsRune(out, 0x07) {
+			t.Fatalf("%v printed a raw control character: %q", args, out)
+		}
+	}
+	if out := mustRun(t, "", "history", "show", id); !strings.Contains(out, "red") {
+		t.Fatalf("show lost the text: %q", out)
+	}
+}

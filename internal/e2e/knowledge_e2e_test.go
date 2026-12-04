@@ -379,13 +379,15 @@ func TestKnowledgeMCPRoundTrip(t *testing.T) {
 // vault. The limits are the spec targets times 3 plus about 100 ms of
 // process start; the numbers are logged.
 func TestKnowledgeGeneratedVault5000(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipped under -short")
+	perf := os.Getenv("CAIRN_PERF") == "1"
+	n := 300 // functional check; the 5 000-note timing needs CAIRN_PERF=1
+	if perf {
+		n = 5000
 	}
 	k := newKEnv(t)
 	k.project()
 	filler := strings.Repeat("lorem ipsum dolor sit amet consectetur ", 50)
-	for i := 0; i < 5000; i++ {
+	for i := 0; i < n; i++ {
 		dir := filepath.Join(k.notes, "demo", fmt.Sprintf("d%02d", i%50))
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -404,7 +406,7 @@ func TestKnowledgeGeneratedVault5000(t *testing.T) {
 		out := k.cairn(args...)
 		d := time.Since(start)
 		t.Logf("PERF %-28s %8s (limit %s)", what, d.Round(time.Millisecond), limit)
-		if limit > 0 && d > limit {
+		if perf && limit > 0 && d > limit {
 			t.Errorf("%s took %s, limit %s", what, d, limit)
 		}
 		return out
@@ -416,13 +418,13 @@ func TestKnowledgeGeneratedVault5000(t *testing.T) {
 
 	m := k.startMCP("--all")
 	m.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "e2e", "version": "1"}})
-	m.search("marker7") // first call refreshes
-	time.Sleep(11 * time.Second)
+	m.search("marker7")                 // first call refreshes
+	time.Sleep(2200 * time.Millisecond) // past the server's 2 s refresh throttle
 	start := time.Now()
 	m.search("lorem marker7")
 	d := time.Since(start)
 	t.Logf("PERF %-28s %8s (limit %s)", "mcp knowledge_search call", d.Round(time.Millisecond), 900*time.Millisecond)
-	if d > 900*time.Millisecond {
+	if perf && d > 900*time.Millisecond {
 		t.Errorf("mcp call took %s", d)
 	}
 }
