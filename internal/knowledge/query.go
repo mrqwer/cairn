@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -53,17 +54,113 @@ func (f Filter) limit() int {
 	return f.Limit
 }
 
-// wantAnchor parses the Anchor filter (nil: none set). A path that cannot
-// be an anchor is an error, never "no filter".
-func (f Filter) wantAnchor() (*Anchor, error) {
+// anchorMatcher is the Anchor filter resolved to what anchors are compared
+// with: per project the project-relative paths it can mean, and absolute
+// paths for anchors outside any project.
+type anchorMatcher struct {
+	rel map[string][]string
+	abs []string
+}
+
+func isAbsAnchor(p string) bool { return strings.HasPrefix(p, "/") || strings.HasPrefix(p, "~/") }
+
+// anchorMatcher resolves the filter (nil: none set). Accepted forms: a
+// project-relative path, project:path, a path relative to the repo when the
+// project root is a subdirectory of it, and an absolute path (inside a
+// project it is mapped to that project's relative path; outside, it matches
+// absolute anchors). A path that cannot map is an error naming it, never an
+// empty or unfiltered result.
+func (s Store) anchorMatcher(ctx context.Context, f Filter) (*anchorMatcher, error) {
 	if f.Anchor == "" {
 		return nil, nil
 	}
-	a, err := ParseAnchor(f.Anchor)
-	if err != nil {
-		return nil, fmt.Errorf("%w: anchor filter: %v", ErrInvalid, err)
+	bad := func(why string) error {
+		return fmt.Errorf("%w: anchor filter %q: %s", ErrInvalid, ui.SafeLine(f.Anchor), why)
 	}
-	return &a, nil
+	want, err := ParseAnchor(f.Anchor)
+	if err != nil {
+		return nil, bad(err.Error())
+	}
+	m := &anchorMatcher{rel: map[string][]string{}}
+	wp := path.Clean(want.Path)
+	if isAbsAnchor(wp) {
+		m.abs = append(m.abs, wp)
+		if strings.HasPrefix(wp, "/") {
+			real := realJoin(wp)
+			for _, p := range s.Projects {
+				root := realJoin(p.Root)
+				for _, r := range []string{root, filepath.Clean(p.Root)} {
+					for _, abs := range []string{wp, real} {
+						if rel, err := filepath.Rel(r, abs); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../") {
+							m.rel[p.ID] = append(m.rel[p.ID], filepath.ToSlash(rel))
+						}
+					}
+				}
+			}
+		}
+		return m, nil
+	}
+	var projects []Project
+	if want.Project != "" {
+		p, ok := s.project(want.Project)
+		if !ok {
+			return nil, bad("unknown project " + ui.SafeLine(want.Project))
+		}
+		projects = []Project{p}
+	} else {
+		projects = s.Projects
+	}
+	if len(projects) == 0 {
+		return nil, bad("no project to resolve it in")
+	}
+	tc := newTops(false)
+	for _, p := range projects {
+		m.rel[p.ID] = append(m.rel[p.ID], wp)
+		// Repo-relative form: the project root is a subdirectory of its repo.
+		root := realJoin(p.Root)
+		tl, err := s.toplevel(ctx, root, tc)
+		if err != nil || tl == "" {
+			continue
+		}
+		pre, err := filepath.Rel(tl, root)
+		if err != nil || pre == "." || pre == ".." || strings.HasPrefix(pre, "../") {
+			continue
+		}
+		pre = filepath.ToSlash(pre)
+		if rest, ok := strings.CutPrefix(wp, pre+"/"); ok {
+			m.rel[p.ID] = append(m.rel[p.ID], rest)
+		}
+	}
+	return m, nil
+}
+
+func pathsMeet(a, b string) bool {
+	return a == b || strings.HasPrefix(b, a+"/") || strings.HasPrefix(a, b+"/")
+}
+
+// keeps reports whether a note has an anchor on one of the filter's paths,
+// on a directory containing it, or beneath it.
+func (m *anchorMatcher) keeps(s Summary) bool {
+	if m == nil {
+		return true
+	}
+	for _, st := range s.Anchors {
+		a, err := ParseAnchor(st.Target)
+		if err != nil {
+			continue
+		}
+		ap := path.Clean(a.Path)
+		cands := m.abs
+		if !isAbsAnchor(ap) {
+			cands = m.rel[anchorProject(a, s.Project)]
+		}
+		for _, c := range cands {
+			if pathsMeet(ap, c) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // anchorProject is the project an anchor belongs to: its own prefix or the
@@ -73,28 +170,6 @@ func anchorProject(a Anchor, noteProject string) string {
 		return a.Project
 	}
 	return noteProject
-}
-
-// covers reports whether anchor a (of a note of noteProject) is on want's
-// path or on a directory containing it.
-func covers(a Anchor, noteProject string, want Anchor) bool {
-	if want.Project != "" && anchorProject(a, noteProject) != want.Project {
-		return false
-	}
-	ap, wp := path.Clean(a.Path), path.Clean(want.Path)
-	return ap == wp || strings.HasPrefix(wp, ap+"/")
-}
-
-func (f Filter) keepsAnchor(want *Anchor, s Summary) bool {
-	if want == nil {
-		return true
-	}
-	for _, st := range s.Anchors {
-		if a, err := ParseAnchor(st.Target); err == nil && covers(a, s.Project, *want) {
-			return true
-		}
-	}
-	return false
 }
 
 func (f Filter) keeps(s Summary) bool {
@@ -201,7 +276,7 @@ func (s Store) Search(ctx context.Context, q Query) ([]Hit, Report, error) {
 	if err != nil {
 		return nil, rep, err
 	}
-	want, err := q.Filter.wantAnchor()
+	want, err := s.anchorMatcher(ctx, q.Filter)
 	if err != nil {
 		return nil, rep, err
 	}
@@ -215,7 +290,7 @@ func (s Store) Search(ctx context.Context, q Query) ([]Hit, Report, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, rep, err
 		}
-		if !q.Filter.keeps(e.Summary) || !q.Filter.keepsAnchor(want, e.Summary) {
+		if !q.Filter.keeps(e.Summary) || !want.keeps(e.Summary) {
 			continue
 		}
 		h := Hit{Summary: e.Summary}
@@ -305,13 +380,13 @@ func (s Store) StatusReport(ctx context.Context, f Filter) ([]Summary, Report, e
 	if err != nil {
 		return nil, rep, err
 	}
-	want, err := f.wantAnchor()
+	want, err := s.anchorMatcher(ctx, f)
 	if err != nil {
 		return nil, rep, err
 	}
 	var sums []Summary
 	for _, e := range s.Entries() {
-		if f.keeps(e.Summary) && f.keepsAnchor(want, e.Summary) {
+		if f.keeps(e.Summary) && want.keeps(e.Summary) {
 			sums = append(sums, e.Summary)
 		}
 	}

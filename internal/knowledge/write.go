@@ -597,7 +597,12 @@ func (s Store) prepareConfirm(ctx context.Context, c Change) (Edit, error) {
 		return Edit{}, fmt.Errorf("%s: %w; run cairn knowledge adopt %s first", ui.SafeLine(rel), ErrForeign, ui.SafeLine(c.Ref))
 	}
 	e := Edit{Verb: VerbConfirm, Ref: rel, Summary: "confirm " + rel, Before: before, BeforeExists: true, After: before, AfterExists: true}
-	sum := ParseNote(rel, before, FileMeta{}, nil).Summary
+	ids := make([]string, len(s.Projects))
+	for i, p := range s.Projects {
+		ids[i] = p.ID
+	}
+	sum := ParseNote(rel, before, FileMeta{}, ids).Summary
+	parsedAll := sum.Parsed // Evaluate hands its results back without them
 	if sum.ArchivedAt != nil {
 		return Edit{}, fmt.Errorf("%s: %w: the note is archived; unarchive it first", ui.SafeLine(rel), ErrInvalid)
 	}
@@ -617,15 +622,21 @@ func (s Store) prepareConfirm(ctx context.Context, c Change) (Edit, error) {
 	parsed := make([]*Anchor, len(lines))
 	j := 0
 	for i, st := range sum.Anchors {
-		if !st.unreadable && j < len(sum.Parsed) {
-			parsed[i] = &sum.Parsed[j]
+		if !st.unreadable && j < len(parsedAll) {
+			parsed[i] = &parsedAll[j]
 			j++
 		}
 	}
 	chosen := map[int]bool{}
 	if len(c.Targets) == 0 {
 		for i, st := range sum.Anchors {
-			if parsed[i] != nil && IsStale(st.State) {
+			switch {
+			case parsed[i] == nil || !IsStale(st.State):
+			case st.State == StateUnknown && strings.HasPrefix(st.Why, "git:"):
+				// A transient git failure: re-basing would mark content
+				// fresh that nobody saw. Only a named anchor is re-based.
+				e.Messages = append(e.Messages, "not re-based: "+st.Target+": "+st.Why+" (name it with --anchor to re-base anyway)")
+			default:
 				chosen[i] = true
 			}
 		}
@@ -663,6 +674,7 @@ func (s Store) prepareConfirm(ctx context.Context, c Change) (Edit, error) {
 		return e, nil
 	}
 	out := make([]string, 0, len(lines))
+	changed := false
 	for i, line := range lines {
 		if !chosen[i] {
 			out = append(out, line)
@@ -670,9 +682,11 @@ func (s Store) prepareConfirm(ctx context.Context, c Change) (Edit, error) {
 		}
 		a := *parsed[i]
 		st := sum.Anchors[i]
+		oldObj, oldTarget, moved := a.Object, "", false
 		switch st.State {
 		case StateDeleted:
 			e.Messages = append(e.Messages, "removed anchor "+a.Target()+": "+st.Why)
+			changed = true
 			continue
 		case StateMoved:
 			np, err := s.movedPath(ctx, a, sum.Project)
@@ -682,6 +696,8 @@ func (s Store) prepareConfirm(ctx context.Context, c Change) (Edit, error) {
 				continue
 			}
 			e.Messages = append(e.Messages, "moved anchor "+a.Target()+" to "+np)
+			oldTarget = a.String()
+			moved = true
 			a.Path = np
 		}
 		if why := s.projectProblem(a, sum.Project); why != "" {
@@ -699,7 +715,14 @@ func (s Store) prepareConfirm(ctx context.Context, c Change) (Edit, error) {
 			continue
 		}
 		out = append(out, done[0].String())
+		changed = true
 		e.Messages = append(e.Messages, "re-based: "+done[0].Target())
+		if moved && oldObj != "" && done[0].Object != oldObj {
+			e.Messages = append(e.Messages, "warning: moved and edited: "+strings.SplitN(oldTarget, " ", 2)[0]+": check #L range / sym")
+		}
+	}
+	if !changed {
+		return e, nil
 	}
 	now := s.stamp()
 	e.After, err = SetKeys(before, []KV{

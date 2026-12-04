@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -78,7 +79,7 @@ func (k *knowledgeFlags) add(cmd *cobra.Command) {
 	fl.StringArrayVar(&k.f.Tags, "tag", nil, "only notes with this tag (repeatable, all must match)")
 	fl.StringVar(&k.f.Type, "type", "", "only this type")
 	fl.StringVar(&k.f.Task, "task", "", "only notes of this task")
-	fl.StringVar(&k.f.Anchor, "anchor", "", "only notes anchored on this path (or a directory containing it): path, project:path or absolute")
+	fl.StringVar(&k.f.Anchor, "anchor", "", "only notes anchored on this path, a directory containing it or beneath it: project-relative, project:path, repo-relative or absolute path")
 	fl.BoolVar(&k.f.Stale, "stale", false, "only notes with a stale anchor")
 	fl.BoolVar(&k.f.Archived, "archived", false, "include archived notes")
 	fl.IntVar(&k.f.Limit, "limit", 20, "at most this many results (max 200)")
@@ -248,6 +249,10 @@ func newKnowledgeCmd() *cobra.Command {
 	return cmd
 }
 
+// knowledgeStaleTimeout bounds the staleness evaluation of the doctor check
+// (after a HEAD move it diffs every changed anchor of the vault).
+var knowledgeStaleTimeout = 20 * time.Second
+
 // IDs of the doctor checks of the knowledge section.
 const (
 	IDKnowledgeRoot  = "knowledge.root"
@@ -313,7 +318,7 @@ var knowledgeChecks = func(ctx context.Context) ([]doctor.Check, error) {
 	}}
 	staleCheck := check{IDKnowledgeStale, "Knowledge staleness", func(ctx context.Context) doctor.Result {
 		if !isDirectory(root.Resolved) {
-			return doctor.Result{Status: doctor.OK, Evidence: "0 stale"}
+			return doctor.Result{Status: doctor.OK, Evidence: "no knowledge root"}
 		}
 		ws, err := loadWorkspace()
 		if err != nil {
@@ -323,8 +328,13 @@ var knowledgeChecks = func(ctx context.Context) ([]doctor.Check, error) {
 		if err != nil {
 			return doctor.Result{Status: doctor.Unknown, Evidence: ui.SafeLine(err.Error())}
 		}
-		sums, err := st.Status(ctx, knowledge.Filter{})
+		sctx, cancel := context.WithTimeout(ctx, knowledgeStaleTimeout)
+		defer cancel()
+		sums, err := st.Status(sctx, knowledge.Filter{})
 		if err != nil {
+			if sctx.Err() != nil && ctx.Err() == nil {
+				return doctor.Result{Status: doctor.Unknown, Evidence: "evaluation incomplete", Fix: "cairn knowledge status"}
+			}
 			return doctor.Result{Status: doctor.Unknown, Evidence: ui.SafeLine(err.Error())}
 		}
 		c := countStatus(sums)

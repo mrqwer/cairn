@@ -298,7 +298,12 @@ cairn knowledge (kb) find <words> | ls | show <note> | status | add | edit | con
 ```
 
 `status` prints counts (notes, stale, unknown, skipped) and one line per stale anchor with its
-`why` and the fix command; exit code 0 (stale is information, not failure). `reindex` deletes
+`why` and the fix command; exit code 0 (stale is information, not failure). `status --json`
+prints `{"notes","stale","unknown","skipped_count","skipped":[...],"items":[Summary...]}`
+(`skipped` is the same array as in find/ls). The `--anchor` filter takes a project-relative
+path, `project:path`, a repo-relative path (when the project root is a subdirectory of its
+repo) or an absolute path inside a project; it matches anchors on the path, on a directory
+containing it and beneath it, and a path that maps nowhere is an error. `reindex` deletes
 the cache and rebuilds. `cairn doctor` gains a `knowledge` section: root resolvable and
 confined, old-default notice, counts of stale/unknown/skipped, index health.
 

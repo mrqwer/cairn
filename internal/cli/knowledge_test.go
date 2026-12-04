@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func kbEnv(t *testing.T) (dir, root string) {
@@ -257,11 +258,16 @@ func TestKnowledgeStatusJSON(t *testing.T) {
 	staleKB(t)
 	out := mustRun(t, "", "knowledge", "status", "--json")
 	var got struct {
-		Notes, Stale, Unknown, Skipped int
-		Items                          []map[string]any
+		Notes, Stale, Unknown int
+		SkippedCount          int `json:"skipped_count"`
+		Skipped               []any
+		Items                 []map[string]any
 	}
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+	if got.Skipped == nil || got.SkippedCount != 0 {
+		t.Fatalf("skipped must be an array like find/ls, with skipped_count: %s", out)
 	}
 	if got.Notes != 1 || got.Stale != 1 || got.Unknown != 0 || len(got.Items) != 1 || got.Items[0]["stale"] != true {
 		t.Fatalf("%s", out)
@@ -311,6 +317,46 @@ func TestDoctorKnowledgeStaleWarn(t *testing.T) {
 	mustRun(t, "", "knowledge", "confirm", "api/pool")
 	r = knowledgeDoctor(t)["knowledge.stale"]
 	if !strings.EqualFold(r.Status, "ok") || r.Evidence != "0 stale" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestKnowledgeStatusEditFixForUnreadableAnchor(t *testing.T) {
+	_, root := kbEnv(t)
+	kbPut(t, root, "m.md", "---\ncairn: 1\nid: 01JDQ8ABCDEFGHJKMNPQRSTVWX\ntitle: M\nanchors:\n  - not an anchor\n---\nbody\n")
+	out := mustRun(t, "", "knowledge", "status")
+	if !strings.Contains(out, "  fix: cairn knowledge edit m.md") || strings.Contains(out, "fix: cairn knowledge confirm") {
+		t.Fatalf("%s", out)
+	}
+}
+
+func TestKnowledgeConfirmNoopPrintsReasons(t *testing.T) {
+	_, root := kbEnv(t)
+	kbPut(t, root, "m.md", "---\ncairn: 1\nid: 01JDQ8ABCDEFGHJKMNPQRSTVWX\ntitle: M\nproject: ghost\nanchors:\n  - ghost:a.go at="+strings.Repeat("a", 40)+" obj="+strings.Repeat("b", 40)+"\n---\nbody\n")
+	out := mustRun(t, "", "knowledge", "confirm", "m", "--anchor", "ghost:a.go")
+	if !strings.Contains(out, "not re-based: ghost:a.go") || !strings.Contains(out, "nothing to change") {
+		t.Fatalf("%s", out)
+	}
+	if strings.Index(out, "not re-based") > strings.Index(out, "nothing to change") {
+		t.Fatalf("reasons must come first:\n%s", out)
+	}
+}
+
+func TestDoctorKnowledgeStaleNoRoot(t *testing.T) {
+	wsTestEnv(t) // root directory does not exist
+	r := knowledgeDoctor(t)["knowledge.stale"]
+	if !strings.EqualFold(r.Status, "ok") || r.Evidence != "no knowledge root" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestDoctorKnowledgeStaleDeadline(t *testing.T) {
+	staleKB(t)
+	old := knowledgeStaleTimeout
+	knowledgeStaleTimeout = time.Nanosecond
+	t.Cleanup(func() { knowledgeStaleTimeout = old })
+	r := knowledgeDoctor(t)["knowledge.stale"]
+	if r.Evidence != "evaluation incomplete" || strings.EqualFold(r.Status, "ok") {
 		t.Fatalf("%+v", r)
 	}
 }

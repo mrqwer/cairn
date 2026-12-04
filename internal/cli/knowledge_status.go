@@ -41,8 +41,8 @@ type knowledgeStatusJSON struct {
 	Notes   int                 `json:"notes"`
 	Stale   int                 `json:"stale"`
 	Unknown int                 `json:"unknown"`
-	Skipped int                 `json:"skipped"`
-	Skips   []knowledge.Skip    `json:"skips"`
+	Count   int                 `json:"skipped_count"`
+	Skipped []knowledge.Skip    `json:"skipped"`
 	Items   []knowledge.Summary `json:"items"`
 }
 

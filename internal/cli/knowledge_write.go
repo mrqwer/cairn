@@ -154,6 +154,9 @@ func commitKnowledge(cmd *cobra.Command, e *knowledgeEnv, c knowledge.Change, ex
 		if asJSON {
 			return writeJSON(out, res)
 		}
+		for _, m := range ed.Messages {
+			_, _ = fmt.Fprintln(out, ui.SafeLine(m))
+		}
 		_, _ = fmt.Fprintf(out, "nothing to change: %s\n", ui.SafeLine(ed.Ref))
 		return nil
 	case err != nil:

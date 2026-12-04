@@ -910,3 +910,79 @@ func TestConfirmUndo(t *testing.T) {
 		t.Fatal("undo did not restore the anchors byte-identical")
 	}
 }
+
+func TestConfirmNothingRebasedStampsNothing(t *testing.T) {
+	e := newConfirmEnv(t)
+	e.r.write("a.go", numbered(1, 30))
+	e.r.commit("one")
+	// An anchor of an unknown project cannot be re-based: no stamp, ErrUnchanged.
+	ed := prep(t, e.s, Change{Verb: VerbAdd, Title: "X", Project: "p", Body: "b\n"})
+	ed.After = []byte(strings.Replace(string(ed.After), "created:", "anchors:\n  - ghost:a.go at="+strings.Repeat("a", 40)+" obj="+strings.Repeat("b", 40)+"\ncreated:", 1))
+	apply(t, e.s, e.h, ed)
+	got := prep(t, e.s, Change{Verb: VerbConfirm, Ref: ed.Ref, Targets: []string{"ghost:a.go"}})
+	if !bytes.Equal(got.Before, got.After) {
+		t.Fatalf("stamped although nothing was re-based:\n%s", got.After)
+	}
+	if len(got.Messages) == 0 || !strings.Contains(strings.Join(got.Messages, "\n"), "not re-based") {
+		t.Fatalf("messages %v", got.Messages)
+	}
+	if _, err := e.s.Apply(context.Background(), got, e.h); !errors.Is(err, ErrUnchanged) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestConfirmProjectFromFolder(t *testing.T) {
+	e := newConfirmEnv(t)
+	e.r.write("a.go", numbered(1, 40))
+	e.r.commit("one")
+	ref := e.add("A", "p:a.go")
+	// Drop the project key: the project comes from the folder p/.
+	data := readNote(t, e.s, ref)
+	data = strings.Replace(data, "project: p\n", "", 1)
+	data = strings.Replace(data, "p:a.go", "a.go", 1)
+	if err := os.WriteFile(filepath.Join(e.s.Root.Resolved, ref), []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.r.write("a.go", numbered(50, 90))
+	e.r.commit("change")
+	if st := e.states(ref); st[0].State != StateChanged {
+		t.Fatalf("%+v", st)
+	}
+	e.confirm(ref)
+	if st := e.states(ref); st[0].State != StateFresh {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestConfirmSkipsTransientGitUnknownByDefault(t *testing.T) {
+	e := newConfirmEnv(t)
+	e.r.write("a.go", numbered(1, 30))
+	e.r.commit("one")
+	ref := e.add("A", "p:a.go")
+	e.r.write("a.go", numbered(50, 90))
+	e.r.commit("change")
+	e.s.Git.hook = func(args []string) error {
+		if args[0] == "cat-file" {
+			return errors.New("boom")
+		}
+		return nil
+	}
+	ed := prep(t, e.s, Change{Verb: VerbConfirm, Ref: ref})
+	if !bytes.Equal(ed.Before, ed.After) || !strings.Contains(strings.Join(ed.Messages, "\n"), "git") {
+		t.Fatalf("%v %s", ed.Messages, ed.After)
+	}
+}
+
+func TestConfirmMovedAndEditedWarns(t *testing.T) {
+	e := newConfirmEnv(t)
+	e.r.write("old.go", numbered(1, 30))
+	e.r.commit("one")
+	ref := e.add("A", "p:old.go#L2-5")
+	e.r.mv("old.go", "new.go")
+	e.r.write("new.go", numbered(1, 28)+"extra\nextra2\n")
+	e.r.commit("move and edit")
+	ed := e.confirm(ref)
+	if !strings.Contains(strings.Join(ed.Messages, "\n"), "moved and edited: p:old.go#L2-5") {
+		t.Fatalf("messages %v", ed.Messages)
+	}
+}

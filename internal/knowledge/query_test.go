@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -252,9 +253,6 @@ func TestFilterAnchorDirectoryContains(t *testing.T) {
 	if g := got(Filter{Anchor: "web/app.go"}); g != want("web") {
 		t.Fatalf("web: %q", g)
 	}
-	if g := got(Filter{Anchor: "other:internal/db/pool.go"}); g != "" {
-		t.Fatalf("other project: %q", g)
-	}
 	if g := got(Filter{Anchor: "nothing/here.go"}); g != "" {
 		t.Fatalf("no match must be empty, got %q", g)
 	}
@@ -337,5 +335,68 @@ func TestStatusOrderAndCounts(t *testing.T) {
 	sums, _ = e.s.Status(context.Background(), Filter{Archived: true})
 	if len(sums) != 5 {
 		t.Fatalf("with archived: %d", len(sums))
+	}
+}
+
+func anchorRefs(t *testing.T, s Store, f Filter) string {
+	t.Helper()
+	hits, err := s.Find(context.Background(), Query{Filter: f})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r []string
+	for _, h := range hits {
+		r = append(r, h.Ref)
+	}
+	sort.Strings(r)
+	return strings.Join(r, ",")
+}
+
+func TestFilterAnchorAbsolutePathInsideProject(t *testing.T) {
+	e, refs := anchorEnv(t)
+	abs := filepath.Join(e.r.Dir, "internal/db/pool.go")
+	want := []string{refs["file"], refs["dir"]}
+	sort.Strings(want)
+	if g := anchorRefs(t, e.s, Filter{Anchor: abs}); g != strings.Join(want, ",") {
+		t.Fatalf("absolute: %q want %q", g, want)
+	}
+	// A directory filter also matches the anchors beneath it.
+	if g := anchorRefs(t, e.s, Filter{Anchor: filepath.Join(e.r.Dir, "web")}); g != refs["web"] {
+		t.Fatalf("dir filter: %q", g)
+	}
+	if g := anchorRefs(t, e.s, Filter{Anchor: filepath.Join(e.r.Dir, "elsewhere.go")}); g != "" {
+		t.Fatalf("%q", g)
+	}
+}
+
+func TestFilterAnchorRepoRelativeWhenProjectIsSubdir(t *testing.T) {
+	r := newTestRepo(t)
+	r.write("svc/db/pool.go", numbered(1, 30))
+	r.write("top.go", numbered(1, 30))
+	r.commit("one")
+	sub := filepath.Join(r.Dir, "svc")
+	s, h := writeStore(t, Project{ID: "p", Root: sub})
+	ed := prep(t, s, Change{Verb: VerbAdd, Title: "N", Project: "p", Body: "b\n", Anchors: anchors(t, "p:db/pool.go")})
+	apply(t, s, h, ed)
+	for _, f := range []string{"db/pool.go", "p:db/pool.go", "svc/db/pool.go", "svc/db", filepath.Join(sub, "db/pool.go")} {
+		if g := anchorRefs(t, s, Filter{Anchor: f}); g != ed.Ref {
+			t.Fatalf("filter %q: got %q", f, g)
+		}
+	}
+	if g := anchorRefs(t, s, Filter{Anchor: "top.go"}); g != "" {
+		t.Fatalf("%q", g)
+	}
+}
+
+func TestFilterAnchorUnmappableIsAnError(t *testing.T) {
+	e, _ := anchorEnv(t)
+	_, err := e.s.Find(context.Background(), Query{Filter: Filter{Anchor: "ghost:x.go"}})
+	if err == nil || !strings.Contains(err.Error(), "ghost:x.go") {
+		t.Fatalf("got %v", err)
+	}
+	s, _ := writeStore(t) // no projects: a relative path maps nowhere
+	_, err = s.Find(context.Background(), Query{Filter: Filter{Anchor: "x.go"}})
+	if err == nil || !strings.Contains(err.Error(), "x.go") {
+		t.Fatalf("got %v", err)
 	}
 }

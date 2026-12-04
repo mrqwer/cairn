@@ -664,3 +664,31 @@ func TestGitOutputBounded(t *testing.T) {
 		t.Fatalf("%d %v", len(out), err)
 	}
 }
+
+// An evaluated summary evaluated again reads its note again (no stale parse).
+func TestEvaluateEvaluatedSummaryRereadsNote(t *testing.T) {
+	e := newStaleEnv(t)
+	e.r.write("a.go", "a\n")
+	e.r.write("b.go", "b\n")
+	e.r.commit("one")
+	a, b := e.base("a.go", ""), e.base("b.go", "")
+	e.r.rm("a.go")
+	e.r.commit("rm a")
+	p := put(t, e.s.Root.Resolved, "n.md", "---\ncairn: 1\nproject: p\nanchors:\n  - "+a+"\n---\n# n\n")
+	sums, err := e.s.List(context.Background(), Filter{})
+	if err != nil || len(sums) != 1 {
+		t.Fatalf("%v %v", sums, err)
+	}
+	wantState(t, sums[0], 0, StateDeleted, "*")
+	if err := os.WriteFile(p, []byte("---\ncairn: 1\nproject: p\nanchors:\n  - "+b+"\n---\n# n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.s.Evaluate(context.Background(), sums)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out[0].Anchors[0].Target != "b.go" {
+		t.Fatalf("label %q", out[0].Anchors[0].Target)
+	}
+	wantState(t, out[0], 0, StateFresh, "")
+}

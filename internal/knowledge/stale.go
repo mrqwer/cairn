@@ -69,7 +69,8 @@ type verdict struct {
 // HEAD of the project's checkout) and one batch-check; diffs run only for
 // objects that differ, and results are cached in anchors.json per HEAD.
 // Git failures make the anchor unknown with the reason; only a cancelled
-// ctx is an error. Why texts are raw: callers print them via ui.SafeText.
+// ctx is an error. The returned summaries carry no parsed anchors, so
+// evaluating them again re-reads their notes. Why texts are raw: callers print them via ui.SafeText.
 func (s Store) Evaluate(ctx context.Context, sums []Summary) ([]Summary, error) {
 	out := make([]Summary, len(sums))
 	copy(out, sums)
@@ -149,6 +150,11 @@ func (s Store) Evaluate(ctx context.Context, sums []Summary) ([]Summary, error) 
 				break
 			}
 		}
+	}
+	for i := range out {
+		// The parsed anchors belong to this pass only: a result evaluated
+		// again is read from its note again, never from stale parsing.
+		out[i].Parsed = nil
 	}
 	if dirty {
 		s.saveAnchorCache(cache)
