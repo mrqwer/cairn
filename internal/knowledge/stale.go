@@ -489,23 +489,7 @@ func (e *repoEval) gone(it *evalItem, at objInfo) verdict {
 	if err != nil {
 		return failed(err)
 	}
-	ren := rs.m
-	old := it.res.RepoRel
-	to, ok := ren[old]
-	if !ok {
-		// A directory: its files all renamed under one new directory.
-		for o, n := range ren {
-			if rest, cut := strings.CutPrefix(o, old+"/"); cut && strings.HasSuffix(n, "/"+rest) {
-				cand := strings.TrimSuffix(n, "/"+rest)
-				if to == "" || to == cand {
-					to, ok = cand, true
-				} else {
-					ok = false
-					break
-				}
-			}
-		}
-	}
+	to, ok := lookupRename(rs, it.res.RepoRel)
 	if !ok {
 		if rs.skipped {
 			return final(StateUnknown, "rename detection skipped (too many changes since "+it.a.Commit[:7]+")")
@@ -513,6 +497,58 @@ func (e *repoEval) gone(it *evalItem, at objInfo) verdict {
 		return final(StateDeleted, "not present at HEAD")
 	}
 	return final(StateMoved, "moved to "+e.display(it, to))
+}
+
+// lookupRename is the new path of old in the rename set: a file renamed, or
+// a directory whose files all moved under one new directory.
+func lookupRename(rs renameSet, old string) (string, bool) {
+	if to, ok := rs.m[old]; ok {
+		return to, true
+	}
+	to := ""
+	for o, n := range rs.m {
+		if rest, cut := strings.CutPrefix(o, old+"/"); cut && strings.HasSuffix(n, "/"+rest) {
+			cand := strings.TrimSuffix(n, "/"+rest)
+			if to == "" || to == cand {
+				to = cand
+			} else {
+				return "", false
+			}
+		}
+	}
+	return to, to != ""
+}
+
+// movedPath recomputes where a moved anchor's target went (as the anchor
+// would name it), from git, not from the why text.
+func (s Store) movedPath(ctx context.Context, a Anchor, project string) (string, error) {
+	tc := newTops(true)
+	res, err := s.resolveAnchor(ctx, a, project, tc)
+	if err != nil {
+		return "", err
+	}
+	if !res.InGit || a.Commit == "" {
+		return "", errors.New("no git baseline to find the new path from")
+	}
+	var t top
+	for _, c := range tc.m {
+		if c.repo == res.Repo && c.head != "" {
+			t = c
+		}
+	}
+	if t.head == "" {
+		return "", errors.New("repo has no HEAD")
+	}
+	ev := &repoEval{s: s, ctx: ctx, repo: res.Repo, head: t.head, renames: map[string]renameSet{}, pend: map[string]pendAnswer{}}
+	rs, err := ev.renamesSince(a.Commit)
+	if err != nil {
+		return "", err
+	}
+	to, ok := lookupRename(rs, res.RepoRel)
+	if !ok {
+		return "", errors.New("no rename found")
+	}
+	return ev.display(&evalItem{a: a, res: res}, to), nil
 }
 
 // display shows a repo path as the anchor would name it: relative to the

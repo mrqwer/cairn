@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -258,11 +259,8 @@ func TestAdoptKeepsForeignFrontmatterBytes(t *testing.T) {
 	}
 }
 
-func TestPrepareRecordVerbAndConfirmNotImplemented(t *testing.T) {
+func TestPrepareRecordVerbRefused(t *testing.T) {
 	s, _ := writeStore(t)
-	if _, err := s.Prepare(context.Background(), Change{Verb: VerbConfirm, Ref: "x"}); !errors.Is(err, ErrNotImplemented) {
-		t.Fatalf("confirm: %v", err)
-	}
 	// Records are prepared by PrepareRecord (it needs the task), never by Prepare.
 	if _, err := s.Prepare(context.Background(), Change{Verb: VerbRecord, Ref: "x"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "PrepareRecord") {
 		t.Fatalf("record: %v", err)
@@ -679,5 +677,236 @@ func TestNoteSlugKeepsCombiningMarks(t *testing.T) {
 		if got := noteSlug(in); got != want {
 			t.Fatalf("%q: got %q want %q", in, got, want)
 		}
+	}
+}
+
+// confirmEnv is a git project "p", a store and history for the confirm tests.
+type confirmEnv struct {
+	t *testing.T
+	r *testRepo
+	s Store
+	h history.Store
+}
+
+func newConfirmEnv(t *testing.T) *confirmEnv {
+	t.Helper()
+	r := newTestRepo(t)
+	s, h := writeStore(t, Project{ID: "p", Root: r.Dir})
+	return &confirmEnv{t: t, r: r, s: s, h: h}
+}
+
+// add writes a managed note of project p anchored (baselined at HEAD) on targets.
+func (e *confirmEnv) add(title string, targets ...string) string {
+	e.t.Helper()
+	ed := prep(e.t, e.s, Change{Verb: VerbAdd, Title: title, Project: "p", Body: "b\n", Anchors: anchors(e.t, targets...)})
+	apply(e.t, e.s, e.h, ed)
+	return ed.Ref
+}
+
+func (e *confirmEnv) states(ref string) []AnchorState {
+	e.t.Helper()
+	n, err := e.s.Get(context.Background(), ref)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return n.Anchors
+}
+
+func (e *confirmEnv) confirm(ref string, targets ...string) Edit {
+	e.t.Helper()
+	ed := prep(e.t, e.s, Change{Verb: VerbConfirm, Ref: ref, Targets: targets})
+	apply(e.t, e.s, e.h, ed)
+	return ed
+}
+
+func TestConfirmRebasesAndClears(t *testing.T) {
+	e := newConfirmEnv(t)
+	e.r.write("a.go", numbered(1, 40))
+	e.r.commit("one")
+	ref := e.add("A", "p:a.go")
+	e.r.write("a.go", numbered(1, 20)+numbered(100, 130))
+	e.r.commit("change")
+	if st := e.states(ref); st[0].State != StateChanged {
+		t.Fatalf("before: %+v", st)
+	}
+	ed := e.confirm(ref)
+	if ed.Verb != VerbConfirm {
+		t.Fatalf("verb %s", ed.Verb)
+	}
+	st := e.states(ref)
+	if st[0].State != StateFresh || st[0].Commit != e.r.git("rev-parse", "HEAD") {
+		t.Fatalf("after: %+v", st)
+	}
+	got := readNote(t, e.s, ref)
+	if !strings.Contains(got, "confirmed: 2026-12-04T10:00:00Z") || !strings.Contains(got, "updated: 2026-12-04T10:00:00Z") {
+		t.Fatalf("keys:\n%s", got)
+	}
+	if evs := events(t, e.h); evs[0].Kind != "knowledge.confirm" {
+		t.Fatalf("kind %+v", evs[0])
+	}
+}
+
+func TestConfirmOnlyNamedAnchorsDefaultOnlyStale(t *testing.T) {
+	e := newConfirmEnv(t)
+	e.r.write("a.go", numbered(1, 40))
+	e.r.write("b.go", numbered(1, 40))
+	e.r.write("c.go", numbered(1, 40))
+	e.r.commit("one")
+	ref := e.add("A", "p:a.go", "p:b.go", "p:c.go")
+	e.r.write("a.go", numbered(50, 90))
+	e.r.write("b.go", numbered(50, 90))
+	e.r.commit("change")
+	e.confirm(ref, "p:a.go")
+	st := e.states(ref)
+	if st[0].State != StateFresh || st[1].State != StateChanged || st[2].State != StateFresh {
+		t.Fatalf("%+v", st)
+	}
+	e.confirm(ref) // default: all stale
+	if st := e.states(ref); st[1].State != StateFresh {
+		t.Fatalf("%+v", st)
+	}
+	if _, err := e.s.Prepare(context.Background(), Change{Verb: VerbConfirm, Ref: ref, Targets: []string{"p:nope.go"}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown target: %v", err)
+	}
+}
+
+func TestConfirmNothingStaleIsUnchanged(t *testing.T) {
+	e := newConfirmEnv(t)
+	e.r.write("a.go", "x\n")
+	e.r.commit("one")
+	ref := e.add("A", "p:a.go")
+	ed := prep(t, e.s, Change{Verb: VerbConfirm, Ref: ref})
+	if _, err := e.s.Apply(context.Background(), ed, e.h); !errors.Is(err, ErrUnchanged) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestConfirmMovedTakesNewPath(t *testing.T) {
+	e := newConfirmEnv(t)
+	e.r.write("old/pool.go", numbered(1, 30))
+	e.r.write("dir/x.go", numbered(1, 30))
+	e.r.commit("one")
+	ref := e.add("A", "p:old/pool.go#L2-5 sym=line", "p:dir")
+	if err := os.MkdirAll(filepath.Join(e.r.Dir, "new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.r.mv("old/pool.go", "new/pool.go")
+	e.r.commit("move")
+	if st := e.states(ref); st[0].State != StateMoved {
+		t.Fatalf("%+v", st)
+	}
+	ed := e.confirm(ref)
+	got := readNote(t, e.s, ref)
+	if !strings.Contains(got, "p:new/pool.go#L2-5 sym=line at=") || strings.Contains(got, "old/pool.go") {
+		t.Fatalf("not rewritten:\n%s", got)
+	}
+	st := e.states(ref)
+	if st[0].State != StateFresh || st[0].Target != "p:new/pool.go" {
+		t.Fatalf("%+v", st)
+	}
+	found := false
+	for _, m := range ed.Messages {
+		found = found || strings.Contains(m, "new/pool.go")
+	}
+	if !found {
+		t.Fatalf("messages %v", ed.Messages)
+	}
+}
+
+func TestConfirmDeletedRemovedAndListed(t *testing.T) {
+	e := newConfirmEnv(t)
+	e.r.write("a.go", numbered(1, 30))
+	e.r.write("gone.go", numbered(1, 30))
+	e.r.commit("one")
+	ref := e.add("A", "p:a.go", "p:gone.go")
+	e.r.rm("gone.go")
+	e.r.commit("rm")
+	ed := e.confirm(ref)
+	got := readNote(t, e.s, ref)
+	if strings.Contains(got, "gone.go") || !strings.Contains(got, "p:a.go") {
+		t.Fatalf("\n%s", got)
+	}
+	if len(ed.Messages) == 0 || !strings.Contains(strings.Join(ed.Messages, "\n"), "gone.go") {
+		t.Fatalf("messages %v", ed.Messages)
+	}
+	// Removing the last anchor leaves a readable note.
+	ref2 := e.add("B", "p:a.go")
+	e.r.rm("a.go")
+	e.r.commit("rm a")
+	e.confirm(ref2)
+	if st := e.states(ref2); len(st) != 0 {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestConfirmBaselinesUnknownAnchor(t *testing.T) {
+	e := newConfirmEnv(t)
+	e.r.write("a.go", numbered(1, 30))
+	e.r.commit("one")
+	// A legacy anchor without a baseline.
+	ed := prep(t, e.s, Change{Verb: VerbAdd, Title: "L", Project: "p", Body: "b\n"})
+	ed.After = []byte(strings.Replace(string(ed.After), "created:", "anchors:\n  - a.go\ncreated:", 1))
+	apply(t, e.s, e.h, ed)
+	if st := e.states(ed.Ref); st[0].State != StateUnknown {
+		t.Fatalf("%+v", st)
+	}
+	e.confirm(ed.Ref)
+	if st := e.states(ed.Ref); st[0].State != StateFresh || st[0].Commit == "" {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestConfirmRefusesPending(t *testing.T) {
+	e := newConfirmEnv(t)
+	e.r.write("a.go", numbered(1, 30))
+	e.r.commit("one")
+	e.r.git("checkout", "-q", "-b", "feat")
+	e.r.write("a.go", numbered(50, 90))
+	e.r.commit("feature")
+	ref := e.add("A", "p:a.go") // baselined on the unmerged branch tip
+	e.r.git("checkout", "-q", "main")
+	if st := e.states(ref); st[0].State != StatePending {
+		t.Fatalf("%+v", st)
+	}
+	_, err := e.s.Prepare(context.Background(), Change{Verb: VerbConfirm, Ref: ref, Targets: []string{"p:a.go"}})
+	if err == nil || !strings.Contains(err.Error(), "pending") || !strings.Contains(err.Error(), "merge") {
+		t.Fatalf("got %v", err)
+	}
+	// By default pending is not stale, so nothing is touched.
+	ed := prep(t, e.s, Change{Verb: VerbConfirm, Ref: ref})
+	if !bytes.Equal(ed.Before, ed.After) {
+		t.Fatal("default confirm touched a pending anchor")
+	}
+}
+
+func TestConfirmForeignRefused(t *testing.T) {
+	s, _ := writeStore(t)
+	put(t, s.Root.Path, "f.md", "# foreign\n")
+	_, err := s.Prepare(context.Background(), Change{Verb: VerbConfirm, Ref: "f"})
+	if !errors.Is(err, ErrForeign) || !strings.Contains(err.Error(), "adopt") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestConfirmUndo(t *testing.T) {
+	e := newConfirmEnv(t)
+	e.r.write("a.go", numbered(1, 40))
+	e.r.write("m.go", numbered(1, 40))
+	e.r.commit("one")
+	ref := e.add("A", "p:a.go", "p:m.go")
+	orig := readNote(t, e.s, ref)
+	e.r.write("a.go", numbered(50, 90))
+	e.r.mv("m.go", "n.go")
+	e.r.commit("change")
+	ed := e.confirm(ref)
+	if readNote(t, e.s, ref) == orig {
+		t.Fatal("confirm changed nothing")
+	}
+	evs := events(t, e.h)
+	if _, err := e.h.Undo(evs[0].ID); err != nil {
+		t.Fatalf("undo: %v (%s)", err, ed.Ref)
+	}
+	if readNote(t, e.s, ref) != orig {
+		t.Fatal("undo did not restore the anchors byte-identical")
 	}
 }

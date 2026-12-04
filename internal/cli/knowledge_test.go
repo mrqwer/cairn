@@ -221,3 +221,96 @@ func TestDoctorKnowledgeIndexOK(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// staleKB is a project api (git) with an anchored note whose file changed.
+func staleKB(t *testing.T) (repo, root string) {
+	t.Helper()
+	_, repo, _ = taskTestEnv(t)
+	dir := filepath.Dir(filepath.Dir(repo))
+	root = filepath.Join(dir, "data/cairn/knowledge")
+	var b strings.Builder
+	for i := 1; i <= 40; i++ {
+		b.WriteString("line " + string(rune('a'+i%26)) + "\n")
+	}
+	writeFile(t, filepath.Join(repo, "pool.go"), b.String())
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "pool")
+	mustRun(t, "Pool decision body.\n", "knowledge", "add", "Pool", "--project", "api", "--anchor", "api:pool.go", "--text-file", "-")
+	writeFile(t, filepath.Join(repo, "pool.go"), strings.Repeat("changed\n", 40))
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "change pool")
+	return repo, root
+}
+
+func TestKnowledgeStatusExitZeroWithStale(t *testing.T) {
+	staleKB(t)
+	out := mustRun(t, "", "knowledge", "status")
+	if !strings.HasPrefix(out, "notes 1 · stale 1 · unknown 0 · skipped 0\n") {
+		t.Fatalf("%s", out)
+	}
+	if !strings.Contains(out, "api/pool.md  api:pool.go  changed  ") || !strings.Contains(out, "  fix: cairn knowledge confirm api/pool.md") {
+		t.Fatalf("%s", out)
+	}
+}
+
+func TestKnowledgeStatusJSON(t *testing.T) {
+	staleKB(t)
+	out := mustRun(t, "", "knowledge", "status", "--json")
+	var got struct {
+		Notes, Stale, Unknown, Skipped int
+		Items                          []map[string]any
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got.Notes != 1 || got.Stale != 1 || got.Unknown != 0 || len(got.Items) != 1 || got.Items[0]["stale"] != true {
+		t.Fatalf("%s", out)
+	}
+}
+
+func TestKnowledgeConfirmAndFilters(t *testing.T) {
+	_, root := staleKB(t)
+	if out := mustRun(t, "", "knowledge", "ls", "--stale"); !strings.Contains(out, "api/pool.md") {
+		t.Fatalf("%s", out)
+	}
+	if out := mustRun(t, "", "knowledge", "ls", "--anchor", "pool.go"); !strings.Contains(out, "api/pool.md") {
+		t.Fatalf("%s", out)
+	}
+	if out := mustRun(t, "", "knowledge", "find", "pool", "--anchor", "other.go"); !strings.Contains(out, "no matches") {
+		t.Fatalf("%s", out)
+	}
+	orig := kbRead(t, root, "api/pool.md")
+	mustRun(t, "", "knowledge", "confirm", "api/pool", "--anchor", "api:pool.go")
+	if out := mustRun(t, "", "knowledge", "ls", "--stale"); !strings.Contains(out, "no matches") {
+		t.Fatalf("%s", out)
+	}
+	if got := kbRead(t, root, "api/pool.md"); !strings.Contains(got, "confirmed: ") {
+		t.Fatal(got)
+	}
+	mustRun(t, "", "undo")
+	if kbRead(t, root, "api/pool.md") != orig {
+		t.Fatal("confirm not undone")
+	}
+}
+
+func TestKnowledgeConfirmForeignRefusedWithHint(t *testing.T) {
+	_, root := kbEnv(t)
+	kbPut(t, root, "f.md", "# f\n")
+	_, err := runHost(t, "", "knowledge", "confirm", "f")
+	if err == nil || !strings.Contains(err.Error(), "adopt") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestDoctorKnowledgeStaleWarn(t *testing.T) {
+	staleKB(t)
+	r := knowledgeDoctor(t)["knowledge.stale"]
+	if !strings.EqualFold(r.Status, "warn") || r.Evidence != "1 stale, 0 unknown" || r.Fix != "cairn knowledge status" {
+		t.Fatalf("%+v", r)
+	}
+	mustRun(t, "", "knowledge", "confirm", "api/pool")
+	r = knowledgeDoctor(t)["knowledge.stale"]
+	if !strings.EqualFold(r.Status, "ok") || r.Evidence != "0 stale" {
+		t.Fatalf("%+v", r)
+	}
+}

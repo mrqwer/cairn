@@ -525,10 +525,12 @@ func TestStaleIndexedNoteEditedSameCount(t *testing.T) {
 	e.r.commit("rm a")
 	p := put(t, e.s.Root.Resolved, "n.md", "---\ncairn: 1\nproject: p\nanchors:\n  - "+a+"\n---\n# n\n")
 	refresh(t, e.s)
-	sums, err := e.s.List(context.Background(), Filter{})
-	if err != nil || len(sums) != 1 {
-		t.Fatalf("%v %v", sums, err)
+	// The indexed summary, as the index holds it (not yet evaluated).
+	ents := e.s.Entries()
+	if len(ents) != 1 {
+		t.Fatalf("%v", ents)
 	}
+	sums := []Summary{ents[0].Summary}
 	if err := os.WriteFile(p, []byte("---\ncairn: 1\nproject: p\nanchors:\n  - "+b+"\n---\n# n\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

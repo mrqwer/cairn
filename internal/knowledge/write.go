@@ -161,10 +161,10 @@ func (s Store) Prepare(ctx context.Context, c Change) (Edit, error) {
 		return s.prepareAdd(ctx, c)
 	case VerbEdit, VerbArchive, VerbUnarchive, VerbRm, VerbAdopt:
 		return s.prepareExisting(ctx, c)
+	case VerbConfirm:
+		return s.prepareConfirm(ctx, c)
 	case VerbRecord:
 		return Edit{}, fmt.Errorf("%w: task records are prepared with PrepareRecord", ErrInvalid)
-	case VerbConfirm:
-		return Edit{}, fmt.Errorf("knowledge %s: %w", c.Verb, ErrNotImplemented)
 	}
 	return Edit{}, fmt.Errorf("%w: unknown knowledge verb %q", ErrInvalid, ui.SafeLine(c.Verb))
 }
@@ -578,4 +578,137 @@ func (s Store) ensureRoot() error {
 		return fmt.Errorf("%w: %s does not exist; is the vault mounted?", ErrRootMissing, ui.SafeLine(s.Root.Path))
 	}
 	return os.MkdirAll(s.Root.Path, 0o700)
+}
+
+// prepareConfirm re-bases anchors of a managed note to the current HEAD:
+// the named ones, else every stale one. A moved anchor takes the path git
+// finds now, a deleted one is removed, an unknown one gets its first
+// baseline; a pending one is refused when named and left alone otherwise.
+func (s Store) prepareConfirm(ctx context.Context, c Change) (Edit, error) {
+	rel, before, err := s.read(ctx, c.Ref)
+	if err != nil {
+		return Edit{}, err
+	}
+	if len(before) > MaxWrite {
+		return Edit{}, fmt.Errorf("%s: %w", ui.SafeLine(rel), ErrTooLarge)
+	}
+	fm := ParseFrontmatter(before)
+	if !isManaged(fm) {
+		return Edit{}, fmt.Errorf("%s: %w; run cairn knowledge adopt %s first", ui.SafeLine(rel), ErrForeign, ui.SafeLine(c.Ref))
+	}
+	e := Edit{Verb: VerbConfirm, Ref: rel, Summary: "confirm " + rel, Before: before, BeforeExists: true, After: before, AfterExists: true}
+	sum := ParseNote(rel, before, FileMeta{}, nil).Summary
+	if sum.ArchivedAt != nil {
+		return Edit{}, fmt.Errorf("%s: %w: the note is archived; unarchive it first", ui.SafeLine(rel), ErrInvalid)
+	}
+	if len(sum.Anchors) == 0 {
+		return e, nil
+	}
+	ev, err := s.Evaluate(ctx, []Summary{sum})
+	if err != nil {
+		return Edit{}, err
+	}
+	sum = ev[0]
+	lines := list(fm, "anchors")
+	if len(lines) != len(sum.Anchors) {
+		return Edit{}, fmt.Errorf("%s: %w", ui.SafeLine(rel), ErrManagedEdit)
+	}
+	// parsed[i] is the anchor of line i (zero for an unreadable line).
+	parsed := make([]*Anchor, len(lines))
+	j := 0
+	for i, st := range sum.Anchors {
+		if !st.unreadable && j < len(sum.Parsed) {
+			parsed[i] = &sum.Parsed[j]
+			j++
+		}
+	}
+	chosen := map[int]bool{}
+	if len(c.Targets) == 0 {
+		for i, st := range sum.Anchors {
+			if parsed[i] != nil && IsStale(st.State) {
+				chosen[i] = true
+			}
+		}
+		for i, st := range sum.Anchors {
+			if st.State == StatePending && parsed[i] != nil {
+				e.Messages = append(e.Messages, "pending, not confirmed: "+st.Target+": baseline branch is not merged yet")
+			}
+		}
+	} else {
+		for _, t := range c.Targets {
+			want, err := ParseAnchor(t)
+			if err != nil {
+				return Edit{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+			}
+			hit := false
+			for i, a := range parsed {
+				if a == nil || want.Path != a.Path || (want.Project != "" && want.Project != anchorProject(*a, sum.Project)) ||
+					(want.Start != 0 && (want.Start != a.Start || want.End != a.End)) {
+					continue
+				}
+				hit = true
+				chosen[i] = true
+			}
+			if !hit {
+				return Edit{}, fmt.Errorf("%w: no anchor %q in %s", ErrInvalid, t, ui.SafeLine(rel))
+			}
+		}
+		for i := range chosen {
+			if sum.Anchors[i].State == StatePending {
+				return Edit{}, fmt.Errorf("%s: anchor %s is pending: its baseline is on a branch that is not merged into HEAD; merge it, then confirm", ui.SafeLine(rel), ui.SafeLine(sum.Anchors[i].Target))
+			}
+		}
+	}
+	if len(chosen) == 0 {
+		return e, nil
+	}
+	out := make([]string, 0, len(lines))
+	for i, line := range lines {
+		if !chosen[i] {
+			out = append(out, line)
+			continue
+		}
+		a := *parsed[i]
+		st := sum.Anchors[i]
+		switch st.State {
+		case StateDeleted:
+			e.Messages = append(e.Messages, "removed anchor "+a.Target()+": "+st.Why)
+			continue
+		case StateMoved:
+			np, err := s.movedPath(ctx, a, sum.Project)
+			if err != nil {
+				e.Messages = append(e.Messages, "not re-based: "+a.Target()+": "+err.Error())
+				out = append(out, line)
+				continue
+			}
+			e.Messages = append(e.Messages, "moved anchor "+a.Target()+" to "+np)
+			a.Path = np
+		}
+		if why := s.projectProblem(a, sum.Project); why != "" {
+			e.Messages = append(e.Messages, "not re-based: "+a.Target()+": "+why)
+			out = append(out, line)
+			continue
+		}
+		done, missing, err := s.Baseline(ctx, []Anchor{a}, sum.Project, "")
+		if err != nil {
+			return Edit{}, err
+		}
+		if len(missing) > 0 {
+			e.Messages = append(e.Messages, "not re-based: "+missing[0])
+			out = append(out, line)
+			continue
+		}
+		out = append(out, done[0].String())
+		e.Messages = append(e.Messages, "re-based: "+done[0].Target())
+	}
+	now := s.stamp()
+	e.After, err = SetKeys(before, []KV{
+		{"anchors", Value{List: out, IsList: true}},
+		{"confirmed", Value{Scalar: now}},
+		{"updated", Value{Scalar: now}},
+	}, nil)
+	if err != nil {
+		return Edit{}, err
+	}
+	return e, nil
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -22,8 +23,10 @@ const (
 	snippetSpan  = 80
 )
 
-// Filter narrows a search. Anchor and Stale are accepted but only honoured
-// once staleness exists (Task 10).
+// Filter narrows a search. Anchor keeps the notes with an anchor on the path
+// or on a directory containing it (the path is repo-relative, project:path
+// or absolute); Stale keeps the notes with a stale anchor, which makes the
+// search evaluate them first.
 type Filter struct {
 	Project      string
 	Tags         []string
@@ -48,6 +51,50 @@ func (f Filter) limit() int {
 		return maxLimit
 	}
 	return f.Limit
+}
+
+// wantAnchor parses the Anchor filter (nil: none set). A path that cannot
+// be an anchor is an error, never "no filter".
+func (f Filter) wantAnchor() (*Anchor, error) {
+	if f.Anchor == "" {
+		return nil, nil
+	}
+	a, err := ParseAnchor(f.Anchor)
+	if err != nil {
+		return nil, fmt.Errorf("%w: anchor filter: %v", ErrInvalid, err)
+	}
+	return &a, nil
+}
+
+// anchorProject is the project an anchor belongs to: its own prefix or the
+// note's.
+func anchorProject(a Anchor, noteProject string) string {
+	if a.Project != "" {
+		return a.Project
+	}
+	return noteProject
+}
+
+// covers reports whether anchor a (of a note of noteProject) is on want's
+// path or on a directory containing it.
+func covers(a Anchor, noteProject string, want Anchor) bool {
+	if want.Project != "" && anchorProject(a, noteProject) != want.Project {
+		return false
+	}
+	ap, wp := path.Clean(a.Path), path.Clean(want.Path)
+	return ap == wp || strings.HasPrefix(wp, ap+"/")
+}
+
+func (f Filter) keepsAnchor(want *Anchor, s Summary) bool {
+	if want == nil {
+		return true
+	}
+	for _, st := range s.Anchors {
+		if a, err := ParseAnchor(st.Target); err == nil && covers(a, s.Project, *want) {
+			return true
+		}
+	}
+	return false
 }
 
 func (f Filter) keeps(s Summary) bool {
@@ -154,6 +201,10 @@ func (s Store) Search(ctx context.Context, q Query) ([]Hit, Report, error) {
 	if err != nil {
 		return nil, rep, err
 	}
+	want, err := q.Filter.wantAnchor()
+	if err != nil {
+		return nil, rep, err
+	}
 	ts := terms(q.Words)
 	type scored struct {
 		hit   Hit
@@ -164,7 +215,7 @@ func (s Store) Search(ctx context.Context, q Query) ([]Hit, Report, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, rep, err
 		}
-		if !q.Filter.keeps(e.Summary) {
+		if !q.Filter.keeps(e.Summary) || !q.Filter.keepsAnchor(want, e.Summary) {
 			continue
 		}
 		h := Hit{Summary: e.Summary}
@@ -189,6 +240,24 @@ func (s Store) Search(ctx context.Context, q Query) ([]Hit, Report, error) {
 		h.Ref = e.Ref
 		found = append(found, scored{h, title})
 	}
+	if q.Filter.Stale {
+		// Evaluated before the limit: a stale note is never cut by fresh ones.
+		sums := make([]Summary, len(found))
+		for i, f := range found {
+			sums[i] = f.hit.Summary
+		}
+		if sums, err = s.Evaluate(ctx, sums); err != nil {
+			return nil, rep, err
+		}
+		kept := found[:0]
+		for i, f := range found {
+			if sums[i].Stale {
+				f.hit.Summary = sums[i]
+				kept = append(kept, f)
+			}
+		}
+		found = kept
+	}
 	sort.SliceStable(found, func(i, j int) bool {
 		a, b := found[i], found[j]
 		if a.title != b.title {
@@ -207,7 +276,68 @@ func (s Store) Search(ctx context.Context, q Query) ([]Hit, Report, error) {
 	for i, f := range found {
 		hits[i] = f.hit
 	}
+	if !q.Filter.Stale {
+		sums := make([]Summary, len(hits))
+		for i, h := range hits {
+			sums[i] = h.Summary
+		}
+		if sums, err = s.Evaluate(ctx, sums); err != nil {
+			return nil, rep, err
+		}
+		for i := range hits {
+			hits[i].Summary = sums[i]
+		}
+	}
 	return hits, rep, nil
+}
+
+// Status is every non-archived note (archived ones with Filter.Archived)
+// that passes the filter, evaluated, notes with a stale anchor first, then
+// newest Updated. The limit does not apply: the caller counts.
+func (s Store) Status(ctx context.Context, f Filter) ([]Summary, error) {
+	out, _, err := s.StatusReport(ctx, f)
+	return out, err
+}
+
+// StatusReport is Status with the refresh report (skipped notes, Busy).
+func (s Store) StatusReport(ctx context.Context, f Filter) ([]Summary, Report, error) {
+	rep, err := s.Refresh(ctx)
+	if err != nil {
+		return nil, rep, err
+	}
+	want, err := f.wantAnchor()
+	if err != nil {
+		return nil, rep, err
+	}
+	var sums []Summary
+	for _, e := range s.Entries() {
+		if f.keeps(e.Summary) && f.keepsAnchor(want, e.Summary) {
+			sums = append(sums, e.Summary)
+		}
+	}
+	if sums, err = s.Evaluate(ctx, sums); err != nil {
+		return nil, rep, err
+	}
+	if f.Stale {
+		kept := sums[:0]
+		for _, m := range sums {
+			if m.Stale {
+				kept = append(kept, m)
+			}
+		}
+		sums = kept
+	}
+	sort.SliceStable(sums, func(i, j int) bool {
+		a, b := sums[i], sums[j]
+		if a.Stale != b.Stale {
+			return a.Stale
+		}
+		if !a.Updated.Equal(b.Updated) {
+			return a.Updated.After(b.Updated)
+		}
+		return a.Ref < b.Ref
+	})
+	return sums, rep, nil
 }
 
 // Find is the notes matching every word and the filter: title matches
@@ -304,7 +434,11 @@ func (s Store) Raw(ctx context.Context, ref string) ([]byte, Note, error) {
 		ids[i] = p.ID
 	}
 	parsed := ParseNote(e.Ref, data, FileMeta{Size: info.Size(), Mtime: info.ModTime()}, ids)
-	n := Note{Summary: e.Summary, Body: index.Redact(parsed.Body)}
+	sums, err := s.Evaluate(ctx, []Summary{e.Summary})
+	if err != nil {
+		return nil, Note{}, err
+	}
+	n := Note{Summary: sums[0], Body: index.Redact(parsed.Body)}
 	return data, n, nil
 }
 

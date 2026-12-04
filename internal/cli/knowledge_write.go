@@ -169,9 +169,12 @@ func commitKnowledge(cmd *cobra.Command, e *knowledgeEnv, c knowledge.Change, ex
 	for _, m := range ed.Messages {
 		_, _ = fmt.Fprintln(out, ui.SafeLine(m))
 	}
-	if c.Verb == knowledge.VerbRm {
+	switch c.Verb {
+	case knowledge.VerbRm:
 		_, _ = fmt.Fprintf(out, "removed: %s (cairn undo restores it)\n", ui.SafeLine(ed.Ref))
-	} else {
+	case knowledge.VerbConfirm:
+		_, _ = fmt.Fprintf(out, "confirmed: %s (cairn undo reverts it)\n", ui.SafeLine(ed.Ref))
+	default:
 		_, _ = fmt.Fprintf(out, "saved: %s\n", ui.SafeLine(ed.Ref))
 	}
 	return nil
@@ -473,6 +476,29 @@ func newKnowledgeAdoptCmd() *cobra.Command {
 	return cmd
 }
 
+func newKnowledgeConfirmCmd() *cobra.Command {
+	var anchors []string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "confirm <note>",
+		Short: "Say a note is still true: re-base its stale anchors to the current code",
+		Long: "Re-bases the stale anchors of a managed note (or only the --anchor ones) to the\n" +
+			"current HEAD. A moved anchor takes its new path, a deleted one is removed, an\n" +
+			"anchor without a baseline gets one. cairn undo reverts it.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, err := loadKnowledge()
+			if err != nil {
+				return safeErr(err)
+			}
+			return commitKnowledge(cmd, e, knowledge.Change{Verb: knowledge.VerbConfirm, Ref: args[0], Targets: anchors}, nil, "", asJSON, nil)
+		},
+	}
+	cmd.Flags().StringArrayVar(&anchors, "anchor", nil, "only this anchor target (repeatable); default every stale anchor")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable result")
+	return cmd
+}
+
 // addKnowledgeWriteCmds registers the write verbs.
 func addKnowledgeWriteCmds(parent *cobra.Command) {
 	parent.AddCommand(
@@ -482,5 +508,6 @@ func addKnowledgeWriteCmds(parent *cobra.Command) {
 		newKnowledgeSimpleCmd(knowledge.VerbUnarchive, "Show an archived managed note again"),
 		newKnowledgeRmCmd(),
 		newKnowledgeAdoptCmd(),
+		newKnowledgeConfirmCmd(),
 	)
 }

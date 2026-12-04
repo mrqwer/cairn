@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -196,5 +197,145 @@ func TestReindexRebuilds(t *testing.T) {
 	rep, err := s.Reindex(context.Background())
 	if err != nil || rep.Notes != 1 || rep.Read != 1 {
 		t.Fatalf("%+v %v", rep, err)
+	}
+}
+
+// anchorEnv is a git project "p" with notes anchored on files and directories.
+func anchorEnv(t *testing.T) (*confirmEnv, map[string]string) {
+	t.Helper()
+	e := newConfirmEnv(t)
+	e.r.write("internal/db/pool.go", numbered(1, 40))
+	e.r.write("internal/db/conn.go", numbered(1, 40))
+	e.r.write("web/app.go", numbered(1, 40))
+	e.r.commit("one")
+	refs := map[string]string{
+		"file": e.add("File", "p:internal/db/pool.go"),
+		"dir":  e.add("Dir", "p:internal/db"),
+		"web":  e.add("Web", "p:web/app.go"),
+		"none": e.add("None"),
+	}
+	return e, refs
+}
+
+func TestFilterAnchorDirectoryContains(t *testing.T) {
+	e, refs := anchorEnv(t)
+	got := func(f Filter) string {
+		hits, err := e.s.Find(context.Background(), Query{Filter: f})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var r []string
+		for _, h := range hits {
+			r = append(r, h.Ref)
+		}
+		sort.Strings(r)
+		return strings.Join(r, ",")
+	}
+	want := func(keys ...string) string {
+		var r []string
+		for _, k := range keys {
+			r = append(r, refs[k])
+		}
+		sort.Strings(r)
+		return strings.Join(r, ",")
+	}
+	// A file matches the note anchored on it and the note anchored on its directory.
+	if g := got(Filter{Anchor: "internal/db/pool.go"}); g != want("file", "dir") {
+		t.Fatalf("file: %q", g)
+	}
+	if g := got(Filter{Anchor: "p:internal/db/pool.go"}); g != want("file", "dir") {
+		t.Fatalf("project form: %q", g)
+	}
+	if g := got(Filter{Anchor: "internal/db/conn.go"}); g != want("dir") {
+		t.Fatalf("conn: %q", g)
+	}
+	if g := got(Filter{Anchor: "web/app.go"}); g != want("web") {
+		t.Fatalf("web: %q", g)
+	}
+	if g := got(Filter{Anchor: "other:internal/db/pool.go"}); g != "" {
+		t.Fatalf("other project: %q", g)
+	}
+	if g := got(Filter{Anchor: "nothing/here.go"}); g != "" {
+		t.Fatalf("no match must be empty, got %q", g)
+	}
+	// A prefix that is not a path boundary does not match.
+	if g := got(Filter{Anchor: "internal/dbx/pool.go"}); g != "" {
+		t.Fatalf("boundary: %q", g)
+	}
+	if _, err := e.s.Find(context.Background(), Query{Filter: Filter{Anchor: "../etc/passwd"}}); err == nil {
+		t.Fatal("an unusable anchor filter must be an error, not unfiltered results")
+	}
+}
+
+func TestFilterStale(t *testing.T) {
+	e, refs := anchorEnv(t)
+	e.r.write("web/app.go", numbered(100, 140))
+	e.r.commit("change web")
+	hits, err := e.s.Find(context.Background(), Query{Filter: Filter{Stale: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 || hits[0].Ref != refs["web"] || !hits[0].Stale || hits[0].Anchors[0].State != StateChanged {
+		t.Fatalf("%+v", hits)
+	}
+	// Stale applies before the limit: a stale note is not cut by newer fresh ones.
+	hits, err = e.s.Find(context.Background(), Query{Filter: Filter{Stale: true, Limit: 1}})
+	if err != nil || len(hits) != 1 {
+		t.Fatalf("%v %+v", err, hits)
+	}
+	// Combined with the anchor filter.
+	hits, _ = e.s.Find(context.Background(), Query{Filter: Filter{Stale: true, Anchor: "internal/db/pool.go"}})
+	if len(hits) != 0 {
+		t.Fatalf("%+v", hits)
+	}
+	// Find, List and Get report anchor states without the filter.
+	all, _ := e.s.List(context.Background(), Filter{})
+	states := map[string]string{}
+	for _, s := range all {
+		if len(s.Anchors) > 0 {
+			states[s.Ref] = s.Anchors[0].State
+		}
+	}
+	if states[refs["web"]] != StateChanged || states[refs["file"]] != StateFresh {
+		t.Fatalf("%v", states)
+	}
+}
+
+func TestStatusOrderAndCounts(t *testing.T) {
+	e, refs := anchorEnv(t)
+	e.r.write("web/app.go", numbered(100, 140))
+	e.r.write("internal/db/conn.go", numbered(100, 140))
+	e.r.commit("changes")
+	put(t, e.s.Root.Path, "foreign.md", "# f\n")
+	sums, err := e.s.Status(context.Background(), Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sums) != 5 {
+		t.Fatalf("want every non-archived note, got %d", len(sums))
+	}
+	var order []string
+	for _, s := range sums {
+		order = append(order, s.Ref)
+	}
+	stale := map[string]bool{refs["web"]: true, refs["dir"]: true}
+	if !stale[order[0]] || !stale[order[1]] || stale[order[2]] {
+		t.Fatalf("stale first: %v", order)
+	}
+	for _, s := range sums[:2] {
+		if !s.Stale || s.StaleWhy == "" {
+			t.Fatalf("%+v", s)
+		}
+	}
+	// Archived notes are left out unless asked for.
+	ed := prep(t, e.s, Change{Verb: VerbArchive, Ref: refs["web"]})
+	apply(t, e.s, e.h, ed)
+	sums, _ = e.s.Status(context.Background(), Filter{})
+	if len(sums) != 4 {
+		t.Fatalf("archived listed: %d", len(sums))
+	}
+	sums, _ = e.s.Status(context.Background(), Filter{Archived: true})
+	if len(sums) != 5 {
+		t.Fatalf("with archived: %d", len(sums))
 	}
 }

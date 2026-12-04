@@ -78,6 +78,8 @@ func (k *knowledgeFlags) add(cmd *cobra.Command) {
 	fl.StringArrayVar(&k.f.Tags, "tag", nil, "only notes with this tag (repeatable, all must match)")
 	fl.StringVar(&k.f.Type, "type", "", "only this type")
 	fl.StringVar(&k.f.Task, "task", "", "only notes of this task")
+	fl.StringVar(&k.f.Anchor, "anchor", "", "only notes anchored on this path (or a directory containing it): path, project:path or absolute")
+	fl.BoolVar(&k.f.Stale, "stale", false, "only notes with a stale anchor")
 	fl.BoolVar(&k.f.Archived, "archived", false, "include archived notes")
 	fl.IntVar(&k.f.Limit, "limit", 20, "at most this many results (max 200)")
 	fl.BoolVar(&k.asJSON, "json", false, "machine-readable output")
@@ -241,7 +243,7 @@ func newKnowledgeCmd() *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(find, ls, show, reindex)
+	cmd.AddCommand(find, ls, show, reindex, newKnowledgeStatusCmd())
 	addKnowledgeWriteCmds(cmd)
 	return cmd
 }
@@ -250,6 +252,7 @@ func newKnowledgeCmd() *cobra.Command {
 const (
 	IDKnowledgeRoot  = "knowledge.root"
 	IDKnowledgeIndex = "knowledge.index"
+	IDKnowledgeStale = "knowledge.stale"
 )
 
 // knowledgeChecks: the root (resolvable, confined, old-default notice) and
@@ -308,5 +311,28 @@ var knowledgeChecks = func(ctx context.Context) ([]doctor.Check, error) {
 		}
 		return doctor.Result{Status: doctor.OK, Evidence: fmt.Sprintf("%d notes", rep.Notes)}
 	}}
-	return []doctor.Check{rootCheck, indexCheck}, nil
+	staleCheck := check{IDKnowledgeStale, "Knowledge staleness", func(ctx context.Context) doctor.Result {
+		if !isDirectory(root.Resolved) {
+			return doctor.Result{Status: doctor.OK, Evidence: "0 stale"}
+		}
+		ws, err := loadWorkspace()
+		if err != nil {
+			return doctor.Result{Status: doctor.Unknown, Evidence: ui.SafeLine(err.Error())}
+		}
+		st, err := knowledge.NewStore(dirs, cfg.Knowledge, knowledgeProjects(ws))
+		if err != nil {
+			return doctor.Result{Status: doctor.Unknown, Evidence: ui.SafeLine(err.Error())}
+		}
+		sums, err := st.Status(ctx, knowledge.Filter{})
+		if err != nil {
+			return doctor.Result{Status: doctor.Unknown, Evidence: ui.SafeLine(err.Error())}
+		}
+		c := countStatus(sums)
+		if c.stale+c.unknown == 0 {
+			return doctor.Result{Status: doctor.OK, Evidence: "0 stale"}
+		}
+		return doctor.Result{Status: doctor.Warn, Evidence: fmt.Sprintf("%d stale, %d unknown", c.stale, c.unknown),
+			Fix: "cairn knowledge status"}
+	}}
+	return []doctor.Check{rootCheck, indexCheck, staleCheck}, nil
 }
