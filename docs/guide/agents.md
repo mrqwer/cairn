@@ -10,7 +10,7 @@
 5. See who needs you: `cairn agents ls`, `cairn status` (`!` marks a conversation with risky flags).
 6. Work in a task: `cairn task new "Fix login" --worktree`, then `cairn task review fix-login`.
 7. Finish it: `cairn task finish fix-login --merge` (or `--pr`, `--abandon`), then
-   `cairn task record fix-login --edit`.
+   `cairn task record fix-login --edit` (the record is a note, see the [knowledge guide](knowledge.md)).
 8. Find old work: `cairn agents import`, then `cairn agents find login retry`.
 9. See what it cost: `cairn agents usage --by project` (estimates; needs the optional `ccusage`).
 

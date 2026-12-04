@@ -554,7 +554,7 @@ func TestMCPBusyIndexUsesLastManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if err := flock(f); err != nil {
 		t.Fatal(err)
 	}
@@ -874,7 +874,7 @@ func TestMCPEOFMidRequestAndContextCancel(t *testing.T) {
 	}
 	// a blocked stdin does not keep Serve alive once the context ends
 	inR, inW := io.Pipe()
-	defer inW.Close()
+	defer func() { _ = inW.Close() }()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- e.server(Scope{}).Serve(ctx, inR, io.Discard) }()

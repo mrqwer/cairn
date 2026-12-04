@@ -49,7 +49,7 @@ func (s Store) Refresh(ctx context.Context) (Report, error) {
 	}
 	if err := w.dir("."); err != nil {
 		var pe *fs.PathError
-		if !(w.rootMissing && errors.As(err, &pe)) {
+		if !w.rootMissing || !errors.As(err, &pe) {
 			return Report{}, err
 		}
 	}

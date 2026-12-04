@@ -61,7 +61,7 @@ func newKnowledgeMCPCmd() *cobra.Command {
 				}
 			}
 			log := cmd.ErrOrStderr()
-			fmt.Fprintf(log, "cairn knowledge mcp: serving %s from %s (read-only)\n", ui.SafeLine(sc.String()), ui.SafeLine(e.store.Root.Resolved))
+			_, _ = fmt.Fprintf(log, "cairn knowledge mcp: serving %s from %s (read-only)\n", ui.SafeLine(sc.String()), ui.SafeLine(e.store.Root.Resolved))
 			srv := &mcp.Server{Store: e.store, Scope: sc, Version: Version, MinRefresh: 2 * time.Second, Log: log}
 			err = srv.Serve(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout())
 			if err != nil && cmd.Context().Err() != nil {

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -244,7 +243,7 @@ func newKnowledgeAddCmd() *cobra.Command {
 			var body, kept string
 			switch {
 			case cmd.Flags().Changed("text-file"):
-				var r io.Reader = cmd.InOrStdin()
+				r := cmd.InOrStdin()
 				if textFile != "-" {
 					f, err := os.Open(textFile)
 					if err != nil {

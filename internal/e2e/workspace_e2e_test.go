@@ -1,6 +1,7 @@
 //go:build e2e
 
-// Package e2e drives the built cairn binary against an isolated tmux server.
+// Package e2e drives the built cairn binary against an isolated tmux server
+// (workspace tests; skipped without tmux) or without tmux (knowledge tests).
 // Every tmux command uses the private socket cairn-e2e-<pid> and a temporary
 // HOME, XDG and TMUX_TMPDIR; the default tmux server is only ever listed
 // (read-only) to prove it is left alone.
@@ -29,10 +30,6 @@ func TestMain(m *testing.M) {
 }
 
 func run(m *testing.M) int {
-	if _, err := exec.LookPath("tmux"); err != nil {
-		fmt.Println("tmux not installed: skipping e2e")
-		return 0
-	}
 	dir, err := os.MkdirTemp("", "cairn-e2e-bin-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -51,11 +48,23 @@ func run(m *testing.M) int {
 		return 1
 	}
 	defer func() {
+		if _, err := exec.LookPath("tmux"); err != nil {
+			return
+		}
 		c := exec.Command("tmux", "-L", sock, "kill-server")
 		c.Env = []string{"PATH=" + os.Getenv("PATH"), "TMUX_TMPDIR=" + sockDir}
 		_ = c.Run()
 	}()
 	return m.Run()
+}
+
+// needTmux skips a test that drives tmux when tmux is not installed. The
+// knowledge tests never call it: they run without tmux.
+func needTmux(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
 }
 
 // env is an isolated environment: temp HOME/XDG/TMUX_TMPDIR, no $TMUX.
@@ -67,6 +76,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	needTmux(t)
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, "run"), 0o700); err != nil {
 		t.Fatal(err)
