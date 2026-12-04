@@ -613,15 +613,21 @@ func TestMCPIntegralNumbersAccepted(t *testing.T) {
 
 func TestMCPSecretAtMaxBytesBoundary(t *testing.T) {
 	e := newEnv(t)
-	// each secret starts after a space: the redactor needs a word boundary
-	// before a token (a glued token is a known redactor gap, not this cut)
+	// each secret is placed both after a space and glued to the word
+	// before it
 	var q strings.Builder
 	n := 0
 	for _, secret := range []string{ghToken, "password=" + password, "Bearer " + ghToken[4:]} {
-		for off := 1024 - len(secret) - 2; off <= 1024+2; off++ {
-			n++
-			e.put(fmt.Sprintf("b/n%03d.md", n), "# t\n"+strings.Repeat("a", off-len("# t\n")-1)+" "+secret+" tail\n")
-			q.WriteString(call(n, "knowledge_get", fmt.Sprintf(`{"note":"b/n%03d.md","max_bytes":1024}`, n)))
+		seps := []string{" ", ""}
+		if strings.HasPrefix(secret, "Bearer ") {
+			seps = seps[:1] // "Bearer" is a word, not a distinctive token prefix
+		}
+		for _, sep := range seps {
+			for off := 1024 - len(secret) - 2; off <= 1024+2; off++ {
+				n++
+				e.put(fmt.Sprintf("b/n%03d.md", n), "# t\n"+strings.Repeat("a", off-len("# t\n")-len(sep))+sep+secret+" tail\n")
+				q.WriteString(call(n, "knowledge_get", fmt.Sprintf(`{"note":"b/n%03d.md","max_bytes":1024}`, n)))
+			}
 		}
 	}
 	out := run(t, e.server(Scope{All: true}), []byte(q.String()))
