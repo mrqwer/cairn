@@ -168,10 +168,11 @@ Each check is printed as pass or fail. The record is a managed knowledge note (`
 finish commit: `task finish` stores it in the task as `finish_commit` (the commit the base points
 at after `--merge`, the pushed branch tip for `--pr`). For a task finished before that field
 existed, `task record` uses the branch tip while the branch exists, else the HEAD of the base
-branch; it prints which one (`baseline: 3f2a9c1 (finish commit)`). Anchors are taken in the
-task's own repository. A file the text names that does not exist at that commit is listed as
+branch; it prints which one (`baseline: 3f2a9c1 (finish commit)`). Anchors belong to the
+project's primary repository. A file the text names that does not exist at that commit is listed as
 `not anchored` and left out. When no baseline can be taken at all (the project is not registered,
-the repository has no commits, git fails) the record is still written: the anchors are kept as
+the task lives in a repository other than the project's primary one, the repository has no
+commits, git fails) the record is still written: the anchors are kept as
 bare paths, listed as `unbaselined`, and show as `unknown` until `cairn knowledge confirm`.
 
 Run `task record` again to redo it: the redo resets the record's `type` (record), `title` (the

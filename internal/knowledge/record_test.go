@@ -316,9 +316,10 @@ func TestPrepareRecordKeepsUnbaselinedAnchors(t *testing.T) {
 }
 
 // A task in a repo that is not the project's primary repo (task --repo):
-// the finish commit and the baselines come from the task's repo.
-func TestPrepareRecordUsesTheTasksRepo(t *testing.T) {
-	primary, _ := recordRepo(t)
+// the record is written, its anchors bare (unknown), with a message; a task
+// on the primary repo is baselined as usual.
+func TestPrepareRecordTaskOnSecondRepoIsUnbaselined(t *testing.T) {
+	primary, pfinish := recordRepo(t)
 	other := &testRepo{t: t, Dir: t.TempDir()}
 	other.git("init", "-q", "-b", "main")
 	other.write("internal/db/pool.go", "package db // other\n")
@@ -328,10 +329,20 @@ func TestPrepareRecordUsesTheTasksRepo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("record refused: %v", err)
 	}
+	if !strings.Contains(strings.Join(e.Messages, "\n"), "unbaselined: internal/db/pool.go: task repo is not the project's primary repo") {
+		t.Fatalf("messages %q", e.Messages)
+	}
 	apply(t, s, h, e)
-	fm := ParseFrontmatter([]byte(readNote(t, s, e.Ref)))
-	a, err := ParseAnchor(list(fm, "anchors")[0])
-	if err != nil || a.Commit != finish || a.Object != other.git("rev-parse", finish+":internal/db/pool.go") {
+	got := readNote(t, s, e.Ref)
+	if !strings.Contains(got, "anchors:\n  - internal/db/pool.go\n") || strings.Contains(got, "at=") {
+		t.Fatalf("anchors not bare:\n%s", got)
+	}
+	// The same task on the primary repo: baselined at its finish commit.
+	s2, h2 := writeStore(t, Project{ID: "demo", Root: primary.Dir})
+	e2 := prepRecord(t, s2, recTask(primary.Dir), nil, goodRecordText, pfinish)
+	apply(t, s2, h2, e2)
+	a, err := ParseAnchor(list(ParseFrontmatter([]byte(readNote(t, s2, e2.Ref))), "anchors")[0])
+	if err != nil || a.Commit != pfinish || a.Object == "" {
 		t.Fatalf("anchor %+v %v", a, err)
 	}
 }

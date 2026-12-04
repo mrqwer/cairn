@@ -173,7 +173,7 @@ func PrepareRecord(ctx context.Context, s Store, t task.Task, convIDs []string, 
 }
 
 // recordAnchors are the anchors of a record text, baselined at commit in
-// the task's repo, with a message for each reference not anchored (absent
+// the project's primary repo, with a message for each reference not anchored (absent
 // at commit: left out) or unbaselined (unregistered project, git failure:
 // kept without a baseline, so it reads as unknown).
 func (s Store) recordAnchors(ctx context.Context, t task.Task, text, commit string) ([]string, []string) {
@@ -203,11 +203,16 @@ func (s Store) recordAnchors(ctx context.Context, t task.Task, text, commit stri
 		out := bare("project " + t.Project + " is not registered")
 		return out, msgs
 	}
-	// The anchors are taken in the task's own repo (a task may live in a
-	// repo other than the project's primary one), where its commit is.
-	bs := s
-	bs.Projects = append([]Project{{ID: p.ID, Root: t.Repos[0].Repo, Worktrees: p.Worktrees}}, s.Projects...)
-	done, missing, err := bs.Baseline(ctx, as, t.Project, commit)
+	// Anchors live in the project's primary repo (spec v1). A task in
+	// another repo gets its anchors without a baseline: stamping them there
+	// would be evaluated against the primary repo and show a false change.
+	primary, perr := s.toplevel(ctx, realJoin(p.Root), nil)
+	own, oerr := s.toplevel(ctx, realJoin(t.Repos[0].Repo), nil)
+	if perr == nil && oerr == nil && primary != "" && own != "" && primary != own {
+		out := bare("task repo is not the project's primary repo")
+		return out, msgs
+	}
+	done, missing, err := s.Baseline(ctx, as, t.Project, commit)
 	if err != nil {
 		// Never a reason to lose the record: the anchors are kept without
 		// a baseline (state unknown; cairn knowledge confirm fixes it).
