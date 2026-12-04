@@ -236,7 +236,7 @@ func TestWriteAtomicBeneathCrashLeavesNoPartial(t *testing.T) {
 func TestWriteAtomicBeneathRemovesOldTemps(t *testing.T) {
 	base, _ := hostile(t)
 	r := fsx.Root{Dir: "/"}
-	old, recent := filepath.Join(base, ".x.md.tmp123"), filepath.Join(base, ".x.md.tmp456")
+	old, recent := filepath.Join(base, ".x.md.tmp0123456789ab"), filepath.Join(base, ".x.md.tmp0123456789cd")
 	for _, p := range []string{old, recent} {
 		if err := os.WriteFile(p, []byte("t"), 0o600); err != nil {
 			t.Fatal(err)
@@ -249,8 +249,23 @@ func TestWriteAtomicBeneathRemovesOldTemps(t *testing.T) {
 	if err := os.Chtimes(recent, now, now.Add(-10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	lookalikes := []string{".foo.tmpl", ".x.md.tmp123", ".x.md.tmp0123456789abc", "x.md.tmp0123456789ab"}
+	for _, n := range lookalikes {
+		p := filepath.Join(base, n)
+		if err := os.WriteFile(p, []byte("t"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, now, now.Add(-2*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := r.WriteAtomicBeneath(base, "x.md", []byte("v"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	for _, n := range lookalikes {
+		if _, err := os.Lstat(filepath.Join(base, n)); err != nil {
+			t.Fatalf("lookalike %s removed: %v", n, err)
+		}
 	}
 	if _, err := os.Lstat(old); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("old temp kept: %v", err)
@@ -289,5 +304,24 @@ func TestBeneathRejectsUnsafeRel(t *testing.T) {
 	}
 	if err := r.WriteAtomicBeneath(base, "/etc/x", nil, 0o644); !errors.Is(err, fsx.ErrUnsafePath) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestWriteAtomicBeneathDropsSpecialBits(t *testing.T) {
+	base, _ := hostile(t)
+	r := fsx.Root{Dir: "/"}
+	p := filepath.Join(base, "s.md")
+	if err := os.WriteFile(p, []byte("old"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p, 0o640|os.ModeSetgid|os.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.WriteAtomicBeneath(base, "s.md", []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(p)
+	if err != nil || st.Mode() != 0o640 {
+		t.Fatalf("mode %v err %v, want -rw-r-----", st.Mode(), err)
 	}
 }

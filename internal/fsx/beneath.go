@@ -1,3 +1,5 @@
+//go:build linux
+
 package fsx
 
 import (
@@ -8,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -33,6 +36,9 @@ var (
 )
 
 const staleTemp = time.Hour
+
+// tempRe matches exactly the names tempName generates.
+var tempRe = regexp.MustCompile(`^\..+\.tmp[0-9a-f]{12}$`)
 
 // CleanRel refuses relative paths that could leave their base or hide
 // something: empty, absolute, "." or ".." segments, empty segments and
@@ -94,11 +100,10 @@ func symErr(dirfd int, name string, err error) error {
 // symlinks, creating missing ones when mkdir is set. The caller owns the
 // returned fd; dirfd is left open.
 func descend(dirfd int, parts []string, mkdir bool) (int, error) {
-	cur, err := unix.Dup(dirfd)
+	cur, err := unix.FcntlInt(uintptr(dirfd), unix.F_DUPFD_CLOEXEC, 0)
 	if err != nil {
 		return -1, err
 	}
-	unix.CloseOnExec(cur)
 	for _, p := range parts {
 		next, err := unix.Openat(cur, p, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if errors.Is(err, unix.ENOENT) && mkdir {
@@ -282,7 +287,7 @@ func removeOldTemps(dirfd int) {
 	}
 	for _, e := range ents {
 		n := e.Name()
-		if !strings.HasPrefix(n, ".") || !strings.Contains(n, ".tmp") || !e.Type().IsRegular() {
+		if !tempRe.MatchString(n) || !e.Type().IsRegular() {
 			continue
 		}
 		// Stat relative to dirfd: DirEntry.Info would resolve "." against the cwd.
@@ -337,7 +342,7 @@ func (r Root) WriteAtomicBeneath(base, rel string, data []byte, perm fs.FileMode
 		if st.Mode&unix.S_IFMT == unix.S_IFLNK {
 			return ErrSymlink
 		}
-		mode = fs.FileMode(st.Mode & 0o7777)
+		mode = fs.FileMode(st.Mode & 0o777) // no setuid/setgid/sticky carried over
 	case !errors.Is(err, unix.ENOENT):
 		return err
 	}

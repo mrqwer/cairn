@@ -1,3 +1,5 @@
+//go:build linux
+
 package fsx
 
 import "golang.org/x/sys/unix"
