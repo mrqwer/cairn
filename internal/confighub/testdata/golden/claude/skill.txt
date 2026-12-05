@@ -1,0 +1,11 @@
+== user skills/lint ==
+-- SKILL.md --
+---
+name: lint
+description: Lint the code
+---
+<!-- managed by cairn: edit the hub, then cairn config apply -->
+Run the linter.
+-- scripts/run --
+#!/bin/sh
+exec golangci-lint run

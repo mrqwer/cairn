@@ -65,7 +65,7 @@ var (
 	formats    = []string{"markdown", "json", "toml", "dir", "native", "raw"}
 	ownerships = []string{"file", "block", "entry", "native"}
 	envRefs    = []string{"", "native", "wrapper"}
-	shapes     = []string{"", "claude-mcp", "codex-mcp", "agy-mcp", "claude-hook", "agy-hook"}
+	shapes     = []string{"", "claude-mcp", "codex-mcp", "agy-mcp", "claude-hook", "agy-hook", "claude-rule"}
 	scopes     = []string{"user", "project"}
 )
 

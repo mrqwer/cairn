@@ -1,0 +1,9 @@
+== user hooks.json#notify ==
+{
+  "command": [
+    "notify-send",
+    "done"
+  ],
+  "event": "AfterAgent",
+  "matcher": ".*"
+}

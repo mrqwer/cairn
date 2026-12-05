@@ -1,0 +1,18 @@
+== user config.toml#mcp_servers.files ==
+{
+  "args": [
+    "--root",
+    "/srv/data"
+  ],
+  "command": "files-mcp",
+  "env": {
+    "LOG_LEVEL": "warn"
+  }
+}
+== user config.toml#mcp_servers.web ==
+{
+  "http_headers": {
+    "X-Team": "core"
+  },
+  "url": "https://mcp.example.com/mcp"
+}

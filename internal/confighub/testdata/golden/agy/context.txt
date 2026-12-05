@@ -1,0 +1,9 @@
+== project AGENTS.md ==
+<!-- cairn:begin hub -->
+<!-- cairn:section intro -->
+Intro line.
+<!-- cairn:section base -->
+# Base
+
+Use tabs.
+<!-- cairn:end hub -->

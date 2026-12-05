@@ -1,0 +1,10 @@
+== project .agents/rules/go-style.md ==
+<!-- managed by cairn: edit the hub, then cairn config apply -->
+Applies to files matching: `**/*.go`
+
+Run gofmt.
+== user rules/go-style.md ==
+<!-- managed by cairn: edit the hub, then cairn config apply -->
+Applies to files matching: `**/*.go`
+
+Run gofmt.

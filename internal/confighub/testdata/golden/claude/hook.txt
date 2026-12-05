@@ -1,0 +1,10 @@
+== user settings.json#hooks.Notification[notify] ==
+{
+  "hooks": [
+    {
+      "command": "notify-send 'it'\\''s done'",
+      "type": "command"
+    }
+  ],
+  "matcher": ""
+}

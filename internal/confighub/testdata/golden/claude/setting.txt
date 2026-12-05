@@ -1,0 +1,2 @@
+== user settings.json#model ==
+"opus"

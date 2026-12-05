@@ -1,0 +1,1068 @@
+package confighub
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/mrqwer/cairn/internal/agents/index"
+	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/history"
+	"github.com/mrqwer/cairn/internal/inventory"
+	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/pelletier/go-toml/v2"
+	"golang.org/x/sys/unix"
+)
+
+// States of one rendering (item, tool, scope), spec section 9.
+const (
+	StateInSync         = "in-sync"
+	StatePending        = "pending"
+	StateEdited         = "edited"
+	StateMissing        = "missing"
+	StateConflict       = "conflict"
+	StateUntrusted      = "untrusted"
+	StateProposed       = "proposed"
+	StateUnsupported    = "unsupported"
+	StateMalformed      = "malformed"
+	StateReadOnly       = "read-only"
+	StateSymlinked      = "symlinked"
+	StateTooLarge       = "too-large"
+	StateBaseMissing    = "base-missing"
+	StateNativeMismatch = "native-mismatch"
+	StateRaced          = "raced"
+	StateChanged        = "changed"
+)
+
+// Step actions.
+const (
+	ActionNone   = "none"
+	ActionWrite  = "write"
+	ActionRemove = "remove"
+	ActionNative = "native"
+	ActionSkip   = "skip"
+)
+
+// Rendering is one (item, tool, scope) in plan, status and --json.
+type Rendering struct {
+	Tool         string `json:"tool"`
+	Scope        string `json:"scope"`
+	Path         string `json:"path"`
+	Key          string `json:"key"`
+	Ownership    string `json:"ownership"`
+	State        string `json:"state"`
+	Executable   bool   `json:"executable"`
+	Trusted      bool   `json:"trusted"`
+	TrackedByGit bool   `json:"tracked_by_git"`
+	Diff         string `json:"diff"`
+	Fix          string `json:"fix"`
+}
+
+// ItemReport is one item and its renderings.
+type ItemReport struct {
+	ID         string      `json:"id"`
+	Kind       string      `json:"kind"`
+	Layer      string      `json:"layer"`
+	Source     string      `json:"source"`
+	Renderings []Rendering `json:"renderings"`
+}
+
+// Skipped is a path the plan cannot touch, with the reason and the fix.
+type Skipped struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+	Fix    string `json:"fix"`
+}
+
+// Report is the --json shape of plan, status and diff (spec section 13).
+type Report struct {
+	Items   []ItemReport `json:"items"`
+	Skipped []Skipped    `json:"skipped"`
+}
+
+// Step is one rendering with what the plan read and would do. Action is
+// none, write, remove, native or skip.
+type Step struct {
+	Item      Item
+	Desired   Desired
+	Current   FileState
+	Rendering Rendering
+	Action    string
+
+	diffLabel           string
+	before, after       []byte
+	hasBefore, hasAfter bool
+}
+
+// Filter narrows a plan: one project (user items stay), some items, some
+// tools. Overwrite lists paths whose edited or missing renderings may be
+// written.
+type Filter struct {
+	Project   string
+	Items     []Ref
+	Tools     []string
+	Overwrite []string
+}
+
+// Plan is the read-only result of BuildPlan.
+type Plan struct {
+	Hub      Hub
+	Steps    []Step
+	Skipped  []Skipped
+	Problems []Problem
+}
+
+// managedFile is the ownership inventory below the state directory.
+func managedFile(e Env) string { return filepath.Join(e.XDG.State, "confighub", "managed.json") }
+
+// ownedEntry is an inventory entry with its key. inventory.Entry gains Key
+// later (spec 8.1); until then the key is read next to the entry.
+type ownedEntry struct {
+	inventory.Entry
+	Key string `json:"key"`
+}
+
+func ownKey(path, key string) string { return path + "\x00" + key }
+
+// loadOwned reads managed.json through inventory.Load (read only) and
+// indexes it by path and key.
+func loadOwned(e Env) (map[string]inventory.Entry, error) {
+	out := map[string]inventory.Entry{}
+	p := managedFile(e)
+	inv, err := inventory.Load(fsx.Root{}, p)
+	if err != nil || len(inv.Entries) == 0 {
+		return out, err
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return out, err
+	}
+	var f struct {
+		Entries []ownedEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(data, &f); err != nil {
+		return map[string]inventory.Entry{}, err
+	}
+	for _, x := range f.Entries {
+		out[ownKey(x.Path, x.Key)] = x.Entry
+	}
+	return out, nil
+}
+
+// unit is one (item, tool, scope) being planned.
+type unit struct {
+	it       Item
+	tool     string
+	d        Descriptor
+	t        *Target
+	scope    string
+	project  string
+	fold     bool
+	r        Resolved
+	rerr     error
+	desired  *Desired
+	derr     string
+	readFrom Resolved // native: the read-back file
+	readErr  error
+}
+
+type planner struct {
+	e      Env
+	h      Hub
+	f      Filter
+	owned  map[string]inventory.Entry
+	files  map[string]fileRead
+	bodies map[string]bodyRead
+	p      *Plan
+}
+
+type fileRead struct {
+	st  FileState
+	err error
+}
+
+type bodyRead struct {
+	data []byte
+	err  error
+}
+
+// BuildPlan computes, read only, the state of every (item, tool, scope)
+// of h: desired renderings, the target bytes, and the ownership inventory.
+// It never writes and never starts a process; a target it cannot read or
+// parse gets a state, not an error. The result is sorted.
+func BuildPlan(ctx context.Context, h Hub, f Filter) (Plan, error) {
+	if err := ctx.Err(); err != nil {
+		return Plan{}, err
+	}
+	p := Plan{Hub: h}
+	ds, dps, _ := LoadDescriptorsNotes(h.Env)
+	p.Problems = append(p.Problems, dps...)
+	byTool := map[string]Descriptor{}
+	for _, d := range ds {
+		byTool[d.Tool] = d
+	}
+	owned, err := loadOwned(h.Env)
+	if err != nil {
+		p.Problems = append(p.Problems, Problem{File: ui.SafeLine(managedFile(h.Env)), Warn: true,
+			Msg: "ownership inventory unreadable; nothing counts as written by cairn: " + safeMsg(err)})
+	}
+	pl := &planner{e: h.Env, h: h, f: f, owned: owned, files: map[string]fileRead{}, bodies: map[string]bodyRead{}, p: &p}
+
+	units := pl.units(byTool)
+	for _, u := range units {
+		if err := ctx.Err(); err != nil {
+			return Plan{}, err
+		}
+		pl.resolve(u)
+	}
+	pl.renderBlocks(units)
+	for _, u := range units {
+		if u.desired == nil {
+			pl.render(u)
+		}
+		p.Steps = append(p.Steps, pl.state(u))
+	}
+	sort.SliceStable(p.Steps, func(i, j int) bool { return stepLess(p.Steps[i], p.Steps[j]) })
+	sort.Slice(p.Skipped, func(i, j int) bool {
+		a, b := p.Skipped[i], p.Skipped[j]
+		if a.Path != b.Path {
+			return a.Path < b.Path
+		}
+		return a.Reason < b.Reason
+	})
+	return p, nil
+}
+
+func stepLess(a, b Step) bool {
+	ka := []string{a.Item.Ref.String(), a.Item.Scope, a.Rendering.Tool, a.Rendering.Path, a.Rendering.Key}
+	kb := []string{b.Item.Ref.String(), b.Item.Scope, b.Rendering.Tool, b.Rendering.Path, b.Rendering.Key}
+	return slices.Compare(ka, kb) < 0
+}
+
+// itemScope splits "user" / "project:<id>".
+func itemScope(s string) (scope, project string) {
+	if id, ok := strings.CutPrefix(s, "project:"); ok {
+		return "project", id
+	}
+	return "user", ""
+}
+
+func (pl *planner) units(byTool map[string]Descriptor) []*unit {
+	var out []*unit
+	for _, it := range pl.h.Items {
+		if len(pl.f.Items) > 0 && !slices.ContainsFunc(pl.f.Items, func(r Ref) bool { return r.String() == it.Ref.String() }) {
+			continue
+		}
+		scope, project := itemScope(it.Scope)
+		if pl.f.Project != "" && project != "" && project != pl.f.Project {
+			continue
+		}
+		tools := append([]string(nil), it.Tools...)
+		sort.Strings(tools)
+		tools = slices.Compact(tools)
+		for _, tool := range tools {
+			if len(pl.f.Tools) > 0 && !slices.Contains(pl.f.Tools, tool) {
+				continue
+			}
+			u := &unit{it: it, tool: tool, scope: scope, project: project}
+			if d, ok := byTool[tool]; ok {
+				u.d = d
+				u.t, u.fold = findTarget(d, it.Ref.Kind, scope)
+			}
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// findTarget is the target of (kind, scope); a tool without any rule
+// target gets its rules folded into its Markdown context block.
+func findTarget(d Descriptor, kind, scope string) (*Target, bool) {
+	for i := range d.Targets {
+		if d.Targets[i].Kind == kind && d.Targets[i].Scope == scope {
+			return &d.Targets[i], false
+		}
+	}
+	if kind != KindRule || slices.ContainsFunc(d.Targets, func(t Target) bool { return t.Kind == KindRule }) {
+		return nil, false
+	}
+	for i := range d.Targets {
+		t := &d.Targets[i]
+		if t.Kind == KindContext && t.Scope == scope && t.Format == "markdown" && t.Ownership == "block" {
+			return t, true
+		}
+	}
+	return nil, false
+}
+
+func (pl *planner) resolve(u *unit) {
+	if u.t == nil {
+		return
+	}
+	u.r, u.rerr = Resolve(pl.e, u.d, *u.t, u.it, u.project)
+	if u.rerr == nil && u.t.Shape == "claude-hook" {
+		u.r.Key = u.r.Key + "." + u.it.Event + "[" + u.it.Ref.ID + "]"
+	}
+	if u.rerr == nil && u.t.Ownership == "native" {
+		rb := *u.t
+		rb.Base, rb.Path, rb.Key = u.t.ReadBack.Base, u.t.ReadBack.Path, u.t.ReadBack.Key
+		u.readFrom, u.readErr = Resolve(pl.e, u.d, rb, u.it, u.project)
+	}
+}
+
+// body reads an item's file below its layer's hub directory.
+func (pl *planner) body(it Item) ([]byte, error) {
+	k := it.Layer + "\x00" + it.Body
+	if b, ok := pl.bodies[k]; ok {
+		return b.data, b.err
+	}
+	var dir string
+	for _, l := range pl.h.Layers {
+		if l.Name == it.Layer {
+			dir = l.Dir
+		}
+	}
+	var data []byte
+	var err error
+	switch {
+	case dir == "":
+		err = fmt.Errorf("no hub directory for layer %q", it.Layer)
+	case it.Body == "":
+		err = errors.New("no file")
+	default:
+		data, _, err = fsx.Root{}.ReadFileBeneath(dir, it.Body, maxRendered)
+		if err != nil {
+			err = fmt.Errorf("cannot read %s: %s", it.Body, safeMsg(err))
+		}
+	}
+	pl.bodies[k] = bodyRead{data, err}
+	return data, err
+}
+
+func (pl *planner) skillSource(it Item) (map[string][]byte, error) {
+	for _, l := range pl.h.Layers {
+		if l.Name == it.Layer {
+			src, err := readTree(l.Dir, "skills/"+it.Ref.ID)
+			if err != nil {
+				return nil, fmt.Errorf("cannot read skills/%s: %s", it.Ref.ID, safeMsg(err))
+			}
+			return src, nil
+		}
+	}
+	return nil, fmt.Errorf("no hub directory for layer %q", it.Layer)
+}
+
+// renderBlocks gives every unit of one block file one shared Desired: the
+// union of the context sections (and folded rules) of all tools that map
+// to that file.
+func (pl *planner) renderBlocks(units []*unit) {
+	groups := map[string][]*unit{}
+	var order []string
+	for _, u := range units {
+		if u.t == nil || !u.t.Enabled || u.rerr != nil || u.t.Ownership != "block" {
+			continue
+		}
+		if _, ok := groups[u.r.Abs]; !ok {
+			order = append(order, u.r.Abs)
+		}
+		groups[u.r.Abs] = append(groups[u.r.Abs], u)
+	}
+	for _, abs := range order {
+		g := groups[abs]
+		var secs []section
+		seen := map[string]bool{}
+		fail := map[string]string{}
+		for _, u := range g {
+			id := u.it.Ref.ID
+			if u.fold {
+				id = foldedRuleSect + id
+			}
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			b, err := pl.body(u.it)
+			if err == nil && !utf8.Valid(b) {
+				err = fmt.Errorf("%s is not UTF-8", u.it.Body)
+			}
+			if err != nil {
+				fail[u.it.Ref.String()] = err.Error()
+				pl.p.Problems = append(pl.p.Problems, Problem{File: u.it.File, Line: u.it.Line, Msg: ui.SafeLine(u.it.Ref.String() + ": " + err.Error())})
+				continue
+			}
+			if u.fold && len(u.it.Paths) > 0 {
+				fm, rest := splitFrontmatter(textBody(b))
+				b = append(append(append([]byte(nil), fm...), appliesTo(u.it.Paths)...), rest...)
+			}
+			secs = append(secs, section{id: id, order: u.it.Order, body: b, rule: u.fold})
+		}
+		block := renderBlock(secs)
+		warned := map[string]bool{}
+		for _, u := range g {
+			if msg, bad := fail[u.it.Ref.String()]; bad {
+				u.derr = msg
+				u.desired = &Desired{Resolved: u.r}
+				continue
+			}
+			u.desired = &Desired{Resolved: u.r, Bytes: block, Exists: true}
+			if mx := u.t.ContextMaxBytes; mx > 0 && len(block) > mx && !warned[u.tool] {
+				warned[u.tool] = true
+				pl.p.Problems = append(pl.p.Problems, Problem{File: ui.SafeLine(u.r.Abs), Warn: true,
+					Msg: fmt.Sprintf("rendered context block is %d bytes, over %s's context_max_bytes %d; %s truncates it", len(block), u.tool, mx, u.tool)})
+			}
+		}
+	}
+}
+
+// render computes the Desired of a non-block unit.
+func (pl *planner) render(u *unit) {
+	u.desired = &Desired{Resolved: u.r}
+	if u.t == nil || !u.t.Enabled || u.rerr != nil {
+		return
+	}
+	d := u.desired
+	switch {
+	case u.t.Format == "dir":
+		src, err := pl.skillSource(u.it)
+		if err != nil {
+			u.derr = err.Error()
+			return
+		}
+		d.Dir, d.Exists = renderSkill(src), true
+	case u.t.Ownership == "entry" || u.t.Ownership == "native":
+		d.Value, d.Exists = renderValue(u.it, *u.t), true
+	default:
+		b, err := pl.body(u.it)
+		if err == nil && u.t.Format == "markdown" && !utf8.Valid(b) {
+			err = fmt.Errorf("%s is not UTF-8", u.it.Body)
+		}
+		if err != nil {
+			u.derr = err.Error()
+			return
+		}
+		d.Bytes, d.Exists = renderFile(u.it, *u.t, u.r.Rel, b), true
+	}
+}
+
+func (pl *planner) inspect(r Resolved) (FileState, error) {
+	if fr, ok := pl.files[r.Abs]; ok {
+		return fr.st, fr.err
+	}
+	st, err := Inspect(pl.e, r)
+	pl.files[r.Abs] = fileRead{st, err}
+	return st, err
+}
+
+func (pl *planner) skip(path, reason, fix string) {
+	s := Skipped{Path: ui.SafeLine(path), Reason: ui.SafeLine(reason), Fix: fix}
+	if !slices.Contains(pl.p.Skipped, s) {
+		pl.p.Skipped = append(pl.p.Skipped, s)
+	}
+}
+
+func (pl *planner) isOwned(path, key string) (inventory.Entry, bool) {
+	e, ok := pl.owned[ownKey(path, key)]
+	return e, ok
+}
+
+const fixDoctor = "cairn config doctor"
+
+// state computes the Step of one unit.
+func (pl *planner) state(u *unit) Step {
+	s := Step{Item: u.it, Desired: *u.desired, Action: ActionSkip}
+	s.Rendering = Rendering{Tool: u.tool, Scope: u.scope}
+	execKeys := u.d.ExecKeys
+	s.Rendering.Executable = u.it.Executable(execKeys)
+	s.Rendering.Trusted = !s.Rendering.Executable
+	ref := u.it.Ref.String()
+	label := u.tool + " " + u.it.Ref.Kind + "/" + u.scope
+	set := func(state, fix string) Step {
+		s.Rendering.State, s.Rendering.Fix = state, fix
+		return s
+	}
+
+	if u.t == nil {
+		return set(StateUnsupported, "")
+	}
+	s.Rendering.Ownership = u.t.Ownership
+	s.Rendering.Path, s.Rendering.Key = u.r.Abs, u.r.Key
+	if !u.t.Enabled {
+		if u.r.Abs == "" {
+			if r, err := Resolve(pl.e, u.d, *u.t, u.it, u.project); err == nil {
+				s.Rendering.Path, s.Rendering.Key = r.Abs, r.Key
+			}
+		}
+		where := s.Rendering.Path
+		if where == "" {
+			where = label
+		}
+		pl.skip(where, DisabledNote, fixDoctor)
+		return set(StateUnsupported, fixDoctor)
+	}
+	if u.rerr != nil {
+		where := label
+		if u.r.Abs != "" {
+			where = u.r.Abs
+		}
+		switch {
+		case errors.Is(u.rerr, ErrBaseMissing), strings.Contains(u.rerr.Error(), "no registered project"):
+			pl.skip(where, "base missing: "+safeMsg(u.rerr), fixDoctor)
+			return set(StateBaseMissing, fixDoctor)
+		default:
+			pl.skip(where, safeMsg(u.rerr), fixDoctor)
+			return set(StateUnsupported, fixDoctor)
+		}
+	}
+	if u.derr != "" {
+		return set(StateMalformed, "cairn config validate")
+	}
+	if u.it.Layer == "repo" {
+		return set(StateProposed, "cairn config trust "+ref+" --from-repo")
+	}
+
+	read := u.r
+	if u.t.Ownership == "native" {
+		if u.readErr != nil {
+			pl.skip(label, "read-back file: "+safeMsg(u.readErr), fixDoctor)
+			if errors.Is(u.readErr, ErrBaseMissing) {
+				return set(StateBaseMissing, fixDoctor)
+			}
+			return set(StateUnsupported, fixDoctor)
+		}
+		read = u.readFrom
+		s.Rendering.Path, s.Rendering.Key = read.Abs, read.Key
+	}
+
+	var state, reason string
+	if u.t.Format == "dir" {
+		state, reason = pl.dirState(u, &s)
+	} else {
+		st, err := pl.inspect(read)
+		s.Current = st
+		switch {
+		case err != nil:
+			state, reason = StateMalformed, "cannot read: "+safeMsg(err)
+		case st.Problem == "base missing":
+			state, reason = StateBaseMissing, "base missing"
+		case st.Problem == "symlinked":
+			state, reason = StateSymlinked, "symlinked; add the link's root to confighub.follow_roots"
+		case st.Problem == "too-large":
+			state, reason = StateTooLarge, "larger than 8 MiB"
+		case st.Problem == "not-a-file":
+			state, reason = StateMalformed, "not a regular file"
+		default:
+			switch u.t.Ownership {
+			case "block":
+				state, reason = pl.blockState(u, &s, st)
+			case "file":
+				state, reason = pl.fileState(u, &s, st)
+			default:
+				state, reason = pl.entryState(u, &s, st, read)
+			}
+			if st.Problem == "read-only" && state != StateInSync && reason == "" {
+				state, reason = StateReadOnly, "read-only; cairn never changes permissions"
+			}
+		}
+	}
+	path := s.Rendering.Path
+	switch state {
+	case StateInSync:
+		s.Action = ActionNone
+	case StatePending:
+		switch {
+		case isNeedsRefs(s.Desired.Value):
+		case u.t.Ownership == "native":
+			s.Action = ActionNative
+		default:
+			s.Action = ActionWrite
+		}
+	case StateEdited, StateMissing:
+		s.Rendering.Fix = "cairn config apply --overwrite " + path
+		if slices.Contains(pl.f.Overwrite, path) && !isNeedsRefs(s.Desired.Value) {
+			s.Action = ActionWrite
+		}
+	case StateConflict:
+		s.Rendering.Fix = "cairn config adopt --from " + path
+	default:
+		pl.skip(path, reason, fixDoctor)
+		s.Rendering.Fix = fixDoctor
+	}
+	if s.Rendering.Executable && !s.Rendering.Trusted && (state == StatePending || state == StateMissing) {
+		state, s.Action = StateUntrusted, ActionSkip
+		s.Rendering.Fix = "cairn config trust " + ref
+	}
+	s.Rendering.State = state
+	return s
+}
+
+func isNeedsRefs(v any) bool {
+	_, ok := v.(NeedsRefs)
+	return ok
+}
+
+func (s *Step) setDiff(label string, before []byte, hasBefore bool, after []byte, hasAfter bool) {
+	s.diffLabel, s.before, s.hasBefore, s.after, s.hasAfter = label, before, hasBefore, after, hasAfter
+}
+
+// ownedState is the shared decision: equal → in-sync; ours (current hash =
+// inventory) → pending; ours and changed → edited; present and not ours →
+// conflict.
+func ownedState(curHash, desiredHash string, inv inventory.Entry, owned bool) string {
+	switch {
+	case curHash == desiredHash:
+		return StateInSync
+	case owned && curHash == inv.SHA256:
+		return StatePending
+	case owned:
+		return StateEdited
+	}
+	return StateConflict
+}
+
+func (pl *planner) blockState(u *unit, s *Step, st FileState) (string, string) {
+	want := s.Desired.Bytes
+	inv, owned := pl.isOwned(u.r.Abs, "")
+	if !st.Exists {
+		s.setDiff(u.r.Abs, nil, false, want, true)
+		if owned {
+			return StateMissing, ""
+		}
+		return StatePending, ""
+	}
+	if !utf8.Valid(st.Data) {
+		return StateMalformed, "not UTF-8"
+	}
+	norm := Normalize(st.Data)
+	start, end, found, err := findBlock(norm)
+	if err != nil {
+		return StateMalformed, err.Error()
+	}
+	if !found {
+		s.setDiff(u.r.Abs, norm, true, appendBlock(norm, want), true)
+		if owned {
+			return StateMissing, ""
+		}
+		return StatePending, ""
+	}
+	after := append(append(append([]byte(nil), norm[:start]...), want...), norm[end:]...)
+	s.setDiff(u.r.Abs, norm, true, after, true)
+	return ownedState(ContentHash(norm[start:end]), ContentHash(want), inv, owned), ""
+}
+
+// appendBlock is the file with the block appended after one blank line.
+func appendBlock(cur, block []byte) []byte {
+	out := append([]byte(nil), cur...)
+	switch {
+	case len(out) == 0:
+	case bytes.HasSuffix(out, []byte("\n\n")):
+	case bytes.HasSuffix(out, []byte("\n")):
+		out = append(out, '\n')
+	default:
+		out = append(out, '\n', '\n')
+	}
+	return append(out, block...)
+}
+
+// findBlock locates the managed block in normalized text: [start, end)
+// spans the begin line through the end line. Two begin markers, an end
+// without begin, a begin without end, or a marker inside a code fence are
+// errors (malformed).
+func findBlock(b []byte) (start, end int, found bool, err error) {
+	open := -1
+	fence := ""
+	for off := 0; off < len(b); {
+		nl := bytes.IndexByte(b[off:], '\n')
+		next := len(b)
+		line := b[off:]
+		if nl >= 0 {
+			next = off + nl + 1
+			line = b[off : off+nl]
+		}
+		trim := strings.TrimSpace(string(line))
+		if f := fenceOf(string(line)); f != "" {
+			switch {
+			case fence == "":
+				fence = f
+			case strings.HasPrefix(f, fence) && strings.TrimLeft(trim, f[:1]) == "":
+				fence = ""
+			}
+		}
+		switch trim {
+		case BeginMarker:
+			switch {
+			case fence != "":
+				return 0, 0, false, errors.New("cairn marker inside a code fence")
+			case open >= 0 || found:
+				return 0, 0, false, errors.New("two cairn begin markers")
+			}
+			open = off
+		case EndMarker:
+			switch {
+			case fence != "":
+				return 0, 0, false, errors.New("cairn marker inside a code fence")
+			case open < 0:
+				return 0, 0, false, errors.New("cairn end marker without begin")
+			}
+			start, end, found, open = open, next, true, -1
+		}
+		off = next
+	}
+	if open >= 0 {
+		return 0, 0, false, errors.New("cairn begin marker without end")
+	}
+	return start, end, found, nil
+}
+
+// fenceOf returns the fence run (``` or ~~~, three or more) opening line,
+// indented at most three spaces, or "".
+func fenceOf(line string) string {
+	t := strings.TrimLeft(line, " ")
+	if len(line)-len(t) > 3 || len(t) < 3 {
+		return ""
+	}
+	c := t[0]
+	if c != '`' && c != '~' {
+		return ""
+	}
+	n := 0
+	for n < len(t) && t[n] == c {
+		n++
+	}
+	if n < 3 {
+		return ""
+	}
+	return t[:n]
+}
+
+func (pl *planner) fileState(u *unit, s *Step, st FileState) (string, string) {
+	want := s.Desired.Bytes
+	inv, owned := pl.isOwned(u.r.Abs, "")
+	if !st.Exists {
+		s.setDiff(u.r.Abs, nil, false, want, true)
+		if owned {
+			return StateMissing, ""
+		}
+		return StatePending, ""
+	}
+	if u.t.Format == "markdown" && !utf8.Valid(st.Data) {
+		return StateMalformed, "not UTF-8"
+	}
+	s.setDiff(u.r.Abs, Normalize(st.Data), true, Normalize(want), true)
+	return ownedState(ContentHash(st.Data), ContentHash(want), inv, owned), ""
+}
+
+func (pl *planner) dirState(u *unit, s *Step) (string, string) {
+	want := s.Desired.Dir
+	inv, owned := pl.isOwned(u.r.Abs, "")
+	cur, err := readTree(u.r.Base, u.r.Rel)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		s.setDiff(u.r.Abs, nil, false, treeText(want), true)
+		if !dirWritable(u.r) {
+			return StateReadOnly, "read-only; cairn never changes permissions"
+		}
+		if owned {
+			return StateMissing, ""
+		}
+		return StatePending, ""
+	case errors.Is(err, fsx.ErrSymlink):
+		return StateSymlinked, "symlinked; add the link's root to confighub.follow_roots"
+	case errors.Is(err, errTreeLimit):
+		return StateTooLarge, err.Error()
+	case err != nil:
+		return StateMalformed, "cannot read: " + safeMsg(err)
+	}
+	s.Current = FileState{Exists: true}
+	s.setDiff(u.r.Abs, treeText(cur), true, treeText(want), true)
+	var state string
+	if sameTree(cur, want) {
+		state = StateInSync
+	} else {
+		state = ownedState(DirHash(cur), DirHash(want), inv, owned)
+	}
+	if state != StateInSync && unix.Access(u.r.Abs, unix.W_OK) != nil {
+		return StateReadOnly, "read-only; cairn never changes permissions"
+	}
+	return state, ""
+}
+
+// treeText is a directory as text for diffs: each file under a header.
+func treeText(files map[string][]byte) []byte {
+	var b bytes.Buffer
+	for _, n := range sortedKeys(files) {
+		b.WriteString("== " + n + " ==\n")
+		data := Normalize(files[n])
+		if !utf8.Valid(data) {
+			b.WriteString("(binary, " + ContentHash(data)[:12] + ")\n")
+			continue
+		}
+		b.Write(textBody(data))
+	}
+	return b.Bytes()
+}
+
+// parseDoc parses a JSON or TOML target. JSON with comments, trailing
+// commas, duplicate keys or trailing data is refused (JSONC is not guessed
+// at); an empty file is an empty document.
+func parseDoc(format string, data []byte) (map[string]any, error) {
+	norm := Normalize(data)
+	if len(bytes.TrimSpace(norm)) == 0 {
+		return map[string]any{}, nil
+	}
+	if format == "toml" {
+		var m map[string]any
+		if err := toml.Unmarshal(norm, &m); err != nil {
+			return nil, errors.New("TOML does not parse: " + firstLine(err.Error()))
+		}
+		return m, nil
+	}
+	if err := checkJSON(norm); err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(norm))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, errors.New("JSON does not parse: " + firstLine(err.Error()))
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("JSON top level is not an object")
+	}
+	return m, nil
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+// checkJSON walks the tokens: one value, no duplicate object key, nothing
+// after it.
+func checkJSON(b []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var walk func(depth int) error
+	walk = func(depth int) error {
+		if depth > 10000 {
+			return errors.New("JSON nested too deeply")
+		}
+		tok, err := dec.Token()
+		if err != nil {
+			return errors.New("JSON does not parse: " + firstLine(err.Error()))
+		}
+		d, ok := tok.(json.Delim)
+		if !ok {
+			return nil
+		}
+		switch d {
+		case '{':
+			seen := map[string]bool{}
+			for dec.More() {
+				kt, err := dec.Token()
+				if err != nil {
+					return errors.New("JSON does not parse: " + firstLine(err.Error()))
+				}
+				k, _ := kt.(string)
+				if seen[k] {
+					return fmt.Errorf("JSON has duplicate key %q", k)
+				}
+				seen[k] = true
+				if err := walk(depth + 1); err != nil {
+					return err
+				}
+			}
+		case '[':
+			for dec.More() {
+				if err := walk(depth + 1); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return errors.New("JSON does not parse: " + firstLine(err.Error()))
+		}
+		return nil
+	}
+	if err := walk(0); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("JSON has data after the top-level value")
+	}
+	return nil
+}
+
+// lookup walks a dotted key through nested tables.
+func lookup(doc map[string]any, key string) (any, bool, error) {
+	var cur any = doc
+	parts := strings.Split(key, ".")
+	for i, p := range parts {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil, false, fmt.Errorf("%s is not a table", strings.Join(parts[:i], "."))
+		}
+		v, ok := m[p]
+		if !ok {
+			return nil, false, nil
+		}
+		cur = v
+	}
+	return cur, true, nil
+}
+
+func docFormat(t Target, rel string) string {
+	if t.Format == "toml" || strings.HasSuffix(rel, ".toml") {
+		return "toml"
+	}
+	return "json"
+}
+
+func pretty(v any) []byte {
+	c, err := CanonicalJSON(v)
+	if err != nil {
+		return nil
+	}
+	var out bytes.Buffer
+	if json.Indent(&out, c, "", "  ") != nil {
+		return c
+	}
+	out.WriteByte('\n')
+	return out.Bytes()
+}
+
+func (pl *planner) entryState(u *unit, s *Step, st FileState, read Resolved) (string, string) {
+	doc := map[string]any{}
+	if st.Exists {
+		var err error
+		if doc, err = parseDoc(docFormat(*u.t, read.Rel), st.Data); err != nil {
+			return StateMalformed, err.Error()
+		}
+	}
+	label := read.Abs + "#" + read.Key
+	inv, owned := pl.isOwned(read.Abs, read.Key)
+	needs := isNeedsRefs(s.Desired.Value)
+	wantHash := ""
+	if !needs {
+		wantHash = ValueHash(s.Desired.Value)
+	}
+
+	if u.t.Shape == "claude-hook" {
+		arr, present, err := lookup(doc, "hooks."+u.it.Event)
+		if err != nil {
+			return StateMalformed, err.Error()
+		}
+		elems, ok := arr.([]any)
+		if present && !ok {
+			return StateMalformed, "hooks." + u.it.Event + " is not an array"
+		}
+		var mine any
+		for _, el := range elems {
+			h := ValueHash(el)
+			if h == wantHash {
+				return StateInSync, ""
+			}
+			if owned && h == inv.SHA256 {
+				mine = el
+			}
+		}
+		if mine != nil {
+			s.setDiff(label, pretty(mine), true, pretty(s.Desired.Value), true)
+			return StatePending, ""
+		}
+		s.setDiff(label, nil, false, pretty(s.Desired.Value), true)
+		if owned {
+			return StateMissing, ""
+		}
+		return StatePending, ""
+	}
+
+	cur, present, err := lookup(doc, read.Key)
+	if err != nil {
+		return StateMalformed, err.Error()
+	}
+	var after []byte
+	if !needs {
+		after = pretty(s.Desired.Value)
+	}
+	if !present {
+		s.setDiff(label, nil, false, after, !needs)
+		if owned {
+			return StateMissing, ""
+		}
+		return StatePending, ""
+	}
+	s.setDiff(label, pretty(cur), true, after, !needs)
+	curHash := ValueHash(cur)
+	if needs {
+		// The desired value is not known yet: never in sync, never ours to
+		// replace unless the inventory says so.
+		switch {
+		case owned && curHash == inv.SHA256:
+			return StatePending, ""
+		case owned:
+			return StateEdited, ""
+		}
+		return StateConflict, ""
+	}
+	return ownedState(curHash, wantHash, inv, owned), ""
+}
+
+// safeMsg is an error message fit for one line of output.
+func safeMsg(err error) string { return ui.SafeLine(index.Redact(err.Error())) }
+
+// cleanLine is a one-line report string: controls stripped, redacted.
+func cleanLine(s string) string { return ui.SafeLine(index.Redact(ui.SafeLine(s))) }
+
+// cleanText is a multi-line report string: controls other than \n and \t
+// stripped (before redaction too, so an escape sequence cannot split a
+// token past the redactor), then redacted.
+func cleanText(s string) string { return ui.SafeText(index.Redact(ui.SafeText(s))) }
+
+// Report is the plan as status and --json show it: items in id order with
+// their renderings, every string redacted and stripped of control
+// characters (diffs keep \n and \t). Diffs are only computed with withDiff.
+func (p Plan) Report(withDiff bool) Report {
+	r := Report{Items: []ItemReport{}, Skipped: []Skipped{}}
+	idx := map[string]int{}
+	for _, s := range p.Steps {
+		k := s.Item.Ref.String() + "\x00" + s.Item.Scope + "\x00" + s.Item.Layer
+		i, ok := idx[k]
+		if !ok {
+			i = len(r.Items)
+			idx[k] = i
+			r.Items = append(r.Items, ItemReport{
+				ID: cleanLine(s.Item.Ref.String()), Kind: cleanLine(s.Item.Ref.Kind),
+				Layer: cleanLine(s.Item.Layer), Source: cleanLine(s.Item.Source()), Renderings: []Rendering{},
+			})
+		}
+		rd := s.Rendering
+		for _, f := range []*string{&rd.Tool, &rd.Scope, &rd.Path, &rd.Key, &rd.Ownership, &rd.State, &rd.Fix} {
+			*f = cleanLine(*f)
+		}
+		rd.Diff = ""
+		if withDiff && (s.hasBefore || s.hasAfter) && rd.State != StateInSync {
+			rd.Diff = cleanText(history.Diff(history.FileChange{
+				Path: s.diffLabel, Before: s.before, After: s.after, BeforeExists: s.hasBefore, AfterExists: s.hasAfter,
+			}))
+		}
+		r.Items[i].Renderings = append(r.Items[i].Renderings, rd)
+	}
+	sort.SliceStable(r.Items, func(i, j int) bool { return r.Items[i].ID < r.Items[j].ID })
+	for _, sk := range p.Skipped {
+		r.Skipped = append(r.Skipped, Skipped{Path: cleanLine(sk.Path), Reason: cleanLine(sk.Reason), Fix: cleanLine(sk.Fix)})
+	}
+	return r
+}

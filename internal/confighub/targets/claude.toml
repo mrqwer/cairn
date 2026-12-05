@@ -37,6 +37,7 @@ base = "claude"
 path = "rules/{id}.md"
 format = "markdown"
 ownership = "file"
+shape = "claude-rule"
 enabled = false
 
 [[targets]] # V file, U flags (add-json / remove --scope), U env expansion

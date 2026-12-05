@@ -1,0 +1,18 @@
+== user mcp_config.json#mcpServers.files ==
+{
+  "args": [
+    "--root",
+    "/srv/data"
+  ],
+  "command": "files-mcp",
+  "env": {
+    "LOG_LEVEL": "warn"
+  }
+}
+== user mcp_config.json#mcpServers.web ==
+{
+  "headers": {
+    "X-Team": "core"
+  },
+  "serverUrl": "https://mcp.example.com/mcp"
+}
