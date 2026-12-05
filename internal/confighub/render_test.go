@@ -41,6 +41,15 @@ tools = ["claude", "codex", "agy"]
 url = "https://mcp.example.com/mcp"
 headers = { X-Team = "core" }
 
+[mcp.plain]
+tools = ["claude", "codex", "agy"]
+command = "plain-mcp"
+args = ["--stdio"]
+
+[mcp.site]
+tools = ["claude", "codex", "agy"]
+url = "https://site.example.com/mcp"
+
 [skill.lint]
 tools = ["claude", "codex", "agy"]
 
@@ -122,8 +131,30 @@ func TestGoldenRenderings(t *testing.T) {
 	p := goldenPlan(t)
 	type entry struct{ head, body string }
 	got := map[string][]entry{}
+	reasons := map[string]string{}
+	for _, sk := range p.Skipped {
+		reasons[sk.Path] = sk.Reason
+	}
 	for _, s := range p.Steps {
-		if !s.Desired.Exists {
+		var body string
+		switch {
+		case s.Desired.Exists:
+			body = renderGolden(t, s.Desired)
+		case s.Rendering.State == confighub.StateUnsupported && s.Rendering.Path != "":
+			// A target that exists but is disabled, or a shape without a
+			// key for one of the item's fields: listed with its reason.
+			why, ok := reasons[s.Rendering.Path]
+			if !ok {
+				why, ok = reasons[s.Rendering.Path+"#"+s.Rendering.Key]
+			}
+			if !ok {
+				t.Fatalf("unsupported %s@%s without a skip reason", s.Item.Ref, s.Rendering.Tool)
+			}
+			if !strings.HasPrefix(why, "unsupported: ") {
+				why = "unsupported: " + why
+			}
+			body = why + "\n"
+		default:
 			continue
 		}
 		r := s.Desired.Resolved
@@ -133,7 +164,7 @@ func TestGoldenRenderings(t *testing.T) {
 		}
 		head += " =="
 		name := s.Rendering.Tool + "/" + s.Item.Ref.Kind + ".txt"
-		e := entry{head, renderGolden(t, s.Desired)}
+		e := entry{head, body}
 		dup := false
 		for _, x := range got[name] {
 			if x.head == e.head {
@@ -147,8 +178,10 @@ func TestGoldenRenderings(t *testing.T) {
 			got[name] = append(got[name], e)
 		}
 	}
-	if len(p.Problems) != 0 {
-		t.Fatalf("problems:\n%s", problems(p.Problems))
+	for _, pr := range p.Problems {
+		if !pr.Warn {
+			t.Fatalf("problem: %s", pr)
+		}
 	}
 	dir := filepath.Join("testdata", "golden")
 	for name, es := range got {
@@ -172,6 +205,11 @@ func TestGoldenRenderings(t *testing.T) {
 			t.Errorf("%s: %v (got:\n%s)", name, err, b.String())
 			continue
 		}
+		// Leading "# " lines are reviewer notes (implementation decisions
+		// beyond the spec text), not rendered output.
+		for bytes.HasPrefix(want, []byte("# ")) {
+			want = want[bytes.IndexByte(want, '\n')+1:]
+		}
 		if string(want) != b.String() {
 			t.Errorf("%s differs\n--- want\n%s\n--- got\n%s", name, want, b.String())
 		}
@@ -186,8 +224,8 @@ func TestGoldenRenderings(t *testing.T) {
 	}
 	want := []string{
 		"agy/context.txt", "agy/hook.txt", "agy/mcp.txt", "agy/rule.txt", "agy/setting.txt", "agy/skill.txt",
-		"claude/context.txt", "claude/hook.txt", "claude/setting.txt", "claude/skill.txt",
-		"codex/mcp.txt", "codex/setting.txt", "codex/skill.txt", "nvim/snippet.txt",
+		"claude/context.txt", "claude/hook.txt", "claude/mcp.txt", "claude/rule.txt", "claude/setting.txt", "claude/skill.txt",
+		"codex/context.txt", "codex/mcp.txt", "codex/rule.txt", "codex/setting.txt", "codex/skill.txt", "nvim/snippet.txt",
 	}
 	var names []string
 	for n := range got {

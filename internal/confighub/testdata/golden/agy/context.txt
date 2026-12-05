@@ -7,3 +7,5 @@ Intro line.
 
 Use tabs.
 <!-- cairn:end hub -->
+== user GEMINI.md ==
+unsupported: not verified on this install, run cairn config doctor

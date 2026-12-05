@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/mrqwer/cairn/internal/fsx"
@@ -21,6 +22,10 @@ var ErrBaseMissing = errors.New("base directory missing")
 // project root, cairn's XDG directories or a follow root, or that is inside
 // a secrets directory.
 var ErrBaseOutside = errors.New("base outside allowed roots")
+
+// ErrProjectUnknown is returned when a {repo} base names no registered
+// project.
+var ErrProjectUnknown = errors.New("no registered project")
 
 const maxConfigFile = 8 << 20
 
@@ -116,7 +121,7 @@ func Resolve(e Env, d Descriptor, t Target, it Item, project string) (Resolved, 
 			}
 		}
 		if repo == "" {
-			return Resolved{}, serr("%s %s: no registered project %q for {repo}", d.Tool, t.Kind, project)
+			return Resolved{}, fmt.Errorf("%w %s for {repo} (%s %s)", ErrProjectUnknown, ui.SafeLine(strconv.Quote(project)), d.Tool, t.Kind)
 		}
 	}
 	baseVars := func(n string) (string, bool) {

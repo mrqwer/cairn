@@ -89,7 +89,7 @@ format = "dir"
 ownership = "file"
 enabled = true
 
-[[targets]] # V docs
+[[targets]] # V docs for the file and member "<id>"; U: the member's value shape
 kind = "hook"
 scope = "user"
 base = "agy"
@@ -98,7 +98,7 @@ key = "{id}"
 format = "json"
 ownership = "entry"
 shape = "agy-hook"
-enabled = true
+enabled = false
 
 [[targets]] # V
 kind = "setting"

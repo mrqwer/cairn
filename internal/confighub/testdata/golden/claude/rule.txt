@@ -1,0 +1,2 @@
+== user rules/go-style.md ==
+unsupported: not verified on this install, run cairn config doctor

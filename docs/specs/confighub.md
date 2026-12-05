@@ -170,6 +170,11 @@ X = `{env:CODEX_HOME|~/.codex}`, G = agy's global root `~/.gemini/config`.
   `bearer_token_env_var` (U); agy `command`, `args`, `env` / `serverUrl` (V docs).
 - Decision: two tools mapping to one file (`{repo}/AGENTS.md` for Codex and agy) get one block
   holding the union of their sections, because a file holds one truth; status lists both tools.
+- Decision: an MCP field the target's shape lists no key for above (Codex: literal `env`
+  values and any header but an `Authorization` env reference with prefix `Bearer `; agy: any
+  header) makes that item `unsupported` for that target, with the field named, because a
+  guessed key is a silent no-op at best. Likewise a target whose value shape is not V (agy
+  `hooks.json` member) ships `enabled = false` until verified.
 - Decision: never write Codex `X/rules/*.rules`, because they are command-approval policies
   (V: `default.rules`), not context.
 - Decision: a kind a tool lacks is `unsupported` for that tool in plan and status, never
@@ -202,6 +207,23 @@ X = `{env:CODEX_HOME|~/.codex}`, G = agy's global root `~/.gemini/config`.
 - Decision: hashes cover normalized content (BOM removed, CRLF → LF; entries: canonical JSON
   of the parsed value) and the writer reproduces the file's BOM and line endings, because an
   editor's line-ending churn is not a change of meaning.
+- Decision: a Claude hook's inventory key is `hooks.<Event>[<id>]` (not a strict JSON pointer),
+  so two cairn hooks on one event stay distinct. Its element is located by that record first
+  (the element with the recorded hash, else the one element with the item's matcher that no
+  other cairn hook claims), then compared by value: a located element that differs is
+  `edited`, and `--overwrite` replaces it in place, never appending a second copy; when
+  several candidates match, nothing is overwritten.
+- Decision: rules folded into a context block (Codex) are headed `<!-- cairn:section
+  rule.<id> -->`, because a rule and a context section may share an id. A rule's `paths`
+  reach only a target with `paths:` frontmatter (Claude); elsewhere they become an "Applies
+  to files matching" line and the plan warns that the rule applies to every file.
+- Decision: a skill directory is one `file` record at the directory's path whose hash is
+  `DirHash` (sorted names, sha256 of each file's raw bytes, no line-ending normalisation),
+  because skill files are copied byte for byte, may be binary, and are written and removed
+  together.
+- Decision: a block's hash covers the begin-marker line through the end-marker line; an end
+  marker that is the file's last line without a newline counts as ending in one. A marker
+  indented four or more spaces (an indented code block) is text, not a marker.
 - Owned array elements (hook handlers) are found by value hash, not index, because the user
   and the tool insert elements around them.
 - Files cairn creates start with a "managed by cairn: edit the hub, then `cairn config apply`"
@@ -256,6 +278,14 @@ conflict for that target only, with `cairn history restore` offered.
 | `conflict` | path/key exists and is not ours (the user has `mcp_servers.github`) | skips; adopt or rename |
 | `untrusted` / `proposed` | executable, not approved at this hash / from a repo (§12) | skips; `config trust` |
 | `unsupported`, `malformed`, `read-only`, `symlinked`, `too-large` | as named | skips with the fix |
+| `outside-roots` | the base resolves outside every allowed root (§14) | skips; `cairn config doctor` |
+
+- `read-only` replaces only `pending` and `missing`; an `edited` or `conflict` target that is
+  also read-only keeps its state and is listed as read-only beside it.
+- Decision: an unreadable or corrupt `managed.json` fails closed: the plan carries an error
+  (`ErrInventoryCorrupt`) and writes nothing; `apply` and `diff` refuse, `status` and
+  `doctor` show it as a problem and still list every target, because without the inventory
+  no byte can be known to be cairn's.
 
 - **Cross-tool drift** (`config drift`): (a) a shared section whose rendered copies differ
   between tools; (b) per project, unmanaged context files of different tools whose normalized

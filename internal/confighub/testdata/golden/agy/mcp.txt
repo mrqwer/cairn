@@ -1,3 +1,5 @@
+# Implementation decision: the skip reason is cairn's wording; spec section 7 lists
+# command, args, env and serverUrl for agy, so headers make an item unsupported.
 == user mcp_config.json#mcpServers.files ==
 {
   "args": [
@@ -9,10 +11,16 @@
     "LOG_LEVEL": "warn"
   }
 }
-== user mcp_config.json#mcpServers.web ==
+== user mcp_config.json#mcpServers.plain ==
 {
-  "headers": {
-    "X-Team": "core"
-  },
-  "serverUrl": "https://mcp.example.com/mcp"
+  "args": [
+    "--stdio"
+  ],
+  "command": "plain-mcp"
 }
+== user mcp_config.json#mcpServers.site ==
+{
+  "serverUrl": "https://site.example.com/mcp"
+}
+== user mcp_config.json#mcpServers.web ==
+unsupported: agy-mcp: headers have no key in spec section 7 (it lists command, args, env and serverUrl)

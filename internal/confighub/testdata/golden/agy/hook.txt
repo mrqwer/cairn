@@ -1,9 +1,2 @@
 == user hooks.json#notify ==
-{
-  "command": [
-    "notify-send",
-    "done"
-  ],
-  "event": "AfterAgent",
-  "matcher": ".*"
-}
+unsupported: not verified on this install, run cairn config doctor

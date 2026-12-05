@@ -1,0 +1,4 @@
+== project AGENTS.md ==
+unsupported: not verified on this install, run cairn config doctor
+== user AGENTS.md ==
+unsupported: not verified on this install, run cairn config doctor

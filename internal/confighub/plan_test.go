@@ -222,12 +222,12 @@ func TestPlanStatesTable(t *testing.T) {
 			setup: func(t *testing.T, e confighub.Env, fh *fakeHome, h *confighub.Hub) {
 				write(t, settings(fh), `{"hooks": {"Stop": [{"matcher": "x", "hooks": []}, {"hooks": [{"type": "command", "command": "true"}], "matcher": ""}]}}`)
 			}},
-		{name: "references pending", hub: "version = 1\n[mcp.web]\ntools = [\"agy\"]\nurl = \"https://mcp.example.com/x\"\nheaders = { Authorization = { env = \"WEB_TOKEN\", prefix = \"Bearer \" } }\n",
-			ref: "mcp.web", tool: "agy", want: confighub.StatePending, action: "skip"},
-		{name: "references conflict", hub: "version = 1\n[mcp.web]\ntools = [\"agy\"]\nurl = \"https://mcp.example.com/x\"\nheaders = { Authorization = { env = \"WEB_TOKEN\" } }\n",
-			ref: "mcp.web", tool: "agy", want: confighub.StateConflict, action: "skip",
+		{name: "references pending", hub: "version = 1\n[mcp.web]\ntools = [\"codex\"]\nurl = \"https://mcp.example.com/x\"\nheaders = { Authorization = { env = \"WEB_TOKEN\", prefix = \"Bearer \" } }\n",
+			ref: "mcp.web", tool: "codex", want: confighub.StatePending, action: "skip"},
+		{name: "references conflict", hub: "version = 1\n[mcp.svc]\ntools = [\"agy\"]\ncommand = \"svc-mcp\"\nenv = { API_TOKEN = { env = \"SVC_TOKEN\" } }\n",
+			ref: "mcp.svc", tool: "agy", want: confighub.StateConflict, action: "skip",
 			setup: func(t *testing.T, e confighub.Env, fh *fakeHome, h *confighub.Hub) {
-				write(t, fh.path(".gemini/config/mcp_config.json"), `{"mcpServers": {"web": {"serverUrl": "https://other"}}}`)
+				write(t, fh.path(".gemini/config/mcp_config.json"), `{"mcpServers": {"svc": {"command": "other"}}}`)
 			}},
 	}
 	if os.Geteuid() != 0 {
@@ -520,7 +520,7 @@ func TestPlanNeverRendersSecretValues(t *testing.T) {
 [mcp.svc]
 tools = ["claude", "codex", "agy"]
 command = "svc-mcp"
-env = { API_TOKEN = { env = "SVC_TOKEN" }, LOG = "warn" }
+env = { API_TOKEN = { env = "SVC_TOKEN" } }
 [mcp.web]
 tools = ["claude", "codex", "agy"]
 url = "https://mcp.example.com/mcp"
@@ -547,13 +547,16 @@ headers = { Authorization = { env = "SVC_KEY", prefix = "Bearer " } }
 			}
 		}
 	}
-	s := oneStep(t, p, "mcp.web", "agy")
+	s := oneStep(t, p, "mcp.web", "codex")
 	nr, ok := s.Desired.Value.(confighub.NeedsRefs)
 	if !ok || !slices.Equal(nr.Keys, []string{"headers.Authorization"}) {
 		t.Fatalf("needsRefs: %#v", s.Desired.Value)
 	}
-	if s.Rendering.State != confighub.StatePending {
-		t.Fatalf("state %s", s.Rendering.State)
+	if s.Rendering.State != confighub.StatePending || s.Action != confighub.ActionSkip {
+		t.Fatalf("state %s action %s", s.Rendering.State, s.Action)
+	}
+	if nr, ok := oneStep(t, p, "mcp.svc", "agy").Desired.Value.(confighub.NeedsRefs); !ok || !slices.Equal(nr.Keys, []string{"env.API_TOKEN"}) {
+		t.Fatalf("agy svc needsRefs: %#v", oneStep(t, p, "mcp.svc", "agy").Desired.Value)
 	}
 	// The trust value carries env names and the variable name, never values.
 	tv := string(confighub.RenderTrustValue(oneStep(t, p, "mcp.svc", "agy").Item, oneStep(t, p, "mcp.svc", "agy").Desired.Resolved, oneStep(t, p, "mcp.svc", "agy").Desired))
@@ -593,10 +596,19 @@ func TestRenderTrustValueCoversFields(t *testing.T) {
 	a, b := base, base
 	a.Env = map[string]confighub.Value{"X": {Env: "ONE"}}
 	b.Env = map[string]confighub.Value{"X": {Env: "ONE", Prefix: "Bearer "}}
-	if !strings.Contains(string(confighub.RenderTrustValue(a, r, confighub.Desired{})), `"X"`) {
-		t.Fatal("env name missing")
+	ta, tb := string(confighub.RenderTrustValue(a, r, confighub.Desired{})), string(confighub.RenderTrustValue(b, r, confighub.Desired{}))
+	if !strings.Contains(ta, `"X"`) || !strings.Contains(ta, `"ONE"`) {
+		t.Fatalf("env name or variable name missing: %s", ta)
 	}
-	_ = b
+	if ta == tb {
+		t.Fatal("a changed prefix must change the trust value")
+	}
+	// A literal enters only as a hash: the value itself never appears.
+	c := base
+	c.Env = map[string]confighub.Value{"MODE": {Literal: "literal-value-xyz"}}
+	if tc := string(confighub.RenderTrustValue(c, r, confighub.Desired{})); strings.Contains(tc, "literal-value-xyz") || !strings.Contains(tc, `"MODE"`) {
+		t.Fatalf("literal in trust value: %s", tc)
+	}
 }
 
 func TestContextMaxBytesWarns(t *testing.T) {

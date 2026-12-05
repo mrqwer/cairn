@@ -1,0 +1,8 @@
+== user .claude.json#mcpServers.files ==
+unsupported: not verified on this install, run cairn config doctor
+== user .claude.json#mcpServers.plain ==
+unsupported: not verified on this install, run cairn config doctor
+== user .claude.json#mcpServers.site ==
+unsupported: not verified on this install, run cairn config doctor
+== user .claude.json#mcpServers.web ==
+unsupported: not verified on this install, run cairn config doctor

@@ -1,18 +1,17 @@
+# Implementation decision: the skip reasons are cairn's wording; spec section 7 lists
+# only command, args, url (and env_vars / bearer_token_env_var for references) for Codex.
 == user config.toml#mcp_servers.files ==
+unsupported: codex-mcp: a literal env value has no key in spec section 7 (it lists env_vars, names of references only); use a reference
+== user config.toml#mcp_servers.plain ==
 {
   "args": [
-    "--root",
-    "/srv/data"
+    "--stdio"
   ],
-  "command": "files-mcp",
-  "env": {
-    "LOG_LEVEL": "warn"
-  }
+  "command": "plain-mcp"
+}
+== user config.toml#mcp_servers.site ==
+{
+  "url": "https://site.example.com/mcp"
 }
 == user config.toml#mcp_servers.web ==
-{
-  "http_headers": {
-    "X-Team": "core"
-  },
-  "url": "https://mcp.example.com/mcp"
-}
+unsupported: codex-mcp: headers have no key in spec section 7 besides bearer_token_env_var for Authorization = { env = NAME, prefix = "Bearer " }

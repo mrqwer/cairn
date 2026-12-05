@@ -100,6 +100,7 @@ func TestUnverifiedTargetsDisabled(t *testing.T) {
 		{"tmux", "snippet", "user"},
 		{"claude", "plugin", "user"},
 		{"agy", "plugin", "user"},
+		{"agy", "hook", "user"}, // value shape of the member unverified
 	} {
 		tg := targetOf(t, descOf(t, ds, c.tool), c.kind, c.scope)
 		if tg.Enabled {
@@ -118,7 +119,6 @@ func TestUnverifiedTargetsDisabled(t *testing.T) {
 		{"agy", "context", "project"},
 		{"agy", "rule", "user"},
 		{"agy", "mcp", "user"},
-		{"agy", "hook", "user"},
 		{"agy", "setting", "user"},
 	} {
 		if tg := targetOf(t, descOf(t, ds, c.tool), c.kind, c.scope); !tg.Enabled {

@@ -97,7 +97,9 @@ func ValueHash(v any) string {
 }
 
 // DirHash identifies a rendered directory: the hash over its sorted file
-// names and their ContentHash.
+// names and the sha256 of each file's raw bytes. Unlike ContentHash it does
+// not normalise line endings: skill files are owned byte for byte and may
+// be binary.
 func DirHash(files map[string][]byte) string {
 	names := make([]string, 0, len(files))
 	for n := range files {
@@ -108,7 +110,8 @@ func DirHash(files map[string][]byte) string {
 	for _, n := range names {
 		h.Write([]byte(n))
 		h.Write([]byte{0})
-		h.Write([]byte(ContentHash(files[n])))
+		sum := sha256.Sum256(files[n])
+		h.Write([]byte(hex.EncodeToString(sum[:])))
 		h.Write([]byte{'\n'})
 	}
 	return hex.EncodeToString(h.Sum(nil))

@@ -42,7 +42,18 @@ const (
 	StateNativeMismatch = "native-mismatch"
 	StateRaced          = "raced"
 	StateChanged        = "changed"
+	// StateOutsideRoots: the target's base resolves outside $HOME, the
+	// project roots, cairn's XDG directories and the follow roots (spec 14).
+	StateOutsideRoots = "outside-roots"
 )
+
+// ErrInventoryCorrupt is returned by BuildPlan, together with a read-only
+// plan, when managed.json cannot be read or parsed: without it no byte
+// can be known to be cairn's, so apply and diff refuse and status reports
+// it as a problem.
+var ErrInventoryCorrupt = errors.New("ownership inventory unreadable")
+
+const readOnlyReason = "read-only; cairn never changes permissions"
 
 // Step actions.
 const (
@@ -98,7 +109,12 @@ type Step struct {
 	Current   FileState
 	Rendering Rendering
 	Action    string
+	// ElementIndex is, for an owned array element (a Claude hook), the
+	// index of cairn's element in the current array; -1 means none, so a
+	// write appends. See SpliceElement.
+	ElementIndex int
 
+	noOverwrite         bool
 	diffLabel           string
 	before, after       []byte
 	hasBefore, hasAfter bool
@@ -168,6 +184,7 @@ type unit struct {
 	scope    string
 	project  string
 	fold     bool
+	unsup    string // the shape has no key for a field of the item
 	r        Resolved
 	rerr     error
 	desired  *Desired
@@ -184,6 +201,8 @@ type planner struct {
 	files  map[string]fileRead
 	bodies map[string]bodyRead
 	p      *Plan
+	// hookWant: file+event → key → desired hash of each cairn hook there.
+	hookWant map[string]map[string]string
 }
 
 type fileRead struct {
@@ -199,7 +218,9 @@ type bodyRead struct {
 // BuildPlan computes, read only, the state of every (item, tool, scope)
 // of h: desired renderings, the target bytes, and the ownership inventory.
 // It never writes and never starts a process; a target it cannot read or
-// parse gets a state, not an error. The result is sorted.
+// parse gets a state, not an error. The result is sorted. When managed.json
+// cannot be read the plan is still returned (states only, every action
+// skip) together with an error wrapping ErrInventoryCorrupt.
 func BuildPlan(ctx context.Context, h Hub, f Filter) (Plan, error) {
 	if err := ctx.Err(); err != nil {
 		return Plan{}, err
@@ -212,9 +233,11 @@ func BuildPlan(ctx context.Context, h Hub, f Filter) (Plan, error) {
 		byTool[d.Tool] = d
 	}
 	owned, err := loadOwned(h.Env)
+	var invErr error
 	if err != nil {
-		p.Problems = append(p.Problems, Problem{File: ui.SafeLine(managedFile(h.Env)), Warn: true,
-			Msg: "ownership inventory unreadable; nothing counts as written by cairn: " + safeMsg(err)})
+		invErr = fmt.Errorf("%w: %s: %s", ErrInventoryCorrupt, ui.SafeLine(managedFile(h.Env)), safeMsg(err))
+		p.Problems = append(p.Problems, Problem{File: ui.SafeLine(managedFile(h.Env)),
+			Msg: "ownership inventory unreadable, nothing will be written until it is repaired: " + safeMsg(err)})
 	}
 	pl := &planner{e: h.Env, h: h, f: f, owned: owned, files: map[string]fileRead{}, bodies: map[string]bodyRead{}, p: &p}
 
@@ -230,8 +253,17 @@ func BuildPlan(ctx context.Context, h Hub, f Filter) (Plan, error) {
 		if u.desired == nil {
 			pl.render(u)
 		}
-		p.Steps = append(p.Steps, pl.state(u))
 	}
+	pl.hookWant = hookWants(units)
+	for _, u := range units {
+		s := pl.state(u)
+		if invErr != nil && s.Action != ActionNone {
+			s.Action = ActionSkip
+		}
+		p.Steps = append(p.Steps, s)
+	}
+	sort.Slice(p.Problems, func(i, j int) bool { return p.Problems[i].String() < p.Problems[j].String() })
+	p.Problems = slices.Compact(p.Problems)
 	sort.SliceStable(p.Steps, func(i, j int) bool { return stepLess(p.Steps[i], p.Steps[j]) })
 	sort.Slice(p.Skipped, func(i, j int) bool {
 		a, b := p.Skipped[i], p.Skipped[j]
@@ -240,7 +272,36 @@ func BuildPlan(ctx context.Context, h Hub, f Filter) (Plan, error) {
 		}
 		return a.Reason < b.Reason
 	})
-	return p, nil
+	return p, invErr
+}
+
+// hookWants records the desired value hash of every array-element hook by
+// file and event, so one hook's lookup does not take another's element.
+func hookWants(units []*unit) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, u := range units {
+		if u.t == nil || u.t.Shape != "claude-hook" || u.desired == nil || !u.desired.Exists {
+			continue
+		}
+		k := u.r.Abs + "\x00" + u.it.Event
+		if out[k] == nil {
+			out[k] = map[string]string{}
+		}
+		out[k][u.r.Key] = ValueHash(u.desired.Value)
+	}
+	return out
+}
+
+// SpliceElement is arr with s's desired value in place of cairn's element
+// (s.ElementIndex) or, when there is none, appended. Apply uses it, so an
+// overwrite never leaves a second copy beside a hand-edited element.
+func SpliceElement(arr []any, s Step) []any {
+	out := append([]any(nil), arr...)
+	if s.ElementIndex >= 0 && s.ElementIndex < len(out) {
+		out[s.ElementIndex] = s.Desired.Value
+		return out
+	}
+	return append(out, s.Desired.Value)
 }
 
 func stepLess(a, b Step) bool {
@@ -386,6 +447,9 @@ func (pl *planner) renderBlocks(units []*unit) {
 			id := u.it.Ref.ID
 			if u.fold {
 				id = foldedRuleSect + id
+				if len(u.it.Paths) > 0 {
+					pl.warn(u.it, widenWarning(u.it, u.tool))
+				}
 			}
 			if seen[id] {
 				continue
@@ -440,7 +504,12 @@ func (pl *planner) render(u *unit) {
 		}
 		d.Dir, d.Exists = renderSkill(src), true
 	case u.t.Ownership == "entry" || u.t.Ownership == "native":
-		d.Value, d.Exists = renderValue(u.it, *u.t), true
+		v, why := renderValue(u.it, *u.t)
+		if why != "" {
+			u.unsup = why
+			return
+		}
+		d.Value, d.Exists = v, true
 	default:
 		b, err := pl.body(u.it)
 		if err == nil && u.t.Format == "markdown" && !utf8.Valid(b) {
@@ -450,7 +519,17 @@ func (pl *planner) render(u *unit) {
 			u.derr = err.Error()
 			return
 		}
-		d.Bytes, d.Exists = renderFile(u.it, *u.t, u.r.Rel, b), true
+		var warn string
+		d.Bytes, warn = renderFile(u.it, *u.t, u.tool, u.r.Rel, b)
+		d.Exists = true
+		pl.warn(u.it, warn)
+	}
+}
+
+// warn adds a warning about item it (none for an empty msg).
+func (pl *planner) warn(it Item, msg string) {
+	if msg != "" {
+		pl.p.Problems = append(pl.p.Problems, Problem{File: it.File, Line: it.Line, Warn: true, Msg: ui.SafeLine(msg)})
 	}
 }
 
@@ -479,7 +558,7 @@ const fixDoctor = "cairn config doctor"
 
 // state computes the Step of one unit.
 func (pl *planner) state(u *unit) Step {
-	s := Step{Item: u.it, Desired: *u.desired, Action: ActionSkip}
+	s := Step{Item: u.it, Desired: *u.desired, Action: ActionSkip, ElementIndex: -1}
 	s.Rendering = Rendering{Tool: u.tool, Scope: u.scope}
 	execKeys := u.d.ExecKeys
 	s.Rendering.Executable = u.it.Executable(execKeys)
@@ -515,13 +594,24 @@ func (pl *planner) state(u *unit) Step {
 			where = u.r.Abs
 		}
 		switch {
-		case errors.Is(u.rerr, ErrBaseMissing), strings.Contains(u.rerr.Error(), "no registered project"):
+		case errors.Is(u.rerr, ErrBaseMissing), errors.Is(u.rerr, ErrProjectUnknown):
 			pl.skip(where, "base missing: "+safeMsg(u.rerr), fixDoctor)
 			return set(StateBaseMissing, fixDoctor)
+		case errors.Is(u.rerr, ErrBaseOutside):
+			pl.skip(where, safeMsg(u.rerr), fixDoctor)
+			return set(StateOutsideRoots, fixDoctor)
 		default:
 			pl.skip(where, safeMsg(u.rerr), fixDoctor)
-			return set(StateUnsupported, fixDoctor)
+			return set(StateMalformed, fixDoctor)
 		}
+	}
+	if u.unsup != "" {
+		where := u.r.Abs
+		if u.r.Key != "" {
+			where += "#" + u.r.Key
+		}
+		pl.skip(where, u.unsup, fixDoctor)
+		return set(StateUnsupported, fixDoctor)
 	}
 	if u.derr != "" {
 		return set(StateMalformed, "cairn config validate")
@@ -537,15 +627,16 @@ func (pl *planner) state(u *unit) Step {
 			if errors.Is(u.readErr, ErrBaseMissing) {
 				return set(StateBaseMissing, fixDoctor)
 			}
-			return set(StateUnsupported, fixDoctor)
+			return set(StateMalformed, fixDoctor)
 		}
 		read = u.readFrom
 		s.Rendering.Path, s.Rendering.Key = read.Abs, read.Key
 	}
 
 	var state, reason string
+	readOnly := false
 	if u.t.Format == "dir" {
-		state, reason = pl.dirState(u, &s)
+		state, reason, readOnly = pl.dirState(u, &s)
 	} else {
 		st, err := pl.inspect(read)
 		s.Current = st
@@ -559,7 +650,7 @@ func (pl *planner) state(u *unit) Step {
 		case st.Problem == "too-large":
 			state, reason = StateTooLarge, "larger than 8 MiB"
 		case st.Problem == "not-a-file":
-			state, reason = StateMalformed, "not a regular file"
+			state, reason = StateMalformed, "not a regular file (directory, FIFO or device)"
 		default:
 			switch u.t.Ownership {
 			case "block":
@@ -569,12 +660,19 @@ func (pl *planner) state(u *unit) Step {
 			default:
 				state, reason = pl.entryState(u, &s, st, read)
 			}
-			if st.Problem == "read-only" && state != StateInSync && reason == "" {
-				state, reason = StateReadOnly, "read-only; cairn never changes permissions"
-			}
+			readOnly = st.Problem == "read-only" && reason == ""
 		}
 	}
 	path := s.Rendering.Path
+	// Read-only replaces only the states apply would write; edited and
+	// conflict stay visible and the path is listed as read-only beside them.
+	if readOnly && state != StateInSync {
+		if state == StatePending || state == StateMissing {
+			state, reason = StateReadOnly, readOnlyReason
+		} else {
+			pl.skip(path, readOnlyReason, fixDoctor)
+		}
+	}
 	switch state {
 	case StateInSync:
 		s.Action = ActionNone
@@ -588,8 +686,12 @@ func (pl *planner) state(u *unit) Step {
 		}
 	case StateEdited, StateMissing:
 		s.Rendering.Fix = "cairn config apply --overwrite " + path
-		if slices.Contains(pl.f.Overwrite, path) && !isNeedsRefs(s.Desired.Value) {
+		if slices.Contains(pl.f.Overwrite, path) && !isNeedsRefs(s.Desired.Value) && !s.noOverwrite && !readOnly {
 			s.Action = ActionWrite
+		}
+		if s.noOverwrite {
+			pl.skip(path, "cannot tell which element is cairn's; edit it by hand or adopt it", "cairn config adopt --from "+path)
+			s.Rendering.Fix = "cairn config adopt --from " + path
 		}
 	case StateConflict:
 		s.Rendering.Fix = "cairn config adopt --from " + path
@@ -597,9 +699,16 @@ func (pl *planner) state(u *unit) Step {
 		pl.skip(path, reason, fixDoctor)
 		s.Rendering.Fix = fixDoctor
 	}
-	if s.Rendering.Executable && !s.Rendering.Trusted && (state == StatePending || state == StateMissing) {
-		state, s.Action = StateUntrusted, ActionSkip
-		s.Rendering.Fix = "cairn config trust " + ref
+	if s.Rendering.Executable && !s.Rendering.Trusted {
+		switch {
+		case state == StatePending || state == StateMissing:
+			state, s.Action = StateUntrusted, ActionSkip
+			s.Rendering.Fix = "cairn config trust " + ref
+		case s.Action == ActionWrite:
+			// An overwrite of an executable still needs approval.
+			s.Action = ActionSkip
+			s.Rendering.Fix = "cairn config trust " + ref
+		}
 	}
 	s.Rendering.State = state
 	return s
@@ -656,7 +765,13 @@ func (pl *planner) blockState(u *unit, s *Step, st FileState) (string, string) {
 	}
 	after := append(append(append([]byte(nil), norm[:start]...), want...), norm[end:]...)
 	s.setDiff(u.r.Abs, norm, true, after, true)
-	return ownedState(ContentHash(norm[start:end]), ContentHash(want), inv, owned), ""
+	blk := norm[start:end]
+	if !bytes.HasSuffix(blk, []byte("\n")) {
+		// The end marker is the last line and an editor dropped its
+		// newline: the block's content is unchanged.
+		blk = append(append([]byte(nil), blk...), '\n')
+	}
+	return ownedState(ContentHash(blk), ContentHash(want), inv, owned), ""
 }
 
 // appendBlock is the file with the block appended after one blank line.
@@ -696,6 +811,9 @@ func findBlock(b []byte) (start, end int, found bool, err error) {
 			case strings.HasPrefix(f, fence) && strings.TrimLeft(trim, f[:1]) == "":
 				fence = ""
 			}
+		}
+		if lead := len(line) - len(bytes.TrimLeft(line, " ")); lead > 3 || bytes.HasPrefix(bytes.TrimLeft(line, " "), []byte("\t")) {
+			trim = "" // indented code: never a marker
 		}
 		switch trim {
 		case BeginMarker:
@@ -761,39 +879,30 @@ func (pl *planner) fileState(u *unit, s *Step, st FileState) (string, string) {
 	return ownedState(ContentHash(st.Data), ContentHash(want), inv, owned), ""
 }
 
-func (pl *planner) dirState(u *unit, s *Step) (string, string) {
+func (pl *planner) dirState(u *unit, s *Step) (state, reason string, readOnly bool) {
 	want := s.Desired.Dir
 	inv, owned := pl.isOwned(u.r.Abs, "")
 	cur, err := readTree(u.r.Base, u.r.Rel)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		s.setDiff(u.r.Abs, nil, false, treeText(want), true)
-		if !dirWritable(u.r) {
-			return StateReadOnly, "read-only; cairn never changes permissions"
-		}
 		if owned {
-			return StateMissing, ""
+			return StateMissing, "", !dirWritable(u.r)
 		}
-		return StatePending, ""
+		return StatePending, "", !dirWritable(u.r)
 	case errors.Is(err, fsx.ErrSymlink):
-		return StateSymlinked, "symlinked; add the link's root to confighub.follow_roots"
+		return StateSymlinked, "symlinked; add the link's root to confighub.follow_roots", false
 	case errors.Is(err, errTreeLimit):
-		return StateTooLarge, err.Error()
+		return StateTooLarge, err.Error(), false
 	case err != nil:
-		return StateMalformed, "cannot read: " + safeMsg(err)
+		return StateMalformed, "cannot read: " + safeMsg(err), false
 	}
 	s.Current = FileState{Exists: true}
 	s.setDiff(u.r.Abs, treeText(cur), true, treeText(want), true)
-	var state string
 	if sameTree(cur, want) {
-		state = StateInSync
-	} else {
-		state = ownedState(DirHash(cur), DirHash(want), inv, owned)
+		return StateInSync, "", false
 	}
-	if state != StateInSync && unix.Access(u.r.Abs, unix.W_OK) != nil {
-		return StateReadOnly, "read-only; cairn never changes permissions"
-	}
-	return state, ""
+	return ownedState(DirHash(cur), DirHash(want), inv, owned), "", unix.Access(u.r.Abs, unix.W_OK) != nil
 }
 
 // treeText is a directory as text for diffs: each file under a header.
@@ -968,25 +1077,7 @@ func (pl *planner) entryState(u *unit, s *Step, st FileState, read Resolved) (st
 		if present && !ok {
 			return StateMalformed, "hooks." + u.it.Event + " is not an array"
 		}
-		var mine any
-		for _, el := range elems {
-			h := ValueHash(el)
-			if h == wantHash {
-				return StateInSync, ""
-			}
-			if owned && h == inv.SHA256 {
-				mine = el
-			}
-		}
-		if mine != nil {
-			s.setDiff(label, pretty(mine), true, pretty(s.Desired.Value), true)
-			return StatePending, ""
-		}
-		s.setDiff(label, nil, false, pretty(s.Desired.Value), true)
-		if owned {
-			return StateMissing, ""
-		}
-		return StatePending, ""
+		return pl.hookElementState(u, s, elems, read, label, inv, owned, wantHash)
 	}
 
 	cur, present, err := lookup(doc, read.Key)
@@ -1018,6 +1109,84 @@ func (pl *planner) entryState(u *unit, s *Step, st FileState, read Resolved) (st
 		return StateConflict, ""
 	}
 	return ownedState(curHash, wantHash, inv, owned), ""
+}
+
+// hookElementState finds cairn's element of a hook array. With an
+// inventory record (key hooks.<Event>[<id>]) the element is located first:
+// the one whose hash is the recorded one, else the one element with the
+// item's matcher that no other cairn hook claims. Only then is it compared
+// with the desired value: equal → in-sync, the recorded hash → pending,
+// otherwise edited. Without a record an equal element is in sync and
+// anything else is a new element (pending, appended).
+func (pl *planner) hookElementState(u *unit, s *Step, elems []any, read Resolved, label string,
+	inv inventory.Entry, owned bool, wantHash string) (string, string) {
+	want := pretty(s.Desired.Value)
+	hashes := make([]string, len(elems))
+	for i, el := range elems {
+		hashes[i] = ValueHash(el)
+	}
+	if !owned {
+		if i := slices.Index(hashes, wantHash); i >= 0 {
+			s.ElementIndex = i
+			return StateInSync, ""
+		}
+		s.setDiff(label, nil, false, want, true)
+		return StatePending, ""
+	}
+	if i := slices.Index(hashes, inv.SHA256); i >= 0 {
+		s.ElementIndex = i
+		if hashes[i] == wantHash {
+			return StateInSync, ""
+		}
+		s.setDiff(label, pretty(elems[i]), true, want, true)
+		return StatePending, ""
+	}
+	claimed := map[string]bool{}
+	for k, h := range pl.hookWant[read.Abs+"\x00"+u.it.Event] {
+		if k != read.Key {
+			claimed[h] = true
+		}
+	}
+	prefix := ownKey(read.Abs, "hooks."+u.it.Event+"[")
+	for k, e := range pl.owned {
+		if strings.HasPrefix(k, prefix) && k != ownKey(read.Abs, read.Key) {
+			claimed[e.SHA256] = true
+		}
+	}
+	var cand []int
+	for i, el := range elems {
+		m, ok := el.(map[string]any)
+		if !ok || claimed[hashes[i]] {
+			continue
+		}
+		if matcher, _ := m["matcher"].(string); matcher == u.it.Matcher {
+			cand = append(cand, i)
+		}
+	}
+	switch len(cand) {
+	case 0:
+		if i := slices.Index(hashes, wantHash); i >= 0 {
+			s.ElementIndex = i
+			return StateInSync, ""
+		}
+		s.setDiff(label, nil, false, want, true)
+		return StateMissing, ""
+	case 1:
+		i := cand[0]
+		s.ElementIndex = i
+		if hashes[i] == wantHash {
+			return StateInSync, ""
+		}
+		s.setDiff(label, pretty(elems[i]), true, want, true)
+		return StateEdited, ""
+	}
+	if i := slices.Index(hashes, wantHash); i >= 0 {
+		s.ElementIndex = i
+		return StateInSync, ""
+	}
+	s.noOverwrite = true
+	s.setDiff(label, nil, false, want, true)
+	return StateEdited, ""
 }
 
 // safeMsg is an error message fit for one line of output.

@@ -1,3 +1,5 @@
+# Implementation decision: the "Applies to files matching" line is cairn's wording; agy has no
+# verified path scoping, so the plan warns that the rule applies to every file.
 == project .agents/rules/go-style.md ==
 <!-- managed by cairn: edit the hub, then cairn config apply -->
 Applies to files matching: `**/*.go`

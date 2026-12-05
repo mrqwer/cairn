@@ -155,13 +155,15 @@ func withHeader(body []byte, header string) []byte {
 
 // renderFile is a created Markdown or raw file: the header, a rule's path
 // globs as `paths:` frontmatter (shape claude-rule) or as an "Applies to"
-// line, then the body.
-func renderFile(it Item, t Target, rel string, body []byte) []byte {
+// line, then the body. warn is set when the globs cannot take effect.
+func renderFile(it Item, t Target, tool, rel string, body []byte) (out []byte, warn string) {
 	body = textBody(body)
 	if it.Ref.Kind == KindRule && len(it.Paths) > 0 {
 		fm, rest := splitFrontmatter(body)
 		switch {
-		case t.Shape == "claude-rule" && fm == nil:
+		case t.Shape == "claude-rule" && fm != nil:
+			warn = fmt.Sprintf("%s@%s: the rule file has its own frontmatter, so its paths are not added; put paths: into that frontmatter", it.Ref, tool)
+		case t.Shape == "claude-rule":
 			var b strings.Builder
 			b.WriteString("---\npaths:\n")
 			for _, p := range it.Paths {
@@ -169,11 +171,18 @@ func renderFile(it Item, t Target, rel string, body []byte) []byte {
 			}
 			b.WriteString("---\n")
 			body = append([]byte(b.String()), body...)
-		case t.Shape != "claude-rule":
+		default:
 			body = append(append(append([]byte(nil), fm...), appliesTo(it.Paths)...), rest...)
+			warn = widenWarning(it, tool)
 		}
 	}
-	return withHeader(body, headerFor(rel))
+	return withHeader(body, headerFor(rel)), warn
+}
+
+// widenWarning says that a rule's globs become prose: the tool has no
+// verified path scoping, so the rule applies to every file.
+func widenWarning(it Item, tool string) string {
+	return fmt.Sprintf("%s@%s: %s has no verified path scoping; the rule applies to every file (its paths are written as an \"Applies to\" line)", it.Ref, tool, tool)
 }
 
 // renderSkill adds the header to SKILL.md (after its frontmatter); other
@@ -232,38 +241,69 @@ func strSlice(s []string) []any {
 }
 
 // renderValue is an entry's target-shaped value. An item with references
-// yields NeedsRefs: no value of a reference is ever looked up here.
-func renderValue(it Item, t Target) any {
+// yields NeedsRefs: no value of a reference is ever looked up here. A
+// field the target's shape has no spec-listed key for makes the item
+// unsupported there: unsup names the field, never its value.
+func renderValue(it Item, t Target) (v any, unsup string) {
 	switch it.Ref.Kind {
 	case KindSetting:
-		return it.Setting
+		return it.Setting, ""
 	case KindPlugin:
 		v := map[string]any{"source": it.PluginSource}
 		if it.Marketplace != "" {
 			v["marketplace"] = it.Marketplace
 		}
-		return v
+		return v, ""
 	case KindHook:
 		switch t.Shape {
 		case "claude-hook":
 			return map[string]any{
 				"matcher": it.Matcher,
 				"hooks":   []any{map[string]any{"type": "command", "command": shellJoin(it.Argv)}},
-			}
-		default: // agy-hook and unknown shapes: argv as an array, no shell
+			}, ""
+		default: // agy-hook (U, disabled) and unknown shapes: argv as an array, no shell
 			v := map[string]any{"event": it.Event, "command": strSlice(it.Argv)}
 			if it.Matcher != "" {
 				v["matcher"] = it.Matcher
 			}
-			return v
+			return v, ""
 		}
 	case KindMCP:
-		if keys := refKeys(it); len(keys) > 0 {
-			return NeedsRefs{Keys: keys}
+		if why := mcpUnsupported(it, t.Shape); why != "" {
+			return nil, why
 		}
-		return mcpValue(it, t.Shape)
+		if keys := refKeys(it); len(keys) > 0 {
+			return NeedsRefs{Keys: keys}, ""
+		}
+		return mcpValue(it, t.Shape), ""
 	}
-	return nil
+	return nil, ""
+}
+
+// mcpUnsupported names a field of it that the shape has no key for in spec
+// section 7. Codex lists command, args, url and, for references only,
+// env_vars and bearer_token_env_var; agy lists command, args, env and
+// serverUrl.
+func mcpUnsupported(it Item, shape string) string {
+	switch shape {
+	case "codex-mcp":
+		for _, k := range sortedKeys(it.Env) {
+			if !it.Env[k].IsRef() {
+				return "codex-mcp: a literal env value has no key in spec section 7 (it lists env_vars, names of references only); use a reference"
+			}
+		}
+		for _, k := range sortedKeys(it.Headers) {
+			v := it.Headers[k]
+			if !strings.EqualFold(k, "Authorization") || v.Env == "" || v.Prefix != "Bearer " {
+				return "codex-mcp: headers have no key in spec section 7 besides bearer_token_env_var for Authorization = { env = NAME, prefix = \"Bearer \" }"
+			}
+		}
+	case "agy-mcp":
+		if len(it.Headers) > 0 {
+			return "agy-mcp: headers have no key in spec section 7 (it lists command, args, env and serverUrl)"
+		}
+	}
+	return ""
 }
 
 func mcpValue(it Item, shape string) map[string]any {
@@ -297,23 +337,20 @@ func mcpValue(it Item, shape string) map[string]any {
 			set("url", it.URL, false)
 			set("headers", it.Headers, true)
 		}
-	case "codex-mcp":
+	case "codex-mcp": // env and headers: references only (Task 11), see mcpUnsupported
 		if stdio {
 			set("command", it.Command, false)
 			set("args", it.Args, false)
-			set("env", it.Env, false)
 		} else {
 			set("url", it.URL, false)
-			set("http_headers", it.Headers, false)
 		}
-	case "agy-mcp":
+	case "agy-mcp": // headers: none listed, see mcpUnsupported
 		if stdio {
 			set("command", it.Command, false)
 			set("args", it.Args, false)
 			set("env", it.Env, false)
 		} else {
 			set("serverUrl", it.URL, false)
-			set("headers", it.Headers, false)
 		}
 	default:
 		set("command", it.Command, false)
@@ -459,14 +496,15 @@ func readTree(base, rel string) (map[string][]byte, error) {
 	return out, nil
 }
 
-// sameTree compares two directories file by file on normalized content.
+// sameTree compares two directories byte for byte: skill files are owned
+// whole and may be binary, so no line-ending normalisation applies.
 func sameTree(a, b map[string][]byte) bool {
 	if len(a) != len(b) {
 		return false
 	}
 	for n, x := range a {
 		y, ok := b[n]
-		if !ok || ContentHash(x) != ContentHash(y) {
+		if !ok || !bytes.Equal(x, y) {
 			return false
 		}
 	}
