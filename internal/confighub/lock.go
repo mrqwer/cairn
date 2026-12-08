@@ -1,6 +1,7 @@
 package confighub
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -27,7 +28,16 @@ func LockPath(d xdg.Dirs) string { return filepath.Join(d.State, "confighub", "l
 // most wait (one attempt when it is zero), then failing with ErrBusy. It is
 // never held across a prompt; the returned release unlocks it.
 func WriterLock(d xdg.Dirs, wait time.Duration) func() (func(), error) {
+	return WriterLockCtx(context.Background(), d, wait)
+}
+
+// WriterLockCtx is WriterLock whose wait also ends when ctx is done (the
+// error then wraps ctx.Err()).
+func WriterLockCtx(ctx context.Context, d xdg.Dirs, wait time.Duration) func() (func(), error) {
 	return func() (func(), error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		p := LockPath(d)
 		dir := filepath.Dir(p)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -46,7 +56,11 @@ func WriterLock(d xdg.Dirs, wait time.Duration) func() (func(), error) {
 			if left <= 0 {
 				return nil, ErrBusy
 			}
-			time.Sleep(min(left, lockPoll))
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(min(left, lockPoll)):
+			}
 		}
 	}
 }

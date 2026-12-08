@@ -1,5 +1,13 @@
 package confighub
 
+import (
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/mrqwer/cairn/internal/fsx"
+)
+
 // Test seams of the apply engine.
 
 // SetBeforeWrite installs a func called with each target path before it is
@@ -10,15 +18,22 @@ func SetBeforeWrite(f func(path string)) (restore func()) {
 	return func() { beforeWrite = old }
 }
 
-// SetRenameFail makes the atomic replace of abs fail the way a crash
-// between the temp file and the rename does: the old bytes stay.
+// SetRenameFail makes fsx's rename of the temp file over abs fail, after
+// the temp file was written: the old bytes must stay and no temp remain.
 func SetRenameFail(abs string) (restore func()) {
-	old := writeAtomic
-	writeAtomic = func(base, rel string, data []byte) error {
-		if joinBase(base, rel) == abs {
-			return errRenameInjected
+	return fsx.SetRenameFailForTest(func(name string) bool { return name == filepath.Base(abs) })
+}
+
+// SetCreateFail makes the exclusive create of abs fail after its parent
+// directories were made.
+func SetCreateFail(abs string) (restore func()) {
+	old := createExclusive
+	createExclusive = func(base, rel string, data []byte) error {
+		if filepath.Join(base, rel) == abs {
+			_ = os.MkdirAll(filepath.Dir(abs), 0o755)
+			return errors.New("create failed")
 		}
 		return old(base, rel, data)
 	}
-	return func() { writeAtomic = old }
+	return func() { createExclusive = old }
 }

@@ -65,9 +65,20 @@ func isHubFile(e Env, p string) bool {
 // matches and a target's base is missing where the path would be, the
 // error wraps history.ErrRootMissing.
 func targetFor(e Env, ds []Descriptor, p string) (targetMatch, error) {
+	ms, err := targetsFor(e, ds, p, false)
+	if err != nil {
+		return targetMatch{}, err
+	}
+	return ms[0], nil
+}
+
+// targetsFor is targetFor returning the first match, or every match when
+// all is set.
+func targetsFor(e Env, ds []Descriptor, p string, all bool) ([]targetMatch, error) {
+	var found []targetMatch
 	p = filepath.Clean(p)
 	if !filepath.IsAbs(p) || slices.Contains(strings.Split(p, "/"), ".git") {
-		return targetMatch{}, fmt.Errorf("%s: no enabled target produces this path", cleanLine(p))
+		return nil, fmt.Errorf("%s: no enabled target produces this path", cleanLine(p))
 	}
 	var missing string
 	for _, d := range ds {
@@ -119,14 +130,38 @@ func targetFor(e Env, ds []Descriptor, p string) (targetMatch, error) {
 						continue
 					}
 				}
-				return out, nil
+				found = append(found, out)
+				if !all {
+					return found, nil
+				}
 			}
 		}
 	}
-	if missing != "" {
-		return targetMatch{}, fmt.Errorf("%w: base directory %s does not exist; is the volume mounted?", history.ErrRootMissing, cleanLine(missing))
+	if len(found) > 0 {
+		return found, nil
 	}
-	return targetMatch{}, fmt.Errorf("%s: no enabled target produces this path", cleanLine(p))
+	if missing != "" {
+		return nil, fmt.Errorf("%w: base directory %s does not exist; is the volume mounted?", history.ErrRootMissing, cleanLine(missing))
+	}
+	return nil, fmt.Errorf("%s: no enabled target produces this path", cleanLine(p))
+}
+
+// structured reports whether some enabled target writing p is an entry or
+// native target or renders an executable kind: such a file is only ever
+// undone per entry, never whole-file.
+func structured(e Env, ds []Descriptor, p string) bool {
+	ms, err := targetsFor(e, ds, p, true)
+	if err != nil {
+		return true
+	}
+	for _, m := range ms {
+		switch {
+		case m.Target.Ownership == "entry", m.Target.Ownership == "native",
+			m.Target.Kind == KindHook, m.Target.Kind == KindSnippet, m.Target.Kind == KindPlugin, m.Target.Kind == KindMCP:
+			return true
+		}
+	}
+	return false
 }
 
 // expandedBase is a target's base template expanded, before symlinks are
@@ -175,6 +210,15 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 			}
 		}
 		if len(ev.Ops) == 0 {
+			// Without ops there is no per-entry record: only plain files and
+			// blocks may be put back whole, never a structured or executable
+			// target (a stale or edited event must not write a hook).
+			for _, f := range ev.Files {
+				if !isHubFile(e, filepath.Clean(f.Path)) && structured(e, ds, f.Path) {
+					return history.UndoPlan{}, fmt.Errorf("event %s was recorded without ops; %s is a structured or executable target that is undone per entry only; put it back by hand",
+						ev.ID, cleanLine(f.Path))
+				}
+			}
 			return undoWholeFiles(ev, cur)
 		}
 		var ops []Op
@@ -375,7 +419,18 @@ func (u *undoer) block(op Op) ([]history.FileChange, string, error) {
 		return change(snap.Before, snap.BeforeExists)
 	}
 	if !found {
-		out := append(append(append([]byte(nil), now...), mdblock.Separator(now)...), before...)
+		// The separator recorded when the block was first appended, so a
+		// later removal gives the file back exactly.
+		lead := string(mdblock.Separator(now))
+		if op.InvBefore != nil {
+			if sep, err := mdblock.ParseSep(op.InvBefore.Sep); err == nil && (sep.Lead != "" || len(bytes.TrimPrefix(now, []byte("\xef\xbb\xbf"))) == 0) {
+				lead = sep.Lead
+			}
+		}
+		out := append(append(append([]byte(nil), now...), lead...), before...)
+		if b, err := mdblock.Find(out); err != nil || !b.Found {
+			return nil, undoConflict, nil
+		}
 		return change(out, true)
 	}
 	nb, _ := mdblock.Find(now)

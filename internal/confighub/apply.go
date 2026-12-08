@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -34,6 +33,9 @@ var (
 	// is gone while the inventory records output of cairn's: without the
 	// hub nothing may be planned, least of all every output's removal.
 	ErrHubMissing = errors.New("hub.toml is missing but cairn manages output; run cairn config init or cairn config release")
+	// ErrHubInvalid is returned by Apply and Remove for a hub that did not
+	// load cleanly (Hub.Broken): its items are not the whole truth.
+	ErrHubInvalid = errors.New("the hub has errors; fix them first (cairn config validate)")
 )
 
 // History event kinds of the config hub.
@@ -104,10 +106,20 @@ var (
 	writeAtomic   = func(base, rel string, data []byte) error {
 		return fsx.Root{}.WriteAtomicBeneath(base, rel, data, 0o644)
 	}
-	errRenameInjected = errors.New("rename failed")
+	createExclusive = func(base, rel string, data []byte) error {
+		return fsx.Root{}.CreateExclusiveBeneath(base, rel, data, 0o644)
+	}
 )
 
-func joinBase(base, rel string) string { return filepath.Join(base, rel) }
+// written is one file a run changed, for the rollback when the history
+// event cannot be recorded: top is the skill directory (relative to base)
+// it lies in, removed when emptied and topNew.
+type written struct {
+	base, rel string
+	fc        history.FileChange
+	top       string
+	topNew    bool
+}
 
 // group is every step of one target (path and key) apply handles together.
 type group struct {
@@ -243,6 +255,9 @@ func firstAppend(g *group, inv *inventory.Inventory) bool {
 func Apply(ctx context.Context, p Plan, hs history.Store, a Approver) (Result, error) {
 	var res Result
 	e := p.Hub.Env
+	if p.Hub.Broken {
+		return res, ErrHubInvalid
+	}
 	inv, err := loadOwned(e)
 	if err != nil {
 		return res, fmt.Errorf("%w: %s", ErrInventoryCorrupt, safeMsg(err))
@@ -269,16 +284,17 @@ func Apply(ctx context.Context, p Plan, hs history.Store, a Approver) (Result, e
 	if len(todo) == 0 {
 		return res, ErrUnchanged
 	}
-	release, err := WriterLock(e.XDG, applyLockWait)()
+	release, err := WriterLockCtx(ctx, e.XDG, applyLockWait)()
 	if err != nil {
+		res.Interrupted = ctx.Err() != nil
 		return res, err
 	}
 	defer release()
 	if inv, err = loadOwned(e); err != nil {
 		return res, fmt.Errorf("%w: %s", ErrInventoryCorrupt, safeMsg(err))
 	}
-	files, ops := run(ctx, e, inv, todo, &res)
-	return commit(e, hs, inv, KindApply, summary("apply", todo), files, ops, &res)
+	wr, ops := run(ctx, e, inv, todo, &res)
+	return commit(e, hs, inv, KindApply, summary("apply", todo), wr, ops, &res)
 }
 
 // summary names the items of the written groups.
@@ -297,34 +313,73 @@ func summary(verb string, gs []*group) string {
 	return verb + " " + strings.Join(refs, ", ")
 }
 
-// commit records the event and saves managed.json; with no change at all
-// nothing is recorded. It runs under the confighub lock.
-func commit(e Env, hs history.Store, inv *inventory.Inventory, kind, sum string, files []history.FileChange, ops []Op, res *Result) (Result, error) {
-	if len(files) == 0 && len(ops) == 0 {
+// commit records the event, then saves managed.json; with no change at
+// all nothing is recorded. When the event cannot be recorded, every file
+// the run wrote is put back (compare-and-swap: only a file still holding
+// what was written) and no ownership is claimed, so nothing is ever left
+// changed without an undo record unless the error names it. It runs under
+// the confighub lock.
+func commit(e Env, hs history.Store, inv *inventory.Inventory, kind, sum string, wr []written, ops []Op, res *Result) (Result, error) {
+	if len(wr) == 0 && len(ops) == 0 {
 		return *res, nil
 	}
+	files := make([]history.FileChange, len(wr))
+	for i, w := range wr {
+		files[i] = w.fc
+	}
 	raw, err := json.Marshal(ops)
+	if err == nil {
+		res.Event, err = hs.AppendOps(kind, sum, files, raw)
+	}
 	if err != nil {
-		return *res, err
+		res.Event, res.Written = history.Event{}, nil
+		if failed := rollback(wr); len(failed) > 0 {
+			return *res, fmt.Errorf("record history: %w; rollback failed for %s: they hold the new bytes and there is no undo record, check them by hand",
+				err, strings.Join(failed, ", "))
+		}
+		return *res, fmt.Errorf("record history: %w; the changes were rolled back, nothing was applied", err)
 	}
-	ev, aerr := hs.AppendOps(kind, sum, files, raw)
-	res.Event = ev
-	// The files are written either way: the inventory must say so.
-	serr := inv.SavePerm(fsx.Root{}, managedFile(e), 0o600)
-	if aerr != nil {
-		aerr = fmt.Errorf("record history: %w", aerr)
+	if err := inv.SavePerm(fsx.Root{}, managedFile(e), 0o600); err != nil {
+		return *res, fmt.Errorf("save %s: %w (the change is recorded as event %s)", cleanLine(managedFile(e)), err, res.Event.ID)
 	}
-	if serr != nil {
-		serr = fmt.Errorf("save %s: %w", cleanLine(managedFile(e)), serr)
+	return *res, nil
+}
+
+// rollback puts back the files of wr in reverse order, each only while it
+// still holds what was written, and removes the skill directories it
+// created when emptied; it returns the paths it could not put back.
+func rollback(wr []written) []string {
+	var failed []string
+	for _, w := range slices.Backward(wr) {
+		now, ok, st, _ := readState(w.base, w.rel)
+		if st != "" || ok != w.fc.AfterExists || !bytes.Equal(now, w.fc.After) {
+			failed = append(failed, cleanLine(w.fc.Path))
+			continue
+		}
+		var err error
+		switch {
+		case !w.fc.BeforeExists:
+			err = fsx.Root{}.RemoveBeneath(w.base, w.rel)
+			if err == nil && w.top != "" {
+				removeEmptyDirs(w.base, w.top, []string{strings.TrimPrefix(w.rel, w.top+"/")}, w.topNew)
+			}
+		case !ok:
+			err = createExclusive(w.base, w.rel, w.fc.Before)
+		default:
+			err = writeAtomic(w.base, w.rel, w.fc.Before)
+		}
+		if err != nil {
+			failed = append(failed, cleanLine(w.fc.Path))
+		}
 	}
-	return *res, errors.Join(aerr, serr)
+	return failed
 }
 
 // run executes the groups in order; after each target an interrupt stops
 // the run. The work of one target never sees the cancellation.
-func run(ctx context.Context, e Env, inv *inventory.Inventory, gs []*group, res *Result) ([]history.FileChange, []Op) {
+func run(ctx context.Context, e Env, inv *inventory.Inventory, gs []*group, res *Result) ([]written, []Op) {
 	work := context.WithoutCancel(ctx)
-	var files []history.FileChange
+	var files []written
 	var ops []Op
 	for _, g := range gs {
 		if ctx.Err() != nil {
@@ -370,7 +425,7 @@ func run(ctx context.Context, e Env, inv *inventory.Inventory, gs []*group, res 
 // outcome of one target: the snapshots and op to record, the new
 // ownership record (nil: drop it), and the state that skipped it.
 type outcome struct {
-	files  []history.FileChange
+	files  []written
 	op     *Op
 	rec    *inventory.Entry
 	state  string
@@ -466,6 +521,10 @@ func execFile(ctx context.Context, e Env, g *group, inv *inventory.Inventory) ou
 	if exists != g.cur.Exists || !bytes.Equal(data, g.cur.Data) {
 		return skipped(StateChanged, cleanLine(g.path)+": "+ErrChanged.Error())
 	}
+	// Re-checked under the lock: a rename would replace a read-only file.
+	if exists && !writable(g.r) || !exists && !dirWritable(g.r) {
+		return skipped(StateReadOnly, cleanLine(g.path)+": "+readOnlyReason)
+	}
 	prev, owned := inv.GetKey(g.path, "")
 	if g.orphan != nil {
 		prev, owned = *g.orphan, true
@@ -477,6 +536,7 @@ func execFile(ctx context.Context, e Env, g *group, inv *inventory.Inventory) ou
 	case g.action == ActionWrite && g.own == "file":
 		out, outExists = g.desired.Bytes, true
 		rec = &inventory.Entry{Path: g.path, Class: inventory.HubFile, Policy: g.policy(), SHA256: ContentHash(out)}
+		keepAdopted(rec, prev, owned)
 	case g.action == ActionWrite:
 		b, sep, err := PutBlock(data, g.desired)
 		if errors.Is(err, mdblock.ErrUnchanged) {
@@ -498,6 +558,7 @@ func execFile(ctx context.Context, e Env, g *group, inv *inventory.Inventory) ou
 		default:
 			rec.Sep = mdblock.Sep{}.String()
 		}
+		keepAdopted(rec, prev, owned)
 	case g.own == "file":
 		out, outExists = nil, false
 	default:
@@ -530,14 +591,15 @@ func execFile(ctx context.Context, e Env, g *group, inv *inventory.Inventory) ou
 		case !outExists:
 			err = fsx.Root{}.RemoveBeneath(base, rel)
 		case !exists:
-			err = fsx.Root{}.CreateExclusiveBeneath(base, rel, out, 0o644)
+			err = createExclusive(base, rel, out)
 		default:
 			err = writeAtomic(base, rel, out)
 		}
 		if err != nil {
 			return writeErrState(g.path, err)
 		}
-		o.files = []history.FileChange{{Path: g.path, Before: data, After: out, BeforeExists: exists, AfterExists: outExists}}
+		o.files = []written{{base: base, rel: rel,
+			fc: history.FileChange{Path: g.path, Before: data, After: out, BeforeExists: exists, AfterExists: outExists}}}
 		if now, nowOK, st, _ := readState(base, rel); st != "" || nowOK != outExists || !bytes.Equal(now, out) {
 			o.state, o.reason = StateRaced, cleanLine(g.path)+": changed again right after the write"
 			rec = nil
@@ -611,8 +673,10 @@ func removeEmptyDirs(base, rel string, names []string, all bool) {
 	}
 }
 
-// execDir writes or removes a skill directory file by file; a failure
-// puts back the files already changed (best effort) and skips it.
+// execDir writes or removes a skill directory file by file. A failure
+// puts back the files already changed and removes the directories it
+// created; when that rollback fails too, the directory is reported as half
+// changed and what is still changed is recorded, so undo can put it back.
 func execDir(g *group, inv *inventory.Inventory) outcome {
 	base, rel := g.r.Base, g.r.Rel
 	cur, st, why := readDirState(base, rel)
@@ -621,6 +685,9 @@ func execDir(g *group, inv *inventory.Inventory) outcome {
 	}
 	if treeHash(cur) != g.curHash {
 		return skipped(StateChanged, cleanLine(g.path)+": "+ErrChanged.Error())
+	}
+	if len(cur) > 0 && unix.Access(g.path, unix.W_OK) != nil || len(cur) == 0 && !dirWritable(g.r) {
+		return skipped(StateReadOnly, cleanLine(g.path)+": "+readOnlyReason)
 	}
 	prev, owned := inv.GetKey(g.path, "")
 	if g.orphan != nil {
@@ -637,18 +704,11 @@ func execDir(g *group, inv *inventory.Inventory) outcome {
 		}
 	}
 	sort.Strings(names)
-	var done []history.FileChange
-	undo := func() {
-		for _, c := range slices.Backward(done) {
-			r := rel + "/" + strings.TrimPrefix(c.Path, g.path+"/")
-			if c.BeforeExists {
-				_ = fsx.Root{}.WriteAtomicBeneath(base, r, c.Before, 0o644)
-			} else {
-				_ = fsx.Root{}.RemoveBeneath(base, r)
-			}
-		}
-	}
+	topNew := len(cur) == 0
+	var done []written
 	var removed []string
+	op := &Op{Item: g.policy(), Tool: g.tools(), Path: g.path, Ownership: OwnDir,
+		BeforeHash: treeHash(cur), BeforeExists: len(cur) > 0, InvBefore: recordOf(prev, owned)}
 	for _, n := range names {
 		have, hok := cur[n]
 		w, wok := want[n]
@@ -662,15 +722,37 @@ func execDir(g *group, inv *inventory.Inventory) outcome {
 			err = fsx.Root{}.RemoveBeneath(base, r)
 			removed = append(removed, n)
 		case !hok:
-			err = fsx.Root{}.CreateExclusiveBeneath(base, r, w, 0o644)
+			err = createExclusive(base, r, w)
 		default:
 			err = writeAtomic(base, r, w)
 		}
 		if err != nil {
-			undo()
-			return writeErrState(g.path+"/"+n, err)
+			o := writeErrState(g.path+"/"+n, err)
+			var created []string
+			for _, d := range done {
+				if !d.fc.BeforeExists {
+					created = append(created, strings.TrimPrefix(d.rel, rel+"/"))
+				}
+			}
+			created = append(created, n) // its directories may exist
+			if failed := rollback(done); len(failed) > 0 {
+				o.reason = cleanLine(g.path) + " is half changed (could not put back " + strings.Join(failed, ", ") +
+					"); the change is recorded, cairn undo puts it back"
+				o.files = done
+				now, _, _ := readDirState(base, rel)
+				op.AfterHash, op.AfterExists = treeHash(now), len(now) > 0
+				op.InvAfter = op.InvBefore
+				o.op = op
+				if owned {
+					o.rec = &prev
+				}
+				return o
+			}
+			removeEmptyDirs(base, rel, created, topNew)
+			return o
 		}
-		done = append(done, history.FileChange{Path: g.path + "/" + n, Before: have, After: w, BeforeExists: hok, AfterExists: wok})
+		done = append(done, written{base: base, rel: r, top: rel, topNew: topNew,
+			fc: history.FileChange{Path: g.path + "/" + n, Before: have, After: w, BeforeExists: hok, AfterExists: wok}})
 	}
 	removeEmptyDirs(base, rel, removed, len(want) == 0)
 	var o outcome
@@ -678,6 +760,7 @@ func execDir(g *group, inv *inventory.Inventory) outcome {
 	var rec *inventory.Entry
 	if g.action == ActionWrite {
 		rec = &inventory.Entry{Path: g.path, Class: inventory.HubFile, Policy: g.policy(), SHA256: DirHash(want)}
+		keepAdopted(rec, prev, owned)
 	}
 	if now, st, _ := readDirState(base, rel); st != "" || treeHash(now) != treeHash(want) {
 		o.state, o.reason = StateRaced, cleanLine(g.path)+": changed again right after the write"
@@ -686,14 +769,20 @@ func execDir(g *group, inv *inventory.Inventory) outcome {
 			rec = &prev
 		}
 	}
-	op := &Op{Item: g.policy(), Tool: g.tools(), Path: g.path, Ownership: OwnDir,
-		BeforeHash: treeHash(cur), BeforeExists: len(cur) > 0, AfterHash: treeHash(want), AfterExists: len(want) > 0,
-		InvBefore: recordOf(prev, owned)}
+	op.AfterHash, op.AfterExists = treeHash(want), len(want) > 0
 	if rec != nil {
 		op.InvAfter = recordOf(*rec, true)
 	}
 	o.op, o.rec = op, rec
 	return o
+}
+
+// keepAdopted keeps an adopted record adopted when cairn rewrites its
+// output: that output existed before cairn, so it is only ever released.
+func keepAdopted(rec *inventory.Entry, prev inventory.Entry, owned bool) {
+	if owned && prev.Class == inventory.HubAdopted {
+		rec.Class = inventory.HubAdopted
+	}
 }
 
 // execRelease drops an ownership record; the files are not touched.

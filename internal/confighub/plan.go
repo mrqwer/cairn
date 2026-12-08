@@ -249,7 +249,11 @@ func BuildPlan(ctx context.Context, h Hub, f Filter) (Plan, error) {
 	sort.Slice(p.Problems, func(i, j int) bool { return p.Problems[i].String() < p.Problems[j].String() })
 	p.Problems = slices.Compact(p.Problems)
 	sort.SliceStable(p.Steps, func(i, j int) bool { return stepLess(p.Steps[i], p.Steps[j]) })
-	if invErr == nil {
+	switch {
+	case h.Broken:
+		p.Problems = append(p.Problems, Problem{File: hubFileName,
+			Msg: "the hub has errors; nothing is removed and nothing is applied until they are fixed (cairn config validate)"})
+	case invErr == nil:
 		p.Steps = append(pl.orphans(ds), p.Steps...)
 	}
 	sort.Slice(p.Skipped, func(i, j int) bool {

@@ -191,6 +191,10 @@ type Layer struct{ Name, Dir, File string }
 // Hub is the merged result of Load. Replaced holds items that a later layer
 // replaced or disabled.
 type Hub struct {
+	// Broken is set by Load when a layer has an error-level problem (it
+	// did not parse, or an item failed validation and was left out): the
+	// items are then not the whole truth, so nothing may be removed.
+	Broken   bool
 	Env      Env
 	Layers   []Layer
 	Items    []Item
@@ -236,6 +240,7 @@ func Load(e Env) (Hub, []Problem) {
 	if len(h.Items) > maxItems {
 		ps = append(ps, Problem{File: hubFileName, Line: 1, Msg: fmt.Sprintf("hub holds %d items; the limit is %d", len(h.Items), maxItems)})
 	}
+	h.Broken = hasError(ps)
 	return h, ps
 }
 

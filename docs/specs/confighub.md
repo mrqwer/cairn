@@ -276,6 +276,22 @@ conflict for that target only, with `cairn history restore` offered.
   equals or contains the home or one of cairn's XDG directories is never a tool base for
   undo. Decision: the history file is trusted only as far as it names targets cairn would
   write today, because a stale or edited event must not turn undo into a general file writer.
+  An event recorded without ops is undone whole-file only for plain files and blocks; a
+  structured (entry, native) or executable target is never restored from it.
+- **Inventory after redo and restore (known limitation).** Undo of an undo event and `history
+  restore` write files whole and leave `managed.json` as it is; the next plan shows the target
+  `conflict` or `edited`, so nothing is overwritten, and the user adopts it or applies with
+  `--overwrite`.
+- **Snapshots hold the user's own bytes.** History snapshots are byte-exact copies of the
+  target files, including any secret the user typed into parts cairn does not own; they stay
+  only in the 0600 `history.jsonl` until pruned, and `history show`, diffs and `--json` must
+  keep never rendering snapshot values unredacted.
+- **Entries before the structured editors (tracking, plan Task 11).** Until JSON/TOML entries
+  are written, their steps are reported skipped with a warning, so `apply` on a hub with
+  settings, hooks or MCP servers exits 4; Task 11 removes this.
+- **A hub with errors removes nothing.** When a hub layer does not parse or an item fails
+  validation, no output is planned for removal and `apply`/`rm` refuse until it is fixed: a
+  typo in `hub.toml` must never read as "every item was removed".
 
 ## 9. Plan, status, drift, undo
 

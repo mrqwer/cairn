@@ -264,7 +264,9 @@ func TestHistoryToolBasesOnlyForConfigKinds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := filepath.Join(dirs.Home, ".claude", "settings.json")
+	// A block target: an event without ops is undone whole-file there
+	// (never for structured targets such as settings.json).
+	f := filepath.Join(dirs.Home, ".claude", "CLAUDE.md")
 	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -52,6 +52,9 @@ func Remove(ctx context.Context, h Hub, ref Ref, hs history.Store) (Result, erro
 			}
 		}
 	}
+	if h.Broken {
+		return res, ErrHubInvalid
+	}
 	if layer.File == "" {
 		return res, fmt.Errorf("no item %s in the hub", cleanLine(ref.String()))
 	}
@@ -59,8 +62,9 @@ func Remove(ctx context.Context, h Hub, ref Ref, hs history.Store) (Result, erro
 	if _, err := loadOwned(e); err != nil {
 		return res, fmt.Errorf("%w: %s", ErrInventoryCorrupt, safeMsg(err))
 	}
-	release, err := WriterLock(e.XDG, applyLockWait)()
+	release, err := WriterLockCtx(ctx, e.XDG, applyLockWait)()
 	if err != nil {
+		res.Interrupted = ctx.Err() != nil
 		return res, err
 	}
 	defer release()
@@ -76,10 +80,15 @@ func Remove(ctx context.Context, h Hub, ref Ref, hs history.Store) (Result, erro
 	if err != nil {
 		return res, fmt.Errorf("%s: %w", cleanLine(layer.File), err)
 	}
+	if err := ctx.Err(); err != nil {
+		res.Interrupted = true
+		return res, err
+	}
 	if err := writeAtomic(layer.Dir, hubFileName, edited); err != nil {
 		return res, fmt.Errorf("write %s: %s", cleanLine(layer.File), safeMsg(err))
 	}
-	files := []history.FileChange{{Path: layer.File, Before: data, After: edited, BeforeExists: true, AfterExists: true}}
+	files := []written{{base: layer.Dir, rel: hubFileName,
+		fc: history.FileChange{Path: layer.File, Before: data, After: edited, BeforeExists: true, AfterExists: true}}}
 	ops := []Op{{Item: layer.Name + ":" + ref.String(), Path: layer.File, Ownership: OwnHub,
 		BeforeHash: ContentHash(data), AfterHash: ContentHash(edited), BeforeExists: true, AfterExists: true}}
 
@@ -109,7 +118,9 @@ func Remove(ctx context.Context, h Hub, ref Ref, hs history.Store) (Result, erro
 				}
 				gs = append(gs, g)
 			}
-			f, o := run(context.WithoutCancel(ctx), e, inv, gs, &res)
+			// An interrupt stops between targets; what is left over is an
+			// orphan of the edited hub, removed by the next apply.
+			f, o := run(ctx, e, inv, gs, &res)
 			files, ops = append(files, f...), append(ops, o...)
 		}
 	}
@@ -126,8 +137,9 @@ func Release(ctx context.Context, h Hub, ref Ref, hs history.Store) (Result, err
 		return res, err
 	}
 	e := h.Env
-	release, err := WriterLock(e.XDG, applyLockWait)()
+	release, err := WriterLockCtx(ctx, e.XDG, applyLockWait)()
 	if err != nil {
+		res.Interrupted = ctx.Err() != nil
 		return res, err
 	}
 	defer release()
