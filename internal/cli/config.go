@@ -69,6 +69,7 @@ func newConfigCmd() *cobra.Command {
 			return nil
 		},
 	})
-	cmd.AddCommand(newConfigInitCmd(), newConfigShowCmd(), newConfigStatusCmd(), newConfigDoctorCmd())
+	cmd.AddCommand(newConfigInitCmd(), newConfigShowCmd(), newConfigStatusCmd(), newConfigDoctorCmd(),
+		newConfigDiffCmd(), newConfigApplyCmd(), newConfigRmCmd(), newConfigReleaseCmd())
 	return cmd
 }

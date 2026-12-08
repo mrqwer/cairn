@@ -541,3 +541,23 @@ func (pl *planner) orphan(en inventory.Entry, ds []Descriptor) (Step, bool) {
 	s.setDiff(en.Path, norm, true, Normalize(after), len(after) > 0 || !en.Created)
 	return decide(h == en.SHA256, true)
 }
+
+// OwnedBy lists the targets (path, plus "#key" for an entry) cairn holds an
+// ownership record of for item ref, in inventory order. It reads only.
+func OwnedBy(e Env, ref Ref) ([]string, error) {
+	inv, err := loadOwned(e)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", ErrInventoryCorrupt, safeMsg(err))
+	}
+	var out []string
+	for _, en := range inv.Entries {
+		if isHubClass(en.Class) && policyHas(en.Policy, ref.String()) {
+			p := en.Path
+			if en.Key != "" {
+				p += "#" + en.Key
+			}
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
