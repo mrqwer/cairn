@@ -236,7 +236,7 @@ func mayBeMidApply(c *cobra.Command) bool {
 	}
 	switch c.CommandPath() {
 	case "cairn up", "cairn apply", "cairn open", "cairn adopt", "cairn undo",
-		"cairn history restore", "cairn host apply", "cairn host uninstall", "cairn host repair",
+		"cairn history restore", "cairn config init", "cairn host apply", "cairn host uninstall", "cairn host repair",
 		"cairn tmux service install", "cairn tmux service uninstall", "cairn init",
 		"cairn agents new", "cairn agents resume", "cairn agents archive", "cairn agents rm",
 		"cairn task new", "cairn task open", "cairn task recover", "cairn task finish":

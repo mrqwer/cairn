@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -185,10 +184,10 @@ type jsonResult struct {
 func newDoctorCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use:       "doctor [host|workspace|agents|knowledge]",
-		Short:     "Run health checks (host, workspace, agents, knowledge, or all)",
+		Use:       "doctor [host|workspace|agents|knowledge|confighub]",
+		Short:     "Run health checks (host, workspace, agents, knowledge, confighub, or all)",
 		Args:      cobra.MatchAll(cobra.MaximumNArgs(1), cobra.OnlyValidArgs),
-		ValidArgs: []string{"host", "workspace", "agents", "knowledge"},
+		ValidArgs: []string{"host", "workspace", "agents", "knowledge", "confighub"},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := ctxOf(cmd)
 			scope, title := "", "cairn doctor"
@@ -220,6 +219,15 @@ func newDoctorCmd() *cobra.Command {
 				}
 				checks = append(checks, ac...)
 			}
+			if scope == "" || scope == "confighub" {
+				cc, err := confighubChecks(ctx)
+				if err != nil {
+					cc = []doctor.Check{check{"confighub.hub", "Config hub", func(context.Context) doctor.Result {
+						return doctor.Result{Status: doctor.Crit, Evidence: err.Error()}
+					}}}
+				}
+				checks = append(checks, cc...)
+			}
 			if scope == "" || scope == "knowledge" {
 				kc, err := knowledgeChecks(ctx)
 				if err != nil {
@@ -229,28 +237,7 @@ func newDoctorCmd() *cobra.Command {
 				}
 				checks = append(checks, kc...)
 			}
-			rs := doctor.Run(ctx, checks)
-			if asJSON {
-				out := make([]jsonResult, 0, len(rs))
-				for _, r := range rs {
-					out = append(out, jsonResult{r.ID, r.Title, r.Status.String(), r.Evidence, r.Fix})
-				}
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				if err := enc.Encode(out); err != nil {
-					return err
-				}
-			} else if len(rs) == 0 {
-				cmd.Println("no checks registered")
-			} else if st, ok := styleFor(cmd.OutOrStdout()); ok {
-				doctor.RenderStyled(cmd.OutOrStdout(), rs, st, title)
-			} else {
-				doctor.Render(cmd.OutOrStdout(), rs)
-			}
-			if code := doctor.ExitCode(rs); code != 0 {
-				return &ExitError{Code: code}
-			}
-			return nil
+			return renderDoctor(cmd, doctor.Run(ctx, checks), asJSON, title)
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print results as JSON")

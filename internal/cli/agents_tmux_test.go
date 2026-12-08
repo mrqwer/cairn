@@ -38,6 +38,13 @@ func TestMain(m *testing.M) {
 		}
 		return exec.LookPath(name)
 	}
+	// Hub doctor probes only find fake tools named by absolute path.
+	hubLookPath = func(name string) (string, error) {
+		if !filepath.IsAbs(name) {
+			return "", exec.ErrNotFound
+		}
+		return exec.LookPath(name)
+	}
 	os.Exit(m.Run())
 }
 
