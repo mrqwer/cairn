@@ -85,7 +85,8 @@ func TestSetReplaceInsertCreateTable(t *testing.T) {
 		{"BOM CRLF", "\xef\xbb\xbf" + crlf("{\n  \"a\": 1\n}\n"), "/b", `"x"`,
 			"\xef\xbb\xbf" + crlf("{\n  \"a\": 1,\n  \"b\": \"x\"\n}\n")},
 		{"empty root multi-line", "{\n}\n", "/a", `1`, "{\n  \"a\": 1\n}\n"},
-		{"empty root compact", "{}", "/a", `[]`, `{"a":[]}`},
+		{"empty root two spaces", "{}", "/a", `[]`, "{\n  \"a\": []\n}"},
+		{"empty nested one line", `{"x":{}}`, "/x/a", `[]`, `{"x":{"a":[]}}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

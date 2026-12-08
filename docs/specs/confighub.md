@@ -173,7 +173,9 @@ X = `{env:CODEX_HOME|~/.codex}`, G = agy's global root `~/.gemini/config`.
 - Decision: an MCP field the target's shape lists no key for above (Codex: literal `env`
   values and any header but an `Authorization` env reference with prefix `Bearer `; agy: any
   header) makes that item `unsupported` for that target, with the field named, because a
-  guessed key is a silent no-op at best. Likewise a target whose value shape is not V (agy
+  guessed key is a silent no-op at best. A Codex stdio server rendered through the `cairn
+  config exec` wrapper may have literal env values: the wrapper sets them, no key is written.
+  Likewise a target whose value shape is not V (agy
   `hooks.json` member) ships `enabled = false` until verified.
 - Decision: never write Codex `X/rules/*.rules`, because they are command-approval policies
   (V: `default.rules`), not context.
@@ -371,7 +373,10 @@ conflict for that target only, with `cairn history restore` offered.
   is rendered as `cairn config exec <item> -- <command> <args>`, which resolves the references
   at launch (env lookup, or the secret command: argv, 10 s), sets them in the child's
   environment and `exec`s the server. Decision: a wrapper, because no target format can run a
-  secret command and the value must never be written. The wrapper re-checks the item against
+  secret command and the value must never be written. The wrapper's command is the cairn binary's
+  symlink-resolved path, so after an upgrade that moves it the wrappers show `pending` until the
+  next apply. A tool that clears a server's environment (Codex) gets `env_vars` naming the
+  referenced variables and what the wrapper needs (`HOME`, `PATH`, `XDG_*`, agent sockets). The wrapper re-checks the item against
   its trust record and refuses when it changed since approval.
 - Values never appear on argv, in history `ops`, logs or JSON. Every diff, `show`, adopt
   preview and error passes `index.Redact`, then `ui.SafeText`.

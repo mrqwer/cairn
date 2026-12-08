@@ -14,7 +14,10 @@ import (
 )
 
 // Test seams: the exec of the server and the path of the cairn binary the
-// wrapper rendering names.
+// wrapper rendering names. The path is resolved through symlinks (spec
+// 11), so a package manager's versioned store path is what the wrapper
+// names: after an upgrade that moves the binary the wrapper renderings
+// show pending until the next apply rewrites them.
 var (
 	execve    = syscall.Exec
 	cairnPath = func() (string, error) {

@@ -474,6 +474,27 @@ func mcpValue(it Item, shape string) map[string]any {
 	return v
 }
 
+// WrapperPassEnv is the environment cairn config exec needs beyond the
+// referenced variables, passed through by a tool that clears a server's
+// environment (Codex env_vars): where the hub and state live, and the
+// agent sockets a secret command (pass, gpg, ssh, a keyring) talks to.
+var WrapperPassEnv = []string{
+	"HOME", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+	"SSH_AUTH_SOCK", "GNUPGHOME", "GPG_AGENT_INFO", "DBUS_SESSION_BUS_ADDRESS", "PASSWORD_STORE_DIR",
+}
+
+// wrapperEnvVars is the referenced variable names, then WrapperPassEnv,
+// each once.
+func wrapperEnvVars(it Item) []any {
+	names := refNames(it.Env)
+	for _, n := range WrapperPassEnv {
+		if !slices.Contains(names, any(n)) {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
 // mcpWrapper is a stdio server rendered as cairn config exec: the command
 // is the cairn binary, the args name the item and the server's argv, and
 // env holds the non-secret literals only (the wrapper sets every value).
@@ -484,7 +505,12 @@ func mcpWrapper(it Item, shape, bin string) map[string]any {
 	case "claude-mcp":
 		v["type"] = "stdio"
 		v["env"] = lit
-	case "codex-mcp": // no env key: the wrapper sets the literals too
+	case "codex-mcp":
+		// No env key (the wrapper sets the literals too), but Codex starts
+		// a server with a cleared environment: env_vars passes through the
+		// referenced variables and what the wrapper itself needs to find
+		// the hub and run a secret command.
+		v["env_vars"] = wrapperEnvVars(it)
 	default:
 		if len(lit) > 0 {
 			v["env"] = lit

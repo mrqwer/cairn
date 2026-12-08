@@ -361,6 +361,12 @@ func (c *layerCtx) buildSetting(tool, key string, val any) (Item, bool) {
 	if m, ok := val.(map[string]any); ok && hasRefShape(m) {
 		c.problem(line, "%s: references are allowed only in env and headers", p)
 	}
+	if why, ok := c.reservedSettings()[tool][key]; ok {
+		c.problem(line, "%s: %s cannot be a setting: %s", p, key, why)
+	}
+	for _, pr := range CheckSettingSecrets(it) {
+		c.problem(line, "%s", pr.Msg)
+	}
 	return it, len(c.ps) == nBefore
 }
 
@@ -373,4 +379,14 @@ func hasRefShape(m map[string]any) bool {
 	}
 	_, pre := m["prefix"]
 	return len(m) == 2 && pre && c
+}
+
+// reservedSettings is ReservedSettings of the layer's descriptors,
+// computed once per layer.
+func (c *layerCtx) reservedSettings() map[string]map[string]string {
+	if c.reserved == nil {
+		ds, _ := LoadDescriptors(c.e)
+		c.reserved = ReservedSettings(ds)
+	}
+	return c.reserved
 }

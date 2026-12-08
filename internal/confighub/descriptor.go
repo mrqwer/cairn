@@ -57,8 +57,11 @@ type Descriptor struct {
 	TestedVersions []string          `toml:"tested_versions"`
 	Bases          map[string]string `toml:"bases"`
 	ExecKeys       []string          `toml:"exec_keys"`
-	Probes         [][]string        `toml:"probes"`
-	Targets        []Target          `toml:"targets"`
+	// ReservedKeys are top-level keys of the tool's settings file that a
+	// setting must not write: the tool's own approvals and state (spec 3).
+	ReservedKeys []string   `toml:"reserved_keys"`
+	Probes       [][]string `toml:"probes"`
+	Targets      []Target   `toml:"targets"`
 }
 
 var (
@@ -212,6 +215,11 @@ func parseDescriptor(file string, data []byte, want string) (Descriptor, []Probl
 			bad("base %q: %v", name, err)
 		}
 	}
+	for _, k := range d.ReservedKeys {
+		if !keyRe.MatchString(k) {
+			bad("invalid reserved key %q", k)
+		}
+	}
 	seen := map[string]bool{}
 	for i, t := range d.Targets {
 		who := fmt.Sprintf("target %d (%s/%s)", i+1, t.Kind, t.Scope)
@@ -353,4 +361,58 @@ func overrideNotes(old, nw Descriptor, file string) []OverrideNote {
 		}
 	}
 	return out
+}
+
+// firstSegment is the top-level key of a dotted key template
+// ("mcp_servers.{id}" → "mcp_servers"; "" for "{id}").
+func firstSegment(key string) string {
+	seg, _, _ := strings.Cut(key, ".")
+	if strings.ContainsAny(seg, "{[") {
+		return ""
+	}
+	return seg
+}
+
+// ReservedSettings maps, per tool, the top-level keys of its settings file
+// that a setting item must not write to why: a key another target of the
+// tool owns in that same file (Claude hooks, Codex mcp_servers, a plugin
+// read-back key) belongs to that item kind, and a reserved_keys entry is
+// the tool's own approval or state. A setting there would bypass the trust
+// those kinds need and own the same bytes twice.
+func ReservedSettings(ds []Descriptor) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, d := range ds {
+		m := map[string]string{}
+		for _, st := range d.Targets {
+			if st.Kind != KindSetting {
+				continue
+			}
+			for _, o := range d.Targets {
+				base, path, key := o.Base, o.Path, o.Key
+				if o.Ownership == "native" {
+					base, path, key = o.ReadBack.Base, o.ReadBack.Path, o.ReadBack.Key
+				}
+				if o.Kind == KindSetting || base != st.Base || path != st.Path {
+					continue
+				}
+				if seg := firstSegment(key); seg != "" {
+					m[seg] = fmt.Sprintf("it belongs to the %s kind; declare %s items instead", o.Kind, kindTemplate(o.Kind, d.Tool))
+				}
+			}
+		}
+		for _, k := range d.ReservedKeys {
+			m[k] = d.Tool + "'s own approval or state, which cairn never writes"
+		}
+		if len(m) > 0 {
+			out[d.Tool] = m
+		}
+	}
+	return out
+}
+
+func kindTemplate(kind, tool string) string {
+	if IsPerTool(kind) {
+		return "[" + kind + "." + tool + ".<id>]"
+	}
+	return "[" + kind + ".<id>]"
 }

@@ -6,6 +6,8 @@ binary = "codex"
 version_check = ["--version"]
 tested_versions = ["0.167.0"]
 exec_keys = ["notify"]
+# Codex's own trust and hook state (spec 3): never written by a setting.
+reserved_keys = ["projects", "hooks"]
 probes = [["mcp", "list", "--help"], ["plugin", "--help"]]
 
 [bases]

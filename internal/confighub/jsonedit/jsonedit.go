@@ -21,9 +21,14 @@
 //     Delete(Created) undoes an insert; after removing the leaf (Delete or
 //     DeleteElem), PruneEmpty(Created, leaf) removes the objects the insert
 //     created when nothing else was added to them.
+//   - An insert into an empty root object writes its member on its own
+//     line indented two spaces (spec 8.2: indent inferred, else two
+//     spaces); an empty object inside a one-line document stays one line.
 //   - Insert then delete restores the bytes exactly when the receiving
-//     object or array already had members, or was "{}"/"[]" compact, or
-//     "{" line break, indentation "}" in a multi-line file. An insert into
+//     object or array already had members, or was a compact "{}"/"[]"
+//     below the root of a one-line document, or "{" line break,
+//     indentation "}" in a multi-line file. A compact "{}" root becomes
+//     "{\n}" after insert then delete. An insert into
 //     an empty container written another way ("[ ]", "{\n\n}") rewrites
 //     the white space inside it; that white space is the owned gap (8.2),
 //     and undo is the inverse per entry (8.3), not a byte restore. Set on
@@ -444,7 +449,9 @@ func (t *tree) layoutOf(c *node) layout {
 	l := layout{unit: t.unit()}
 	base := t.lineIndent(c.start)
 	if len(c.kids) == 0 {
-		l.multi = t.root != nil && bytes.IndexByte(t.doc[t.root.start:t.root.end], '\n') >= 0
+		// Nothing to infer from in an empty root: two-space lines (spec
+		// 8.2); an empty object inside a one-line document stays one line.
+		l.multi = c == t.root || t.root != nil && bytes.IndexByte(t.doc[t.root.start:t.root.end], '\n') >= 0
 		l.indent = base + l.unit
 		if l.multi {
 			l.colon = ": "

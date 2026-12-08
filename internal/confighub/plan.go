@@ -1030,7 +1030,8 @@ func (pl *planner) entryState(u *unit, s *Step, st FileState, read Resolved) (st
 	after := pretty(s.Desired.Value)
 	var state string
 	if !present {
-		s.setDiff(label, nil, false, after, true)
+		// An entry added to an existing file is no new file.
+		s.setDiff(label, nil, st.Exists, after, true)
 		state = StatePending
 		if owned {
 			state = StateMissing

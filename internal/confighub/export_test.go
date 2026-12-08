@@ -67,3 +67,16 @@ func SetSecretTimeout(d time.Duration) (restore func()) {
 	secretTimeout = d
 	return func() { secretTimeout = old }
 }
+
+// SetAfterWrite runs then right after the atomic write of abs.
+func SetAfterWrite(abs string, then func()) (restore func()) {
+	old := writeAtomic
+	writeAtomic = func(base, rel string, data []byte) error {
+		err := old(base, rel, data)
+		if err == nil && filepath.Join(base, rel) == abs {
+			then()
+		}
+		return err
+	}
+	return func() { writeAtomic = old }
+}

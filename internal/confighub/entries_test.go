@@ -98,6 +98,7 @@ trust_level = "trusted" # keep me
 [mcp_servers.gh]
 command = '` + fakeCairn + `'
 args = ['config', 'exec', 'mcp.gh', '--', 'gh-mcp', 'stdio']
+env_vars = ['GITHUB_TOKEN', 'HOME', 'PATH', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'SSH_AUTH_SOCK', 'GNUPGHOME', 'GPG_AGENT_INFO', 'DBUS_SESSION_BUS_ADDRESS', 'PASSWORD_STORE_DIR']
 
 [mcp_servers.web]
 url = 'https://mcp.example.com/mcp'
@@ -573,4 +574,126 @@ headers = { Authorization = { env = "WEB_TOKEN", prefix = "Bearer " } }
 		}
 		return nil
 	})
+}
+
+// Codex starts a server with a cleared environment: the wrapper rendering
+// passes the referenced variables and what cairn config exec needs.
+func TestCodexWrapperPassesEnv(t *testing.T) {
+	r := entryRig(t)
+	h := r.hub(`version = 1
+[mcp.gh]
+tools = ["codex"]
+command = "gh-mcp"
+env = { TOKEN_A = { env = "GH_A" }, KEY_B = { secret_cmd = ["pass", "show", "b"] }, LOG = "warn" }
+`, nil)
+	v, _ := oneStep(t, r.plan(h, confighub.Filter{}), "mcp.gh", "codex").Desired.Value.(map[string]any)
+	got, _ := v["env_vars"].([]any)
+	want := []any{"GH_A"}
+	for _, n := range confighub.WrapperPassEnv {
+		want = append(want, n)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("env_vars %v", got)
+	}
+	for _, n := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "HOME", "SSH_AUTH_SOCK", "GNUPGHOME"} {
+		if !slices.Contains(got, any(n)) {
+			t.Fatalf("%s not passed", n)
+		}
+	}
+	if _, ok := v["env"]; ok {
+		t.Fatal("codex wrapper rendered an env table")
+	}
+}
+
+func TestSettingLiteralSecretRefused(t *testing.T) {
+	r := entryRig(t)
+	tok := "gh" + "p_" + strings.Repeat("Ab1", 12)
+	weak := "hunter" + "2pass"
+	for _, hub := range []string{
+		"version = 1\n[setting.claude]\nenv = { GITHUB_TOKEN = \"" + tok + "\" }\n",
+		"version = 1\n[setting.claude]\nenv = { API_KEY = \"" + weak + "\" }\n",
+		"version = 1\n[setting.codex.shell]\nset = { headers = { Authorization = \"" + weak + "\" } }\n",
+		"version = 1\n[setting.codex]\nnote = \"" + tok + "\"\n",
+	} {
+		put(t, userHub(r.e), "hub.toml", hub)
+		h, ps := confighub.Load(r.loadedEnv())
+		if !h.Broken || !strings.Contains(problems(ps), "holds a literal secret") {
+			t.Fatalf("not refused:\n%s\n%s", hub, problems(ps))
+		}
+		if strings.Contains(problems(ps), tok) || strings.Contains(problems(ps), weak) {
+			t.Fatal("problem quotes the value")
+		}
+		if _, err := confighub.Apply(context.Background(), r.plan(h, confighub.Filter{}), r.hs, nil); !errors.Is(err, confighub.ErrHubInvalid) {
+			t.Fatalf("apply: %v", err)
+		}
+	}
+	if exists(r.claudeJSON()) || exists(r.codexTOML()) {
+		t.Fatal("written")
+	}
+	// Counts and plain values under secret-looking keys stay allowed.
+	put(t, userHub(r.e), "hub.toml", "version = 1\n[setting.claude]\napiKeyHelper = \"/usr/local/bin/key-helper\"\nenv = { MAX_TOKENS = \"4096\", LOG = \"warn\" }\n")
+	if _, ps := confighub.Load(r.loadedEnv()); strings.Contains(problems(ps), "literal secret") {
+		t.Fatalf("false positive:\n%s", problems(ps))
+	}
+}
+
+func TestSettingReservedKeysRefused(t *testing.T) {
+	r := entryRig(t)
+	cases := map[string]string{
+		"version = 1\n[setting.claude.hooks]\nStop = [{ matcher = \"\", hooks = [{ type = \"command\", command = \"true\" }] }]\n": "hook kind; declare [hook.claude.<id>]",
+		"version = 1\n[setting.codex.mcp_servers]\nx = { command = \"true\" }\n":                                                   "mcp kind; declare [mcp.<id>]",
+		"version = 1\n[setting.codex.projects]\nx = { trust_level = \"trusted\" }\n":                                               "own approval or state",
+		"version = 1\n[setting.claude]\nenableAllProjectMcpServers = true\n":                                                       "own approval or state",
+		"version = 1\n[setting.agy.plugins]\nx = true\n":                                                                           "plugin kind",
+	}
+	for hub, want := range cases {
+		put(t, userHub(r.e), "hub.toml", hub)
+		h, ps := confighub.Load(r.loadedEnv())
+		if !h.Broken || !strings.Contains(problems(ps), "cannot be a setting") || !strings.Contains(problems(ps), want) {
+			t.Fatalf("not refused:\n%s\n%s", hub, problems(ps))
+		}
+		if _, err := confighub.Apply(context.Background(), r.plan(h, confighub.Filter{}), r.hs, nil); !errors.Is(err, confighub.ErrHubInvalid) {
+			t.Fatalf("apply: %v", err)
+		}
+	}
+	if exists(r.claudeJSON()) || exists(r.codexTOML()) || exists(r.agySettings()) {
+		t.Fatal("written")
+	}
+}
+
+func TestEntryDiffNotNewFileWhenFileExists(t *testing.T) {
+	r := entryRig(t)
+	r.write(r.codexTOML(), codexBefore)
+	h := r.hub("version = 1\n[setting.codex]\nmodel_reasoning_effort = \"high\"\n", nil)
+	d := r.plan(h, confighub.Filter{}).Report(true).Items[0].Renderings[0].Diff
+	if strings.Contains(d, "new file") || !strings.Contains(d, `+ "high"`) {
+		t.Fatalf("diff:\n%s", d)
+	}
+	r.write(r.codexTOML(), "")
+	_ = os.Remove(r.codexTOML())
+	if d := r.plan(h, confighub.Filter{}).Report(true).Items[0].Renderings[0].Diff; !strings.Contains(d, "new file") {
+		t.Fatalf("missing file diff:\n%s", d)
+	}
+}
+
+// A new entry whose write is raced keeps no record, and its op says so
+// (as for a file target).
+func TestEntryRacedNewEntryOpMatchesRecord(t *testing.T) {
+	r := entryRig(t)
+	r.write(r.codexTOML(), codexBefore)
+	r.hub("version = 1\n[setting.codex]\nmodel_reasoning_effort = \"high\"\n", nil)
+	t.Cleanup(confighub.SetAfterWrite(r.codexTOML(), func() {
+		r.write(r.codexTOML(), readS(t, r.codexTOML())+"# the tool\n")
+	}))
+	res, err := r.apply(confighub.Filter{}, nil)
+	if err != nil || len(res.Skipped) != 1 || res.Skipped[0].State != confighub.StateRaced {
+		t.Fatalf("%v %+v", err, res)
+	}
+	var ops []confighub.Op
+	if err := json.Unmarshal(r.events()[0].Ops, &ops); err != nil || len(ops) != 1 || ops[0].InvAfter != nil {
+		t.Fatalf("ops %v %s", err, r.events()[0].Ops)
+	}
+	if _, ok := r.inv().GetKey(r.codexTOML(), "model_reasoning_effort"); ok {
+		t.Fatal("record kept for a raced new entry")
+	}
 }

@@ -274,3 +274,42 @@ func (b *limitBuf) Write(p []byte) (int, error) {
 	}
 	return b.Builder.Write(p)
 }
+
+// CheckSettingSecrets is the literal-secret check of a setting's value,
+// at every depth: a string (or number) whose key names a secret inside an
+// env or headers table (the places a tool takes credentials, like a
+// Claude settings env), and any string index.Redact would mask, anywhere.
+// A setting cannot hold a reference, so the fix is to keep the value out
+// of the hub. Problems name the item and the key path, never the value.
+func CheckSettingSecrets(it Item) []Problem {
+	var ps []Problem
+	var walk func(path string, v any, inCreds bool, key string)
+	walk = func(path string, v any, inCreds bool, key string) {
+		bad := false
+		switch x := v.(type) {
+		case map[string]any:
+			for _, k := range sortedKeys(x) {
+				lk := strings.ToLower(k)
+				walk(path+"."+k, x[k], inCreds || lk == "env" || lk == "headers", k)
+			}
+			return
+		case []any:
+			for i, el := range x {
+				walk(fmt.Sprintf("%s[%d]", path, i), el, inCreds, key)
+			}
+			return
+		case string:
+			bad = index.Redact(x) != x || inCreds && x != "" && literalIsSecret(key, x)
+		case int64, float64, int:
+			bad = inCreds && literalIsSecret(key, fmt.Sprint(x))
+		}
+		if bad {
+			ps = append(ps, Problem{File: it.File, Line: it.Line, Msg: ui.SafeLine(fmt.Sprintf(
+				"%s: %s holds a literal secret; a setting cannot reference one, so keep it out of the hub (export it in your shell, or use the tool's credential helper)",
+				it.Ref, path))})
+		}
+	}
+	id := strings.ToLower(it.Ref.ID)
+	walk(it.Ref.ID, it.Setting, id == "env" || id == "headers", it.Ref.ID)
+	return ps
+}

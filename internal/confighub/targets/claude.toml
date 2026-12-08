@@ -5,6 +5,8 @@ binary = "claude"
 version_check = ["--version"]
 tested_versions = ["2.1.336"]
 exec_keys = ["statusLine.command", "apiKeyHelper", "awsAuthRefresh"]
+# Claude's own approvals (spec 3): never written by a setting.
+reserved_keys = ["enableAllProjectMcpServers", "enabledMcpjsonServers"]
 probes = [["mcp", "add-json", "--help"], ["mcp", "remove", "--help"]]
 
 [bases]

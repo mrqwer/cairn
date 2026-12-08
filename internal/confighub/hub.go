@@ -277,6 +277,8 @@ type layerCtx struct {
 	label string
 	pos   positions
 	ps    []Problem
+	// reserved: see reservedSettings.
+	reserved map[string]map[string]string
 }
 
 func (c *layerCtx) problem(line int, format string, a ...any) {
