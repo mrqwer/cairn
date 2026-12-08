@@ -23,15 +23,27 @@ const (
 	// Repaired marks a foreign file rewritten once by cairn host repair (a
 	// boot entry); uninstall leaves it alone.
 	Repaired Class = "repaired"
+
+	// Config hub ownership (spec confighub 8.1). For these, Policy holds the
+	// item key "<layer>:<ref>@<tool>" and SHA256 the normalised content or
+	// semantic value hash. An adopted entry's ownership mode follows from
+	// its Key: "" a whole file, "native:<id>" a native value, else an entry.
+	HubFile    Class = "hub-file"
+	HubBlock   Class = "hub-block"
+	HubEntry   Class = "hub-entry"
+	HubNative  Class = "hub-native"
+	HubAdopted Class = "hub-adopted"
 )
 
 const formatVersion = 1
 
-// Entry is one managed object. Backup is the path of a saved pre-existing
+// Entry is one managed object. Key (empty for host entries) names the owned
+// part of a file: a JSON pointer, dotted TOML path or "native:<id>". Backup is the path of a saved pre-existing
 // file, Previous the prior value of a setting or unit state, and Upstream*
 // describe the vendor file a mask hides.
 type Entry struct {
 	Path           string `json:"path"`
+	Key            string `json:"key,omitempty"`
 	Policy         string `json:"policy,omitempty"`
 	Class          Class  `json:"class,omitempty"`
 	SHA256         string `json:"sha256,omitempty"`
@@ -41,7 +53,7 @@ type Entry struct {
 	UpstreamSHA256 string `json:"upstream_sha256,omitempty"`
 }
 
-// Inventory is the set of managed entries, unique by path.
+// Inventory is the set of managed entries, unique by (Path, Key).
 type Inventory struct {
 	Entries []Entry
 }
@@ -73,8 +85,12 @@ func Load(root fsx.Root, path string) (*Inventory, error) {
 	return inv, nil
 }
 
-// Save writes the inventory atomically with mode 0644, sorted by path.
-func (i *Inventory) Save(root fsx.Root, path string) error {
+// Save writes the inventory atomically with mode 0644, sorted by (path, key).
+func (i *Inventory) Save(root fsx.Root, path string) error { return i.SavePerm(root, path, 0o644) }
+
+// SavePerm writes the inventory atomically with mode perm (also over an
+// existing file), sorted by (path, key).
+func (i *Inventory) SavePerm(root fsx.Root, path string, perm fs.FileMode) error {
 	i.sort()
 	entries := i.Entries
 	if entries == nil {
@@ -84,23 +100,26 @@ func (i *Inventory) Save(root fsx.Root, path string) error {
 	if err != nil {
 		return fmt.Errorf("encode inventory: %w", err)
 	}
-	return root.WriteAtomic(path, append(data, '\n'), 0o644)
+	return root.WriteAtomic(path, append(data, '\n'), perm)
 }
 
-// Get returns the entry for path.
-func (i *Inventory) Get(path string) (Entry, bool) {
+// Get returns the keyless entry for path (a host entry or a whole file).
+func (i *Inventory) Get(path string) (Entry, bool) { return i.GetKey(path, "") }
+
+// GetKey returns the entry for (path, key).
+func (i *Inventory) GetKey(path, key string) (Entry, bool) {
 	for _, e := range i.Entries {
-		if e.Path == path {
+		if e.Path == path && e.Key == key {
 			return e, true
 		}
 	}
 	return Entry{}, false
 }
 
-// Upsert adds e or replaces the entry with the same path.
+// Upsert adds e or replaces the entry with the same (path, key).
 func (i *Inventory) Upsert(e Entry) {
 	for n := range i.Entries {
-		if i.Entries[n].Path == e.Path {
+		if i.Entries[n].Path == e.Path && i.Entries[n].Key == e.Key {
 			i.Entries[n] = e
 			i.sort()
 			return
@@ -110,11 +129,14 @@ func (i *Inventory) Upsert(e Entry) {
 	i.sort()
 }
 
-// Delete removes the entry for path, if present.
-func (i *Inventory) Delete(path string) {
+// Delete removes the keyless entry for path, if present.
+func (i *Inventory) Delete(path string) { i.DeleteKey(path, "") }
+
+// DeleteKey removes the entry for (path, key), if present.
+func (i *Inventory) DeleteKey(path, key string) {
 	out := i.Entries[:0]
 	for _, e := range i.Entries {
-		if e.Path != path {
+		if e.Path != path || e.Key != key {
 			out = append(out, e)
 		}
 	}
@@ -122,5 +144,11 @@ func (i *Inventory) Delete(path string) {
 }
 
 func (i *Inventory) sort() {
-	sort.Slice(i.Entries, func(a, b int) bool { return i.Entries[a].Path < i.Entries[b].Path })
+	sort.SliceStable(i.Entries, func(a, b int) bool {
+		x, y := i.Entries[a], i.Entries[b]
+		if x.Path != y.Path {
+			return x.Path < y.Path
+		}
+		return x.Key < y.Key
+	})
 }

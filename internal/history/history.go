@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -52,14 +53,50 @@ type FileChange struct {
 
 // Event is one history record. ID is a zero-padded sequence (000001, ...):
 // the number of valid events already in the file plus one at append time. IDs
-// are unique and ordered per history file.
+// are unique and ordered per history file. Ops is a module's own record of
+// what the event changed (config.* events: targets, keys and value hashes,
+// never values); events without it omit the key, as before it existed.
 type Event struct {
-	ID      string       `json:"id"`
-	TS      time.Time    `json:"ts"`
-	Kind    string       `json:"kind"`
-	Summary string       `json:"summary"`
-	Files   []FileChange `json:"files"`
+	ID      string          `json:"id"`
+	TS      time.Time       `json:"ts"`
+	Kind    string          `json:"kind"`
+	Summary string          `json:"summary"`
+	Files   []FileChange    `json:"files"`
+	Ops     json.RawMessage `json:"ops,omitempty"`
 }
+
+// UndoHook computes the undo of event e for one kind of events (keyed by
+// kind prefix in Store.UndoHooks) instead of the whole-file inverse. cur
+// reads a file's present content the way Undo does (allowed roots only,
+// confined below a Confined root). The hook must not write.
+type UndoHook func(e Event, cur func(path string) ([]byte, bool, error)) (UndoPlan, error)
+
+// UndoPlan is what an UndoHook decided. Files are written (Before is the
+// content the hook read: compared again before writing, a file that differs
+// becomes a conflict), Native runs after the file writes, Ops is recorded
+// on the undo event, and Conflicts name the targets left alone because
+// someone else changed them.
+type UndoPlan struct {
+	Files     []FileChange
+	Ops       json.RawMessage
+	Conflicts []string
+	Native    func() error
+}
+
+// PartialError is returned by Undo, together with the recorded undo event,
+// when an undo hook undid part of an event and left the Conflicts alone.
+type PartialError struct {
+	ID        string
+	Conflicts []string
+}
+
+func (e *PartialError) Error() string {
+	return fmt.Sprintf("%v: %s; the rest of event %s is undone; run cairn history restore <id> to put a target back",
+		ErrConflict, strings.Join(e.Conflicts, ", "), e.ID)
+}
+
+// Unwrap makes a PartialError an ErrConflict.
+func (e *PartialError) Unwrap() error { return ErrConflict }
 
 // Store is an append-only JSONL history file at Path under Root (mode 0600).
 // Undo and Restore only write paths inside AllowedRoots; with none, they
@@ -75,6 +112,10 @@ type Store struct {
 	// CLI passes the knowledge write lock with its bounded wait), so they
 	// never race a cairn writer; its error is returned as is.
 	Lock func() (release func(), err error)
+	// UndoHooks, keyed by event kind prefix ("config."), undo the matching
+	// events per entry (the longest matching prefix wins); every other kind
+	// is undone whole-file.
+	UndoHooks map[string]UndoHook
 }
 
 // ErrRootMissing is returned by Undo and Restore when a confined root does
@@ -155,6 +196,12 @@ func (s Store) lock() (*os.File, func(), error) {
 // "undo" is refused: only Undo writes undo events (they carry the
 // "undo <id>: ..." summary UndoneIDs relies on).
 func (s Store) Append(kind, summary string, files []FileChange) (Event, error) {
+	return s.AppendOps(kind, summary, files, nil)
+}
+
+// AppendOps is Append with the module's ops recorded on the event (nil
+// records none).
+func (s Store) AppendOps(kind, summary string, files []FileChange, ops json.RawMessage) (Event, error) {
 	if kind == KindUndo {
 		return Event{}, errors.New("history: undo events are written by Undo only")
 	}
@@ -163,16 +210,16 @@ func (s Store) Append(kind, summary string, files []FileChange) (Event, error) {
 		return Event{}, err
 	}
 	defer unlock()
-	return s.appendLocked(f, kind, summary, files)
+	return s.appendLocked(f, kind, summary, files, ops)
 }
 
 // appendLocked appends while the caller holds the flock on f.
-func (s Store) appendLocked(f *os.File, kind, summary string, files []FileChange) (Event, error) {
+func (s Store) appendLocked(f *os.File, kind, summary string, files []FileChange, ops json.RawMessage) (Event, error) {
 	id, err := s.nextID()
 	if err != nil {
 		return Event{}, err
 	}
-	e := Event{ID: id, TS: time.Now().UTC().Truncate(time.Second), Kind: kind, Summary: summary, Files: files}
+	e := Event{ID: id, TS: time.Now().UTC().Truncate(time.Second), Kind: kind, Summary: summary, Files: files, Ops: ops}
 	b, err := json.Marshal(e)
 	if err != nil {
 		return Event{}, fmt.Errorf("marshal event: %w", err)
@@ -357,11 +404,11 @@ func (s Store) current(p string) ([]byte, bool, error) {
 
 func (s Store) put(p string, data []byte, exists bool) error {
 	if base, rel, ok := s.confined(p); ok {
-		if !exists {
-			return s.Root.RemoveBeneath(base, rel)
-		}
 		if err := confinedBase(base); err != nil {
 			return err
+		}
+		if !exists {
+			return s.Root.RemoveBeneath(base, rel)
 		}
 		return s.Root.WriteAtomicBeneath(base, rel, data, 0o644)
 	}
@@ -403,6 +450,9 @@ func (s Store) Undo(id string) (Event, error) {
 	if e, err = s.checkPaths(e); err != nil {
 		return Event{}, err
 	}
+	if hook := s.hookFor(e.Kind); hook != nil {
+		return s.undoWithHook(f, e, undone, hook)
+	}
 	var conflicts []string
 	var todo []FileChange
 	rev := make([]FileChange, 0, len(e.Files))
@@ -431,7 +481,89 @@ func (s Store) Undo(id string) (Event, error) {
 	if err := s.writeAll(todo); err != nil {
 		return Event{}, err
 	}
-	return s.appendLocked(f, KindUndo, fmt.Sprintf("%s %s: %s", KindUndo, e.ID, e.Summary), rev)
+	return s.appendLocked(f, KindUndo, fmt.Sprintf("%s %s: %s", KindUndo, e.ID, e.Summary), rev, nil)
+}
+
+// hookFor returns the undo hook of the longest kind prefix matching kind.
+func (s Store) hookFor(kind string) UndoHook {
+	var best string
+	var hook UndoHook
+	for p, h := range s.UndoHooks {
+		if h != nil && p != "" && strings.HasPrefix(kind, p) && len(p) > len(best) {
+			best, hook = p, h
+		}
+	}
+	return hook
+}
+
+// undoWithHook undoes e as its hook plans it, under the locks Undo holds.
+// The plan's paths pass the same guard as the event's, each file is
+// compared with the content the hook read (compare-and-swap: a difference
+// is a conflict for that file only) and written through put, so a missing
+// confined base is ErrRootMissing and never recreated. With nothing written
+// and conflicts left, nothing is recorded (ErrConflict); otherwise the undo
+// event is recorded with the hook's ops and a PartialError names the
+// conflicts.
+func (s Store) undoWithHook(f *os.File, e Event, undone bool, hook UndoHook) (Event, error) {
+	cur := func(p string) ([]byte, bool, error) {
+		c, ok := s.allowed(p)
+		if !ok {
+			return nil, false, fmt.Errorf("history: refusing path %q in event %s: outside the allowed roots", p, e.ID)
+		}
+		return s.current(c)
+	}
+	plan, err := hook(e, cur)
+	if err != nil {
+		return Event{}, err
+	}
+	checked, err := s.checkPaths(Event{ID: e.ID, Files: plan.Files})
+	if err != nil {
+		return Event{}, err
+	}
+	conflicts := slices.Clone(plan.Conflicts)
+	var todo []FileChange
+	for _, c := range checked.Files {
+		now, exists, err := s.current(c.Path)
+		if err != nil {
+			return Event{}, err
+		}
+		switch {
+		case at(now, exists, c.Before, c.BeforeExists):
+			todo = append(todo, c)
+		case at(now, exists, c.After, c.AfterExists):
+		default:
+			conflicts = append(conflicts, c.Path)
+		}
+	}
+	if len(todo) == 0 && plan.Native == nil {
+		if len(conflicts) > 0 {
+			return Event{}, fmt.Errorf("%w: %s", ErrConflict, strings.Join(conflicts, ", "))
+		}
+		if undone {
+			return Event{}, fmt.Errorf("%w: event %s", ErrAlreadyApplied, e.ID)
+		}
+	}
+	if err := s.writeAll(todo); err != nil {
+		return Event{}, err
+	}
+	var nativeErr error
+	if plan.Native != nil {
+		if err := plan.Native(); err != nil {
+			nativeErr = fmt.Errorf("history: undo of event %s: %w", e.ID, err)
+		}
+	}
+	ev, err := s.appendLocked(f, KindUndo, fmt.Sprintf("%s %s: %s", KindUndo, e.ID, e.Summary), todo, plan.Ops)
+	if err != nil {
+		return Event{}, err
+	}
+	var partial error
+	if len(conflicts) > 0 {
+		partial = &PartialError{ID: e.ID, Conflicts: conflicts}
+	}
+	if nativeErr != nil {
+		return ev, errors.Join(nativeErr, partial)
+	}
+	return ev, partial
 }
 
 // Restore writes every file of event id to its After state regardless of
@@ -473,7 +605,7 @@ func (s Store) Restore(id string) (Event, error) {
 	if err := s.writeAll(todo); err != nil {
 		return Event{}, err
 	}
-	return s.appendLocked(f, KindRestore, fmt.Sprintf("%s %s: %s", KindRestore, e.ID, e.Summary), ch)
+	return s.appendLocked(f, KindRestore, fmt.Sprintf("%s %s: %s", KindRestore, e.ID, e.Summary), ch, nil)
 }
 
 // writeAll applies each change's After state; on failure it best-effort rolls

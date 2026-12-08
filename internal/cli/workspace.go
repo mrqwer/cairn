@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/config"
+	"github.com/mrqwer/cairn/internal/confighub"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/knowledge"
@@ -175,8 +177,13 @@ func checkID(id string) error {
 	return nil
 }
 
-// historyStore is the config history. Undo may write project files and the
-// curated overlays of agent conversations (names, tags, archive, removal).
+// historyLockWait bounds how long undo and restore wait for each writer
+// lock (a seam for tests).
+var historyLockWait = 30 * time.Second
+
+// historyStore is the config history. Undo may write project files, the
+// curated overlays of agent conversations (names, tags, archive, removal),
+// knowledge notes and the AI tools' config files below their bases.
 func historyStore(d xdg.Dirs) history.Store {
 	// Finish records are history events too: their directory is allowed
 	// as configured now (an unreadable configuration allows the defaults only).
@@ -185,11 +192,40 @@ func historyStore(d xdg.Dirs) history.Store {
 		configured = cfg.Knowledge.Root
 	}
 	kroots := knowledge.HistoryRoots(d, configured)
-	roots := append([]string{projectsDir(d), agentStore(d).CuratedDir(), task.Dir(d)}, kroots...)
-	// Knowledge roots are confined: undo never follows a symlink below them.
-	// Undo and restore take the knowledge write lock (bounded wait) first.
-	return history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots, Confined: kroots,
-		Lock: knowledge.WriterLock(d, 30*time.Second)}
+	confined := append(slices.Clone(kroots), hubHistoryBases(d)...)
+	roots := append([]string{projectsDir(d), agentStore(d).CuratedDir(), task.Dir(d)}, confined...)
+	// Knowledge roots and tool bases are confined: undo never follows a
+	// symlink below them and refuses when one is missing. Undo and restore
+	// take the confighub lock, then the knowledge lock (the fixed order; both
+	// with a bounded wait) and release them in reverse.
+	return history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots, Confined: confined,
+		Lock: func() (func(), error) {
+			releaseHub, err := confighub.WriterLock(d, historyLockWait)()
+			if err != nil {
+				return nil, err
+			}
+			releaseKnowledge, err := knowledge.WriterLock(d, historyLockWait)()
+			if err != nil {
+				releaseHub()
+				return nil, err
+			}
+			return func() { releaseKnowledge(); releaseHub() }, nil
+		}}
+}
+
+// hubHistoryBases is every existing writable config-hub tool base, as
+// configured now; a broken descriptor override or project registry leaves
+// out only what it cannot resolve.
+func hubHistoryBases(d xdg.Dirs) []string {
+	e := confighub.Env{XDG: d, Getenv: os.Getenv, LookPath: hubLookPath, Now: time.Now}
+	if ps, _, err := workspace.Load(wsRoot, d); err == nil {
+		for _, p := range ps {
+			e.Projects = append(e.Projects, confighub.Project{ID: p.ID, Root: p.Root})
+		}
+	}
+	e = e.WithMemo()
+	ds, _ := confighub.LoadDescriptors(e)
+	return confighub.HistoryBases(e, ds)
 }
 
 // prompting is true while ask waits for an answer; main does not announce

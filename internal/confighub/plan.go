@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -141,38 +140,14 @@ type Plan struct {
 // managedFile is the ownership inventory below the state directory.
 func managedFile(e Env) string { return filepath.Join(e.XDG.State, "confighub", "managed.json") }
 
-// ownedEntry is an inventory entry with its key. inventory.Entry gains Key
-// later (spec 8.1); until then the key is read next to the entry.
-type ownedEntry struct {
-	inventory.Entry
-	Key string `json:"key"`
-}
-
-func ownKey(path, key string) string { return path + "\x00" + key }
-
-// loadOwned reads managed.json through inventory.Load (read only) and
-// indexes it by path and key.
-func loadOwned(e Env) (map[string]inventory.Entry, error) {
-	out := map[string]inventory.Entry{}
-	p := managedFile(e)
-	inv, err := inventory.Load(fsx.Root{}, p)
-	if err != nil || len(inv.Entries) == 0 {
-		return out, err
-	}
-	data, err := os.ReadFile(p)
+// loadOwned reads managed.json through inventory.Load (read only); a
+// missing file is an empty inventory.
+func loadOwned(e Env) (*inventory.Inventory, error) {
+	inv, err := inventory.Load(fsx.Root{}, managedFile(e))
 	if err != nil {
-		return out, err
+		return &inventory.Inventory{}, err
 	}
-	var f struct {
-		Entries []ownedEntry `json:"entries"`
-	}
-	if err := json.Unmarshal(data, &f); err != nil {
-		return map[string]inventory.Entry{}, err
-	}
-	for _, x := range f.Entries {
-		out[ownKey(x.Path, x.Key)] = x.Entry
-	}
-	return out, nil
+	return inv, nil
 }
 
 // unit is one (item, tool, scope) being planned.
@@ -197,7 +172,7 @@ type planner struct {
 	e      Env
 	h      Hub
 	f      Filter
-	owned  map[string]inventory.Entry
+	owned  *inventory.Inventory
 	files  map[string]fileRead
 	bodies map[string]bodyRead
 	p      *Plan
@@ -550,8 +525,7 @@ func (pl *planner) skip(path, reason, fix string) {
 }
 
 func (pl *planner) isOwned(path, key string) (inventory.Entry, bool) {
-	e, ok := pl.owned[ownKey(path, key)]
-	return e, ok
+	return pl.owned.GetKey(path, key)
 }
 
 const fixDoctor = "cairn config doctor"
@@ -1147,9 +1121,9 @@ func (pl *planner) hookElementState(u *unit, s *Step, elems []any, read Resolved
 			claimed[h] = true
 		}
 	}
-	prefix := ownKey(read.Abs, "hooks."+u.it.Event+"[")
-	for k, e := range pl.owned {
-		if strings.HasPrefix(k, prefix) && k != ownKey(read.Abs, read.Key) {
+	prefix := "hooks." + u.it.Event + "["
+	for _, e := range pl.owned.Entries {
+		if e.Path == read.Abs && strings.HasPrefix(e.Key, prefix) && e.Key != read.Key {
 			claimed[e.SHA256] = true
 		}
 	}

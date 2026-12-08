@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -124,17 +126,7 @@ func Resolve(e Env, d Descriptor, t Target, it Item, project string) (Resolved, 
 			return Resolved{}, fmt.Errorf("%w %s for {repo} (%s %s)", ErrProjectUnknown, ui.SafeLine(strconv.Quote(project)), d.Tool, t.Kind)
 		}
 	}
-	baseVars := func(n string) (string, bool) {
-		switch n {
-		case "home":
-			return e.XDG.Home, e.XDG.Home != ""
-		case "repo":
-			return repo, true
-		case "cairn_config":
-			return e.XDG.Config, e.XDG.Config != ""
-		}
-		return "", false
-	}
+	baseVars := e.baseVars(repo)
 	idVars := func(n string) (string, bool) {
 		if n == "id" {
 			return id, true
@@ -175,6 +167,74 @@ func Resolve(e Env, d Descriptor, t Target, it Item, project string) (Resolved, 
 		return Resolved{}, err
 	}
 	return Resolved{Tool: d.Tool, Target: t, Base: base, Rel: rel, Abs: abs, Key: key}, nil
+}
+
+// baseVars are the variables of a base template; repo is the project root
+// for {repo}.
+func (e Env) baseVars(repo string) func(string) (string, bool) {
+	return func(n string) (string, bool) {
+		switch n {
+		case "home":
+			return e.XDG.Home, e.XDG.Home != ""
+		case "repo":
+			return repo, repo != ""
+		case "cairn_config":
+			return e.XDG.Config, e.XDG.Config != ""
+		}
+		return "", false
+	}
+}
+
+// HistoryBases is every existing, writable, symlink-resolved base of ds
+// that passes CheckBase: the directories cairn undo may write below
+// (confined). A {repo} base counts once per registered project. The home
+// base (the tool's own ~/.claude.json, written only by the tool) and any
+// base resolving to the home itself are never included. The result is
+// sorted and unique.
+func HistoryBases(e Env, ds []Descriptor) []string {
+	var homes []string
+	if e.XDG.Home != "" {
+		homes = forms(e.XDG.Home)
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(tmpl, repo string) {
+		expanded, err := expand(tmpl, e.baseVars(repo), e.getenv)
+		if err != nil || !filepath.IsAbs(expanded) {
+			return
+		}
+		expanded = filepath.Clean(expanded)
+		if CheckBase(e, expanded) != nil {
+			return
+		}
+		base, err := e.resolveBase(expanded)
+		if err != nil || CheckBase(e, base) != nil || slices.Contains(homes, base) || seen[base] {
+			return
+		}
+		if unix.Access(base, unix.W_OK) != nil {
+			return
+		}
+		seen[base] = true
+		out = append(out, base)
+	}
+	for _, d := range ds {
+		for name, tmpl := range d.Bases {
+			if name == "home" {
+				continue
+			}
+			if !strings.Contains(tmpl, "{repo}") {
+				add(tmpl, "")
+				continue
+			}
+			for _, p := range e.Projects {
+				if p.Root != "" {
+					add(tmpl, p.Root)
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // resolveBase is EvalSymlinks of an existing directory, memoised per Env.

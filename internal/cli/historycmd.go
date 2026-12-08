@@ -3,14 +3,15 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"github.com/mrqwer/cairn/internal/ui"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mrqwer/cairn/internal/agents/index"
 	"github.com/mrqwer/cairn/internal/history"
+	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -20,6 +21,17 @@ func openHistory() (history.Store, error) {
 		return history.Store{}, err
 	}
 	return historyStore(dirs), nil
+}
+
+// redactedChange is f with its snapshots passed through index.Redact, for
+// printing only. Snapshots are byte-exact in the 0600 history file and may
+// hold the user's own tokens (in parts of a tool file cairn does not own);
+// they are never printed raw. The path is cairn's own record and is shown
+// as is (it still goes through ui.SafeText).
+func redactedChange(f history.FileChange) history.FileChange {
+	f.Before = []byte(index.Redact(string(f.Before)))
+	f.After = []byte(index.Redact(string(f.After)))
+	return f
 }
 
 func newHistoryCmd() *cobra.Command {
@@ -79,7 +91,7 @@ func newHistoryCmd() *cobra.Command {
 			out := cmd.OutOrStdout()
 			_, _ = fmt.Fprintf(out, "%s  %s  %s  %s\n", e.ID, e.TS.Local().Format("2006-01-02 15:04:05"), ui.SafeLine(e.Kind), ui.SafeLine(e.Summary))
 			for _, f := range e.Files {
-				_, _ = fmt.Fprint(out, ui.SafeText(history.Diff(f)))
+				_, _ = fmt.Fprint(out, ui.SafeText(history.Diff(redactedChange(f))))
 			}
 			return nil
 		},
@@ -139,7 +151,17 @@ func newUndoCmd() *cobra.Command {
 			}
 			undoing, _ := s.Get(id)
 			e, err := s.Undo(id)
+			var partial *history.PartialError
 			switch {
+			case errors.As(err, &partial):
+				_, _ = fmt.Fprintf(out, "%s\n", ui.SafeLine(e.Summary))
+				w := cmd.ErrOrStderr()
+				_, _ = fmt.Fprintf(w, "partly undone event %s; left alone because they changed after it:\n", id)
+				for _, c := range partial.Conflicts {
+					_, _ = fmt.Fprintf(w, "  %s\n", ui.SafeLine(c))
+				}
+				_, _ = fmt.Fprintf(w, "See: cairn history show %s; to put a target back, use: cairn history restore <id>\n", id)
+				return &ExitError{Code: 1}
 			case errors.Is(err, history.ErrAlreadyApplied):
 				if force && undoing.Kind == "task.new" {
 					afterTaskUndo(cmd, undoing, true)
