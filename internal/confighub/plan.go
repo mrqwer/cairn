@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mrqwer/cairn/internal/agents/index"
+	"github.com/mrqwer/cairn/internal/confighub/mdblock"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/inventory"
@@ -737,7 +738,11 @@ func (pl *planner) blockState(u *unit, s *Step, st FileState) (string, string) {
 		}
 		return StatePending, ""
 	}
-	after := append(append(append([]byte(nil), norm[:start]...), want...), norm[end:]...)
+	w := want
+	if !bytes.HasSuffix(norm[start:end], []byte("\n")) {
+		w = bytes.TrimSuffix(want, []byte("\n")) // as mdblock.Put writes it
+	}
+	after := append(append(append([]byte(nil), norm[:start]...), w...), norm[end:]...)
 	s.setDiff(u.r.Abs, norm, true, after, true)
 	blk := norm[start:end]
 	if !bytes.HasSuffix(blk, []byte("\n")) {
@@ -748,92 +753,23 @@ func (pl *planner) blockState(u *unit, s *Step, st FileState) (string, string) {
 	return ownedState(ContentHash(blk), ContentHash(want), inv, owned), ""
 }
 
-// appendBlock is the file with the block appended after one blank line.
+// appendBlock is the file with the block appended the way mdblock.Put
+// appends it (after exactly one blank line).
 func appendBlock(cur, block []byte) []byte {
-	out := append([]byte(nil), cur...)
-	switch {
-	case len(out) == 0:
-	case bytes.HasSuffix(out, []byte("\n\n")):
-	case bytes.HasSuffix(out, []byte("\n")):
-		out = append(out, '\n')
-	default:
-		out = append(out, '\n', '\n')
-	}
+	out := append(append([]byte(nil), cur...), mdblock.Separator(cur)...)
 	return append(out, block...)
 }
 
-// findBlock locates the managed block in normalized text: [start, end)
-// spans the begin line through the end line. Two begin markers, an end
-// without begin, a begin without end, or a marker inside a code fence are
-// errors (malformed).
+// findBlock locates the managed block in normalized text with the editor's
+// own parser, so the plan and the write agree: [start, end) spans the
+// begin line through the end line; duplicated, unbalanced or fenced
+// markers are an error (malformed).
 func findBlock(b []byte) (start, end int, found bool, err error) {
-	open := -1
-	fence := ""
-	for off := 0; off < len(b); {
-		nl := bytes.IndexByte(b[off:], '\n')
-		next := len(b)
-		line := b[off:]
-		if nl >= 0 {
-			next = off + nl + 1
-			line = b[off : off+nl]
-		}
-		trim := strings.TrimSpace(string(line))
-		if f := fenceOf(string(line)); f != "" {
-			switch {
-			case fence == "":
-				fence = f
-			case strings.HasPrefix(f, fence) && strings.TrimLeft(trim, f[:1]) == "":
-				fence = ""
-			}
-		}
-		if lead := len(line) - len(bytes.TrimLeft(line, " ")); lead > 3 || bytes.HasPrefix(bytes.TrimLeft(line, " "), []byte("\t")) {
-			trim = "" // indented code: never a marker
-		}
-		switch trim {
-		case BeginMarker:
-			switch {
-			case fence != "":
-				return 0, 0, false, errors.New("cairn marker inside a code fence")
-			case open >= 0 || found:
-				return 0, 0, false, errors.New("two cairn begin markers")
-			}
-			open = off
-		case EndMarker:
-			switch {
-			case fence != "":
-				return 0, 0, false, errors.New("cairn marker inside a code fence")
-			case open < 0:
-				return 0, 0, false, errors.New("cairn end marker without begin")
-			}
-			start, end, found, open = open, next, true, -1
-		}
-		off = next
+	blk, err := mdblock.Find(b)
+	if err != nil {
+		return 0, 0, false, err
 	}
-	if open >= 0 {
-		return 0, 0, false, errors.New("cairn begin marker without end")
-	}
-	return start, end, found, nil
-}
-
-// fenceOf returns the fence run (``` or ~~~, three or more) opening line,
-// indented at most three spaces, or "".
-func fenceOf(line string) string {
-	t := strings.TrimLeft(line, " ")
-	if len(line)-len(t) > 3 || len(t) < 3 {
-		return ""
-	}
-	c := t[0]
-	if c != '`' && c != '~' {
-		return ""
-	}
-	n := 0
-	for n < len(t) && t[n] == c {
-		n++
-	}
-	if n < 3 {
-		return ""
-	}
-	return t[:n]
+	return blk.Start, blk.End, blk.Found, nil
 }
 
 func (pl *planner) fileState(u *unit, s *Step, st FileState) (string, string) {

@@ -12,14 +12,15 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mrqwer/cairn/internal/confighub/mdblock"
 	"github.com/mrqwer/cairn/internal/fsx"
 )
 
 // Markers of a managed Markdown block and the header of files cairn
 // creates (spec 8.1).
 const (
-	BeginMarker = "<!-- cairn:begin hub -->"
-	EndMarker   = "<!-- cairn:end hub -->"
+	BeginMarker = mdblock.BeginMarker
+	EndMarker   = mdblock.EndMarker
 	HeaderText  = "managed by cairn: edit the hub, then cairn config apply"
 )
 

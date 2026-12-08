@@ -7,20 +7,15 @@ import (
 	"encoding/json"
 	"sort"
 	"strconv"
-)
 
-var bom = []byte("\xef\xbb\xbf")
+	"github.com/mrqwer/cairn/internal/confighub/mdblock"
+)
 
 // Normalize removes a leading UTF-8 BOM and turns CRLF into LF. A lone \r
 // stays: an editor's line-ending churn is not a change of meaning, a bare
-// carriage return may be.
-func Normalize(b []byte) []byte {
-	b = bytes.TrimPrefix(b, bom)
-	if !bytes.Contains(b, []byte("\r\n")) {
-		return b
-	}
-	return bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
-}
+// carriage return may be. It is mdblock.Normalize, so block hashes and the
+// block editor agree.
+func Normalize(b []byte) []byte { return mdblock.Normalize(b) }
 
 // ContentHash is the sha256 (hex) of Normalize(b).
 func ContentHash(b []byte) string {
