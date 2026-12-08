@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/mrqwer/cairn/internal/config"
@@ -26,10 +27,11 @@ import (
 
 var update = flag.Bool("update", false, "rewrite golden transcripts")
 
-// Planted secrets: none of these bytes may ever reach stdout.
+// Planted secrets: none of these bytes may ever reach stdout. They are
+// built by concatenation so no whole token is written in the source.
 const (
-	ghToken  = "ghp_Abcdefghijklmnopqrstuvwxyz0123456789"
-	password = "hunter2Secret!"
+	ghToken  = "gh" + "p_" + "Abcdefghijklmnopqrstuvwxyz" + "0123456789"
+	password = "hunter2" + "Secret!"
 )
 
 type env struct {
@@ -635,6 +637,7 @@ func TestMCPSecretAtMaxBytesBoundary(t *testing.T) {
 	if len(rs) != n {
 		t.Fatalf("%d responses for %d calls", len(rs), n)
 	}
+	var bodies []string
 	for _, r := range rs {
 		if r.Result.IsError {
 			t.Fatalf("id %s: %s", r.ID, r.Result.Content[0].Text)
@@ -645,12 +648,21 @@ func TestMCPSecretAtMaxBytesBoundary(t *testing.T) {
 		if err := json.Unmarshal(r.Result.Structured, &got); err != nil || len(got.Note.Body) > 1024 {
 			t.Fatalf("id %s: %v, %d bytes", r.ID, err, len(got.Note.Body))
 		}
+		bodies = append(bodies, got.Note.Body)
 	}
-	// no piece of a secret longer than 6 bytes survives the cut
+	// No piece of a secret longer than 6 bytes survives the cut, in the
+	// decoded bodies or anywhere in stdout. Only pieces holding a letter are
+	// checked: an all-digit piece ("123456") also occurs by chance in temp
+	// paths, sizes and times.
 	for _, secret := range []string{ghToken[4:], password} {
-		for i := 0; i+6 <= len(secret); i++ {
-			if bytes.Contains(out, []byte(secret[i:i+6])) {
-				t.Fatalf("piece %q of a secret reached stdout", secret[i:i+6])
+		for _, piece := range secretPieces(secret, 6) {
+			if bytes.Contains(out, []byte(piece)) {
+				t.Fatalf("piece %q of a secret reached stdout", piece)
+			}
+			for _, b := range bodies {
+				if strings.Contains(b, piece) {
+					t.Fatalf("piece %q of a secret reached a note body", piece)
+				}
 			}
 		}
 	}
@@ -928,4 +940,22 @@ func numbered(from, to int) string {
 		fmt.Fprintf(&b, "line %d\n", i)
 	}
 	return b.String()
+}
+
+// secretPieces is every n-byte window of secret that holds a letter.
+func secretPieces(secret string, n int) []string {
+	var out []string
+	for i := 0; i+n <= len(secret); i++ {
+		if strings.ContainsFunc(secret[i:i+n], unicode.IsLetter) {
+			out = append(out, secret[i:i+n])
+		}
+	}
+	return out
+}
+
+func TestSecretPiecesSkipDigitOnly(t *testing.T) {
+	got := secretPieces("ab"+"1234567", 6)
+	if len(got) != 2 || got[0] != "ab1234" || got[1] != "b12345" {
+		t.Fatalf("%q", got)
+	}
 }
