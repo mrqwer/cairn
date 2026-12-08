@@ -141,7 +141,7 @@ func countLike(key, val string) bool {
 func envName(key string) string {
 	b := []byte(strings.ToUpper(key))
 	for i, c := range b {
-		if !(c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
+		if (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' {
 			b[i] = '_'
 		}
 	}

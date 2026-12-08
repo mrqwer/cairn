@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/mrqwer/cairn/internal/agents/testtool"
-	"github.com/mrqwer/cairn/internal/doctor"
 )
 
 // hubTestEnv is an isolated HOME/XDG with the tool directories and a fake
@@ -222,13 +221,14 @@ func TestConfigStatusExitCode3(t *testing.T) {
 func TestConfigStatusEscapesTerminalSequences(t *testing.T) {
 	dir, _ := hubTestEnv(t)
 	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), "version = 1\n[context.base]\ntools = [\"claude\"]\nfile = \"context/\\u001b]52;x.md\"\n")
-	out, _ := runHost(t, "", "config", "status")
-	if strings.ContainsRune(out, 0x1b) {
-		t.Fatalf("escape reached output: %q", out)
-	}
-	out, _ = runHost(t, "", "config", "validate")
-	if strings.ContainsRune(out, 0x1b) {
-		t.Fatalf("escape reached validate output: %q", out)
+	for _, args := range [][]string{{"config", "status"}, {"config", "validate"}, {"config", "show"}} {
+		out, _ := runHost(t, "", args...)
+		if strings.TrimSpace(out) == "" {
+			t.Fatalf("%v printed nothing", args)
+		}
+		if strings.ContainsRune(out, 0x1b) {
+			t.Fatalf("%v: escape reached output: %q", args, out)
+		}
 	}
 }
 
@@ -282,7 +282,6 @@ func TestDoctorConfighubScope(t *testing.T) {
 	if out, err := runHost(t, "", "config", "doctor", "--tool", "claude", "--json"); err != nil || !strings.Contains(out, "confighub.claude.version") || strings.Contains(out, "confighub.codex") {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	_ = doctor.OK
 }
 
 func TestPlainDoctorWithoutHubWritesNothing(t *testing.T) {
@@ -301,3 +300,74 @@ func TestPlainDoctorWithoutHubWritesNothing(t *testing.T) {
 }
 
 func asExit(err error, out **ExitError) bool { return errors.As(err, out) }
+
+func TestConfigInitPartialFailureCompletes(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	hub := hubDir(dir)
+	// A file where the "snippets" directory belongs makes init fail midway.
+	hubPut(t, filepath.Join(hub, "snippets"), "in the way")
+	if _, err := runHost(t, "", "config", "init"); err == nil {
+		t.Fatal("want an error")
+	}
+	if _, err := os.Stat(filepath.Join(hub, "hub.toml")); err == nil {
+		t.Fatal("hub.toml exists although a directory could not be created")
+	}
+	if err := os.Remove(filepath.Join(hub, "snippets")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runHost(t, "", "config", "init"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, d := range []string{"context", "snippets"} {
+		if st, err := os.Stat(filepath.Join(hub, d)); err != nil || !st.IsDir() {
+			t.Errorf("%s missing", d)
+		}
+	}
+	// A hub.toml that exists is kept when a directory is missing.
+	hubPut(t, filepath.Join(hub, "hub.toml"), "version = 1\n# mine\n")
+	_ = os.Remove(filepath.Join(hub, "agents"))
+	if _, err := runHost(t, "", "config", "init"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(hub, "hub.toml")); string(b) != "version = 1\n# mine\n" {
+		t.Fatalf("overwritten: %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(hub, "agents")); err != nil {
+		t.Error("missing directory not completed")
+	}
+}
+
+func TestConfigShowJSONIncludesProblems(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), "version = 1\n[mcp.github]\ncommand = \"x\"\nbogus = 1\n")
+	out, err := runSplit2(t, "config", "show", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Items    []any `json:"items"`
+		Problems []struct{ File, Msg string }
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil || got.Items == nil || len(got.Problems) == 0 {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func runSplit2(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	o, _, err := runSplit(t, args...)
+	return o, err
+}
+
+func TestConfigShowReplacedByIsLayerIndependent(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	hubPut(t, filepath.Join(dir, "config", "cairn", "cairn.toml"), "profile = \"work\"\n")
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), githubHub)
+	// The profile layer disables the item: it is still marked replaced.
+	hubPut(t, filepath.Join(dir, "config", "cairn", "profiles", "work", "hub", "hub.toml"),
+		"version = 1\n[mcp.github]\ncommand = \"x\"\ndisabled = true\n")
+	out, err := runHost(t, "", "config", "show")
+	if err != nil || !strings.Contains(out, "(replaced by profile)") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

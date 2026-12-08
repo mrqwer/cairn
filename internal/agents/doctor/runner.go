@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"bytes"
 	"context"
 	"os/exec"
 	"syscall"
@@ -19,6 +20,21 @@ const killGrace = 500 * time.Millisecond
 type Runner struct {
 	Dir string
 	Env []string
+	// MaxOutput, when positive, caps the output kept (the rest is
+	// discarded; the process still runs to its end or the timeout).
+	MaxOutput int
+}
+
+type limitWriter struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (w *limitWriter) Write(p []byte) (int, error) {
+	if room := w.max - w.buf.Len(); room > 0 {
+		w.buf.Write(p[:min(room, len(p))])
+	}
+	return len(p), nil
 }
 
 // Run runs name with args and returns its combined output.
@@ -34,6 +50,12 @@ func (r Runner) Run(ctx context.Context, name string, args ...string) ([]byte, e
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	cmd.WaitDelay = killGrace
+	if r.MaxOutput > 0 {
+		lw := &limitWriter{max: r.MaxOutput}
+		cmd.Stdout, cmd.Stderr = lw, lw
+		err := cmd.Run()
+		return lw.buf.Bytes(), err
+	}
 	return cmd.CombinedOutput()
 }
 

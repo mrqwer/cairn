@@ -22,6 +22,9 @@ import (
 // is killed when it ends.
 var ProbeTimeout = 5 * time.Second
 
+// maxProbeOutput bounds the output kept of one probe.
+const maxProbeOutput = 64 << 10
+
 var versionRe = regexp.MustCompile(`\d+(?:\.\d+)+`)
 
 // states lists the states in the order counts are shown.
@@ -160,7 +163,7 @@ func runProbe(ctx context.Context, e Env, bin string, args ...string) ([]byte, e
 			return nil, err
 		}
 		defer func() { _ = os.RemoveAll(tmp) }()
-		run = agentsdoctor.Runner{Dir: tmp, Env: agentsdoctor.MinimalEnv(e.getenv, tmp)}
+		run = agentsdoctor.Runner{Dir: tmp, Env: agentsdoctor.MinimalEnv(e.getenv, tmp), MaxOutput: maxProbeOutput}
 	}
 	cctx, cancel := context.WithTimeout(ctx, ProbeTimeout)
 	defer cancel()
@@ -186,6 +189,9 @@ func versionResult(ctx context.Context, e Env, d Descriptor) doctor.Result {
 	}
 	if len(d.VersionCheck) == 0 {
 		return doctor.Result{Status: doctor.Skip, Evidence: "no version_check declared"}
+	}
+	if !versionArgv(d.VersionCheck) {
+		return doctor.Result{Status: doctor.Skip, Evidence: fmt.Sprintf("not run: version_check of %s must end in --version, -v, -V or version", d.Tool)}
 	}
 	out, err := runProbe(ctx, e, bin, d.VersionCheck...)
 	if err != nil {
@@ -305,6 +311,18 @@ func probeArgvs(d Descriptor) [][]string {
 		}
 	}
 	return out
+}
+
+// versionArgv reports whether argv ends in a version query flag.
+func versionArgv(argv []string) bool {
+	if len(argv) == 0 {
+		return false
+	}
+	switch argv[len(argv)-1] {
+	case "--version", "-v", "-V", "version":
+		return true
+	}
+	return false
 }
 
 // safeProbe reports whether argv is a help query that cannot start servers.

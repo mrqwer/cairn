@@ -267,12 +267,11 @@ type rawItem struct {
 }
 
 type layerCtx struct {
-	e      Env
-	l      Layer
-	label  string
-	pos    positions
-	ps     []Problem
-	nItems int
+	e     Env
+	l     Layer
+	label string
+	pos   positions
+	ps    []Problem
 }
 
 func (c *layerCtx) problem(line int, format string, a ...any) {

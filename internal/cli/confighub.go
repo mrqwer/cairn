@@ -125,6 +125,13 @@ func newConfigInitCmd() *cobra.Command {
 			}
 			hub := filepath.Join(dirs.Config, "hub")
 			file := filepath.Join(hub, "hub.toml")
+			// Directories first, hub.toml last: a failure never leaves a
+			// hub.toml without its directories, and a re-run completes them.
+			for _, d := range []string{"context", "rules", "skills", "commands", "agents", "snippets"} {
+				if err := os.MkdirAll(filepath.Join(hub, d), 0o755); err != nil {
+					return safeErr(err)
+				}
+			}
 			err = fsx.Root{Dir: "/"}.CreateExclusive(file, []byte(hubTemplate), 0o644)
 			if errors.Is(err, fs.ErrExist) {
 				cmd.Printf("hub already exists: %s\n", safe(file))
@@ -132,11 +139,6 @@ func newConfigInitCmd() *cobra.Command {
 			}
 			if err != nil {
 				return safeErr(err)
-			}
-			for _, d := range []string{"context", "rules", "skills", "commands", "agents", "snippets"} {
-				if err := os.MkdirAll(filepath.Join(hub, d), 0o755); err != nil {
-					return safeErr(err)
-				}
 			}
 			cmd.Printf("created %s\n", safe(file))
 			cmd.Println("next: edit hub.toml, then cairn config status")
@@ -288,15 +290,25 @@ func newConfigShowCmd() *cobra.Command {
 			for i, l := range he.hub.Layers {
 				layerOrder[l.Name] = i
 			}
+			current := map[string]string{}
+			for _, it := range he.hub.Items {
+				if old, ok := current[it.Ref.String()]; !ok || layerOrder[it.Layer] > layerOrder[old] {
+					current[it.Ref.String()] = it.Layer
+				}
+			}
 			var out []showItem
 			if !effective {
 				for _, it := range he.hub.Replaced {
 					if !keep(it) {
 						continue
 					}
-					by := ""
-					if i := layerOrder[it.Layer] + 1; i < len(he.hub.Layers) {
-						by = he.hub.Layers[i].Name
+					// The layer that now holds the item, or, when a later
+					// layer disabled it, the first layer after this one.
+					by := current[it.Ref.String()]
+					if by == "" {
+						if i := layerOrder[it.Layer] + 1; i < len(he.hub.Layers) {
+							by = he.hub.Layers[i].Name
+						}
 					}
 					out = append(out, toShowItem(it, by))
 				}
@@ -317,7 +329,7 @@ func newConfigShowCmd() *cobra.Command {
 				if out == nil {
 					out = []showItem{}
 				}
-				return writeJSON(cmd.OutOrStdout(), out)
+				return writeJSON(cmd.OutOrStdout(), showJSON{Items: out, Problems: problemsJSON(he.problems)})
 			}
 			for _, p := range he.problems {
 				cmd.PrintErrln(problemText(p))
@@ -343,6 +355,19 @@ func problemText(p confighub.Problem) string {
 		return "warning: " + s
 	}
 	return s
+}
+
+type showJSON struct {
+	Items    []showItem    `json:"items"`
+	Problems []problemJSON `json:"problems"`
+}
+
+func problemsJSON(ps []confighub.Problem) []problemJSON {
+	out := []problemJSON{}
+	for _, pr := range ps {
+		out = append(out, problemJSON{File: safe(pr.File), Line: pr.Line, Msg: safe(pr.Msg), Warn: pr.Warn})
+	}
+	return out
 }
 
 type hubStatusJSON struct {

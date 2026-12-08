@@ -175,3 +175,37 @@ func TestExplainHubItem(t *testing.T) {
 		t.Fatal("want error")
 	}
 }
+
+func TestDoctorGuardsVersionCheckAndBoundsOutput(t *testing.T) {
+	e, fh, h, _ := doctorEnv(t)
+	testtool.Write(t, fh.Bin, testtool.Spec{Name: "claude", Version: "2.1.336"})
+	put(t, filepath.Join(userHub(e), "targets"), "claude.toml", `tool = "claude"
+binary = "claude"
+version_check = ["mcp", "list"]
+[bases]
+claude = "{home}/.claude"
+`)
+	ds := loadDescs(t, e)
+	r := runCheck(t, "confighub.claude.version", confighub.Checks(context.Background(), e, h, nil, ds))
+	if r.Status != doctor.Skip || !strings.Contains(r.Evidence, "claude") {
+		t.Fatalf("%v %q", r.Status, r.Evidence)
+	}
+	if b, _ := os.ReadFile(filepath.Join(fh.Bin, "claude.log")); strings.Contains(string(b), "list") {
+		t.Fatal("the unguarded version_check ran")
+	}
+	// Output is bounded.
+	big := "#!/bin/sh\nhead -c 300000 /dev/zero | tr '\\0' x\necho\necho 2.1.336\n"
+	if err := os.WriteFile(filepath.Join(fh.Bin, "claude"), []byte(big), 0o755); err != nil { //nolint:gosec // test tool
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(userHub(e), "targets"), "claude.toml", `tool = "claude"
+binary = "claude"
+version_check = ["--version"]
+[bases]
+claude = "{home}/.claude"
+`)
+	r = runCheck(t, "confighub.claude.version", confighub.Checks(context.Background(), e, h, nil, loadDescs(t, e)))
+	if len(r.Evidence) > 2000 {
+		t.Fatalf("evidence not bounded: %d", len(r.Evidence))
+	}
+}
