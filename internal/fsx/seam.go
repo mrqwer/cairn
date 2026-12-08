@@ -2,7 +2,9 @@ package fsx
 
 import "errors"
 
-// SetRenameFailForTest makes the rename of WriteAtomicBeneath fail, after
+// SetRenameFailForTest is a test seam: only _test.go files may call it.
+//
+// It makes the rename of WriteAtomicBeneath fail, after
 // the temp file was written and synced, for every target name fail
 // reports; it returns a restore func. It is a seam for other packages'
 // tests; production code never calls it.

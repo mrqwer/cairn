@@ -290,6 +290,16 @@ func loadLayer(e Env, l Layer) ([]Item, []Problem) {
 	c := &layerCtx{e: e, l: l, label: l.label()}
 	data, err := readLimited(l.File)
 	if errors.Is(err, os.ErrNotExist) {
+		// Absent is "no items"; something there that cannot be followed (a
+		// dangling dotfiles link, a link to a moved directory) is an error,
+		// never an empty hub.
+		_, ferr := os.Lstat(l.File)
+		_, dlerr := os.Lstat(l.Dir)
+		_, dserr := os.Stat(l.Dir)
+		if ferr == nil || dlerr == nil && dserr != nil {
+			c.problem(0, "%s is a dangling symlink or cannot be followed; nothing is removed until it is fixed", ui.SafeLine(l.File))
+			return nil, c.ps
+		}
 		return nil, nil
 	}
 	if err != nil {

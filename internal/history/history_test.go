@@ -1228,3 +1228,25 @@ func TestKindGuardsRefuseForUndoAndRestore(t *testing.T) {
 		t.Fatal("guards never loaded")
 	}
 }
+
+// RestoreChecks refuse the restore of a whole event of their kind before
+// anything is written; other kinds are not asked.
+func TestRestoreChecksRefuse(t *testing.T) {
+	s, root, _ := kindStore(t)
+	asked := 0
+	s.RestoreChecks = map[string]func(history.Event) error{"config.": func(history.Event) error {
+		asked++
+		return errors.New("recorded without ops")
+	}}
+	write(t, root, "/cfg/a.json", "before\n")
+	ev, err := s.AppendOps("config.apply", "x", []history.FileChange{{Path: "/cfg/a.json", Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Restore(ev.ID); err == nil || !strings.Contains(err.Error(), "without ops") || asked != 1 {
+		t.Fatalf("restore: %v asked %d", err, asked)
+	}
+	if read(t, root, "/cfg/a.json") != "before\n" {
+		t.Fatal("written")
+	}
+}

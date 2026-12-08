@@ -24,6 +24,20 @@ func SetRenameFail(abs string) (restore func()) {
 	return fsx.SetRenameFailForTest(func(name string) bool { return name == filepath.Base(abs) })
 }
 
+// SetCreateFailThen is SetCreateFail running then before failing.
+func SetCreateFailThen(abs string, then func()) (restore func()) {
+	old := createExclusive
+	createExclusive = func(base, rel string, data []byte) error {
+		if filepath.Join(base, rel) == abs {
+			_ = os.MkdirAll(filepath.Dir(abs), 0o755)
+			then()
+			return errors.New("create failed")
+		}
+		return old(base, rel, data)
+	}
+	return func() { createExclusive = old }
+}
+
 // SetCreateFail makes the exclusive create of abs fail after its parent
 // directories were made.
 func SetCreateFail(abs string) (restore func()) {

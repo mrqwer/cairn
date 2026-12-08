@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -16,11 +17,16 @@ import (
 )
 
 func openHistory() (history.Store, error) {
+	return openHistoryCtx(context.Background())
+}
+
+// openHistoryCtx is openHistory whose lock waits end when ctx is done.
+func openHistoryCtx(ctx context.Context) (history.Store, error) {
 	dirs, err := xdg.Resolve(os.Getenv)
 	if err != nil {
 		return history.Store{}, err
 	}
-	return historyStore(dirs), nil
+	return historyStoreCtx(ctx, dirs), nil
 }
 
 // safeField is a one-line field of an event as printed: redacted, then
@@ -97,7 +103,7 @@ func newHistoryCmd() *cobra.Command {
 		Short: "Put the files of an event back to the state it produced",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			s, err := openHistory()
+			s, err := openHistoryCtx(ctxOf(cmd))
 			if err != nil {
 				return err
 			}
@@ -150,7 +156,7 @@ func newUndoCmd() *cobra.Command {
 			"listed); with an already undone task new it retries that removal.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			s, err := openHistory()
+			s, err := openHistoryCtx(ctxOf(cmd))
 			if err != nil {
 				return err
 			}

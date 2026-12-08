@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -36,6 +38,10 @@ var (
 	// ErrHubInvalid is returned by Apply and Remove for a hub that did not
 	// load cleanly (Hub.Broken): its items are not the whole truth.
 	ErrHubInvalid = errors.New("the hub has errors; fix them first (cairn config validate)")
+	// ErrMassRemoval is returned by Apply when the plan would remove the
+	// output of every managed item, or of more than half, at once and
+	// Filter.PruneAll was not given.
+	ErrMassRemoval = errors.New("refusing a mass removal")
 )
 
 // History event kinds of the config hub.
@@ -258,6 +264,9 @@ func Apply(ctx context.Context, p Plan, hs history.Store, a Approver) (Result, e
 	if p.Hub.Broken {
 		return res, ErrHubInvalid
 	}
+	if p.refuse != nil {
+		return res, p.refuse
+	}
 	inv, err := loadOwned(e)
 	if err != nil {
 		return res, fmt.Errorf("%w: %s", ErrInventoryCorrupt, safeMsg(err))
@@ -333,9 +342,16 @@ func commit(e Env, hs history.Store, inv *inventory.Inventory, kind, sum string,
 	}
 	if err != nil {
 		res.Event, res.Written = history.Event{}, nil
-		if failed := rollback(wr); len(failed) > 0 {
-			return *res, fmt.Errorf("record history: %w; rollback failed for %s: they hold the new bytes and there is no undo record, check them by hand",
-				err, strings.Join(failed, ", "))
+		theirs, ours := rollback(wr)
+		var why []string
+		if len(theirs) > 0 {
+			why = append(why, strings.Join(theirs, ", ")+" now hold another writer's bytes and were left as they are")
+		}
+		if len(ours) > 0 {
+			why = append(why, strings.Join(ours, ", ")+" could not be put back: they hold cairn's new bytes and there is no undo record, check them by hand")
+		}
+		if len(why) > 0 {
+			return *res, fmt.Errorf("record history: %w; the rest was rolled back, but %s", err, strings.Join(why, "; "))
 		}
 		return *res, fmt.Errorf("record history: %w; the changes were rolled back, nothing was applied", err)
 	}
@@ -346,14 +362,14 @@ func commit(e Env, hs history.Store, inv *inventory.Inventory, kind, sum string,
 }
 
 // rollback puts back the files of wr in reverse order, each only while it
-// still holds what was written, and removes the skill directories it
-// created when emptied; it returns the paths it could not put back.
-func rollback(wr []written) []string {
-	var failed []string
+// still holds what was written (compare-and-swap), and removes the
+// directories made for them when emptied. It returns the paths another
+// writer changed since (left alone) and those it could not put back.
+func rollback(wr []written) (theirs, ours []string) {
 	for _, w := range slices.Backward(wr) {
 		now, ok, st, _ := readState(w.base, w.rel)
 		if st != "" || ok != w.fc.AfterExists || !bytes.Equal(now, w.fc.After) {
-			failed = append(failed, cleanLine(w.fc.Path))
+			theirs = append(theirs, cleanLine(w.fc.Path))
 			continue
 		}
 		var err error
@@ -369,10 +385,22 @@ func rollback(wr []written) []string {
 			err = writeAtomic(w.base, w.rel, w.fc.Before)
 		}
 		if err != nil {
-			failed = append(failed, cleanLine(w.fc.Path))
+			ours = append(ours, cleanLine(w.fc.Path))
 		}
 	}
-	return failed
+	return theirs, ours
+}
+
+// newDirs is the topmost directory below base that rel's parents lack
+// ("" when they all exist): what a create of rel makes.
+func newDirs(base, rel string) string {
+	top := ""
+	for d := path.Dir(rel); d != "." && d != "/"; d = path.Dir(d) {
+		if _, err := os.Lstat(filepath.Join(base, d)); err != nil {
+			top = d
+		}
+	}
+	return top
 }
 
 // run executes the groups in order; after each target an interrupt stops
@@ -585,12 +613,14 @@ func execFile(ctx context.Context, e Env, g *group, inv *inventory.Inventory) ou
 		o.warn = warn
 	}
 	changed := exists != outExists || !bytes.Equal(data, out)
+	top := ""
 	if changed {
 		var err error
 		switch {
 		case !outExists:
 			err = fsx.Root{}.RemoveBeneath(base, rel)
 		case !exists:
+			top = newDirs(base, rel)
 			err = createExclusive(base, rel, out)
 		default:
 			err = writeAtomic(base, rel, out)
@@ -598,7 +628,7 @@ func execFile(ctx context.Context, e Env, g *group, inv *inventory.Inventory) ou
 		if err != nil {
 			return writeErrState(g.path, err)
 		}
-		o.files = []written{{base: base, rel: rel,
+		o.files = []written{{base: base, rel: rel, top: top, topNew: top != "",
 			fc: history.FileChange{Path: g.path, Before: data, After: out, BeforeExists: exists, AfterExists: outExists}}}
 		if now, nowOK, st, _ := readState(base, rel); st != "" || nowOK != outExists || !bytes.Equal(now, out) {
 			o.state, o.reason = StateRaced, cleanLine(g.path)+": changed again right after the write"
@@ -735,8 +765,8 @@ func execDir(g *group, inv *inventory.Inventory) outcome {
 				}
 			}
 			created = append(created, n) // its directories may exist
-			if failed := rollback(done); len(failed) > 0 {
-				o.reason = cleanLine(g.path) + " is half changed (could not put back " + strings.Join(failed, ", ") +
+			if theirs, ours := rollback(done); len(theirs)+len(ours) > 0 {
+				o.reason = cleanLine(g.path) + " is half changed (not put back: " + strings.Join(append(theirs, ours...), ", ") +
 					"); the change is recorded, cairn undo puts it back"
 				o.files = done
 				now, _, _ := readDirState(base, rel)

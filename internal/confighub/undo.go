@@ -192,6 +192,26 @@ func CheckUndoPath(e Env, ds []Descriptor, p string) error {
 	return err
 }
 
+// RestoreCheck refuses to write an event recorded without ops whole-file
+// on a structured or executable target: without ops there is no
+// per-entry record, and a stale or edited event must not write a hook.
+// Plain files and blocks may be put back whole. Undo uses it for
+// ops-less events; history restore runs it on every config.* event.
+func RestoreCheck(e Env, ds []Descriptor) func(history.Event) error {
+	return func(ev history.Event) error {
+		if len(ev.Ops) > 0 {
+			return nil
+		}
+		for _, f := range ev.Files {
+			if !isHubFile(e, filepath.Clean(f.Path)) && structured(e, ds, f.Path) {
+				return fmt.Errorf("event %s was recorded without ops; %s is a structured or executable target that is undone and restored per entry only; put it back by hand",
+					ev.ID, cleanLine(f.Path))
+			}
+		}
+		return nil
+	}
+}
+
 // UndoHook undoes config.* events per target: for each op the present
 // value (the block, the whole file or the directory) is compared with the
 // op's after hash; equal, the event's Before snapshot is spliced back with
@@ -210,14 +230,8 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 			}
 		}
 		if len(ev.Ops) == 0 {
-			// Without ops there is no per-entry record: only plain files and
-			// blocks may be put back whole, never a structured or executable
-			// target (a stale or edited event must not write a hook).
-			for _, f := range ev.Files {
-				if !isHubFile(e, filepath.Clean(f.Path)) && structured(e, ds, f.Path) {
-					return history.UndoPlan{}, fmt.Errorf("event %s was recorded without ops; %s is a structured or executable target that is undone per entry only; put it back by hand",
-						ev.ID, cleanLine(f.Path))
-				}
+			if err := RestoreCheck(e, ds)(ev); err != nil {
+				return history.UndoPlan{}, err
 			}
 			return undoWholeFiles(ev, cur)
 		}

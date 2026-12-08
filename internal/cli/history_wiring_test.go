@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -438,5 +439,61 @@ func TestConfigUndoAndRestoreRefuseUntargetedPath(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(f); string(b) != "after\n" {
 		t.Fatalf("written: %q", b)
+	}
+}
+
+// Re-review M1 (CLI wiring): restore of a config event without ops never
+// writes a structured target.
+func TestConfigRestoreRefusesOpslessStructuredPath(t *testing.T) {
+	wsTestEnv(t)
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(dirs.Home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e, err := historyStore(dirs).Append("config.apply", "forged", []history.FileChange{
+		{Path: f, Before: []byte("{}\n"), After: []byte(`{"hooks": {}}`), BeforeExists: true, AfterExists: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runSplit(t, "history", "restore", e.ID); err == nil || !strings.Contains(err.Error(), "without ops") {
+		t.Fatalf("restore: %v", err)
+	}
+	if b, _ := os.ReadFile(f); string(b) != "{}\n" {
+		t.Fatalf("written: %q", b)
+	}
+}
+
+// Re-review M7: the lock wait of undo and restore ends when the command's
+// context is cancelled (Ctrl-C), not only after historyLockWait.
+func TestHistoryStoreLockWaitEndsOnCancel(t *testing.T) {
+	wsTestEnv(t)
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := historyLockWait
+	historyLockWait = time.Minute
+	t.Cleanup(func() { historyLockWait = old })
+	clock := confighub.LockPath(dirs)
+	if err := os.MkdirAll(filepath.Dir(clock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	release := holdLockChild(t, clock)
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := historyStoreCtx(ctx, dirs).Lock(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("lock: %v", err)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("waited %v", d)
 	}
 }

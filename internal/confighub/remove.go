@@ -17,6 +17,7 @@ import (
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/inventory"
+	"github.com/mrqwer/cairn/internal/ui"
 )
 
 // policyHas reports whether a record's policy names ref (any layer, any
@@ -100,7 +101,8 @@ func Remove(ctx context.Context, h Hub, ref Ref, hs history.Store) (Result, erro
 	}
 	if len(affected) > 0 {
 		nh, _ := Load(e)
-		p, err := BuildPlan(context.WithoutCancel(ctx), nh, Filter{})
+		// rm is explicit: its own removals are never a mistaken mass removal.
+		p, err := BuildPlan(context.WithoutCancel(ctx), nh, Filter{PruneAll: true})
 		if err != nil {
 			res.warn("output left as it is: " + safeMsg(err))
 		} else {
@@ -358,8 +360,16 @@ func (pl *planner) orphans(ds []Descriptor) []Step {
 		}
 	}
 	var out []Step
+	total, gone := map[string]bool{}, map[string]bool{}
+	var held []string
 	for _, en := range pl.owned.Entries {
-		if !isHubClass(en.Class) || produced[en.Path+"\x00"+en.Key] {
+		if !isHubClass(en.Class) {
+			continue
+		}
+		for _, rt := range policyRefs(en.Policy) {
+			total[rt[0]] = true
+		}
+		if produced[en.Path+"\x00"+en.Key] {
 			continue
 		}
 		present := false
@@ -369,11 +379,66 @@ func (pl *planner) orphans(ds []Descriptor) []Step {
 		if present {
 			continue
 		}
+		// An item of a layer that is not there (a profile renamed, not
+		// synced, misspelt) is unknown, not removed.
+		if l := pl.missingLayer(en.Policy); l != "" {
+			held = append(held, l)
+			pl.skip(en.Path, "kept: its hub layer "+l+" has no hub.toml", "restore the layer, or cairn config release <item>")
+			continue
+		}
 		if s, ok := pl.orphan(en, ds); ok {
 			out = append(out, s)
+			if s.Action == ActionRemove || s.Action == ActionRelease {
+				for _, rt := range policyRefs(en.Policy) {
+					if !pl.itemPresent(rt[0], rt[1]) {
+						gone[rt[0]] = true
+					}
+				}
+			}
+		}
+	}
+	if len(held) > 0 {
+		slices.Sort(held)
+		held = slices.Compact(held)
+		msg := fmt.Sprintf("output of the hub layer(s) %s is kept: the layer has no hub.toml (profile %q); restore it, or run cairn config release <item> to stop managing it",
+			strings.Join(held, ", "), pl.e.Profile)
+		pl.p.Problems = append(pl.p.Problems, Problem{File: hubFileName, Msg: ui.SafeLine(msg)})
+		pl.p.refuse = fmt.Errorf("%w: %s", ErrHubMissing, ui.SafeLine(msg))
+	}
+	if n := len(gone); n > 0 && !pl.f.PruneAll && (n == len(total) || 2*n > len(total)) {
+		msg := fmt.Sprintf("apply would remove the output of %d of %d managed items at once; nothing is removed without --prune-all (was hub.toml emptied or replaced by mistake?)", n, len(total))
+		for i := range out {
+			if out[i].Action == ActionRemove || out[i].Action == ActionRelease {
+				out[i].Action = ActionSkip
+				out[i].Rendering.Fix = "cairn config apply --prune-all"
+			}
+		}
+		pl.p.Problems = append(pl.p.Problems, Problem{File: hubFileName, Msg: msg})
+		if pl.p.refuse == nil {
+			pl.p.refuse = fmt.Errorf("%w: %s", ErrMassRemoval, msg)
 		}
 	}
 	return out
+}
+
+// missingLayer is the first layer named by a policy that the hub does not
+// have with an existing hub.toml ("" when all are there).
+func (pl *planner) missingLayer(policy string) string {
+	for _, k := range strings.Fields(policy) {
+		name, _, _ := strings.Cut(k, ":")
+		ok := false
+		for _, l := range pl.h.Layers {
+			if l.Name == name {
+				if st, err := os.Stat(l.File); err == nil && st.Mode().IsRegular() {
+					ok = true
+				}
+			}
+		}
+		if !ok {
+			return name
+		}
+	}
+	return ""
 }
 
 func (pl *planner) orphan(en inventory.Entry, ds []Descriptor) (Step, bool) {

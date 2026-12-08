@@ -133,6 +133,9 @@ type Filter struct {
 	Items     []Ref
 	Tools     []string
 	Overwrite []string
+	// PruneAll lets apply remove the output of every managed item, or of
+	// more than half of them, at once (the mass-removal safety net).
+	PruneAll bool
 }
 
 // Plan is the read-only result of BuildPlan.
@@ -141,6 +144,10 @@ type Plan struct {
 	Steps    []Step
 	Skipped  []Skipped
 	Problems []Problem
+
+	// refuse is why Apply must not run this plan at all (orphans held back
+	// by a missing layer or the mass-removal safety net).
+	refuse error
 }
 
 // managedFile is the ownership inventory below the state directory.

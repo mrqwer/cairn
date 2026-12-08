@@ -62,6 +62,9 @@ func newRig(t *testing.T) *rig {
 			ds := descs()
 			return func(p string) error { return confighub.CheckUndoPath(r.e, ds, p) }
 		}},
+		RestoreChecks: map[string]func(history.Event) error{"config.": func(ev history.Event) error {
+			return confighub.RestoreCheck(r.e, descs())(ev)
+		}},
 		Lock: confighub.WriterLock(e.XDG, time.Second),
 		UndoHooks: map[string]history.UndoHook{"config.": func(ev history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
 			return confighub.UndoHook(r.e, descs())(ev, cur)

@@ -28,7 +28,7 @@ func TestOrphanRemovedAdoptedReleased(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := r.hub("version = 1\n[context.base]\ntools = [\"claude\"]\n", nil)
-	p := r.plan(h, confighub.Filter{})
+	p := r.plan(h, confighub.Filter{PruneAll: true})
 	if len(p.Steps) < 3 {
 		t.Fatalf("plan:\n%s", dumpSteps(p))
 	}

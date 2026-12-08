@@ -291,7 +291,12 @@ conflict for that target only, with `cairn history restore` offered.
   settings, hooks or MCP servers exits 4; Task 11 removes this.
 - **A hub with errors removes nothing.** When a hub layer does not parse or an item fails
   validation, no output is planned for removal and `apply`/`rm` refuse until it is fixed: a
-  typo in `hub.toml` must never read as "every item was removed".
+  typo in `hub.toml` must never read as "every item was removed". A dangling `hub.toml` or
+  layer-directory symlink is such an error. Output recorded for a layer that is not there now
+  (a misspelt or unsynced profile) is kept and `apply` refuses, saying which layer.
+- **Mass removal needs `--prune-all`.** When an `apply` would remove the output of every
+  managed item, or of more than half of them, at once, nothing is removed and `apply` refuses,
+  naming `cairn config apply --prune-all`. Removing fewer items needs no flag.
 
 ## 9. Plan, status, drift, undo
 

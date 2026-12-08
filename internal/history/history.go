@@ -141,6 +141,11 @@ type Store struct {
 	// allows only paths a currently enabled target produces. They are
 	// loaded only then.
 	KindGuards map[string]GuardFunc
+	// RestoreChecks, keyed by event kind prefix, may refuse the Restore of
+	// a whole event of that kind (or of an undo or restore that reverted
+	// one) before anything is written: the config hub refuses an event
+	// recorded without ops on a structured or executable target.
+	RestoreChecks map[string]func(Event) error
 
 	kindRoots  []string             // the KindRoots in force (set by scoped)
 	kindGuards []func(string) error // the KindGuards in force (set by scoped)
@@ -712,9 +717,17 @@ func (s Store) Restore(id string) (Event, error) {
 	if err != nil {
 		return Event{}, err
 	}
-	s = s.scoped(s.originKind(e))
+	origin := s.originKind(e)
+	s = s.scoped(origin)
 	if e, err = s.checkPaths(e); err != nil {
 		return Event{}, err
+	}
+	for prefix, check := range s.RestoreChecks {
+		if prefix != "" && check != nil && strings.HasPrefix(origin, prefix) {
+			if err := check(e); err != nil {
+				return Event{}, err
+			}
+		}
 	}
 	var todo []FileChange
 	ch := make([]FileChange, 0, len(e.Files))

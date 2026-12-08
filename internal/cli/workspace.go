@@ -196,6 +196,12 @@ var hubBasesFn = hubHistoryBases
 // only by undo and restore), and then only paths a currently enabled
 // target produces (KindGuards); config.* events are undone per entry.
 func historyStore(d xdg.Dirs) history.Store {
+	return historyStoreCtx(context.Background(), d)
+}
+
+// historyStoreCtx is historyStore whose lock waits end when ctx is done
+// (Ctrl-C during undo or restore).
+func historyStoreCtx(ctx context.Context, d xdg.Dirs) history.Store {
 	// Finish records are history events too: their directory is allowed
 	// as configured now (an unreadable configuration allows the defaults only).
 	configured := ""
@@ -211,7 +217,7 @@ func historyStore(d xdg.Dirs) history.Store {
 	h := history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots, Confined: kroots,
 		KindRoots: map[string]history.RootsFunc{"config.": func() ([]string, error) { return hubBasesFn(d) }},
 		Lock: func() (func(), error) {
-			releaseHub, err := confighub.WriterLock(d, historyLockWait)()
+			releaseHub, err := confighub.WriterLockCtx(ctx, d, historyLockWait)()
 			if err != nil {
 				return nil, err
 			}
@@ -234,6 +240,10 @@ func historyStore(d xdg.Dirs) history.Store {
 		}
 	}
 	h.UndoHooks = map[string]history.UndoHook{"config.": hook}
+	h.RestoreChecks = map[string]func(history.Event) error{"config.": func(ev history.Event) error {
+		e, ds, _ := hubHistoryEnv(d)
+		return confighub.RestoreCheck(e, ds)(ev)
+	}}
 	return h
 }
 
