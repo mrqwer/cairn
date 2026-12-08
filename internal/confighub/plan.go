@@ -136,6 +136,9 @@ type Filter struct {
 	// PruneAll lets apply remove the output of every managed item, or of
 	// more than half of them, at once (the mass-removal safety net).
 	PruneAll bool
+	// NoOrphans leaves the removal of items gone from the hub out of the
+	// plan (set when the caller narrows by target path).
+	NoOrphans bool
 }
 
 // Plan is the read-only result of BuildPlan.
@@ -1159,9 +1162,13 @@ func (p Plan) Report(withDiff bool) Report {
 			})
 		}
 		rd := s.Rendering
-		for _, f := range []*string{&rd.Tool, &rd.Scope, &rd.Path, &rd.Key, &rd.Ownership, &rd.State, &rd.Fix} {
+		for _, f := range []*string{&rd.Tool, &rd.Scope, &rd.Key, &rd.Ownership, &rd.State} {
 			*f = cleanLine(*f)
 		}
+		// Paths and fix hints are built by cairn from the descriptors and
+		// directories: stripped of control characters, never masked, so a
+		// hint stays copy-pasteable. File contents (diffs) stay redacted.
+		rd.Path, rd.Fix = ui.SafeLine(rd.Path), ui.SafeLine(rd.Fix)
 		rd.Diff = ""
 		if withDiff && (s.hasBefore || s.hasAfter) && rd.State != StateInSync {
 			rd.Diff = cleanText(history.Diff(history.FileChange{
@@ -1172,7 +1179,7 @@ func (p Plan) Report(withDiff bool) Report {
 	}
 	sort.SliceStable(r.Items, func(i, j int) bool { return r.Items[i].ID < r.Items[j].ID })
 	for _, sk := range p.Skipped {
-		r.Skipped = append(r.Skipped, Skipped{Path: cleanLine(sk.Path), Reason: cleanLine(sk.Reason), Fix: cleanLine(sk.Fix)})
+		r.Skipped = append(r.Skipped, Skipped{Path: ui.SafeLine(sk.Path), Reason: cleanLine(sk.Reason), Fix: ui.SafeLine(sk.Fix)})
 	}
 	return r
 }

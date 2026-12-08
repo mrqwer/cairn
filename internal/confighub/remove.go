@@ -350,7 +350,7 @@ func (pl *planner) itemPresent(ref, tool string) bool {
 // skipped, never written: managed.json alone never licenses a write. Only
 // an unfiltered plan has orphans. They come first.
 func (pl *planner) orphans(ds []Descriptor) []Step {
-	if pl.f.Project != "" || len(pl.f.Items) > 0 || len(pl.f.Tools) > 0 {
+	if pl.f.NoOrphans || pl.f.Project != "" || len(pl.f.Items) > 0 || len(pl.f.Tools) > 0 {
 		return nil
 	}
 	produced := map[string]bool{}

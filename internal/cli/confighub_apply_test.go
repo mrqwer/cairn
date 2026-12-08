@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+
+	"github.com/mrqwer/cairn/internal/confighub"
 )
 
 const applyHub = "version = 1\n[context.base]\ntools = [\"claude\"]\n[skill.review]\ntools = [\"claude\"]\n"
@@ -118,7 +120,7 @@ func TestApplyAsksOnTerminal(t *testing.T) {
 	dir := applyEnv(t)
 	setTTY(t, true)
 	out, err := runHost(t, "n\n", "config", "apply")
-	if err != nil || !strings.Contains(out, "Apply these changes? [y/N]") || !strings.Contains(out, "+ Base") {
+	if err != nil || !strings.Contains(out, "Apply these changes? [y/N]") || !strings.Contains(out, "appends to your file") || !strings.Contains(out, "+ Base") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if got := readFile(t, filepath.Join(dir, ".claude", "CLAUDE.md")); got != "mine\n" {
@@ -140,8 +142,8 @@ func TestApplyNothingExit0(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := runHost(t, "", "config", "apply", "--yes")
-	if err != nil || !strings.Contains(out, "nothing to change") {
-		t.Fatalf("%v\n%s", err, out)
+	if err != nil || strings.Count(out, "nothing to") != 1 || !strings.Contains(out, "nothing to apply") {
+		t.Fatalf("one line expected: %v\n%s", err, out)
 	}
 }
 
@@ -315,22 +317,33 @@ func TestApplyJSONRedacted(t *testing.T) {
 	dir := applyEnv(t)
 	tok := "ghp_" + strings.Repeat("A1b2", 9)
 	hubPut(t, filepath.Join(hubDir(dir), "context", "base.md"), "Base\ntoken "+tok+"\n")
-	for _, args := range [][]string{{"config", "diff", "--json"}, {"config", "diff"}, {"config", "apply", "--yes", "--json"}} {
-		out, _ := runHost(t, "", args...)
-		if strings.Contains(out, tok) {
-			t.Fatalf("%v printed a token:\n%s", args, out)
-		}
-		if args[1] == "diff" && len(args) == 2 && !strings.Contains(out, "token [redacted]") {
-			t.Fatalf("the diff must show the line with the secret masked:\n%s", out)
-		}
+	d, err := runHost(t, "", "config", "diff")
+	if err != nil || strings.Contains(d, tok) || !strings.Contains(d, "token [redacted]") {
+		t.Fatalf("the diff must show the secret line masked: %v\n%s", err, d)
+	}
+	dj, err := runHost(t, "", "config", "diff", "--json")
+	if err != nil || strings.Contains(dj, tok) || !strings.Contains(dj, "token [redacted]") {
+		t.Fatalf("%v\n%s", err, dj)
 	}
 	out, err := runHost(t, "", "config", "apply", "--yes", "--json")
-	var got struct {
-		Written []map[string]any `json:"written"`
-		Skipped []map[string]any `json:"skipped"`
+	if err != nil || strings.Contains(out, tok) {
+		t.Fatalf("%v\n%s", err, out)
 	}
-	if jerr := json.Unmarshal([]byte(out), &got); jerr != nil {
-		t.Fatalf("%v %v\n%s", err, jerr, out)
+	var got struct {
+		Plan struct {
+			Items []struct{ Renderings []struct{ Diff string } }
+		}
+		Written []map[string]any `json:"written"`
+	}
+	if jerr := json.Unmarshal([]byte(out), &got); jerr != nil || len(got.Written) == 0 || len(got.Plan.Items) == 0 {
+		t.Fatalf("%v\n%s", jerr, out)
+	}
+	for _, it := range got.Plan.Items {
+		for _, r := range it.Renderings {
+			if strings.Contains(r.Diff, tok) {
+				t.Fatal("diff in json leaks")
+			}
+		}
 	}
 }
 
@@ -354,15 +367,126 @@ func TestApplyJSONShape(t *testing.T) {
 func TestApplyErrorQuotingFileIsRedacted(t *testing.T) {
 	dir, _ := hubTestEnv(t)
 	tok := "ghp_" + strings.Repeat("Z9y8", 9)
-	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), "version = 1\n[mcp.x\nenv = \""+tok+"\n")
-	for _, args := range [][]string{{"config", "apply", "--yes"}, {"config", "diff"}, {"config", "rm", "--yes", "mcp.x"}} {
+	// The token sits on the failing line (3), which the parser rejects.
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), "version = 1\n[mcp.x]\nenv = \""+tok+"\n")
+	for _, args := range [][]string{{"config", "apply", "--yes"}, {"config", "diff"}, {"config", "rm", "--yes", "mcp.x"}, {"config", "release", "--yes", "mcp.x"}} {
 		out, err := runHost(t, "", args...)
-		if err == nil {
+		if err == nil && args[1] != "release" {
 			t.Fatalf("%v must fail:\n%s", args, out)
 		}
-		if strings.Contains(out+err.Error(), tok) {
+		all := out
+		if err != nil {
+			all += err.Error()
+		}
+		if strings.Contains(all, tok) {
 			t.Fatalf("%v leaked a token: %v\n%s", args, err, out)
 		}
+		if args[1] != "release" && !strings.Contains(all, "hub.toml:3") {
+			t.Fatalf("%v: the failing line is not named:\n%s", args, all)
+		}
+	}
+}
+
+func TestDiffTargetInsideAndUnknown(t *testing.T) {
+	dir := applyEnv(t)
+	if _, err := runHost(t, "", "config", "apply", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	skill := filepath.Join(dir, ".claude", "skills", "review", "SKILL.md")
+	hubPut(t, skill, skillBody+"my edit\n")
+	out, err := runHost(t, "", "config", "diff", skill, "--exit-code")
+	if hubExit(err) != 3 || strings.Contains(out, "nothing to change") {
+		t.Fatalf("a file inside a target selects it: %v\n%s", err, out)
+	}
+	if out, err := runHost(t, "", "config", "diff", filepath.Join(dir, ".claude", "nowhere"), "--exit-code"); hubExit(err) != 1 || err == nil || !strings.Contains(err.Error(), "no target at") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if _, err := runHost(t, "", "config", "diff", "CLAUDE.md"); err == nil {
+		t.Fatal("a bare word is an item name; unknown is an error")
+	}
+	if _, err := runHost(t, "", "config", "apply", "--yes", "--exit-code"); err == nil || !strings.Contains(err.Error(), "--exit-code") {
+		t.Fatalf("apply must reject --exit-code: %v", err)
+	}
+}
+
+func TestApplyRemovalsAndOrphansUnderFilter(t *testing.T) {
+	dir := applyEnv(t)
+	if _, err := runHost(t, "", "config", "apply", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	skillDir := filepath.Join(dir, ".claude", "skills", "review")
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), "version = 1\n[context.base]\ntools = [\"claude\"]\n")
+	// A filter never removes what is gone from the hub.
+	if out, err := runHost(t, "", "config", "apply", "--yes", "--tool", "claude"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if _, err := os.Stat(skillDir); err != nil {
+		t.Fatalf("a filtered apply removed an orphan: %v", err)
+	}
+	if _, err := runHost(t, "", "config", "apply", "--yes", "--target", filepath.Join(dir, ".claude", "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(skillDir); err != nil {
+		t.Fatalf("--target removed an orphan: %v", err)
+	}
+	out, err := runHost(t, "", "config", "apply", "--yes")
+	if err != nil || !strings.Contains(out, "removed ") || strings.Contains(out, "wrote ") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestApplyFixHintCopyPasteableWithRandomHome(t *testing.T) {
+	base, _ := hubTestEnv(t)
+	home := filepath.Join(base, "Q7xK2pLm9ZrT4vWb8N3c")
+	t.Setenv("HOME", home)
+	for env, sub := range map[string]string{"XDG_CONFIG_HOME": "config", "XDG_STATE_HOME": "state", "XDG_DATA_HOME": "data", "XDG_CACHE_HOME": "cache", "XDG_RUNTIME_DIR": "run"} {
+		t.Setenv(env, filepath.Join(home, sub))
+	}
+	hubPut(t, filepath.Join(hubDir(home), "hub.toml"), applyHub)
+	hubPut(t, filepath.Join(hubDir(home), "context", "base.md"), "Base\n")
+	hubPut(t, filepath.Join(hubDir(home), "skills", "review", "SKILL.md"), skillBody)
+	hubPut(t, filepath.Join(home, ".claude", "CLAUDE.md"), "mine\n")
+	if _, err := runHost(t, "", "config", "apply", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	skillDir := filepath.Join(home, ".claude", "skills", "review")
+	hubPut(t, filepath.Join(skillDir, "SKILL.md"), "edited\n")
+	out, _ := runHost(t, "", "config", "diff")
+	if strings.Contains(out, "[redacted]") && strings.Contains(out, "fix:") && !strings.Contains(out, "fix: cairn config apply --overwrite "+skillDir) {
+		t.Fatalf("fix hint masked:\n%s", out)
+	}
+	if !strings.Contains(out, "fix: cairn config apply --overwrite "+skillDir) {
+		t.Fatalf("no copy-pasteable fix:\n%s", out)
+	}
+	j, _ := runHost(t, "", "config", "diff", "--json")
+	if !strings.Contains(j, `"path": "`+skillDir+`"`) && !strings.Contains(j, `"path":"`+skillDir+`"`) {
+		t.Fatalf("json path masked:\n%s", j)
+	}
+	// The printed hint works as typed.
+	if out, err := runHost(t, "", "config", "apply", "--yes", "--overwrite", skillDir); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestUndoConfigPrintsConfigCommand(t *testing.T) {
+	applyEnv(t)
+	if _, err := runHost(t, "", "config", "apply", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runHost(t, "", "undo")
+	if err != nil || !strings.Contains(out, "cairn config apply") || strings.Contains(out, "Run: cairn apply") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestRmJSONHasNoNullArrays(t *testing.T) {
+	applyEnv(t)
+	if _, err := runHost(t, "", "config", "apply", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runHost(t, "", "config", "rm", "--yes", "--json", "skill.review")
+	if err != nil || strings.Contains(out, "null") {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }
 
@@ -446,5 +570,23 @@ func TestConfigApplyHelpSaysWhatItWrites(t *testing.T) {
 		if !strings.Contains(out, "history") && c != "diff" {
 			t.Errorf("%s help does not mention history", c)
 		}
+	}
+}
+
+func TestFinishApplyExitMapping(t *testing.T) {
+	cmd := NewRootCmd()
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+	o := &applyOpts{}
+	view := hubStatusJSON{}
+	if err := finishApply(cmd, o, view, confighub.Result{Interrupted: true}, false, true); hubExit(err) != 130 {
+		t.Fatalf("interrupted: %v", err)
+	}
+	if err := finishApply(cmd, o, view, confighub.Result{Skipped: []confighub.Rendering{{Path: "/x", State: "edited"}}}, false, false); hubExit(err) != 4 {
+		t.Fatalf("skipped: %v", err)
+	}
+	if err := finishApply(cmd, o, view, confighub.Result{}, true, false); err != nil {
+		t.Fatalf("unchanged: %v", err)
 	}
 }

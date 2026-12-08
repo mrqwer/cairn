@@ -21,6 +21,7 @@ import (
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/inventory"
+	"github.com/mrqwer/cairn/internal/ui"
 )
 
 var (
@@ -103,6 +104,9 @@ type Result struct {
 	Skipped     []Rendering
 	Warnings    []string
 	Interrupted bool
+	// Removed and Released are the written renderings (also in Written)
+	// that were deleted or only released rather than written.
+	Removed, Released []Rendering
 }
 
 // Test seams.
@@ -277,14 +281,14 @@ func Apply(ctx context.Context, p Plan, hs history.Store, a Approver) (Result, e
 		if firstAppend(g, inv) {
 			ok := false
 			if a != nil {
-				q := fmt.Sprintf("Add cairn's managed block to %s, a file cairn did not create?", cleanLine(g.path))
+				q := fmt.Sprintf("Add cairn's managed block to %s, a file cairn did not create?", ui.SafeLine(g.path))
 				if ok, err = a.Confirm(ctx, q); err != nil {
 					return res, err
 				}
 			}
 			if !ok {
 				res.skip(g, StatePending)
-				res.warn("not confirmed: " + cleanLine(g.path))
+				res.warn("not confirmed: " + ui.SafeLine(g.path))
 				continue
 			}
 		}
@@ -433,6 +437,12 @@ func run(ctx context.Context, e Env, inv *inventory.Inventory, gs []*group, res 
 		} else {
 			for _, s := range g.steps {
 				res.Written = append(res.Written, s.Rendering)
+				switch g.action {
+				case ActionRemove:
+					res.Removed = append(res.Removed, s.Rendering)
+				case ActionRelease:
+					res.Released = append(res.Released, s.Rendering)
+				}
 			}
 		}
 		files = append(files, o.files...)

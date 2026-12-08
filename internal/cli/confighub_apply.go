@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/internal/confighub/mdblock"
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/ui"
 )
@@ -43,7 +44,7 @@ func (a cliApprover) Confirm(ctx context.Context, q string) (bool, error) {
 	if !a.tty {
 		return false, nil
 	}
-	return ask(ctx, a.cmd.InOrStdin(), a.cmd.OutOrStdout(), safe(q))
+	return ask(ctx, a.cmd.InOrStdin(), a.cmd.OutOrStdout(), ui.SafeLine(q))
 }
 
 // redactedError is an error whose text is one line, stripped of control
@@ -91,7 +92,7 @@ func (o *applyOpts) flags(cmd *cobra.Command, apply bool) {
 	cmd.Flags().StringArrayVar(&o.targets, "target", nil, "only this target file or directory; repeatable")
 	cmd.Flags().StringArrayVar(&o.overwrite, "overwrite", nil, "replace this edited or missing target file (the plan lists it first); repeatable")
 	cmd.Flags().BoolVar(&o.dryRun, "dry-run", false, "show the plan and change nothing (same as `config diff`)")
-	cmd.Flags().BoolVar(&o.yes, "yes", false, "skip the confirmation (never trusts executables, overwrites or prunes)")
+	cmd.Flags().BoolVar(&o.yes, "yes", false, "skip the confirmation, and accept appending a block to a file cairn did not create (never trusts executables, overwrites or prunes)")
 	cmd.Flags().BoolVar(&o.pruneAll, "prune-all", false, "allow removing the output of every, or of more than half of the, managed items")
 }
 
@@ -129,7 +130,7 @@ func (he *hubEnv) parseItem(s string) (confighub.Ref, error) {
 // filter turns the flags into the engine's Filter and the target paths
 // that narrow the plan afterwards.
 func (o *applyOpts) filter(he *hubEnv) (confighub.Filter, []string, error) {
-	f := confighub.Filter{Project: o.project, PruneAll: o.pruneAll, Tools: slices.Clone(o.tools)}
+	f := confighub.Filter{Project: o.project, PruneAll: o.pruneAll, Tools: slices.Clone(o.tools), NoOrphans: len(o.targets) > 0}
 	for _, s := range o.items {
 		ref, err := he.parseItem(s)
 		if err != nil {
@@ -152,26 +153,48 @@ func (o *applyOpts) filter(he *hubEnv) (confighub.Filter, []string, error) {
 	return f, targets, nil
 }
 
-// narrow keeps the steps of the given target paths (all with none).
-func narrow(p confighub.Plan, targets []string) confighub.Plan {
+// covers reports whether target path t selects the rendering at path rp: the
+// same path, a path inside it (a file of a skill directory) or one below t.
+func covers(rp, t string) bool {
+	return rp == t || strings.HasPrefix(t, rp+"/") || strings.HasPrefix(rp, t+"/")
+}
+
+// narrow keeps the steps of the given target paths (all with none). A path
+// that selects no target is an error: it must never read as "in sync".
+func narrow(p confighub.Plan, targets []string) (confighub.Plan, error) {
 	if len(targets) == 0 {
-		return p
+		return p, nil
+	}
+	matched := map[string]bool{}
+	hit := func(rp string) bool {
+		ok := false
+		for _, t := range targets {
+			if covers(rp, t) {
+				matched[t], ok = true, true
+			}
+		}
+		return ok
 	}
 	var steps []confighub.Step
 	for _, s := range p.Steps {
-		if slices.Contains(targets, s.Rendering.Path) {
+		if hit(s.Rendering.Path) {
 			steps = append(steps, s)
 		}
 	}
 	p.Steps = steps
 	var sk []confighub.Skipped
 	for _, s := range p.Skipped {
-		if slices.Contains(targets, s.Path) {
+		if hit(s.Path) {
 			sk = append(sk, s)
 		}
 	}
 	p.Skipped = sk
-	return p
+	for _, t := range targets {
+		if !matched[t] {
+			return p, fmt.Errorf("no target at %s (see: cairn config status)", ui.SafeLine(t))
+		}
+	}
+	return p, nil
 }
 
 func hubActionable(s confighub.Step) bool {
@@ -210,7 +233,7 @@ func planProblems(cmd *cobra.Command, he *hubEnv, p confighub.Plan, quiet bool) 
 // printPlan shows what apply would do: one line per differing target with
 // its fix hint and redacted diff, the user-written files an overwrite would
 // replace, the paths the plan cannot touch, and the counts.
-func printPlan(cmd *cobra.Command, p confighub.Plan, rep confighub.Report) (differs bool) {
+func printPlan(cmd *cobra.Command, p confighub.Plan, rep confighub.Report, quietNone bool) (differs bool) {
 	counts := map[string]int{}
 	for _, it := range rep.Items {
 		for _, r := range it.Renderings {
@@ -229,8 +252,13 @@ func printPlan(cmd *cobra.Command, p confighub.Plan, rep confighub.Report) (diff
 		}
 	}
 	for _, s := range p.Steps {
+		if s.Action == confighub.ActionWrite && s.Rendering.Ownership == "block" && s.Current.Exists {
+			if b, err := mdblock.Find(s.Current.Data); err == nil && !b.Found {
+				cmd.Printf("appends to your file: %s\n", ui.SafeLine(targetText(s.Rendering.Path, s.Rendering.Key)))
+			}
+		}
 		if s.Action == confighub.ActionWrite && (s.Rendering.State == confighub.StateEdited || s.Rendering.State == confighub.StateMissing) {
-			cmd.Printf("replaces your edits: %s\n", safe(targetText(s.Rendering.Path, s.Rendering.Key)))
+			cmd.Printf("replaces your edits: %s\n", ui.SafeLine(targetText(s.Rendering.Path, s.Rendering.Key)))
 		}
 	}
 	for _, sk := range rep.Skipped {
@@ -240,7 +268,9 @@ func printPlan(cmd *cobra.Command, p confighub.Plan, rep confighub.Report) (diff
 		}
 	}
 	if !differs {
-		cmd.Println("nothing to change")
+		if !quietNone {
+			cmd.Println("nothing to change")
+		}
 		return false
 	}
 	cmd.Println(confighub.CountsLine(counts))
@@ -258,7 +288,7 @@ func checkOverwrites(p confighub.Plan, paths []string) error {
 			}
 		}
 		if !ok {
-			return fmt.Errorf("--overwrite %s: no edited or missing target there that cairn can replace (see: cairn config diff)", safe(path))
+			return fmt.Errorf("--overwrite %s: no edited or missing target there that cairn can replace (see: cairn config diff)", ui.SafeLine(path))
 		}
 	}
 	return nil
@@ -295,11 +325,15 @@ func buildApplyPlan(cmd *cobra.Command, o *applyOpts, item string) (*hubEnv, con
 		planProblems(cmd, he, p, false)
 		return nil, p, hubFail(confighub.ErrHubInvalid)
 	}
-	return he, narrow(p, targets), nil
+	p, err = narrow(p, targets)
+	if err != nil {
+		return nil, p, err
+	}
+	return he, p, nil
 }
 
 type applyJSON struct {
-	Plan        hubStatusJSON         `json:"plan"`
+	Plan        *hubStatusJSON        `json:"plan,omitempty"`
 	Written     []confighub.Rendering `json:"written"`
 	Skipped     []confighub.Rendering `json:"skipped"`
 	Warnings    []string              `json:"warnings"`
@@ -311,9 +345,10 @@ type applyJSON struct {
 func cleanRenderings(rs []confighub.Rendering) []confighub.Rendering {
 	out := []confighub.Rendering{}
 	for _, r := range rs {
-		for _, f := range []*string{&r.Tool, &r.Scope, &r.Path, &r.Key, &r.Ownership, &r.State, &r.Fix} {
+		for _, f := range []*string{&r.Tool, &r.Scope, &r.Key, &r.Ownership, &r.State} {
 			*f = safe(*f)
 		}
+		r.Path, r.Fix = ui.SafeLine(r.Path), ui.SafeLine(r.Fix)
 		r.Diff = ""
 		out = append(out, r)
 	}
@@ -355,10 +390,14 @@ func newConfigApplyCmd() *cobra.Command {
 			"mode 0600, below the state directory) and one `config.apply` event in the history, so\n" +
 			"`cairn undo` restores the files. Nothing else is touched.\n\n" +
 			"The plan and its redacted diff are shown first, without any lock; then you confirm\n" +
-			"(`--yes` skips only that question: it never trusts an executable, never overwrites and never\n" +
-			"prunes). Without a terminal and without --yes it refuses. Edited or missing targets are\n" +
+			"(`--yes` skips that question and accepts appending a block to a file cairn did not create,\n" +
+			"which the plan lists as \"appends to your file\"; it never trusts an executable, never overwrites\n" +
+			"and never prunes). Without a terminal and without --yes it refuses. Edited or missing targets are\n" +
 			"skipped unless named by --overwrite PATH, which the plan then lists as replacing your edits.\n" +
-			"Removing the output of every, or more than half of the, managed items needs --prune-all.\n\n" +
+			"Removing the output of every, or more than half of the, managed items needs --prune-all.\n" +
+			"A target path (a file inside a skill directory also selects it) that matches nothing is an error.\n" +
+			"With --item, --tool or --target the output of items gone from the hub is not removed; only an\n" +
+			"unfiltered apply does that.\n\n" +
 			"Exit codes: 0 done or nothing to change, 1 error, 4 some target was skipped, 130 interrupted.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return runApply(cmd, &o, "") },
@@ -369,6 +408,9 @@ func newConfigApplyCmd() *cobra.Command {
 
 func runApply(cmd *cobra.Command, o *applyOpts, item string) error {
 	ctx := ctxOf(cmd)
+	if o.exitCode && !o.dryRun {
+		return errors.New("--exit-code applies to `config diff` and `config apply --dry-run`; apply reports skipped targets with exit 4")
+	}
 	he, p, err := buildApplyPlan(cmd, o, item)
 	if err != nil {
 		return err
@@ -391,7 +433,7 @@ func runApply(cmd *cobra.Command, o *applyOpts, item string) error {
 				return err
 			}
 		} else {
-			printPlan(cmd, p, rep)
+			printPlan(cmd, p, rep, false)
 		}
 		if hasErr {
 			return errors.New("the hub has problems")
@@ -403,7 +445,7 @@ func runApply(cmd *cobra.Command, o *applyOpts, item string) error {
 	}
 	tty := hubStdinTTY(cmd) && !o.asJSON
 	if !o.asJSON {
-		printPlan(cmd, p, rep)
+		printPlan(cmd, p, rep, true)
 	}
 	todo := slices.ContainsFunc(p.Steps, hubActionable)
 	if todo && !o.yes {
@@ -424,7 +466,7 @@ func runApply(cmd *cobra.Command, o *applyOpts, item string) error {
 	if err != nil && !unchanged && !res.Interrupted && ctx.Err() == nil {
 		return hubFail(err)
 	}
-	stop := res.Interrupted || ctx.Err() != nil
+	stop := res.Interrupted || (err != nil && !unchanged && ctx.Err() != nil)
 	return finishApply(cmd, o, view, res, unchanged, stop)
 }
 
@@ -443,7 +485,7 @@ func finishApply(cmd *cobra.Command, o *applyOpts, view hubStatusJSON, res confi
 		cmd.PrintErrln("warning: " + safe(w))
 	}
 	if o.asJSON {
-		out := applyJSON{Plan: view, Written: cleanRenderings(res.Written), Skipped: cleanRenderings(res.Skipped),
+		out := applyJSON{Plan: &view, Written: cleanRenderings(res.Written), Skipped: cleanRenderings(res.Skipped),
 			Warnings: []string{}, Event: safe(res.Event.ID), Interrupted: stop, Unchanged: unchanged && len(res.Skipped) == 0}
 		for _, w := range res.Warnings {
 			out.Warnings = append(out.Warnings, safe(w))
@@ -457,7 +499,7 @@ func finishApply(cmd *cobra.Command, o *applyOpts, view hubStatusJSON, res confi
 		case res.Event.ID != "":
 			cmd.Printf("recorded as %s; to go back: cairn undo\n", safe(res.Event.ID))
 		case unchanged && len(res.Skipped) == 0:
-			cmd.Println("nothing to change")
+			cmd.Println("nothing to apply")
 		}
 	}
 	switch {
@@ -470,13 +512,28 @@ func finishApply(cmd *cobra.Command, o *applyOpts, view hubStatusJSON, res confi
 }
 
 func printResult(cmd *cobra.Command, res confighub.Result) {
+	key := func(r confighub.Rendering) string { return r.Path + "\x00" + r.Key }
+	gone, freed := map[string]bool{}, map[string]bool{}
+	for _, r := range res.Removed {
+		gone[key(r)] = true
+	}
+	for _, r := range res.Released {
+		freed[key(r)] = true
+	}
 	for _, r := range res.Written {
-		cmd.Printf("wrote %s\n", safe(targetText(r.Path, r.Key)))
+		verb := "wrote"
+		switch {
+		case gone[key(r)]:
+			verb = "removed"
+		case freed[key(r)]:
+			verb = "released"
+		}
+		cmd.Printf("%s %s\n", verb, ui.SafeLine(targetText(r.Path, r.Key)))
 	}
 	for _, r := range res.Skipped {
-		line := fmt.Sprintf("skipped %s: %s", safe(targetText(r.Path, r.Key)), safe(r.State))
+		line := fmt.Sprintf("skipped %s: %s", ui.SafeLine(targetText(r.Path, r.Key)), safe(r.State))
 		if r.Fix != "" {
-			line += " — fix: " + safe(r.Fix)
+			line += " — fix: " + ui.SafeLine(r.Fix)
 		}
 		cmd.Println(line)
 	}
@@ -638,7 +695,7 @@ func newConfigReleaseCmd() *cobra.Command {
 // finishItem reports a rm or release and maps the outcome to the exit code.
 func finishItem(cmd *cobra.Command, asJSON bool, verb string, res confighub.Result, err error, ctx context.Context) error {
 	unchanged := errors.Is(err, confighub.ErrUnchanged)
-	stop := res.Interrupted || ctx.Err() != nil
+	stop := res.Interrupted || (err != nil && !unchanged && ctx.Err() != nil)
 	if err != nil && !unchanged && !stop {
 		return hubFail(err)
 	}
@@ -655,16 +712,7 @@ func finishItem(cmd *cobra.Command, asJSON bool, verb string, res confighub.Resu
 			return err
 		}
 	} else {
-		for _, r := range res.Written {
-			cmd.Printf("%s %s\n", verb, safe(targetText(r.Path, r.Key)))
-		}
-		for _, r := range res.Skipped {
-			line := fmt.Sprintf("skipped %s: %s", safe(targetText(r.Path, r.Key)), safe(r.State))
-			if r.Fix != "" {
-				line += " — fix: " + safe(r.Fix)
-			}
-			cmd.Println(line)
-		}
+		printResult(cmd, res)
 		printItemDone(cmd, verb, res.Event, unchanged)
 	}
 	switch {

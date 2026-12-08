@@ -107,11 +107,12 @@ func newHistoryCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			restoring, _ := s.Get(args[0])
 			e, err := s.Restore(args[0])
 			if err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "restored (event %s): %s\nRun: cairn apply   (config only; tmux was not changed)\n", e.ID, ui.SafeLine(e.Summary))
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "restored (event %s): %s\n%s\n", e.ID, ui.SafeLine(e.Summary), nextStep(restoring.Kind))
 			return nil
 		},
 	})
@@ -204,7 +205,7 @@ func newUndoCmd() *cobra.Command {
 			case err != nil:
 				return err
 			}
-			_, _ = fmt.Fprintf(out, "%s\nRun: cairn apply   (config only; tmux was not changed)\n", ui.SafeLine(e.Summary))
+			_, _ = fmt.Fprintf(out, "%s\n%s\n", ui.SafeLine(e.Summary), nextStep(undoing.Kind))
 			if undoing.Kind == "task.new" {
 				afterTaskUndo(cmd, undoing, force)
 			}
@@ -220,4 +221,14 @@ func newUndoCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "for a task new: also remove ignored files in its worktree (listed)")
 	return cmd
+}
+
+// nextStep is the command that follows an undo or restore: the config hub's
+// events are re-applied with cairn config apply, every other kind with
+// cairn apply.
+func nextStep(kind string) string {
+	if strings.HasPrefix(kind, "config.") {
+		return "To apply the hub again: cairn config apply   (config only; tmux was not changed)"
+	}
+	return "Run: cairn apply   (config only; tmux was not changed)"
 }
