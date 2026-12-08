@@ -37,16 +37,32 @@ const (
 )
 
 // Desired is what one target should hold. Bytes is a whole file or a
-// Markdown block (markers included); Value an entry's target-shaped value
-// (NeedsRefs while references cannot be rendered yet); Dir the files of a
-// skill directory by slash-separated relative name. Exists is false when
-// nothing is rendered (unsupported, disabled, unresolved).
+// Markdown block (markers included); for a block, Block is true and Inner
+// is the text between the marker lines (what mdblock.Put takes; write it
+// with PutBlock, never by passing Bytes to Put). Value is an entry's
+// target-shaped value (NeedsRefs while references cannot be rendered yet);
+// Dir the files of a skill directory by slash-separated relative name.
+// Exists is false when nothing is rendered (unsupported, disabled,
+// unresolved).
 type Desired struct {
 	Resolved Resolved
 	Bytes    []byte
+	Inner    []byte
+	Block    bool
 	Value    any
 	Dir      map[string][]byte
 	Exists   bool
+}
+
+// PutBlock writes d's managed block into doc with mdblock.Put and returns
+// what Put added outside the block (keep it with the ownership record for
+// mdblock.Remove). d must be a rendered block; the bytes of the block in
+// the result are d.Bytes in doc's line endings.
+func PutBlock(doc []byte, d Desired) ([]byte, mdblock.Sep, error) {
+	if !d.Block || !d.Exists {
+		return nil, mdblock.Sep{}, errors.New("not a rendered Markdown block")
+	}
+	return mdblock.Put(doc, d.Inner)
 }
 
 // NeedsRefs marks an entry whose env or headers hold references: its value
@@ -64,8 +80,9 @@ type section struct {
 }
 
 // renderBlock joins the sections, contexts first, each group in (order,
-// id) order, between the begin and end markers.
-func renderBlock(secs []section) []byte {
+// id) order, between the begin and end markers; it returns the block and
+// the text between its marker lines.
+func renderBlock(secs []section) (block, inner []byte) {
 	sort.SliceStable(secs, func(i, j int) bool {
 		a, b := secs[i], secs[j]
 		if a.rule != b.rule {
@@ -76,13 +93,20 @@ func renderBlock(secs []section) []byte {
 		}
 		return a.id < b.id
 	})
+	inner = blockInner(secs)
+	block = make([]byte, 0, len(BeginMarker)+len(EndMarker)+2+len(inner))
+	block = append(append(block, BeginMarker+"\n"...), inner...)
+	return append(block, EndMarker+"\n"...), inner
+}
+
+// blockInner is the text between the markers: each section's marker line
+// and body.
+func blockInner(secs []section) []byte {
 	var b bytes.Buffer
-	b.WriteString(BeginMarker + "\n")
 	for _, s := range secs {
 		b.WriteString(SectionMarker(s.id) + "\n")
 		b.Write(textBody(s.body))
 	}
-	b.WriteString(EndMarker + "\n")
 	return b.Bytes()
 }
 

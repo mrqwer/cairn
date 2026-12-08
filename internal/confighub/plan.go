@@ -446,7 +446,7 @@ func (pl *planner) renderBlocks(units []*unit) {
 			}
 			secs = append(secs, section{id: id, order: u.it.Order, body: b, rule: u.fold})
 		}
-		block := renderBlock(secs)
+		block, inner := renderBlock(secs)
 		warned := map[string]bool{}
 		for _, u := range g {
 			if msg, bad := fail[u.it.Ref.String()]; bad {
@@ -454,7 +454,7 @@ func (pl *planner) renderBlocks(units []*unit) {
 				u.desired = &Desired{Resolved: u.r}
 				continue
 			}
-			u.desired = &Desired{Resolved: u.r, Bytes: block, Exists: true}
+			u.desired = &Desired{Resolved: u.r, Bytes: block, Inner: inner, Block: true, Exists: true}
 			if mx := u.t.ContextMaxBytes; mx > 0 && len(block) > mx && !warned[u.tool] {
 				warned[u.tool] = true
 				pl.p.Problems = append(pl.p.Problems, Problem{File: ui.SafeLine(u.r.Abs), Warn: true,
