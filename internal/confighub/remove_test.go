@@ -201,3 +201,43 @@ func TestRemoveHubItemLines(t *testing.T) {
 		t.Fatal("inline table cut")
 	}
 }
+
+// config rm cuts the item's table run out of hub.toml through tomledit:
+// comments, blank lines, multi-line values and CRLF elsewhere stay byte
+// for byte; an item declared inline is refused with its line.
+func TestRmEditsHubTomlSurgically(t *testing.T) {
+	const hubTOML = "version = 1 # schema\n# my hub\n[context.base]   # shared\ntools = [\n  \"claude\", # the main one\n]\n\n" +
+		"# style rules, see rules/style.md\n[rule.style]\ntools = [\"agy\"]\n# a note inside the item\n\n" +
+		"# demo skill below\n[skill.demo]\ntools = [\"claude\"]\n\n# trailing comment\n"
+	r := newRig(t)
+	h := r.hub(hubTOML, rigFiles)
+	if _, err := r.apply(confighub.Filter{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	res, err := confighub.Remove(context.Background(), h, confighub.Ref{Kind: "rule", ID: "style"}, r.hs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(hubTOML, "[rule.style]\ntools = [\"agy\"]\n# a note inside the item\n\n", "", 1)
+	if got := readS(t, filepath.Join(userHub(r.e), "hub.toml")); got != want {
+		t.Fatalf("hub.toml after rm:\n%q\nwant\n%q", got, want)
+	}
+	if exists(r.ruleFile()) || res.Event.Kind != "config.rm" {
+		t.Fatal("output not removed")
+	}
+
+	crlfHub := strings.ReplaceAll(hubTOML, "\n", "\r\n")
+	got, err := confighub.RemoveHubItem([]byte(crlfHub), confighub.Ref{Kind: "skill", ID: "demo"})
+	if err != nil || string(got) != strings.Replace(crlfHub, "[skill.demo]\r\ntools = [\"claude\"]\r\n\r\n", "", 1) {
+		t.Fatalf("CRLF: %v\n%q", err, got)
+	}
+	got, err = confighub.RemoveHubItem([]byte("version = 1\n[setting.codex]\nmodel = \"m\" # mine\nnotify = [\n  \"a\",\n]\n"),
+		confighub.Ref{Kind: "setting", Tool: "codex", ID: "notify"})
+	if err != nil || string(got) != "version = 1\n[setting.codex]\nmodel = \"m\" # mine\n" {
+		t.Fatalf("multi-line setting: %v\n%q", err, got)
+	}
+	_, err = confighub.RemoveHubItem([]byte("version = 1\n\nmcp.gh = { command = \"gh\" }\n"), confighub.Ref{Kind: "mcp", ID: "gh"})
+	if !errors.Is(err, confighub.ErrNotSurgical) || !strings.Contains(err.Error(), "line 3") {
+		t.Fatalf("inline item: %v", err)
+	}
+}

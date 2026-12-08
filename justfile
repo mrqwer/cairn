@@ -8,6 +8,7 @@ test:
 perf:
     CAIRN_PERF=1 go test -count=1 -v -run 'Perf|LargeInputStaysFast' ./internal/knowledge/ ./internal/agents/index/
     CAIRN_PERF=1 go test -tags e2e -count=1 -v -run KnowledgeGeneratedVault5000 ./internal/e2e/
+    CAIRN_PERF=1 go test -count=1 -v -run 'LargeDocLinear|HugeArrayElemEdit' ./internal/confighub/jsonedit/ ./internal/confighub/tomledit/
 
 lint:
     golangci-lint run

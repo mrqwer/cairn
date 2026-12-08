@@ -1,19 +1,16 @@
 package confighub
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"reflect"
 	"slices"
 	"strings"
 
-	"github.com/pelletier/go-toml/v2"
-
 	"github.com/mrqwer/cairn/internal/confighub/mdblock"
+	"github.com/mrqwer/cairn/internal/confighub/tomledit"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/inventory"
@@ -32,11 +29,11 @@ func policyHas(policy, ref string) bool {
 }
 
 // Remove is config rm: under the confighub lock the item is cut from its
-// layer's hub.toml (the block-of-lines remover, checked by parsing before
-// and after), the hub is reloaded and planned, and every target the item
-// owned is brought in line: created files and skill directories deleted,
-// blocks removed (or rewritten without the item's section), adopted output
-// only released, edited output skipped. One config.rm event records
+// layer's hub.toml (tomledit, checked by its invariant), the hub is
+// reloaded and planned, and every target the item owned is brought in
+// line: created files and skill directories deleted, blocks removed (or
+// rewritten without the item's section), adopted output only released,
+// edited output skipped. One config.rm event records
 // hub.toml and the targets, so undo puts both back.
 func Remove(ctx context.Context, h Hub, ref Ref, hs history.Store) (Result, error) {
 	var res Result
@@ -173,155 +170,32 @@ func Release(ctx context.Context, h Hub, ref Ref, hs history.Store) (Result, err
 // declared in a form it can cut out line by line.
 var ErrNotSurgical = errors.New("cannot remove the item surgically; remove it from the file by hand")
 
-// RemoveHubItem cuts item ref out of a hub.toml: a table item is its
-// header line through the line before the next header, together with its
-// sub-tables; a setting is its single key line in [setting.<tool>]. Every
-// other byte stays. The result must parse to the original document minus
-// exactly that item, else nothing is changed (ErrNotSurgical): an item
-// declared inline, by dotted keys or across lines is not cut.
+// RemoveHubItem cuts item ref out of a hub.toml with tomledit: a table
+// item is its run (header line through its sub-tables, with the blank
+// lines after it; comments directly above the next header stay); a
+// setting is its key/value lines in [setting.<tool>]. Every other byte
+// stays, and tomledit's invariant (parse before and after, nothing else
+// changed) holds, else nothing is changed (ErrNotSurgical): an item
+// declared inline, by dotted keys or split across the file is not cut.
 func RemoveHubItem(data []byte, ref Ref) ([]byte, error) {
-	lines := bytes.SplitAfter(data, []byte("\n"))
-	var path []string
-	setting := ref.Kind == KindSetting
+	var out []byte
+	var err error
 	switch {
-	case setting:
-		path = []string{KindSetting, ref.Tool}
+	case ref.Kind == KindSetting:
+		out, err = tomledit.DeleteKey(data, tomledit.Path(KindSetting, ref.Tool), tomledit.Path(ref.ID))
 	case IsPerTool(ref.Kind):
-		path = []string{ref.Kind, ref.Tool, ref.ID}
+		out, err = tomledit.DeleteTable(data, tomledit.Path(ref.Kind, ref.Tool, ref.ID))
 	default:
-		path = []string{ref.Kind, ref.ID}
+		out, err = tomledit.DeleteTable(data, tomledit.Path(ref.Kind, ref.ID))
 	}
-	var out [][]byte
-	cut := false
-	inTable, inTarget := false, false
-	for _, l := range lines {
-		if hdr, isHdr := tableHeader(l); isHdr {
-			inTarget = hdr != nil && hasPrefix(hdr, path) && (setting && len(hdr) == len(path) || !setting)
-			inTable = inTarget
-		}
-		switch {
-		case inTable && !setting:
-			cut = true
-			continue
-		case inTarget && setting:
-			if k, ok := keyOf(l); ok && k == ref.ID {
-				cut = true
-				continue
-			}
-		}
-		out = append(out, l)
+	var ns *tomledit.NotSurgical
+	switch {
+	case errors.As(err, &ns):
+		return nil, fmt.Errorf("%w (line %d)", ErrNotSurgical, ns.Line)
+	case err != nil:
+		return nil, fmt.Errorf("%w: %v", ErrNotSurgical, err)
 	}
-	if !cut {
-		return nil, ErrNotSurgical
-	}
-	res := bytes.Join(out, nil)
-	var before, after map[string]any
-	if toml.Unmarshal(data, &before) != nil || toml.Unmarshal(res, &after) != nil {
-		return nil, ErrNotSurgical
-	}
-	full := append(append([]string(nil), path...), ref.ID)
-	if setting {
-		path = full
-	}
-	if !deleteAt(before, path) {
-		return nil, ErrNotSurgical
-	}
-	// A table left empty by the cut exists only if a header of its own
-	// still declares it.
-	for i := len(path) - 1; i > 0 && !reflect.DeepEqual(before, after); i-- {
-		if m, ok := lookupMap(before, path[:i]); !ok || len(m) > 0 || !deleteAt(before, path[:i]) {
-			break
-		}
-	}
-	if !reflect.DeepEqual(before, after) {
-		return nil, ErrNotSurgical
-	}
-	return res, nil
-}
-
-// lookupMap is the table at path.
-func lookupMap(m map[string]any, path []string) (map[string]any, bool) {
-	for _, p := range path {
-		next, ok := m[p].(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		m = next
-	}
-	return m, true
-}
-
-// tableHeader parses a "[a.b.c]" line (a trailing comment allowed);
-// isHdr is true for any table or array-of-tables header line, segs nil
-// for an array of tables or one it cannot read.
-func tableHeader(l []byte) (segs []string, isHdr bool) {
-	s := strings.TrimSpace(string(l))
-	if !strings.HasPrefix(s, "[") {
-		return nil, false
-	}
-	if strings.HasPrefix(s, "[[") {
-		return nil, true
-	}
-	end := strings.IndexByte(s, ']')
-	if end < 0 {
-		return nil, true
-	}
-	if rest := strings.TrimSpace(s[end+1:]); rest != "" && !strings.HasPrefix(rest, "#") {
-		return nil, true
-	}
-	for _, p := range strings.Split(s[1:end], ".") {
-		p = strings.TrimSpace(p)
-		if len(p) >= 2 && (p[0] == '"' && p[len(p)-1] == '"' || p[0] == '\'' && p[len(p)-1] == '\'') {
-			p = p[1 : len(p)-1]
-		}
-		segs = append(segs, p)
-	}
-	return segs, true
-}
-
-// keyOf is the bare or quoted key of a "key = value" line.
-func keyOf(l []byte) (string, bool) {
-	s := strings.TrimSpace(string(l))
-	k, _, ok := strings.Cut(s, "=")
-	if !ok {
-		return "", false
-	}
-	k = strings.TrimSpace(k)
-	if len(k) >= 2 && (k[0] == '"' && k[len(k)-1] == '"' || k[0] == '\'' && k[len(k)-1] == '\'') {
-		k = k[1 : len(k)-1]
-	}
-	return k, true
-}
-
-func hasPrefix(s, p []string) bool {
-	if len(s) < len(p) {
-		return false
-	}
-	for i := range p {
-		if s[i] != p[i] {
-			return false
-		}
-	}
-	return true
-}
-
-// deleteAt removes the value at path from nested tables.
-func deleteAt(m map[string]any, path []string) bool {
-	for i, p := range path {
-		if i == len(path)-1 {
-			if _, ok := m[p]; !ok {
-				return false
-			}
-			delete(m, p)
-			return true
-		}
-		next, ok := m[p].(map[string]any)
-		if !ok {
-			return false
-		}
-		m = next
-	}
-	return false
+	return out, nil
 }
 
 // hubMissing reports whether the user layer's hub.toml is absent.

@@ -1,0 +1,19 @@
+version = 1
+# my hub
+
+[context.base]                     # shared section
+file = "context/base.md"
+tools = ["claude", "codex"]
+
+[mcp.sample]
+command = "sample-mcp-server"
+args = ["stdio"]
+env = { TOKEN = { env = "SAMPLE_TOKEN" }, LOG = "warn" }
+
+# hooks below
+[hook.claude.notify]
+event = "Notification"
+command = ["notify-send", "claude needs you"]
+
+[setting.codex]
+model_reasoning_effort = "high"
