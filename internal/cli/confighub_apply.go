@@ -732,3 +732,39 @@ func printItemDone(cmd *cobra.Command, verb string, ev history.Event, unchanged 
 		cmd.Println("nothing to change")
 	}
 }
+
+// hubExecTrusted is the trust check of config exec. There is no trust
+// store yet (a later task adds it and checks the item's approval here);
+// what exec runs is only ever the hub's own command line, checked by
+// confighub.Exec.
+var hubExecTrusted = func(confighub.Item, string) (bool, error) { return true, nil }
+
+func newConfigExecCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "exec <item> -- <command> [args...]",
+		Short: "Start an MCP server with its secret references resolved (the wrapper apply renders)",
+		Long: "The command a tool runs for an MCP server whose env references it cannot expand itself:\n" +
+			"apply renders such a server as `cairn config exec <item> -- <command> <args>`. exec checks that\n" +
+			"the command line is the hub item's, resolves its env values (environment variables, or the\n" +
+			"secret command: argv, no shell, 10 s), sets them in the server's environment and replaces\n" +
+			"itself with the server. No value is printed, logged or put on argv. Writes nothing; prints\n" +
+			"nothing on success (standard output belongs to the server). Exit code 1 when refused.",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if dash := cmd.ArgsLenAtDash(); dash != 1 || len(args) < 2 {
+				return errors.New("usage: cairn config exec <item> -- <command> [args...]")
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			he, err := loadHub(cmd)
+			if err != nil {
+				return hubFail(err)
+			}
+			ref, err := confighub.ParseRef(args[0])
+			if err != nil {
+				return errors.New(safe(err.Error()))
+			}
+			return hubFail(confighub.Exec(ctxOf(cmd), he.hub, ref, args[1:], hubExecTrusted))
+		},
+	}
+}

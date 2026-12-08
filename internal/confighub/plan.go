@@ -505,7 +505,11 @@ func (pl *planner) render(u *unit) {
 		}
 		d.Dir, d.Exists = renderSkill(src), true
 	case u.t.Ownership == "entry" || u.t.Ownership == "native":
-		v, why := renderValue(u.it, *u.t)
+		v, why, err := renderValue(u.it, *u.t)
+		if err != nil {
+			u.derr = err.Error()
+			return
+		}
 		if why != "" {
 			u.unsup = why
 			return
@@ -562,7 +566,7 @@ func (pl *planner) state(u *unit) Step {
 	s.Rendering = Rendering{Tool: u.tool, Scope: u.scope}
 	execKeys := u.d.ExecKeys
 	s.Rendering.Executable = u.it.Executable(execKeys)
-	s.Rendering.Trusted = !s.Rendering.Executable
+	s.Rendering.Trusted = !s.Rendering.Executable || trustedSeam(u.it, u.tool)
 	ref := u.it.Ref.String()
 	label := u.tool + " " + u.it.Ref.Kind + "/" + u.scope
 	set := func(state, fix string) Step {
@@ -682,16 +686,13 @@ func (pl *planner) state(u *unit) Step {
 	case StateInSync:
 		s.Action = ActionNone
 	case StatePending:
-		switch {
-		case isNeedsRefs(s.Desired.Value):
-		case u.t.Ownership == "native":
+		s.Action = ActionWrite
+		if u.t.Ownership == "native" {
 			s.Action = ActionNative
-		default:
-			s.Action = ActionWrite
 		}
 	case StateEdited, StateMissing:
 		s.Rendering.Fix = "cairn config apply --overwrite " + path
-		if slices.Contains(pl.f.Overwrite, path) && !isNeedsRefs(s.Desired.Value) && !s.noOverwrite && !readOnly {
+		if slices.Contains(pl.f.Overwrite, path) && !s.noOverwrite && !readOnly {
 			s.Action = ActionWrite
 		}
 		if s.noOverwrite {
@@ -719,10 +720,10 @@ func (pl *planner) state(u *unit) Step {
 	return s
 }
 
-func isNeedsRefs(v any) bool {
-	_, ok := v.(NeedsRefs)
-	return ok
-}
+// trustedSeam reports whether an executable item is approved for a tool.
+// There is no trust store yet (a later task adds it): nothing executable
+// is approved, so nothing executable is rendered.
+var trustedSeam = func(Item, string) bool { return false }
 
 func (s *Step) setDiff(label string, before []byte, hasBefore bool, after []byte, hasAfter bool) {
 	s.diffLabel, s.before, s.hasBefore, s.after, s.hasAfter = label, before, hasBefore, after, hasAfter
@@ -731,11 +732,13 @@ func (s *Step) setDiff(label string, before []byte, hasBefore bool, after []byte
 // ownedState is the shared decision: equal → in-sync; ours (current hash =
 // inventory) → pending; ours and changed → edited; present and not ours →
 // conflict.
+// A hash of "" (a value with no canonical form, such as nan) never equals
+// anything.
 func ownedState(curHash, desiredHash string, inv inventory.Entry, owned bool) string {
 	switch {
-	case curHash == desiredHash:
+	case curHash != "" && curHash == desiredHash:
 		return StateInSync
-	case owned && curHash == inv.SHA256:
+	case owned && curHash != "" && curHash == inv.SHA256:
 		return StatePending
 	case owned:
 		return StateEdited
@@ -1006,11 +1009,7 @@ func (pl *planner) entryState(u *unit, s *Step, st FileState, read Resolved) (st
 	}
 	label := read.Abs + "#" + read.Key
 	inv, owned := pl.isOwned(read.Abs, read.Key)
-	needs := isNeedsRefs(s.Desired.Value)
-	wantHash := ""
-	if !needs {
-		wantHash = ValueHash(s.Desired.Value)
-	}
+	wantHash := ValueHash(s.Desired.Value)
 
 	if u.t.Shape == "claude-hook" {
 		arr, present, err := lookup(doc, "hooks."+u.it.Event)
@@ -1028,31 +1027,27 @@ func (pl *planner) entryState(u *unit, s *Step, st FileState, read Resolved) (st
 	if err != nil {
 		return StateMalformed, err.Error()
 	}
-	var after []byte
-	if !needs {
-		after = pretty(s.Desired.Value)
-	}
+	after := pretty(s.Desired.Value)
+	var state string
 	if !present {
-		s.setDiff(label, nil, false, after, !needs)
+		s.setDiff(label, nil, false, after, true)
+		state = StatePending
 		if owned {
-			return StateMissing, ""
+			state = StateMissing
 		}
-		return StatePending, ""
+	} else {
+		s.setDiff(label, pretty(cur), true, after, true)
+		state = ownedState(ValueHash(cur), wantHash, inv, owned)
 	}
-	s.setDiff(label, pretty(cur), true, after, !needs)
-	curHash := ValueHash(cur)
-	if needs {
-		// The desired value is not known yet: never in sync, never ours to
-		// replace unless the inventory says so.
-		switch {
-		case owned && curHash == inv.SHA256:
-			return StatePending, ""
-		case owned:
-			return StateEdited, ""
+	// What apply would write must be writable surgically: a table defined
+	// inline or by dotted keys, JSONC and the like are malformed here, so
+	// the plan and the write agree.
+	if u.t.Ownership == "entry" && (state == StatePending || state == StateMissing || state == StateEdited) {
+		if _, _, _, err := entryPut(docFormat(*u.t, read.Rel), st.Data, read.Key, s.Desired.Value); err != nil {
+			return StateMalformed, entryReason(err)
 		}
-		return StateConflict, ""
 	}
-	return ownedState(curHash, wantHash, inv, owned), ""
+	return state, ""
 }
 
 // hookElementState finds cairn's element of a hook array. With an

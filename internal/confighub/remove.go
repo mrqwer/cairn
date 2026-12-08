@@ -343,8 +343,11 @@ func (pl *planner) orphan(en inventory.Entry, ds []Descriptor) (Step, bool) {
 		s.Rendering.Ownership = "file"
 	case inventory.HubBlock:
 		s.Rendering.Ownership = "block"
+	case inventory.HubEntry:
+		s.Rendering.Ownership = "entry"
+		return pl.orphanEntry(s, en, ds)
 	default:
-		return s, false // entries and native values: later tasks
+		return s, false // native values: a later task
 	}
 	fixRelease := "cairn config release " + ref
 	m, err := targetFor(pl.e, ds, en.Path)
@@ -434,4 +437,66 @@ func OwnedBy(e Env, ref Ref) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// orphanEntry plans the removal of an entry of an item gone from the hub:
+// the entry at the recorded hash (or already gone) is removed, one that
+// differs is edited (removed only with --overwrite); the key must be one
+// a currently enabled entry target produces in that file.
+func (pl *planner) orphanEntry(s Step, en inventory.Entry, ds []Descriptor) (Step, bool) {
+	set := func(state, reason, fix string) (Step, bool) {
+		s.Rendering.State, s.Rendering.Fix = state, fix
+		if reason != "" {
+			pl.skip(en.Path, reason, fix)
+		}
+		return s, true
+	}
+	_, ref, _ := parsePolicy(en.Policy)
+	fixRelease := "cairn config release " + ref
+	m, err := entryTargetFor(pl.e, ds, en.Path, en.Key)
+	if err != nil {
+		return set(StateUnsupported, "orphaned output: "+safeMsg(err), fixRelease)
+	}
+	s.Desired = Desired{Resolved: m.Resolved}
+	st, err := pl.inspect(m.Resolved)
+	s.Current = st
+	switch {
+	case err != nil:
+		return set(StateMalformed, "cannot read: "+safeMsg(err), fixDoctor)
+	case st.Problem == "symlinked":
+		return set(StateSymlinked, "symlinked; add the link's root to confighub.follow_roots", fixDoctor)
+	case st.Problem == "too-large", st.Problem == "not-a-file", st.Problem == "base missing":
+		return set(StateMalformed, st.Problem, fixDoctor)
+	}
+	if !st.Exists {
+		s.Action = ActionRemove
+		return set(StatePending, "", "")
+	}
+	format := docFormat(m.Target, m.Rel)
+	label := en.Path + "#" + en.Key
+	cur, present, err := entryValue(format, st.Data, en.Key)
+	if err != nil {
+		return set(StateMalformed, label+": "+entryReason(err), fixDoctor)
+	}
+	if !present {
+		s.Action = ActionRemove
+		return set(StatePending, "", "")
+	}
+	if st.Problem == "read-only" {
+		return set(StateReadOnly, readOnlyReason, fixDoctor)
+	}
+	if _, _, err := entryDelete(format, st.Data, en.Key, parseEntryRec(en.Sep)); err != nil {
+		return set(StateMalformed, label+": "+entryReason(err), fixDoctor)
+	}
+	s.setDiff(label, pretty(cur), true, nil, false)
+	h := ValueHash(cur)
+	switch {
+	case h != "" && h == en.SHA256:
+		s.Action = ActionRemove
+		return set(StatePending, "", "")
+	case slices.Contains(pl.f.Overwrite, en.Path):
+		s.Action = ActionRemove
+		return set(StateEdited, "", "")
+	}
+	return set(StateEdited, "", "cairn config apply --overwrite "+en.Path)
 }

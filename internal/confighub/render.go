@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,7 +41,8 @@ const (
 // Markdown block (markers included); for a block, Block is true and Inner
 // is the text between the marker lines (what mdblock.Put takes; write it
 // with PutBlock, never by passing Bytes to Put). Value is an entry's
-// target-shaped value (NeedsRefs while references cannot be rendered yet);
+// target-shaped value (references as names or the exec wrapper, never a
+// value);
 // Dir the files of a skill directory by slash-separated relative name.
 // Exists is false when nothing is rendered (unsupported, disabled,
 // unresolved).
@@ -64,12 +66,6 @@ func PutBlock(doc []byte, d Desired) ([]byte, mdblock.Sep, error) {
 	}
 	return mdblock.Put(doc, d.Inner)
 }
-
-// NeedsRefs marks an entry whose env or headers hold references: its value
-// is rendered once references are (wrapper or native expansion); until then
-// the plan shows it pending and never writes it. Keys are "env.<NAME>" and
-// "headers.<Name>", never values.
-type NeedsRefs struct{ Keys []string }
 
 // section is one context or folded rule section of a block.
 type section struct {
@@ -223,30 +219,6 @@ func renderSkill(src map[string][]byte) map[string][]byte {
 	return out
 }
 
-// refKeys lists the env and headers keys that hold references.
-func refKeys(it Item) []string {
-	var out []string
-	for _, k := range sortedKeys(it.Env) {
-		if it.Env[k].IsRef() {
-			out = append(out, "env."+k)
-		}
-	}
-	for _, k := range sortedKeys(it.Headers) {
-		if it.Headers[k].IsRef() {
-			out = append(out, "headers."+k)
-		}
-	}
-	return out
-}
-
-func literals(m map[string]Value) map[string]any {
-	out := map[string]any{}
-	for k, v := range m {
-		out[k] = v.Literal
-	}
-	return out
-}
-
 func argvOf(it Item) []any {
 	if it.Ref.Kind == KindHook {
 		return strSlice(it.Argv)
@@ -265,44 +237,109 @@ func strSlice(s []string) []any {
 	return out
 }
 
-// renderValue is an entry's target-shaped value. An item with references
-// yields NeedsRefs: no value of a reference is ever looked up here. A
-// field the target's shape has no spec-listed key for makes the item
-// unsupported there: unsup names the field, never its value.
-func renderValue(it Item, t Target) (v any, unsup string) {
+// renderValue is an entry's target-shaped value. A reference is rendered
+// as the variable's name where the target expands it (EnvRefs "native"),
+// else the server is rendered as the exec wrapper; no value of a reference
+// is ever looked up here. A field the target's shape has no spec-listed
+// key for makes the item unsupported there: unsup names the field, never
+// its value. err is a rendering that cannot be computed (the cairn binary
+// the wrapper names is not found).
+func renderValue(it Item, t Target) (v any, unsup string, err error) {
 	switch it.Ref.Kind {
 	case KindSetting:
-		return it.Setting, ""
+		return it.Setting, "", nil
 	case KindPlugin:
 		v := map[string]any{"source": it.PluginSource}
 		if it.Marketplace != "" {
 			v["marketplace"] = it.Marketplace
 		}
-		return v, ""
+		return v, "", nil
 	case KindHook:
 		switch t.Shape {
 		case "claude-hook":
 			return map[string]any{
 				"matcher": it.Matcher,
 				"hooks":   []any{map[string]any{"type": "command", "command": shellJoin(it.Argv)}},
-			}, ""
+			}, "", nil
 		default: // agy-hook (U, disabled) and unknown shapes: argv as an array, no shell
 			v := map[string]any{"event": it.Event, "command": strSlice(it.Argv)}
 			if it.Matcher != "" {
 				v["matcher"] = it.Matcher
 			}
-			return v, ""
+			return v, "", nil
 		}
 	case KindMCP:
-		if why := mcpUnsupported(it, t.Shape); why != "" {
-			return nil, why
-		}
-		if keys := refKeys(it); len(keys) > 0 {
-			return NeedsRefs{Keys: keys}, ""
-		}
-		return mcpValue(it, t.Shape), ""
+		return renderMCP(it, t)
 	}
-	return nil, ""
+	return nil, "", nil
+}
+
+// UnsupportedHTTPRef is why an http server whose headers hold a reference
+// the target cannot expand is not rendered there.
+const UnsupportedHTTPRef = "no target format can carry a secret command for an http server; use an env reference on a tool that expands it"
+
+// refMode is how an MCP server's references reach the target: "" (none),
+// "native" (the target expands the variable by name) or "wrapper" (cairn
+// config exec resolves them at launch). A stdio server's references are
+// its env, an http server's its headers.
+func refMode(it Item, t Target) string {
+	vals := it.Headers
+	if it.Command != "" {
+		vals = it.Env
+	}
+	has, cmd := false, false
+	for _, v := range vals {
+		if v.IsRef() {
+			has = true
+			cmd = cmd || len(v.SecretCmd) > 0
+		}
+	}
+	switch {
+	case !has:
+		return ""
+	case t.EnvRefs == "native" && !cmd && nativeExpands(it, t.Shape):
+		return "native"
+	}
+	return "wrapper"
+}
+
+// nativeExpands reports whether the shape can name every reference of a
+// stdio server's env: Codex passes a variable through only under its own
+// name (env_vars) and without a prefix.
+func nativeExpands(it Item, shape string) bool {
+	switch shape {
+	case "claude-mcp", "agy-mcp":
+		return true
+	case "codex-mcp":
+		if it.Command == "" {
+			return true // headers: mcpUnsupported decides
+		}
+		for k, v := range it.Env {
+			if v.IsRef() && (v.Env != k || v.Prefix != "") {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func renderMCP(it Item, t Target) (any, string, error) {
+	mode := refMode(it, t)
+	switch {
+	case mode == "wrapper" && it.Command == "":
+		return nil, t.Shape + ": " + UnsupportedHTTPRef, nil
+	case mode == "wrapper":
+		bin, err := cairnPath()
+		if err != nil {
+			return nil, "", fmt.Errorf("cannot find the cairn binary for the exec wrapper: %s", safeMsg(err))
+		}
+		return mcpWrapper(it, t.Shape, bin), "", nil
+	}
+	if why := mcpUnsupported(it, t.Shape); why != "" {
+		return nil, why, nil
+	}
+	return mcpValue(it, t.Shape), "", nil
 }
 
 // mcpUnsupported names a field of it that the shape has no key for in spec
@@ -313,7 +350,7 @@ func mcpUnsupported(it Item, shape string) string {
 	switch shape {
 	case "codex-mcp":
 		for _, k := range sortedKeys(it.Env) {
-			if !it.Env[k].IsRef() {
+			if it.Command != "" && !it.Env[k].IsRef() {
 				return "codex-mcp: a literal env value has no key in spec section 7 (it lists env_vars, names of references only); use a reference"
 			}
 		}
@@ -331,58 +368,127 @@ func mcpUnsupported(it Item, shape string) string {
 	return ""
 }
 
-func mcpValue(it Item, shape string) map[string]any {
-	v := map[string]any{}
-	set := func(k string, x any, keep bool) {
-		switch y := x.(type) {
-		case []string:
-			if len(y) > 0 || keep {
-				v[k] = strSlice(y)
-			}
-		case map[string]Value:
-			if len(y) > 0 || keep {
-				v[k] = literals(y)
-			}
-		case string:
-			if y != "" {
-				v[k] = y
-			}
+// nativeRef is a reference as a target that expands variables reads it:
+// the prefix, then ${NAME}.
+func nativeRef(v Value) string { return v.Prefix + "${" + v.Env + "}" }
+
+// expanded is env or headers with each reference as ${NAME} (only called
+// when every reference there is an env reference).
+func expanded(m map[string]Value) map[string]any {
+	out := map[string]any{}
+	for k, v := range m {
+		if v.IsRef() {
+			out[k] = nativeRef(v)
+		} else {
+			out[k] = v.Literal
 		}
 	}
+	return out
+}
+
+// literalsOnly is env without its references (the wrapper resolves them).
+func literalsOnly(m map[string]Value) map[string]any {
+	out := map[string]any{}
+	for k, v := range m {
+		if !v.IsRef() {
+			out[k] = v.Literal
+		}
+	}
+	return out
+}
+
+// refNames lists the variable names of the references of m, sorted.
+func refNames(m map[string]Value) []any {
+	var names []string
+	for _, v := range m {
+		if v.Env != "" {
+			names = append(names, v.Env)
+		}
+	}
+	sort.Strings(names)
+	return strSlice(slices.Compact(names))
+}
+
+// mcpValue is the server without the wrapper: literals as they are and
+// env references by name (nothing else reaches it, see refMode).
+func mcpValue(it Item, shape string) map[string]any {
+	v := map[string]any{}
 	stdio := it.Command != ""
+	setList := func(k string, x []string, keep bool) {
+		if len(x) > 0 || keep {
+			v[k] = strSlice(x)
+		}
+	}
+	setMap := func(k string, m map[string]Value, keep bool) {
+		if len(m) > 0 || keep {
+			v[k] = expanded(m)
+		}
+	}
+	setStr := func(k, x string) {
+		if x != "" {
+			v[k] = x
+		}
+	}
 	switch shape {
 	case "claude-mcp":
 		if stdio {
 			v["type"] = "stdio"
-			set("command", it.Command, false)
-			set("args", it.Args, true)
-			set("env", it.Env, true)
+			setStr("command", it.Command)
+			setList("args", it.Args, true)
+			setMap("env", it.Env, true)
 		} else {
 			v["type"] = "http"
-			set("url", it.URL, false)
-			set("headers", it.Headers, true)
+			setStr("url", it.URL)
+			setMap("headers", it.Headers, true)
 		}
-	case "codex-mcp": // env and headers: references only (Task 11), see mcpUnsupported
+	case "codex-mcp": // env and headers: references by name only, see mcpUnsupported
 		if stdio {
-			set("command", it.Command, false)
-			set("args", it.Args, false)
+			setStr("command", it.Command)
+			setList("args", it.Args, false)
+			if names := refNames(it.Env); len(names) > 0 {
+				v["env_vars"] = names
+			}
 		} else {
-			set("url", it.URL, false)
+			setStr("url", it.URL)
+			for k, h := range it.Headers {
+				if strings.EqualFold(k, "Authorization") {
+					v["bearer_token_env_var"] = h.Env
+				}
+			}
 		}
 	case "agy-mcp": // headers: none listed, see mcpUnsupported
 		if stdio {
-			set("command", it.Command, false)
-			set("args", it.Args, false)
-			set("env", it.Env, false)
+			setStr("command", it.Command)
+			setList("args", it.Args, false)
+			setMap("env", it.Env, false)
 		} else {
-			set("serverUrl", it.URL, false)
+			setStr("serverUrl", it.URL)
 		}
 	default:
-		set("command", it.Command, false)
-		set("args", it.Args, false)
-		set("env", it.Env, false)
-		set("url", it.URL, false)
-		set("headers", it.Headers, false)
+		setStr("command", it.Command)
+		setList("args", it.Args, false)
+		setMap("env", it.Env, false)
+		setStr("url", it.URL)
+		setMap("headers", it.Headers, false)
+	}
+	return v
+}
+
+// mcpWrapper is a stdio server rendered as cairn config exec: the command
+// is the cairn binary, the args name the item and the server's argv, and
+// env holds the non-secret literals only (the wrapper sets every value).
+func mcpWrapper(it Item, shape, bin string) map[string]any {
+	v := map[string]any{"command": bin, "args": strSlice(wrapperArgs(it))}
+	lit := literalsOnly(it.Env)
+	switch shape {
+	case "claude-mcp":
+		v["type"] = "stdio"
+		v["env"] = lit
+	case "codex-mcp": // no env key: the wrapper sets the literals too
+	default:
+		if len(lit) > 0 {
+			v["env"] = lit
+		}
 	}
 	return v
 }

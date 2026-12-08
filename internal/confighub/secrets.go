@@ -1,10 +1,17 @@
 package confighub
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/index"
 	"github.com/mrqwer/cairn/internal/ui"
@@ -149,4 +156,121 @@ func envName(key string) string {
 		return "_" + string(b)
 	}
 	return string(b)
+}
+
+// Limits of a secret command: its time (process group killed after it)
+// and the output kept.
+var secretTimeout = 10 * time.Second
+
+const maxSecretOutput = 64 << 10
+
+// environ is the environment a secret command and the exec'd server
+// inherit (a seam for tests).
+var environ = os.Environ
+
+// ResolveRefs resolves env or header values at launch: a literal is
+// itself, { env = NAME } the variable through e.Getenv (unset or empty is
+// an error naming the variable), { secret_cmd = [argv] } the command's
+// stdout with one trailing newline trimmed (argv, no shell, 10 s, process
+// group killed on timeout, stderr discarded). A prefix is prepended to a
+// reference's value. Errors name the key, the variable or the command's
+// exit, never a value or the command's output.
+func ResolveRefs(ctx context.Context, e Env, vals map[string]Value) (map[string]string, error) {
+	out := make(map[string]string, len(vals))
+	for _, k := range sortedKeys(vals) {
+		v := vals[k]
+		switch {
+		case v.Env != "":
+			s := ""
+			if e.Getenv != nil {
+				s = e.Getenv(v.Env)
+			}
+			if s == "" {
+				return nil, fmt.Errorf("%s: environment variable %s is not set; export it", ui.SafeLine(k), ui.SafeLine(v.Env))
+			}
+			out[k] = v.Prefix + s
+		case len(v.SecretCmd) > 0:
+			s, err := runSecretCmd(ctx, e, v.SecretCmd)
+			if err != nil {
+				return nil, fmt.Errorf("%s: secret_cmd %s: %w", ui.SafeLine(k), ui.SafeLine(filepath.Base(v.SecretCmd[0])), err)
+			}
+			out[k] = v.Prefix + s
+		default:
+			out[k] = v.Literal
+		}
+	}
+	return out, nil
+}
+
+// lookPath finds a command the way the hub's Env does, else in PATH.
+func lookPath(e Env, name string) (string, error) {
+	if strings.Contains(name, "/") {
+		return name, nil
+	}
+	if e.LookPath != nil {
+		return e.LookPath(name)
+	}
+	return exec.LookPath(name)
+}
+
+// runSecretCmd runs argv directly in its own process group and returns
+// its stdout without one trailing newline. Its errors never hold output.
+func runSecretCmd(ctx context.Context, e Env, argv []string) (string, error) {
+	bin, err := lookPath(e, argv[0])
+	if err != nil {
+		return "", errors.New("command not found")
+	}
+	cctx, cancel := context.WithTimeout(ctx, secretTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, bin, argv[1:]...)
+	cmd.Env = environ()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 500 * time.Millisecond
+	var stdout limitBuf
+	stdout.max = maxSecretOutput
+	cmd.Stdout = &stdout
+	err = cmd.Run()
+	switch {
+	case cctx.Err() != nil && ctx.Err() == nil:
+		return "", fmt.Errorf("timed out after %s", secretTimeout)
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case err != nil:
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return "", fmt.Errorf("failed with exit status %d", ee.ExitCode())
+		}
+		return "", errors.New("could not run")
+	case stdout.over:
+		return "", errors.New("printed more than 64 KiB")
+	}
+	s := stdout.String()
+	if t, ok := strings.CutSuffix(s, "\r\n"); ok {
+		s = t
+	} else {
+		s = strings.TrimSuffix(s, "\n")
+	}
+	if s == "" {
+		return "", errors.New("printed nothing")
+	}
+	return s, nil
+}
+
+// limitBuf keeps at most max bytes and remembers that more came.
+type limitBuf struct {
+	strings.Builder
+	max  int
+	over bool
+}
+
+func (b *limitBuf) Write(p []byte) (int, error) {
+	if room := b.max - b.Len(); room < len(p) {
+		b.over = true
+		if room > 0 {
+			b.Builder.Write(p[:room])
+		}
+		return len(p), nil
+	}
+	return b.Builder.Write(p)
 }

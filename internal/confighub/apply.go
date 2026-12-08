@@ -219,12 +219,21 @@ func groupSteps(steps []Step, res *Result) []*group {
 		if s.Action == ActionRelease {
 			own = OwnRelease
 		}
-		if own == "entry" || own == "native" {
+		if own == "native" {
 			res.Skipped = append(res.Skipped, s.Rendering)
-			res.warn("structured entries (JSON and TOML) are not applied by this version of cairn")
+			res.warn("native targets are not applied by this version of cairn")
+			continue
+		}
+		if own == "entry" && s.Desired.Resolved.Target.Shape == "claude-hook" {
+			res.Skipped = append(res.Skipped, s.Rendering)
+			res.warn("hooks are not applied by this version of cairn")
 			continue
 		}
 		k := s.Rendering.Path + "\x00" + s.Rendering.Key
+		if own == "entry" {
+			// Every entry of one file is edited in one read-check-write.
+			k = s.Rendering.Path + "\x00\x00entry"
+		}
 		g, ok := byKey[k]
 		if !ok {
 			g = &group{path: s.Rendering.Path, key: s.Rendering.Key, own: own, action: s.Action,
@@ -423,6 +432,11 @@ func run(ctx context.Context, e Env, inv *inventory.Inventory, gs []*group, res 
 		}
 		var o outcome
 		switch g.own {
+		case "entry":
+			o = execEntries(work, e, g, inv)
+			f, op := runEntries(g, o, inv, res)
+			files, ops = append(files, f...), append(ops, op...)
+			continue
 		case OwnDir:
 			o = execDir(g, inv)
 		case OwnRelease:
@@ -469,6 +483,8 @@ type outcome struct {
 	state  string
 	reason string
 	warn   string
+	// entries are the per-step results of an entry group.
+	entries []entryResult
 }
 
 func skipped(state, reason string) outcome { return outcome{state: state, reason: reason} }
@@ -878,4 +894,186 @@ func isHubClass(c inventory.Class) bool {
 		return true
 	}
 	return false
+}
+
+// entryResult is what one entry step of an entry group came to: the state
+// that skipped it ("" written), its op, and the ownership record after it
+// (nil: none).
+type entryResult struct {
+	step          Step
+	state, reason string
+	op            *Op
+	rec           *inventory.Entry
+}
+
+// runEntries reports the steps of an entry group and updates the
+// ownership records of the entries written; it returns the snapshots and
+// ops to record.
+func runEntries(g *group, o outcome, inv *inventory.Inventory, res *Result) ([]written, []Op) {
+	res.warn(o.warn)
+	if len(o.entries) == 0 {
+		res.skip(g, o.state)
+		res.warn(o.reason)
+		return nil, nil
+	}
+	var ops []Op
+	for _, er := range o.entries {
+		switch er.state {
+		case "":
+			res.Written = append(res.Written, er.step.Rendering)
+			if er.step.Action == ActionRemove {
+				res.Removed = append(res.Removed, er.step.Rendering)
+			}
+		default:
+			rd := er.step.Rendering
+			rd.State = er.state
+			res.Skipped = append(res.Skipped, rd)
+			res.warn(er.reason)
+		}
+		if er.op == nil {
+			continue
+		}
+		ops = append(ops, *er.op)
+		switch {
+		case er.rec != nil:
+			inv.Upsert(*er.rec)
+		case er.state == "":
+			inv.DeleteKey(er.op.Path, er.op.Key)
+		}
+	}
+	return o.files, ops
+}
+
+// execEntries edits every entry of one JSON or TOML file in memory, each
+// edit checked by its editor's invariant (spec 8.2), then writes the file
+// once: re-read and compared with the plan's bytes first (a difference
+// skips the whole file as changed), re-read after the write (raced). An
+// entry that cannot be edited (malformed, not surgical) is skipped and
+// the others proceed. A file cairn created is removed again when its last
+// entry is removed and nothing else is left in it.
+func execEntries(ctx context.Context, e Env, g *group, inv *inventory.Inventory) outcome {
+	base, rel := g.r.Base, g.r.Rel
+	data, exists, st, why := readState(base, rel)
+	if st != "" {
+		return skipped(st, cleanLine(g.path)+": "+why)
+	}
+	if exists != g.cur.Exists || !bytes.Equal(data, g.cur.Data) {
+		return skipped(StateChanged, cleanLine(g.path)+": "+ErrChanged.Error())
+	}
+	if exists && !writable(g.r) || !exists && !dirWritable(g.r) {
+		return skipped(StateReadOnly, cleanLine(g.path)+": "+readOnlyReason)
+	}
+	format := docFormat(g.r.Target, rel)
+	doc, docExists := data, exists
+	removedCreated := false
+	var rs []entryResult
+	for _, s := range g.steps {
+		key := s.Rendering.Key
+		label := cleanLine(g.path + "#" + key)
+		prev, owned := inv.GetKey(g.path, key)
+		policy := itemKey(s)
+		if s.orphan != nil {
+			prev, owned, policy = *s.orphan, true, s.orphan.Policy
+		}
+		er := entryResult{step: s}
+		bh, bok, err := entryHash(format, doc, key)
+		if err != nil {
+			er.state, er.reason = StateMalformed, label+": "+entryReason(err)
+			rs = append(rs, er)
+			continue
+		}
+		switch s.Action {
+		case ActionWrite:
+			out, ed, _, err := entryPut(format, doc, key, s.Desired.Value)
+			if err != nil {
+				er.state, er.reason = StateMalformed, label+": "+entryReason(err)
+				rs = append(rs, er)
+				continue
+			}
+			rec := &inventory.Entry{Path: g.path, Key: key, Class: inventory.HubEntry, Policy: policy,
+				SHA256: ValueHash(s.Desired.Value), Sep: ed.String(), Created: ed.New && !exists}
+			if owned && !ed.New {
+				// Replaced in place: what the first insert recorded still
+				// describes how to take the entry out again.
+				rec.Sep, rec.Created = prev.Sep, prev.Created
+			}
+			keepAdopted(rec, prev, owned)
+			er.rec = rec
+			doc, docExists = out, true
+		case ActionRemove:
+			out, _, err := entryDelete(format, doc, key, parseEntryRec(prev.Sep))
+			if err != nil {
+				er.state, er.reason = StateMalformed, label+": "+entryReason(err)
+				rs = append(rs, er)
+				continue
+			}
+			doc = out
+			removedCreated = removedCreated || prev.Created
+		}
+		ah, aok, _ := entryHash(format, doc, key)
+		er.op = &Op{Item: policy, Tool: s.Rendering.Tool, Path: g.path, Key: key, Ownership: "entry",
+			BeforeHash: bh, BeforeExists: bok, AfterHash: ah, AfterExists: aok, InvBefore: recordOf(prev, owned)}
+		if er.rec != nil {
+			er.op.InvAfter = recordOf(*er.rec, true)
+		}
+		rs = append(rs, er)
+	}
+	o := outcome{entries: rs}
+	// fail marks every edited entry skipped with state, nothing written.
+	fail := func(state, reason string) outcome {
+		for i := range o.entries {
+			if o.entries[i].op != nil {
+				o.entries[i].state, o.entries[i].reason = state, reason
+				o.entries[i].op, o.entries[i].rec = nil, nil
+			}
+		}
+		return o
+	}
+	outExists := docExists
+	if removedCreated && emptyDoc(format, doc) {
+		outExists = false
+	}
+	if outExists {
+		warn, err := CheckOutput(ctx, e, format, doc)
+		if err != nil {
+			return fail(StateMalformed, cleanLine(g.path)+": "+safeMsg(err))
+		}
+		o.warn = warn
+	}
+	if exists == outExists && bytes.Equal(data, doc) {
+		return o
+	}
+	var err error
+	top := ""
+	switch {
+	case !outExists:
+		err = fsx.Root{}.RemoveBeneath(base, rel)
+	case !exists:
+		top = newDirs(base, rel)
+		err = createExclusive(base, rel, doc)
+	default:
+		err = writeAtomic(base, rel, doc)
+	}
+	if err != nil {
+		w := writeErrState(g.path, err)
+		return fail(w.state, w.reason)
+	}
+	o.files = []written{{base: base, rel: rel, top: top, topNew: top != "",
+		fc: history.FileChange{Path: g.path, Before: data, After: doc, BeforeExists: exists, AfterExists: outExists}}}
+	if now, nowOK, st, _ := readState(base, rel); st != "" || nowOK != outExists || !bytes.Equal(now, doc) {
+		for i := range o.entries {
+			er := &o.entries[i]
+			if er.op == nil {
+				continue
+			}
+			er.state, er.reason = StateRaced, cleanLine(g.path)+": changed again right after the write"
+			er.rec = nil
+			if prev, owned := inv.GetKey(g.path, er.op.Key); owned {
+				er.rec = &prev
+			} else if er.step.orphan != nil {
+				er.rec = er.step.orphan
+			}
+		}
+	}
+	return o
 }

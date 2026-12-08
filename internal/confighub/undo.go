@@ -243,10 +243,24 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 		for _, f := range ev.Files {
 			snaps[filepath.Clean(f.Path)] = f
 		}
-		u := undoer{e: e, ds: ds, ev: ev, cur: cur, snaps: snaps}
+		u := undoer{e: e, ds: ds, ev: ev, cur: cur, snaps: snaps, work: map[string]*entryWork{}}
 		var plan history.UndoPlan
-		var undone []Op
+		var undone, entryOps []Op
+		conflict := func(op Op) {
+			label := op.Path
+			if op.Key != "" {
+				label += " " + op.Key
+			}
+			plan.Conflicts = append(plan.Conflicts, label)
+		}
 		for _, op := range ops {
+			if op.Ownership == "entry" {
+				if _, err := entryTargetFor(e, ds, op.Path, op.Key); err != nil {
+					return history.UndoPlan{}, err
+				}
+				entryOps = append(entryOps, op)
+				continue
+			}
 			if op.Ownership != OwnHub {
 				if err := CheckUndoPath(e, ds, op.Path); err != nil {
 					return history.UndoPlan{}, err
@@ -260,16 +274,26 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 			}
 			switch state {
 			case undoConflict:
-				label := op.Path
-				if op.Key != "" {
-					label += " " + op.Key
-				}
-				plan.Conflicts = append(plan.Conflicts, label)
+				conflict(op)
 			default:
 				plan.Files = append(plan.Files, files...)
 				undone = append(undone, op)
 			}
 		}
+		// Entries in reverse: a later insert into what an earlier one
+		// created comes out first, so the earlier one's prune finds it empty.
+		for _, op := range slices.Backward(entryOps) {
+			state, err := u.entry(op)
+			if err != nil {
+				return history.UndoPlan{}, err
+			}
+			if state == undoConflict {
+				conflict(op)
+				continue
+			}
+			undone = append(undone, op)
+		}
+		plan.Files = append(plan.Files, u.entryFiles()...)
 		if len(undone) == 0 {
 			return plan, nil
 		}
@@ -334,6 +358,146 @@ type undoer struct {
 	cur      func(string) ([]byte, bool, error)
 	snaps    map[string]history.FileChange
 	cleanups []func()
+	// work is the file of each entry op as the undo edits it (all entries
+	// of one file go into one write); order keeps the first-seen order.
+	work  map[string]*entryWork
+	order []string
+}
+
+// entryWork is one JSON or TOML file being undone entry by entry. whole:
+// the file is exactly as the event left it, so its Before snapshot comes
+// back whole (every entry op of the file is undone by that).
+type entryWork struct {
+	format        string
+	orig, doc     []byte
+	origOK, exist bool
+	whole         bool
+}
+
+func (u *undoer) entryWork(op Op) (*entryWork, error) {
+	p := filepath.Clean(op.Path)
+	if w, ok := u.work[p]; ok {
+		return w, nil
+	}
+	m, err := entryTargetFor(u.e, u.ds, op.Path, op.Key)
+	if err != nil {
+		return nil, err
+	}
+	now, ok, err := u.cur(op.Path)
+	if err != nil {
+		return nil, err
+	}
+	w := &entryWork{format: docFormat(m.Target, m.Rel), orig: now, doc: now, origOK: ok, exist: ok}
+	if snap, has := u.snaps[p]; has && ok == snap.AfterExists && (!ok || bytes.Equal(now, snap.After)) {
+		w.whole, w.doc, w.exist = true, snap.Before, snap.BeforeExists
+	}
+	u.work[p] = w
+	u.order = append(u.order, p)
+	return w, nil
+}
+
+// entry undoes one entry op: the entry at the op's after hash gets its
+// before value back (removed when it did not exist, with what its insert
+// recorded; else the value of the event's Before snapshot written with the
+// same editor); at the before hash it is already undone; anything else is
+// a conflict for that entry only.
+func (u *undoer) entry(op Op) (string, error) {
+	w, err := u.entryWork(op)
+	if err != nil {
+		return "", err
+	}
+	if w.whole {
+		return undoWrite, nil
+	}
+	var doc []byte
+	if w.exist {
+		doc = w.doc
+	}
+	h, present, err := entryHash(w.format, doc, op.Key)
+	if err != nil {
+		return undoConflict, nil
+	}
+	at := func(exists bool, hash string) bool {
+		if !exists {
+			return !present
+		}
+		return present && hash != "" && h == hash
+	}
+	if !at(op.AfterExists, op.AfterHash) {
+		if at(op.BeforeExists, op.BeforeHash) {
+			return undoDone, nil
+		}
+		return undoConflict, nil
+	}
+	if op.BeforeExists == op.AfterExists && op.BeforeHash == op.AfterHash {
+		return undoDone, nil
+	}
+	if !op.BeforeExists {
+		var rec entryRec
+		if op.InvAfter != nil {
+			rec = parseEntryRec(op.InvAfter.Sep)
+		}
+		out, _, err := entryDelete(w.format, doc, op.Key, rec)
+		if err != nil {
+			return undoConflict, nil
+		}
+		w.doc = out
+		if op.InvAfter != nil && op.InvAfter.Created && emptyDoc(w.format, out) {
+			w.exist = false
+		}
+		return undoWrite, nil
+	}
+	snap, has := u.snaps[filepath.Clean(op.Path)]
+	if !has {
+		return undoConflict, nil
+	}
+	v, ok, err := entryValue(w.format, snap.Before, op.Key)
+	if err != nil || !ok {
+		return undoConflict, nil
+	}
+	out, _, _, err := entryPut(w.format, doc, op.Key, v)
+	if err != nil {
+		return undoConflict, nil
+	}
+	w.doc, w.exist = out, true
+	return undoWrite, nil
+}
+
+// entryFiles is one file change per entry file the undo edits.
+func (u *undoer) entryFiles() []history.FileChange {
+	var out []history.FileChange
+	for _, p := range u.order {
+		w := u.work[p]
+		if w.origOK == w.exist && (!w.exist || bytes.Equal(w.orig, w.doc)) {
+			continue
+		}
+		after := w.doc
+		if !w.exist {
+			after = nil
+		}
+		out = append(out, history.FileChange{Path: p, Before: w.orig, After: after, BeforeExists: w.origOK, AfterExists: w.exist})
+	}
+	return out
+}
+
+// entryTargetFor is the currently enabled entry target that produces key
+// in the file at p (a hook's element keys are not entries of this kind).
+func entryTargetFor(e Env, ds []Descriptor, p, key string) (targetMatch, error) {
+	ms, err := targetsFor(e, ds, p, true)
+	if err != nil {
+		return targetMatch{}, err
+	}
+	for _, m := range ms {
+		if m.Target.Ownership != "entry" || m.Target.Shape == "claude-hook" {
+			continue
+		}
+		parts := strings.Split(regexp.QuoteMeta(m.Key), placeholderID)
+		if regexp.MustCompile("^" + strings.Join(parts, idPattern) + "$").MatchString(key) {
+			m.Key = key
+			return m, nil
+		}
+	}
+	return targetMatch{}, fmt.Errorf("%s: no enabled target produces this entry", cleanLine(p+"#"+key))
 }
 
 func (u *undoer) undo(op Op) ([]history.FileChange, string, error) {

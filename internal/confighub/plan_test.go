@@ -222,8 +222,8 @@ func TestPlanStatesTable(t *testing.T) {
 			setup: func(t *testing.T, e confighub.Env, fh *fakeHome, h *confighub.Hub) {
 				write(t, settings(fh), `{"hooks": {"Stop": [{"matcher": "x", "hooks": []}, {"hooks": [{"type": "command", "command": "true"}], "matcher": ""}]}}`)
 			}},
-		{name: "references pending", hub: "version = 1\n[mcp.web]\ntools = [\"codex\"]\nurl = \"https://mcp.example.com/x\"\nheaders = { Authorization = { env = \"WEB_TOKEN\", prefix = \"Bearer \" } }\n",
-			ref: "mcp.web", tool: "codex", want: confighub.StatePending, action: "skip"},
+		{name: "http reference without native expansion", hub: "version = 1\n[mcp.web]\ntools = [\"codex\"]\nurl = \"https://mcp.example.com/x\"\nheaders = { Authorization = { env = \"WEB_TOKEN\", prefix = \"Bearer \" } }\n",
+			ref: "mcp.web", tool: "codex", want: confighub.StateUnsupported, action: "skip"},
 		{name: "references conflict", hub: "version = 1\n[mcp.svc]\ntools = [\"agy\"]\ncommand = \"svc-mcp\"\nenv = { API_TOKEN = { env = \"SVC_TOKEN\" } }\n",
 			ref: "mcp.svc", tool: "agy", want: confighub.StateConflict, action: "skip",
 			setup: func(t *testing.T, e confighub.Env, fh *fakeHome, h *confighub.Hub) {
@@ -547,16 +547,16 @@ headers = { Authorization = { env = "SVC_KEY", prefix = "Bearer " } }
 			}
 		}
 	}
+	// Codex expands no reference here (env_refs = "wrapper", unverified):
+	// an http server's header reference cannot be carried there.
 	s := oneStep(t, p, "mcp.web", "codex")
-	nr, ok := s.Desired.Value.(confighub.NeedsRefs)
-	if !ok || !slices.Equal(nr.Keys, []string{"headers.Authorization"}) {
-		t.Fatalf("needsRefs: %#v", s.Desired.Value)
-	}
-	if s.Rendering.State != confighub.StatePending || s.Action != confighub.ActionSkip {
+	if s.Rendering.State != confighub.StateUnsupported || s.Action != confighub.ActionSkip {
 		t.Fatalf("state %s action %s", s.Rendering.State, s.Action)
 	}
-	if nr, ok := oneStep(t, p, "mcp.svc", "agy").Desired.Value.(confighub.NeedsRefs); !ok || !slices.Equal(nr.Keys, []string{"env.API_TOKEN"}) {
-		t.Fatalf("agy svc needsRefs: %#v", oneStep(t, p, "mcp.svc", "agy").Desired.Value)
+	// A stdio server with a reference is rendered as the exec wrapper.
+	v, ok := oneStep(t, p, "mcp.svc", "agy").Desired.Value.(map[string]any)
+	if args, _ := v["args"].([]any); !ok || len(args) < 4 || args[0] != "config" || args[1] != "exec" || args[2] != "mcp.svc" {
+		t.Fatalf("agy svc: %#v", v)
 	}
 	// The trust value carries env names and the variable name, never values.
 	tv := string(confighub.RenderTrustValue(oneStep(t, p, "mcp.svc", "agy").Item, oneStep(t, p, "mcp.svc", "agy").Desired.Resolved, oneStep(t, p, "mcp.svc", "agy").Desired))

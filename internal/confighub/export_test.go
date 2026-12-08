@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/fsx"
 )
@@ -50,4 +51,19 @@ func SetCreateFail(abs string) (restore func()) {
 		return old(base, rel, data)
 	}
 	return func() { createExclusive = old }
+}
+
+// TrustEverything makes every executable item count as trusted (trust
+// arrives with a later task); it returns a restore func.
+func TrustEverything() (restore func()) {
+	old := trustedSeam
+	trustedSeam = func(Item, string) bool { return true }
+	return func() { trustedSeam = old }
+}
+
+// SetSecretTimeout shortens the secret command timeout.
+func SetSecretTimeout(d time.Duration) (restore func()) {
+	old := secretTimeout
+	secretTimeout = d
+	return func() { secretTimeout = old }
 }
