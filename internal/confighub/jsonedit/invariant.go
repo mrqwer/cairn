@@ -38,6 +38,11 @@ func checkTrees(tb, ta *tree, owned []string, e *Edit) error {
 		if err != nil {
 			return err
 		}
+		if len(toks) == 0 {
+			// An empty key (a whole-file entry) must not own the root:
+			// fail closed.
+			return fmt.Errorf("%w: the root cannot be owned", ErrPointer)
+		}
 		paths = append(paths, toks)
 	}
 	lb, la := len(tb.doc), len(ta.doc)
@@ -58,8 +63,12 @@ func checkTrees(tb, ta *tree, owned []string, e *Edit) error {
 			}
 		}
 		ok := false
+		need := cover{maxL: pmax, minRB: lb - smax, minRA: la - smax}
+		if e != nil {
+			need = cover{maxL: e.Start, minRB: e.OldEnd, minRA: e.NewEnd}
+		}
 		for _, toks := range paths {
-			for _, p := range regions(tb, ta, toks) {
+			for _, p := range regions(tb, ta, toks, need) {
 				if e != nil {
 					ok = ok || (e.Start >= p.b.L && e.OldEnd <= p.b.R && e.Start >= p.a.L && e.NewEnd <= p.a.R)
 					continue
@@ -108,11 +117,20 @@ func gapSpan(c *node, i int) span {
 	return s
 }
 
+// cover is what a span must reach to hold the change: start at or before
+// maxL and end at or after minRB (before) / minRA (after). It lets regions
+// skip elements far from the change without hashing them.
+type cover struct{ maxL, minRB, minRA int }
+
+func (c cover) fits(b, a span) bool {
+	return b.L <= c.maxL && a.L <= c.maxL && b.R >= c.minRB && a.R >= c.minRA
+}
+
 // regions pairs the places an owned pointer occupies before and after: the
 // member where it exists, else the gap at the position it has on the
 // other side. The walk stops at the first member missing on one side (an
 // insert that created objects owns all of them).
-func regions(tb, ta *tree, toks []string) []pair {
+func regions(tb, ta *tree, toks []string, need cover) []pair {
 	if tb.root == nil || ta.root == nil || len(toks) == 0 {
 		return []pair{{span{tb.bom, len(tb.doc)}, span{ta.bom, len(ta.doc)}}}
 	}
@@ -147,15 +165,22 @@ func regions(tb, ta *tree, toks []string) []pair {
 			if !strings.HasPrefix(tok, "#") {
 				return nil
 			}
+			h := tok[1:]
 			var ps []pair
-			for _, j := range matches(ta, a, tok[1:]) {
+			for j := range a.kids {
 				if j <= len(b.kids) {
-					ps = append(ps, pair{gapSpan(b, j), kidSpan(a, j)})
+					p := pair{gapSpan(b, j), kidSpan(a, j)}
+					if need.fits(p.b, p.a) && ta.hash(a.kids[j]) == h {
+						ps = append(ps, p)
+					}
 				}
 			}
-			for _, j := range matches(tb, b, tok[1:]) {
+			for j := range b.kids {
 				if j <= len(a.kids) {
-					ps = append(ps, pair{kidSpan(b, j), gapSpan(a, j)})
+					p := pair{kidSpan(b, j), gapSpan(a, j)}
+					if need.fits(p.b, p.a) && tb.hash(b.kids[j]) == h {
+						ps = append(ps, p)
+					}
 				}
 			}
 			return ps
@@ -164,17 +189,6 @@ func regions(tb, ta *tree, toks []string) []pair {
 		}
 	}
 	return nil
-}
-
-// matches lists the indices of the elements of array c whose ValueHash is h.
-func matches(t *tree, c *node, h string) []int {
-	var out []int
-	for i, k := range c.kids {
-		if rawHash(t.doc[k.start:k.end]) == h {
-			out = append(out, i)
-		}
-	}
-	return out
 }
 
 type cmp struct{ tb, ta *tree }
@@ -232,7 +246,7 @@ func empty(t *tree, n *node, depth int, owned [][]string) bool {
 	case '[':
 		hs := elemHashes(owned, depth)
 		for _, k := range n.kids {
-			if !hs[rawHash(t.doc[k.start:k.end])] {
+			if !hs[t.hash(k)] {
 				return false
 			}
 		}
@@ -307,25 +321,19 @@ func (c cmp) equal(b, a *node, depth int, owned [][]string) bool {
 		}
 		return true
 	case '[':
+		// Equal bytes pair up without hashing; only a mismatch is hashed
+		// to see whether it is an owned element present on one side.
 		hs := elemHashes(owned, depth)
-		keep := func(t *tree, n *node) []*node {
-			if hs == nil {
-				return n.kids
-			}
-			var out []*node
-			for _, k := range n.kids {
-				if !hs[rawHash(t.doc[k.start:k.end])] {
-					out = append(out, k)
-				}
-			}
-			return out
-		}
-		eb, ea := keep(c.tb, b), keep(c.ta, a)
-		if len(eb) != len(ea) {
-			return false
-		}
-		for i := range eb {
-			if !c.raw(eb[i], ea[i]) {
+		i, j := 0, 0
+		for i < len(b.kids) || j < len(a.kids) {
+			switch {
+			case i < len(b.kids) && j < len(a.kids) && c.raw(b.kids[i], a.kids[j]):
+				i, j = i+1, j+1
+			case len(hs) > 0 && i < len(b.kids) && hs[c.tb.hash(b.kids[i])]:
+				i++
+			case len(hs) > 0 && j < len(a.kids) && hs[c.ta.hash(a.kids[j])]:
+				j++
+			default:
 				return false
 			}
 		}

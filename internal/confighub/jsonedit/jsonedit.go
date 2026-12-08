@@ -6,6 +6,29 @@
 // "/hooks/Notification"). Only strict JSON is edited: comments, trailing
 // commas, duplicate keys at any depth, a root that is not an object and
 // invalid UTF-8 are ErrMalformed; JSONC is not guessed at.
+//
+// Array elements cairn owns are found by ValueHash, never by index; of
+// several elements with that hash the one whose bytes equal what cairn
+// wrote (Edit.Wrote) is preferred, else the last. Numbers hash by exact
+// value (1.0 == 1, but 12345678901234567890 != …891).
+//
+// Notes for callers:
+//   - Check accepts one contiguous change per call: several entries in one
+//     file are checked edit by edit (before → after of each step).
+//   - Set, AppendElem and PruneEmpty return (doc, ErrUnchanged) for an
+//     edit that changes nothing; that is a no-op, not a failure.
+//   - Persist Edit.Created, the leaf pointer and Edit.Wrote with the entry:
+//     Delete(Created) undoes an insert; after removing the leaf (Delete or
+//     DeleteElem), PruneEmpty(Created, leaf) removes the objects the insert
+//     created when nothing else was added to them.
+//   - Insert then delete restores the bytes exactly when the receiving
+//     object or array already had members, or was "{}"/"[]" compact, or
+//     "{" line break, indentation "}" in a multi-line file. An insert into
+//     an empty container written another way ("[ ]", "{\n\n}") rewrites
+//     the white space inside it; that white space is the owned gap (8.2),
+//     and undo is the inverse per entry (8.3), not a byte restore. Set on
+//     an empty file creates the root; removing its only member leaves
+//     "{\n}\n", so a file cairn created is removed as a whole file.
 package jsonedit
 
 import (
@@ -54,11 +77,14 @@ func (e *MalformedError) Is(target error) bool { return target == ErrMalformed }
 // input[Start:OldEnd]. Created is the pointer of the outermost member the
 // edit added ("" when it replaced or removed): deleting it undoes the
 // insert, and PruneEmpty on it removes what an insert created once the
-// owned leaf is gone.
+// owned leaf is gone. Wrote is the exact bytes of the value or element the
+// edit wrote (nil for a removal); FindElemWritten prefers an element with
+// these bytes among several equal ones.
 type Edit struct {
 	Out                   []byte
 	Start, OldEnd, NewEnd int
 	Created               string
+	Wrote                 []byte
 }
 
 // maxDepth bounds nesting, as the plan's JSON check does.
@@ -75,6 +101,7 @@ type node struct {
 	keyStart, keyEnd int
 	key              string
 	kids             []*node
+	hash             string // ValueHash, computed on demand
 }
 
 // tree is a parsed document; root is nil for an empty document (nothing
@@ -152,6 +179,10 @@ func parse(doc []byte) (*tree, error) {
 			var se *json.SyntaxError
 			if errors.As(err, &se) {
 				at = int(se.Offset)
+			}
+			if len(stack) >= maxDepth-1 {
+				// encoding/json refuses nesting past its own limit.
+				return nil, malformedAt(doc, t.bom+at, "nested too deeply")
 			}
 			return nil, malformedAt(doc, t.bom+at, "not strict JSON (a comment, a trailing comma or a syntax error)")
 		}
@@ -536,8 +567,10 @@ func nest(toks []string, compact []byte) []byte {
 	return b
 }
 
-// finish assembles an edit and checks the invariant against owned.
-func finish(t *tree, start, oldEnd int, repl []byte, owned, created string) (Edit, error) {
+// finish assembles an edit and checks the invariant against owned. leaf
+// names the value written (elem: the last element of the array at leaf),
+// so Edit.Wrote can hold its bytes; nil for a removal.
+func finish(t *tree, start, oldEnd int, repl []byte, owned, created string, leaf []string, elem bool) (Edit, error) {
 	out := make([]byte, 0, len(t.doc)-(oldEnd-start)+len(repl))
 	out = append(append(append(out, t.doc[:start]...), repl...), t.doc[oldEnd:]...)
 	e := Edit{Out: out, Start: start, OldEnd: oldEnd, NewEnd: start + len(repl), Created: created}
@@ -551,33 +584,57 @@ func finish(t *tree, start, oldEnd int, repl []byte, owned, created string) (Edi
 	if err := checkTrees(t, after, []string{owned}, &e); err != nil {
 		return Edit{}, err
 	}
+	if leaf != nil {
+		if n := after.at(leaf); n != nil {
+			if elem && n.kind == '[' && len(n.kids) > 0 {
+				n = n.kids[len(n.kids)-1]
+			}
+			e.Wrote = out[n.start:n.end]
+		}
+	}
 	return e, nil
+}
+
+// at returns the value at toks (through objects only), or nil.
+func (t *tree) at(toks []string) *node {
+	n := t.root
+	for _, tok := range toks {
+		if n == nil || n.kind != '{' {
+			return nil
+		}
+		j := n.find(tok)
+		if j < 0 {
+			return nil
+		}
+		n = n.kids[j]
+	}
+	return n
 }
 
 // put sets toks to compact below the root, creating missing objects, or
 // replaces the root of an empty document.
-func put(t *tree, toks []string, compact []byte, owned string) (Edit, error) {
+func put(t *tree, toks []string, compact []byte, owned string, elem bool) (Edit, error) {
 	if t.root == nil {
 		l := layout{multi: true, unit: "  "}
 		e := t.eol()
 		v := t.format(nest(toks, compact), l, "")
-		return finish(t, t.bom, len(t.doc), append(v, e...), owned, pointerOf(toks[:1]))
+		return finish(t, t.bom, len(t.doc), append(v, e...), owned, pointerOf(toks[:1]), toks, elem)
 	}
 	c := t.root
 	for i, tok := range toks {
 		j := c.find(tok)
 		if j < 0 {
 			s, o, r := t.insertLast(c, keyJSON(tok), nest(toks[i+1:], compact))
-			return finish(t, s, o, r, owned, pointerOf(toks[:i+1]))
+			return finish(t, s, o, r, owned, pointerOf(toks[:i+1]), toks, elem)
 		}
 		kid := c.kids[j]
 		if i == len(toks)-1 {
-			if rawHash(t.doc[kid.start:kid.end]) == rawHash(compact) {
+			if t.hash(kid) == rawHash(compact) {
 				return Edit{Out: t.doc, Start: kid.start, OldEnd: kid.start, NewEnd: kid.start}, ErrUnchanged
 			}
 			l := t.layoutOf(c)
 			v := t.format(compact, l, t.lineIndent(kid.keyStart))
-			return finish(t, kid.start, kid.end, v, owned, "")
+			return finish(t, kid.start, kid.end, v, owned, "", toks, false)
 		}
 		if kid.kind != '{' {
 			return Edit{}, fmt.Errorf("%w: %s is not an object", ErrType, pointerOf(toks[:i+1]))
@@ -606,7 +663,7 @@ func SetEdit(doc []byte, ptr string, value []byte) (Edit, error) {
 	if err != nil {
 		return Edit{}, err
 	}
-	return put(t, toks, compact, ptr)
+	return put(t, toks, compact, ptr, false)
 }
 
 // Set is SetEdit returning the new document.
@@ -655,47 +712,82 @@ func DeleteEdit(doc []byte, ptr string) (Edit, error) {
 		return Edit{}, ErrNotFound
 	}
 	s, e := t.removeKid(c, i)
-	return finish(t, s, e, nil, ptr, "")
+	return finish(t, s, e, nil, ptr, "", nil, false)
 }
 
 // Delete is DeleteEdit returning the new document.
 func Delete(doc []byte, ptr string) ([]byte, error) { return out(DeleteEdit(doc, ptr)) }
 
-// emptyTree reports whether n holds nothing but empty objects and arrays.
-func emptyTree(n *node) bool {
-	if n.kind == 'v' {
-		return false
-	}
-	for _, k := range n.kids {
-		if !emptyTree(k) {
-			return false
-		}
-	}
-	return true
-}
-
-// PruneEmptyEdit deletes the member at ptr when its value holds nothing
-// but empty objects and arrays (what an insert created around a leaf that
-// is now gone); otherwise it returns the input and ErrUnchanged.
-func PruneEmptyEdit(doc []byte, ptr string) (Edit, error) {
-	toks, err := editPointer(ptr)
+// PruneEmptyEdit removes what an insert created around a leaf that is now
+// gone: created is the insert's Edit.Created, leaf the pointer it wrote
+// (below or equal to created). It deletes the outermost member on the
+// chain from created to leaf that holds nothing but that chain, ending in
+// an absent leaf or an empty object or array; a member that holds anything
+// else (a sibling the user added, even an empty one) is kept, and so is
+// everything above it. Nothing to prune returns the input and
+// ErrUnchanged.
+func PruneEmptyEdit(doc []byte, created, leaf string) (Edit, error) {
+	ctoks, err := editPointer(created)
 	if err != nil {
 		return Edit{}, err
+	}
+	ltoks, err := editPointer(leaf)
+	if err != nil {
+		return Edit{}, err
+	}
+	if len(ltoks) < len(ctoks) || pointerOf(ltoks[:len(ctoks)]) != pointerOf(ctoks) {
+		return Edit{}, fmt.Errorf("%w: %s is not below %s", ErrPointer, leaf, created)
 	}
 	t, err := parse(doc)
 	if err != nil {
 		return Edit{}, err
 	}
-	c, i := locate(t, toks)
-	if i < 0 || !emptyTree(c.kids[i]) {
+	parent, i := locate(t, ctoks)
+	if i < 0 {
 		return Edit{Out: doc}, ErrUnchanged
 	}
-	s, e := t.removeKid(c, i)
-	return finish(t, s, e, nil, ptr, "")
+	// chain[k] is the node at ltoks[:len(ctoks)+k]; the last one present.
+	chain := []*node{parent.kids[i]}
+	parents := []*node{parent}
+	idx := []int{i}
+	for d := len(ctoks); d < len(ltoks); d++ {
+		n := chain[len(chain)-1]
+		if n.kind != '{' {
+			break
+		}
+		j := n.find(ltoks[d])
+		if j < 0 {
+			break
+		}
+		chain, parents, idx = append(chain, n.kids[j]), append(parents, n), append(idx, j)
+	}
+	// Bottom up: the deepest node must be empty; each node above must hold
+	// only the next one.
+	top := -1
+	for k := len(chain) - 1; k >= 0; k-- {
+		n := chain[k]
+		var ok bool
+		if k == len(chain)-1 {
+			ok = n.kind != 'v' && len(n.kids) == 0
+		} else {
+			ok = len(n.kids) == 1 && n.kids[0] == chain[k+1]
+		}
+		if !ok {
+			break
+		}
+		top = k
+	}
+	if top < 0 {
+		return Edit{Out: doc}, ErrUnchanged
+	}
+	s, e := t.removeKid(parents[top], idx[top])
+	return finish(t, s, e, nil, pointerOf(ltoks[:len(ctoks)+top]), "", nil, false)
 }
 
 // PruneEmpty is PruneEmptyEdit returning the new document.
-func PruneEmpty(doc []byte, ptr string) ([]byte, error) { return out(PruneEmptyEdit(doc, ptr)) }
+func PruneEmpty(doc []byte, created, leaf string) ([]byte, error) {
+	return out(PruneEmptyEdit(doc, created, leaf))
+}
 
 // array returns the array at ptr: nil without error when it (or an object
 // on the way) is missing, ErrType when something else is there.
@@ -741,10 +833,10 @@ func AppendElemEdit(doc []byte, ptr string, value []byte) (Edit, error) {
 		return Edit{}, fmt.Errorf("%w: %s is not an array", err, ptr)
 	}
 	if a == nil {
-		return put(t, toks, append(append([]byte{'['}, compact...), ']'), owned)
+		return put(t, toks, append(append([]byte{'['}, compact...), ']'), owned, true)
 	}
 	s, o, r := t.insertLast(a, nil, compact)
-	return finish(t, s, o, r, owned, "")
+	return finish(t, s, o, r, owned, "", toks, true)
 }
 
 // AppendElem is AppendElemEdit returning the new document.
@@ -752,18 +844,26 @@ func AppendElem(doc []byte, ptr string, value []byte) ([]byte, error) {
 	return out(AppendElemEdit(doc, ptr, value))
 }
 
-func findElem(t *tree, toks []string, valueHash string) (*node, int, error) {
+func findElem(t *tree, toks []string, valueHash string, wrote []byte) (*node, int, error) {
 	a, err := array(t, toks)
 	if err != nil || a == nil || valueHash == "" {
 		return a, -1, err
 	}
-	for i := len(a.kids) - 1; i >= 0; i-- {
-		k := a.kids[i]
-		if rawHash(t.doc[k.start:k.end]) == valueHash {
-			return a, i, nil
+	last := -1
+	if wrote != nil {
+		for i := len(a.kids) - 1; i >= 0; i-- {
+			k := a.kids[i]
+			if bytes.Equal(t.doc[k.start:k.end], wrote) && t.hash(k) == valueHash {
+				return a, i, nil
+			}
 		}
 	}
-	return a, -1, nil
+	for i := len(a.kids) - 1; i >= 0 && last < 0; i-- {
+		if t.hash(a.kids[i]) == valueHash {
+			last = i
+		}
+	}
+	return a, last, nil
 }
 
 // FindElem returns the index of the element of the array at ptr whose
@@ -771,6 +871,13 @@ func findElem(t *tree, toks []string, valueHash string) (*node, int, error) {
 // index, because the user and the tool insert elements around ours. Of
 // several equal elements the last is returned (cairn appends).
 func FindElem(doc []byte, ptr, valueHash string) (int, bool, error) {
+	return FindElemWritten(doc, ptr, valueHash, nil)
+}
+
+// FindElemWritten is FindElem preferring, among elements with the hash,
+// the last whose bytes equal wrote (Edit.Wrote of the append), so a copy
+// the user added with other formatting is not taken for ours.
+func FindElemWritten(doc []byte, ptr, valueHash string, wrote []byte) (int, bool, error) {
 	toks, err := editPointer(ptr)
 	if err != nil {
 		return -1, false, err
@@ -779,13 +886,18 @@ func FindElem(doc []byte, ptr, valueHash string) (int, bool, error) {
 	if err != nil {
 		return -1, false, err
 	}
-	_, i, err := findElem(t, toks, valueHash)
+	_, i, err := findElem(t, toks, valueHash, wrote)
 	return i, i >= 0, err
 }
 
 // DeleteElemEdit removes the element FindElem finds, with its comma and
 // the line it stood on; none is ErrNotFound. An array left empty stays.
 func DeleteElemEdit(doc []byte, ptr, valueHash string) (Edit, error) {
+	return DeleteElemWrittenEdit(doc, ptr, valueHash, nil)
+}
+
+// DeleteElemWrittenEdit removes the element FindElemWritten finds.
+func DeleteElemWrittenEdit(doc []byte, ptr, valueHash string, wrote []byte) (Edit, error) {
 	toks, err := editPointer(ptr)
 	if err != nil {
 		return Edit{}, err
@@ -794,7 +906,7 @@ func DeleteElemEdit(doc []byte, ptr, valueHash string) (Edit, error) {
 	if err != nil {
 		return Edit{}, err
 	}
-	a, i, err := findElem(t, toks, valueHash)
+	a, i, err := findElem(t, toks, valueHash, wrote)
 	if err != nil {
 		return Edit{}, err
 	}
@@ -802,10 +914,15 @@ func DeleteElemEdit(doc []byte, ptr, valueHash string) (Edit, error) {
 		return Edit{}, ErrNotFound
 	}
 	s, e := t.removeKid(a, i)
-	return finish(t, s, e, nil, ElemPointer(ptr, valueHash), "")
+	return finish(t, s, e, nil, ElemPointer(ptr, valueHash), "", nil, false)
 }
 
 // DeleteElem is DeleteElemEdit returning the new document.
 func DeleteElem(doc []byte, ptr, valueHash string) ([]byte, error) {
 	return out(DeleteElemEdit(doc, ptr, valueHash))
+}
+
+// DeleteElemWritten is DeleteElemWrittenEdit returning the new document.
+func DeleteElemWritten(doc []byte, ptr, valueHash string, wrote []byte) ([]byte, error) {
+	return out(DeleteElemWrittenEdit(doc, ptr, valueHash, wrote))
 }

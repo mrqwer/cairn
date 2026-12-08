@@ -205,10 +205,10 @@ func TestInsertThenDeleteRestoresBytes(t *testing.T) {
 		// Deleting the leaf leaves the created parent empty: PruneEmpty
 		// removes it, and refuses a parent that holds anything else.
 		leaf, _ := jsonedit.Delete(e.Out, "/added/deep")
-		if back, err := jsonedit.PruneEmpty(leaf, e.Created); err != nil || string(back) != doc {
+		if back, err := jsonedit.PruneEmpty(leaf, e.Created, "/added/deep"); err != nil || string(back) != doc {
 			t.Fatalf("prune %v", err)
 		}
-		if _, err := jsonedit.PruneEmpty(e.Out, e.Created); !errors.Is(err, jsonedit.ErrUnchanged) {
+		if _, err := jsonedit.PruneEmpty(e.Out, e.Created, "/added/deep"); !errors.Is(err, jsonedit.ErrUnchanged) {
 			t.Fatalf("prune non-empty: %v", err)
 		}
 	}
@@ -275,7 +275,7 @@ func TestElemByValueHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back, err := jsonedit.PruneEmpty(gone, e.Created); err != nil || !bytes.Equal(back, base) {
+	if back, err := jsonedit.PruneEmpty(gone, e.Created, "/hooks/Notification"); err != nil || !bytes.Equal(back, base) {
 		t.Fatalf("restore %v\n%s", err, back)
 	}
 	// Into an empty compact array, and back.
@@ -393,6 +393,7 @@ func FuzzJSONEditInvariant(f *testing.F) {
 		"", "{}", "{\n}", " {\"a\":[[1,[2]],{}]} ", "{\"ü\":{\"日本\":[]}}", "{\"a\":1}\r",
 		"{\r\"a\"\r:\r1\r}", "{\"\":{\"\":0}}", "{\"a/b\":{\"~\":1e999}}", "\t{\"x\" :  [ ] , \"y\":{ } }\n\n",
 		"{\"a\":1,\"a\":2}", "{\"a\":1,}", "{//\n}", "[1]",
+		"{\"n\":[12345678901234567890,1.0,\"\\u00e9\\u2028\",{\"b\":1,\"a\":2}],\"x\":{\"y\":[[]]}}",
 	} {
 		f.Add([]byte(s), []byte(`{"k":[true]}`), uint8(3))
 	}
@@ -443,6 +444,8 @@ func FuzzJSONEditInvariant(f *testing.F) {
 			}
 			checkSpan(t, doc, e)
 			keptOutside(t, doc, e.Out, ptr, ptrs)
+			mutated(t, doc, e.Out, ptr, e.Start, e.NewEnd)
+			foreign(t, doc, e.Out, ptr, ptrs)
 			// Independent oracle: decode, apply, compare.
 			exp := deepCopy(before)
 			setPath(exp, ptr, want)
@@ -485,6 +488,19 @@ func FuzzJSONEditInvariant(f *testing.F) {
 			if i > 20 {
 				break
 			}
+			// The editor's tree hash agrees with ValueHash of each element.
+			var elems []json.RawMessage
+			if err := json.Unmarshal(rawAt(t, doc, ptr), &elems); err != nil {
+				t.Fatal(err)
+			}
+			for k, el := range elems {
+				if k > 10 {
+					break
+				}
+				if _, ok, err := jsonedit.FindElem(doc, ptr, jsonedit.ValueHash(el)); !ok || err != nil {
+					t.Fatalf("element %q of %s not found by ValueHash: %v", el, ptr, err)
+				}
+			}
 			e, err := jsonedit.AppendElemEdit(doc, ptr, value)
 			if err != nil {
 				t.Fatalf("AppendElem %s: %v", ptr, err)
@@ -494,15 +510,64 @@ func FuzzJSONEditInvariant(f *testing.F) {
 				t.Fatalf("AppendElem %s fails Check: %v", ptr, err)
 			}
 			checkSpan(t, doc, e)
-			back, err := jsonedit.DeleteElem(e.Out, ptr, h)
+			de, err := jsonedit.DeleteElemWrittenEdit(e.Out, ptr, h, e.Wrote)
 			if err != nil {
 				t.Fatalf("DeleteElem %s: %v", ptr, err)
 			}
+			back := de.Out
+			if err := jsonedit.Check(e.Out, back, []string{jsonedit.ElemPointer(ptr, h)}); err != nil {
+				t.Fatalf("DeleteElem %s fails Check: %v", ptr, err)
+			}
+			checkSpan(t, e.Out, de)
+			mutated(t, e.Out, back, jsonedit.ElemPointer(ptr, h), de.Start, de.NewEnd)
 			if !reflect.DeepEqual(decode(t, back), before) {
 				t.Fatalf("append+delete changed the value at %s", ptr)
 			}
 		}
 	})
+}
+
+// mutated is the refusal side of the invariant: one space inserted outside
+// the edited span (before the root or after it, where it keeps the
+// document valid) must make Check fail.
+func mutated(t *testing.T, before, after []byte, owned string, start, newEnd int) {
+	t.Helper()
+	i := bytes.IndexByte(after, '{')
+	j := bytes.LastIndexByte(after, '}')
+	if i < 0 {
+		return
+	}
+	for _, at := range []int{i, j + 1} {
+		if at >= start && at <= newEnd {
+			continue // inside the edit (a created root)
+		}
+		m := append(append(append([]byte(nil), after[:at]...), ' '), after[at:]...)
+		if err := jsonedit.Check(before, m, []string{owned}); !errors.Is(err, jsonedit.ErrInvariant) {
+			t.Fatalf("Check accepted a space at %d outside the edit: %v", at, err)
+		}
+	}
+}
+
+// foreign changes one member unrelated to ptr after the edit: Check must
+// refuse the result.
+func foreign(t *testing.T, before, after []byte, ptr string, ps ptrSet) {
+	t.Helper()
+	for _, q := range ps.members {
+		if q == ptr || strings.HasPrefix(ptr, q+"/") || strings.HasPrefix(q, ptr+"/") {
+			continue
+		}
+		m, err := jsonedit.Set(after, q, []byte(`["mutated",0.5]`))
+		if errors.Is(err, jsonedit.ErrUnchanged) {
+			m, err = jsonedit.Set(after, q, []byte(`"other"`))
+		}
+		if err != nil {
+			t.Fatalf("mutating %s: %v", q, err)
+		}
+		if err := jsonedit.Check(before, m, []string{ptr}); !errors.Is(err, jsonedit.ErrInvariant) {
+			t.Fatalf("Check accepted a change of %s while owning %s: %v", q, ptr, err)
+		}
+		return
+	}
 }
 
 // keptOutside is a byte oracle independent of the editor: every member
@@ -780,4 +845,199 @@ func TestLargeDocLinear(t *testing.T) {
 		t.Fatalf("8 MiB edit too slow: set %v, delete %v (limit 1 s)", set, del)
 	}
 	t.Logf("%d bytes: set %v, delete %v", len(doc), set, del)
+}
+
+// Review F1: PruneEmpty removes only the chain the insert created.
+func TestPruneEmptyKeepsUserSiblings(t *testing.T) {
+	doc := []byte("{\n  \"model\": \"x\"\n}\n")
+	ours := []byte(`{"hooks":[{"type":"command","command":"true"}]}`)
+	h := jsonedit.ValueHash(valueOf(t, string(ours)))
+	e, err := jsonedit.AppendElemEdit(doc, "/hooks/Stop", ours)
+	if err != nil || e.Created != "/hooks" {
+		t.Fatalf("%v %q", err, e.Created)
+	}
+	// The user adds an empty PreToolUse list beside ours.
+	user, err := jsonedit.Set(e.Out, "/hooks/PreToolUse", []byte(`[]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, err := jsonedit.DeleteElem(user, "/hooks/Stop", h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := jsonedit.PruneEmpty(gone, e.Created, "/hooks/Stop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  \"model\": \"x\",\n  \"hooks\": {\n    \"PreToolUse\": []\n  }\n}\n"
+	if string(out) != want {
+		t.Fatalf("got\n%s", out)
+	}
+	// Nothing of ours left: unchanged.
+	if _, err := jsonedit.PruneEmpty(out, e.Created, "/hooks/Stop"); !errors.Is(err, jsonedit.ErrUnchanged) {
+		t.Fatalf("second prune: %v", err)
+	}
+	// Without the user's sibling the whole created chain goes.
+	plain, _ := jsonedit.DeleteElem(e.Out, "/hooks/Stop", h)
+	if back, err := jsonedit.PruneEmpty(plain, e.Created, "/hooks/Stop"); err != nil || !bytes.Equal(back, doc) {
+		t.Fatalf("%v\n%s", err, back)
+	}
+	// A user value inside the leaf keeps everything.
+	other, _ := jsonedit.AppendElem(plain, "/hooks/Stop", []byte(`{"user":1}`))
+	if _, err := jsonedit.PruneEmpty(other, e.Created, "/hooks/Stop"); !errors.Is(err, jsonedit.ErrUnchanged) {
+		t.Fatalf("user element: %v", err)
+	}
+	if _, err := jsonedit.PruneEmpty(plain, "/hooks", "/other"); !errors.Is(err, jsonedit.ErrPointer) {
+		t.Fatalf("leaf not below created: %v", err)
+	}
+}
+
+// Review F2: hashes of ordinary values are what Task 3 recorded; numbers
+// beyond float64 precision hash by exact value.
+func TestValueHashStableAndExact(t *testing.T) {
+	for i, c := range []struct {
+		v    any
+		want string
+	}{
+		{map[string]any{"type": "stdio", "command": "npx", "args": []any{"-y", "srv"}, "env": map[string]any{"A": "1"}},
+			"83a7b129da47085f4d606d91396e6b015c6eb2ce93235699a50e3cf72ff6f1a3"},
+		{json.RawMessage(`{"n":1e2,"f":1.5,"g":0.1,"i":-7,"s":"é<&>","z":1.0,"big":1e21,"neg":-0.0,"e":2.5e-8}`),
+			"bcbd8a84ecc141a3d875a29adb5eb5bf788deb1335cec8134b3eaf990ec9ae0f"},
+		{nil, "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"},
+		{3.25, "930f3f2c94c89e836cd5b64d0f5f8e4979142d8cd768dd5986b161404b2a7c73"},
+		{int64(42), "73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049"},
+		{"<a&b>", "6d85c008467ec95ee7aeaeffdb47286365804935d1113218a712f74946b83a14"},
+		{[]any{true, false, nil, 1.0, float64(1e300)}, "1a56be3e4e0e82a09981b54458cf1d91dbea820d1bcbf675359cf379646f11f1"},
+		{json.RawMessage(`[9007199254740993, 123456789012345678, 1.7976931348623157e308, 5e-324]`),
+			"d4bf12f0aef57a9205f581c29b6d4506b15ed56376129ee823765c42e851ff4d"},
+	} {
+		if got := jsonedit.ValueHash(c.v); got != c.want {
+			t.Errorf("input %d: hash %s, want %s", i, got, c.want)
+		}
+	}
+	h := func(s string) string { return jsonedit.ValueHash(json.RawMessage(s)) }
+	for _, same := range [][2]string{{"1", "1.0"}, {"100", "1e2"}, {"12345678901234567890", "1.2345678901234567890e19"},
+		{"0.1", "1e-1"}, {"1e999", "10e998"}, {"9007199254740993", "9007199254740993.0"}} {
+		if h(same[0]) != h(same[1]) {
+			t.Errorf("%s and %s hash differently", same[0], same[1])
+		}
+	}
+	for _, diff := range [][2]string{{"12345678901234567890", "12345678901234567891"},
+		{"1.00000000000000000001", "1"}, {"1e999", "1e998"}, {"0.1", "0.10000000000000001"}} {
+		if h(diff[0]) == h(diff[1]) {
+			t.Errorf("%s and %s share a hash", diff[0], diff[1])
+		}
+	}
+
+	doc := []byte(`{"id":12345678901234567890,"list":[12345678901234567890]}`)
+	out, err := jsonedit.Set(doc, "/id", []byte(`12345678901234567891`))
+	if err != nil || string(out) != `{"id":12345678901234567891,"list":[12345678901234567890]}` {
+		t.Fatalf("Set big number: %v %s", err, out)
+	}
+	if _, err := jsonedit.DeleteElem(doc, "/list", h("12345678901234567891")); !errors.Is(err, jsonedit.ErrNotFound) {
+		t.Fatalf("wrong hash removed an element: %v", err)
+	}
+}
+
+// Review F5: the root cannot be owned (an empty inventory key fails closed).
+func TestCheckRefusesRootOwner(t *testing.T) {
+	if err := jsonedit.Check([]byte(`{"a":1}`), []byte(`{"a":2}`), []string{""}); !errors.Is(err, jsonedit.ErrPointer) {
+		t.Fatalf("%v", err)
+	}
+}
+
+// Review F6: of equal elements, the one with the bytes cairn wrote is ours.
+func TestFindElemPrefersWrittenBytes(t *testing.T) {
+	doc := []byte(`{"h":[]}`)
+	e, err := jsonedit.AppendElemEdit(doc, "/h", []byte(`{"a":1,"b":2}`))
+	if err != nil || string(e.Wrote) != `{"a":1,"b":2}` {
+		t.Fatalf("%v %q", err, e.Wrote)
+	}
+	h := jsonedit.ValueHash(valueOf(t, `{"a":1,"b":2}`))
+	user, err := jsonedit.AppendElem(e.Out, "/h", []byte(`{"b":2,"a":1}`)) // equal value, the user's copy
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i, ok, _ := jsonedit.FindElemWritten(user, "/h", h, e.Wrote); !ok || i != 0 {
+		t.Fatalf("FindElemWritten %d %v", i, ok)
+	}
+	if i, ok, _ := jsonedit.FindElem(user, "/h", h); !ok || i != 1 {
+		t.Fatalf("FindElem %d %v", i, ok)
+	}
+	out, err := jsonedit.DeleteElemWritten(user, "/h", h, e.Wrote)
+	if err != nil || string(out) != `{"h":[{"b":2,"a":1}]}` {
+		t.Fatalf("%v %s", err, out)
+	}
+	// Set records the value bytes as written.
+	se, _ := jsonedit.SetEdit([]byte("{\n  \"x\": 1\n}"), "/m/k", []byte(`{"c":[1]}`))
+	if string(se.Wrote) != "{\n      \"c\": [\n        1\n      ]\n    }" {
+		t.Fatalf("Wrote %q", se.Wrote)
+	}
+}
+
+// Review F7: too deep nesting is reported as such.
+func TestDeepNestingMessage(t *testing.T) {
+	doc := `{"a":` + strings.Repeat("[", 10001) + strings.Repeat("]", 10001) + `}`
+	_, err := jsonedit.Set([]byte(doc), "/b", []byte(`1`))
+	if !errors.Is(err, jsonedit.ErrMalformed) || !strings.Contains(err.Error(), "nested too deeply") {
+		t.Fatalf("%v", err)
+	}
+	ok := `{"a":` + strings.Repeat("[", 9990) + strings.Repeat("]", 9990) + `}`
+	if _, err := jsonedit.Set([]byte(ok), "/b", []byte(`1`)); err != nil {
+		t.Fatalf("9990 levels: %v", err)
+	}
+}
+
+// Review F4: element edits in a huge array hash each element at most once.
+func TestHugeArrayElemEdit(t *testing.T) {
+	if os.Getenv("CAIRN_PERF") != "1" {
+		t.Skip("set CAIRN_PERF=1 to run timed tests")
+	}
+	if raceEnabled {
+		t.Skip("timed test skipped under -race")
+	}
+	var b strings.Builder
+	b.WriteString(`{"a":[`)
+	for i := 0; b.Len() < 8<<20-16; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('1')
+	}
+	b.WriteString("]}")
+	doc := []byte(b.String())
+	start := time.Now()
+	out, err := jsonedit.AppendElem(doc, "/a", []byte(`{"x":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := time.Since(start)
+	start = time.Now()
+	if _, err := jsonedit.DeleteElem(out, "/a", jsonedit.ValueHash(valueOf(t, `{"x":1}`))); err != nil {
+		t.Fatal(err)
+	}
+	del := time.Since(start)
+	if app > 5*time.Second || del > 5*time.Second {
+		t.Fatalf("4M-element array: append %v, delete %v (limit 5 s)", app, del)
+	}
+	t.Logf("%d bytes: append %v, delete %v", len(doc), app, del)
+}
+
+// The tree hash and CanonicalJSON agree on every value of the fixtures.
+func TestTreeHashMatchesCanonicalJSON(t *testing.T) {
+	for _, s := range []string{`[1, 1.0, 1e2, 12345678901234567890, -0.0, 0.1, "aé\"\\", " ", "<&>", {"b":1,"a":[{}]}, null, true]`} {
+		doc := []byte(`{"a":` + s + `}`)
+		var elems []json.RawMessage
+		_ = json.Unmarshal([]byte(s), &elems)
+		for _, el := range elems {
+			h := jsonedit.ValueHash(el)
+			out, err := jsonedit.AppendElem(doc, "/a", el)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i, ok, _ := jsonedit.FindElem(out, "/a", h); !ok || i < 0 {
+				t.Fatalf("element %s not found by its ValueHash", el)
+			}
+		}
+	}
 }
