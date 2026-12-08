@@ -181,8 +181,9 @@ func checkID(id string) error {
 // lock (a seam for tests).
 var historyLockWait = 30 * time.Second
 
-// configUndoHook undoes config.* events per entry (set by the apply
-// engine; nil until then: config events are undone whole-file).
+// configUndoHook replaces the config hub's per-entry undo of config.*
+// events (a seam for tests; nil uses confighub.UndoHook over the hub
+// environment as configured when the undo runs).
 var configUndoHook history.UndoHook
 
 // hubBasesFn computes the config-hub tool bases (a seam for tests).
@@ -191,7 +192,9 @@ var hubBasesFn = hubHistoryBases
 // historyStore is the config history. Undo may write project files, the
 // curated overlays of agent conversations (names, tags, archive, removal)
 // and knowledge notes; for config.* events only, also the AI tools' config
-// files below their bases (KindRoots, loaded only by undo and restore).
+// files below their bases and the hub layers' hub.toml (KindRoots, loaded
+// only by undo and restore), and then only paths a currently enabled
+// target produces (KindGuards); config.* events are undone per entry.
 func historyStore(d xdg.Dirs) history.Store {
 	// Finish records are history events too: their directory is allowed
 	// as configured now (an unreadable configuration allows the defaults only).
@@ -219,18 +222,39 @@ func historyStore(d xdg.Dirs) history.Store {
 			}
 			return func() { releaseKnowledge(); releaseHub() }, nil
 		}}
-	if configUndoHook != nil {
-		h.UndoHooks = map[string]history.UndoHook{"config.": configUndoHook}
+	h.KindGuards = map[string]history.GuardFunc{"config.": func() func(string) error {
+		e, ds, _ := hubHistoryEnv(d)
+		return func(p string) error { return confighub.CheckUndoPath(e, ds, p) }
+	}}
+	hook := configUndoHook
+	if hook == nil {
+		hook = func(ev history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
+			e, ds, _ := hubHistoryEnv(d)
+			return confighub.UndoHook(e, ds)(ev, cur)
+		}
 	}
+	h.UndoHooks = map[string]history.UndoHook{"config.": hook}
 	return h
 }
 
-// hubHistoryBases is every existing writable config-hub tool base, as
-// configured now. A descriptor or project that cannot be loaded leaves out
-// only what it cannot resolve, and is returned as the hint of why.
+// hubHistoryBases is every existing writable config-hub tool base and hub
+// layer directory, as configured now. A descriptor or project that cannot
+// be loaded leaves out only what it cannot resolve, and is returned as the
+// hint of why.
 func hubHistoryBases(d xdg.Dirs) ([]string, error) {
+	e, ds, hint := hubHistoryEnv(d)
+	return append(confighub.HistoryBases(e, ds), confighub.HubDirs(e)...), hint
+}
+
+// hubHistoryEnv is the config hub environment undo and restore check
+// paths against: profile, follow roots and projects as configured now, and
+// the descriptors; hint says what could not be loaded.
+func hubHistoryEnv(d xdg.Dirs) (confighub.Env, []confighub.Descriptor, error) {
 	var hints []string
 	e := confighub.Env{XDG: d, Getenv: os.Getenv, LookPath: hubLookPath, Now: time.Now}
+	if cfg, _, err := config.Load(wsRoot, d, os.Getenv); err == nil {
+		e.Profile, e.Tools, e.FollowRoots = cfg.Profile, cfg.Confighub.Tools, hubFollowRoots(cfg, d)
+	}
 	ps, lerrs, err := workspace.Load(wsRoot, d)
 	if err != nil {
 		hints = append(hints, "projects: "+err.Error())
@@ -252,7 +276,7 @@ func hubHistoryBases(d xdg.Dirs) ([]string, error) {
 	if len(hints) > 0 {
 		hint = errors.New(ui.SafeLine(strings.Join(hints, "; ")))
 	}
-	return confighub.HistoryBases(e, ds), hint
+	return e, ds, hint
 }
 
 // prompting is true while ask waits for an answer; main does not announce

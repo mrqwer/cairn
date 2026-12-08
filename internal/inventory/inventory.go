@@ -52,6 +52,12 @@ type Entry struct {
 	Previous       string `json:"previous,omitempty"`
 	Upstream       string `json:"upstream,omitempty"`
 	UpstreamSHA256 string `json:"upstream_sha256,omitempty"`
+	// Sep (hub-block) is what the block editor inserted around a block it
+	// appended, in its versioned text form, so removing the block gives the
+	// file back byte for byte; Created (hub-block) says cairn created the
+	// file, so removing the block may remove an emptied file.
+	Sep     string `json:"sep,omitempty"`
+	Created bool   `json:"created,omitempty"`
 }
 
 // Inventory is the set of managed entries, unique by (Path, Key).

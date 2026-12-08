@@ -1,0 +1,752 @@
+package confighub
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/mrqwer/cairn/internal/confighub/mdblock"
+	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/history"
+	"github.com/mrqwer/cairn/internal/inventory"
+)
+
+var (
+	// ErrUnchanged is returned by Apply (with the result of what was
+	// skipped) when there is nothing to write: no event is recorded and
+	// managed.json is not touched.
+	ErrUnchanged = errors.New("nothing to apply")
+	// ErrChanged is why a target is skipped when its bytes changed between
+	// the plan and the write (compare-and-swap).
+	ErrChanged = errors.New("changed since read; run again")
+	// ErrHubMissing is returned by BuildPlan when the user layer's hub.toml
+	// is gone while the inventory records output of cairn's: without the
+	// hub nothing may be planned, least of all every output's removal.
+	ErrHubMissing = errors.New("hub.toml is missing but cairn manages output; run cairn config init or cairn config release")
+)
+
+// History event kinds of the config hub.
+const (
+	KindApply   = "config.apply"
+	KindRm      = "config.rm"
+	KindRelease = "config.release"
+)
+
+// Ownership values of an Op beyond the target ownership modes: "dir" is a
+// skill directory (one file record), "hub" a hub.toml edited by rm,
+// "release" an ownership record dropped with the files untouched.
+const (
+	OwnDir     = "dir"
+	OwnHub     = "hub"
+	OwnRelease = "release"
+)
+
+// Approver answers what apply must ask a human. A nil Approver is
+// non-interactive: nothing is approved and every confirmation is no.
+type Approver interface {
+	Trust(ctx context.Context, s Step, shown string) (bool, error)
+	Confirm(ctx context.Context, question string) (bool, error)
+}
+
+// Op is one target an event changed, as recorded in its ops: the target,
+// the hashes of the owned value before and after (never a value) and the
+// ownership record before and after, so undo can put the record back.
+type Op struct {
+	Item         string    `json:"item"`
+	Tool         string    `json:"tool"`
+	Path         string    `json:"path"`
+	Key          string    `json:"key,omitempty"`
+	Ownership    string    `json:"ownership"`
+	BeforeHash   string    `json:"before_hash,omitempty"`
+	AfterHash    string    `json:"after_hash,omitempty"`
+	BeforeExists bool      `json:"before_exists"`
+	AfterExists  bool      `json:"after_exists"`
+	InvBefore    *OpRecord `json:"inv_before,omitempty"`
+	InvAfter     *OpRecord `json:"inv_after,omitempty"`
+}
+
+// OpRecord is an ownership record (inventory entry) as an op keeps it:
+// class, item key, hash and the block separator; nothing else.
+type OpRecord struct {
+	Class   string `json:"class"`
+	Policy  string `json:"policy,omitempty"`
+	SHA256  string `json:"sha256,omitempty"`
+	Sep     string `json:"sep,omitempty"`
+	Created bool   `json:"created,omitempty"`
+}
+
+// Result is what Apply, Remove and Release did: the recorded event (zero
+// when none), the renderings written and skipped (with the state that
+// skipped them), warnings, and whether an interrupt stopped the run.
+type Result struct {
+	Event       history.Event
+	Written     []Rendering
+	Skipped     []Rendering
+	Warnings    []string
+	Interrupted bool
+}
+
+// Test seams.
+var (
+	applyLockWait = 30 * time.Second
+	beforeWrite   func(path string)
+	writeAtomic   = func(base, rel string, data []byte) error {
+		return fsx.Root{}.WriteAtomicBeneath(base, rel, data, 0o644)
+	}
+	errRenameInjected = errors.New("rename failed")
+)
+
+func joinBase(base, rel string) string { return filepath.Join(base, rel) }
+
+// group is every step of one target (path and key) apply handles together.
+type group struct {
+	path, key string
+	own       string // file, block, dir or release
+	action    string // write, remove or release
+	r         Resolved
+	steps     []Step
+	cur       FileState
+	curHash   string
+	desired   Desired
+	orphan    *inventory.Entry
+}
+
+// itemKey is the ownership record's item key "<layer>:<ref>@<tool>".
+func itemKey(s Step) string { return s.Item.Layer + ":" + s.Item.Ref.String() + "@" + s.Rendering.Tool }
+
+func (g *group) policy() string {
+	if g.orphan != nil {
+		return g.orphan.Policy
+	}
+	var keys []string
+	for _, s := range g.steps {
+		keys = append(keys, itemKey(s))
+	}
+	sort.Strings(keys)
+	return strings.Join(slices.Compact(keys), " ")
+}
+
+func (g *group) tools() string {
+	var ts []string
+	for _, s := range g.steps {
+		ts = append(ts, s.Rendering.Tool)
+	}
+	sort.Strings(ts)
+	return strings.Join(slices.Compact(ts), " ")
+}
+
+// reportable reports whether a skipped rendering is worth an exit status:
+// everything but in-sync, a disabled or missing target and a tool that is
+// not set up.
+func reportable(state string) bool {
+	switch state {
+	case StateInSync, StateUnsupported, StateBaseMissing, "":
+		return false
+	}
+	return true
+}
+
+func (res *Result) warn(msg string) {
+	if msg != "" && !slices.Contains(res.Warnings, msg) {
+		res.Warnings = append(res.Warnings, msg)
+	}
+}
+
+func (res *Result) skip(g *group, state string) {
+	for _, s := range g.steps {
+		rd := s.Rendering
+		rd.State = state
+		res.Skipped = append(res.Skipped, rd)
+	}
+}
+
+// groupSteps collects the steps apply writes, one group per target, in
+// plan order (orphans first); the others go to the result as skipped
+// when their state is worth reporting.
+func groupSteps(steps []Step, res *Result) []*group {
+	byKey := map[string]*group{}
+	var out []*group
+	for _, s := range steps {
+		switch s.Action {
+		case ActionWrite, ActionRemove, ActionRelease:
+		case ActionNative:
+			res.Skipped = append(res.Skipped, s.Rendering)
+			res.warn("native targets are not applied by this version of cairn")
+			continue
+		default:
+			if reportable(s.Rendering.State) {
+				res.Skipped = append(res.Skipped, s.Rendering)
+			}
+			continue
+		}
+		own := s.Rendering.Ownership
+		if s.Desired.Resolved.Target.Format == "dir" {
+			own = OwnDir
+		}
+		if s.Action == ActionRelease {
+			own = OwnRelease
+		}
+		if own == "entry" || own == "native" {
+			res.Skipped = append(res.Skipped, s.Rendering)
+			res.warn("structured entries (JSON and TOML) are not applied by this version of cairn")
+			continue
+		}
+		k := s.Rendering.Path + "\x00" + s.Rendering.Key
+		g, ok := byKey[k]
+		if !ok {
+			g = &group{path: s.Rendering.Path, key: s.Rendering.Key, own: own, action: s.Action,
+				r: s.Desired.Resolved, cur: s.Current, curHash: s.curHash, desired: s.Desired, orphan: s.orphan}
+			byKey[k] = g
+			out = append(out, g)
+		}
+		g.steps = append(g.steps, s)
+	}
+	return out
+}
+
+// firstAppend reports whether g appends cairn's block to an existing file
+// cairn has no record of (a hand-written file): apply asks first.
+func firstAppend(g *group, inv *inventory.Inventory) bool {
+	if g.own != "block" || g.action != ActionWrite || !g.cur.Exists {
+		return false
+	}
+	if _, owned := inv.GetKey(g.path, ""); owned {
+		return false
+	}
+	b, err := mdblock.Find(g.cur.Data)
+	return err == nil && !b.Found
+}
+
+// Apply writes the plan. Phase 1, without any lock: the confirmations (the
+// first append of cairn's block to an existing hand-written file asks once
+// per file). Phase 2, under the confighub lock (bounded wait, ErrBusy):
+// managed.json is reloaded and every target is re-read and compared with
+// the bytes the plan showed (a difference skips it as changed), edited in
+// memory, checked, written atomically through the confined fsx helpers,
+// re-read and verified (raced otherwise). An interrupt (ctx) lets the
+// current target finish and starts no other. One config.apply event
+// records the snapshots of the written files and the ops, then
+// managed.json (0600) is updated for what was written. With nothing to
+// write ErrUnchanged is returned with the skipped renderings, and nothing
+// is recorded.
+func Apply(ctx context.Context, p Plan, hs history.Store, a Approver) (Result, error) {
+	var res Result
+	e := p.Hub.Env
+	inv, err := loadOwned(e)
+	if err != nil {
+		return res, fmt.Errorf("%w: %s", ErrInventoryCorrupt, safeMsg(err))
+	}
+	groups := groupSteps(p.Steps, &res)
+	var todo []*group
+	for _, g := range groups {
+		if firstAppend(g, inv) {
+			ok := false
+			if a != nil {
+				q := fmt.Sprintf("Add cairn's managed block to %s, a file cairn did not create?", cleanLine(g.path))
+				if ok, err = a.Confirm(ctx, q); err != nil {
+					return res, err
+				}
+			}
+			if !ok {
+				res.skip(g, StatePending)
+				res.warn("not confirmed: " + cleanLine(g.path))
+				continue
+			}
+		}
+		todo = append(todo, g)
+	}
+	if len(todo) == 0 {
+		return res, ErrUnchanged
+	}
+	release, err := WriterLock(e.XDG, applyLockWait)()
+	if err != nil {
+		return res, err
+	}
+	defer release()
+	if inv, err = loadOwned(e); err != nil {
+		return res, fmt.Errorf("%w: %s", ErrInventoryCorrupt, safeMsg(err))
+	}
+	files, ops := run(ctx, e, inv, todo, &res)
+	return commit(e, hs, inv, KindApply, summary("apply", todo), files, ops, &res)
+}
+
+// summary names the items of the written groups.
+func summary(verb string, gs []*group) string {
+	var refs []string
+	for _, g := range gs {
+		for _, s := range g.steps {
+			refs = append(refs, s.Item.Ref.String())
+		}
+	}
+	sort.Strings(refs)
+	refs = slices.Compact(refs)
+	if len(refs) > 5 {
+		refs = append(refs[:5], fmt.Sprintf("+%d more", len(refs)-5))
+	}
+	return verb + " " + strings.Join(refs, ", ")
+}
+
+// commit records the event and saves managed.json; with no change at all
+// nothing is recorded. It runs under the confighub lock.
+func commit(e Env, hs history.Store, inv *inventory.Inventory, kind, sum string, files []history.FileChange, ops []Op, res *Result) (Result, error) {
+	if len(files) == 0 && len(ops) == 0 {
+		return *res, nil
+	}
+	raw, err := json.Marshal(ops)
+	if err != nil {
+		return *res, err
+	}
+	ev, aerr := hs.AppendOps(kind, sum, files, raw)
+	res.Event = ev
+	// The files are written either way: the inventory must say so.
+	serr := inv.SavePerm(fsx.Root{}, managedFile(e), 0o600)
+	if aerr != nil {
+		aerr = fmt.Errorf("record history: %w", aerr)
+	}
+	if serr != nil {
+		serr = fmt.Errorf("save %s: %w", cleanLine(managedFile(e)), serr)
+	}
+	return *res, errors.Join(aerr, serr)
+}
+
+// run executes the groups in order; after each target an interrupt stops
+// the run. The work of one target never sees the cancellation.
+func run(ctx context.Context, e Env, inv *inventory.Inventory, gs []*group, res *Result) ([]history.FileChange, []Op) {
+	work := context.WithoutCancel(ctx)
+	var files []history.FileChange
+	var ops []Op
+	for _, g := range gs {
+		if ctx.Err() != nil {
+			res.Interrupted = true
+			break
+		}
+		if beforeWrite != nil {
+			beforeWrite(g.path)
+		}
+		var o outcome
+		switch g.own {
+		case OwnDir:
+			o = execDir(g, inv)
+		case OwnRelease:
+			o = execRelease(g, inv)
+		default:
+			o = execFile(work, e, g, inv)
+		}
+		res.warn(o.warn)
+		if o.state != "" {
+			res.skip(g, o.state)
+			res.warn(o.reason)
+		} else {
+			for _, s := range g.steps {
+				res.Written = append(res.Written, s.Rendering)
+			}
+		}
+		files = append(files, o.files...)
+		if o.op != nil {
+			ops = append(ops, *o.op)
+			if o.state == "" || o.state == StateRaced {
+				if o.rec != nil {
+					inv.Upsert(*o.rec)
+				} else if o.state == "" {
+					inv.DeleteKey(g.path, g.key)
+				}
+			}
+		}
+	}
+	return files, ops
+}
+
+// outcome of one target: the snapshots and op to record, the new
+// ownership record (nil: drop it), and the state that skipped it.
+type outcome struct {
+	files  []history.FileChange
+	op     *Op
+	rec    *inventory.Entry
+	state  string
+	reason string
+	warn   string
+}
+
+func skipped(state, reason string) outcome { return outcome{state: state, reason: reason} }
+
+func recordOf(en inventory.Entry, ok bool) *OpRecord {
+	if !ok {
+		return nil
+	}
+	return &OpRecord{Class: string(en.Class), Policy: en.Policy, SHA256: en.SHA256, Sep: en.Sep, Created: en.Created}
+}
+
+// entryOf is the inventory entry an op record describes.
+func entryOf(path, key string, r *OpRecord) inventory.Entry {
+	return inventory.Entry{Path: path, Key: key, Class: inventory.Class(r.Class), Policy: r.Policy, SHA256: r.SHA256, Sep: r.Sep, Created: r.Created}
+}
+
+// readState reads a file target confined below its base.
+func readState(base, rel string) (data []byte, exists bool, state, reason string) {
+	b, _, err := fsx.Root{}.ReadFileBeneath(base, rel, maxConfigFile)
+	switch {
+	case err == nil:
+		return b, true, "", ""
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, false, "", ""
+	case errors.Is(err, fsx.ErrSymlink):
+		return nil, false, StateSymlinked, "symlinked; add the link's root to confighub.follow_roots"
+	case errors.Is(err, fsx.ErrTooLarge):
+		return nil, false, StateTooLarge, "larger than 8 MiB"
+	}
+	return nil, false, StateMalformed, "cannot read: " + safeMsg(err)
+}
+
+// writeErrState maps a failed write to the state that skips the target.
+func writeErrState(path string, err error) outcome {
+	switch {
+	case errors.Is(err, fs.ErrExist):
+		return skipped(StateChanged, cleanLine(path)+": "+ErrChanged.Error())
+	case errors.Is(err, fsx.ErrSymlink):
+		return skipped(StateSymlinked, cleanLine(path)+": symlinked")
+	case errors.Is(err, unix.EACCES), errors.Is(err, unix.EPERM), errors.Is(err, unix.EROFS):
+		return skipped(StateReadOnly, cleanLine(path)+": "+readOnlyReason)
+	}
+	return skipped(StateMalformed, cleanLine(path)+": write failed: "+safeMsg(err))
+}
+
+// blockHash is the hash of the managed block of doc (begin-marker line
+// through end-marker line, an end marker without a final newline counted
+// with one) and whether there is one.
+func blockHash(doc []byte) (string, bool, error) {
+	b, err := mdblock.Find(doc)
+	if err != nil || !b.Found {
+		return "", false, err
+	}
+	blk := doc[b.Start:b.End]
+	if !bytes.HasSuffix(blk, []byte("\n")) {
+		blk = append(append([]byte(nil), blk...), '\n')
+	}
+	return ContentHash(blk), true, nil
+}
+
+func fileHash(b []byte, ok bool) string {
+	if !ok {
+		return ""
+	}
+	return ContentHash(b)
+}
+
+// checkFormat is the CheckOutput format of a target.
+func checkFormat(r Resolved) string {
+	switch t := r.Target; {
+	case t.Format == "json", t.Format == "toml":
+		return t.Format
+	case r.Tool == "tmux":
+		return "tmux"
+	case r.Tool == "nvim" || strings.HasSuffix(r.Rel, ".lua"):
+		return "lua"
+	}
+	return ""
+}
+
+// execFile writes, edits or removes one file or block target.
+func execFile(ctx context.Context, e Env, g *group, inv *inventory.Inventory) outcome {
+	base, rel := g.r.Base, g.r.Rel
+	data, exists, st, why := readState(base, rel)
+	if st != "" {
+		return skipped(st, cleanLine(g.path)+": "+why)
+	}
+	if exists != g.cur.Exists || !bytes.Equal(data, g.cur.Data) {
+		return skipped(StateChanged, cleanLine(g.path)+": "+ErrChanged.Error())
+	}
+	prev, owned := inv.GetKey(g.path, "")
+	if g.orphan != nil {
+		prev, owned = *g.orphan, true
+	}
+	out, outExists := data, exists
+	var rec *inventory.Entry
+	var o outcome
+	switch {
+	case g.action == ActionWrite && g.own == "file":
+		out, outExists = g.desired.Bytes, true
+		rec = &inventory.Entry{Path: g.path, Class: inventory.HubFile, Policy: g.policy(), SHA256: ContentHash(out)}
+	case g.action == ActionWrite:
+		b, sep, err := PutBlock(data, g.desired)
+		if errors.Is(err, mdblock.ErrUnchanged) {
+			b = data
+		} else if err != nil {
+			return skipped(StateMalformed, cleanLine(g.path)+": "+safeMsg(err))
+		}
+		out, outExists = b, true
+		found := false
+		if blk, err := mdblock.Find(data); err == nil {
+			found = blk.Found
+		}
+		rec = &inventory.Entry{Path: g.path, Class: inventory.HubBlock, Policy: g.policy(), SHA256: ContentHash(g.desired.Bytes)}
+		switch {
+		case !found:
+			rec.Sep, rec.Created = sep.String(), !exists
+		case owned:
+			rec.Sep, rec.Created = prev.Sep, prev.Created
+		default:
+			rec.Sep = mdblock.Sep{}.String()
+		}
+	case g.own == "file":
+		out, outExists = nil, false
+	default:
+		if exists {
+			sep, err := mdblock.ParseSep(prev.Sep)
+			if err != nil {
+				sep = mdblock.Sep{}
+			}
+			b, err := mdblock.Remove(data, sep)
+			if err != nil && !errors.Is(err, mdblock.ErrUnchanged) {
+				return skipped(StateMalformed, cleanLine(g.path)+": "+safeMsg(err))
+			}
+			out = b
+			if len(b) == 0 && prev.Created {
+				out, outExists = nil, false
+			}
+		}
+	}
+	if outExists {
+		warn, err := CheckOutput(ctx, e, checkFormat(g.r), out)
+		if err != nil {
+			return skipped(StateMalformed, cleanLine(g.path)+": "+safeMsg(err))
+		}
+		o.warn = warn
+	}
+	changed := exists != outExists || !bytes.Equal(data, out)
+	if changed {
+		var err error
+		switch {
+		case !outExists:
+			err = fsx.Root{}.RemoveBeneath(base, rel)
+		case !exists:
+			err = fsx.Root{}.CreateExclusiveBeneath(base, rel, out, 0o644)
+		default:
+			err = writeAtomic(base, rel, out)
+		}
+		if err != nil {
+			return writeErrState(g.path, err)
+		}
+		o.files = []history.FileChange{{Path: g.path, Before: data, After: out, BeforeExists: exists, AfterExists: outExists}}
+		if now, nowOK, st, _ := readState(base, rel); st != "" || nowOK != outExists || !bytes.Equal(now, out) {
+			o.state, o.reason = StateRaced, cleanLine(g.path)+": changed again right after the write"
+			rec = nil
+			if owned {
+				rec = &prev
+			}
+		}
+	}
+	op := &Op{Item: g.policy(), Tool: g.tools(), Path: g.path, Key: g.key, Ownership: g.own,
+		InvBefore: recordOf(prev, owned), InvAfter: nil}
+	if rec != nil {
+		op.InvAfter = recordOf(*rec, true)
+	}
+	if g.own == "block" {
+		op.BeforeHash, op.BeforeExists, _ = blockHash(data)
+		if outExists {
+			op.AfterHash, op.AfterExists, _ = blockHash(out)
+		}
+	} else {
+		op.BeforeHash, op.BeforeExists = fileHash(data, exists), exists
+		op.AfterHash, op.AfterExists = fileHash(out, outExists), outExists
+	}
+	o.op, o.rec = op, rec
+	return o
+}
+
+// treeHash is DirHash of a non-empty tree, "" for none.
+func treeHash(t map[string][]byte) string {
+	if len(t) == 0 {
+		return ""
+	}
+	return DirHash(t)
+}
+
+// readDirState reads a skill directory target; a missing or empty one is
+// an empty tree.
+func readDirState(base, rel string) (map[string][]byte, string, string) {
+	t, err := readTree(base, rel)
+	switch {
+	case err == nil:
+		return t, "", ""
+	case errors.Is(err, fs.ErrNotExist):
+		return map[string][]byte{}, "", ""
+	case errors.Is(err, fsx.ErrSymlink):
+		return nil, StateSymlinked, "symlinked; add the link's root to confighub.follow_roots"
+	case errors.Is(err, errTreeLimit):
+		return nil, StateTooLarge, err.Error()
+	}
+	return nil, StateMalformed, "cannot read: " + safeMsg(err)
+}
+
+// removeEmptyDirs removes the now empty directories that held names below
+// rel, deepest first, and rel itself when all.
+func removeEmptyDirs(base, rel string, names []string, all bool) {
+	seen := map[string]bool{}
+	var dirs []string
+	for _, n := range names {
+		for d := path.Dir(n); d != "." && d != "/"; d = path.Dir(d) {
+			if !seen[d] {
+				seen[d] = true
+				dirs = append(dirs, d)
+			}
+		}
+	}
+	sort.Slice(dirs, func(i, j int) bool { return strings.Count(dirs[i], "/") > strings.Count(dirs[j], "/") })
+	for _, d := range dirs {
+		_ = fsx.Root{}.RemoveEmptyDirBeneath(base, rel+"/"+d)
+	}
+	if all {
+		_ = fsx.Root{}.RemoveEmptyDirBeneath(base, rel)
+	}
+}
+
+// execDir writes or removes a skill directory file by file; a failure
+// puts back the files already changed (best effort) and skips it.
+func execDir(g *group, inv *inventory.Inventory) outcome {
+	base, rel := g.r.Base, g.r.Rel
+	cur, st, why := readDirState(base, rel)
+	if st != "" {
+		return skipped(st, cleanLine(g.path)+": "+why)
+	}
+	if treeHash(cur) != g.curHash {
+		return skipped(StateChanged, cleanLine(g.path)+": "+ErrChanged.Error())
+	}
+	prev, owned := inv.GetKey(g.path, "")
+	if g.orphan != nil {
+		prev, owned = *g.orphan, true
+	}
+	want := map[string][]byte{}
+	if g.action == ActionWrite {
+		want = g.desired.Dir
+	}
+	names := sortedKeys(cur)
+	for _, n := range sortedKeys(want) {
+		if _, ok := cur[n]; !ok {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	var done []history.FileChange
+	undo := func() {
+		for _, c := range slices.Backward(done) {
+			r := rel + "/" + strings.TrimPrefix(c.Path, g.path+"/")
+			if c.BeforeExists {
+				_ = fsx.Root{}.WriteAtomicBeneath(base, r, c.Before, 0o644)
+			} else {
+				_ = fsx.Root{}.RemoveBeneath(base, r)
+			}
+		}
+	}
+	var removed []string
+	for _, n := range names {
+		have, hok := cur[n]
+		w, wok := want[n]
+		if hok && wok && bytes.Equal(have, w) {
+			continue
+		}
+		r := rel + "/" + n
+		var err error
+		switch {
+		case !wok:
+			err = fsx.Root{}.RemoveBeneath(base, r)
+			removed = append(removed, n)
+		case !hok:
+			err = fsx.Root{}.CreateExclusiveBeneath(base, r, w, 0o644)
+		default:
+			err = writeAtomic(base, r, w)
+		}
+		if err != nil {
+			undo()
+			return writeErrState(g.path+"/"+n, err)
+		}
+		done = append(done, history.FileChange{Path: g.path + "/" + n, Before: have, After: w, BeforeExists: hok, AfterExists: wok})
+	}
+	removeEmptyDirs(base, rel, removed, len(want) == 0)
+	var o outcome
+	o.files = done
+	var rec *inventory.Entry
+	if g.action == ActionWrite {
+		rec = &inventory.Entry{Path: g.path, Class: inventory.HubFile, Policy: g.policy(), SHA256: DirHash(want)}
+	}
+	if now, st, _ := readDirState(base, rel); st != "" || treeHash(now) != treeHash(want) {
+		o.state, o.reason = StateRaced, cleanLine(g.path)+": changed again right after the write"
+		rec = nil
+		if owned {
+			rec = &prev
+		}
+	}
+	op := &Op{Item: g.policy(), Tool: g.tools(), Path: g.path, Ownership: OwnDir,
+		BeforeHash: treeHash(cur), BeforeExists: len(cur) > 0, AfterHash: treeHash(want), AfterExists: len(want) > 0,
+		InvBefore: recordOf(prev, owned)}
+	if rec != nil {
+		op.InvAfter = recordOf(*rec, true)
+	}
+	o.op, o.rec = op, rec
+	return o
+}
+
+// execRelease drops an ownership record; the files are not touched.
+func execRelease(g *group, inv *inventory.Inventory) outcome {
+	prev, ok := inv.GetKey(g.path, g.key)
+	if !ok {
+		return outcome{}
+	}
+	return outcome{op: releaseOp(prev)}
+}
+
+// releaseOp is the op of a dropped record.
+func releaseOp(en inventory.Entry) *Op {
+	_, _, tool := parsePolicy(en.Policy)
+	return &Op{Item: en.Policy, Tool: tool, Path: en.Path, Key: en.Key, Ownership: OwnRelease,
+		BeforeHash: en.SHA256, AfterHash: en.SHA256, BeforeExists: true, AfterExists: true,
+		InvBefore: recordOf(en, true)}
+}
+
+// parsePolicy splits the first item key of a record's policy
+// ("<layer>:<ref>@<tool>").
+func parsePolicy(policy string) (layer, ref, tool string) {
+	first, _, _ := strings.Cut(policy, " ")
+	layer, rest, ok := strings.Cut(first, ":")
+	if !ok {
+		return "", "", ""
+	}
+	if i := strings.LastIndexByte(rest, '@'); i >= 0 {
+		return layer, rest[:i], rest[i+1:]
+	}
+	return layer, rest, ""
+}
+
+// policyRefs lists the (ref, tool) pairs of every item key of a policy.
+func policyRefs(policy string) [][2]string {
+	var out [][2]string
+	for _, k := range strings.Fields(policy) {
+		_, rest, ok := strings.Cut(k, ":")
+		if !ok {
+			continue
+		}
+		if i := strings.LastIndexByte(rest, '@'); i >= 0 {
+			out = append(out, [2]string{rest[:i], rest[i+1:]})
+		}
+	}
+	return out
+}
+
+// isHubClass reports whether an inventory entry is the config hub's.
+func isHubClass(c inventory.Class) bool {
+	switch c {
+	case inventory.HubFile, inventory.HubBlock, inventory.HubEntry, inventory.HubNative, inventory.HubAdopted:
+		return true
+	}
+	return false
+}

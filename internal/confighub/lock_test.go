@@ -173,10 +173,12 @@ func TestWriterLockMakesDirOnce(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := confighub.WriterLock(e.XDG, 600*time.Millisecond)(); done <- err }()
 	time.Sleep(150 * time.Millisecond)
-	release()
+	// Removed while still held, so the poller cannot take the lock in the
+	// moment between the holder's exit and the removal.
 	if err := os.RemoveAll(filepath.Dir(p)); err != nil {
 		t.Fatal(err)
 	}
+	release()
 	err := <-done
 	if err == nil {
 		t.Fatal("lock taken after its directory was removed")

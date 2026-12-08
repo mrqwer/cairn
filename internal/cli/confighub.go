@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/internal/agents/index"
+	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/confighub"
 	"github.com/mrqwer/cairn/internal/doctor"
 	"github.com/mrqwer/cairn/internal/fsx"
@@ -50,12 +51,7 @@ func loadHub(_ *cobra.Command) (*hubEnv, error) {
 		XDG: dirs, Getenv: os.Getenv, LookPath: hubLookPath,
 		Profile: cfg.Profile, Tools: cfg.Confighub.Tools, Now: time.Now,
 	}
-	for _, r := range cfg.Confighub.FollowRoots {
-		if rest, ok := strings.CutPrefix(r, "~/"); ok {
-			r = filepath.Join(dirs.Home, rest)
-		}
-		e.FollowRoots = append(e.FollowRoots, r)
-	}
+	e.FollowRoots = hubFollowRoots(cfg, dirs)
 	// A broken project registry does not stop the user-scope commands.
 	if ws, err := loadWorkspace(); err == nil {
 		for _, p := range ws.projects {
@@ -67,6 +63,18 @@ func loadHub(_ *cobra.Command) (*hubEnv, error) {
 	e.KnownTool = confighub.KnownTools(ds)
 	h, ps := confighub.Load(e)
 	return &hubEnv{dirs: dirs, env: e, hub: h, problems: append(dps, ps...), descs: ds}, nil
+}
+
+// hubFollowRoots is confighub.follow_roots with "~/" expanded.
+func hubFollowRoots(cfg *config.Config, dirs xdg.Dirs) []string {
+	var out []string
+	for _, r := range cfg.Confighub.FollowRoots {
+		if rest, ok := strings.CutPrefix(r, "~/"); ok {
+			r = filepath.Join(dirs.Home, rest)
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 func (he *hubEnv) requireProject(id string) error {

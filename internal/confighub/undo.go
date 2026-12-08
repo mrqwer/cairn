@@ -1,0 +1,481 @@
+package confighub
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/mrqwer/cairn/internal/confighub/mdblock"
+	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/history"
+)
+
+// placeholderID stands for {id} while a target's path pattern is computed.
+const placeholderID = "cairnidplaceholder0"
+
+// idPattern matches what {id} expands to in a path (an item id or setting
+// key: no dot, no slash).
+const idPattern = `[A-Za-z0-9_-]+`
+
+// targetMatch is the currently enabled target that produces a path: the
+// target resolved for the path's id, and Sub, the path below it when the
+// target is a directory.
+type targetMatch struct {
+	Resolved
+	Sub string
+}
+
+// HubDirs is every existing hub layer directory (user, active profile):
+// the hub.toml that config rm edits lies there.
+func HubDirs(e Env) []string {
+	dirs := []string{filepath.Join(e.XDG.Config, hubDirName)}
+	if p := e.Profile; p != "" && p == filepath.Base(p) && p != "." && p != ".." {
+		dirs = append(dirs, filepath.Join(e.XDG.Config, "profiles", p, hubDirName))
+	}
+	var out []string
+	for _, d := range dirs {
+		if st, err := os.Stat(d); err == nil && st.IsDir() {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// isHubFile reports whether p is the hub.toml of a hub layer.
+func isHubFile(e Env, p string) bool {
+	for _, d := range HubDirs(e) {
+		if p == filepath.Join(d, hubFileName) {
+			return true
+		}
+	}
+	return false
+}
+
+// targetFor finds the currently enabled descriptor target that produces
+// path: for every enabled target (once per registered project for a
+// {repo} base), the resolved base and the path template with {id} as a
+// pattern must match; below a directory target any confined sub-path
+// matches. A path with a .git component is never matched. When no target
+// matches and a target's base is missing where the path would be, the
+// error wraps history.ErrRootMissing.
+func targetFor(e Env, ds []Descriptor, p string) (targetMatch, error) {
+	p = filepath.Clean(p)
+	if !filepath.IsAbs(p) || slices.Contains(strings.Split(p, "/"), ".git") {
+		return targetMatch{}, fmt.Errorf("%s: no enabled target produces this path", cleanLine(p))
+	}
+	var missing string
+	for _, d := range ds {
+		for _, t := range d.Targets {
+			if !t.Enabled {
+				continue
+			}
+			projects := []string{""}
+			if strings.Contains(d.Bases[t.Base], "{repo}") {
+				projects = nil
+				for _, pr := range e.Projects {
+					projects = append(projects, pr.ID)
+				}
+			}
+			for _, project := range projects {
+				r, err := Resolve(e, d, t, Item{Ref: Ref{Kind: t.Kind, ID: placeholderID}}, project)
+				if err != nil {
+					if errors.Is(err, ErrBaseMissing) && missing == "" {
+						if exp := expandedBase(e, d, t, project); exp != "" && within(p, exp) {
+							missing = exp
+						}
+					}
+					continue
+				}
+				rest, ok := strings.CutPrefix(p, r.Base+"/")
+				if !ok {
+					continue
+				}
+				parts := strings.Split(regexp.QuoteMeta(r.Rel), placeholderID)
+				pat := strings.Join(parts, "("+idPattern+")")
+				if t.Format == "dir" {
+					pat += "(?:/(.+))?"
+				}
+				m := regexp.MustCompile("^" + pat + "$").FindStringSubmatch(rest)
+				if m == nil {
+					continue
+				}
+				out := targetMatch{Resolved: r}
+				id := placeholderID
+				if len(parts) > 1 {
+					id = m[1]
+				}
+				out.Rel = strings.ReplaceAll(r.Rel, placeholderID, id)
+				out.Abs = filepath.Join(r.Base, out.Rel)
+				out.Key = strings.ReplaceAll(r.Key, placeholderID, id)
+				if t.Format == "dir" {
+					out.Sub = m[len(m)-1]
+					if out.Sub != "" && fsx.CleanRel(out.Sub) != nil {
+						continue
+					}
+				}
+				return out, nil
+			}
+		}
+	}
+	if missing != "" {
+		return targetMatch{}, fmt.Errorf("%w: base directory %s does not exist; is the volume mounted?", history.ErrRootMissing, cleanLine(missing))
+	}
+	return targetMatch{}, fmt.Errorf("%s: no enabled target produces this path", cleanLine(p))
+}
+
+// expandedBase is a target's base template expanded, before symlinks are
+// resolved ("" when it cannot be).
+func expandedBase(e Env, d Descriptor, t Target, project string) string {
+	var repo string
+	for _, p := range e.Projects {
+		if p.ID == project && project != "" {
+			repo = p.Root
+		}
+	}
+	x, err := expand(d.Bases[t.Base], e.baseVars(repo), e.getenv)
+	if err != nil || !filepath.IsAbs(x) {
+		return ""
+	}
+	return filepath.Clean(x)
+}
+
+// CheckUndoPath refuses a path of a config.* event that no currently
+// resolved, currently enabled descriptor target produces (a hub layer's
+// hub.toml, which config rm edits, is allowed too). Undo and restore of
+// config.* events trust the history only that far (spec 8.3).
+func CheckUndoPath(e Env, ds []Descriptor, p string) error {
+	if isHubFile(e, filepath.Clean(p)) {
+		return nil
+	}
+	_, err := targetFor(e, ds, p)
+	return err
+}
+
+// UndoHook undoes config.* events per target: for each op the present
+// value (the block, the whole file or the directory) is compared with the
+// op's after hash; equal, the event's Before snapshot is spliced back with
+// the same editor; at the before hash it is already undone; anything else
+// is a conflict for that target only. Every path, of the event and of its
+// ops, must be one a currently enabled target produces, else the whole
+// undo is refused. The ownership records of the undone targets are put
+// back as they were before the event (in the plan's Native step, which
+// history runs under the confighub lock). An event without ops is undone
+// whole-file per path.
+func UndoHook(e Env, ds []Descriptor) history.UndoHook {
+	return func(ev history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
+		for _, f := range ev.Files {
+			if err := CheckUndoPath(e, ds, f.Path); err != nil {
+				return history.UndoPlan{}, err
+			}
+		}
+		if len(ev.Ops) == 0 {
+			return undoWholeFiles(ev, cur)
+		}
+		var ops []Op
+		if err := json.Unmarshal(ev.Ops, &ops); err != nil {
+			return history.UndoPlan{}, fmt.Errorf("event %s: unreadable ops: %w", ev.ID, err)
+		}
+		snaps := map[string]history.FileChange{}
+		for _, f := range ev.Files {
+			snaps[filepath.Clean(f.Path)] = f
+		}
+		u := undoer{e: e, ds: ds, ev: ev, cur: cur, snaps: snaps}
+		var plan history.UndoPlan
+		var undone []Op
+		for _, op := range ops {
+			if op.Ownership != OwnHub {
+				if err := CheckUndoPath(e, ds, op.Path); err != nil {
+					return history.UndoPlan{}, err
+				}
+			} else if !isHubFile(e, filepath.Clean(op.Path)) {
+				return history.UndoPlan{}, fmt.Errorf("%s: not a hub file", cleanLine(op.Path))
+			}
+			files, state, err := u.undo(op)
+			if err != nil {
+				return history.UndoPlan{}, err
+			}
+			switch state {
+			case undoConflict:
+				label := op.Path
+				if op.Key != "" {
+					label += " " + op.Key
+				}
+				plan.Conflicts = append(plan.Conflicts, label)
+			default:
+				plan.Files = append(plan.Files, files...)
+				undone = append(undone, op)
+			}
+		}
+		if len(undone) == 0 {
+			return plan, nil
+		}
+		inverse := make([]Op, len(undone))
+		for i, op := range undone {
+			inverse[i] = op
+			inverse[i].BeforeHash, inverse[i].AfterHash = op.AfterHash, op.BeforeHash
+			inverse[i].BeforeExists, inverse[i].AfterExists = op.AfterExists, op.BeforeExists
+			inverse[i].InvBefore, inverse[i].InvAfter = op.InvAfter, op.InvBefore
+		}
+		raw, err := json.Marshal(inverse)
+		if err != nil {
+			return history.UndoPlan{}, err
+		}
+		plan.Ops = raw
+		cleanups := u.cleanups
+		plan.Native = func() error {
+			for _, c := range cleanups {
+				c()
+			}
+			return restoreRecords(e, undone)
+		}
+		return plan, nil
+	}
+}
+
+// restoreRecords puts back the ownership records of undone ops as they
+// were before the event. It runs under the confighub lock.
+func restoreRecords(e Env, ops []Op) error {
+	inv, err := loadOwned(e)
+	if err != nil {
+		return fmt.Errorf("%w: %s", ErrInventoryCorrupt, safeMsg(err))
+	}
+	changed := false
+	for _, op := range ops {
+		if op.Ownership == OwnHub {
+			continue
+		}
+		changed = true
+		if op.InvBefore != nil {
+			inv.Upsert(entryOf(op.Path, op.Key, op.InvBefore))
+		} else {
+			inv.DeleteKey(op.Path, op.Key)
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return inv.SavePerm(fsx.Root{}, managedFile(e), 0o600)
+}
+
+const (
+	undoWrite    = "undo"
+	undoDone     = "done"
+	undoConflict = "conflict"
+)
+
+type undoer struct {
+	e        Env
+	ds       []Descriptor
+	ev       history.Event
+	cur      func(string) ([]byte, bool, error)
+	snaps    map[string]history.FileChange
+	cleanups []func()
+}
+
+func (u *undoer) undo(op Op) ([]history.FileChange, string, error) {
+	switch op.Ownership {
+	case "file", OwnHub:
+		return u.file(op)
+	case "block":
+		return u.block(op)
+	case OwnDir:
+		return u.dir(op)
+	case OwnRelease:
+		return u.release(op)
+	}
+	return nil, undoConflict, nil
+}
+
+func (u *undoer) file(op Op) ([]history.FileChange, string, error) {
+	now, ok, err := u.cur(op.Path)
+	if err != nil {
+		return nil, "", err
+	}
+	h := fileHash(now, ok)
+	switch {
+	case ok == op.AfterExists && h == op.AfterHash:
+		if op.BeforeExists == op.AfterExists && op.BeforeHash == op.AfterHash {
+			return nil, undoDone, nil
+		}
+		snap, has := u.snaps[filepath.Clean(op.Path)]
+		if !has {
+			return nil, undoConflict, nil
+		}
+		return []history.FileChange{{Path: op.Path, Before: now, After: snap.Before, BeforeExists: ok, AfterExists: snap.BeforeExists}}, undoWrite, nil
+	case ok == op.BeforeExists && h == op.BeforeHash:
+		return nil, undoDone, nil
+	}
+	return nil, undoConflict, nil
+}
+
+// block undoes a block op: the file exactly as the event left it gets its
+// Before snapshot back; otherwise only the block is spliced (the before
+// block's bytes in place of the present one, or the block removed with
+// the recorded separator, or the before block appended).
+func (u *undoer) block(op Op) ([]history.FileChange, string, error) {
+	now, ok, err := u.cur(op.Path)
+	if err != nil {
+		return nil, "", err
+	}
+	h, found, ferr := blockHash(now)
+	if ferr != nil {
+		return nil, undoConflict, nil
+	}
+	at := func(wantExists bool, want string) bool {
+		if !wantExists {
+			return !ok || !found
+		}
+		return ok && found && h == want
+	}
+	if !at(op.AfterExists, op.AfterHash) {
+		if at(op.BeforeExists, op.BeforeHash) {
+			return nil, undoDone, nil
+		}
+		return nil, undoConflict, nil
+	}
+	if op.BeforeExists == op.AfterExists && op.BeforeHash == op.AfterHash {
+		return nil, undoDone, nil
+	}
+	snap, has := u.snaps[filepath.Clean(op.Path)]
+	if !has {
+		return nil, undoConflict, nil
+	}
+	change := func(after []byte, afterExists bool) ([]history.FileChange, string, error) {
+		return []history.FileChange{{Path: op.Path, Before: now, After: after, BeforeExists: ok, AfterExists: afterExists}}, undoWrite, nil
+	}
+	if ok == snap.AfterExists && (!ok || bytes.Equal(now, snap.After)) {
+		return change(snap.Before, snap.BeforeExists)
+	}
+	if !op.BeforeExists {
+		sep := mdblock.Sep{}
+		if op.InvAfter != nil {
+			if s, err := mdblock.ParseSep(op.InvAfter.Sep); err == nil {
+				sep = s
+			}
+		}
+		out, err := mdblock.Remove(now, sep)
+		if err != nil {
+			return nil, undoConflict, nil
+		}
+		created := op.InvAfter != nil && op.InvAfter.Created
+		return change(out, len(out) > 0 || !created)
+	}
+	bb, err := mdblock.Find(snap.Before)
+	if err != nil || !bb.Found {
+		return nil, undoConflict, nil
+	}
+	before := snap.Before[bb.Start:bb.End]
+	if !ok {
+		return change(snap.Before, snap.BeforeExists)
+	}
+	if !found {
+		out := append(append(append([]byte(nil), now...), mdblock.Separator(now)...), before...)
+		return change(out, true)
+	}
+	nb, _ := mdblock.Find(now)
+	out := append(append(append([]byte(nil), now[:nb.Start]...), before...), now[nb.End:]...)
+	return change(out, true)
+}
+
+// dir undoes a skill directory op: the present tree at the after hash
+// gets the before tree back (present files with the event's Before
+// snapshots applied), and directories left empty are removed.
+func (u *undoer) dir(op Op) ([]history.FileChange, string, error) {
+	m, err := targetFor(u.e, u.ds, op.Path)
+	if err != nil {
+		return nil, "", err
+	}
+	if st, err := os.Stat(m.Base); err != nil || !st.IsDir() {
+		return nil, "", fmt.Errorf("%w: base directory %s does not exist; is the volume mounted?", history.ErrRootMissing, cleanLine(m.Base))
+	}
+	tree, state, _ := readDirState(m.Base, m.Rel)
+	if state != "" {
+		return nil, undoConflict, nil
+	}
+	h := treeHash(tree)
+	has := len(tree) > 0
+	if has != op.AfterExists || h != op.AfterHash {
+		if has == op.BeforeExists && h == op.BeforeHash {
+			return nil, undoDone, nil
+		}
+		return nil, undoConflict, nil
+	}
+	want := map[string][]byte{}
+	for n, b := range tree {
+		want[n] = b
+	}
+	prefix := filepath.Clean(op.Path) + "/"
+	for p, s := range u.snaps {
+		n, ok := strings.CutPrefix(p, prefix)
+		if !ok {
+			continue
+		}
+		if s.BeforeExists {
+			want[n] = s.Before
+		} else {
+			delete(want, n)
+		}
+	}
+	var files []history.FileChange
+	var gone []string
+	for _, n := range sortedKeys(tree) {
+		if _, ok := want[n]; !ok {
+			gone = append(gone, n)
+		}
+	}
+	names := sortedKeys(tree)
+	for _, n := range sortedKeys(want) {
+		if _, ok := tree[n]; !ok {
+			names = append(names, n)
+		}
+	}
+	for _, n := range names {
+		have, hok := tree[n]
+		w, wok := want[n]
+		if hok && wok && bytes.Equal(have, w) {
+			continue
+		}
+		files = append(files, history.FileChange{Path: prefix + n, Before: have, After: w, BeforeExists: hok, AfterExists: wok})
+	}
+	base, rel, all := m.Base, m.Rel, len(want) == 0
+	u.cleanups = append(u.cleanups, func() { removeEmptyDirs(base, rel, gone, all) })
+	return files, undoWrite, nil
+}
+
+// release undoes a dropped record: nothing to write; the record is put
+// back unless the target is owned again meanwhile.
+func (u *undoer) release(op Op) ([]history.FileChange, string, error) {
+	inv, err := loadOwned(u.e)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: %s", ErrInventoryCorrupt, safeMsg(err))
+	}
+	if _, owned := inv.GetKey(op.Path, op.Key); owned || op.InvBefore == nil {
+		return nil, undoConflict, nil
+	}
+	return nil, undoWrite, nil
+}
+
+// undoWholeFiles is the inverse of an event recorded without ops.
+func undoWholeFiles(ev history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
+	var plan history.UndoPlan
+	for _, f := range ev.Files {
+		now, ok, err := cur(f.Path)
+		if err != nil {
+			return history.UndoPlan{}, err
+		}
+		switch {
+		case ok == f.AfterExists && (!ok || bytes.Equal(now, f.After)):
+			plan.Files = append(plan.Files, history.FileChange{Path: f.Path, Before: now, After: f.Before, BeforeExists: ok, AfterExists: f.BeforeExists})
+		case ok == f.BeforeExists && (!ok || bytes.Equal(now, f.Before)):
+		default:
+			plan.Conflicts = append(plan.Conflicts, f.Path)
+		}
+	}
+	return plan, nil
+}

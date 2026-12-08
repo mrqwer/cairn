@@ -1181,3 +1181,50 @@ func TestRedactedDiffKeepsChangedSecretLines(t *testing.T) {
 		t.Fatal("identity redaction changed the diff")
 	}
 }
+
+// KindGuards re-check every path of a config.* event (and of an undo or
+// restore of one) for Undo and Restore, after the root checks; they are
+// loaded only then, and a refused path writes nothing.
+func TestKindGuardsRefuseForUndoAndRestore(t *testing.T) {
+	s, root, _ := kindStore(t)
+	loads := 0
+	s.KindGuards = map[string]history.GuardFunc{"config.": func() func(string) error {
+		loads++
+		return func(p string) error {
+			if p != "/cfg/ok.json" {
+				return errors.New("no enabled target produces it")
+			}
+			return nil
+		}
+	}}
+	write(t, root, "/cfg/a.json", "after\n")
+	write(t, root, "/cfg/ok.json", "after\n")
+	fc := func(p string) history.FileChange {
+		return history.FileChange{Path: p, Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}
+	}
+	if _, err := s.Append("project.edit", "x", nil); err != nil || loads != 0 {
+		t.Fatalf("append loaded guards: %d %v", loads, err)
+	}
+	bad, err := s.AppendOps("config.apply", "x", []history.FileChange{fc("/cfg/ok.json"), fc("/cfg/a.json")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, op := range map[string]func(string) (history.Event, error){"undo": s.Undo, "restore": s.Restore} {
+		if _, err := op(bad.ID); err == nil || !strings.Contains(err.Error(), "no enabled target produces it") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if read(t, root, "/cfg/ok.json") != "after\n" || read(t, root, "/cfg/a.json") != "after\n" {
+		t.Fatal("written although a path was refused")
+	}
+	good, err := s.AppendOps("config.apply", "x", []history.FileChange{fc("/cfg/ok.json")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Undo(good.ID); err != nil || read(t, root, "/cfg/ok.json") != "before\n" {
+		t.Fatalf("undo: %v", err)
+	}
+	if loads == 0 {
+		t.Fatal("guards never loaded")
+	}
+}

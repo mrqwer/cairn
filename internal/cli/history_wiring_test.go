@@ -338,7 +338,8 @@ func TestUndoReportsNativeFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			base := filepath.Join(dirs.Home, ".claude")
-			a, b := filepath.Join(base, "a.json"), filepath.Join(base, "b.json")
+			// Paths an enabled target produces: undo refuses any other.
+			a, b := filepath.Join(base, "settings.json"), filepath.Join(base, "CLAUDE.md")
 			if err := os.MkdirAll(base, 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -405,5 +406,35 @@ func TestHistoryHeaderRedacted(t *testing.T) {
 		if err != nil || strings.Contains(out, tok) || !strings.Contains(out, index.Mask) {
 			t.Fatalf("%v: %v\n%s", args, err, out)
 		}
+	}
+}
+
+// Spec 8.3: undo and restore of a config.* event refuse a path that no
+// currently enabled target produces, even inside a tool base.
+func TestConfigUndoAndRestoreRefuseUntargetedPath(t *testing.T) {
+	wsTestEnv(t)
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(dirs.Home, ".claude", "evil.sh")
+	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f, []byte("after\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e, err := historyStore(dirs).AppendOps("config.apply", "apply", []history.FileChange{
+		{Path: f, Before: []byte("payload\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"undo", e.ID}, {"history", "restore", e.ID}} {
+		if _, _, err := runSplit(t, args...); err == nil || !strings.Contains(err.Error(), "no enabled target") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	if b, _ := os.ReadFile(f); string(b) != "after\n" {
+		t.Fatalf("written: %q", b)
 	}
 }

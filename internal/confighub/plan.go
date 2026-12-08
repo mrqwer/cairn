@@ -62,6 +62,9 @@ const (
 	ActionRemove = "remove"
 	ActionNative = "native"
 	ActionSkip   = "skip"
+	// ActionRelease drops an ownership record and leaves the output as it
+	// is (an orphaned item that was adopted).
+	ActionRelease = "release"
 )
 
 // Rendering is one (item, tool, scope) in plan, status and --json.
@@ -115,6 +118,8 @@ type Step struct {
 	ElementIndex int
 
 	noOverwrite         bool
+	curHash             string           // dir: DirHash of the tree read ("" none)
+	orphan              *inventory.Entry // the record of an orphan step
 	diffLabel           string
 	before, after       []byte
 	hasBefore, hasAfter bool
@@ -215,6 +220,9 @@ func BuildPlan(ctx context.Context, h Hub, f Filter) (Plan, error) {
 		p.Problems = append(p.Problems, Problem{File: ui.SafeLine(managedFile(h.Env)),
 			Msg: "ownership inventory unreadable, nothing will be written until it is repaired: " + safeMsg(err)})
 	}
+	if invErr == nil && hubMissing(h) && slices.ContainsFunc(owned.Entries, func(en inventory.Entry) bool { return isHubClass(en.Class) }) {
+		return Plan{Hub: h}, ErrHubMissing
+	}
 	pl := &planner{e: h.Env, h: h, f: f, owned: owned, files: map[string]fileRead{}, bodies: map[string]bodyRead{}, p: &p}
 
 	units := pl.units(byTool)
@@ -241,6 +249,9 @@ func BuildPlan(ctx context.Context, h Hub, f Filter) (Plan, error) {
 	sort.Slice(p.Problems, func(i, j int) bool { return p.Problems[i].String() < p.Problems[j].String() })
 	p.Problems = slices.Compact(p.Problems)
 	sort.SliceStable(p.Steps, func(i, j int) bool { return stepLess(p.Steps[i], p.Steps[j]) })
+	if invErr == nil {
+		p.Steps = append(pl.orphans(ds), p.Steps...)
+	}
 	sort.Slice(p.Skipped, func(i, j int) bool {
 		a, b := p.Skipped[i], p.Skipped[j]
 		if a.Path != b.Path {
@@ -589,6 +600,11 @@ func (pl *planner) state(u *unit) Step {
 		return set(StateUnsupported, fixDoctor)
 	}
 	if u.derr != "" {
+		where := u.r.Abs
+		if where == "" {
+			where = label
+		}
+		pl.skip(where, u.derr, "cairn config validate")
 		return set(StateMalformed, "cairn config validate")
 	}
 	if u.it.Layer == "repo" {
@@ -793,6 +809,9 @@ func (pl *planner) dirState(u *unit, s *Step) (state, reason string, readOnly bo
 	want := s.Desired.Dir
 	inv, owned := pl.isOwned(u.r.Abs, "")
 	cur, err := readTree(u.r.Base, u.r.Rel)
+	if err == nil && len(cur) == 0 {
+		err = fs.ErrNotExist // an empty directory holds nothing to own
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		s.setDiff(u.r.Abs, nil, false, treeText(want), true)
@@ -808,6 +827,7 @@ func (pl *planner) dirState(u *unit, s *Step) (state, reason string, readOnly bo
 		return StateMalformed, "cannot read: " + safeMsg(err), false
 	}
 	s.Current = FileState{Exists: true}
+	s.curHash = DirHash(cur)
 	s.setDiff(u.r.Abs, treeText(cur), true, treeText(want), true)
 	if sameTree(cur, want) {
 		return StateInSync, "", false

@@ -135,15 +135,26 @@ type Store struct {
 	// They are loaded only then. A path with a ".git" component below one
 	// is refused.
 	KindRoots map[string]RootsFunc
+	// KindGuards, keyed by event kind prefix, further check every path of
+	// an event of that kind (or of an undo or restore event that reverted
+	// one) for Undo and Restore, after the root checks: the config hub
+	// allows only paths a currently enabled target produces. They are
+	// loaded only then.
+	KindGuards map[string]GuardFunc
 
-	kindRoots []string // the KindRoots in force (set by scoped)
-	hints     []string // why some KindRoots could not be loaded
+	kindRoots  []string             // the KindRoots in force (set by scoped)
+	kindGuards []func(string) error // the KindGuards in force (set by scoped)
+	hints      []string             // why some KindRoots could not be loaded
 }
 
 // RootsFunc returns the roots of an event kind; hint, when set, says why
 // some could not be resolved and is added to an "outside the allowed
 // roots" refusal.
 type RootsFunc func() (roots []string, hint error)
+
+// GuardFunc loads a path check of an event kind: the returned func refuses
+// a path with the reason.
+type GuardFunc func() func(path string) error
 
 // ErrRootMissing is returned by Undo and Restore when a confined root does
 // not exist (an unmounted or moved vault): nothing is recreated.
@@ -386,6 +397,14 @@ func (s Store) scoped(kind string) Store {
 			s.hints = append(slices.Clone(s.hints), hint.Error())
 		}
 	}
+	for prefix, g := range s.KindGuards {
+		if prefix == "" || g == nil || !strings.HasPrefix(kind, prefix) {
+			continue
+		}
+		if check := g(); check != nil {
+			s.kindGuards = append(slices.Clone(s.kindGuards), check)
+		}
+	}
 	return s
 }
 
@@ -422,6 +441,11 @@ func (s Store) guard(p string) (string, error) {
 	}
 	for _, r := range s.AllowedRoots {
 		if _, ok := below(c, r); ok {
+			for _, check := range s.kindGuards {
+				if err := check(c); err != nil {
+					return "", err
+				}
+			}
 			return c, nil
 		}
 	}

@@ -401,3 +401,24 @@ func (r Root) RemoveBeneath(base, rel string) error {
 	}
 	return nil
 }
+
+// RemoveEmptyDirBeneath deletes the empty directory rel below base; a
+// missing one is not an error. A directory that is not empty, a file and a
+// symlink are refused and left alone.
+func (r Root) RemoveEmptyDirBeneath(base, rel string) error {
+	pfd, name, err := parentFor(base, rel, false)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer func() { _ = unix.Close(pfd) }()
+	if isSymlink(pfd, name) {
+		return ErrSymlink
+	}
+	if err := unix.Unlinkat(pfd, name, unix.AT_REMOVEDIR); err != nil && !errors.Is(err, unix.ENOENT) {
+		return err
+	}
+	return nil
+}
