@@ -28,12 +28,14 @@ const maxSocketPath = 100
 
 var (
 	tmuxErrRe = regexp.MustCompile(`snippet\.conf:(\d+): (.*)`)
-	luaErrRe  = regexp.MustCompile(`cairn-syntax: .*snippet\.lua:(\d+): (.*)`)
+	luaErrRe  = regexp.MustCompile(`cairn-syntax: (.*)`)
+	luaLineRe = regexp.MustCompile(`snippet\.lua:(\d+): (.*)`)
 )
 
-// luaCheck compiles the file named by CAIRN_CHECK_FILE with loadfile (it
-// never runs it) and exits 3 with a marked message on a syntax error.
-const luaCheck = `lua local f, e = loadfile(vim.env.CAIRN_CHECK_FILE) ` +
+// luaCheck compiles the file named by CAIRN_CHECK_FILE with loadfile in
+// text mode (it never runs it; a precompiled binary chunk is refused) and
+// exits 3 with a marked message on an error.
+const luaCheck = `lua local f, e = loadfile(vim.env.CAIRN_CHECK_FILE, "t") ` +
 	`if not f then io.stderr:write("cairn-syntax: " .. tostring(e) .. "\n") vim.cmd("cquit 3") end`
 
 // CheckOutput validates rendered bytes before they are written (spec 15):
@@ -166,7 +168,10 @@ func checkLua(ctx context.Context, e Env, b []byte) (string, error) {
 		return "", nil
 	}
 	if m := luaErrRe.FindSubmatch(out); m != nil && !timedOut {
-		return "", fmt.Errorf("lua snippet does not compile: line %s: %s", m[1], cleanLine(string(bytes.TrimSpace(m[2]))))
+		if l := luaLineRe.FindSubmatch(m[1]); l != nil {
+			return "", fmt.Errorf("lua snippet does not compile: line %s: %s", l[1], cleanLine(string(bytes.TrimSpace(l[2]))))
+		}
+		return "", errors.New("lua snippet does not load: " + cleanLine(string(bytes.TrimSpace(m[1]))))
 	}
 	return checkerFailed(ctx, "nvim", out, timedOut, runErr)
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/internal/confighub/mdblock"
 )
 
 // checkHome is a fake home whose temporary directory (TMPDIR of the fake
@@ -222,6 +223,88 @@ func TestCheckOutputHungCheckerWarnsAndIsKilled(t *testing.T) {
 			t.Fatalf("grandchild %s survived the timeout", pid)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	emptyDir(t, tmp)
+}
+
+// TestPutBlockReproducesRenderedBlock is the hand-off to the writer: a
+// rendered block written with PutBlock is exactly the rendered bytes, and
+// a non-block Desired is refused.
+func TestPutBlockReproducesRenderedBlock(t *testing.T) {
+	e, _ := newFakeHome(t)
+	h := loadHubT(t, e, "version = 1\n[context.base]\ntools = [\"claude\"]\n[context.more]\ntools = [\"claude\"]\n",
+		map[string]string{"context/base.md": "Base v1\n", "context/more.md": "More\r\ntext"})
+	s := oneStep(t, buildPlan(t, h, confighub.Filter{}), "context.base", "claude")
+	d := s.Desired
+	if !d.Block || len(d.Inner) == 0 {
+		t.Fatalf("block desired without inner: %+v", d)
+	}
+	out, sep, err := confighub.PutBlock(nil, d)
+	if err != nil || !bytes.Equal(out, d.Bytes) || sep != (mdblock.Sep{}) {
+		t.Fatalf("PutBlock into empty file: %q %v %v\nwant %q", out, sep, err, d.Bytes)
+	}
+	out, sep, err = confighub.PutBlock([]byte("Mine.\n"), d)
+	if err != nil || string(out) != "Mine.\n\n"+string(d.Bytes) || sep.Lead != "\n" {
+		t.Fatalf("PutBlock append: %q %v %v", out, sep, err)
+	}
+	if back, err := mdblock.Remove(out, sep); err != nil || string(back) != "Mine.\n" {
+		t.Fatalf("Remove: %q %v", back, err)
+	}
+	if _, _, err := confighub.PutBlock(nil, confighub.Desired{Bytes: d.Bytes, Exists: true}); err == nil {
+		t.Fatal("non-block Desired written as a block")
+	}
+}
+
+// TestCheckOutputLuaRefusesBytecode: loadfile runs in text mode, so a
+// precompiled (binary) chunk is refused, never loaded.
+func TestCheckOutputLuaRefusesBytecode(t *testing.T) {
+	e, fh, _ := checkHome(t)
+	linkReal(t, fh, "nvim")
+	chunk := filepath.Join(fh.Root, "chunk.bin")
+	cmd := exec.Command(filepath.Join(fh.Bin, "nvim"), "--clean", "--headless", "-u", "NONE", "-n", "-i", "NONE",
+		"-c", "lua local h = io.open(vim.env.CHUNK, 'wb') h:write(string.dump(function() return 1 end)) h:close()", "-c", "qa!")
+	cmd.Env = []string{"HOME=" + fh.Root, "XDG_CONFIG_HOME=" + filepath.Join(fh.Root, "x", "c"), "XDG_DATA_HOME=" + filepath.Join(fh.Root, "x", "d"),
+		"XDG_STATE_HOME=" + filepath.Join(fh.Root, "x", "s"), "XDG_CACHE_HOME=" + filepath.Join(fh.Root, "x", "k"), "CHUNK=" + chunk}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("dump: %v %s", err, out)
+	}
+	b, err := os.ReadFile(chunk)
+	if err != nil || len(b) == 0 || b[0] != 0x1b {
+		t.Fatalf("no bytecode chunk: %v %q", err, b)
+	}
+	if _, err := confighub.CheckOutput(context.Background(), e, "lua", b); err == nil {
+		t.Fatal("binary chunk accepted")
+	}
+}
+
+// TestCheckOutputTmuxNeverExecutes: source-file -n parses only. Shell
+// commands in %if formats, if-shell, run-shell, #() in options and a
+// nested source-file must not run during the check.
+func TestCheckOutputTmuxNeverExecutes(t *testing.T) {
+	e, fh, tmp := checkHome(t)
+	linkReal(t, fh, "tmux")
+	marker := filepath.Join(fh.Root, "marker")
+	nested := filepath.Join(fh.Root, "nested.conf")
+	if err := os.WriteFile(nested, []byte("run-shell 'touch "+marker+"'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, snippet := range map[string]string{
+		"if format":       "%if \"#(touch " + marker + ")\"\nset -g mouse on\n%endif\n",
+		"if-shell":        "if-shell 'touch " + marker + "' 'set -g mouse on'\n",
+		"run-shell":       "run-shell 'touch " + marker + "'\n",
+		"#() in option":   "set -g status-left '#(touch " + marker + ")'\n",
+		"nested source":   "source-file " + nested + "\n",
+		"display #()":     "display-message -p '#(touch " + marker + ")'\n",
+		"run-shell -b":    "run-shell -b 'touch " + marker + "'\n",
+		"if-shell -b fmt": "if-shell -bF '#(touch " + marker + ")' 'set -g mouse on'\n",
+	} {
+		if _, err := confighub.CheckOutput(context.Background(), e, "tmux", []byte(snippet)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		time.Sleep(50 * time.Millisecond) // a background job would have run by now
+		if _, err := os.Stat(marker); err == nil {
+			t.Fatalf("%s: the check executed a command", name)
+		}
 	}
 	emptyDir(t, tmp)
 }
