@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -225,7 +226,9 @@ func TestHistoryStoreLockOrder(t *testing.T) {
 	}
 }
 
-// historyStore confines undo below every existing writable tool base.
+// historyStore confines undo of config.* events below every existing
+// writable tool base. The bases are not general roots, and they are loaded
+// only when an undo or restore needs them, never by an append.
 func TestHistoryStoreConfinesToolBases(t *testing.T) {
 	wsTestEnv(t)
 	dirs, err := xdg.Resolve(os.Getenv)
@@ -236,11 +239,171 @@ func TestHistoryStoreConfinesToolBases(t *testing.T) {
 	if err := os.MkdirAll(claude, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	calls := 0
+	old := hubBasesFn
+	hubBasesFn = func(d xdg.Dirs) ([]string, error) { calls++; return old(d) }
+	t.Cleanup(func() { hubBasesFn = old })
 	h := historyStore(dirs)
-	if !slices.Contains(h.Confined, claude) || !slices.Contains(h.AllowedRoots, claude) {
-		t.Fatalf("confined %v allowed %v", h.Confined, h.AllowedRoots)
+	if slices.Contains(h.Confined, claude) || slices.Contains(h.AllowedRoots, claude) {
+		t.Fatalf("tool base is a general root: confined %v allowed %v", h.Confined, h.AllowedRoots)
 	}
-	if slices.Contains(h.AllowedRoots, dirs.Home) || slices.Contains(h.Confined, dirs.Home) {
-		t.Fatal("home allowed")
+	if _, err := h.Append("project.add", "x", nil); err != nil || calls != 0 {
+		t.Fatalf("append loaded the tool bases: %d %v", calls, err)
+	}
+	roots, hint := h.KindRoots["config."]()
+	if hint != nil || !slices.Contains(roots, claude) || slices.Contains(roots, dirs.Home) || calls != 1 {
+		t.Fatalf("roots %v hint %v calls %d", roots, hint, calls)
+	}
+}
+
+// Review fix 2: a non-config event naming a file in a tool base is refused;
+// a config event there is undone.
+func TestHistoryToolBasesOnlyForConfigKinds(t *testing.T) {
+	wsTestEnv(t)
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(dirs.Home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f, []byte("after\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fc := []history.FileChange{{Path: f, Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}}
+	h := historyStore(dirs)
+	kn, err := h.Append("knowledge.edit", "edit", fc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runSplit(t, "undo", kn.ID); err == nil || !strings.Contains(err.Error(), "outside the allowed roots") {
+		t.Fatalf("knowledge undo: %v", err)
+	}
+	if _, _, err := runSplit(t, "history", "restore", kn.ID); err == nil {
+		t.Fatal("knowledge restore wrote a tool base")
+	}
+	if b, _ := os.ReadFile(f); string(b) != "after\n" {
+		t.Fatalf("written: %q", b)
+	}
+	cfg, err := h.AppendOps("config.apply", "apply", fc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, err := runSplit(t, "undo", cfg.ID); err != nil {
+		t.Fatalf("config undo: %v %s", err, stderr)
+	}
+	if b, _ := os.ReadFile(f); string(b) != "before\n" {
+		t.Fatalf("not undone: %q", b)
+	}
+}
+
+// Review fix 6: a project that cannot be loaded is named in the refusal of
+// a config undo that needed its repo base.
+func TestHistoryRefusalNamesUnloadableProject(t *testing.T) {
+	dir, _ := wsTestEnv(t)
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(dir, "work", "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(projectsDir(dirs), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectsDir(dirs), "broken.toml"), []byte("id = \"broken\"\nroot = 7\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := historyStore(dirs)
+	e, err := h.AppendOps("config.apply", "apply", []history.FileChange{{Path: filepath.Join(repo, "CLAUDE.md"), After: []byte("x\n"), AfterExists: true}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.Undo(e.ID)
+	if err == nil || !strings.Contains(err.Error(), "outside the allowed roots") || !strings.Contains(err.Error(), "broken.toml") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// Review fix 1: a failed native step is printed with the conflicts, the
+// undone files and the recorded undo event.
+func TestUndoReportsNativeFailure(t *testing.T) {
+	for _, withConflict := range []bool{false, true} {
+		t.Run(fmt.Sprint("conflict=", withConflict), func(t *testing.T) {
+			wsTestEnv(t)
+			dirs, err := xdg.Resolve(os.Getenv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := filepath.Join(dirs.Home, ".claude")
+			a, b := filepath.Join(base, "a.json"), filepath.Join(base, "b.json")
+			if err := os.MkdirAll(base, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range []string{a, b} {
+				if err := os.WriteFile(p, []byte("after\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			old := configUndoHook
+			configUndoHook = func(_ history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
+				now, _, err := cur(a)
+				if err != nil {
+					return history.UndoPlan{}, err
+				}
+				p := history.UndoPlan{
+					Files:  []history.FileChange{{Path: a, Before: now, After: []byte("before\n"), BeforeExists: true, AfterExists: true}},
+					Native: func() error { return errors.New("mcp remove exited 1") },
+				}
+				if withConflict {
+					p.Conflicts = []string{b + " mcpServers.x"}
+				}
+				return p, nil
+			}
+			t.Cleanup(func() { configUndoHook = old })
+			e, err := historyStore(dirs).AppendOps("config.apply", "apply 2 items", []history.FileChange{
+				{Path: a, Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true},
+				{Path: b, Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true},
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, stderr, err := runSplit(t, "undo", e.ID)
+			var ee *ExitError
+			if !errors.As(err, &ee) || ee.Code != 1 {
+				t.Fatalf("err %v", err)
+			}
+			all := out + stderr
+			for _, want := range []string{"mcp remove exited 1", "undone: " + a, "recorded as event 00000", "undo " + e.ID} {
+				if !strings.Contains(all, want) {
+					t.Fatalf("missing %q:\n%s", want, all)
+				}
+			}
+			if strings.Contains(all, "mcpServers.x") != withConflict {
+				t.Fatalf("conflicts shown=%v:\n%s", !withConflict, all)
+			}
+		})
+	}
+}
+
+// Review fix 7: the one-line header fields are redacted too.
+func TestHistoryHeaderRedacted(t *testing.T) {
+	wsTestEnv(t)
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := "gh" + "p_" + strings.Repeat("Xy9", 12)
+	e, err := historyStore(dirs).Append("project.edit", "edit token "+tok, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"history"}, {"history", "show", e.ID}} {
+		out, _, err := runSplit(t, args...)
+		if err != nil || strings.Contains(out, tok) || !strings.Contains(out, index.Mask) {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
 	}
 }

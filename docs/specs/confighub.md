@@ -266,6 +266,16 @@ conflict for that target only, with `cairn history restore` offered.
   rename. Apply names running tools (process scan by binary) and continues; a read-back that
   differs from what was written is reported `raced`; the next `status` shows the truth.
 - A context file over `context_max_bytes` is a validation warning (Codex truncates, U).
+- **Undo and restore scope (hard requirement for the apply engine, plan Task 7).** Tool bases
+  (tool directories and `{repo}` project roots) are allowed and confined for `config.*` events
+  only (and for undo or restore events that reverted one), never for knowledge, project, task
+  or workspace events; a path with a `.git` component below them is refused. The `config.*`
+  undo hook and a `history restore` of a `config.*` event re-check every path against a
+  currently resolved, currently enabled descriptor target and refuse a path no such target
+  produces, instead of trusting the paths recorded in the event or its `ops`. A base that
+  equals or contains the home or one of cairn's XDG directories is never a tool base for
+  undo. Decision: the history file is trusted only as far as it names targets cairn would
+  write today, because a stale or edited event must not turn undo into a general file writer.
 
 ## 9. Plan, status, drift, undo
 

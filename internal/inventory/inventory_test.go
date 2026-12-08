@@ -169,3 +169,28 @@ func TestSavePerm0600(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
+
+// Review fix 10: two entries for one (path, key) fail closed; the same path
+// with different keys, or keyed and keyless, is fine.
+func TestLoadRejectsDuplicatePathKey(t *testing.T) {
+	root := fsx.Root{Dir: t.TempDir()}
+	for name, tc := range map[string]struct {
+		body string
+		ok   bool
+	}{
+		"dup keyless": {`{"version":1,"entries":[{"path":"/a"},{"path":"/a","sha256":"x"}]}`, false},
+		"dup keyed":   {`{"version":1,"entries":[{"path":"/a","key":"k"},{"path":"/b"},{"path":"/a","key":"k"}]}`, false},
+		"distinct":    {`{"version":1,"entries":[{"path":"/a"},{"path":"/a","key":"k"},{"path":"/a","key":"j"}]}`, true},
+	} {
+		if err := root.WriteAtomic("/m.json", []byte(tc.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Load(root, "/m.json")
+		if tc.ok != (err == nil) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !tc.ok && (!strings.Contains(err.Error(), "duplicate entry") || !strings.Contains(err.Error(), "/m.json")) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}

@@ -23,16 +23,9 @@ func openHistory() (history.Store, error) {
 	return historyStore(dirs), nil
 }
 
-// redactedChange is f with its snapshots passed through index.Redact, for
-// printing only. Snapshots are byte-exact in the 0600 history file and may
-// hold the user's own tokens (in parts of a tool file cairn does not own);
-// they are never printed raw. The path is cairn's own record and is shown
-// as is (it still goes through ui.SafeText).
-func redactedChange(f history.FileChange) history.FileChange {
-	f.Before = []byte(index.Redact(string(f.Before)))
-	f.After = []byte(index.Redact(string(f.After)))
-	return f
-}
+// safeField is a one-line field of an event as printed: redacted, then
+// stripped of control characters.
+func safeField(s string) string { return ui.SafeLine(index.Redact(s)) }
 
 func newHistoryCmd() *cobra.Command {
 	var n int
@@ -66,10 +59,10 @@ func newHistoryCmd() *cobra.Command {
 				}
 				ts := e.TS.Local().Format("2006-01-02 15:04")
 				if styled {
-					_, _ = fmt.Fprintf(out, "%s  %s  %-16s %s%s\n", st.Bold(e.ID), st.Dim(ts), ui.SafeLine(e.Kind), ui.SafeLine(e.Summary), st.Dim(mark))
+					_, _ = fmt.Fprintf(out, "%s  %s  %-16s %s%s\n", st.Bold(e.ID), st.Dim(ts), safeField(e.Kind), safeField(e.Summary), st.Dim(mark))
 					continue
 				}
-				_, _ = fmt.Fprintf(out, "%s  %s  %-16s %s%s\n", e.ID, ts, ui.SafeLine(e.Kind), ui.SafeLine(e.Summary), mark)
+				_, _ = fmt.Fprintf(out, "%s  %s  %-16s %s%s\n", e.ID, ts, safeField(e.Kind), safeField(e.Summary), mark)
 			}
 			return nil
 		},
@@ -89,9 +82,13 @@ func newHistoryCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			_, _ = fmt.Fprintf(out, "%s  %s  %s  %s\n", e.ID, e.TS.Local().Format("2006-01-02 15:04:05"), ui.SafeLine(e.Kind), ui.SafeLine(e.Summary))
+			_, _ = fmt.Fprintf(out, "%s  %s  %s  %s\n", e.ID, e.TS.Local().Format("2006-01-02 15:04:05"), safeField(e.Kind), safeField(e.Summary))
+			// Snapshots are byte-exact in the 0600 history file and may hold
+			// the user's own tokens (in parts of a tool file cairn does not
+			// own): they are only ever printed redacted. The path is cairn's
+			// own record (still passed through SafeText).
 			for _, f := range e.Files {
-				_, _ = fmt.Fprint(out, ui.SafeText(history.Diff(redactedChange(f))))
+				_, _ = fmt.Fprint(out, ui.SafeText(history.RedactedDiff(f, index.Redact)))
 			}
 			return nil
 		},
@@ -113,6 +110,33 @@ func newHistoryCmd() *cobra.Command {
 		},
 	})
 	return cmd
+}
+
+// reportPartialUndo tells what an undo that did not finish cleanly did: the
+// undone files, the recorded undo event, a failed native step and the
+// targets left alone.
+func reportPartialUndo(cmd *cobra.Command, id string, e history.Event, partial *history.PartialError, native *history.NativeError) {
+	if e.ID != "" {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s\n", safeField(e.Summary))
+	}
+	w := cmd.ErrOrStderr()
+	_, _ = fmt.Fprintf(w, "event %s is only partly undone\n", id)
+	for _, f := range e.Files {
+		_, _ = fmt.Fprintf(w, "  undone: %s\n", ui.SafeLine(f.Path))
+	}
+	if e.ID != "" {
+		_, _ = fmt.Fprintf(w, "the undo is recorded as event %s\n", e.ID)
+	}
+	if native != nil {
+		_, _ = fmt.Fprintf(w, "the tool's own undo step failed: %s\n", safeField(native.Err.Error()))
+	}
+	if partial != nil {
+		_, _ = fmt.Fprintln(w, "left alone because they changed after the event:")
+		for _, c := range partial.Conflicts {
+			_, _ = fmt.Fprintf(w, "  %s\n", safeField(c))
+		}
+	}
+	_, _ = fmt.Fprintf(w, "See: cairn history show %s; to put a target back, use: cairn history restore <id>\n", id)
 }
 
 func newUndoCmd() *cobra.Command {
@@ -152,15 +176,11 @@ func newUndoCmd() *cobra.Command {
 			undoing, _ := s.Get(id)
 			e, err := s.Undo(id)
 			var partial *history.PartialError
+			var native *history.NativeError
+			isPartial, isNative := errors.As(err, &partial), errors.As(err, &native)
 			switch {
-			case errors.As(err, &partial):
-				_, _ = fmt.Fprintf(out, "%s\n", ui.SafeLine(e.Summary))
-				w := cmd.ErrOrStderr()
-				_, _ = fmt.Fprintf(w, "partly undone event %s; left alone because they changed after it:\n", id)
-				for _, c := range partial.Conflicts {
-					_, _ = fmt.Fprintf(w, "  %s\n", ui.SafeLine(c))
-				}
-				_, _ = fmt.Fprintf(w, "See: cairn history show %s; to put a target back, use: cairn history restore <id>\n", id)
+			case isPartial || isNative:
+				reportPartialUndo(cmd, id, e, partial, native)
 				return &ExitError{Code: 1}
 			case errors.Is(err, history.ErrAlreadyApplied):
 				if force && undoing.Kind == "task.new" {

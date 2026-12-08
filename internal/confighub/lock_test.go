@@ -127,3 +127,61 @@ func TestHistoryBases(t *testing.T) {
 		t.Errorf("not sorted and unique: %v", got)
 	}
 }
+
+// Review fix 3: a base that contains the home or one of cairn's XDG
+// directories (a descriptor base {home}/.local, a project registered at
+// ~/.config) is never a history base: undo could otherwise rewrite
+// history.jsonl, managed.json or the lock files.
+func TestHistoryBasesExcludeAncestorsOfCairnDirs(t *testing.T) {
+	e, fh := newFakeHome(t)
+	for _, d := range []string{e.XDG.Config, e.XDG.State, e.XDG.Data, e.XDG.Cache} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfgParent := filepath.Dir(e.XDG.Config)
+	stateParent := filepath.Dir(e.XDG.State)
+	e.Projects = []confighub.Project{{ID: "cfg", Root: cfgParent}, {ID: "home", Root: fh.Home}, {ID: "root", Root: fh.Root}}
+	targets := filepath.Join(e.XDG.Config, "hub", "targets")
+	if err := os.MkdirAll(targets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ds, _ := confighub.LoadDescriptors(e)
+	for i := range ds {
+		if ds[i].Tool == "claude" {
+			ds[i].Bases["state"] = stateParent
+			ds[i].Bases["data"] = e.XDG.Data
+		}
+	}
+	got := confighub.HistoryBases(e, ds)
+	for _, bad := range []string{cfgParent, stateParent, e.XDG.Data, fh.Home, fh.Root} {
+		if slices.Contains(got, bad) {
+			t.Errorf("%s listed: %v", bad, got)
+		}
+	}
+	if !slices.Contains(got, fh.path(".claude")) {
+		t.Errorf("claude base missing: %v", got)
+	}
+}
+
+// Review fix 11: the lock directory is made once, not on every poll: a
+// directory removed during the wait is not recreated by the poller.
+func TestWriterLockMakesDirOnce(t *testing.T) {
+	e, _ := newFakeHome(t)
+	p := confighub.LockPath(e.XDG)
+	release := holdLockChild(t, p)
+	done := make(chan error, 1)
+	go func() { _, err := confighub.WriterLock(e.XDG, 600*time.Millisecond)(); done <- err }()
+	time.Sleep(150 * time.Millisecond)
+	release()
+	if err := os.RemoveAll(filepath.Dir(p)); err != nil {
+		t.Fatal(err)
+	}
+	err := <-done
+	if err == nil {
+		t.Fatal("lock taken after its directory was removed")
+	}
+	if _, err := os.Stat(filepath.Dir(p)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("lock dir recreated while polling: %v", err)
+	}
+}

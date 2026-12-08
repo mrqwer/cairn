@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -186,15 +185,27 @@ func (e Env) baseVars(repo string) func(string) (string, bool) {
 }
 
 // HistoryBases is every existing, writable, symlink-resolved base of ds
-// that passes CheckBase: the directories cairn undo may write below
-// (confined). A {repo} base counts once per registered project. The home
-// base (the tool's own ~/.claude.json, written only by the tool) and any
-// base resolving to the home itself are never included. The result is
+// that passes CheckBase: the directories undo of a config.* event may
+// write below (confined). A {repo} base counts once per registered
+// project. Never included: the home base (the tool's own ~/.claude.json,
+// written only by the tool) and any base equal to or containing the home
+// or one of cairn's XDG directories (config, state, data, cache), so undo
+// can never reach history.jsonl, managed.json or the locks. The result is
 // sorted and unique.
 func HistoryBases(e Env, ds []Descriptor) []string {
-	var homes []string
-	if e.XDG.Home != "" {
-		homes = forms(e.XDG.Home)
+	var protected []string
+	for _, d := range []string{e.XDG.Home, e.XDG.Config, e.XDG.State, e.XDG.Data, e.XDG.Cache} {
+		if d != "" {
+			protected = append(protected, forms(d)...)
+		}
+	}
+	containsProtected := func(base string) bool {
+		for _, p := range protected {
+			if within(p, base) {
+				return true
+			}
+		}
+		return false
 	}
 	seen := map[string]bool{}
 	var out []string
@@ -208,7 +219,7 @@ func HistoryBases(e Env, ds []Descriptor) []string {
 			return
 		}
 		base, err := e.resolveBase(expanded)
-		if err != nil || CheckBase(e, base) != nil || slices.Contains(homes, base) || seen[base] {
+		if err != nil || CheckBase(e, base) != nil || containsProtected(base) || seen[base] {
 			return
 		}
 		if unix.Access(base, unix.W_OK) != nil {

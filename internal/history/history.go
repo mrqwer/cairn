@@ -98,6 +98,19 @@ func (e *PartialError) Error() string {
 // Unwrap makes a PartialError an ErrConflict.
 func (e *PartialError) Unwrap() error { return ErrConflict }
 
+// NativeError is returned by Undo, together with the recorded undo event,
+// when an undo hook's Native step failed after the files were written.
+type NativeError struct {
+	ID  string // the event being undone
+	Err error
+}
+
+func (e *NativeError) Error() string {
+	return fmt.Sprintf("history: undo of event %s: native step failed: %v", e.ID, e.Err)
+}
+
+func (e *NativeError) Unwrap() error { return e.Err }
+
 // Store is an append-only JSONL history file at Path under Root (mode 0600).
 // Undo and Restore only write paths inside AllowedRoots; with none, they
 // refuse every path. Below a Confined root (the knowledge root, which may be
@@ -116,7 +129,21 @@ type Store struct {
 	// events per entry (the longest matching prefix wins); every other kind
 	// is undone whole-file.
 	UndoHooks map[string]UndoHook
+	// KindRoots, keyed by event kind prefix, are further roots (allowed and
+	// confined) for Undo and Restore of the matching events only: of an
+	// event of that kind, or of an undo or restore event that reverted one.
+	// They are loaded only then. A path with a ".git" component below one
+	// is refused.
+	KindRoots map[string]RootsFunc
+
+	kindRoots []string // the KindRoots in force (set by scoped)
+	hints     []string // why some KindRoots could not be loaded
 }
+
+// RootsFunc returns the roots of an event kind; hint, when set, says why
+// some could not be resolved and is added to an "outside the allowed
+// roots" refusal.
+type RootsFunc func() (roots []string, hint error)
 
 // ErrRootMissing is returned by Undo and Restore when a confined root does
 // not exist (an unmounted or moved vault): nothing is recreated.
@@ -276,7 +303,13 @@ func undoTarget(kind, summary string) (string, bool) {
 	if kind != KindUndo {
 		return "", false
 	}
-	rest, ok := strings.CutPrefix(summary, KindUndo+" ")
+	return revertedID(kind, summary)
+}
+
+// revertedID returns the id named by an undo or restore event's summary
+// ("<kind> <id>: ...").
+func revertedID(kind, summary string) (string, bool) {
+	rest, ok := strings.CutPrefix(summary, kind+" ")
 	if !ok {
 		return "", false
 	}
@@ -318,36 +351,96 @@ func (s Store) find(id string) (Event, bool, error) {
 	return e, undone, nil
 }
 
-// allowed returns the cleaned form of p and whether it may be written:
-// absolute, free of "..", and a strict descendant of an allowed root (compared
-// on path boundaries; the root itself is refused). Callers must use the
-// returned cleaned path, never the raw one.
-func (s Store) allowed(p string) (string, bool) {
+// originKind is the kind of the event e reverts, following undo and
+// restore events back (bounded); e's own kind for any other event.
+func (s Store) originKind(e Event) string {
+	kind, summary := e.Kind, e.Summary
+	for range 64 {
+		if kind != KindUndo && kind != KindRestore {
+			return kind
+		}
+		id, ok := revertedID(kind, summary)
+		if !ok {
+			return kind
+		}
+		t, _, err := s.find(id)
+		if err != nil {
+			return kind
+		}
+		kind, summary = t.Kind, t.Summary
+	}
+	return kind
+}
+
+// scoped is s with the KindRoots of kind loaded and in force.
+func (s Store) scoped(kind string) Store {
+	for prefix, roots := range s.KindRoots {
+		if prefix == "" || roots == nil || !strings.HasPrefix(kind, prefix) {
+			continue
+		}
+		rs, hint := roots()
+		s.AllowedRoots = append(slices.Clone(s.AllowedRoots), rs...)
+		s.Confined = append(slices.Clone(s.Confined), rs...)
+		s.kindRoots = append(slices.Clone(s.kindRoots), rs...)
+		if hint != nil {
+			s.hints = append(slices.Clone(s.hints), hint.Error())
+		}
+	}
+	return s
+}
+
+// below reports whether c lies strictly below root r.
+func below(c, r string) (rest string, ok bool) {
+	r = filepath.Clean(r)
+	rest, ok = strings.CutPrefix(c, strings.TrimSuffix(r, "/")+"/")
+	return rest, ok && rest != ""
+}
+
+// guard returns the cleaned form of p, or why it may not be written: it
+// must be absolute, free of "..", a strict descendant of an allowed root
+// (compared on path boundaries; the root itself is refused), and have no
+// ".git" component below a kind root. Callers must use the returned
+// cleaned path, never the raw one.
+func (s Store) guard(p string) (string, error) {
+	outside := errors.New("outside the allowed roots")
+	if len(s.hints) > 0 {
+		outside = fmt.Errorf("outside the allowed roots (some roots could not be resolved: %s)", strings.Join(s.hints, "; "))
+	}
 	if !filepath.IsAbs(p) {
-		return "", false
+		return "", outside
 	}
 	for _, el := range strings.Split(p, "/") {
 		if el == ".." {
-			return "", false
+			return "", outside
 		}
 	}
 	c := filepath.Clean(p)
-	for _, r := range s.AllowedRoots {
-		r = filepath.Clean(r)
-		if c != r && strings.HasPrefix(c, strings.TrimSuffix(r, "/")+"/") {
-			return c, true
+	for _, r := range s.kindRoots {
+		if rest, ok := below(c, r); ok && slices.Contains(strings.Split(rest, "/"), ".git") {
+			return "", errors.New("inside a .git directory")
 		}
 	}
-	return "", false
+	for _, r := range s.AllowedRoots {
+		if _, ok := below(c, r); ok {
+			return c, nil
+		}
+	}
+	return "", outside
+}
+
+// allowed is guard as a boolean.
+func (s Store) allowed(p string) (string, bool) {
+	c, err := s.guard(p)
+	return c, err == nil
 }
 
 // checkPaths validates every path of e and rewrites them to cleaned form.
 func (s Store) checkPaths(e Event) (Event, error) {
 	files := make([]FileChange, len(e.Files))
 	for i, f := range e.Files {
-		c, ok := s.allowed(f.Path)
-		if !ok {
-			return e, fmt.Errorf("history: refusing path %q in event %s: outside the allowed roots", f.Path, e.ID)
+		c, err := s.guard(f.Path)
+		if err != nil {
+			return e, fmt.Errorf("history: refusing path %q in event %s: %w", f.Path, e.ID, err)
 		}
 		f.Path = c
 		files[i] = f
@@ -368,19 +461,26 @@ func (s Store) confined(p string) (base, rel string, ok bool) {
 	return s.Root.Path(base), rel, ok
 }
 
-// confinedBase checks that a confined root is an existing directory.
-func confinedBase(base string) error {
+// confinedBase checks that a confined root is an existing directory. A
+// kind root (a tool base) gets the generic wording, the others (the
+// knowledge roots) the vault one.
+func (s Store) confinedBase(base string) error {
 	st, err := os.Stat(base)
-	if err != nil || !st.IsDir() {
-		return fmt.Errorf("%w: %s; not undoing (is the vault mounted?)", ErrRootMissing, base)
+	if err == nil && st.IsDir() {
+		return nil
 	}
-	return nil
+	for _, r := range s.kindRoots {
+		if s.Root.Path(filepath.Clean(r)) == base {
+			return fmt.Errorf("%w: base directory %s does not exist; is the volume mounted?", ErrRootMissing, base)
+		}
+	}
+	return fmt.Errorf("%w: %s; not undoing (is the vault mounted?)", ErrRootMissing, base)
 }
 
 // current reads the file's present content and existence.
 func (s Store) current(p string) ([]byte, bool, error) {
 	if base, rel, ok := s.confined(p); ok {
-		if err := confinedBase(base); err != nil {
+		if err := s.confinedBase(base); err != nil {
 			return nil, false, err
 		}
 		b, _, err := s.Root.ReadFileBeneath(base, rel, maxConfinedRead)
@@ -404,7 +504,7 @@ func (s Store) current(p string) ([]byte, bool, error) {
 
 func (s Store) put(p string, data []byte, exists bool) error {
 	if base, rel, ok := s.confined(p); ok {
-		if err := confinedBase(base); err != nil {
+		if err := s.confinedBase(base); err != nil {
 			return err
 		}
 		if !exists {
@@ -447,6 +547,7 @@ func (s Store) Undo(id string) (Event, error) {
 	if err != nil {
 		return Event{}, err
 	}
+	s = s.scoped(s.originKind(e))
 	if e, err = s.checkPaths(e); err != nil {
 		return Event{}, err
 	}
@@ -503,8 +604,16 @@ func (s Store) hookFor(kind string) UndoHook {
 // confined base is ErrRootMissing and never recreated. With nothing written
 // and conflicts left, nothing is recorded (ErrConflict); otherwise the undo
 // event is recorded with the hook's ops and a PartialError names the
-// conflicts.
+// conflicts. An event already undone is not undone again (ErrAlreadyApplied,
+// the hook is not asked): its Native step must not run twice.
+//
+// Native runs while the writer locks (confighub, knowledge) and the history
+// flock are held, so every cairn writer waits for it: Native steps must be
+// bounded (Task 13: the 30 s native argv timeout).
 func (s Store) undoWithHook(f *os.File, e Event, undone bool, hook UndoHook) (Event, error) {
+	if undone {
+		return Event{}, fmt.Errorf("%w: event %s", ErrAlreadyApplied, e.ID)
+	}
 	cur := func(p string) ([]byte, bool, error) {
 		c, ok := s.allowed(p)
 		if !ok {
@@ -535,13 +644,8 @@ func (s Store) undoWithHook(f *os.File, e Event, undone bool, hook UndoHook) (Ev
 			conflicts = append(conflicts, c.Path)
 		}
 	}
-	if len(todo) == 0 && plan.Native == nil {
-		if len(conflicts) > 0 {
-			return Event{}, fmt.Errorf("%w: %s", ErrConflict, strings.Join(conflicts, ", "))
-		}
-		if undone {
-			return Event{}, fmt.Errorf("%w: event %s", ErrAlreadyApplied, e.ID)
-		}
+	if len(todo) == 0 && plan.Native == nil && len(conflicts) > 0 {
+		return Event{}, fmt.Errorf("%w: %s", ErrConflict, strings.Join(conflicts, ", "))
 	}
 	if err := s.writeAll(todo); err != nil {
 		return Event{}, err
@@ -549,7 +653,7 @@ func (s Store) undoWithHook(f *os.File, e Event, undone bool, hook UndoHook) (Ev
 	var nativeErr error
 	if plan.Native != nil {
 		if err := plan.Native(); err != nil {
-			nativeErr = fmt.Errorf("history: undo of event %s: %w", e.ID, err)
+			nativeErr = &NativeError{ID: e.ID, Err: err}
 		}
 	}
 	ev, err := s.appendLocked(f, KindUndo, fmt.Sprintf("%s %s: %s", KindUndo, e.ID, e.Summary), todo, plan.Ops)
@@ -560,10 +664,8 @@ func (s Store) undoWithHook(f *os.File, e Event, undone bool, hook UndoHook) (Ev
 	if len(conflicts) > 0 {
 		partial = &PartialError{ID: e.ID, Conflicts: conflicts}
 	}
-	if nativeErr != nil {
-		return ev, errors.Join(nativeErr, partial)
-	}
-	return ev, partial
+	// errors.Join keeps both findable with errors.As.
+	return ev, errors.Join(nativeErr, partial)
 }
 
 // Restore writes every file of event id to its After state regardless of
@@ -586,6 +688,7 @@ func (s Store) Restore(id string) (Event, error) {
 	if err != nil {
 		return Event{}, err
 	}
+	s = s.scoped(s.originKind(e))
 	if e, err = s.checkPaths(e); err != nil {
 		return Event{}, err
 	}
@@ -632,6 +735,55 @@ func (s Store) writeAll(ch []FileChange) error {
 // Diff renders a small line-based diff: common prefix and suffix lines are
 // trimmed, the middle is shown as removed ("- ") then added ("+ ") lines.
 func Diff(c FileChange) string {
+	old, nu := sides(c)
+	return diff(c, old, nu, old, nu)
+}
+
+// RedactedDiff is Diff for printing a snapshot that may hold secrets: the
+// changed lines are found on the raw contents and shown from the contents
+// passed through redact, a line that redact changed prefixed "[line N
+// redacted]", so a changed secret line is never dropped because both sides
+// mask alike. When redact changes the line count (a masked block), the diff
+// of the redacted contents is shown, with "[changed lines redacted]" when
+// that hides a change.
+func RedactedDiff(c FileChange, redact func(string) string) string {
+	old, nu := sides(c)
+	r := c
+	r.Before, r.After = []byte(redact(string(c.Before))), []byte(redact(string(c.After)))
+	rold, rnu := sides(r)
+	if len(rold) != len(old) || len(rnu) != len(nu) {
+		d := diff(r, rold, rnu, rold, rnu)
+		if !bytes.Equal(c.Before, c.After) && bytes.Equal(r.Before, r.After) && c.BeforeExists == c.AfterExists {
+			d += "[changed lines redacted]\n"
+		}
+		return d
+	}
+	mark := func(raw, shown []string) []string {
+		out := make([]string, len(shown))
+		for i := range shown {
+			out[i] = shown[i]
+			if shown[i] != raw[i] {
+				out[i] = fmt.Sprintf("[line %d redacted] %s", i+1, shown[i])
+			}
+		}
+		return out
+	}
+	return diff(c, old, nu, mark(old, rold), mark(nu, rnu))
+}
+
+func sides(c FileChange) (old, nu []string) {
+	if c.BeforeExists {
+		old = lines(c.Before)
+	}
+	if c.AfterExists {
+		nu = lines(c.After)
+	}
+	return old, nu
+}
+
+// diff compares old and nu and prints the changed lines from oldShown and
+// nuShown (same lengths).
+func diff(c FileChange, old, nu, oldShown, nuShown []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "--- %s\n+++ %s\n", c.Path, c.Path)
 	switch {
@@ -642,13 +794,6 @@ func Diff(c FileChange) string {
 	case !c.AfterExists:
 		b.WriteString("(removed)\n")
 	}
-	var old, nu []string
-	if c.BeforeExists {
-		old = lines(c.Before)
-	}
-	if c.AfterExists {
-		nu = lines(c.After)
-	}
 	p := 0
 	for p < len(old) && p < len(nu) && old[p] == nu[p] {
 		p++
@@ -657,10 +802,10 @@ func Diff(c FileChange) string {
 	for sfx < len(old)-p && sfx < len(nu)-p && old[len(old)-1-sfx] == nu[len(nu)-1-sfx] {
 		sfx++
 	}
-	for _, l := range old[p : len(old)-sfx] {
+	for _, l := range oldShown[p : len(old)-sfx] {
 		b.WriteString("- " + l + "\n")
 	}
-	for _, l := range nu[p : len(nu)-sfx] {
+	for _, l := range nuShown[p : len(nu)-sfx] {
 		b.WriteString("+ " + l + "\n")
 	}
 	return b.String()

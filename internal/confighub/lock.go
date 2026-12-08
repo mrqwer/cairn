@@ -29,6 +29,13 @@ func LockPath(d xdg.Dirs) string { return filepath.Join(d.State, "confighub", "l
 func WriterLock(d xdg.Dirs, wait time.Duration) func() (func(), error) {
 	return func() (func(), error) {
 		p := LockPath(d)
+		dir := filepath.Dir(p)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return nil, err
+		}
 		deadline := time.Now().Add(wait)
 		for {
 			release, err := tryLock(p)
@@ -44,16 +51,9 @@ func WriterLock(d xdg.Dirs, wait time.Duration) func() (func(), error) {
 	}
 }
 
-// tryLock makes the lock's directory (0700, cairn's own state directory, not
-// a tool base) and takes the flock without blocking.
+// tryLock takes the flock without blocking; the caller made its directory
+// (0700, cairn's own state directory, not a tool base).
 func tryLock(p string) (func(), error) {
-	dir := filepath.Dir(p)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return nil, err
-	}
 	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, err

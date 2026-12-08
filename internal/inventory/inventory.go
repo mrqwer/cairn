@@ -37,10 +37,11 @@ const (
 
 const formatVersion = 1
 
-// Entry is one managed object. Key (empty for host entries) names the owned
-// part of a file: a JSON pointer, dotted TOML path or "native:<id>". Backup is the path of a saved pre-existing
-// file, Previous the prior value of a setting or unit state, and Upstream*
-// describe the vendor file a mask hides.
+// Entry is one managed object. Key (empty for host entries) names the
+// owned part of a file: a JSON pointer, dotted TOML path or "native:<id>".
+// Backup is the path of a saved pre-existing file, Previous the prior
+// value of a setting or unit state, and Upstream* describe the vendor file
+// a mask hides.
 type Entry struct {
 	Path           string `json:"path"`
 	Key            string `json:"key,omitempty"`
@@ -79,6 +80,14 @@ func Load(root fsx.Root, path string) (*Inventory, error) {
 	}
 	if f.Version != formatVersion {
 		return nil, fmt.Errorf("parse inventory %s: unsupported version %d", path, f.Version)
+	}
+	seen := map[[2]string]bool{}
+	for _, e := range f.Entries {
+		k := [2]string{e.Path, e.Key}
+		if seen[k] {
+			return nil, fmt.Errorf("parse inventory %s: duplicate entry for path %q key %q", path, e.Path, e.Key)
+		}
+		seen[k] = true
 	}
 	inv := &Inventory{Entries: f.Entries}
 	inv.sort()

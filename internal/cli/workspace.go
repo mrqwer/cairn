@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -25,6 +24,7 @@ import (
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/knowledge"
 	"github.com/mrqwer/cairn/internal/tmux"
+	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -181,9 +181,17 @@ func checkID(id string) error {
 // lock (a seam for tests).
 var historyLockWait = 30 * time.Second
 
+// configUndoHook undoes config.* events per entry (set by the apply
+// engine; nil until then: config events are undone whole-file).
+var configUndoHook history.UndoHook
+
+// hubBasesFn computes the config-hub tool bases (a seam for tests).
+var hubBasesFn = hubHistoryBases
+
 // historyStore is the config history. Undo may write project files, the
-// curated overlays of agent conversations (names, tags, archive, removal),
-// knowledge notes and the AI tools' config files below their bases.
+// curated overlays of agent conversations (names, tags, archive, removal)
+// and knowledge notes; for config.* events only, also the AI tools' config
+// files below their bases (KindRoots, loaded only by undo and restore).
 func historyStore(d xdg.Dirs) history.Store {
 	// Finish records are history events too: their directory is allowed
 	// as configured now (an unreadable configuration allows the defaults only).
@@ -192,13 +200,13 @@ func historyStore(d xdg.Dirs) history.Store {
 		configured = cfg.Knowledge.Root
 	}
 	kroots := knowledge.HistoryRoots(d, configured)
-	confined := append(slices.Clone(kroots), hubHistoryBases(d)...)
-	roots := append([]string{projectsDir(d), agentStore(d).CuratedDir(), task.Dir(d)}, confined...)
+	roots := append([]string{projectsDir(d), agentStore(d).CuratedDir(), task.Dir(d)}, kroots...)
 	// Knowledge roots and tool bases are confined: undo never follows a
 	// symlink below them and refuses when one is missing. Undo and restore
 	// take the confighub lock, then the knowledge lock (the fixed order; both
 	// with a bounded wait) and release them in reverse.
-	return history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots, Confined: confined,
+	h := history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots, Confined: kroots,
+		KindRoots: map[string]history.RootsFunc{"config.": func() ([]string, error) { return hubBasesFn(d) }},
 		Lock: func() (func(), error) {
 			releaseHub, err := confighub.WriterLock(d, historyLockWait)()
 			if err != nil {
@@ -211,21 +219,40 @@ func historyStore(d xdg.Dirs) history.Store {
 			}
 			return func() { releaseKnowledge(); releaseHub() }, nil
 		}}
+	if configUndoHook != nil {
+		h.UndoHooks = map[string]history.UndoHook{"config.": configUndoHook}
+	}
+	return h
 }
 
 // hubHistoryBases is every existing writable config-hub tool base, as
-// configured now; a broken descriptor override or project registry leaves
-// out only what it cannot resolve.
-func hubHistoryBases(d xdg.Dirs) []string {
+// configured now. A descriptor or project that cannot be loaded leaves out
+// only what it cannot resolve, and is returned as the hint of why.
+func hubHistoryBases(d xdg.Dirs) ([]string, error) {
+	var hints []string
 	e := confighub.Env{XDG: d, Getenv: os.Getenv, LookPath: hubLookPath, Now: time.Now}
-	if ps, _, err := workspace.Load(wsRoot, d); err == nil {
-		for _, p := range ps {
-			e.Projects = append(e.Projects, confighub.Project{ID: p.ID, Root: p.Root})
-		}
+	ps, lerrs, err := workspace.Load(wsRoot, d)
+	if err != nil {
+		hints = append(hints, "projects: "+err.Error())
+	}
+	for _, le := range lerrs {
+		hints = append(hints, le.Error())
+	}
+	for _, p := range ps {
+		e.Projects = append(e.Projects, confighub.Project{ID: p.ID, Root: p.Root})
 	}
 	e = e.WithMemo()
-	ds, _ := confighub.LoadDescriptors(e)
-	return confighub.HistoryBases(e, ds)
+	ds, dps := confighub.LoadDescriptors(e)
+	for _, p := range dps {
+		if !p.Warn {
+			hints = append(hints, p.String())
+		}
+	}
+	var hint error
+	if len(hints) > 0 {
+		hint = errors.New(ui.SafeLine(strings.Join(hints, "; ")))
+	}
+	return confighub.HistoryBases(e, ds), hint
 }
 
 // prompting is true while ask waits for an answer; main does not announce
