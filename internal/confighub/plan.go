@@ -1503,7 +1503,8 @@ func (p Plan) Report(withDiff bool) Report {
 		// hint stays copy-pasteable. File contents (diffs) stay redacted.
 		rd.Path, rd.Fix = ui.SafeLine(rd.Path), ui.SafeLine(rd.Fix)
 		rd.Diff = ""
-		if withDiff && (s.hasBefore || s.hasAfter) && rd.State != StateInSync {
+		same := s.hasBefore == s.hasAfter && bytes.Equal(s.before, s.after)
+		if withDiff && (s.hasBefore || s.hasAfter) && rd.State != StateInSync && !same {
 			rd.Diff = cleanText(history.Diff(history.FileChange{
 				Path: s.diffLabel, Before: s.before, After: s.after, BeforeExists: s.hasBefore, AfterExists: s.hasAfter,
 			}))

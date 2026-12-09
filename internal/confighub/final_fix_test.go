@@ -175,3 +175,25 @@ func TestRmWritesHubTomlLast(t *testing.T) {
 		t.Fatal("undo did not put rm back")
 	}
 }
+
+// An untrusted item whose value in the tool file already equals the hub's
+// (adopted with --yes) has no diff: no empty ---/+++ header.
+func TestReportNoDiffForUnchangedUntrusted(t *testing.T) {
+	r := newRig(t)
+	put(t, userHub(r.e), "hub.toml", "version = 1\n")
+	r.write(r.codexTOML(), "[mcp_servers.fs]\ncommand = \"fs-mcp\"\n")
+	h, found, _ := r.scan(confighub.Filter{})
+	f := mustFound(t, found, "codex:mcp.fs")
+	if _, err := confighub.Adopt(context.Background(), h, found, []confighub.Choice{{Tool: f.Tool, Ref: f.Ref()}}, r.hs); err != nil {
+		t.Fatal(err)
+	}
+	h, _ = confighub.Load(r.loadedEnv())
+	rep := r.plan(h, confighub.Filter{}).Report(true)
+	for _, it := range rep.Items {
+		for _, rd := range it.Renderings {
+			if rd.State != confighub.StateUntrusted || rd.Diff != "" {
+				t.Fatalf("%s@%s: %s diff %q", it.ID, rd.Tool, rd.State, rd.Diff)
+			}
+		}
+	}
+}
