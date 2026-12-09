@@ -637,15 +637,21 @@ func newConfigRmCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			owned, err := confighub.OwnedBy(he.env, ref)
+			owned, err := confighub.OwnedTargets(he.env, ref)
 			if err != nil {
 				return hubFail(err)
 			}
-			lines := []string{fmt.Sprintf("will remove %s from the hub and delete the output cairn wrote for it:", safe(ref.String()))}
+			lines := []string{fmt.Sprintf("will remove %s from the hub and bring the output cairn holds for it in line:", safe(ref.String()))}
 			if len(owned) == 0 {
 				lines = []string{fmt.Sprintf("will remove %s from the hub; cairn owns no output for it", safe(ref.String()))}
 			}
-			lines = append(lines, ownedLines(owned)...)
+			for _, o := range owned {
+				verb := "remove"
+				if o.Adopted {
+					verb = "release (it was there before cairn: kept as it is)"
+				}
+				lines = append(lines, "  "+verb+" "+safe(o.Target))
+			}
 			lines = append(lines, "files you edited are kept; undo with: cairn undo")
 			if asJSON && !yes {
 				return errors.New("--json needs --yes")

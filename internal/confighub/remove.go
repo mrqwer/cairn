@@ -157,6 +157,13 @@ func Remove(ctx context.Context, h Hub, ref Ref, hs history.Store) (Result, erro
 		files = append(files, written{base: TrustDir(e), rel: filepath.Base(fc.Path), fc: *fc})
 		ops = append(ops, tops...)
 	}
+	// The item is gone from the hub: apply --overwrite is no way out for
+	// its edited output.
+	for i, r := range res.Skipped {
+		if r.State == StateEdited || r.State == StateMissing {
+			res.Skipped[i].Fix = "your edits are kept: delete them by hand, or cairn config release " + ref.String() + " to stop tracking them"
+		}
+	}
 	if err := writeAtomic(layer.Dir, hubFileName, edited); err != nil {
 		res.warn("hub.toml not changed: " + safeMsg(err))
 		// Nothing recorded yet: put back what was written (the item is
@@ -553,18 +560,35 @@ func (pl *planner) orphan(en inventory.Entry, ds []Descriptor) (Step, bool) {
 // OwnedBy lists the targets (path, plus "#key" for an entry) cairn holds an
 // ownership record of for item ref, in inventory order. It reads only.
 func OwnedBy(e Env, ref Ref) ([]string, error) {
+	ts, err := OwnedTargets(e, ref)
+	var out []string
+	for _, t := range ts {
+		out = append(out, t.Target)
+	}
+	return out, err
+}
+
+// OwnedTarget is one target cairn holds a record of for an item; Adopted
+// output existed before cairn, so rm only releases it.
+type OwnedTarget struct {
+	Target  string
+	Adopted bool
+}
+
+// OwnedTargets is OwnedBy with whether each target was adopted.
+func OwnedTargets(e Env, ref Ref) ([]OwnedTarget, error) {
 	inv, err := loadOwned(e)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInventoryCorrupt, safeMsg(err))
 	}
-	var out []string
+	var out []OwnedTarget
 	for _, en := range inv.Entries {
 		if isHubClass(en.Class) && policyHas(en.Policy, ref.String()) {
 			p := en.Path
 			if en.Key != "" {
 				p += "#" + en.Key
 			}
-			out = append(out, p)
+			out = append(out, OwnedTarget{Target: p, Adopted: en.Class == inventory.HubAdopted})
 		}
 	}
 	return out, nil

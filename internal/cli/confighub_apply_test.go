@@ -590,3 +590,32 @@ func TestFinishApplyExitMapping(t *testing.T) {
 		t.Fatalf("unchanged: %v", err)
 	}
 }
+
+// rm's preview says what happens per target: adopted output is released
+// (kept as it is), never "deleted"; after rm an edited target of the gone
+// item is not pointed at apply --overwrite.
+func TestRmPreviewReleaseAndEditedHint(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), "version = 1\n[skill.demo]\ntools = [\"claude\"]\n")
+	hubPut(t, filepath.Join(hubDir(dir), "skills", "demo", "SKILL.md"), "---\nname: demo\ndescription: d\n---\nDemo\n")
+	hubPut(t, filepath.Join(dir, ".claude", "CLAUDE.md"), "# Mine\n")
+	setTTY(t, false)
+	if out, err := runHost(t, "", "config", "apply", "--yes"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if out, err := runHost(t, "", "config", "adopt", "--item", "claude:context.claude-user", "--yes"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	setTTY(t, true)
+	out, _ := runHost(t, "n\n", "config", "rm", "context.claude-user")
+	if !strings.Contains(out, "release") || strings.Contains(out, "delete") {
+		t.Fatalf("rm preview of adopted output:\n%s", out)
+	}
+	setTTY(t, false)
+	skill := filepath.Join(dir, ".claude", "skills", "demo", "SKILL.md")
+	hubPut(t, skill, readFile(t, skill)+"my edit\n")
+	out, err := runHost(t, "", "config", "rm", "skill.demo", "--yes")
+	if hubExit(err) != 4 || strings.Contains(out, "--overwrite") || !strings.Contains(out, "skipped") {
+		t.Fatalf("rm of an edited skill: %v\n%s", err, out)
+	}
+}
