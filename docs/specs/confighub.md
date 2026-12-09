@@ -533,6 +533,16 @@ then its target ships with `enabled = false` in the descriptor:
   `.agents/agents/<name>/agent.json` subagents (binary strings only).
 - tmux `source-file -n` (tmux ≥ 3.2 assumed).
 
+Ruling (final review): the Codex user MCP target (`X/config.toml [mcp_servers.<id>]`, V) ships
+enabled although `env_vars` is listed above. The only `env_vars` cairn writes is the `cairn config
+exec` wrapper's own rendering (§11): cairn authors both that entry and the program it starts, and
+the list names only what the wrapper needs passed through; it is not a user-authored field
+translated into an unverified key. What stays unverified, and is therefore never rendered for a
+hub item: `bearer_token_env_var` (a `url` server whose `Authorization` header is a reference is
+`unsupported` for Codex, as is any other header), Codex expanding references natively, and
+whether Codex keeps a variable `env_vars` names when it clears a server's environment (if it does
+not, the wrapper reports the missing variable at launch; nothing is written with a value).
+
 ## 19. Milestones
 
 Each is one implementation plan, usable on its own.

@@ -229,3 +229,20 @@ func TestNativeUndoFailureCanBeRetried(t *testing.T) {
 		t.Fatalf("server after retry %v", r.server("srv1"))
 	}
 }
+
+// Codex bearer_token_env_var is unverified (spec 18): a hub server that
+// needs it is unsupported for Codex, never rendered with a guessed key.
+// The wrapper's own env_vars stay (cairn-authored, spec 18 note).
+func TestCodexBearerTokenEnvVarUnsupported(t *testing.T) {
+	r := newRig(t)
+	h := r.hub("version = 1\n[mcp.docs]\ntools = [\"codex\"]\nurl = \"https://mcp.example.com/mcp\"\n"+
+		"headers = { Authorization = { env = \"DOCS_TOKEN\", prefix = \"Bearer \" } }\n", nil)
+	s := oneStep(t, r.plan(h, confighub.Filter{}), "mcp.docs", "codex")
+	if s.Rendering.State != confighub.StateUnsupported {
+		t.Fatalf("state %s", s.Rendering.State)
+	}
+	_, _ = r.apply(confighub.Filter{}, nil)
+	if b, _ := os.ReadFile(r.codexTOML()); strings.Contains(string(b), "bearer_token_env_var") {
+		t.Fatalf("rendered:\n%s", b)
+	}
+}
