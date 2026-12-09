@@ -1,7 +1,9 @@
 {
   "written": [],
   "skipped": [],
-  "warnings": [],
+  "warnings": [
+    "<TMP>/.claude/CLAUDE.md is shared with other items; cairn no longer manages it for any of them"
+  ],
   "event": "000006",
   "interrupted": false,
   "unchanged": false

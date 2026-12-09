@@ -22,6 +22,7 @@ import (
 	"github.com/mrqwer/cairn/internal/confighub"
 	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/tmux"
+	"github.com/mrqwer/cairn/internal/workspace"
 )
 
 // The JSON golden corpus (U0 gate): every --json output of the CLI, captured
@@ -86,6 +87,8 @@ func jsonFixture(t *testing.T) *jsonFix {
 	}
 	setTTY(t, false)
 	// File times (a foreign note's created/updated) print in local time.
+	// Swapping the global time.Local is safe only because no test in
+	// internal/cli calls t.Parallel; one that did would race with this.
 	oldLocal := time.Local
 	time.Local = time.UTC
 	t.Cleanup(func() { time.Local = oldLocal })
@@ -229,7 +232,22 @@ func jsonCases() []jsonCase {
 		{name: "status", args: []string{"status", "--json"}},
 		{name: "plan", args: []string{"plan", "--json"}},
 		{name: "plan_demo", args: []string{"plan", "demo", "--json"}},
-		{name: "agents_ls", args: []string{"agents", "ls", "--json"}},
+		{name: "agents_ls", args: []string{"agents", "ls", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			// The working conversation is bound to an agent pane of demo,
+			// so its pane is not empty.
+			file := filepath.Join(f.dir, "config/cairn/projects/demo.toml")
+			p, err := workspace.Decode([]byte(readFile(t, file)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.AddAgentPane(jsonConvWorking)
+			b, err := workspace.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, file, string(b))
+		}},
 		{name: "agents_ls_archived", args: []string{"agents", "ls", "--archived", "--json"}},
 		{name: "agents_find", args: []string{"agents", "find", "login", "--archived", "--json"}},
 		{name: "agents_import", args: []string{"agents", "import", "--dry-run", "--json"}},
@@ -267,9 +285,27 @@ func jsonCases() []jsonCase {
 		// Writes, each in its own fixture.
 		{name: "config_apply_yes", args: []string{"config", "apply", "--yes", "--json"}},
 		{name: "config_rm", args: []string{"config", "rm", "context.base", "--yes", "--json"}, setup: applied},
-		{name: "config_release", args: []string{"config", "release", "context.base", "--yes", "--json"}, setup: applied},
+		{name: "config_release", args: []string{"config", "release", "context.base", "--yes", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			// A second context item shares CLAUDE.md with context.base, so
+			// the release warns. Release never writes or skips a file: its
+			// written and skipped are always empty (apply_yes covers them).
+			hubPut(t, filepath.Join(hubDir(f.dir), "hub.toml"), jsonHub+"\n[context.extra]\ntools = [\"claude\"]\n")
+			hubPut(t, filepath.Join(hubDir(f.dir), "context", "extra.md"), "Extra\n")
+			applied(t, f)
+		}},
 		{name: "config_untrust", args: []string{"config", "untrust", "mcp.srv", "--json"}, setup: trusted},
-		{name: "config_trust", args: []string{"config", "trust", "mcp.srv", "--json"}, stdin: "y\n", tty: true},
+		{name: "config_trust", args: []string{"config", "trust", "mcp.srv", "--json"}, stdin: "y\n", tty: true, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			// mcp.srv renders for agy too; codex's rendering is approved
+			// first, so the run approves agy's and lists codex's as already.
+			hubPut(t, filepath.Join(hubDir(f.dir), "hub.toml"), strings.Replace(jsonHub,
+				"tools = [\"codex\"]", "tools = [\"agy\", \"codex\"]", 1))
+			setTTY(t, true)
+			if out, err := runHost(t, "y\n", "config", "trust", "mcp.srv", "--tool", "codex"); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+		}},
 		{name: "config_adopt_items_yes", args: []string{"config", "adopt", "--item", "codex:mcp.fs", "--yes", "--json"}},
 		{name: "knowledge_add", args: []string{"knowledge", "add", "Retry budget", "--project", "demo", "--type", "decision",
 			"--text-file", "-", "--json"}, stdin: "Three retries, then fail.\n"},
