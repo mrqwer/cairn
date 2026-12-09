@@ -1,0 +1,9 @@
+{
+  "verb": "confirm",
+  "ref": "demo/anchored.md",
+  "changed": false,
+  "messages": [
+    "not re-based: demo:main.go: not found"
+  ],
+  "undoable": false
+}

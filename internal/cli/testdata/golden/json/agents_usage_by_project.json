@@ -1,0 +1,17 @@
+{
+  "by": "project",
+  "sources": [
+    "ccusage"
+  ],
+  "estimate": true,
+  "groups": [
+    {
+      "key": "demo",
+      "conversations": 3,
+      "with_data": 2,
+      "tokens": 1500,
+      "cost_usd": 1
+    }
+  ],
+  "warnings": []
+}

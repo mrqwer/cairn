@@ -1,0 +1,69 @@
+{
+  "hits": [
+    {
+      "id": null,
+      "ref": "foreign.md",
+      "managed": false,
+      "title": "Foreign note",
+      "type": "note",
+      "project": "",
+      "tags": [],
+      "task": "",
+      "conversations": [],
+      "anchors": [],
+      "stale": false,
+      "stale_why": "",
+      "archived_at": null,
+      "created": "2026-11-02T09:30:00Z",
+      "updated": "2026-11-02T09:30:00Z",
+      "snippet": ""
+    },
+    {
+      "id": "01JDQ8ABCDEFGHJKMNPQRSTV02",
+      "ref": "demo/anchored.md",
+      "managed": true,
+      "title": "Anchored",
+      "type": "fact",
+      "project": "demo",
+      "tags": [],
+      "task": "",
+      "conversations": [],
+      "anchors": [
+        {
+          "target": "demo:main.go",
+          "commit": "cccccccccccccccccccccccccccccccccccccccc",
+          "object": "dddddddddddddddddddddddddddddddddddddddd",
+          "state": "unknown",
+          "why": "not a git repository"
+        }
+      ],
+      "stale": true,
+      "stale_why": "main.go: not a git repository",
+      "archived_at": null,
+      "created": "2026-11-01T10:00:00Z",
+      "updated": "2026-11-01T10:00:00Z",
+      "snippet": ""
+    },
+    {
+      "id": "01JDQ8ABCDEFGHJKMNPQRSTV01",
+      "ref": "demo/pool.md",
+      "managed": true,
+      "title": "Pool size",
+      "type": "decision",
+      "project": "demo",
+      "tags": [
+        "db"
+      ],
+      "task": "",
+      "conversations": [],
+      "anchors": [],
+      "stale": false,
+      "stale_why": "",
+      "archived_at": null,
+      "created": "2026-11-01T09:00:00Z",
+      "updated": "2026-11-01T09:00:00Z",
+      "snippet": ""
+    }
+  ],
+  "skipped": []
+}

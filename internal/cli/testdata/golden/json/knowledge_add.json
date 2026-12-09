@@ -1,0 +1,11 @@
+{
+  "verb": "add",
+  "ref": "demo/retry-budget.md",
+  "changed": true,
+  "messages": [],
+  "checks": [
+    "Concrete references (files, commits, commands): 0, need 2"
+  ],
+  "undoable": true,
+  "event_kind": "knowledge.add"
+}

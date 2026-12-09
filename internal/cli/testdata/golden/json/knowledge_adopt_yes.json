@@ -1,0 +1,8 @@
+{
+  "verb": "adopt",
+  "ref": "foreign.md",
+  "changed": true,
+  "messages": [],
+  "undoable": true,
+  "event_kind": "knowledge.adopt"
+}

@@ -1,0 +1,81 @@
+[
+  {
+    "name": "careful",
+    "settings": {
+      "effort": "high",
+      "model": "opus"
+    },
+    "tools": [
+      {
+        "tool": "agy",
+        "args": [
+          "--model",
+          "opus"
+        ],
+        "unsupported": [
+          "effort"
+        ],
+        "risky": []
+      },
+      {
+        "tool": "claude",
+        "args": [
+          "--effort",
+          "high",
+          "--model",
+          "opus"
+        ],
+        "unsupported": [],
+        "risky": []
+      },
+      {
+        "tool": "codex",
+        "args": [
+          "--model",
+          "opus"
+        ],
+        "unsupported": [
+          "effort"
+        ],
+        "risky": []
+      }
+    ]
+  },
+  {
+    "name": "yolo",
+    "settings": {
+      "permission_mode": "bypassPermissions"
+    },
+    "tools": [
+      {
+        "tool": "agy",
+        "args": [],
+        "unsupported": [
+          "permission_mode"
+        ],
+        "risky": []
+      },
+      {
+        "tool": "claude",
+        "args": [
+          "--permission-mode",
+          "bypassPermissions"
+        ],
+        "unsupported": [],
+        "risky": [
+          "--permission-mode bypassPermissions"
+        ]
+      },
+      {
+        "tool": "codex",
+        "args": [
+          "--ask-for-approval",
+          "bypassPermissions"
+        ],
+        "unsupported": [],
+        "risky": [],
+        "problem": "profile yolo: codex does not take permission_mode \"bypassPermissions\" (one of: untrusted, on-failure, on-request, never); set a value for it in [profiles.yolo.codex]"
+      }
+    ]
+  }
+]

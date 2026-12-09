@@ -1,0 +1,22 @@
+{
+  "written": [
+    {
+      "tool": "claude",
+      "scope": "",
+      "path": "<TMP>/.claude/CLAUDE.md",
+      "key": "",
+      "ownership": "block",
+      "state": "pending",
+      "executable": false,
+      "trusted": false,
+      "tracked_by_git": false,
+      "diff": "",
+      "fix": ""
+    }
+  ],
+  "skipped": [],
+  "warnings": [],
+  "event": "000006",
+  "interrupted": false,
+  "unchanged": false
+}

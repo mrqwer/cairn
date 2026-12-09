@@ -1,0 +1,19 @@
+{
+  "adopted": [
+    {
+      "tool": "codex",
+      "scope": "user",
+      "path": "<TMP>/.codex/config.toml",
+      "key": "mcp_servers.fs",
+      "ownership": "entry",
+      "state": "untrusted",
+      "executable": true,
+      "trusted": false,
+      "tracked_by_git": false,
+      "diff": "",
+      "fix": "cairn config trust mcp.fs"
+    }
+  ],
+  "warnings": [],
+  "event": "000004"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "01JDQ8ABCDEFGHJKMNPQRSTV01",
+  "ref": "demo/pool.md",
+  "managed": true,
+  "title": "Pool size",
+  "type": "decision",
+  "project": "demo",
+  "tags": [
+    "db"
+  ],
+  "task": "",
+  "conversations": [],
+  "anchors": [],
+  "stale": false,
+  "stale_why": "",
+  "archived_at": null,
+  "created": "2026-11-01T09:00:00Z",
+  "updated": "2026-11-01T09:00:00Z",
+  "body": "Keep the login pool at eight.\n"
+}

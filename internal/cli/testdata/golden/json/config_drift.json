@@ -1,0 +1,18 @@
+{
+  "sections": [
+    {
+      "id": "context.base",
+      "tools": [
+        "claude",
+        "codex"
+      ],
+      "paths": [
+        "<TMP>/.claude/CLAUDE.md",
+        "<TMP>/.codex/AGENTS.md"
+      ],
+      "diff": "--- claude <TMP>/.claude/CLAUDE.md\n+++ codex <TMP>/.codex/AGENTS.md\n- Base by hand\n+ Base\n"
+    }
+  ],
+  "projects": [],
+  "warnings": []
+}

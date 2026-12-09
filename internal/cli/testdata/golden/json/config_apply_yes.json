@@ -1,0 +1,84 @@
+{
+  "plan": {
+    "items": [
+      {
+        "id": "context.base",
+        "kind": "context",
+        "layer": "user",
+        "source": "hub.toml:3",
+        "renderings": [
+          {
+            "tool": "claude",
+            "scope": "user",
+            "path": "<TMP>/.claude/CLAUDE.md",
+            "key": "",
+            "ownership": "block",
+            "state": "pending",
+            "executable": false,
+            "trusted": true,
+            "tracked_by_git": false,
+            "diff": "--- <TMP>/.claude/CLAUDE.md\n+++ <TMP>/.claude/CLAUDE.md\n+ \n+ \u003c!-- cairn:begin hub --\u003e\n+ \u003c!-- cairn:section base --\u003e\n+ Base\n+ \u003c!-- cairn:end hub --\u003e\n",
+            "fix": ""
+          }
+        ]
+      },
+      {
+        "id": "mcp.srv",
+        "kind": "mcp",
+        "layer": "user",
+        "source": "hub.toml:6",
+        "renderings": [
+          {
+            "tool": "codex",
+            "scope": "user",
+            "path": "<TMP>/.codex/config.toml",
+            "key": "mcp_servers.srv",
+            "ownership": "entry",
+            "state": "untrusted",
+            "executable": true,
+            "trusted": false,
+            "tracked_by_git": false,
+            "diff": "--- <TMP>/.codex/config.toml#mcp_servers.srv\n+++ <TMP>/.codex/config.toml#mcp_servers.srv\n+ {\n+   \"args\": [\n+     \"config\",\n+     \"exec\",\n+     \"--tool\",\n+     \"codex\",\n+     \"mcp.srv\",\n+     \"--\",\n+     \"srv-mcp\",\n+     \"stdio\"\n+   ],\n+   \"command\": \"/opt/cairn/bin/cairn\",\n+   \"env_vars\": [\n+     \"SRV_TOKEN\",\n+     \"HOME\",\n+     \"PATH\",\n+     \"CLAUDE_CONFIG_DIR\",\n+     \"CODEX_HOME\",\n+     \"XDG_CONFIG_HOME\",\n+     \"XDG_STATE_HOME\",\n+     \"XDG_DATA_HOME\",\n+     \"XDG_CACHE_HOME\",\n+     \"XDG_RUNTIME_DIR\",\n+     \"SSH_AUTH_SOCK\",\n+     \"GNUPGHOME\",\n+     \"GPG_AGENT_INFO\",\n+     \"DBUS_SESSION_BUS_ADDRESS\",\n+     \"PASSWORD_STORE_DIR\"\n+   ]\n+ }\n",
+            "fix": "cairn config trust mcp.srv"
+          }
+        ]
+      }
+    ],
+    "skipped": [],
+    "problems": []
+  },
+  "written": [
+    {
+      "tool": "claude",
+      "scope": "user",
+      "path": "<TMP>/.claude/CLAUDE.md",
+      "key": "",
+      "ownership": "block",
+      "state": "pending",
+      "executable": false,
+      "trusted": true,
+      "tracked_by_git": false,
+      "diff": "",
+      "fix": ""
+    }
+  ],
+  "skipped": [
+    {
+      "tool": "codex",
+      "scope": "user",
+      "path": "<TMP>/.codex/config.toml",
+      "key": "mcp_servers.srv",
+      "ownership": "entry",
+      "state": "untrusted",
+      "executable": true,
+      "trusted": false,
+      "tracked_by_git": false,
+      "diff": "",
+      "fix": "cairn config trust mcp.srv"
+    }
+  ],
+  "warnings": [],
+  "event": "000004",
+  "interrupted": false,
+  "unchanged": false
+}
