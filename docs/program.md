@@ -13,7 +13,7 @@ The workspace is the product, so it comes first; `host` is an optional add-on.
 | 1 | Workspace engine (M1) | `engine/` | foundation | implemented, e2e verified |
 | 2 | AI agent sessions (M2–M5) | `agents/` | 1 | building: M2 implemented (conversations, tasks, finish records, doctor, find/import, profiles, usage); notifications, daemon, fork and quota status not yet |
 | 3 | Knowledge & playbooks | `knowledge/` | 2 (task records) | done: K1-K4 implemented (notes, anchors, staleness, search, MCP); playbooks not yet |
-| 4 | Config hub | `confighub/` | 1 | building: C1–C6 implemented (hub, files and blocks, JSON/TOML entries, trust and native targets, adopt and drift, projects); verified targets only, unverified ones disabled until checked |
+| 4 | Config hub | `confighub/` | 1 | done: C1–C6 implemented (hub, files and blocks, JSON/TOML entries, trust and native targets, adopt and drift, projects); unverified (U) targets ship disabled until checked on a real install |
 | 5 | Surfaces (TUI + web) | `ui/` | 1, 2, 3, 4 | idea |
 | 6 | Editor (IDE-grade Neovim, remote work) | `nvim/` | 4 for config integration | idea |
 | 7 | Example profiles and migration guide | `profiles/` | 1–6 | idea |
