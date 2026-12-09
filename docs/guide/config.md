@@ -76,6 +76,7 @@ repo's non-executable items render, and confighub has no untrust for it (edit th
 | `in-sync` / `pending` | matches / apply will write it | `cairn config apply` |
 | `edited` / `missing` | you changed or removed cairn's bytes | keep yours: `cairn config adopt --from <path>`; take the hub's: `apply --overwrite <path>` |
 | `conflict` | the path or key exists and is not cairn's | `cairn config adopt`, or rename the item |
+| `released` | cairn's text is there with no record (after `config release`, or a copied block) | nothing is written; delete the block's marker lines to manage it again |
 | `untrusted` / `proposed` | not approved at this content / from a repo | `cairn config trust <item> [--from-repo]` |
 | `symlinked` | a link below the tool directory | add its root to `confighub.follow_roots` |
 | `unsupported`, `malformed`, `read-only`, `too-large`, `base-missing`, `outside-roots` | skipped, never repaired | the fix printed beside it; `cairn config doctor` |

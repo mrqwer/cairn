@@ -143,7 +143,9 @@ func TestPlanStatesTable(t *testing.T) {
 			}},
 		{name: "unsupported kind", hub: "version = 1\n[command.deploy]\ntools = [\"agy\"]\n", files: map[string]string{"commands/deploy.md": "x\n"},
 			ref: "command.deploy", tool: "agy", want: confighub.StateUnsupported, action: "skip"},
-		{name: "in-sync block", hub: ctxHub, files: ctxFiles, ref: "context.base", tool: "claude", want: confighub.StateInSync, action: "none",
+		// A block with the desired text but no record is not cairn's (spec
+		// 8.1: a marker alone never makes bytes ours): released.
+		{name: "in-sync block", hub: ctxHub, files: ctxFiles, ref: "context.base", tool: "claude", want: confighub.StateReleased, action: "none",
 			setup: func(t *testing.T, e confighub.Env, fh *fakeHome, h *confighub.Hub) {
 				write(t, claudeMD(fh), "Mine.\r\n\r\n<!-- cairn:begin hub -->\r\n<!-- cairn:section base -->\r\nBase v2\r\n<!-- cairn:end hub -->\r\n")
 			}},
@@ -283,7 +285,7 @@ func TestPlanStatesTable(t *testing.T) {
 			fix := s.Rendering.Fix
 			// A symlinked target's fix names the root to follow (spec 14).
 			followFix := strings.HasPrefix(fix, "add ") && strings.HasSuffix(fix, " to confighub.follow_roots")
-			if fix != "" && !strings.HasPrefix(fix, "cairn config ") && !followFix {
+			if fix != "" && !strings.HasPrefix(fix, "cairn config ") && !strings.HasPrefix(fix, "cairn undo ") && !followFix {
 				t.Fatalf("fix is not a command: %q", fix)
 			}
 			needsFix := []string{confighub.StateEdited, confighub.StateMissing, confighub.StateConflict, confighub.StateUntrusted,

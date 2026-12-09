@@ -106,3 +106,28 @@ func TestRmCodexTableKeepsUserComments(t *testing.T) {
 		t.Fatalf("config.toml after rm:\n%q", got)
 	}
 }
+
+// After config release of a context block the markers stay in the file
+// with no record: the plan says so (released while the text matches,
+// conflict once the hub changed) and its fix never names adopt --from,
+// which refuses block conflicts.
+func TestReleasedBlockStateAndFix(t *testing.T) {
+	r := newRig(t)
+	h := r.hub("version = 1\n[context.base]\ntools = [\"claude\"]\n", map[string]string{"context/base.md": "Base v1\n"})
+	if _, err := r.apply(confighub.Filter{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := confighub.Release(context.Background(), h, confighub.Ref{Kind: "context", ID: "base"}, r.hs); err != nil {
+		t.Fatal(err)
+	}
+	s := oneStep(t, r.plan(h, confighub.Filter{}), "context.base", "claude")
+	if s.Rendering.State != confighub.StateReleased || s.Action != confighub.ActionNone ||
+		strings.Contains(s.Rendering.Fix, "adopt --from") || !strings.Contains(s.Rendering.Fix, "cairn:begin hub") {
+		t.Fatalf("released block: %s %s fix %q", s.Rendering.State, s.Action, s.Rendering.Fix)
+	}
+	h = r.hub("version = 1\n[context.base]\ntools = [\"claude\"]\n", map[string]string{"context/base.md": "Base v2\n"})
+	s = oneStep(t, r.plan(h, confighub.Filter{}), "context.base", "claude")
+	if s.Rendering.State != confighub.StateConflict || strings.Contains(s.Rendering.Fix, "adopt --from") || !strings.Contains(s.Rendering.Fix, "cairn:begin hub") {
+		t.Fatalf("changed hub over a released block: %s fix %q", s.Rendering.State, s.Rendering.Fix)
+	}
+}

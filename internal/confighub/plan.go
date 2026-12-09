@@ -967,6 +967,12 @@ func (pl *planner) stateOf(u *unit) Step {
 		}
 	case StateConflict:
 		s.Rendering.Fix = "cairn config adopt --from " + path
+		if u.t.Ownership == "block" {
+			s.Rendering.Fix = blockUnownedFix
+		}
+	case StateReleased:
+		s.Action = ActionNone
+		s.Rendering.Fix = blockUnownedFix
 	default:
 		fix := fixDoctor
 		switch {
@@ -1074,8 +1080,19 @@ func (pl *planner) blockState(u *unit, s *Step, st FileState) (string, string) {
 		// newline: the block's content is unchanged.
 		blk = append(append([]byte(nil), blk...), '\n')
 	}
-	return ownedState(ContentHash(blk), ContentHash(want), inv, owned), ""
+	state := ownedState(ContentHash(blk), ContentHash(want), inv, owned)
+	if !owned && state == StateInSync {
+		// Markers with no record (released, or copied from another
+		// machine): the text matches but the block is not cairn's.
+		state = StateReleased
+	}
+	return state, ""
 }
+
+// blockUnownedFix is the fix of a managed block in a file with no record
+// of it: adopt --from refuses a block conflict, so the way out is by hand.
+const blockUnownedFix = "cairn undo (of the release), or delete the <!-- cairn:begin hub --> and <!-- cairn:end hub --> lines by hand: " +
+	"cairn has no record of this block (released, or copied from elsewhere), so apply then adds a managed one"
 
 // appendBlock is the file with the block appended the way mdblock.Put
 // appends it (after exactly one blank line).
