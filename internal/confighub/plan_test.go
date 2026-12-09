@@ -555,7 +555,7 @@ headers = { Authorization = { env = "SVC_KEY", prefix = "Bearer " } }
 	}
 	// A stdio server with a reference is rendered as the exec wrapper.
 	v, ok := oneStep(t, p, "mcp.svc", "agy").Desired.Value.(map[string]any)
-	if args, _ := v["args"].([]any); !ok || len(args) < 4 || args[0] != "config" || args[1] != "exec" || args[2] != "mcp.svc" {
+	if args, _ := v["args"].([]any); !ok || len(args) < 4 || args[0] != "config" || args[1] != "exec" || args[2] != "--tool" || args[3] != "agy" || args[4] != "mcp.svc" {
 		t.Fatalf("agy svc: %#v", v)
 	}
 	// The trust value carries env names and the variable name, never values.

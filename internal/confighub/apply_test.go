@@ -56,7 +56,7 @@ func newRig(t *testing.T) *rig {
 		Root: fsx.Root{},
 		Path: filepath.Join(e.XDG.State, "history.jsonl"),
 		KindRoots: map[string]history.RootsFunc{"config.": func() ([]string, error) {
-			return append(confighub.HistoryBases(r.e, descs()), confighub.HubDirs(r.e)...), nil
+			return confighub.UndoBases(r.e, descs()), nil
 		}},
 		KindGuards: map[string]history.GuardFunc{"config.": func() func(string) error {
 			ds := descs()

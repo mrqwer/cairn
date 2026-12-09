@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/mrqwer/cairn/internal/confighub/jsonedit"
 	"github.com/mrqwer/cairn/internal/confighub/mdblock"
 	"github.com/mrqwer/cairn/internal/confighub/tomledit"
 	"github.com/mrqwer/cairn/internal/fsx"
@@ -89,6 +92,14 @@ func Remove(ctx context.Context, h Hub, ref Ref, hs history.Store) (Result, erro
 		fc: history.FileChange{Path: layer.File, Before: data, After: edited, BeforeExists: true, AfterExists: true}}}
 	ops := []Op{{Item: layer.Name + ":" + ref.String(), Path: layer.File, Ownership: OwnHub,
 		BeforeHash: ContentHash(data), AfterHash: ContentHash(edited), BeforeExists: true, AfterExists: true}}
+	// The item's approvals go with it (undo brings them back): an item of
+	// that name added later is asked about again.
+	if fc, tops, err := revokeItemTrust(e, layer.Name, ref); err != nil {
+		res.warn("approvals kept: " + safeMsg(err))
+	} else if fc != nil {
+		files = append(files, written{base: TrustDir(e), rel: filepath.Base(fc.Path), fc: *fc})
+		ops = append(ops, tops...)
+	}
 
 	affected := map[string]bool{}
 	for _, en := range inv.Entries {
@@ -453,7 +464,7 @@ func (pl *planner) orphanEntry(s Step, en inventory.Entry, ds []Descriptor) (Ste
 	}
 	_, ref, _ := parsePolicy(en.Policy)
 	fixRelease := "cairn config release " + ref
-	m, err := entryTargetFor(pl.e, ds, en.Path, en.Key)
+	m, err := anyEntryTargetFor(pl.e, ds, en.Path, en.Key)
 	if err != nil {
 		return set(StateUnsupported, "orphaned output: "+safeMsg(err), fixRelease)
 	}
@@ -474,6 +485,26 @@ func (pl *planner) orphanEntry(s Step, en inventory.Entry, ds []Descriptor) (Ste
 	}
 	format := docFormat(m.Target, m.Rel)
 	label := en.Path + "#" + en.Key
+	if event, _, hook := parseHookKey(en.Key); hook {
+		// A hook element is found by its recorded hash; one edited by hand
+		// is not cairn's any more: the record is dropped, the element kept.
+		if _, err := parseDoc(format, st.Data); err != nil {
+			return set(StateMalformed, label+": "+err.Error(), fixDoctor)
+		}
+		rec := parseEntryRec(en.Sep)
+		if elemAt(st.Data, hookPointer(event), en.SHA256, rec.Wrote) {
+			if st.Problem == "read-only" {
+				return set(StateReadOnly, readOnlyReason, fixDoctor)
+			}
+			if i, ok, _ := jsonedit.FindElemWritten(st.Data, hookPointer(event), en.SHA256, wrote2(rec.Wrote)); ok {
+				if raw, ok, _ := jsonedit.Get(st.Data, hookPointer(event)+"/"+strconv.Itoa(i)); ok {
+					s.setDiff(label, append(append([]byte(nil), raw...), '\n'), true, nil, false)
+				}
+			}
+		}
+		s.Action = ActionRemove
+		return set(StatePending, "", "")
+	}
 	cur, present, err := entryValue(format, st.Data, en.Key)
 	if err != nil {
 		return set(StateMalformed, label+": "+entryReason(err), fixDoctor)
@@ -499,4 +530,20 @@ func (pl *planner) orphanEntry(s Step, en inventory.Entry, ds []Descriptor) (Ste
 		return set(StateEdited, "", "")
 	}
 	return set(StateEdited, "", "cairn config apply --overwrite "+en.Path)
+}
+
+// revokeItemTrust deletes every approval of ref in layer (each tool); it
+// runs under the confighub lock and returns what to record.
+func revokeItemTrust(e Env, layer string, ref Ref) (*history.FileChange, []Op, error) {
+	items, err := NewTrustStore(e).All()
+	if err != nil {
+		return nil, nil, err
+	}
+	set := map[string]string{}
+	for k := range items {
+		if l, r, _ := parsePolicy(k); r == ref.String() && (layer == "" || l == layer) {
+			set[k] = ""
+		}
+	}
+	return recordTrust(e, set)
 }

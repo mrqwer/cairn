@@ -253,7 +253,7 @@ func historyStoreCtx(ctx context.Context, d xdg.Dirs) history.Store {
 // hint of why.
 func hubHistoryBases(d xdg.Dirs) ([]string, error) {
 	e, ds, hint := hubHistoryEnv(d)
-	return append(confighub.HistoryBases(e, ds), confighub.HubDirs(e)...), hint
+	return confighub.UndoBases(e, ds), hint
 }
 
 // hubHistoryEnv is the config hub environment undo and restore check

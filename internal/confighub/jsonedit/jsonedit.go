@@ -578,6 +578,11 @@ func nest(toks []string, compact []byte) []byte {
 // names the value written (elem: the last element of the array at leaf),
 // so Edit.Wrote can hold its bytes; nil for a removal.
 func finish(t *tree, start, oldEnd int, repl []byte, owned, created string, leaf []string, elem bool) (Edit, error) {
+	return finishOwned(t, start, oldEnd, repl, []string{owned}, created, leaf, elem)
+}
+
+// finishOwned is finish with several owned pointers.
+func finishOwned(t *tree, start, oldEnd int, repl []byte, owned []string, created string, leaf []string, elem bool) (Edit, error) {
 	out := make([]byte, 0, len(t.doc)-(oldEnd-start)+len(repl))
 	out = append(append(append(out, t.doc[:start]...), repl...), t.doc[oldEnd:]...)
 	e := Edit{Out: out, Start: start, OldEnd: oldEnd, NewEnd: start + len(repl), Created: created}
@@ -588,7 +593,7 @@ func finish(t *tree, start, oldEnd int, repl []byte, owned, created string, leaf
 	if err != nil {
 		return Edit{}, fmt.Errorf("%w: result does not parse (%v)", ErrInvariant, err)
 	}
-	if err := checkTrees(t, after, []string{owned}, &e); err != nil {
+	if err := checkTrees(t, after, owned, &e); err != nil {
 		return Edit{}, err
 	}
 	if leaf != nil {
@@ -922,6 +927,47 @@ func DeleteElemWrittenEdit(doc []byte, ptr, valueHash string, wrote []byte) (Edi
 	}
 	s, e := t.removeKid(a, i)
 	return finish(t, s, e, nil, ElemPointer(ptr, valueHash), "", nil, false)
+}
+
+// ReplaceElemEdit replaces in place the element of the array at ptr that
+// FindElemWritten(ptr, valueHash, wrote) finds with value: its position,
+// the white space around it and every other element stay as they are
+// (an overwrite of a hand-edited element never appends a second copy).
+// None is ErrNotFound; a value equal to the element is ErrUnchanged.
+// Edit.Wrote holds the bytes written. The invariant owns the old and the
+// new element.
+func ReplaceElemEdit(doc []byte, ptr, valueHash string, wrote, value []byte) (Edit, error) {
+	toks, err := editPointer(ptr)
+	if err != nil {
+		return Edit{}, err
+	}
+	compact, err := compactValue(value)
+	if err != nil {
+		return Edit{}, err
+	}
+	t, err := parse(doc)
+	if err != nil {
+		return Edit{}, err
+	}
+	a, i, err := findElem(t, toks, valueHash, wrote)
+	if err != nil {
+		return Edit{}, err
+	}
+	if i < 0 {
+		return Edit{}, ErrNotFound
+	}
+	k := a.kids[i]
+	nh := rawHash(compact)
+	if t.hash(k) == nh {
+		return Edit{Out: t.doc, Start: k.start, OldEnd: k.start, NewEnd: k.start}, ErrUnchanged
+	}
+	v := t.format(compact, t.layoutOf(a), t.lineIndent(k.start))
+	e, err := finishOwned(t, k.start, k.end, v, []string{ElemPointer(ptr, valueHash), ElemPointer(ptr, nh)}, "", nil, false)
+	if err != nil {
+		return Edit{}, err
+	}
+	e.Wrote = e.Out[e.Start:e.NewEnd]
+	return e, nil
 }
 
 // DeleteElem is DeleteElemEdit returning the new document.

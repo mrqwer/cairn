@@ -224,11 +224,6 @@ func groupSteps(steps []Step, res *Result) []*group {
 			res.warn("native targets are not applied by this version of cairn")
 			continue
 		}
-		if own == "entry" && s.Desired.Resolved.Target.Shape == "claude-hook" {
-			res.Skipped = append(res.Skipped, s.Rendering)
-			res.warn("hooks are not applied by this version of cairn")
-			continue
-		}
 		k := s.Rendering.Path + "\x00" + s.Rendering.Key
 		if own == "entry" {
 			// Every entry of one file is edited in one read-check-write.
@@ -284,7 +279,11 @@ func Apply(ctx context.Context, p Plan, hs history.Store, a Approver) (Result, e
 	if err != nil {
 		return res, fmt.Errorf("%w: %s", ErrInventoryCorrupt, safeMsg(err))
 	}
-	groups := groupSteps(p.Steps, &res)
+	steps, approved, err := approveTrust(ctx, p.Steps, a)
+	if err != nil {
+		return res, err
+	}
+	groups := groupSteps(steps, &res)
 	var todo []*group
 	for _, g := range groups {
 		if firstAppend(g, inv) {
@@ -303,7 +302,7 @@ func Apply(ctx context.Context, p Plan, hs history.Store, a Approver) (Result, e
 		}
 		todo = append(todo, g)
 	}
-	if len(todo) == 0 {
+	if len(todo) == 0 && len(approved) == 0 {
 		return res, ErrUnchanged
 	}
 	release, err := WriterLockCtx(ctx, e.XDG, applyLockWait)()
@@ -315,8 +314,60 @@ func Apply(ctx context.Context, p Plan, hs history.Store, a Approver) (Result, e
 	if inv, err = loadOwned(e); err != nil {
 		return res, fmt.Errorf("%w: %s", ErrInventoryCorrupt, safeMsg(err))
 	}
-	wr, ops := run(ctx, e, inv, todo, &res)
-	return commit(e, hs, inv, KindApply, summary("apply", todo), wr, ops, &res)
+	// The approvals given in phase 1 are recorded first, under the lock,
+	// in the same event as the writes they allow.
+	fc, tops, err := recordTrust(e, approved)
+	if err != nil {
+		return res, err
+	}
+	var wr []written
+	if fc != nil {
+		wr = append(wr, written{base: TrustDir(e), rel: filepath.Base(fc.Path), fc: *fc})
+	}
+	w, ops := run(ctx, e, inv, todo, &res)
+	wr, ops = append(wr, w...), append(tops, ops...)
+	sum := summary("apply", todo)
+	if len(todo) == 0 {
+		sum = "apply: trust " + strings.Join(sortedKeys(approved), ", ")
+	}
+	return commit(e, hs, inv, KindApply, sum, wr, ops, &res)
+}
+
+// approveTrust is apply's phase 1 for executable items (spec 12): every
+// step held back only for want of approval is shown to the approver (the
+// exact command line and target, TrustPrompt) once per trust key; an
+// approved step gets back the state and action it has when trusted. A
+// nil approver, or one that says no, approves nothing: the step stays
+// untrusted. No lock is held here. approved maps trust keys to hashes.
+func approveTrust(ctx context.Context, in []Step, a Approver) ([]Step, map[string]string, error) {
+	steps := slices.Clone(in)
+	approved := map[string]string{}
+	refused := map[string]bool{}
+	for i := range steps {
+		s := &steps[i]
+		if !s.gated || s.trustKey == "" || s.trustHash == "" {
+			continue
+		}
+		id := s.trustKey + "\x00" + s.trustHash
+		ok := approved[s.trustKey] == s.trustHash
+		if !ok && !refused[id] && a != nil {
+			var err error
+			if ok, err = a.Trust(ctx, *s, TrustPrompt(*s)); err != nil {
+				return nil, nil, err
+			}
+		}
+		if !ok {
+			refused[id] = true
+			continue
+		}
+		approved[s.trustKey] = s.trustHash
+		s.gated, s.Action, s.Rendering.State, s.Rendering.Trusted = false, s.gatedAction, s.gatedState, true
+		s.Rendering.Fix = ""
+		if s.gatedState == StateEdited || s.gatedState == StateMissing {
+			s.Rendering.Fix = "cairn config apply --overwrite " + s.Rendering.Path
+		}
+	}
+	return steps, approved, nil
 }
 
 // summary names the items of the written groups.

@@ -1,0 +1,200 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/spf13/cobra"
+
+	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/internal/ui"
+)
+
+type trustJSON struct {
+	Changed    []string `json:"changed"`
+	Already    []string `json:"already"`
+	Unrendered []string `json:"unrendered"`
+	Event      string   `json:"event"`
+	Unchanged  bool     `json:"unchanged"`
+}
+
+func newTrustJSON(res confighub.TrustResult, unchanged bool) trustJSON {
+	out := trustJSON{Changed: safeAll(res.Changed), Already: safeAll(res.Already), Unrendered: safeAll(res.Unrendered),
+		Event: safe(res.Event.ID), Unchanged: unchanged}
+	for _, p := range []*[]string{&out.Changed, &out.Already, &out.Unrendered} {
+		if *p == nil {
+			*p = []string{}
+		}
+	}
+	return out
+}
+
+func newConfigTrustCmd() *cobra.Command {
+	var tools []string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "trust <item>",
+		Short: "Approve an executable item (MCP server command, hook, plugin, snippet, command setting)",
+		Long: "Approve what an executable hub item runs, per tool: for each of its tools the exact command\n" +
+			"line (one argument per line), the env and header names with what each refers to (never a\n" +
+			"value), the url, event and matcher and the target file are shown, and you answer. The approval\n" +
+			"is the sha256 of exactly that content, kept in trust.json (mode 0600, below the state\n" +
+			"directory): any change of the item, its target or its name needs a new approval, and apply\n" +
+			"renders the item only while it is approved. It always asks on a terminal; there is no --yes.\n\n" +
+			"It writes trust.json and one `config.trust` event in the history; `cairn undo` takes the\n" +
+			"approval back. `cairn config trust ls` lists the approvals, `cairn config untrust` revokes them.\n" +
+			"Exit codes: 0 approved or already approved, 1 refused, not a terminal, or an error.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := ctxOf(cmd)
+			he, err := loadHub(cmd)
+			if err != nil {
+				return hubFail(err)
+			}
+			ref, err := he.parseItem(args[0])
+			if err != nil {
+				return err
+			}
+			for _, t := range tools {
+				if he.env.KnownTool != nil && !he.env.KnownTool(t) {
+					return fmt.Errorf("unknown tool %s", safe(t))
+				}
+			}
+			if !hubStdinTTY(cmd) {
+				return errors.New("approving needs a terminal: standard input is not one (approval is never given by a script)")
+			}
+			// With --json, the questions go to stderr and stdout holds the JSON.
+			qout := cmd.OutOrStdout()
+			if asJSON {
+				qout = cmd.ErrOrStderr()
+			}
+			asked := 0
+			approve := func(_ confighub.Step, shown string) (bool, error) {
+				asked++
+				_, _ = io.WriteString(qout, "this runs code:\n"+ui.SafeText(shown))
+				return ask(ctx, cmd.InOrStdin(), qout, "Trust it at exactly this content?")
+			}
+			res, err := confighub.TrustItem(ctx, he.hub, ref, tools, historyStoreCtx(ctx, he.dirs), approve)
+			unchanged := errors.Is(err, confighub.ErrUnchanged)
+			if err != nil && !unchanged {
+				return hubFail(err)
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), newTrustJSON(res, unchanged))
+			}
+			for _, k := range res.Already {
+				cmd.Printf("already trusted: %s\n", safe(k))
+			}
+			for _, t := range res.Unrendered {
+				cmd.Printf("not rendered now, nothing to approve: %s\n", safe(t))
+			}
+			switch {
+			case res.Event.ID != "":
+				for _, k := range res.Changed {
+					cmd.Printf("trusted %s\n", safe(k))
+				}
+				cmd.Printf("recorded as %s; to go back: cairn undo\n", safe(res.Event.ID))
+			case unchanged && asked > 0:
+				cmd.Println("nothing approved")
+			case unchanged:
+				cmd.Println("nothing to approve")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringArrayVar(&tools, "tool", nil, "only this tool's rendering (e.g. claude); repeatable")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output (the questions go to stderr)")
+	cmd.AddCommand(newConfigTrustLsCmd())
+	return cmd
+}
+
+func newConfigTrustLsCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "ls",
+		Short: "List the approvals of executable items",
+		Long: "List trust.json: per approval its key (<layer>:<item>@<tool>), the start of its hash, and\n" +
+			"whether it approves what the hub renders now (current), an older content (stale: apply keeps\n" +
+			"the item untrusted until it is approved again) or an item the hub no longer has (gone).\n" +
+			"It writes nothing and starts no program.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			he, err := loadHub(cmd)
+			if err != nil {
+				return hubFail(err)
+			}
+			p, err := confighub.BuildPlan(ctxOf(cmd), he.hub, confighub.Filter{NoOrphans: true})
+			if err != nil && !errors.Is(err, confighub.ErrInventoryCorrupt) {
+				return hubFail(err)
+			}
+			rs, err := confighub.TrustList(p)
+			if err != nil {
+				return hubFail(err)
+			}
+			if asJSON {
+				if rs == nil {
+					rs = []confighub.TrustRecord{}
+				}
+				return writeJSON(cmd.OutOrStdout(), rs)
+			}
+			if len(rs) == 0 {
+				cmd.Println("no approvals")
+				return nil
+			}
+			for _, r := range rs {
+				h := r.Hash
+				if len(h) > 12 {
+					h = h[:12]
+				}
+				cmd.Printf("%s  %s  %s\n", safe(r.Key), safe(h), safe(r.State))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
+	return cmd
+}
+
+func newConfigUntrustCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "untrust <item>",
+		Short: "Revoke every approval of an item",
+		Long: "Revoke the approvals of one item (every layer and tool): apply then treats it as untrusted\n" +
+			"and renders nothing new for it, and `cairn config exec` refuses to start it. Files already\n" +
+			"written are not changed. It writes trust.json and one `config.trust` event; `cairn undo`\n" +
+			"gives the approvals back. Exit codes: 0 done or nothing to revoke, 1 error.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := ctxOf(cmd)
+			he, err := loadHub(cmd)
+			if err != nil {
+				return hubFail(err)
+			}
+			ref, err := confighub.ParseRef(args[0])
+			if err != nil {
+				return errors.New(safe(err.Error()))
+			}
+			res, err := confighub.UntrustItem(ctx, he.env, ref, historyStoreCtx(ctx, he.dirs))
+			unchanged := errors.Is(err, confighub.ErrUnchanged)
+			if err != nil && !unchanged {
+				return hubFail(err)
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), newTrustJSON(res, unchanged))
+			}
+			if unchanged {
+				cmd.Println("nothing to revoke")
+				return nil
+			}
+			for _, k := range res.Changed {
+				cmd.Printf("revoked %s\n", safe(k))
+			}
+			cmd.Printf("recorded as %s; to go back: cairn undo\n", safe(res.Event.ID))
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
+	return cmd
+}

@@ -244,7 +244,7 @@ func strSlice(s []string) []any {
 // key for makes the item unsupported there: unsup names the field, never
 // its value. err is a rendering that cannot be computed (the cairn binary
 // the wrapper names is not found).
-func renderValue(it Item, t Target) (v any, unsup string, err error) {
+func renderValue(it Item, t Target, tool string) (v any, unsup string, err error) {
 	switch it.Ref.Kind {
 	case KindSetting:
 		return it.Setting, "", nil
@@ -269,7 +269,7 @@ func renderValue(it Item, t Target) (v any, unsup string, err error) {
 			return v, "", nil
 		}
 	case KindMCP:
-		return renderMCP(it, t)
+		return renderMCP(it, t, tool)
 	}
 	return nil, "", nil
 }
@@ -324,7 +324,7 @@ func nativeExpands(it Item, shape string) bool {
 	return false
 }
 
-func renderMCP(it Item, t Target) (any, string, error) {
+func renderMCP(it Item, t Target, tool string) (any, string, error) {
 	mode := refMode(it, t)
 	switch {
 	case mode == "wrapper" && it.Command == "":
@@ -334,7 +334,7 @@ func renderMCP(it Item, t Target) (any, string, error) {
 		if err != nil {
 			return nil, "", fmt.Errorf("cannot find the cairn binary for the exec wrapper: %s", safeMsg(err))
 		}
-		return mcpWrapper(it, t.Shape, bin), "", nil
+		return mcpWrapper(it, t.Shape, bin, tool), "", nil
 	}
 	if why := mcpUnsupported(it, t.Shape); why != "" {
 		return nil, why, nil
@@ -476,10 +476,12 @@ func mcpValue(it Item, shape string) map[string]any {
 
 // WrapperPassEnv is the environment cairn config exec needs beyond the
 // referenced variables, passed through by a tool that clears a server's
-// environment (Codex env_vars): where the hub and state live, and the
+// environment (Codex env_vars): where the hub, the state and the tools'
+// config directories live (the wrapper's trust check resolves the target
+// the way apply did), and the
 // agent sockets a secret command (pass, gpg, ssh, a keyring) talks to.
 var WrapperPassEnv = []string{
-	"HOME", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+	"HOME", "PATH", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
 	"SSH_AUTH_SOCK", "GNUPGHOME", "GPG_AGENT_INFO", "DBUS_SESSION_BUS_ADDRESS", "PASSWORD_STORE_DIR",
 }
 
@@ -498,8 +500,8 @@ func wrapperEnvVars(it Item) []any {
 // mcpWrapper is a stdio server rendered as cairn config exec: the command
 // is the cairn binary, the args name the item and the server's argv, and
 // env holds the non-secret literals only (the wrapper sets every value).
-func mcpWrapper(it Item, shape, bin string) map[string]any {
-	v := map[string]any{"command": bin, "args": strSlice(wrapperArgs(it))}
+func mcpWrapper(it Item, shape, bin, tool string) map[string]any {
+	v := map[string]any{"command": bin, "args": strSlice(wrapperArgs(it, tool))}
 	lit := literalsOnly(it.Env)
 	switch shape {
 	case "claude-mcp":

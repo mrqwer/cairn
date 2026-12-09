@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mrqwer/cairn/internal/agents/index"
+	"github.com/mrqwer/cairn/internal/confighub/jsonedit"
 	"github.com/mrqwer/cairn/internal/confighub/mdblock"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/history"
@@ -117,6 +118,16 @@ type Step struct {
 	// write appends. See SpliceElement.
 	ElementIndex int
 
+	// trustKey and trustHash name the approval an executable step needs
+	// (trust.json key and the hash of its canonical trust value); gated is
+	// an executable step held back only for want of that approval, with
+	// the state and action it has once approved.
+	trustKey, trustHash     string
+	gated                   bool
+	gatedState, gatedAction string
+	// elemHash is the value hash of the hook element ElementIndex names.
+	elemHash string
+
 	noOverwrite         bool
 	curHash             string           // dir: DirHash of the tree read ("" none)
 	orphan              *inventory.Entry // the record of an orphan step
@@ -194,6 +205,8 @@ type planner struct {
 	p      *Plan
 	// hookWant: file+event → key → desired hash of each cairn hook there.
 	hookWant map[string]map[string]string
+	// trust is trust.json as read once (nil: unreadable, nothing trusted).
+	trust map[string]string
 }
 
 type fileRead struct {
@@ -234,6 +247,10 @@ func BuildPlan(ctx context.Context, h Hub, f Filter) (Plan, error) {
 		return Plan{Hub: h}, ErrHubMissing
 	}
 	pl := &planner{e: h.Env, h: h, f: f, owned: owned, files: map[string]fileRead{}, bodies: map[string]bodyRead{}, p: &p}
+	if pl.trust, err = NewTrustStore(h.Env).All(); err != nil {
+		p.Problems = append(p.Problems, Problem{File: ui.SafeLine(TrustFile(h.Env)),
+			Msg: "trust store unreadable, nothing executable is trusted until it is repaired: " + safeMsg(err)})
+	}
 
 	units := pl.units(byTool)
 	for _, u := range units {
@@ -505,7 +522,7 @@ func (pl *planner) render(u *unit) {
 		}
 		d.Dir, d.Exists = renderSkill(src), true
 	case u.t.Ownership == "entry" || u.t.Ownership == "native":
-		v, why, err := renderValue(u.it, *u.t)
+		v, why, err := renderValue(u.it, *u.t, u.tool)
 		if err != nil {
 			u.derr = err.Error()
 			return
@@ -566,7 +583,15 @@ func (pl *planner) state(u *unit) Step {
 	s.Rendering = Rendering{Tool: u.tool, Scope: u.scope}
 	execKeys := u.d.ExecKeys
 	s.Rendering.Executable = u.it.Executable(execKeys)
-	s.Rendering.Trusted = !s.Rendering.Executable || trustedSeam(u.it, u.tool)
+	s.Rendering.Trusted = !s.Rendering.Executable
+	if s.Rendering.Executable {
+		s.trustKey = TrustKey(u.it, u.tool)
+		// Only a rendering that exists has something to approve.
+		if u.t != nil && u.t.Enabled && u.rerr == nil && u.desired != nil && u.desired.Exists && u.unsup == "" && u.derr == "" {
+			s.trustHash = TrustHash(RenderTrustValue(u.it, u.r, *u.desired))
+		}
+		s.Rendering.Trusted = pl.trusted(u.it, u.tool, s.trustKey, s.trustHash)
+	}
 	ref := u.it.Ref.String()
 	label := u.tool + " " + u.it.Ref.Kind + "/" + u.scope
 	set := func(state, fix string) Step {
@@ -708,22 +733,33 @@ func (pl *planner) state(u *unit) Step {
 	if s.Rendering.Executable && !s.Rendering.Trusted {
 		switch {
 		case state == StatePending || state == StateMissing:
+			s.gated, s.gatedState, s.gatedAction = true, state, s.Action
 			state, s.Action = StateUntrusted, ActionSkip
 			s.Rendering.Fix = "cairn config trust " + ref
 		case s.Action == ActionWrite:
 			// An overwrite of an executable still needs approval.
+			s.gated, s.gatedState, s.gatedAction = true, state, s.Action
 			s.Action = ActionSkip
 			s.Rendering.Fix = "cairn config trust " + ref
 		}
+		s.gated = s.gated && s.trustHash != ""
 	}
 	s.Rendering.State = state
 	return s
 }
 
-// trustedSeam reports whether an executable item is approved for a tool.
-// There is no trust store yet (a later task adds it): nothing executable
-// is approved, so nothing executable is rendered.
-var trustedSeam = func(Item, string) bool { return false }
+// trustedSeam, when set (tests only), decides trust instead of trust.json.
+var trustedSeam func(Item, string) bool
+
+// trusted reports whether trust.json approves key at exactly hash (spec
+// 12): any change of the rendered value, the target or the item's name
+// needs a new approval. An unreadable store trusts nothing.
+func (pl *planner) trusted(it Item, tool, key, hash string) bool {
+	if trustedSeam != nil {
+		return trustedSeam(it, tool)
+	}
+	return hash != "" && pl.trust != nil && pl.trust[key] == hash
+}
 
 func (s *Step) setDiff(label string, before []byte, hasBefore bool, after []byte, hasAfter bool) {
 	s.diffLabel, s.before, s.hasBefore, s.after, s.hasAfter = label, before, hasBefore, after, hasAfter
@@ -1053,11 +1089,14 @@ func (pl *planner) entryState(u *unit, s *Step, st FileState, read Resolved) (st
 
 // hookElementState finds cairn's element of a hook array. With an
 // inventory record (key hooks.<Event>[<id>]) the element is located first:
-// the one whose hash is the recorded one, else the one element with the
-// item's matcher that no other cairn hook claims. Only then is it compared
-// with the desired value: equal → in-sync, the recorded hash → pending,
-// otherwise edited. Without a record an equal element is in sync and
-// anything else is a new element (pending, appended).
+// the one whose hash is the recorded one (of several, the one with the
+// bytes cairn wrote), else the one element with the matcher cairn wrote
+// (recorded with the element; the item's matcher for an older record)
+// that no other cairn hook claims. Only then is it compared with the
+// desired value: equal → in-sync, the recorded hash → pending, otherwise
+// edited. Several candidates: edited, and nothing is ever overwritten.
+// Without a record an equal element is in sync and anything else is a new
+// element (pending, appended).
 func (pl *planner) hookElementState(u *unit, s *Step, elems []any, read Resolved, label string,
 	inv inventory.Entry, owned bool, wantHash string) (string, string) {
 	want := pretty(s.Desired.Value)
@@ -1065,16 +1104,24 @@ func (pl *planner) hookElementState(u *unit, s *Step, elems []any, read Resolved
 	for i, el := range elems {
 		hashes[i] = ValueHash(el)
 	}
+	at := func(i int) {
+		s.ElementIndex, s.elemHash = i, hashes[i]
+	}
 	if !owned {
 		if i := slices.Index(hashes, wantHash); i >= 0 {
-			s.ElementIndex = i
+			at(i)
 			return StateInSync, ""
 		}
 		s.setDiff(label, nil, false, want, true)
 		return StatePending, ""
 	}
-	if i := slices.Index(hashes, inv.SHA256); i >= 0 {
-		s.ElementIndex = i
+	rec := parseEntryRec(inv.Sep)
+	if inv.SHA256 != "" && slices.Contains(hashes, inv.SHA256) {
+		i, ok, err := jsonedit.FindElemWritten(s.Current.Data, hookPointer(u.it.Event), inv.SHA256, []byte(rec.Wrote))
+		if err != nil || !ok {
+			i = slices.Index(hashes, inv.SHA256)
+		}
+		at(i)
 		if hashes[i] == wantHash {
 			return StateInSync, ""
 		}
@@ -1093,27 +1140,31 @@ func (pl *planner) hookElementState(u *unit, s *Step, elems []any, read Resolved
 			claimed[e.SHA256] = true
 		}
 	}
+	matcher := u.it.Matcher
+	if rec.Matcher != nil {
+		matcher = *rec.Matcher
+	}
 	var cand []int
 	for i, el := range elems {
 		m, ok := el.(map[string]any)
 		if !ok || claimed[hashes[i]] {
 			continue
 		}
-		if matcher, _ := m["matcher"].(string); matcher == u.it.Matcher {
+		if mt, _ := m["matcher"].(string); mt == matcher {
 			cand = append(cand, i)
 		}
 	}
 	switch len(cand) {
 	case 0:
 		if i := slices.Index(hashes, wantHash); i >= 0 {
-			s.ElementIndex = i
+			at(i)
 			return StateInSync, ""
 		}
 		s.setDiff(label, nil, false, want, true)
 		return StateMissing, ""
 	case 1:
 		i := cand[0]
-		s.ElementIndex = i
+		at(i)
 		if hashes[i] == wantHash {
 			return StateInSync, ""
 		}
@@ -1121,12 +1172,17 @@ func (pl *planner) hookElementState(u *unit, s *Step, elems []any, read Resolved
 		return StateEdited, ""
 	}
 	if i := slices.Index(hashes, wantHash); i >= 0 {
-		s.ElementIndex = i
+		at(i)
 		return StateInSync, ""
 	}
 	s.noOverwrite = true
 	s.setDiff(label, nil, false, want, true)
 	return StateEdited, ""
+}
+
+// hookPointer is the JSON pointer of a Claude hook event's array.
+func hookPointer(event string) string {
+	return "/hooks/" + strings.ReplaceAll(strings.ReplaceAll(event, "~", "~0"), "/", "~1")
 }
 
 // safeMsg is an error message fit for one line of output.

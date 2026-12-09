@@ -97,8 +97,8 @@ trust_level = "trusted" # keep me
 
 [mcp_servers.gh]
 command = '` + fakeCairn + `'
-args = ['config', 'exec', 'mcp.gh', '--', 'gh-mcp', 'stdio']
-env_vars = ['GITHUB_TOKEN', 'HOME', 'PATH', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'SSH_AUTH_SOCK', 'GNUPGHOME', 'GPG_AGENT_INFO', 'DBUS_SESSION_BUS_ADDRESS', 'PASSWORD_STORE_DIR']
+args = ['config', 'exec', '--tool', 'codex', 'mcp.gh', '--', 'gh-mcp', 'stdio']
+env_vars = ['GITHUB_TOKEN', 'HOME', 'PATH', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'SSH_AUTH_SOCK', 'GNUPGHOME', 'GPG_AGENT_INFO', 'DBUS_SESSION_BUS_ADDRESS', 'PASSWORD_STORE_DIR']
 
 [mcp_servers.web]
 url = 'https://mcp.example.com/mcp'
@@ -203,6 +203,8 @@ theme = "dark"
       "args": [
         "config",
         "exec",
+        "--tool",
+        "agy",
         "mcp.svc",
         "--",
         "svc-mcp"
@@ -436,7 +438,7 @@ env = { GITHUB_TOKEN = { env = "GITHUB_TOKEN" } }
 	for _, tool := range []string{"codex", "agy"} {
 		v, _ := oneStep(t, p, "mcp.gh", tool).Desired.Value.(map[string]any)
 		args, _ := v["args"].([]any)
-		if v["command"] != fakeCairn || len(args) != 6 || args[0] != "config" || args[2] != "mcp.gh" || args[3] != "--" || args[4] != "gh-mcp" {
+		if v["command"] != fakeCairn || len(args) != 8 || args[0] != "config" || args[2] != "--tool" || args[3] != tool || args[4] != "mcp.gh" || args[5] != "--" || args[6] != "gh-mcp" {
 			t.Fatalf("%s: %#v", tool, v)
 		}
 	}
@@ -557,7 +559,7 @@ headers = { Authorization = { env = "WEB_TOKEN", prefix = "Bearer " } }
 	h, _ = confighub.Load(r.loadedEnv())
 	ref, _ := confighub.ParseRef("mcp.gh")
 	always := func(confighub.Item, string) (bool, error) { return true, nil }
-	if err := confighub.Exec(context.Background(), h, ref, []string{"gh-mcp", "stdio"}, always); err != nil {
+	if err := confighub.Exec(context.Background(), h, ref, "codex", []string{"gh-mcp", "stdio"}, always); err != nil {
 		t.Fatal(err)
 	}
 	noValue("argv", strings.Join(gotArgv, " "))

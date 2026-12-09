@@ -1,0 +1,163 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mrqwer/cairn/internal/confighub"
+)
+
+const cliHookHub = `version = 1
+[hook.claude.notify]
+event = "Notification"
+command = ["notify-send", "claude needs you"]
+
+[setting.claude]
+model = "opus"
+`
+
+func trustJSONPath(dir string) string {
+	return filepath.Join(dir, "state", "cairn", "confighub", "trust.json")
+}
+
+// trustViaCLI approves item on a (fake) terminal by answering yes.
+func trustViaCLI(t *testing.T, item string) string {
+	t.Helper()
+	setTTY(t, true)
+	out, err := runHost(t, "y\n", "config", "trust", item)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	setTTY(t, false)
+	return out
+}
+
+// Review Focus 6: --yes on a pipe never approves; the executable item is
+// untrusted, nothing is written for it, apply exits 4.
+func TestApplyYesNeverApproves(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), cliHookHub)
+	setTTY(t, false)
+	out, err := runHost(t, "y\n", "config", "apply", "--yes")
+	if hubExit(err) != 4 {
+		t.Fatalf("exit %d: %v\n%s", hubExit(err), err, out)
+	}
+	got := readFile(t, filepath.Join(dir, ".claude", "settings.json"))
+	if strings.Contains(got, "notify-send") || !strings.Contains(got, "opus") || !strings.Contains(out, "untrusted") {
+		t.Fatalf("settings.json:\n%s\nout:\n%s", got, out)
+	}
+	if _, err := os.Stat(trustJSONPath(dir)); err == nil {
+		t.Fatal("trust.json written by --yes")
+	}
+	// Not on a terminal either when one is there: --yes never asks.
+	setTTY(t, true)
+	out, err = runHost(t, "y\ny\n", "config", "apply", "--yes")
+	if hubExit(err) != 4 || strings.Contains(readFile(t, filepath.Join(dir, ".claude", "settings.json")), "notify-send") {
+		t.Fatalf("tty --yes: %v\n%s", err, out)
+	}
+}
+
+func TestApplyTrustPromptOnTerminal(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), "version = 1\n[hook.claude.notify]\nevent = \"Notification\"\ncommand = [\"notify-send\", \"claude needs you\"]\n")
+	setTTY(t, true)
+	out, err := runHost(t, "y\n", "config", "apply")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	settings := filepath.Join(dir, ".claude", "settings.json")
+	for _, want := range []string{"this runs code:", settings + "#hooks.Notification[notify]", "\n    notify-send\n", "\n    claude needs you\n", "Trust it at exactly this content?"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(readFile(t, settings), "notify-send 'claude needs you'") {
+		t.Fatalf("hook not written:\n%s", readFile(t, settings))
+	}
+	out, err = runHost(t, "", "config", "trust", "ls")
+	if err != nil || !strings.Contains(out, "user:hook.claude.notify@claude") || !strings.Contains(out, "current") {
+		t.Fatalf("trust ls: %v\n%s", err, out)
+	}
+}
+
+func TestConfigTrustFile0600AndUndo(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), cliHookHub)
+	setTTY(t, false)
+	if out, err := runHost(t, "y\n", "config", "trust", "hook.claude.notify"); hubExit(err) != 1 {
+		t.Fatalf("trust without a terminal: %v\n%s", err, out)
+	}
+	out := trustViaCLI(t, "hook.claude.notify")
+	if !strings.Contains(out, "notify-send") || !strings.Contains(out, "trusted user:hook.claude.notify@claude") {
+		t.Fatalf("trust output:\n%s", out)
+	}
+	st, err := os.Stat(trustJSONPath(dir))
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("trust.json %v %v", st, err)
+	}
+	out, err = runHost(t, "", "config", "trust", "ls", "--json")
+	var rows []map[string]string
+	if err != nil || json.Unmarshal([]byte(out), &rows) != nil || len(rows) != 1 || rows[0]["state"] != "current" {
+		t.Fatalf("ls --json: %v\n%s", err, out)
+	}
+	// Approved: apply writes the hook without asking, on a pipe with --yes.
+	if out, err := runHost(t, "", "config", "apply", "--yes"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(readFile(t, filepath.Join(dir, ".claude", "settings.json")), "notify-send") {
+		t.Fatal("trusted hook not written")
+	}
+	// Undo the apply, then the trust: the approval is gone, the file 0600.
+	for range 2 {
+		if out, err := runHost(t, "", "undo"); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+	if b := readFile(t, trustJSONPath(dir)); strings.Contains(b, "notify") {
+		t.Fatalf("approval left after undo: %s", b)
+	}
+	if st, err := os.Stat(trustJSONPath(dir)); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("trust.json after undo %v %v", st, err)
+	}
+	if out, err := runHost(t, "", "config", "untrust", "hook.claude.notify"); err != nil || !strings.Contains(out, "nothing to revoke") {
+		t.Fatalf("untrust: %v\n%s", err, out)
+	}
+	// Trust then untrust records events and revokes.
+	trustViaCLI(t, "hook.claude.notify")
+	if out, err := runHost(t, "", "config", "untrust", "hook.claude.notify"); err != nil || !strings.Contains(out, "revoked user:hook.claude.notify@claude") {
+		t.Fatalf("untrust: %v\n%s", err, out)
+	}
+	if out, err := runHost(t, "", "config", "trust", "setting.claude.model"); err == nil {
+		t.Fatalf("trusted a non-executable setting:\n%s", out)
+	}
+}
+
+func TestConfigExecRefusesUntrustedAndOtherTool(t *testing.T) {
+	dir, bin := hubTestEnv(t)
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), execHubTOML)
+	hubPut(t, filepath.Join(bin, "gh-mcp"), "#!/bin/sh\n")
+	t.Setenv("GH_TEST_TOKEN", "x")
+	called := false
+	t.Cleanup(setExecSeam(&called))
+	if out, err := runHost(t, "", "config", "exec", "--tool", "codex", "mcp.gh", "--", "gh-mcp", "stdio"); hubExit(err) != 1 || called ||
+		!strings.Contains(out+err.Error(), "changed since approval") {
+		t.Fatalf("untrusted exec: %v\n%s", err, out)
+	}
+	trustViaCLI(t, "mcp.gh")
+	if out, err := runHost(t, "", "config", "exec", "mcp.gh", "--", "gh-mcp", "stdio"); err == nil || called {
+		t.Fatalf("exec without --tool: %v\n%s", err, out)
+	}
+	if out, err := runHost(t, "", "config", "exec", "--tool", "claude", "mcp.gh", "--", "gh-mcp", "stdio"); err == nil || called {
+		t.Fatalf("exec for another tool: %v\n%s", err, out)
+	}
+	if out, err := runHost(t, "", "config", "exec", "--tool", "codex", "mcp.gh", "--", "gh-mcp", "stdio"); err != nil || !called {
+		t.Fatalf("trusted exec: %v\n%s", err, out)
+	}
+}
+
+func setExecSeam(called *bool) func() {
+	return confighub.SetExecForTest(func(string, []string, []string) error { *called = true; return nil })
+}

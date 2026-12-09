@@ -28,6 +28,9 @@ type entryRec struct {
 	Sep     string `json:"s,omitempty"`
 	New     bool   `json:"n,omitempty"`
 	Wrote   string `json:"w,omitempty"`
+	// Matcher is a Claude hook element's matcher as written, so the
+	// element is still found after the hub changed the matcher.
+	Matcher *string `json:"m,omitempty"`
 }
 
 const entrySepPrefix = "entry1:"
@@ -327,6 +330,28 @@ func execEntries(ctx context.Context, e Env, g *group, inv *inventory.Inventory)
 			prev, owned, policy = *s.orphan, true, s.orphan.Policy
 		}
 		er := entryResult{step: s}
+		if _, _, hook := parseHookKey(key); hook {
+			he, err := hookWrite(doc, exists, s, g.path, key, policy, prev, owned)
+			if err != nil {
+				er.state, er.reason = StateMalformed, label+": "+entryReason(err)
+				rs = append(rs, er)
+				continue
+			}
+			if s.Action == ActionRemove {
+				removedCreated = removedCreated || prev.Created
+			} else {
+				docExists = true
+			}
+			doc, er.rec = he.out, he.rec
+			er.op = &Op{Item: policy, Tool: s.Rendering.Tool, Path: g.path, Key: key, Ownership: "entry",
+				BeforeHash: he.beforeHash, BeforeExists: he.beforeOK, AfterHash: he.afterHash, AfterExists: he.afterOK,
+				InvBefore: recordOf(prev, owned)}
+			if er.rec != nil {
+				er.op.InvAfter = recordOf(*er.rec, true)
+			}
+			rs = append(rs, er)
+			continue
+		}
 		bh, bok, err := entryHash(format, doc, key)
 		if err != nil {
 			er.state, er.reason = StateMalformed, label+": "+entryReason(err)

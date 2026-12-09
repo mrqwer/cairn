@@ -524,6 +524,24 @@ func FuzzJSONEditInvariant(f *testing.F) {
 			if !reflect.DeepEqual(decode(t, back), before) {
 				t.Fatalf("append+delete changed the value at %s", ptr)
 			}
+			// Replace in place: the appended element becomes [value],
+			// every other element and byte outside it stays.
+			wrapped := append(append([]byte("["), value...), ']')
+			re, err := jsonedit.ReplaceElemEdit(e.Out, ptr, h, e.Wrote, wrapped)
+			if err != nil {
+				t.Fatalf("ReplaceElem %s: %v", ptr, err)
+			}
+			h2 := jsonedit.ValueHash(valueOf(t, string(wrapped)))
+			if err := jsonedit.Check(e.Out, re.Out, []string{jsonedit.ElemPointer(ptr, h), jsonedit.ElemPointer(ptr, h2)}); err != nil {
+				t.Fatalf("ReplaceElem %s fails Check: %v", ptr, err)
+			}
+			checkSpan(t, e.Out, re)
+			if err := jsonedit.Check(e.Out, re.Out, []string{jsonedit.ElemPointer(ptr, h)}); err == nil {
+				t.Fatalf("ReplaceElem %s passes Check owning only the old element", ptr)
+			}
+			if i, ok, err := jsonedit.FindElemWritten(re.Out, ptr, h2, re.Wrote); !ok || err != nil {
+				t.Fatalf("replaced element of %s not found: %d %v", ptr, i, err)
+			}
 		}
 	})
 }
@@ -1040,5 +1058,31 @@ func TestTreeHashMatchesCanonicalJSON(t *testing.T) {
 				t.Fatalf("element %s not found by its ValueHash", el)
 			}
 		}
+	}
+}
+
+func TestReplaceElemInPlace(t *testing.T) {
+	doc := []byte("{\n  \"hooks\": {\n    \"Stop\": [\n      {\"a\": 1},\n      {\"mine\": 1},\n      {\"z\": 3}\n    ]\n  },\n  \"x\": 1\n}\n")
+	old := jsonedit.ValueHash(json.RawMessage(`{"mine":1}`))
+	e, err := jsonedit.ReplaceElemEdit(doc, "/hooks/Stop", old, nil, []byte(`{"mine":2}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  \"hooks\": {\n    \"Stop\": [\n      {\"a\": 1},\n      {\n        \"mine\": 2\n      },\n      {\"z\": 3}\n    ]\n  },\n  \"x\": 1\n}\n"
+	if string(e.Out) != want {
+		t.Fatalf("got\n%s", e.Out)
+	}
+	if string(e.Wrote) != "{\n        \"mine\": 2\n      }" {
+		t.Fatalf("wrote %q", e.Wrote)
+	}
+	if _, err := jsonedit.ReplaceElemEdit(doc, "/hooks/Stop", jsonedit.ValueHash(json.RawMessage(`{"no":1}`)), nil, []byte(`{}`)); !errors.Is(err, jsonedit.ErrNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
+	if _, err := jsonedit.ReplaceElemEdit(doc, "/hooks/Stop", old, nil, []byte(`{"mine":1}`)); !errors.Is(err, jsonedit.ErrUnchanged) {
+		t.Fatalf("same: %v", err)
+	}
+	// Owning only the old element never licenses another element's change.
+	if err := jsonedit.Check(doc, []byte(strings.Replace(string(doc), `{"a": 1}`, `{"a": 9}`, 1)), []string{jsonedit.ElemPointer("/hooks/Stop", old)}); !errors.Is(err, jsonedit.ErrInvariant) {
+		t.Fatalf("other element changed: %v", err)
 	}
 }

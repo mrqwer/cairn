@@ -46,19 +46,23 @@ func SetCairnPathForTest(f func() (string, error)) (restore func()) {
 }
 
 // wrapperArgs is the argv after the cairn binary of an MCP server rendered
-// through the wrapper: cairn config exec <item> -- <command> <args>...
-func wrapperArgs(it Item) []string {
-	return append([]string{"config", "exec", it.Ref.String(), "--", it.Command}, it.Args...)
+// through the wrapper: cairn config exec --tool <tool> <item> -- <command>
+// <args>... The tool is on the argv so the wrapper checks the approval of
+// exactly the rendering that started it (decision: an approval for one
+// tool never lets the server start from another tool's file).
+func wrapperArgs(it Item, tool string) []string {
+	return append([]string{"config", "exec", "--tool", tool, it.Ref.String(), "--", it.Command}, it.Args...)
 }
 
 // Exec is cairn config exec: the wrapper an MCP server whose references a
 // target cannot expand is rendered as. argv (what follows --) must equal
 // the item's command and args, else it is refused; trusted(item, tool)
-// must approve the item for one of its tools, else it is refused as
-// changed since approval. The env values are resolved (ResolveRefs) and
+// must approve the item for that tool at its current hash, else it is refused as
+// changed since approval. tool is the tool whose rendering started the
+// wrapper (--tool); the item must render for it. The env values are resolved (ResolveRefs) and
 // set in the server's environment, and the server replaces this process
 // (execve, no shell). No value is ever printed or put on argv.
-func Exec(ctx context.Context, h Hub, ref Ref, argv []string, trusted func(Item, string) (bool, error)) error {
+func Exec(ctx context.Context, h Hub, ref Ref, tool string, argv []string, trusted func(Item, string) (bool, error)) error {
 	var it Item
 	found := false
 	for _, x := range h.Items {
@@ -75,13 +79,12 @@ func Exec(ctx context.Context, h Hub, ref Ref, argv []string, trusted func(Item,
 	case !slices.Equal(argv, append([]string{it.Command}, it.Args...)):
 		return fmt.Errorf("refused: the command line differs from %s in the hub; run cairn config apply", name)
 	}
-	ok := false
-	for _, tool := range it.Tools {
-		t, err := trusted(it, tool)
-		if err != nil {
-			return fmt.Errorf("%s: trust: %s", name, safeMsg(err))
-		}
-		ok = ok || t
+	if tool == "" || !slices.Contains(it.Tools, tool) {
+		return fmt.Errorf("refused: %s is not rendered for tool %q; run cairn config apply", name, ui.SafeLine(tool))
+	}
+	ok, err := trusted(it, tool)
+	if err != nil {
+		return fmt.Errorf("%s: trust: %s", name, safeMsg(err))
 	}
 	if !ok {
 		return fmt.Errorf("refused: %s changed since approval; run cairn config trust %s", name, name)

@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/mrqwer/cairn/internal/confighub/jsonedit"
 	"github.com/mrqwer/cairn/internal/confighub/mdblock"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/history"
@@ -185,7 +187,7 @@ func expandedBase(e Env, d Descriptor, t Target, project string) string {
 // hub.toml, which config rm edits, is allowed too). Undo and restore of
 // config.* events trust the history only that far (spec 8.3).
 func CheckUndoPath(e Env, ds []Descriptor, p string) error {
-	if isHubFile(e, filepath.Clean(p)) {
+	if isHubFile(e, filepath.Clean(p)) || isTrustFile(e, p) {
 		return nil
 	}
 	_, err := targetFor(e, ds, p)
@@ -199,6 +201,11 @@ func CheckUndoPath(e Env, ds []Descriptor, p string) error {
 // ops-less events; history restore runs it on every config.* event.
 func RestoreCheck(e Env, ds []Descriptor) func(history.Event) error {
 	return func(ev history.Event) error {
+		for _, f := range ev.Files {
+			if isTrustFile(e, f.Path) {
+				return fmt.Errorf("event %s changed the trust store; approvals are never restored from history, give them again with cairn config trust", ev.ID)
+			}
+		}
 		if len(ev.Ops) > 0 {
 			return nil
 		}
@@ -245,7 +252,7 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 		}
 		u := undoer{e: e, ds: ds, ev: ev, cur: cur, snaps: snaps, work: map[string]*entryWork{}}
 		var plan history.UndoPlan
-		var undone, entryOps []Op
+		var undone, entryOps, trustOps []Op
 		conflict := func(op Op) {
 			label := op.Path
 			if op.Key != "" {
@@ -254,8 +261,15 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 			plan.Conflicts = append(plan.Conflicts, label)
 		}
 		for _, op := range ops {
+			if op.Ownership == OwnTrust {
+				if !isTrustFile(e, op.Path) {
+					return history.UndoPlan{}, fmt.Errorf("%s: not the trust store", cleanLine(op.Path))
+				}
+				trustOps = append(trustOps, op)
+				continue
+			}
 			if op.Ownership == "entry" {
-				if _, err := entryTargetFor(e, ds, op.Path, op.Key); err != nil {
+				if _, err := anyEntryTargetFor(e, ds, op.Path, op.Key); err != nil {
 					return history.UndoPlan{}, err
 				}
 				entryOps = append(entryOps, op)
@@ -294,6 +308,19 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 			undone = append(undone, op)
 		}
 		plan.Files = append(plan.Files, u.entryFiles()...)
+		// Trust records are put back by the Native step (trust.json keeps
+		// its 0600 mode), never as a file change.
+		writeTrust := func() error { return nil }
+		if len(trustOps) > 0 {
+			tu, tc, w, err := undoTrust(e, trustOps)
+			if err != nil {
+				return history.UndoPlan{}, err
+			}
+			for _, op := range tc {
+				conflict(op)
+			}
+			undone, writeTrust = append(undone, tu...), w
+		}
 		if len(undone) == 0 {
 			return plan, nil
 		}
@@ -314,6 +341,9 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 			for _, c := range cleanups {
 				c()
 			}
+			if err := writeTrust(); err != nil {
+				return err
+			}
 			return restoreRecords(e, undone)
 		}
 		return plan, nil
@@ -329,7 +359,7 @@ func restoreRecords(e Env, ops []Op) error {
 	}
 	changed := false
 	for _, op := range ops {
-		if op.Ownership == OwnHub {
+		if op.Ownership == OwnHub || op.Ownership == OwnTrust {
 			continue
 		}
 		changed = true
@@ -379,7 +409,7 @@ func (u *undoer) entryWork(op Op) (*entryWork, error) {
 	if w, ok := u.work[p]; ok {
 		return w, nil
 	}
-	m, err := entryTargetFor(u.e, u.ds, op.Path, op.Key)
+	m, err := anyEntryTargetFor(u.e, u.ds, op.Path, op.Key)
 	if err != nil {
 		return nil, err
 	}
@@ -412,6 +442,9 @@ func (u *undoer) entry(op Op) (string, error) {
 	var doc []byte
 	if w.exist {
 		doc = w.doc
+	}
+	if _, _, hook := parseHookKey(op.Key); hook {
+		return u.hookEntry(op, w, doc)
 	}
 	h, present, err := entryHash(w.format, doc, op.Key)
 	if err != nil {
@@ -711,4 +744,88 @@ func undoWholeFiles(ev history.Event, cur func(string) ([]byte, bool, error)) (h
 		}
 	}
 	return plan, nil
+}
+
+// hookEntry undoes one Claude hook element op: the element at the op's
+// after hash (found by value, preferring the bytes cairn wrote) gets the
+// event's before element back in place, or is removed (with what its
+// insert created) when there was none; a removed element is appended
+// again. At the before state it is already undone; anything else is a
+// conflict for that hook only.
+func (u *undoer) hookEntry(op Op, w *entryWork, doc []byte) (string, error) {
+	event, _, _ := parseHookKey(op.Key)
+	ptr := hookPointer(event)
+	var ra, rb entryRec
+	if op.InvAfter != nil {
+		ra = parseEntryRec(op.InvAfter.Sep)
+	}
+	if op.InvBefore != nil {
+		rb = parseEntryRec(op.InvBefore.Sep)
+	}
+	if len(doc) > 0 {
+		if _, err := parseDoc("json", doc); err != nil {
+			return undoConflict, nil
+		}
+	}
+	atAfter := !elemAt(doc, ptr, op.BeforeHash, rb.Wrote)
+	if op.AfterExists {
+		atAfter = elemAt(doc, ptr, op.AfterHash, ra.Wrote)
+	}
+	atBefore := !elemAt(doc, ptr, op.AfterHash, ra.Wrote)
+	if op.BeforeExists {
+		atBefore = elemAt(doc, ptr, op.BeforeHash, rb.Wrote)
+	}
+	if !atAfter {
+		if atBefore {
+			return undoDone, nil
+		}
+		return undoConflict, nil
+	}
+	if op.BeforeExists == op.AfterExists && op.BeforeHash == op.AfterHash {
+		return undoDone, nil
+	}
+	if !op.BeforeExists {
+		e, err := jsonedit.DeleteElemWrittenEdit(doc, ptr, op.AfterHash, wrote2(ra.Wrote))
+		if err != nil {
+			return undoConflict, nil
+		}
+		out := e.Out
+		if ra.Created != "" {
+			p, err := jsonedit.PruneEmptyEdit(out, ra.Created, ptr)
+			switch {
+			case err == nil:
+				out = p.Out
+			case !errors.Is(err, jsonedit.ErrUnchanged):
+				return undoConflict, nil
+			}
+		}
+		w.doc = out
+		if op.InvAfter != nil && op.InvAfter.Created && emptyDoc(w.format, out) {
+			w.exist = false
+		}
+		return undoWrite, nil
+	}
+	snap, has := u.snaps[filepath.Clean(op.Path)]
+	if !has || !snap.BeforeExists {
+		return undoConflict, nil
+	}
+	i, ok, err := jsonedit.FindElemWritten(snap.Before, ptr, op.BeforeHash, wrote2(rb.Wrote))
+	if err != nil || !ok {
+		return undoConflict, nil
+	}
+	raw, ok, err := jsonedit.Get(snap.Before, ptr+"/"+strconv.Itoa(i))
+	if err != nil || !ok {
+		return undoConflict, nil
+	}
+	var e jsonedit.Edit
+	if op.AfterExists {
+		e, err = jsonedit.ReplaceElemEdit(doc, ptr, op.AfterHash, wrote2(ra.Wrote), raw)
+	} else {
+		e, err = jsonedit.AppendElemEdit(doc, ptr, raw)
+	}
+	if err != nil {
+		return undoConflict, nil
+	}
+	w.doc, w.exist = e.Out, true
+	return undoWrite, nil
 }

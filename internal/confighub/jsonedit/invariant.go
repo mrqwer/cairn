@@ -183,6 +183,14 @@ func regions(tb, ta *tree, toks []string, need cover) []pair {
 					}
 				}
 			}
+			// An owned element replaced in place: the same position on
+			// both sides, owned before or after.
+			for j := range min(len(a.kids), len(b.kids)) {
+				p := pair{kidSpan(b, j), kidSpan(a, j)}
+				if need.fits(p.b, p.a) && (tb.hash(b.kids[j]) == h || ta.hash(a.kids[j]) == h) {
+					ps = append(ps, p)
+				}
+			}
 			return ps
 		default:
 			return nil

@@ -66,7 +66,7 @@ func TestExecResolvesAndExecs(t *testing.T) {
 	bin := fakeTool(t, fh, "gh-mcp")
 	h := loadHubT(t, e, execHub, nil)
 	c := recordExec(t)
-	err := confighub.Exec(context.Background(), h, mustRef(t, "mcp.gh"), []string{"gh-mcp", "stdio", "--read-only"}, always)
+	err := confighub.Exec(context.Background(), h, mustRef(t, "mcp.gh"), "codex", []string{"gh-mcp", "stdio", "--read-only"}, always)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,19 +100,19 @@ func TestExecRefusesDifferentArgv(t *testing.T) {
 		{"gh-mcp", "stdio", "--read-only", "--extra"},
 		nil,
 	} {
-		err := confighub.Exec(context.Background(), h, mustRef(t, "mcp.gh"), argv, always)
+		err := confighub.Exec(context.Background(), h, mustRef(t, "mcp.gh"), "codex", argv, always)
 		if err == nil || c.called {
 			t.Fatalf("%v: ran", argv)
 		}
 	}
 	// Not approved (or changed since): refused with the trust hint.
-	err := confighub.Exec(context.Background(), h, mustRef(t, "mcp.gh"), []string{"gh-mcp", "stdio", "--read-only"},
+	err := confighub.Exec(context.Background(), h, mustRef(t, "mcp.gh"), "codex", []string{"gh-mcp", "stdio", "--read-only"},
 		func(confighub.Item, string) (bool, error) { return false, nil })
 	if err == nil || !strings.Contains(err.Error(), "changed since approval; run cairn config trust mcp.gh") || c.called {
 		t.Fatalf("untrusted: %v", err)
 	}
 	// An unknown item is refused.
-	if err := confighub.Exec(context.Background(), h, mustRef(t, "mcp.nope"), []string{"x"}, always); err == nil || c.called {
+	if err := confighub.Exec(context.Background(), h, mustRef(t, "mcp.nope"), "codex", []string{"x"}, always); err == nil || c.called {
 		t.Fatalf("unknown item: %v", err)
 	}
 }
@@ -122,7 +122,7 @@ func TestExecMissingEnvNamesVariable(t *testing.T) {
 	fakeTool(t, fh, "gh-mcp")
 	h := loadHubT(t, e, execHub, nil)
 	c := recordExec(t)
-	err := confighub.Exec(context.Background(), h, mustRef(t, "mcp.gh"), []string{"gh-mcp", "stdio", "--read-only"}, always)
+	err := confighub.Exec(context.Background(), h, mustRef(t, "mcp.gh"), "codex", []string{"gh-mcp", "stdio", "--read-only"}, always)
 	if err == nil || !strings.Contains(err.Error(), "GITHUB_TOKEN") || c.called {
 		t.Fatalf("err %v called %v", err, c.called)
 	}

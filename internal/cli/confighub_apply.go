@@ -23,18 +23,30 @@ import (
 var hubStdinTTY = func(*cobra.Command) bool { return isTerminal(os.Stdin) }
 
 // cliApprover answers what the apply engine must ask a human. Trust is
-// never given here: an executable item is approved only by `cairn config
-// trust`, and --yes does not change that. Confirm (a managed block added to
-// a file cairn did not create) is answered yes by --yes, since the plan
-// shown beforehand lists that append, and by the user on a terminal.
+// asked only on a terminal and only without --yes (spec 12: --yes runs in
+// scripts and approval is a human act): the exact command line and target
+// are shown and the user answers; otherwise nothing is approved and the
+// item stays untrusted. Confirm (a managed block added to a file cairn did
+// not create) is answered yes by --yes, since the plan shown beforehand
+// lists that append, and by the user on a terminal.
 type cliApprover struct {
 	cmd *cobra.Command
 	tty bool
 	yes bool
 }
 
-func (a cliApprover) Trust(context.Context, confighub.Step, string) (bool, error) {
-	return false, nil
+func (a cliApprover) Trust(ctx context.Context, _ confighub.Step, shown string) (bool, error) {
+	if a.yes || !a.tty {
+		return false, nil
+	}
+	return askTrust(ctx, a.cmd, shown)
+}
+
+// askTrust shows what would be approved (already redacted, one element per
+// line) and asks.
+func askTrust(ctx context.Context, cmd *cobra.Command, shown string) (bool, error) {
+	cmd.Print("this runs code:\n" + ui.SafeText(shown))
+	return ask(ctx, cmd.InOrStdin(), cmd.OutOrStdout(), "Trust it at exactly this content?")
 }
 
 func (a cliApprover) Confirm(ctx context.Context, q string) (bool, error) {
@@ -733,25 +745,29 @@ func printItemDone(cmd *cobra.Command, verb string, ev history.Event, unchanged 
 	}
 }
 
-// hubExecTrusted is the trust check of config exec. There is no trust
-// store yet (a later task adds it and checks the item's approval here);
-// what exec runs is only ever the hub's own command line, checked by
-// confighub.Exec.
-var hubExecTrusted = func(confighub.Item, string) (bool, error) { return true, nil }
+// hubExecTrusted is the trust check of config exec (a seam for tests):
+// the item's rendering for the tool the wrapper names must be approved at
+// the hash of what the hub renders now.
+var hubExecTrusted = func(ctx context.Context, h confighub.Hub, it confighub.Item, tool string) (bool, error) {
+	return confighub.TrustedFor(ctx, h, it.Ref, tool)
+}
 
 func newConfigExecCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "exec <item> -- <command> [args...]",
+	var tool string
+	cmd := &cobra.Command{
+		Use:   "exec --tool <tool> <item> -- <command> [args...]",
 		Short: "Start an MCP server with its secret references resolved (the wrapper apply renders)",
 		Long: "The command a tool runs for an MCP server whose env references it cannot expand itself:\n" +
-			"apply renders such a server as `cairn config exec <item> -- <command> <args>`. exec checks that\n" +
-			"the command line is the hub item's, resolves its env values (environment variables, or the\n" +
+			"apply renders such a server as `cairn config exec --tool <tool> <item> -- <command> <args>`.\n" +
+			"exec checks that the command line is the hub item's and that the item's rendering for that tool\n" +
+			"is trusted at exactly its current content (refused when it changed since approval: run\n" +
+			"`cairn config trust <item>`), resolves its env values (environment variables, or the\n" +
 			"secret command: argv, no shell, 10 s), sets them in the server's environment and replaces\n" +
 			"itself with the server. No value is printed, logged or put on argv. Writes nothing; prints\n" +
 			"nothing on success (standard output belongs to the server). Exit code 1 when refused.",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if dash := cmd.ArgsLenAtDash(); dash != 1 || len(args) < 2 {
-				return errors.New("usage: cairn config exec <item> -- <command> [args...]")
+				return errors.New("usage: cairn config exec --tool <tool> <item> -- <command> [args...]")
 			}
 			return nil
 		},
@@ -764,7 +780,11 @@ func newConfigExecCmd() *cobra.Command {
 			if err != nil {
 				return errors.New(safe(err.Error()))
 			}
-			return hubFail(confighub.Exec(ctxOf(cmd), he.hub, ref, args[1:], hubExecTrusted))
+			ctx := ctxOf(cmd)
+			trusted := func(it confighub.Item, tool string) (bool, error) { return hubExecTrusted(ctx, he.hub, it, tool) }
+			return hubFail(confighub.Exec(ctx, he.hub, ref, tool, args[1:], trusted))
 		},
 	}
+	cmd.Flags().StringVar(&tool, "tool", "", "the tool whose rendering started the server (required)")
+	return cmd
 }

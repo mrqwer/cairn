@@ -25,6 +25,7 @@ func TestConfigExecResolvesAndExecs(t *testing.T) {
 	if err := os.Chmod(filepath.Join(bin, "gh-mcp"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	trustViaCLI(t, "mcp.gh")
 	token := "gh" + "p_" + strings.Repeat("Cd3", 12)
 	t.Setenv("GH_TEST_TOKEN", token)
 	var gotPath string
@@ -33,7 +34,7 @@ func TestConfigExecResolvesAndExecs(t *testing.T) {
 		gotPath, gotArgv, gotEnv = path, argv, env
 		return nil
 	}))
-	out, err := runHost(t, "", "config", "exec", "mcp.gh", "--", "gh-mcp", "stdio")
+	out, err := runHost(t, "", "config", "exec", "--tool", "codex", "mcp.gh", "--", "gh-mcp", "stdio")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -52,22 +53,23 @@ func TestConfigExecRefusesOtherArgvAndMissingEnv(t *testing.T) {
 	dir, bin := hubTestEnv(t)
 	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), execHubTOML)
 	hubPut(t, filepath.Join(bin, "gh-mcp"), "#!/bin/sh\n")
+	trustViaCLI(t, "mcp.gh")
 	called := false
 	t.Cleanup(confighub.SetExecForTest(func(string, []string, []string) error { called = true; return nil }))
 	t.Setenv("GH_TEST_TOKEN", "")
-	out, err := runHost(t, "", "config", "exec", "mcp.gh", "--", "gh-mcp", "stdio")
+	out, err := runHost(t, "", "config", "exec", "--tool", "codex", "mcp.gh", "--", "gh-mcp", "stdio")
 	if hubExit(err) != 1 || called || !strings.Contains(out+err.Error(), "GH_TEST_TOKEN") {
 		t.Fatalf("missing env: %v\n%s", err, out)
 	}
 	t.Setenv("GH_TEST_TOKEN", "x")
-	out, err = runHost(t, "", "config", "exec", "mcp.gh", "--", "sh", "-c", "id")
+	out, err = runHost(t, "", "config", "exec", "--tool", "codex", "mcp.gh", "--", "sh", "-c", "id")
 	if hubExit(err) != 1 || called {
 		t.Fatalf("other argv: %v\n%s", err, out)
 	}
-	if _, err := runHost(t, "", "config", "exec", "mcp.gh", "gh-mcp", "stdio"); err == nil || called {
+	if _, err := runHost(t, "", "config", "exec", "--tool", "codex", "mcp.gh", "gh-mcp", "stdio"); err == nil || called {
 		t.Fatal("argv without -- accepted")
 	}
-	if _, err := runHost(t, "", "config", "exec", "mcp.gh", "--json", "--", "gh-mcp", "stdio"); err == nil || called {
+	if _, err := runHost(t, "", "config", "exec", "--tool", "codex", "mcp.gh", "--json", "--", "gh-mcp", "stdio"); err == nil || called {
 		t.Fatal("--json accepted")
 	}
 }
