@@ -388,3 +388,43 @@ func TestConfigKnowledgeKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestConfighubKeys(t *testing.T) {
+	root := fsx.Root{Dir: t.TempDir()}
+	cfg, _, err := config.Load(root, testDirs, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Confighub.Tools) != 0 || len(cfg.Confighub.FollowRoots) != 0 {
+		t.Fatalf("defaults %+v", cfg.Confighub)
+	}
+	cfg = loadUser(t, "[confighub]\ntools = [\"claude\", \"codex\"]\nfollow_roots = [\"~/dotfiles\", \"/srv/cfg\"]\n")
+	if errs := cfg.Validate(); len(errs) != 0 {
+		t.Fatalf("valid refused: %v", errs)
+	}
+	if v, ok := cfg.Value("confighub.tools"); !ok || v != "claude, codex" {
+		t.Fatalf("tools %q %v", v, ok)
+	}
+	if v, ok := cfg.Value("confighub.follow_roots"); !ok || v != "~/dotfiles, /srv/cfg" {
+		t.Fatalf("follow_roots %q %v", v, ok)
+	}
+	if out, err := config.Explain(cfg, config.Provenance{}, "confighub.tools"); err != nil || !strings.HasPrefix(out, "claude, codex") {
+		t.Fatalf("explain %q %v", out, err)
+	}
+	ks := strings.Join(config.Keys(), " ")
+	if !strings.Contains(ks, "confighub.tools") || !strings.Contains(ks, "confighub.follow_roots") {
+		t.Fatalf("keys %s", ks)
+	}
+	for _, bad := range []string{"tools = [\"Claude\"]", "tools = [\"-x\"]", "tools = [\"a/b\"]", "tools = [\"\"]"} {
+		got := keys(loadUser(t, "[confighub]\n"+bad+"\n").Validate())
+		if !got["confighub.tools"] {
+			t.Errorf("%s accepted: %v", bad, got)
+		}
+	}
+	for _, bad := range []string{"follow_roots = [\"rel/dir\"]", "follow_roots = [\"\"]", "follow_roots = [\"/a/../b\"]", "follow_roots = [\"~\"]"} {
+		got := keys(loadUser(t, "[confighub]\n"+bad+"\n").Validate())
+		if !got["confighub.follow_roots"] {
+			t.Errorf("%s accepted: %v", bad, got)
+		}
+	}
+}

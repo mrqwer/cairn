@@ -1,0 +1,129 @@
+# agy (Antigravity CLI). V = seen on the reference machine (1.0.16) or in its
+# built-in docs, U = unverified (spec section 18) and disabled until checked.
+tool = "agy"
+binary = "agy"
+version_check = ["--version"]
+tested_versions = ["1.0.16"]
+
+[bases]
+agy = "{home}/.gemini/config"
+agy_cli = "{home}/.gemini/antigravity-cli"
+project = "{repo}"
+
+[[targets]] # U: GEMINI.md or AGENTS.md as global context
+kind = "context"
+scope = "user"
+base = "agy"
+path = "GEMINI.md"
+format = "markdown"
+ownership = "block"
+enabled = false
+
+[[targets]] # V docs; read by Codex too
+kind = "context"
+scope = "project"
+base = "project"
+path = "AGENTS.md"
+format = "markdown"
+ownership = "block"
+shared_with = ["codex"]
+enabled = true
+
+[[targets]] # V docs
+kind = "rule"
+scope = "user"
+base = "agy"
+path = "rules/{id}.md"
+format = "markdown"
+ownership = "file"
+enabled = true
+
+[[targets]] # V docs
+kind = "rule"
+scope = "project"
+base = "project"
+path = ".agents/rules/{id}.md"
+format = "markdown"
+ownership = "file"
+enabled = true
+
+[[targets]] # V docs; U env expansion
+kind = "mcp"
+scope = "user"
+base = "agy"
+path = "mcp_config.json"
+key = "mcpServers.{id}"
+format = "json"
+ownership = "entry"
+env_refs = "wrapper"
+shape = "agy-mcp"
+enabled = true
+
+[[targets]] # U
+kind = "mcp"
+scope = "project"
+base = "project"
+path = ".agents/mcp_config.json"
+key = "mcpServers.{id}"
+format = "json"
+ownership = "entry"
+env_refs = "wrapper"
+shape = "agy-mcp"
+enabled = false
+
+[[targets]] # V docs
+kind = "skill"
+scope = "user"
+base = "agy"
+path = "skills/{id}"
+format = "dir"
+ownership = "file"
+enabled = true
+
+[[targets]] # V docs
+kind = "skill"
+scope = "project"
+base = "project"
+path = ".agents/skills/{id}"
+format = "dir"
+ownership = "file"
+enabled = true
+
+[[targets]] # V docs for the file and member "<id>"; U: the member's value shape
+kind = "hook"
+scope = "user"
+base = "agy"
+path = "hooks.json"
+key = "{id}"
+format = "json"
+ownership = "entry"
+shape = "agy-hook"
+enabled = false
+
+[[targets]] # V
+kind = "setting"
+scope = "user"
+base = "agy_cli"
+path = "settings.json"
+key = "{id}"
+format = "json"
+ownership = "entry"
+enabled = true
+
+# U: verbs (install/enable/disable as Claude's), the {json} source argument,
+# the read-back key and value shape; disabled until verified.
+[[targets]]
+kind = "plugin"
+scope = "user"
+base = "agy_cli"
+path = "settings.json"
+format = "native"
+ownership = "native"
+add = ["plugin", "install", "--", "{id}", "{json}"]
+enable = ["plugin", "enable", "--", "{id}"]
+remove = ["plugin", "disable", "--", "{id}"]
+enabled = false
+[targets.read_back]
+base = "agy_cli"
+path = "settings.json"
+key = "plugins.{id}"

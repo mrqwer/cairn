@@ -1,0 +1,40 @@
+# Codex user config (fixture: shapes seen in the wild plus unknown keys)
+model = "gpt-5-codex"
+model_reasoning_effort = "medium" # tuned by hand
+approval_policy = "on-request"
+notify = [
+  "notify-send",   # the program
+  "codex",
+]
+instructions = """
+Be brief.
+Use "quotes" freely.
+"""
+future_flag = { enabled = true, level = 3 }
+
+[mcp_servers.sample]
+command = "sample-mcp"
+args = ["--stdio"]
+
+[mcp_servers.sample.env]
+LOG = "warn"
+
+# user's own server, edited by hand
+[mcp_servers.handmade]
+url = "https://mcp.example.com/mcp"   # keep this comment
+
+[projects."/x"]
+trust_level = "trusted"
+
+[projects.'/y/with.dot']
+trust_level = "untrusted"
+
+[hooks.state]
+seen = 1700000000
+last = 1979-05-27T07:32:00Z
+
+[[profiles.fast.tools]]
+name = "a"
+
+[tui]
+notifications = true

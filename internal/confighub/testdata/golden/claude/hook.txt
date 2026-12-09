@@ -1,0 +1,12 @@
+# Implementation decision: the element shape {matcher, hooks:[{type, command}]} and the key
+# hooks.<Event>[<id>] come from plan Task 12 and spec section 8.1 Decisions, not section 7 text.
+== user settings.json#hooks.Notification[notify] ==
+{
+  "hooks": [
+    {
+      "command": "notify-send 'it'\\''s done'",
+      "type": "command"
+    }
+  ],
+  "matcher": ""
+}

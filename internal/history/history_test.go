@@ -2,9 +2,11 @@ package history_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -727,5 +729,524 @@ func TestUndoTakesWriterLock(t *testing.T) {
 	}
 	if held != 1 || released != 1 || read(t, root, "/kb/n.md") != "before\n" {
 		t.Fatalf("held %d released %d", held, released)
+	}
+}
+
+func TestAppendOpsRoundTrip(t *testing.T) {
+	s, root := newStore(t)
+	ops := json.RawMessage(`[{"target":"/kb/s.json","key":"mcpServers.x","before":"","after":"ab12"}]`)
+	e, err := s.AppendOps("config.apply", "apply 1 item", []history.FileChange{change("a\n", "b\n")}, ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(e.ID)
+	if err != nil || !bytes.Equal(got.Ops, ops) || got.Kind != "config.apply" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, err := s.AppendOps(history.KindUndo, "undo 1: x", nil, ops); err == nil {
+		t.Fatal("AppendOps wrote an undo event")
+	}
+	// An event without ops has no "ops" key at all (old readers, old files).
+	plain, err := s.Append("project.add", "x", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(plain.ID); got.Ops != nil {
+		t.Fatalf("ops %q", got.Ops)
+	}
+	if b := read(t, root, s.Path); strings.Count(b, `"ops"`) != 1 {
+		t.Fatalf("ops keys in file:\n%s", b)
+	}
+	// A line written before Ops existed still decodes.
+	old := `{"id":"000009","ts":"2026-01-01T00:00:00Z","kind":"edit","summary":"old","files":[]}` + "\n"
+	f, err := os.OpenFile(root.Path(s.Path), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(old)
+	_ = f.Close()
+	if got, err := s.Get("000009"); err != nil || got.Ops != nil || got.Summary != "old" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// hookStore: two config files below the confined base /cfg, with an event
+// that changed both.
+func hookStore(t *testing.T) (history.Store, fsx.Root, history.Event) {
+	t.Helper()
+	s, root := newStore(t)
+	s.AllowedRoots = append(s.AllowedRoots, "/cfg")
+	s.Confined = []string{"/cfg"}
+	write(t, root, "/cfg/a.json", "a-after\n")
+	write(t, root, "/cfg/b.json", "b-after\n")
+	e, err := s.AppendOps("config.apply", "apply 2 items", []history.FileChange{
+		{Path: "/cfg/a.json", Before: []byte("a-before\n"), After: []byte("a-after\n"), BeforeExists: true, AfterExists: true},
+		{Path: "/cfg/b.json", Before: []byte("b-before\n"), After: []byte("b-after\n"), BeforeExists: true, AfterExists: true},
+	}, json.RawMessage(`[{"key":"a"},{"key":"b"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, root, e
+}
+
+// A config.* undo is the hook's plan: it undoes one entry and reports the
+// other as a conflict; the rest is written, the undo event recorded with the
+// hook's ops, and a PartialError names the conflict.
+func TestUndoHookPerEntry(t *testing.T) {
+	s, root, e := hookStore(t)
+	write(t, root, "/cfg/b.json", "b-hand-edit\n")
+	called := 0
+	s.UndoHooks = map[string]history.UndoHook{"config.": func(got history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
+		called++
+		if got.ID != e.ID || string(got.Ops) != string(e.Ops) {
+			t.Errorf("hook got %+v", got)
+		}
+		a, ok, err := cur("/cfg/a.json")
+		if err != nil || !ok || string(a) != "a-after\n" {
+			t.Errorf("cur a: %q %v %v", a, ok, err)
+		}
+		if _, _, err := cur("/etc/passwd"); err == nil {
+			t.Error("cur read outside the allowed roots")
+		}
+		return history.UndoPlan{
+			Files:     []history.FileChange{{Path: "/cfg/a.json", Before: a, After: []byte("a-before\n"), BeforeExists: true, AfterExists: true}},
+			Ops:       json.RawMessage(`[{"key":"a","undo":true}]`),
+			Conflicts: []string{"/cfg/b.json mcpServers.b"},
+		}, nil
+	}}
+	u, err := s.Undo(e.ID)
+	var pe *history.PartialError
+	if !errors.As(err, &pe) || !errors.Is(err, history.ErrConflict) {
+		t.Fatalf("err %v", err)
+	}
+	if len(pe.Conflicts) != 1 || pe.Conflicts[0] != "/cfg/b.json mcpServers.b" ||
+		!strings.HasSuffix(err.Error(), "run cairn history restore <id> to put a target back") {
+		t.Fatalf("partial %+v: %v", pe, err)
+	}
+	if called != 1 || read(t, root, "/cfg/a.json") != "a-before\n" || read(t, root, "/cfg/b.json") != "b-hand-edit\n" {
+		t.Fatalf("files a=%q b=%q", read(t, root, "/cfg/a.json"), read(t, root, "/cfg/b.json"))
+	}
+	if u.Kind != history.KindUndo || string(u.Ops) != `[{"key":"a","undo":true}]` || len(u.Files) != 1 {
+		t.Fatalf("undo event %+v", u)
+	}
+	all, _ := s.List(0)
+	if all[0].ID != u.ID || !history.UndoneIDs(all)[e.ID] {
+		t.Fatalf("undo event not recorded: %+v", all[0])
+	}
+}
+
+// The hook's plan still goes through the path guard and compare-and-swap:
+// a path outside the roots refuses the whole undo, and a file that changed
+// after the hook read it is a conflict, not overwritten.
+func TestUndoHookPlanGuarded(t *testing.T) {
+	s, root, e := hookStore(t)
+	s.UndoHooks = map[string]history.UndoHook{"config.": func(history.Event, func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
+		return history.UndoPlan{Files: []history.FileChange{
+			{Path: "/cfg/a.json", Before: []byte("a-after\n"), After: []byte("x\n"), BeforeExists: true, AfterExists: true},
+			{Path: "/etc/x", After: []byte("x\n"), AfterExists: true},
+		}}, nil
+	}}
+	if _, err := s.Undo(e.ID); err == nil || !strings.Contains(err.Error(), "outside the allowed roots") {
+		t.Fatalf("err %v", err)
+	}
+	if read(t, root, "/cfg/a.json") != "a-after\n" {
+		t.Fatal("written despite a refused path")
+	}
+	s.UndoHooks["config."] = func(history.Event, func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
+		return history.UndoPlan{Files: []history.FileChange{
+			{Path: "/cfg/a.json", Before: []byte("stale\n"), After: []byte("x\n"), BeforeExists: true, AfterExists: true},
+			{Path: "/cfg/b.json", Before: []byte("b-after\n"), After: []byte("b-before\n"), BeforeExists: true, AfterExists: true},
+		}}, nil
+	}
+	_, err := s.Undo(e.ID)
+	var pe *history.PartialError
+	if !errors.As(err, &pe) || len(pe.Conflicts) != 1 || pe.Conflicts[0] != "/cfg/a.json" {
+		t.Fatalf("err %v", err)
+	}
+	if read(t, root, "/cfg/a.json") != "a-after\n" || read(t, root, "/cfg/b.json") != "b-before\n" {
+		t.Fatal("CAS not honoured")
+	}
+	// Everything a conflict: nothing written, no undo event, plain ErrConflict.
+	s2, root2, e2 := hookStore(t)
+	s2.UndoHooks = map[string]history.UndoHook{"config.": func(history.Event, func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
+		return history.UndoPlan{Conflicts: []string{"/cfg/a.json"}}, nil
+	}}
+	_, err = s2.Undo(e2.ID)
+	if !errors.Is(err, history.ErrConflict) || errors.As(err, &pe) {
+		t.Fatalf("err %v", err)
+	}
+	if all, _ := s2.List(0); len(all) != 1 || read(t, root2, "/cfg/a.json") != "a-after\n" {
+		t.Fatalf("recorded %d events", len(all))
+	}
+	// A hook error writes nothing.
+	boom := errors.New("boom")
+	s2.UndoHooks["config."] = func(history.Event, func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
+		return history.UndoPlan{}, boom
+	}
+	if _, err := s2.Undo(e2.ID); !errors.Is(err, boom) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// Native runs after the file writes; nothing to do on an undone event is
+// ErrAlreadyApplied.
+func TestUndoHookNativeAndAlreadyApplied(t *testing.T) {
+	s, root, e := hookStore(t)
+	var order []string
+	s.UndoHooks = map[string]history.UndoHook{"config.": func(_ history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
+		a, _, _ := cur("/cfg/a.json")
+		if string(a) != "a-after\n" {
+			return history.UndoPlan{}, nil
+		}
+		return history.UndoPlan{
+			Files:  []history.FileChange{{Path: "/cfg/a.json", Before: a, After: []byte("a-before\n"), BeforeExists: true, AfterExists: true}},
+			Native: func() error { order = append(order, "native:"+read(t, root, "/cfg/a.json")); return nil },
+		}, nil
+	}}
+	if _, err := s.Undo(e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(order) != 1 || order[0] != "native:a-before\n" {
+		t.Fatalf("native ran %v", order)
+	}
+	if _, err := s.Undo(e.ID); !errors.Is(err, history.ErrAlreadyApplied) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// Review Focus 5: a confined tool base removed before undo is refused with
+// ErrRootMissing and never recreated, whether or not the hook reads it.
+func TestConfigUndoRefusesMissingBase(t *testing.T) {
+	for _, reads := range []bool{true, false} {
+		s, root, e := hookStore(t)
+		s.UndoHooks = map[string]history.UndoHook{"config.": func(_ history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
+			if reads {
+				if _, _, err := cur("/cfg/a.json"); err != nil {
+					return history.UndoPlan{}, err
+				}
+			}
+			return history.UndoPlan{Files: []history.FileChange{
+				{Path: "/cfg/a.json", Before: []byte("a-after\n"), After: []byte("a-before\n"), BeforeExists: true, AfterExists: true},
+				{Path: "/cfg/new.json", After: []byte("n\n"), AfterExists: true},
+				{Path: "/cfg/b.json", Before: []byte("b-after\n"), BeforeExists: true},
+			}}, nil
+		}}
+		if err := os.RemoveAll(root.Path("/cfg")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Undo(e.ID); !errors.Is(err, history.ErrRootMissing) || !strings.Contains(err.Error(), "/cfg") {
+			t.Fatalf("reads=%v: %v", reads, err)
+		}
+		if _, err := root.Stat("/cfg"); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("base recreated: %v", err)
+		}
+		if all, _ := s.List(0); len(all) != 1 {
+			t.Fatal("undo event recorded")
+		}
+	}
+}
+
+// Kinds without a hook (knowledge, workspace, agents) keep whole-file undo
+// even when a config. hook is registered.
+func TestUndoHookNoHookKindsUnchanged(t *testing.T) {
+	s, root := confinedStore(t)
+	s.UndoHooks = map[string]history.UndoHook{"config.": func(history.Event, func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
+		t.Error("hook called for a non-config event")
+		return history.UndoPlan{}, nil
+	}}
+	write(t, root, "/kb/n.md", "after\n")
+	write(t, root, cfgPath, "b\n")
+	kn, err := s.Append("knowledge.edit", "edit n.md", []history.FileChange{{
+		Path: "/kb/n.md", Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := s.Append("project.edit", "edit demo", []history.FileChange{change("a\n", "b\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{kn.ID, ws.ID} {
+		u, err := s.Undo(id)
+		if err != nil || u.Ops != nil || len(u.Files) != 1 {
+			t.Fatalf("%s: %+v %v", id, u, err)
+		}
+	}
+	if read(t, root, "/kb/n.md") != "before\n" || read(t, root, cfgPath) != "a\n" {
+		t.Fatal("not reverted whole-file")
+	}
+	// Whole-file conflicts are still all-or-nothing ErrConflict, not partial.
+	write(t, root, cfgPath, "hand\n")
+	redo, _ := s.Append("project.edit", "edit demo", []history.FileChange{change("hand\n", "c\n")})
+	write(t, root, cfgPath, "other\n")
+	_, err = s.Undo(redo.ID)
+	var pe *history.PartialError
+	if !errors.Is(err, history.ErrConflict) || errors.As(err, &pe) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// kindStore allows /cfg and /repo only for config.* events (and undo or
+// restore events that reverted one), through KindRoots.
+func kindStore(t *testing.T) (history.Store, fsx.Root, *int) {
+	t.Helper()
+	s, root := newStore(t)
+	calls := 0
+	s.KindRoots = map[string]history.RootsFunc{"config.": func() ([]string, error) {
+		calls++
+		return []string{"/cfg", "/repo"}, nil
+	}}
+	return s, root, &calls
+}
+
+// Review fix 2: tool bases are allowed for config.* kinds only; a project,
+// knowledge or task event naming a path there is refused (undo and
+// restore), and a .git component below a kind root is refused even for a
+// config event. Undo of the undo of a config event keeps the bases.
+func TestKindRootsScopedToConfigKinds(t *testing.T) {
+	s, root, calls := kindStore(t)
+	write(t, root, "/cfg/a.json", "after\n")
+	fc := history.FileChange{Path: "/cfg/a.json", Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}
+	for _, kind := range []string{"project.edit", "knowledge.edit", "task.new"} {
+		e, err := s.Append(kind, "x", []history.FileChange{fc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, op := range map[string]func(string) (history.Event, error){"undo": s.Undo, "restore": s.Restore} {
+			if _, err := op(e.ID); err == nil || !strings.Contains(err.Error(), "outside the allowed roots") {
+				t.Fatalf("%s %s: %v", kind, name, err)
+			}
+		}
+	}
+	if *calls != 0 {
+		t.Fatalf("kind roots loaded for non-config kinds: %d", *calls)
+	}
+	if read(t, root, "/cfg/a.json") != "after\n" {
+		t.Fatal("written by a non-config event")
+	}
+	for _, p := range []string{"/repo/.git/hooks/pre-commit", "/repo/.git/config", "/repo/sub/.git/x", "/cfg/.git/config"} {
+		e, err := s.AppendOps("config.apply", "x", []history.FileChange{{Path: p, After: []byte("evil\n"), AfterExists: true}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, op := range map[string]func(string) (history.Event, error){"undo": s.Undo, "restore": s.Restore} {
+			if _, err := op(e.ID); err == nil || !strings.Contains(err.Error(), ".git") {
+				t.Fatalf("%s %s: %v", p, name, err)
+			}
+		}
+		if _, err := root.Stat(p); err == nil {
+			t.Fatalf("%s written", p)
+		}
+	}
+	e, err := s.AppendOps("config.apply", "apply", []history.FileChange{fc}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := s.Undo(e.ID)
+	if err != nil || read(t, root, "/cfg/a.json") != "before\n" {
+		t.Fatalf("config undo: %v", err)
+	}
+	if _, err := s.Undo(u.ID); err != nil || read(t, root, "/cfg/a.json") != "after\n" {
+		t.Fatalf("undo of the undo: %v", err)
+	}
+	r, err := s.Restore(e.ID)
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if _, err := s.Undo(r.ID); err != nil {
+		t.Fatalf("undo of the restore: %v", err)
+	}
+	if *calls == 0 {
+		t.Fatal("kind roots never loaded")
+	}
+}
+
+// Review fix 6: why a kind root is missing is said in the refusal.
+func TestKindRootsHintInRefusal(t *testing.T) {
+	s, root := newStore(t)
+	s.KindRoots = map[string]history.RootsFunc{"config.": func() ([]string, error) {
+		return nil, errors.New("claude descriptor: unknown key")
+	}}
+	e, err := s.AppendOps("config.apply", "x", []history.FileChange{{Path: "/cfg/a.json", After: []byte("x"), AfterExists: true}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = root
+	_, err = s.Undo(e.ID)
+	if err == nil || !strings.Contains(err.Error(), "outside the allowed roots") || !strings.Contains(err.Error(), "claude descriptor: unknown key") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// Review fix 5: a missing tool base gets the generic message; knowledge
+// roots keep the vault wording.
+func TestRootMissingWording(t *testing.T) {
+	s, _, _ := kindStore(t)
+	e, err := s.AppendOps("config.apply", "x", []history.FileChange{{Path: "/cfg/a.json", Before: []byte("b"), BeforeExists: true}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Undo(e.ID)
+	if !errors.Is(err, history.ErrRootMissing) || !strings.Contains(err.Error(), "base directory ") ||
+		!strings.Contains(err.Error(), "does not exist; is the volume mounted?") || strings.Contains(err.Error(), "vault") {
+		t.Fatalf("err %v", err)
+	}
+	ks, _ := confinedStore(t)
+	ke, _ := ks.Append("knowledge.rm", "x", []history.FileChange{{Path: "/kb/n.md", Before: []byte("b"), BeforeExists: true}})
+	if _, err := ks.Undo(ke.ID); !errors.Is(err, history.ErrRootMissing) || !strings.Contains(err.Error(), "vault") {
+		t.Fatalf("knowledge err %v", err)
+	}
+}
+
+// Review fix 1: a failed Native step is a *NativeError naming the recorded
+// undo event, and is found next to a PartialError.
+func TestUndoHookNativeErrorReported(t *testing.T) {
+	for _, withConflict := range []bool{false, true} {
+		s, root, e := hookStore(t)
+		boom := errors.New("native remove failed")
+		s.UndoHooks = map[string]history.UndoHook{"config.": func(_ history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
+			a, _, _ := cur("/cfg/a.json")
+			p := history.UndoPlan{
+				Files:  []history.FileChange{{Path: "/cfg/a.json", Before: a, After: []byte("a-before\n"), BeforeExists: true, AfterExists: true}},
+				Native: func() error { return boom },
+			}
+			if withConflict {
+				p.Conflicts = []string{"/cfg/b.json"}
+			}
+			return p, nil
+		}}
+		u, err := s.Undo(e.ID)
+		var ne *history.NativeError
+		if !errors.As(err, &ne) || !errors.Is(err, boom) || ne.ID != e.ID || u.ID == "" {
+			t.Fatalf("conflict=%v: %v %+v", withConflict, err, u)
+		}
+		var pe *history.PartialError
+		if errors.As(err, &pe) != withConflict {
+			t.Fatalf("conflict=%v: partial %v", withConflict, err)
+		}
+		if read(t, root, "/cfg/a.json") != "a-before\n" {
+			t.Fatal("files not undone")
+		}
+	}
+}
+
+// Review fix 4: an already undone event is not undone again: its hook's
+// Native step does not run and no second undo event is recorded.
+func TestUndoHookAlreadyUndoneRunsNothing(t *testing.T) {
+	s, root, e := hookStore(t)
+	natives := 0
+	s.UndoHooks = map[string]history.UndoHook{"config.": func(_ history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
+		a, _, _ := cur("/cfg/a.json")
+		p := history.UndoPlan{Native: func() error { natives++; return nil }}
+		if string(a) == "a-after\n" {
+			p.Files = []history.FileChange{{Path: "/cfg/a.json", Before: a, After: []byte("a-before\n"), BeforeExists: true, AfterExists: true}}
+		}
+		return p, nil
+	}}
+	if _, err := s.Undo(e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Undo(e.ID); !errors.Is(err, history.ErrAlreadyApplied) {
+		t.Fatalf("err %v", err)
+	}
+	all, _ := s.List(0)
+	if natives != 1 || len(all) != 2 || read(t, root, "/cfg/a.json") != "a-before\n" {
+		t.Fatalf("natives %d events %d", natives, len(all))
+	}
+}
+
+// Review fix 7: a changed line whose secret is masked is still shown, with
+// a marker, never dropped because both sides redact alike.
+func TestRedactedDiffKeepsChangedSecretLines(t *testing.T) {
+	tok1 := "gh" + "p_" + strings.Repeat("Ab1", 12)
+	tok2 := "gh" + "p_" + strings.Repeat("Cd2", 12)
+	c := history.FileChange{Path: "/cfg/s.json", BeforeExists: true, AfterExists: true,
+		Before: []byte("a\ntoken " + tok1 + "\nz\n"), After: []byte("a\ntoken " + tok2 + "\nz\n")}
+	red := func(s string) string { return strings.NewReplacer(tok1, "[redacted]", tok2, "[redacted]").Replace(s) }
+	d := history.RedactedDiff(c, red)
+	if strings.Contains(d, tok1) || strings.Contains(d, tok2) ||
+		!strings.Contains(d, "- [line 2 redacted] token [redacted]\n") || !strings.Contains(d, "+ [line 2 redacted] token [redacted]\n") {
+		t.Fatalf("diff:\n%s", d)
+	}
+	// A redaction spanning lines changes the line count: the diff falls back
+	// to the redacted texts and says that masked lines changed.
+	block := regexp.MustCompile(`token \S+\ny\n`)
+	c.Before, c.After = []byte("a\ntoken x\ny\nz\n"), []byte("a\ntoken w\ny\nz\n")
+	d = history.RedactedDiff(c, func(s string) string { return block.ReplaceAllString(s, "[redacted]\n") })
+	if !strings.Contains(d, "[changed lines redacted]") || strings.Contains(d, "token") {
+		t.Fatalf("fallback diff:\n%s", d)
+	}
+	// Plain lines are unchanged from Diff.
+	plain := history.FileChange{Path: "/p", BeforeExists: true, AfterExists: true, Before: []byte("a\nb\n"), After: []byte("a\nc\n")}
+	if history.RedactedDiff(plain, func(s string) string { return s }) != history.Diff(plain) {
+		t.Fatal("identity redaction changed the diff")
+	}
+}
+
+// KindGuards re-check every path of a config.* event (and of an undo or
+// restore of one) for Undo and Restore, after the root checks; they are
+// loaded only then, and a refused path writes nothing.
+func TestKindGuardsRefuseForUndoAndRestore(t *testing.T) {
+	s, root, _ := kindStore(t)
+	loads := 0
+	s.KindGuards = map[string]history.GuardFunc{"config.": func() func(string) error {
+		loads++
+		return func(p string) error {
+			if p != "/cfg/ok.json" {
+				return errors.New("no enabled target produces it")
+			}
+			return nil
+		}
+	}}
+	write(t, root, "/cfg/a.json", "after\n")
+	write(t, root, "/cfg/ok.json", "after\n")
+	fc := func(p string) history.FileChange {
+		return history.FileChange{Path: p, Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}
+	}
+	if _, err := s.Append("project.edit", "x", nil); err != nil || loads != 0 {
+		t.Fatalf("append loaded guards: %d %v", loads, err)
+	}
+	bad, err := s.AppendOps("config.apply", "x", []history.FileChange{fc("/cfg/ok.json"), fc("/cfg/a.json")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, op := range map[string]func(string) (history.Event, error){"undo": s.Undo, "restore": s.Restore} {
+		if _, err := op(bad.ID); err == nil || !strings.Contains(err.Error(), "no enabled target produces it") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if read(t, root, "/cfg/ok.json") != "after\n" || read(t, root, "/cfg/a.json") != "after\n" {
+		t.Fatal("written although a path was refused")
+	}
+	good, err := s.AppendOps("config.apply", "x", []history.FileChange{fc("/cfg/ok.json")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Undo(good.ID); err != nil || read(t, root, "/cfg/ok.json") != "before\n" {
+		t.Fatalf("undo: %v", err)
+	}
+	if loads == 0 {
+		t.Fatal("guards never loaded")
+	}
+}
+
+// RestoreChecks refuse the restore of a whole event of their kind before
+// anything is written; other kinds are not asked.
+func TestRestoreChecksRefuse(t *testing.T) {
+	s, root, _ := kindStore(t)
+	asked := 0
+	s.RestoreChecks = map[string]func(history.Event) error{"config.": func(history.Event) error {
+		asked++
+		return errors.New("recorded without ops")
+	}}
+	write(t, root, "/cfg/a.json", "before\n")
+	ev, err := s.AppendOps("config.apply", "x", []history.FileChange{{Path: "/cfg/a.json", Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Restore(ev.ID); err == nil || !strings.Contains(err.Error(), "without ops") || asked != 1 {
+		t.Fatalf("restore: %v asked %d", err, asked)
+	}
+	if read(t, root, "/cfg/a.json") != "before\n" {
+		t.Fatal("written")
 	}
 }

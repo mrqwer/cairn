@@ -16,6 +16,17 @@ type Config struct {
 	Tasks     Tasks     `toml:"tasks"`
 	Agents    Agents    `toml:"agents"`
 	Knowledge Knowledge `toml:"knowledge"`
+	Confighub Confighub `toml:"confighub"`
+}
+
+// Confighub configures the config hub (cairn config).
+type Confighub struct {
+	// Tools limits which tools receive hub items; empty means every tool
+	// whose binary or config directory is found.
+	Tools []string `toml:"tools"`
+	// FollowRoots are directories (absolute or "~/") outside which a
+	// symlinked target file is never written through.
+	FollowRoots []string `toml:"follow_roots"`
 }
 
 // Knowledge configures where finish records are written for the

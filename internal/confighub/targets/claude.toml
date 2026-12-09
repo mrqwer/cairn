@@ -1,0 +1,150 @@
+# Claude Code. V = seen on the reference machine (2.1.336), U = unverified
+# (spec section 18) and disabled until checked.
+tool = "claude"
+binary = "claude"
+version_check = ["--version"]
+tested_versions = ["2.1.336"]
+# Settings that run a program or change what runs (spec 4, trust 12): a
+# command or script cairn would otherwise start unapproved, the
+# environment of every session (LD_PRELOAD, NODE_OPTIONS) and the plugins
+# Claude loads (their hooks and servers run code).
+exec_keys = ["statusLine.command", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper",
+  "env", "enabledPlugins", "extraKnownMarketplaces"]
+# Claude's own approvals (spec 3): never written by a setting.
+reserved_keys = ["enableAllProjectMcpServers", "enabledMcpjsonServers"]
+probes = [["mcp", "add-json", "--help"], ["mcp", "remove", "--help"]]
+
+[bases]
+claude = "{env:CLAUDE_CONFIG_DIR|{home}/.claude}"
+home = "{home}"
+project = "{repo}"
+
+[[targets]] # V
+kind = "context"
+scope = "user"
+base = "claude"
+path = "CLAUDE.md"
+format = "markdown"
+ownership = "block"
+enabled = true
+
+[[targets]] # V
+kind = "context"
+scope = "project"
+base = "project"
+path = "CLAUDE.md"
+format = "markdown"
+ownership = "block"
+enabled = true
+
+[[targets]] # U: rules/ and paths: frontmatter
+kind = "rule"
+scope = "user"
+base = "claude"
+path = "rules/{id}.md"
+format = "markdown"
+ownership = "file"
+shape = "claude-rule"
+enabled = false
+
+[[targets]] # V file, U flags (add-json / remove --scope), U env expansion
+kind = "mcp"
+scope = "user"
+base = "home"
+path = ".claude.json"
+key = "mcpServers.{id}"
+format = "native"
+ownership = "native"
+env_refs = "wrapper"
+shape = "claude-mcp"
+# Options first, then -- before the positional name and value.
+add = ["mcp", "add-json", "--scope", "user", "--", "{id}", "{json}"]
+remove = ["mcp", "remove", "--scope", "user", "--", "{id}"]
+enabled = false
+[targets.read_back]
+base = "home"
+path = ".claude.json"
+key = "mcpServers.{id}"
+
+[[targets]] # U: .mcp.json shape and type values
+kind = "mcp"
+scope = "project"
+base = "project"
+path = ".mcp.json"
+key = "mcpServers.{id}"
+format = "json"
+ownership = "entry"
+env_refs = "wrapper"
+shape = "claude-mcp"
+enabled = false
+
+[[targets]] # V
+kind = "skill"
+scope = "user"
+base = "claude"
+path = "skills/{id}"
+format = "dir"
+ownership = "file"
+enabled = true
+
+[[targets]] # U: commands/ frontmatter keys
+kind = "command"
+scope = "user"
+base = "claude"
+path = "commands/{id}.md"
+format = "markdown"
+ownership = "file"
+enabled = false
+
+[[targets]] # U: agents/ frontmatter keys
+kind = "agent"
+scope = "user"
+base = "claude"
+path = "agents/{id}.md"
+format = "markdown"
+ownership = "file"
+enabled = false
+
+[[targets]] # V
+kind = "hook"
+scope = "user"
+base = "claude"
+path = "settings.json"
+key = "hooks"
+format = "json"
+ownership = "entry"
+shape = "claude-hook"
+rewritten_by_tool = true
+enabled = true
+
+[[targets]] # V
+kind = "setting"
+scope = "user"
+base = "claude"
+path = "settings.json"
+key = "{id}"
+format = "json"
+ownership = "entry"
+rewritten_by_tool = true
+enabled = true
+
+# V verbs install/enable/disable (removal disables, uninstall is U). U: the
+# install argument carrying the approved source and marketplace as JSON
+# ({json}), and the read-back plugins.<id> = {enabled, source, marketplace}.
+# Stays disabled until both are verified: approval covers the source, so
+# the command must install exactly it and the read-back must show it.
+[[targets]]
+kind = "plugin"
+scope = "user"
+base = "claude"
+path = "plugins/installed_plugins.json"
+format = "native"
+ownership = "native"
+add = ["plugin", "install", "--", "{id}", "{json}"]
+enable = ["plugin", "enable", "--", "{id}"]
+remove = ["plugin", "disable", "--", "{id}"]
+enabled = false
+[targets.read_back]
+base = "claude"
+path = "plugins/installed_plugins.json"
+key = "plugins.{id}"

@@ -1,0 +1,95 @@
+# Codex CLI. V = seen on the reference machine (0.167.0), U = unverified
+# (spec section 18) and disabled until checked. No target for X/rules/*.rules:
+# they are command-approval policies, never context.
+tool = "codex"
+binary = "codex"
+version_check = ["--version"]
+tested_versions = ["0.167.0"]
+# notify runs a program; shell_environment_policy sets the environment of
+# every command Codex runs (LD_PRELOAD and the like).
+exec_keys = ["notify", "shell_environment_policy"]
+# Codex's own trust and hook state (spec 3): never written by a setting.
+reserved_keys = ["projects", "hooks"]
+probes = [["mcp", "list", "--help"], ["plugin", "--help"]]
+
+[bases]
+codex = "{env:CODEX_HOME|{home}/.codex}"
+project = "{repo}"
+
+[[targets]] # U: AGENTS.md as global context
+kind = "context"
+scope = "user"
+base = "codex"
+path = "AGENTS.md"
+format = "markdown"
+ownership = "block"
+context_max_bytes = 32768
+enabled = false
+
+[[targets]] # U: project_doc_max_bytes default; read by agy too
+kind = "context"
+scope = "project"
+base = "project"
+path = "AGENTS.md"
+format = "markdown"
+ownership = "block"
+context_max_bytes = 32768
+shared_with = ["agy"]
+enabled = false
+
+[[targets]] # V file, U env_vars / bearer_token_env_var
+kind = "mcp"
+scope = "user"
+base = "codex"
+path = "config.toml"
+key = "mcp_servers.{id}"
+format = "toml"
+ownership = "entry"
+env_refs = "wrapper"
+shape = "codex-mcp"
+rewritten_by_tool = true
+enabled = true
+
+[[targets]] # V
+kind = "skill"
+scope = "user"
+base = "codex"
+path = "skills/{id}"
+format = "dir"
+ownership = "file"
+enabled = true
+
+[[targets]] # U: prompts/ still read in 0.167
+kind = "command"
+scope = "user"
+base = "codex"
+path = "prompts/{id}.md"
+format = "markdown"
+ownership = "file"
+enabled = false
+
+[[targets]] # V
+kind = "setting"
+scope = "user"
+base = "codex"
+path = "config.toml"
+key = "{id}"
+format = "toml"
+ownership = "entry"
+rewritten_by_tool = true
+enabled = true
+
+[[targets]] # U: codex plugin subcommands, the {json} source argument and the read-back; disabled until verified
+kind = "plugin"
+scope = "user"
+base = "codex"
+path = "config.toml"
+format = "native"
+ownership = "native"
+add = ["plugin", "install", "--", "{id}", "{json}"]
+remove = ["plugin", "uninstall", "--", "{id}"]
+enabled = false
+[targets.read_back]
+base = "codex"
+path = "config.toml"
+key = "plugins.{id}"

@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -37,7 +38,11 @@ func newConfigCmd() *cobra.Command {
 			for _, e := range errs {
 				cmd.PrintErrf("%s: %s\n", e.Key, e.Msg)
 			}
-			if len(errs) > 0 {
+			hubOK, err := validateHub(cmd)
+			if err != nil {
+				return err
+			}
+			if len(errs) > 0 || !hubOK {
 				return errors.New("configuration is invalid")
 			}
 			cmd.Println("configuration ok")
@@ -49,6 +54,9 @@ func newConfigCmd() *cobra.Command {
 		Short: "Show the effective value of a key and the layer that set it",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.HasPrefix(args[0], "hub.") {
+				return explainHub(cmd, args[0])
+			}
 			cfg, prov, err := loadConfig()
 			if err != nil {
 				return err
@@ -61,5 +69,8 @@ func newConfigCmd() *cobra.Command {
 			return nil
 		},
 	})
+	cmd.AddCommand(newConfigInitCmd(), newConfigShowCmd(), newConfigStatusCmd(), newConfigDoctorCmd(),
+		newConfigDiffCmd(), newConfigApplyCmd(), newConfigRmCmd(), newConfigReleaseCmd(), newConfigExecCmd(),
+		newConfigTrustCmd(), newConfigUntrustCmd(), newConfigAdoptCmd(), newConfigDriftCmd())
 	return cmd
 }

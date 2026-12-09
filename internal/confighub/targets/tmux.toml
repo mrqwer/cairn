@@ -1,0 +1,17 @@
+# tmux snippet: cairn's own hub.conf, sourced from the generated cairn.conf.
+# U: `source-file -n` needs tmux 3.2 or newer (spec section 18).
+tool = "tmux"
+binary = "tmux"
+version_check = ["-V"]
+
+[bases]
+tmux = "{cairn_config}/tmux"
+
+[[targets]]
+kind = "snippet"
+scope = "user"
+base = "tmux"
+path = "hub.conf"
+format = "raw"
+ownership = "file"
+enabled = false

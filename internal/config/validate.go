@@ -42,7 +42,31 @@ func oneOf(key, val string, allowed ...string) *FieldError {
 
 // Validate checks value ranges and enumerations.
 func (c *Config) Validate() []FieldError {
-	return append(c.ValidateHost(), c.validateAgents()...)
+	errs := append(c.ValidateHost(), c.validateAgents()...)
+	return append(errs, c.validateConfighub()...)
+}
+
+// toolNameRe is the spelling of a tool name in confighub.tools.
+var toolNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+// validateConfighub checks the confighub keys.
+func (c *Config) validateConfighub() []FieldError {
+	var errs []FieldError
+	for _, t := range c.Confighub.Tools {
+		if !toolNameRe.MatchString(t) {
+			errs = append(errs, FieldError{"confighub.tools", fmt.Sprintf("%q must match [a-z0-9][a-z0-9_-]*", t)})
+		}
+	}
+	for _, r := range c.Confighub.FollowRoots {
+		p := r
+		if strings.HasPrefix(r, "~/") {
+			p = "/" + r[2:]
+		}
+		if msg := checkPath(p); msg != "" || p == "/" {
+			errs = append(errs, FieldError{"confighub.follow_roots", fmt.Sprintf("%q must be an absolute clean path or start with ~/", r)})
+		}
+	}
+	return errs
 }
 
 // validateAgents checks the tasks and agents keys.

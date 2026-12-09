@@ -1,26 +1,38 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"github.com/mrqwer/cairn/internal/ui"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mrqwer/cairn/internal/agents/index"
+	"github.com/mrqwer/cairn/internal/confighub"
 	"github.com/mrqwer/cairn/internal/history"
+	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
 func openHistory() (history.Store, error) {
+	return openHistoryCtx(context.Background())
+}
+
+// openHistoryCtx is openHistory whose lock waits end when ctx is done.
+func openHistoryCtx(ctx context.Context) (history.Store, error) {
 	dirs, err := xdg.Resolve(os.Getenv)
 	if err != nil {
 		return history.Store{}, err
 	}
-	return historyStore(dirs), nil
+	return historyStoreCtx(ctx, dirs), nil
 }
+
+// safeField is a one-line field of an event as printed: redacted, then
+// stripped of control characters.
+func safeField(s string) string { return ui.SafeLine(index.Redact(s)) }
 
 func newHistoryCmd() *cobra.Command {
 	var n int
@@ -54,10 +66,10 @@ func newHistoryCmd() *cobra.Command {
 				}
 				ts := e.TS.Local().Format("2006-01-02 15:04")
 				if styled {
-					_, _ = fmt.Fprintf(out, "%s  %s  %-16s %s%s\n", st.Bold(e.ID), st.Dim(ts), ui.SafeLine(e.Kind), ui.SafeLine(e.Summary), st.Dim(mark))
+					_, _ = fmt.Fprintf(out, "%s  %s  %-16s %s%s\n", st.Bold(e.ID), st.Dim(ts), safeField(e.Kind), safeField(e.Summary), st.Dim(mark))
 					continue
 				}
-				_, _ = fmt.Fprintf(out, "%s  %s  %-16s %s%s\n", e.ID, ts, ui.SafeLine(e.Kind), ui.SafeLine(e.Summary), mark)
+				_, _ = fmt.Fprintf(out, "%s  %s  %-16s %s%s\n", e.ID, ts, safeField(e.Kind), safeField(e.Summary), mark)
 			}
 			return nil
 		},
@@ -77,9 +89,13 @@ func newHistoryCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			_, _ = fmt.Fprintf(out, "%s  %s  %s  %s\n", e.ID, e.TS.Local().Format("2006-01-02 15:04:05"), ui.SafeLine(e.Kind), ui.SafeLine(e.Summary))
+			_, _ = fmt.Fprintf(out, "%s  %s  %s  %s\n", e.ID, e.TS.Local().Format("2006-01-02 15:04:05"), safeField(e.Kind), safeField(e.Summary))
+			// Snapshots are byte-exact in the 0600 history file and may hold
+			// the user's own tokens (in parts of a tool file cairn does not
+			// own): they are only ever printed redacted. The path is cairn's
+			// own record (still passed through SafeText).
 			for _, f := range e.Files {
-				_, _ = fmt.Fprint(out, ui.SafeText(history.Diff(f)))
+				_, _ = fmt.Fprint(out, ui.SafeText(history.RedactedDiff(f, index.Redact)))
 			}
 			return nil
 		},
@@ -88,19 +104,68 @@ func newHistoryCmd() *cobra.Command {
 		Short: "Put the files of an event back to the state it produced",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			s, err := openHistory()
+			s, err := openHistoryCtx(ctxOf(cmd))
 			if err != nil {
 				return err
+			}
+			restoring, _ := s.Get(args[0])
+			// A restore event has no per-entry ops: on a structured tool file
+			// it is final. Say so before writing.
+			if strings.HasPrefix(s.OriginKind(restoring), "config.") {
+				if dirs, err := xdg.Resolve(os.Getenv); err == nil {
+					he, ds, _ := hubHistoryEnv(dirs)
+					if confighub.RestoreIsFinal(he, ds, restoring) {
+						_, _ = fmt.Fprintln(cmd.OutOrStdout(), "note: this restore writes structured tool files whole; restore events on structured targets cannot be undone; re-apply the hub or restore the earlier event to go back")
+					}
+				}
 			}
 			e, err := s.Restore(args[0])
 			if err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "restored (event %s): %s\nRun: cairn apply   (config only; tmux was not changed)\n", e.ID, ui.SafeLine(e.Summary))
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "restored (event %s): %s\n%s\n", e.ID, ui.SafeLine(e.Summary), nextStep(restoring.Kind))
 			return nil
 		},
 	})
 	return cmd
+}
+
+// reportPartialUndo tells what an undo that did not finish cleanly did: the
+// undone files, the recorded undo event, a failed native step and the
+// targets left alone.
+func reportPartialUndo(cmd *cobra.Command, id string, e history.Event, partial *history.PartialError, native *history.NativeError) {
+	if e.ID != "" {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s\n", safeField(e.Summary))
+	}
+	w := cmd.ErrOrStderr()
+	if e.ID == "" && native != nil && partial == nil {
+		_, _ = fmt.Fprintf(w, "event %s is not undone: the tool's own undo step failed: %s\n", id, safeField(native.Err.Error()))
+		_, _ = fmt.Fprintf(w, "nothing was recorded; run cairn undo %s again once the tool works\n", id)
+		return
+	}
+	_, _ = fmt.Fprintf(w, "event %s is only partly undone\n", id)
+	for _, f := range e.Files {
+		_, _ = fmt.Fprintf(w, "  undone: %s\n", ui.SafeLine(f.Path))
+	}
+	if e.ID != "" {
+		_, _ = fmt.Fprintf(w, "the undo is recorded as event %s\n", e.ID)
+	}
+	if native != nil {
+		_, _ = fmt.Fprintf(w, "the tool's own undo step failed: %s\n", safeField(native.Err.Error()))
+	}
+	if partial != nil && len(partial.Refused) > 0 {
+		_, _ = fmt.Fprintln(w, "not undone:")
+		for _, c := range partial.Refused {
+			_, _ = fmt.Fprintf(w, "  %s\n", ui.SafeLine(c))
+		}
+	}
+	if partial != nil && len(partial.Conflicts) > 0 {
+		_, _ = fmt.Fprintln(w, "left alone because they changed after the event:")
+		for _, c := range partial.Conflicts {
+			_, _ = fmt.Fprintf(w, "  %s\n", safeField(c))
+		}
+	}
+	_, _ = fmt.Fprintf(w, "See: cairn history show %s; to put a target back, use: cairn history restore <id>\n", id)
 }
 
 func newUndoCmd() *cobra.Command {
@@ -111,10 +176,13 @@ func newUndoCmd() *cobra.Command {
 		Long: "Undo a config change (the latest one by default).\n\n" +
 			"Undoing a task new also removes its worktree (only when nothing in it is work) and its branch\n" +
 			"(only without new commits). --force lets ignored files in the worktree go as well (they are\n" +
-			"listed); with an already undone task new it retries that removal.",
+			"listed); with an already undone task new it retries that removal.\n\n" +
+			"Undoing a `config untrust` (or a `config rm` that revoked an approval) approves those items\n" +
+			"again at the content they were approved at: it names them and asks on a terminal, refuses\n" +
+			"without one (approval is never given by a script), and prints each approval it gave back.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			s, err := openHistory()
+			s, err := openHistoryCtx(ctxOf(cmd))
 			if err != nil {
 				return err
 			}
@@ -138,8 +206,31 @@ func newUndoCmd() *cobra.Command {
 				}
 			}
 			undoing, _ := s.Get(id)
+			// Undoing an untrust (or a rm that revoked an approval) approves
+			// again: never silently, and never off a terminal (approval is a
+			// human act, spec 12).
+			regrant := confighub.RegrantedByUndo(undoing)
+			if len(regrant) > 0 {
+				list := strings.Join(safeAll(regrant), ", ")
+				if !hubStdinTTY(cmd) {
+					return fmt.Errorf("undoing event %s gives approvals back (%s): that needs a terminal; nothing was undone", id, list)
+				}
+				ok, err := ask(ctxOf(cmd), cmd.InOrStdin(), out, "Undoing event "+id+" gives these approvals back: "+list+". Undo it?")
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return fmt.Errorf("not undone: event %s", id)
+				}
+			}
 			e, err := s.Undo(id)
+			var partial *history.PartialError
+			var native *history.NativeError
+			isPartial, isNative := errors.As(err, &partial), errors.As(err, &native)
 			switch {
+			case isPartial || isNative:
+				reportPartialUndo(cmd, id, e, partial, native)
+				return &ExitError{Code: 1}
 			case errors.Is(err, history.ErrAlreadyApplied):
 				if force && undoing.Kind == "task.new" {
 					afterTaskUndo(cmd, undoing, true)
@@ -156,7 +247,10 @@ func newUndoCmd() *cobra.Command {
 			case err != nil:
 				return err
 			}
-			_, _ = fmt.Fprintf(out, "%s\nRun: cairn apply   (config only; tmux was not changed)\n", ui.SafeLine(e.Summary))
+			_, _ = fmt.Fprintf(out, "%s\n%s\n", ui.SafeLine(e.Summary), nextStep(s.OriginKind(undoing)))
+			for _, k := range regrant {
+				_, _ = fmt.Fprintf(out, "approval given back: %s\n", safe(k))
+			}
 			if undoing.Kind == "task.new" {
 				afterTaskUndo(cmd, undoing, force)
 			}
@@ -172,4 +266,14 @@ func newUndoCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "for a task new: also remove ignored files in its worktree (listed)")
 	return cmd
+}
+
+// nextStep is the command that follows an undo or restore: the config hub's
+// events are re-applied with cairn config apply, every other kind with
+// cairn apply.
+func nextStep(kind string) string {
+	if strings.HasPrefix(kind, "config.") {
+		return "To apply the hub again: cairn config apply   (config only; tmux was not changed)"
+	}
+	return "Run: cairn apply   (config only; tmux was not changed)"
 }

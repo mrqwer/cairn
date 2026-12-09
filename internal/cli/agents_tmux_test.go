@@ -11,12 +11,17 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/agents/testtool"
+	"github.com/mrqwer/cairn/internal/confighub"
 )
 
 // TestMain lets the test binary act as cairn itself when an agent pane in a
 // real-tmux test runs "<self> agents pane <id>" (self is a wrapper script
 // setting cairnTestMainEnv).
 func TestMain(m *testing.M) {
+	testtool.MaybeRun()
+	// The running-tool scan never sees the machine's real processes.
+	confighub.SetRunningToolsForTest(func([]string) ([]string, error) { return nil, nil })
 	if os.Getenv(cairnTestMainEnv) == "1" {
 		cmd := NewRootCmd()
 		cmd.SetArgs(os.Args[1:])
@@ -33,6 +38,13 @@ func TestMain(m *testing.M) {
 	// Agent probes must never run a real tool: only fake tools, which
 	// tests name by absolute path, are found.
 	agentLookPath = func(name string) (string, error) {
+		if !filepath.IsAbs(name) {
+			return "", exec.ErrNotFound
+		}
+		return exec.LookPath(name)
+	}
+	// Hub doctor probes only find fake tools named by absolute path.
+	hubLookPath = func(name string) (string, error) {
 		if !filepath.IsAbs(name) {
 			return "", exec.ErrNotFound
 		}

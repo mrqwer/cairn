@@ -1,7 +1,8 @@
 //go:build e2e
 
 // Package e2e drives the built cairn binary against an isolated tmux server
-// (workspace tests; skipped without tmux) or without tmux (knowledge tests).
+// (workspace tests; skipped without tmux) or without tmux (knowledge and
+// confighub tests).
 // Every tmux command uses the private socket cairn-e2e-<pid> and a temporary
 // HOME, XDG and TMUX_TMPDIR; the default tmux server is only ever listed
 // (read-only) to prove it is left alone.
@@ -17,6 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mrqwer/cairn/internal/agents/testtool"
 )
 
 var (
@@ -26,6 +29,7 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	testtool.MaybeRun() // the confighub tests' fake claude and codex re-run this binary
 	os.Exit(run(m))
 }
 

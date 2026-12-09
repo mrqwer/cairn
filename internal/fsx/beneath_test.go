@@ -327,3 +327,57 @@ func TestWriteAtomicBeneathDropsSpecialBits(t *testing.T) {
 		t.Fatalf("mode %v err %v, want -rw-r-----", st.Mode(), err)
 	}
 }
+
+// RemoveEmptyDirBeneath removes an empty directory only: a non-empty one,
+// a file and a symlink are left alone; a missing one is not an error.
+func TestRemoveEmptyDirBeneath(t *testing.T) {
+	base := t.TempDir()
+	for _, d := range []string{"empty", "full"} {
+		if err := os.MkdirAll(filepath.Join(base, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(base, "full", "x"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "file"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "empty"), filepath.Join(base, "link")); err != nil {
+		t.Fatal(err)
+	}
+	r := fsx.Root{}
+	if err := r.RemoveEmptyDirBeneath(base, "empty"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(base, "empty")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("empty dir kept: %v", err)
+	}
+	if err := r.RemoveEmptyDirBeneath(base, "missing/x"); err != nil {
+		t.Fatalf("missing: %v", err)
+	}
+	for _, rel := range []string{"full", "file", "link"} {
+		if err := r.RemoveEmptyDirBeneath(base, rel); err == nil {
+			t.Fatalf("%s removed", rel)
+		}
+		if _, err := os.Lstat(filepath.Join(base, rel)); err != nil {
+			t.Fatalf("%s gone: %v", rel, err)
+		}
+	}
+}
+
+func TestCreateExclusiveBeneathDirsMode(t *testing.T) {
+	base := t.TempDir()
+	if err := (fsx.Root{}).CreateExclusiveBeneathDirs(base, "a/b/f", []byte("x"), 0o600, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for rel, want := range map[string]os.FileMode{"a": 0o700, "a/b": 0o700, "a/b/f": 0o600} {
+		st, err := os.Stat(filepath.Join(base, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm() != want {
+			t.Errorf("%s: %o, want %o", rel, st.Mode().Perm(), want)
+		}
+	}
+}

@@ -1,0 +1,2 @@
+== user hooks.json#notify ==
+unsupported: not verified on this install, run cairn config doctor

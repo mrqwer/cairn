@@ -1,0 +1,16 @@
+{
+  "model": "opus",
+  "mcpServers": {
+    "alpha": {
+      "command": "old"
+    }
+  },
+  "permissions": {
+    "allow": [
+      "Bash(ls)"
+    ]
+  },
+  "env": {},
+  "ключ": "значение",
+  "z": true
+}
