@@ -173,12 +173,55 @@ func nvidiaChecks(ctx context.Context, n config.Nvidia, sys detect.System, inv *
 	return gpu.NvidiaChecks(n, sys, sysRoot, inv, freeBytesOf, func() (uint64, error) { return vramOf(ctx) })
 }
 
-type jsonResult struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Status   string `json:"status"`
-	Evidence string `json:"evidence"`
-	Fix      string `json:"fix"`
+// doctorResults assembles the doctor checks of scope ("" = every section)
+// and runs them; socket is the tmux server the workspace checks read. Only
+// a failure to build the host checks is an error: another section that
+// cannot be built is reported as one critical check. view.Env.Doctor is
+// this function.
+func doctorResults(ctx context.Context, socket, scope string) ([]doctor.Result, error) {
+	var checks []doctor.Check
+	if scope == "" || scope == "host" {
+		hc, err := hostChecks(ctx)
+		if err != nil {
+			return nil, err
+		}
+		checks = append(checks, hc...)
+	}
+	if scope == "" || scope == "workspace" {
+		wc, err := workspaceChecks(ctx, socket)
+		if err != nil {
+			wc = []doctor.Check{wsdoctor.Failed(wsdoctor.IDConfig, "Workspace config", doctor.Crit, err)}
+		}
+		checks = append(checks, wc...)
+	}
+	if scope == "" || scope == "agents" {
+		ac, err := agentsChecks(ctx)
+		if err != nil {
+			ac = []doctor.Check{check{"agents.config", "Agent adapters", func(context.Context) doctor.Result {
+				return doctor.Result{Status: doctor.Crit, Evidence: err.Error()}
+			}}}
+		}
+		checks = append(checks, ac...)
+	}
+	if scope == "" || scope == "confighub" {
+		cc, err := confighubChecks(ctx)
+		if err != nil {
+			cc = []doctor.Check{check{"confighub.hub", "Config hub", func(context.Context) doctor.Result {
+				return doctor.Result{Status: doctor.Crit, Evidence: err.Error()}
+			}}}
+		}
+		checks = append(checks, cc...)
+	}
+	if scope == "" || scope == "knowledge" {
+		kc, err := knowledgeChecks(ctx)
+		if err != nil {
+			kc = []doctor.Check{check{IDKnowledgeRoot, "Knowledge root", func(context.Context) doctor.Result {
+				return doctor.Result{Status: doctor.Crit, Evidence: err.Error()}
+			}}}
+		}
+		checks = append(checks, kc...)
+	}
+	return doctor.Run(ctx, checks), nil
 }
 
 func newDoctorCmd() *cobra.Command {
@@ -195,49 +238,11 @@ func newDoctorCmd() *cobra.Command {
 				scope = args[0]
 				title += " · " + scope
 			}
-			var checks []doctor.Check
-			if scope == "" || scope == "host" {
-				hc, err := hostChecks(cmd.Context())
-				if err != nil {
-					return err
-				}
-				checks = append(checks, hc...)
+			rs, err := doctorResults(ctx, socketName(cmd), scope)
+			if err != nil {
+				return err
 			}
-			if scope == "" || scope == "workspace" {
-				wc, err := workspaceChecks(ctx, socketName(cmd))
-				if err != nil {
-					wc = []doctor.Check{wsdoctor.Failed(wsdoctor.IDConfig, "Workspace config", doctor.Crit, err)}
-				}
-				checks = append(checks, wc...)
-			}
-			if scope == "" || scope == "agents" {
-				ac, err := agentsChecks(ctx)
-				if err != nil {
-					ac = []doctor.Check{check{"agents.config", "Agent adapters", func(context.Context) doctor.Result {
-						return doctor.Result{Status: doctor.Crit, Evidence: err.Error()}
-					}}}
-				}
-				checks = append(checks, ac...)
-			}
-			if scope == "" || scope == "confighub" {
-				cc, err := confighubChecks(ctx)
-				if err != nil {
-					cc = []doctor.Check{check{"confighub.hub", "Config hub", func(context.Context) doctor.Result {
-						return doctor.Result{Status: doctor.Crit, Evidence: err.Error()}
-					}}}
-				}
-				checks = append(checks, cc...)
-			}
-			if scope == "" || scope == "knowledge" {
-				kc, err := knowledgeChecks(ctx)
-				if err != nil {
-					kc = []doctor.Check{check{IDKnowledgeRoot, "Knowledge root", func(context.Context) doctor.Result {
-						return doctor.Result{Status: doctor.Crit, Evidence: err.Error()}
-					}}}
-				}
-				checks = append(checks, kc...)
-			}
-			return renderDoctor(cmd, doctor.Run(ctx, checks), asJSON, title)
+			return renderDoctor(cmd, rs, asJSON, title)
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print results as JSON")

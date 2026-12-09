@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/internal/view"
 )
 
 const applyHub = "version = 1\n[context.base]\ntools = [\"claude\"]\n[skill.review]\ntools = [\"claude\"]\n"
@@ -579,14 +580,14 @@ func TestFinishApplyExitMapping(t *testing.T) {
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
 	o := &applyOpts{}
-	view := hubStatusJSON{}
-	if err := finishApply(cmd, o, view, confighub.Result{Interrupted: true}, false, true); hubExit(err) != 130 {
+	planView := view.HubStatusJSON{}
+	if err := finishApply(cmd, o, planView, confighub.Result{Interrupted: true}, false, true); hubExit(err) != 130 {
 		t.Fatalf("interrupted: %v", err)
 	}
-	if err := finishApply(cmd, o, view, confighub.Result{Skipped: []confighub.Rendering{{Path: "/x", State: "edited"}}}, false, false); hubExit(err) != 4 {
+	if err := finishApply(cmd, o, planView, confighub.Result{Skipped: []confighub.Rendering{{Path: "/x", State: "edited"}}}, false, false); hubExit(err) != 4 {
 		t.Fatalf("skipped: %v", err)
 	}
-	if err := finishApply(cmd, o, view, confighub.Result{}, true, false); err != nil {
+	if err := finishApply(cmd, o, planView, confighub.Result{}, true, false); err != nil {
 		t.Fatalf("unchanged: %v", err)
 	}
 }

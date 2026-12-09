@@ -14,6 +14,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/knowledge"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 )
 
 // safeError prints its message through ui.SafeLine (errors echo user input:
@@ -136,7 +137,7 @@ func readCopy(path string) ([]byte, error) {
 // success or no-op, named in the error otherwise.
 func commitKnowledge(cmd *cobra.Command, e *knowledgeEnv, c knowledge.Change, expect []byte, kept string, asJSON bool, extra []string) error {
 	out := cmd.OutOrStdout()
-	ed, err := e.store.Prepare(cmd.Context(), c)
+	ed, err := e.Store.Prepare(cmd.Context(), c)
 	if err != nil {
 		return withKept(err, kept)
 	}
@@ -144,7 +145,7 @@ func commitKnowledge(cmd *cobra.Command, e *knowledgeEnv, c knowledge.Change, ex
 		return withKept(fmt.Errorf("%s: %w while the editor was open; nothing written", ed.Ref, knowledge.ErrChanged), kept)
 	}
 	res := knowledgeWriteJSON{Verb: c.Verb, Ref: ed.Ref, Messages: append([]string{}, ed.Messages...), Checks: extra}
-	_, err = e.store.Apply(cmd.Context(), ed, e.hist)
+	_, err = e.Store.Apply(cmd.Context(), ed, e.hist)
 	switch {
 	case errors.Is(err, knowledge.ErrUnchanged):
 		if kept != "" {
@@ -235,7 +236,7 @@ func newKnowledgeAddCmd() *cobra.Command {
 			}
 			if project == "" {
 				if cwd, err := os.Getwd(); err == nil {
-					if p, ok := knowledge.ProjectOfDir(knowledgeProjects(e.ws), cwd); ok {
+					if p, ok := knowledge.ProjectOfDir(view.KnowledgeProjects(e.WS, wsRoot), cwd); ok {
 						project = p.ID
 					}
 				}
@@ -257,14 +258,14 @@ func newKnowledgeAddCmd() *cobra.Command {
 				}
 			default:
 				// Refuse a bad --type, --path or --project before the user writes.
-				if _, err := e.store.Prepare(cmd.Context(), knowledge.Change{
+				if _, err := e.Store.Prepare(cmd.Context(), knowledge.Change{
 					Verb: knowledge.VerbAdd, Title: title, Type: typ, Project: project, Task: task_, Path: path,
 					Body: "x\n", Tags: tags, Conversations: convs,
 				}); err != nil {
 					return safeErr(err)
 				}
 				tpl := addTemplate(title)
-				if kept, err = editCopyPath(e.store.EditDir, "add-"+title, []byte(tpl)); err != nil {
+				if kept, err = editCopyPath(e.Store.EditDir, "add-"+title, []byte(tpl)); err != nil {
 					return safeErr(err)
 				}
 				argv := append(editorArgv(), kept)
@@ -346,7 +347,7 @@ func newKnowledgeEditCmd() *cobra.Command {
 			if err != nil {
 				return safeErr(err)
 			}
-			raw, n, err := e.store.Raw(cmd.Context(), args[0])
+			raw, n, err := e.Store.Raw(cmd.Context(), args[0])
 			if err != nil {
 				return safeErr(err)
 			}
@@ -356,7 +357,7 @@ func newKnowledgeEditCmd() *cobra.Command {
 			}
 			// The lock is not held while the editor runs; Apply compares the
 			// note with what was read here.
-			kept, err := editCopyPath(e.store.EditDir, name, raw)
+			kept, err := editCopyPath(e.Store.EditDir, name, raw)
 			if err != nil {
 				return safeErr(err)
 			}
@@ -418,7 +419,7 @@ func newKnowledgeRmCmd() *cobra.Command {
 			if err != nil {
 				return safeErr(err)
 			}
-			raw, n, err := e.store.Raw(cmd.Context(), args[0])
+			raw, n, err := e.Store.Raw(cmd.Context(), args[0])
 			if err != nil {
 				return safeErr(err)
 			}
@@ -455,7 +456,7 @@ func newKnowledgeAdoptCmd() *cobra.Command {
 			if err != nil {
 				return safeErr(err)
 			}
-			raw, n, err := e.store.Raw(cmd.Context(), args[0])
+			raw, n, err := e.Store.Raw(cmd.Context(), args[0])
 			if err != nil {
 				return safeErr(err)
 			}

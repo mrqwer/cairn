@@ -8,6 +8,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/doctor"
 	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/tmux"
@@ -23,12 +24,18 @@ type Env struct {
 	// Socket is the tmux server (-L name); "" is tmux's default server.
 	Socket  string
 	NewTmux func(socket string) (Tmux, error)
-	// UsageRunner and UsageLookPath run and find ccusage.
+	// UsageRunner and UsageLookPath run and find ccusage. Usage calls
+	// them only for a conversation with a session id whose tool reads its
+	// usage from ccusage; a nil one then panics, so set both for Usage.
 	UsageRunner   execx.Runner
 	UsageLookPath func(string) (string, error)
 	// HubLookPath finds the AI tools the config hub renders for.
 	HubLookPath func(string) (string, error)
 	Now         func() time.Time
+	// Doctor runs the doctor checks of scope ("" = all, else host,
+	// workspace, agents, knowledge or confighub) on Socket's tmux server.
+	// The cli owns the checks (they reach the host through its seams).
+	Doctor func(ctx context.Context, scope string) ([]doctor.Result, error)
 }
 
 // Tmux is the part of a tmux client the read models use.

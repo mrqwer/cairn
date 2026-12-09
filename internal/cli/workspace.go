@@ -231,7 +231,7 @@ func hubHistoryEnv(d xdg.Dirs) (confighub.Env, []confighub.Descriptor, error) {
 	var hints []string
 	e := confighub.Env{XDG: d, Getenv: os.Getenv, LookPath: hubLookPath, Now: time.Now}
 	if cfg, _, err := config.Load(wsRoot, d, os.Getenv); err == nil {
-		e.Profile, e.Tools, e.FollowRoots = cfg.Profile, cfg.Confighub.Tools, hubFollowRoots(cfg, d)
+		e.Profile, e.Tools, e.FollowRoots = cfg.Profile, cfg.Confighub.Tools, view.HubFollowRoots(cfg, d)
 	}
 	ps, lerrs, err := workspace.Load(wsRoot, d)
 	if err != nil {

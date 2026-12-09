@@ -12,6 +12,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/confighub"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 )
 
 type adoptOpts struct {
@@ -92,17 +93,17 @@ func runAdopt(cmd *cobra.Command, o *adoptOpts) error {
 	if err != nil {
 		return hubFail(err)
 	}
-	if err := he.requireProject(o.project); err != nil {
+	if err := he.RequireProject(o.project); err != nil {
 		return err
 	}
-	if he.hub.Broken {
+	if he.Hub.Broken {
 		planProblems(cmd, he, confighub.Plan{}, false)
 		return hubFail(confighub.ErrHubInvalid)
 	}
 	if o.from != "" {
 		return runCaptureBack(cmd, he, o)
 	}
-	found, skipped, err := confighub.Scan(ctx, he.hub, confighub.Filter{Tools: o.tools, Project: o.project})
+	found, skipped, err := confighub.Scan(ctx, he.Hub, confighub.Filter{Tools: o.tools, Project: o.project})
 	if err != nil {
 		if ctx.Err() != nil {
 			return hubInterrupted(cmd)
@@ -116,7 +117,7 @@ func runAdopt(cmd *cobra.Command, o *adoptOpts) error {
 				return nil
 			}
 		}
-		return fmt.Errorf("nothing found as %s (names are tool:kind.id; see: cairn config adopt)", safe(o.show))
+		return fmt.Errorf("nothing found as %s (names are tool:kind.id; see: cairn config adopt)", view.Safe(o.show))
 	}
 	tty := hubStdinTTY(cmd) && !o.asJSON
 	if len(o.items) == 0 {
@@ -143,7 +144,7 @@ func runAdopt(cmd *cobra.Command, o *adoptOpts) error {
 		}
 		return nil
 	}
-	res, err := confighub.Adopt(ctx, he.hub, found, choices, historyStoreCtx(ctx, he.dirs))
+	res, err := confighub.Adopt(ctx, he.Hub, found, choices, historyStoreCtx(ctx, he.Dirs))
 	if err != nil {
 		if res.Interrupted || ctx.Err() != nil {
 			return hubInterrupted(cmd)
@@ -165,7 +166,7 @@ func adoptChoices(cmd *cobra.Command, o *adoptOpts, found []confighub.Found, tty
 				tool, ref = "", s
 			}
 			if _, err := confighub.ParseRef(ref); err != nil {
-				return nil, errors.New(safe(err.Error()))
+				return nil, errors.New(view.Safe(err.Error()))
 			}
 			want = append(want, confighub.Choice{Tool: tool, Ref: ref})
 		}
@@ -213,20 +214,20 @@ func adoptChoices(cmd *cobra.Command, o *adoptOpts, found []confighub.Found, tty
 func askAdopt(cmd *cobra.Command, in io.Reader, f confighub.Found) (bool, error) {
 	if f.Executable {
 		cmd.Print("this runs code:\n" + ui.SafeText(confighub.AdoptPrompt(f)))
-		return ask(ctxOf(cmd), in, cmd.OutOrStdout(), "Adopt "+safe(f.Name())+" and trust it at exactly this content?")
+		return ask(ctxOf(cmd), in, cmd.OutOrStdout(), "Adopt "+view.Safe(f.Name())+" and trust it at exactly this content?")
 	}
-	return ask(ctxOf(cmd), in, cmd.OutOrStdout(), "Adopt "+safe(f.Name())+" ("+ui.SafeLine(f.Path)+")?")
+	return ask(ctxOf(cmd), in, cmd.OutOrStdout(), "Adopt "+view.Safe(f.Name())+" ("+ui.SafeLine(f.Path)+")?")
 }
 
 func adoptList(found []confighub.Found, skipped []confighub.Skipped) adoptListJSON {
 	out := adoptListJSON{Found: []foundJSON{}, Skipped: []confighub.Skipped{}}
 	for _, f := range found {
-		out.Found = append(out.Found, foundJSON{Name: safe(f.Name()), Tool: safe(f.Tool), Kind: safe(f.Kind), ID: safe(f.ID),
-			Ref: safe(f.Ref()), Path: ui.SafeLine(f.Path), Key: safe(f.Key), Verdict: safe(f.Verdict), Detail: safe(f.Detail),
+		out.Found = append(out.Found, foundJSON{Name: view.Safe(f.Name()), Tool: view.Safe(f.Tool), Kind: view.Safe(f.Kind), ID: view.Safe(f.ID),
+			Ref: view.Safe(f.Ref()), Path: ui.SafeLine(f.Path), Key: view.Safe(f.Key), Verdict: view.Safe(f.Verdict), Detail: view.Safe(f.Detail),
 			Executable: f.Executable})
 	}
 	for _, s := range skipped {
-		out.Skipped = append(out.Skipped, confighub.Skipped{Path: ui.SafeLine(s.Path), Reason: safe(s.Reason), Fix: ui.SafeLine(s.Fix)})
+		out.Skipped = append(out.Skipped, confighub.Skipped{Path: ui.SafeLine(s.Path), Reason: view.Safe(s.Reason), Fix: ui.SafeLine(s.Fix)})
 	}
 	return out
 }
@@ -234,16 +235,16 @@ func adoptList(found []confighub.Found, skipped []confighub.Skipped) adoptListJS
 func printFound(cmd *cobra.Command, found []confighub.Found, skipped []confighub.Skipped) {
 	n := 0
 	for _, f := range found {
-		cmd.Println(strings.TrimRight(fmt.Sprintf("%s  %s  %s", safe(f.Verdict), safe(f.Name()), ui.SafeLine(targetText(f.Path, f.Key))), " "))
+		cmd.Println(strings.TrimRight(fmt.Sprintf("%s  %s  %s", view.Safe(f.Verdict), view.Safe(f.Name()), ui.SafeLine(targetText(f.Path, f.Key))), " "))
 		if f.Detail != "" {
-			cmd.Printf("  %s\n", safe(f.Detail))
+			cmd.Printf("  %s\n", view.Safe(f.Detail))
 		}
 		if f.Adoptable() {
 			n++
 		}
 	}
 	for _, s := range skipped {
-		cmd.Printf("skipped  %s  %s\n", ui.SafeLine(s.Path), safe(s.Reason))
+		cmd.Printf("skipped  %s  %s\n", ui.SafeLine(s.Path), view.Safe(s.Reason))
 	}
 	wrapped := 0
 	for _, f := range found {
@@ -265,12 +266,12 @@ func printFound(cmd *cobra.Command, found []confighub.Found, skipped []confighub
 
 func finishAdopt(cmd *cobra.Command, o *adoptOpts, res confighub.Result) error {
 	for _, w := range res.Warnings {
-		cmd.PrintErrln("warning: " + safe(w))
+		cmd.PrintErrln("warning: " + view.Safe(w))
 	}
 	if o.asJSON {
-		out := adoptResultJSON{Adopted: cleanRenderings(res.Written), Warnings: []string{}, Event: safe(res.Event.ID)}
+		out := adoptResultJSON{Adopted: view.CleanRenderings(res.Written), Warnings: []string{}, Event: view.Safe(res.Event.ID)}
 		for _, w := range res.Warnings {
-			out.Warnings = append(out.Warnings, safe(w))
+			out.Warnings = append(out.Warnings, view.Safe(w))
 		}
 		return writeJSON(cmd.OutOrStdout(), out)
 	}
@@ -281,7 +282,7 @@ func finishAdopt(cmd *cobra.Command, o *adoptOpts, res confighub.Result) error {
 		}
 	}
 	if res.Event.ID != "" {
-		cmd.Printf("recorded as %s; to go back: cairn undo\n", safe(res.Event.ID))
+		cmd.Printf("recorded as %s; to go back: cairn undo\n", view.Safe(res.Event.ID))
 	}
 	return nil
 }
@@ -289,7 +290,7 @@ func finishAdopt(cmd *cobra.Command, o *adoptOpts, res confighub.Result) error {
 // runCaptureBack is `config adopt --from <path>`.
 func runCaptureBack(cmd *cobra.Command, he *hubEnv, o *adoptOpts) error {
 	ctx := ctxOf(cmd)
-	path := he.absTarget(o.from)
+	path := absTarget(he, o.from)
 	if len(o.items) > 0 || o.show != "" {
 		return errors.New("--from takes no --item or --show")
 	}
@@ -308,7 +309,7 @@ func runCaptureBack(cmd *cobra.Command, he *hubEnv, o *adoptOpts) error {
 			return nil
 		}
 	}
-	res, err := confighub.CaptureBack(ctx, he.hub, path, historyStoreCtx(ctx, he.dirs))
+	res, err := confighub.CaptureBack(ctx, he.Hub, path, historyStoreCtx(ctx, he.Dirs))
 	if errors.Is(err, confighub.ErrUnchanged) {
 		if o.asJSON {
 			return writeJSON(cmd.OutOrStdout(), adoptResultJSON{Adopted: []confighub.Rendering{}, Warnings: []string{}})
@@ -323,12 +324,12 @@ func runCaptureBack(cmd *cobra.Command, he *hubEnv, o *adoptOpts) error {
 		return hubFail(err)
 	}
 	if o.asJSON {
-		return writeJSON(cmd.OutOrStdout(), adoptResultJSON{Adopted: cleanRenderings(res.Written), Warnings: []string{}, Event: safe(res.Event.ID)})
+		return writeJSON(cmd.OutOrStdout(), adoptResultJSON{Adopted: view.CleanRenderings(res.Written), Warnings: []string{}, Event: view.Safe(res.Event.ID)})
 	}
 	for _, r := range res.Written {
-		cmd.Printf("captured %s into the hub (%s)\n", ui.SafeLine(targetText(r.Path, r.Key)), safe(r.State))
+		cmd.Printf("captured %s into the hub (%s)\n", ui.SafeLine(targetText(r.Path, r.Key)), view.Safe(r.State))
 	}
-	cmd.Printf("recorded as %s; to go back: cairn undo\n", safe(res.Event.ID))
+	cmd.Printf("recorded as %s; to go back: cairn undo\n", view.Safe(res.Event.ID))
 	return nil
 }
 
@@ -348,7 +349,7 @@ func newConfigDriftCmd() *cobra.Command {
 			if err != nil {
 				return hubFail(err)
 			}
-			rep, err := confighub.Drift(ctxOf(cmd), he.hub)
+			rep, err := confighub.Drift(ctxOf(cmd), he.Hub)
 			if err != nil {
 				if ctxOf(cmd).Err() != nil {
 					return hubInterrupted(cmd)
@@ -375,7 +376,7 @@ func newConfigDriftCmd() *cobra.Command {
 
 func printDrift(cmd *cobra.Command, rep confighub.DriftReport) {
 	for _, w := range rep.Warnings {
-		cmd.PrintErrln("warning: " + safe(w))
+		cmd.PrintErrln("warning: " + view.Safe(w))
 	}
 	for _, s := range rep.Sections {
 		cmd.Printf("section %s differs between %s\n", s.ID, strings.Join(s.Tools, " and "))

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -16,6 +15,7 @@ import (
 	"github.com/mrqwer/cairn/internal/confighub/mdblock"
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 )
 
 // hubStdinTTY reports whether cmd's standard input is a terminal that can
@@ -63,7 +63,7 @@ func (a cliApprover) Confirm(ctx context.Context, q string) (bool, error) {
 // characters and redacted, and that still unwraps to the engine's error.
 type redactedError struct{ err error }
 
-func (e redactedError) Error() string { return safe(e.err.Error()) }
+func (e redactedError) Error() string { return view.Safe(e.err.Error()) }
 func (e redactedError) Unwrap() error { return e.err }
 
 func hubFail(err error) error {
@@ -109,9 +109,9 @@ func (o *applyOpts) flags(cmd *cobra.Command, apply bool) {
 }
 
 // absTarget is p as the absolute path a plan names ("~/" expanded).
-func (he *hubEnv) absTarget(p string) string {
+func absTarget(he *hubEnv, p string) string {
 	if rest, ok := strings.CutPrefix(p, "~/"); ok {
-		p = filepath.Join(he.dirs.Home, rest)
+		p = filepath.Join(he.Dirs.Home, rest)
 	}
 	if abs, err := filepath.Abs(p); err == nil {
 		p = abs
@@ -119,8 +119,8 @@ func (he *hubEnv) absTarget(p string) string {
 	return filepath.Clean(p)
 }
 
-func (he *hubEnv) hasItem(ref confighub.Ref) bool {
-	for _, it := range he.hub.Items {
+func hasItem(he *hubEnv, ref confighub.Ref) bool {
+	for _, it := range he.Hub.Items {
 		if it.Ref.String() == ref.String() {
 			return true
 		}
@@ -128,13 +128,13 @@ func (he *hubEnv) hasItem(ref confighub.Ref) bool {
 	return false
 }
 
-func (he *hubEnv) parseItem(s string) (confighub.Ref, error) {
+func parseItem(he *hubEnv, s string) (confighub.Ref, error) {
 	ref, err := confighub.ParseRef(s)
 	if err != nil {
-		return ref, errors.New(safe(err.Error()))
+		return ref, errors.New(view.Safe(err.Error()))
 	}
-	if !he.hasItem(ref) {
-		return ref, fmt.Errorf("no item %s in the hub (see: cairn config show)", safe(s))
+	if !hasItem(he, ref) {
+		return ref, fmt.Errorf("no item %s in the hub (see: cairn config show)", view.Safe(s))
 	}
 	return ref, nil
 }
@@ -144,23 +144,23 @@ func (he *hubEnv) parseItem(s string) (confighub.Ref, error) {
 func (o *applyOpts) filter(he *hubEnv) (confighub.Filter, []string, error) {
 	f := confighub.Filter{Project: o.project, PruneAll: o.pruneAll, Tools: slices.Clone(o.tools), NoOrphans: len(o.targets) > 0}
 	for _, s := range o.items {
-		ref, err := he.parseItem(s)
+		ref, err := parseItem(he, s)
 		if err != nil {
 			return f, nil, err
 		}
 		f.Items = append(f.Items, ref)
 	}
 	for _, t := range o.tools {
-		if he.env.KnownTool != nil && !he.env.KnownTool(t) {
-			return f, nil, fmt.Errorf("unknown tool %s", safe(t))
+		if he.Env.KnownTool != nil && !he.Env.KnownTool(t) {
+			return f, nil, fmt.Errorf("unknown tool %s", view.Safe(t))
 		}
 	}
 	for _, p := range o.overwrite {
-		f.Overwrite = append(f.Overwrite, he.absTarget(p))
+		f.Overwrite = append(f.Overwrite, absTarget(he, p))
 	}
 	var targets []string
 	for _, p := range o.targets {
-		targets = append(targets, he.absTarget(p))
+		targets = append(targets, absTarget(he, p))
 	}
 	return f, targets, nil
 }
@@ -209,12 +209,6 @@ func narrow(p confighub.Plan, targets []string) (confighub.Plan, error) {
 	return p, nil
 }
 
-// hubSame reports a state with nothing to change: in sync, or a file
-// released after a whole adoption (left as it is).
-func hubSame(state string) bool {
-	return state == confighub.StateInSync || state == confighub.StateReleased
-}
-
 func hubActionable(s confighub.Step) bool {
 	switch s.Action {
 	case confighub.ActionWrite, confighub.ActionRemove, confighub.ActionRelease, confighub.ActionNative:
@@ -232,19 +226,16 @@ func targetText(path, key string) string {
 
 // planProblems prints the hub's and the plan's problems (once each) to
 // stderr and reports the problems for JSON and whether one is an error.
-func planProblems(cmd *cobra.Command, he *hubEnv, p confighub.Plan, quiet bool) ([]problemJSON, bool) {
-	probs := append(append([]confighub.Problem{}, he.problems...), p.Problems...)
-	sort.SliceStable(probs, func(i, j int) bool { return probs[i].String() < probs[j].String() })
-	probs = slices.Compact(probs)
+func planProblems(cmd *cobra.Command, he *hubEnv, p confighub.Plan, quiet bool) ([]view.ProblemJSON, bool) {
+	probs := view.MergeProblems(he.Problems, p.Problems)
 	hasErr := false
-	pj := []problemJSON{}
 	for _, pr := range probs {
 		hasErr = hasErr || !pr.Warn
-		pj = append(pj, problemJSON{File: safe(pr.File), Line: pr.Line, Msg: safe(pr.Msg), Warn: pr.Warn})
 		if !quiet {
 			cmd.PrintErrln(problemText(pr))
 		}
 	}
+	pj := view.ProblemsJSON(probs)
 	return pj, hasErr
 }
 
@@ -256,7 +247,7 @@ func printPlan(cmd *cobra.Command, p confighub.Plan, rep confighub.Report, quiet
 	for _, it := range rep.Items {
 		for _, r := range it.Renderings {
 			counts[r.State]++
-			if hubSame(r.State) {
+			if view.HubSame(r.State) {
 				continue
 			}
 			differs = true
@@ -323,7 +314,7 @@ func buildApplyPlan(cmd *cobra.Command, o *applyOpts, item string) (*hubEnv, con
 	if err != nil {
 		return nil, confighub.Plan{}, hubFail(err)
 	}
-	if err := he.requireProject(o.project); err != nil {
+	if err := he.RequireProject(o.project); err != nil {
 		return nil, confighub.Plan{}, err
 	}
 	if item != "" {
@@ -337,7 +328,7 @@ func buildApplyPlan(cmd *cobra.Command, o *applyOpts, item string) (*hubEnv, con
 	if err != nil {
 		return nil, confighub.Plan{}, err
 	}
-	p, err := confighub.BuildPlan(ctxOf(cmd), he.hub, f)
+	p, err := confighub.BuildPlan(ctxOf(cmd), he.Hub, f)
 	if err != nil {
 		if ctxOf(cmd).Err() != nil {
 			return nil, p, hubInterrupted(cmd)
@@ -353,29 +344,6 @@ func buildApplyPlan(cmd *cobra.Command, o *applyOpts, item string) (*hubEnv, con
 		return nil, p, err
 	}
 	return he, p, nil
-}
-
-type applyJSON struct {
-	Plan        *hubStatusJSON        `json:"plan,omitempty"`
-	Written     []confighub.Rendering `json:"written"`
-	Skipped     []confighub.Rendering `json:"skipped"`
-	Warnings    []string              `json:"warnings"`
-	Event       string                `json:"event"`
-	Interrupted bool                  `json:"interrupted"`
-	Unchanged   bool                  `json:"unchanged"`
-}
-
-func cleanRenderings(rs []confighub.Rendering) []confighub.Rendering {
-	out := []confighub.Rendering{}
-	for _, r := range rs {
-		for _, f := range []*string{&r.Tool, &r.Scope, &r.Key, &r.Ownership, &r.State} {
-			*f = safe(*f)
-		}
-		r.Path, r.Fix = ui.SafeLine(r.Path), ui.SafeLine(r.Fix)
-		r.Diff = ""
-		out = append(out, r)
-	}
-	return out
 }
 
 func newConfigDiffCmd() *cobra.Command {
@@ -457,16 +425,16 @@ func runApply(cmd *cobra.Command, o *applyOpts, item string) error {
 	}
 	rep := p.Report(true)
 	pj, hasErr := planProblems(cmd, he, p, o.asJSON)
-	view := hubStatusJSON{Report: rep, Problems: pj}
+	planView := view.HubStatusJSON{Report: rep, Problems: pj}
 	differs := false
 	for _, it := range rep.Items {
 		for _, r := range it.Renderings {
-			differs = differs || !hubSame(r.State)
+			differs = differs || !view.HubSame(r.State)
 		}
 	}
 	if o.dryRun {
 		if o.asJSON {
-			if err := writeJSON(cmd.OutOrStdout(), view); err != nil {
+			if err := writeJSON(cmd.OutOrStdout(), planView); err != nil {
 				return err
 			}
 		} else {
@@ -498,34 +466,34 @@ func runApply(cmd *cobra.Command, o *applyOpts, item string) error {
 			return nil
 		}
 	}
-	res, err := confighub.Apply(ctx, p, historyStoreCtx(ctx, he.dirs), cliApprover{cmd: cmd, tty: tty, yes: o.yes})
+	res, err := confighub.Apply(ctx, p, historyStoreCtx(ctx, he.Dirs), cliApprover{cmd: cmd, tty: tty, yes: o.yes})
 	unchanged := errors.Is(err, confighub.ErrUnchanged)
 	if err != nil && !unchanged && !res.Interrupted && ctx.Err() == nil {
 		return hubFail(err)
 	}
 	stop := res.Interrupted || (err != nil && !unchanged && ctx.Err() != nil)
-	return finishApply(cmd, o, view, res, unchanged, stop)
+	return finishApply(cmd, o, planView, res, unchanged, stop)
 }
 
 func hubOverwrites(he *hubEnv, o *applyOpts) []string {
 	var out []string
 	for _, p := range o.overwrite {
-		out = append(out, he.absTarget(p))
+		out = append(out, absTarget(he, p))
 	}
 	return out
 }
 
 // finishApply prints what was written and skipped and maps the outcome to
 // the exit code: 130 interrupted, 4 a target was skipped, else 0.
-func finishApply(cmd *cobra.Command, o *applyOpts, view hubStatusJSON, res confighub.Result, unchanged, stop bool) error {
+func finishApply(cmd *cobra.Command, o *applyOpts, planView view.HubStatusJSON, res confighub.Result, unchanged, stop bool) error {
 	for _, w := range res.Warnings {
-		cmd.PrintErrln("warning: " + safe(w))
+		cmd.PrintErrln("warning: " + view.Safe(w))
 	}
 	if o.asJSON {
-		out := applyJSON{Plan: &view, Written: cleanRenderings(res.Written), Skipped: cleanRenderings(res.Skipped),
-			Warnings: []string{}, Event: safe(res.Event.ID), Interrupted: stop, Unchanged: unchanged && len(res.Skipped) == 0}
+		out := view.ApplyJSON{Plan: &planView, Written: view.CleanRenderings(res.Written), Skipped: view.CleanRenderings(res.Skipped),
+			Warnings: []string{}, Event: view.Safe(res.Event.ID), Interrupted: stop, Unchanged: unchanged && len(res.Skipped) == 0}
 		for _, w := range res.Warnings {
-			out.Warnings = append(out.Warnings, safe(w))
+			out.Warnings = append(out.Warnings, view.Safe(w))
 		}
 		if err := writeJSON(cmd.OutOrStdout(), out); err != nil {
 			return err
@@ -534,7 +502,7 @@ func finishApply(cmd *cobra.Command, o *applyOpts, view hubStatusJSON, res confi
 		printResult(cmd, res)
 		switch {
 		case res.Event.ID != "":
-			cmd.Printf("recorded as %s; to go back: cairn undo\n", safe(res.Event.ID))
+			cmd.Printf("recorded as %s; to go back: cairn undo\n", view.Safe(res.Event.ID))
 		case unchanged && len(res.Skipped) == 0:
 			cmd.Println("nothing to apply")
 		}
@@ -568,7 +536,7 @@ func printResult(cmd *cobra.Command, res confighub.Result) {
 		cmd.Printf("%s %s\n", verb, ui.SafeLine(targetText(r.Path, r.Key)))
 	}
 	for _, r := range res.Skipped {
-		line := fmt.Sprintf("skipped %s: %s", ui.SafeLine(targetText(r.Path, r.Key)), safe(r.State))
+		line := fmt.Sprintf("skipped %s: %s", ui.SafeLine(targetText(r.Path, r.Key)), view.Safe(r.State))
 		if r.Fix != "" {
 			line += " — fix: " + ui.SafeLine(r.Fix)
 		}
@@ -579,11 +547,11 @@ func printResult(cmd *cobra.Command, res confighub.Result) {
 // itemArg parses the item of rm and release.
 func hubItemRef(he *hubEnv, s string, mustExist bool) (confighub.Ref, error) {
 	if mustExist {
-		return he.parseItem(s)
+		return parseItem(he, s)
 	}
 	ref, err := confighub.ParseRef(s)
 	if err != nil {
-		return ref, errors.New(safe(err.Error()))
+		return ref, errors.New(view.Safe(err.Error()))
 	}
 	return ref, nil
 }
@@ -605,7 +573,7 @@ func confirmItem(cmd *cobra.Command, yes bool, lines []string) (bool, error) {
 func ownedLines(owned []string) []string {
 	out := []string{}
 	for _, o := range owned {
-		out = append(out, "  "+safe(o))
+		out = append(out, "  "+view.Safe(o))
 	}
 	return out
 }
@@ -629,7 +597,7 @@ func newConfigRmCmd() *cobra.Command {
 			if err != nil {
 				return hubFail(err)
 			}
-			if he.hub.Broken {
+			if he.Hub.Broken {
 				planProblems(cmd, he, confighub.Plan{}, false)
 				return hubFail(confighub.ErrHubInvalid)
 			}
@@ -637,20 +605,20 @@ func newConfigRmCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			owned, err := confighub.OwnedTargets(he.env, ref)
+			owned, err := confighub.OwnedTargets(he.Env, ref)
 			if err != nil {
 				return hubFail(err)
 			}
-			lines := []string{fmt.Sprintf("will remove %s from the hub and bring the output cairn holds for it in line:", safe(ref.String()))}
+			lines := []string{fmt.Sprintf("will remove %s from the hub and bring the output cairn holds for it in line:", view.Safe(ref.String()))}
 			if len(owned) == 0 {
-				lines = []string{fmt.Sprintf("will remove %s from the hub; cairn owns no output for it", safe(ref.String()))}
+				lines = []string{fmt.Sprintf("will remove %s from the hub; cairn owns no output for it", view.Safe(ref.String()))}
 			}
 			for _, o := range owned {
 				verb := "remove"
 				if o.Adopted {
 					verb = "release (it was there before cairn: kept as it is)"
 				}
-				lines = append(lines, "  "+verb+" "+safe(o.Target))
+				lines = append(lines, "  "+verb+" "+view.Safe(o.Target))
 			}
 			lines = append(lines, "files you edited are kept; undo with: cairn undo")
 			if asJSON && !yes {
@@ -666,7 +634,7 @@ func newConfigRmCmd() *cobra.Command {
 					return nil
 				}
 			}
-			res, err := confighub.Remove(ctx, he.hub, ref, historyStoreCtx(ctx, he.dirs))
+			res, err := confighub.Remove(ctx, he.Hub, ref, historyStoreCtx(ctx, he.Dirs))
 			return finishItem(cmd, asJSON, "removed", res, err, ctx)
 		},
 	}
@@ -696,21 +664,21 @@ func newConfigReleaseCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			owned, err := confighub.OwnedBy(he.env, ref)
+			owned, err := confighub.OwnedBy(he.Env, ref)
 			if err != nil {
 				return hubFail(err)
 			}
 			if len(owned) == 0 {
-				if !he.hasItem(ref) {
-					return fmt.Errorf("no item %s in the hub and cairn owns no output for it", safe(ref.String()))
+				if !hasItem(he, ref) {
+					return fmt.Errorf("no item %s in the hub and cairn owns no output for it", view.Safe(ref.String()))
 				}
 				if asJSON {
-					return writeJSON(cmd.OutOrStdout(), applyJSON{Written: []confighub.Rendering{}, Skipped: []confighub.Rendering{}, Warnings: []string{}, Unchanged: true})
+					return writeJSON(cmd.OutOrStdout(), view.ApplyJSON{Written: []confighub.Rendering{}, Skipped: []confighub.Rendering{}, Warnings: []string{}, Unchanged: true})
 				}
 				cmd.Println("nothing to release")
 				return nil
 			}
-			lines := []string{fmt.Sprintf("will stop managing the output of %s; these files are left as they are:", safe(ref.String()))}
+			lines := []string{fmt.Sprintf("will stop managing the output of %s; these files are left as they are:", view.Safe(ref.String()))}
 			lines = append(lines, ownedLines(owned)...)
 			lines = append(lines, "undo with: cairn undo")
 			if asJSON && !yes {
@@ -726,7 +694,7 @@ func newConfigReleaseCmd() *cobra.Command {
 					return nil
 				}
 			}
-			res, err := confighub.Release(ctx, he.hub, ref, historyStoreCtx(ctx, he.dirs))
+			res, err := confighub.Release(ctx, he.Hub, ref, historyStoreCtx(ctx, he.Dirs))
 			return finishItem(cmd, asJSON, "released", res, err, ctx)
 		},
 	}
@@ -743,13 +711,13 @@ func finishItem(cmd *cobra.Command, asJSON bool, verb string, res confighub.Resu
 		return hubFail(err)
 	}
 	for _, w := range res.Warnings {
-		cmd.PrintErrln("warning: " + safe(w))
+		cmd.PrintErrln("warning: " + view.Safe(w))
 	}
 	if asJSON {
-		out := applyJSON{Written: cleanRenderings(res.Written), Skipped: cleanRenderings(res.Skipped), Warnings: []string{},
-			Event: safe(res.Event.ID), Interrupted: stop, Unchanged: unchanged}
+		out := view.ApplyJSON{Written: view.CleanRenderings(res.Written), Skipped: view.CleanRenderings(res.Skipped), Warnings: []string{},
+			Event: view.Safe(res.Event.ID), Interrupted: stop, Unchanged: unchanged}
 		for _, w := range res.Warnings {
-			out.Warnings = append(out.Warnings, safe(w))
+			out.Warnings = append(out.Warnings, view.Safe(w))
 		}
 		if err := writeJSON(cmd.OutOrStdout(), out); err != nil {
 			return err
@@ -809,11 +777,11 @@ func newConfigExecCmd() *cobra.Command {
 			}
 			ref, err := confighub.ParseRef(args[0])
 			if err != nil {
-				return errors.New(safe(err.Error()))
+				return errors.New(view.Safe(err.Error()))
 			}
 			ctx := ctxOf(cmd)
-			trusted := func(it confighub.Item, tool string) (bool, error) { return hubExecTrusted(ctx, he.hub, it, tool) }
-			return hubFail(confighub.ExecIn(ctx, he.hub, ref, tool, scope, args[1:], trusted))
+			trusted := func(it confighub.Item, tool string) (bool, error) { return hubExecTrusted(ctx, he.Hub, it, tool) }
+			return hubFail(confighub.ExecIn(ctx, he.Hub, ref, tool, scope, args[1:], trusted))
 		},
 	}
 	cmd.Flags().StringVar(&tool, "tool", "", "the tool whose rendering started the server (required)")

@@ -11,49 +11,23 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/doctor"
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/knowledge"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
-// knowledgeEnv is what the knowledge commands run on.
+// knowledgeEnv is what the knowledge commands run on: the view's
+// knowledge (dirs, workspace, store) and the history store.
 type knowledgeEnv struct {
-	dirs  xdg.Dirs
-	ws    *wsState
-	store knowledge.Store
-	hist  history.Store
-}
-
-// knowledgeProjects are the registered projects with the worktrees of their
-// tasks, so notes of a task checkout belong to the project.
-func knowledgeProjects(ws *wsState) []knowledge.Project {
-	var out []knowledge.Project
-	idx := map[string]int{}
-	for _, p := range ws.Projects {
-		idx[p.ID] = len(out)
-		out = append(out, knowledge.Project{ID: p.ID, Root: p.Root})
-	}
-	if ts, _, err := task.Load(wsRoot, ws.Dirs); err == nil {
-		for _, t := range ts {
-			i, ok := idx[t.Project]
-			if !ok {
-				continue
-			}
-			for _, r := range t.Repos {
-				if r.Worktree != "" {
-					out[i].Worktrees = append(out[i].Worktrees, r.Worktree)
-				}
-			}
-		}
-	}
-	return out
+	*view.Knowledge
+	hist history.Store
 }
 
 func loadKnowledge() (*knowledgeEnv, error) {
-	ws, err := loadWorkspace()
+	e, err := baseEnv()
 	if err != nil {
 		return nil, err
 	}
@@ -61,11 +35,11 @@ func loadKnowledge() (*knowledgeEnv, error) {
 	if err != nil {
 		return nil, err
 	}
-	st, err := knowledge.NewStore(ws.Dirs, cfg.Knowledge, knowledgeProjects(ws))
+	k, err := view.LoadKnowledge(e, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("knowledge.root: %w", err)
+		return nil, err
 	}
-	return &knowledgeEnv{dirs: ws.Dirs, ws: ws, store: st, hist: historyStore(ws.Dirs)}, nil
+	return &knowledgeEnv{Knowledge: k, hist: historyStore(k.Dirs)}, nil
 }
 
 type knowledgeFlags struct {
@@ -84,11 +58,6 @@ func (k *knowledgeFlags) add(cmd *cobra.Command) {
 	fl.BoolVar(&k.f.Archived, "archived", false, "include archived notes")
 	fl.IntVar(&k.f.Limit, "limit", 20, "at most this many results (max 200)")
 	fl.BoolVar(&k.asJSON, "json", false, "machine-readable output")
-}
-
-type knowledgeJSON struct {
-	Hits    []knowledge.Hit  `json:"hits"`
-	Skipped []knowledge.Skip `json:"skipped"`
 }
 
 func busyNotice(w io.Writer, rep knowledge.Report) {
@@ -116,17 +85,14 @@ func runKnowledgeFind(cmd *cobra.Command, words string, k *knowledgeFlags) error
 	if err != nil {
 		return err
 	}
-	hits, rep, err := e.store.Search(cmd.Context(), knowledge.Query{Words: words, Filter: k.f})
+	hits, rep, err := e.Store.Search(cmd.Context(), knowledge.Query{Words: words, Filter: k.f})
 	if err != nil {
 		return err
 	}
 	out := cmd.OutOrStdout()
 	busyNotice(cmd.ErrOrStderr(), rep)
 	if k.asJSON {
-		if hits == nil {
-			hits = []knowledge.Hit{}
-		}
-		return writeJSON(out, knowledgeJSON{Hits: hits, Skipped: knowledge.RedactedSkips(rep.Skipped)})
+		return writeJSON(out, view.KnowledgeJSONOf(hits, rep.Skipped))
 	}
 	if len(hits) == 0 {
 		_, _ = fmt.Fprintln(out, "no matches")
@@ -191,7 +157,7 @@ func newKnowledgeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			raw, n, err := e.store.Raw(cmd.Context(), args[0])
+			raw, n, err := e.Store.Raw(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}
@@ -232,7 +198,7 @@ func newKnowledgeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			rep, err := e.store.Reindex(cmd.Context())
+			rep, err := e.Store.Reindex(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -295,7 +261,7 @@ var knowledgeChecks = func(ctx context.Context) ([]doctor.Check, error) {
 		if err != nil {
 			return doctor.Result{Status: doctor.Unknown, Evidence: ui.SafeLine(err.Error())}
 		}
-		st, err := knowledge.NewStore(dirs, cfg.Knowledge, knowledgeProjects(ws))
+		st, err := knowledge.NewStore(dirs, cfg.Knowledge, view.KnowledgeProjects(ws, wsRoot))
 		if err != nil {
 			return doctor.Result{Status: doctor.Unknown, Evidence: ui.SafeLine(err.Error())}
 		}
@@ -333,7 +299,7 @@ var knowledgeChecks = func(ctx context.Context) ([]doctor.Check, error) {
 		if err != nil {
 			return doctor.Result{Status: doctor.Unknown, Evidence: ui.SafeLine(err.Error())}
 		}
-		st, err := knowledge.NewStore(dirs, cfg.Knowledge, knowledgeProjects(ws))
+		st, err := knowledge.NewStore(dirs, cfg.Knowledge, view.KnowledgeProjects(ws, wsRoot))
 		if err != nil {
 			return doctor.Result{Status: doctor.Unknown, Evidence: ui.SafeLine(err.Error())}
 		}
@@ -346,11 +312,11 @@ var knowledgeChecks = func(ctx context.Context) ([]doctor.Check, error) {
 			}
 			return doctor.Result{Status: doctor.Unknown, Evidence: ui.SafeLine(err.Error())}
 		}
-		c := countStatus(sums)
-		if c.stale+c.unknown == 0 {
+		c := view.CountStatus(sums)
+		if c.Stale+c.Unknown == 0 {
 			return doctor.Result{Status: doctor.OK, Evidence: "0 stale"}
 		}
-		return doctor.Result{Status: doctor.Warn, Evidence: fmt.Sprintf("%d stale, %d unknown", c.stale, c.unknown),
+		return doctor.Result{Status: doctor.Warn, Evidence: fmt.Sprintf("%d stale, %d unknown", c.Stale, c.Unknown),
 			Fix: "cairn knowledge status"}
 	}}
 	return []doctor.Check{rootCheck, indexCheck, staleCheck}, nil

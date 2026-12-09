@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mrqwer/cairn/internal/doctor"
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -13,7 +15,7 @@ import (
 // envFor is the view environment over dirs, filled from the cli seams as
 // they are set now (tests swap them), with tmux's default server.
 func envFor(dirs xdg.Dirs) view.Env {
-	return view.Env{
+	e := view.Env{
 		Dirs:          dirs,
 		Root:          wsRoot,
 		Getenv:        os.Getenv,
@@ -23,6 +25,24 @@ func envFor(dirs xdg.Dirs) view.Env {
 		HubLookPath:   hubLookPath,
 		Now:           time.Now,
 	}
+	return withSocket(e, "")
+}
+
+// envDoctor is doctorResults. It is set in init: the doctor checks load
+// the workspace through envFor, so a direct reference would be an
+// initialization cycle of the package's check variables.
+var envDoctor func(ctx context.Context, socket, scope string) ([]doctor.Result, error)
+
+func init() { envDoctor = doctorResults }
+
+// withSocket is e on tmux server socket ("" = the default server); the
+// doctor's workspace checks read the same server.
+func withSocket(e view.Env, socket string) view.Env {
+	e.Socket = socket
+	e.Doctor = func(ctx context.Context, scope string) ([]doctor.Result, error) {
+		return envDoctor(ctx, socket, scope)
+	}
+	return e
 }
 
 // baseEnv resolves the XDG dirs and returns envFor them.
@@ -41,6 +61,5 @@ func viewEnv(cmd *cobra.Command) (view.Env, error) {
 	if err != nil {
 		return e, err
 	}
-	e.Socket = socketName(cmd)
-	return e, nil
+	return withSocket(e, socketName(cmd)), nil
 }

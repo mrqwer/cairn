@@ -41,7 +41,7 @@ func newKnowledgeMCPCmd() *cobra.Command {
 				sc = mcp.Scope{All: true}
 			case project != "":
 				found := false
-				for _, p := range e.store.Projects {
+				for _, p := range e.Store.Projects {
 					found = found || p.ID == project
 				}
 				if !found {
@@ -54,15 +54,15 @@ func newKnowledgeMCPCmd() *cobra.Command {
 					return err
 				}
 				if real, err := filepath.EvalSymlinks(wd); err == nil {
-					sc = mcp.ScopeForDir(e.store.Projects, real)
+					sc = mcp.ScopeForDir(e.Store.Projects, real)
 				}
 				if sc == (mcp.Scope{}) {
-					sc = mcp.ScopeForDir(e.store.Projects, wd)
+					sc = mcp.ScopeForDir(e.Store.Projects, wd)
 				}
 			}
 			log := cmd.ErrOrStderr()
-			_, _ = fmt.Fprintf(log, "cairn knowledge mcp: serving %s from %s (read-only)\n", ui.SafeLine(sc.String()), ui.SafeLine(e.store.Root.Resolved))
-			srv := &mcp.Server{Store: e.store, Scope: sc, Version: Version, MinRefresh: 2 * time.Second, Log: log}
+			_, _ = fmt.Fprintf(log, "cairn knowledge mcp: serving %s from %s (read-only)\n", ui.SafeLine(sc.String()), ui.SafeLine(e.Store.Root.Resolved))
+			srv := &mcp.Server{Store: e.Store, Scope: sc, Version: Version, MinRefresh: 2 * time.Second, Log: log}
 			err = srv.Serve(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout())
 			if err != nil && cmd.Context().Err() != nil {
 				return nil // interrupted: a clean exit

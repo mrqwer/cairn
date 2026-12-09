@@ -14,6 +14,7 @@ import (
 	"github.com/mrqwer/cairn/internal/confighub"
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -211,7 +212,7 @@ func newUndoCmd() *cobra.Command {
 			// human act, spec 12).
 			regrant := confighub.RegrantedByUndo(undoing)
 			if len(regrant) > 0 {
-				list := strings.Join(safeAll(regrant), ", ")
+				list := strings.Join(view.SafeAll(regrant), ", ")
 				if !hubStdinTTY(cmd) {
 					return fmt.Errorf("undoing event %s gives approvals back (%s): that needs a terminal; nothing was undone", id, list)
 				}
@@ -249,7 +250,7 @@ func newUndoCmd() *cobra.Command {
 			}
 			_, _ = fmt.Fprintf(out, "%s\n%s\n", ui.SafeLine(e.Summary), nextStep(s.OriginKind(undoing)))
 			for _, k := range regrant {
-				_, _ = fmt.Fprintf(out, "approval given back: %s\n", safe(k))
+				_, _ = fmt.Fprintf(out, "approval given back: %s\n", view.Safe(k))
 			}
 			if undoing.Kind == "task.new" {
 				afterTaskUndo(cmd, undoing, force)
