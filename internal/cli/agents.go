@@ -30,6 +30,7 @@ import (
 	"github.com/mrqwer/cairn/internal/reconcile"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -75,9 +76,8 @@ func agentSelf() string {
 	return p
 }
 
-func agentStore(d xdg.Dirs) conv.Store {
-	return conv.Store{Dir: filepath.Join(d.State, "agents"), Root: wsRoot}
-}
+// agentStore is the conversation store of d on the cli's filesystem root.
+func agentStore(d xdg.Dirs) conv.Store { return view.AgentStore(d, wsRoot) }
 
 // agentsEnv is the loaded agent configuration and records.
 type agentsEnv struct {
@@ -339,16 +339,6 @@ func (e *agentsEnv) syncPaneKeys(p workspace.Project) {
 	}
 }
 
-// bindingOf finds the project and pane key conversation id is bound to.
-func bindingOf(ws *wsState, id string) (workspace.Project, string, bool) {
-	for _, p := range ws.projects {
-		if key, ok := p.AgentPaneKey(id); ok {
-			return p, key, true
-		}
-	}
-	return workspace.Project{}, "", false
-}
-
 // unbind removes the pane binding of c (one history event together with
 // the curated change, if any), then the live pane: it is first moved off
 // its key (to an orphan key), the reconciler then moves the other agent
@@ -367,7 +357,7 @@ func (e *agentsEnv) unbind(cmd *cobra.Command, c conv.Conversation, curated func
 	}
 	var edits []fileEdit
 	var window string
-	p, _, bound := bindingOf(ws, c.ID)
+	p, _, bound := view.BindingOf(ws, c.ID)
 	if bound {
 		pe, w, _, warn, err := removeBindingEdit(e.dirs, p.ID, c.ID)
 		if err != nil {
@@ -397,7 +387,7 @@ func (e *agentsEnv) unbind(cmd *cobra.Command, c conv.Conversation, curated func
 	if err != nil {
 		return err
 	}
-	if np, ok := ws2.project(p.ID); ok {
+	if np, ok := ws2.Project(p.ID); ok {
 		e.syncPaneKeys(np)
 	}
 	d, err := drv()
@@ -438,8 +428,8 @@ func unbindLive(ctx context.Context, d wsDriver, ws *wsState, project, window, c
 	if snap, err = d.Snapshot(ctx); err != nil {
 		return err
 	}
-	ops := nonDestructive(reconcile.Plan(ws.projects, snap, reconcile.Options{Only: project}))
-	for _, r := range reconcile.Apply(ctx, d, ws.projects, ops) {
+	ops := nonDestructive(reconcile.Plan(ws.Projects, snap, reconcile.Options{Only: project}))
+	for _, r := range reconcile.Apply(ctx, d, ws.Projects, ops) {
 		if r.Err != nil {
 			return fmt.Errorf("%s: %w", opText(r.Op), r.Err)
 		}
@@ -499,12 +489,12 @@ func applyProject(cmd *cobra.Command, project string, create bool) (running bool
 	}
 	ops := nonDestructive(r.plan(project, false))
 	for _, op := range ops {
-		if isSkip(op) {
+		if view.IsSkip(op) {
 			return running, fmt.Errorf("cannot apply %s: %s", project, op.Detail)
 		}
 	}
 	if actionable(ops) {
-		if err := renderResults(cmd.OutOrStdout(), reconcile.Apply(ctxOf(cmd), r.drv, r.ws.projects, ops)); err != nil {
+		if err := renderResults(cmd.OutOrStdout(), reconcile.Apply(ctxOf(cmd), r.drv, r.ws.Projects, ops)); err != nil {
 			return running, err
 		}
 	}
@@ -556,7 +546,7 @@ func newAgentsCmd() *cobra.Command {
 func projectOfDir(ws *wsState, dir string) (workspace.Project, bool) {
 	var best workspace.Project
 	found := false
-	for _, p := range ws.projects {
+	for _, p := range ws.Projects {
 		rel, err := filepath.Rel(p.Root, dir)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
 			continue
@@ -598,7 +588,7 @@ func newAgentsNewCmd() *cobra.Command {
 			}
 			var tk task.Task
 			if taskRef != "" {
-				ts, err := loadTasks(e.dirs, cmd.ErrOrStderr())
+				ts, err := view.LoadTasks(envFor(e.dirs), cmd.ErrOrStderr())
 				if err != nil {
 					return err
 				}
@@ -739,7 +729,7 @@ func newAgentsResumeCmd() *cobra.Command {
 				}
 				extra = append(extra, ce)
 			}
-			p, key, bound := bindingOf(ws, c.ID)
+			p, key, bound := view.BindingOf(ws, c.ID)
 			summary := "resume agent " + convTitle(c)
 			if bound {
 				if err := commitEdits(e.dirs, "agents.resume", summary, extra); err != nil {
@@ -749,7 +739,7 @@ func newAgentsResumeCmd() *cobra.Command {
 				if c.Project == "" {
 					return fmt.Errorf("%s has no project to open it in", convTitle(c))
 				}
-				if p, err = ws.requireProject(c.Project); err != nil {
+				if p, err = ws.RequireProject(c.Project); err != nil {
 					return err
 				}
 				if key, err = e.bind(cmd, c, extra, "agents.resume", summary); err != nil {
@@ -772,25 +762,6 @@ func newAgentsResumeCmd() *cobra.Command {
 	}
 }
 
-// lsJSON is one conversation in agents ls --json.
-type lsJSON struct {
-	ID             string    `json:"id"`
-	Name           string    `json:"name"`
-	Purpose        string    `json:"purpose"`
-	Tool           string    `json:"tool"`
-	NativeID       string    `json:"native_id"`
-	Project        string    `json:"project"`
-	Task           string    `json:"task"`
-	State          string    `json:"state"`
-	Tags           []string  `json:"tags"`
-	Pane           string    `json:"pane"`
-	Profile        string    `json:"profile"`
-	Risk           bool      `json:"risk"`
-	Archived       bool      `json:"archived"`
-	CreatedAt      time.Time `json:"created_at"`
-	LastActivityAt time.Time `json:"last_activity_at"`
-}
-
 func newAgentsLsCmd() *cobra.Command {
 	var f conv.Filter
 	var asJSON bool
@@ -803,33 +774,17 @@ func newAgentsLsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				rows, err := view.Conversations(envFor(e.dirs), f)
+				if err != nil {
+					return err
+				}
+				return writeJSON(out, rows)
+			}
 			cs, err := e.store.List(f)
 			if err != nil {
 				return err
-			}
-			// The pane comes from the bindings in the config, which undo
-			// restores; the record's copy may be stale.
-			if ws, err := loadWorkspace(); err == nil {
-				for i := range cs {
-					cs[i].Pane = ""
-					if _, key, ok := bindingOf(ws, cs[i].ID); ok {
-						cs[i].Pane = key
-					}
-				}
-			}
-			out := cmd.OutOrStdout()
-			if asJSON {
-				rows := make([]lsJSON, 0, len(cs))
-				for _, c := range cs {
-					tags := c.Tags
-					if tags == nil {
-						tags = []string{}
-					}
-					rows = append(rows, lsJSON{ID: c.ID, Name: c.Name, Purpose: c.Purpose, Tool: c.Tool, NativeID: c.NativeID,
-						Project: c.Project, Task: c.Task, State: c.State, Tags: tags, Pane: c.Pane, Profile: c.Profile, Risk: c.Risk,
-						Archived: c.ArchivedAt != nil || c.State == conv.StateArchived, CreatedAt: c.CreatedAt, LastActivityAt: c.LastActivityAt})
-				}
-				return writeJSON(out, rows)
 			}
 			if len(cs) == 0 {
 				_, _ = fmt.Fprintln(out, "no conversations")

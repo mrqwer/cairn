@@ -82,7 +82,7 @@ var workspaceChecks = func(ctx context.Context, socket string) ([]doctor.Check, 
 	if version != "" {
 		snap, snapErr = client.Snapshot(ctx)
 	}
-	checks := wsdoctor.Checks(ws.projects, ws.loadErrs, snap, version, wsRoot.Exists)
+	checks := wsdoctor.Checks(ws.Projects, ws.LoadErrs, snap, version, wsRoot.Exists)
 	if snapErr != nil {
 		// Without a snapshot there is nothing to compare: say so, skip drift.
 		kept := []doctor.Check{wsdoctor.Failed(wsdoctor.IDTmux, "tmux available", doctor.Warn,
@@ -94,7 +94,7 @@ var workspaceChecks = func(ctx context.Context, socket string) ([]doctor.Check, 
 		}
 		checks = kept
 	}
-	units := workspace.QueryUnits(ctx, hostRunner, wsRoot, host.UserUnitDir(ws.dirs))
+	units := workspace.QueryUnits(ctx, hostRunner, wsRoot, host.UserUnitDir(ws.Dirs))
 	return append(checks, wsdoctor.ServiceCheck(units)), nil
 }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/workspace"
 )
 
@@ -153,7 +154,7 @@ func (e *agentsEnv) paneProfileArgs(out io.Writer) func(conv.Conversation, adapt
 	return func(c conv.Conversation, a adapter.Adapter) ([]string, error) {
 		p := workspace.Project{ID: c.Project}
 		if ws, err := loadWorkspace(); err == nil {
-			if wp, ok := ws.project(c.Project); ok {
+			if wp, ok := ws.Project(c.Project); ok {
 				p = wp
 			}
 		}
@@ -208,7 +209,7 @@ func (e *agentsEnv) profileFindings() []agentsdoctor.Finding {
 			Detail: "profiles are read from " + profile.OldPath(e.dirs) + "; move the file to " + profile.Path(e.dirs)})
 	}
 	if ws, err := loadWorkspace(); err == nil {
-		for _, p := range ws.projects {
+		for _, p := range ws.Projects {
 			if p.Agents.IUnderstandTheRisk {
 				out = append(out, agentsdoctor.Finding{Tool: "profiles", Check: "risk", Level: agentsdoctor.LevelWarn,
 					Detail: "! project " + p.ID + " allows flags that skip permission checks (i_understand_the_risk = true)"})
@@ -331,7 +332,7 @@ func newAgentsProfileLsCmd() *cobra.Command {
 				}
 			}
 			if ws, err := loadWorkspace(); err == nil {
-				for _, p := range ws.projects {
+				for _, p := range ws.Projects {
 					if p.Agents.DefaultProfile == "" && !p.Agents.IUnderstandTheRisk {
 						continue
 					}
@@ -479,23 +480,6 @@ func setDefaultProfileText(text, name string) string {
 	return strings.Join(lines, "")
 }
 
-// usageGroup is one row of agents usage.
-type usageGroup struct {
-	Key           string  `json:"key"`
-	Conversations int     `json:"conversations"`
-	WithData      int     `json:"with_data"`
-	Tokens        int64   `json:"tokens"`
-	CostUSD       float64 `json:"cost_usd"`
-}
-
-type usageJSON struct {
-	By       string       `json:"by"`
-	Sources  []string     `json:"sources"`
-	Estimate bool         `json:"estimate"`
-	Groups   []usageGroup `json:"groups"`
-	Warnings []string     `json:"warnings"`
-}
-
 func newAgentsUsageCmd() *cobra.Command {
 	var by string
 	var asJSON bool
@@ -510,72 +494,14 @@ func newAgentsUsageCmd() *cobra.Command {
 			"usage is reported as unavailable with the reason; that is not an error.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			key := map[string]func(conv.Conversation) string{
-				"tool":    func(c conv.Conversation) string { return c.Tool },
-				"project": func(c conv.Conversation) string { return c.Project },
-				"task":    func(c conv.Conversation) string { return c.Task },
-			}[by]
-			if key == nil {
-				return fmt.Errorf("--by must be tool, project or task, not %q", ui.SafeLine(by))
-			}
-			e, err := loadAgents()
+			e, err := baseEnv()
 			if err != nil {
 				return err
 			}
-			cs, err := e.store.List(conv.Filter{Archived: true})
+			res, err := view.Usage(ctxOf(cmd), e, by)
 			if err != nil {
 				return err
 			}
-			var ask []conv.Conversation
-			us := map[string]profile.Usage{}
-			for _, c := range cs {
-				if a, ok := e.adapter(c.Tool); ok && a.Usage == "ccusage" {
-					ask = append(ask, c)
-					continue
-				}
-				us[c.ID] = profile.Usage{Estimate: true, Source: profile.SourceUnavailable, Reason: "no usage source for " + c.Tool}
-			}
-			got, werr := profile.CollectUsage(ctxOf(cmd), usageRunner, usageLookPath, ask)
-			for id, u := range got {
-				us[id] = u
-			}
-			reasons := map[string]bool{}
-			res := usageJSON{By: by, Estimate: true, Groups: []usageGroup{}, Sources: []string{}, Warnings: []string{}}
-			if werr != nil {
-				res.Warnings = append(res.Warnings, werr.Error())
-			}
-			groups := map[string]*usageGroup{}
-			sources := map[string]bool{}
-			for _, c := range cs {
-				k := key(c)
-				if k == "" {
-					k = "(no " + by + ")"
-				}
-				g := groups[k]
-				if g == nil {
-					g = &usageGroup{Key: k}
-					groups[k] = g
-				}
-				g.Conversations++
-				u := us[c.ID]
-				if u.Source != profile.SourceCcusage {
-					reasons[u.Reason] = true
-				}
-				if u.Source == profile.SourceCcusage {
-					g.WithData++
-					g.Tokens += u.Tokens
-					g.CostUSD += u.CostUSD
-					sources[u.Source] = true
-				}
-			}
-			for _, g := range groups {
-				res.Groups = append(res.Groups, *g)
-			}
-			sort.Slice(res.Groups, func(i, j int) bool { return res.Groups[i].Key < res.Groups[j].Key })
-			for s := range sources {
-				res.Sources = append(res.Sources, s)
-			}
-			sort.Strings(res.Sources)
 			out := cmd.OutOrStdout()
 			if asJSON {
 				return writeJSON(out, res)
@@ -583,13 +509,7 @@ func newAgentsUsageCmd() *cobra.Command {
 			for _, w := range res.Warnings {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning:", ui.SafeLine(w))
 			}
-			why := make([]string, 0, len(reasons))
-			for r := range reasons {
-				if r != "" {
-					why = append(why, r)
-				}
-			}
-			sort.Strings(why)
+			why := res.Why
 			if len(res.Sources) == 0 {
 				if len(why) == 0 {
 					why = []string{"no conversations"}

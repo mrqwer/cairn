@@ -14,6 +14,7 @@ import (
 	"github.com/mrqwer/cairn/internal/reconcile"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/workspace"
 )
 
@@ -26,11 +27,15 @@ type wsRun struct {
 }
 
 func prepare(cmd *cobra.Command) (*wsRun, error) {
-	ws, err := loadWorkspace()
+	e, err := viewEnv(cmd)
 	if err != nil {
 		return nil, err
 	}
-	socket := socketName(cmd)
+	ws, err := view.LoadWorkspace(e)
+	if err != nil {
+		return nil, err
+	}
+	socket := e.Socket
 	drv, err := newDriver(socket)
 	if err != nil {
 		return nil, err
@@ -44,7 +49,7 @@ func prepare(cmd *cobra.Command) (*wsRun, error) {
 
 // plan runs the reconciler; PaneIdle is wired so --prune can work.
 func (r *wsRun) plan(only string, prune bool) []reconcile.Op {
-	return reconcile.Plan(r.ws.projects, r.snap, reconcile.Options{Prune: prune, Only: only, PaneIdle: r.drv.PaneIdle})
+	return reconcile.Plan(r.ws.Projects, r.snap, reconcile.Options{Prune: prune, Only: only, PaneIdle: r.drv.PaneIdle})
 }
 
 // checkOnly validates a <project> argument. A project that exists but is
@@ -53,7 +58,7 @@ func (r *wsRun) checkOnly(only string) (note string, err error) {
 	if only == "" {
 		return "", nil
 	}
-	p, err := r.ws.requireProject(only)
+	p, err := r.ws.RequireProject(only)
 	if err != nil {
 		return "", err
 	}
@@ -197,50 +202,7 @@ func renderResults(w io.Writer, results []reconcile.Result) error {
 	return nil
 }
 
-// JSON output. In --json mode a command writes exactly one JSON document to
-// stdout; every array is present ([] when empty). Field names are stable:
-//
-//	plan --json:   {"ops": [op], "load_errors": [load_error], "notes": [string]}
-//	  op:          {"project", "kind", "target", "window", "pane", "detail",
-//	                "destructive": bool, "note": bool}
-//	  load_error:  {"file", "error"} — a project file that could not be loaded
-//	  notes:       e.g. "project demo is archived" (nothing planned for it)
-//	status --json: {"projects": [row], "load_errors": [load_error]}
-//	  row:         {"id", "session", "running": bool, "windows",
-//	                "missing_windows", "missing_panes", "dead_panes", "extra",
-//	                "problem": "" or why the project is skipped}
-
-// planJSON is the output of plan --json.
-type planJSON struct {
-	Ops        []opJSON        `json:"ops"`
-	LoadErrors []loadErrorJSON `json:"load_errors"`
-	Notes      []string        `json:"notes"`
-}
-
-type opJSON struct {
-	Project     string `json:"project"`
-	Kind        string `json:"kind"`
-	Target      string `json:"target"`
-	Window      string `json:"window"`
-	Pane        string `json:"pane"`
-	Detail      string `json:"detail"`
-	Destructive bool   `json:"destructive"`
-	Note        bool   `json:"note"`
-}
-
-type loadErrorJSON struct {
-	File  string `json:"file"`
-	Error string `json:"error"`
-}
-
-func loadErrorsJSON(ws *wsState) []loadErrorJSON {
-	out := []loadErrorJSON{}
-	for _, le := range ws.loadErrs {
-		out = append(out, loadErrorJSON{File: le.File, Error: le.Err.Error()})
-	}
-	return out
-}
-
+// writeJSON is every --json document: two-space indent, one trailing newline.
 func writeJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
@@ -275,17 +237,10 @@ func newWsPlanCmd() *cobra.Command {
 				ops = r.plan(only, prune)
 			}
 			if asJSON {
-				pj := planJSON{Ops: []opJSON{}, LoadErrors: loadErrorsJSON(r.ws), Notes: []string{}}
-				if note != "" {
-					pj.Notes = append(pj.Notes, note)
-				}
-				for _, op := range ops {
-					pj.Ops = append(pj.Ops, opJSON{Project: op.Project, Kind: op.Kind, Target: op.Target,
-						Window: op.WindowKey, Pane: op.PaneKey, Detail: op.Detail, Destructive: op.Destructive, Note: op.IsNote()})
-				}
+				pj := view.PlanJSONOf(r.ws, ops, note)
 				return writeJSON(cmd.OutOrStdout(), pj)
 			}
-			printLoadErrors(cmd.ErrOrStderr(), r.ws.loadErrs)
+			printLoadErrors(cmd.ErrOrStderr(), r.ws.LoadErrs)
 			if note != "" {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s; nothing to do (resume it: cairn project resume %s)\n", note, only)
 				return nil
@@ -325,7 +280,7 @@ func newWsApplyCmd() *cobra.Command {
 				_, _ = fmt.Fprintf(out, "%s; nothing to do (resume it: cairn project resume %s)\n", note, only)
 				return nil
 			}
-			printLoadErrors(cmd.ErrOrStderr(), r.ws.loadErrs)
+			printLoadErrors(cmd.ErrOrStderr(), r.ws.LoadErrs)
 			ops := r.plan(only, prune)
 			renderPlan(out, ops)
 			if !actionable(ops) {
@@ -363,21 +318,12 @@ func newWsApplyCmd() *cobra.Command {
 				unlock = relock
 			}
 			_, _ = fmt.Fprintln(out)
-			return renderResults(out, reconcile.Apply(ctxOf(cmd), r.drv, r.ws.projects, ops))
+			return renderResults(out, reconcile.Apply(ctxOf(cmd), r.drv, r.ws.Projects, ops))
 		},
 	}
 	cmd.Flags().BoolVar(&prune, "prune", false, "remove managed windows and panes that are no longer configured (idle shells only; asks first)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask before destructive changes")
 	return cmd
-}
-
-// isSkip reports a note that means the project was not applied at all.
-func isSkip(op reconcile.Op) bool {
-	switch op.Kind {
-	case reconcile.KindSkipMissingRoot, reconcile.KindSkipNameClash, reconcile.KindSkipInvalid:
-		return true
-	}
-	return false
 }
 
 func newWsUpCmd() *cobra.Command {
@@ -401,14 +347,14 @@ func newWsUpCmd() *cobra.Command {
 				_, _ = fmt.Fprintln(out, "note: up never removes anything; to prune, run: cairn apply --prune")
 			}
 			ops := nonDestructive(r.plan("", false))
-			results := reconcile.Apply(ctxOf(cmd), r.drv, r.ws.projects, ops)
+			results := reconcile.Apply(ctxOf(cmd), r.drv, r.ws.Projects, ops)
 			byProject := map[string][]reconcile.Result{}
 			for _, res := range results {
 				byProject[res.Op.Project] = append(byProject[res.Op.Project], res)
 			}
 			var n, created, updated, unchanged, skipped, failed, interruptedN int
 			var problems []string
-			for _, p := range r.ws.projects {
+			for _, p := range r.ws.Projects {
 				if p.Status != workspace.StatusActive {
 					continue
 				}
@@ -423,7 +369,7 @@ func newWsUpCmd() *cobra.Command {
 					case res.Err != nil:
 						isFailed = true
 						problems = append(problems, fmt.Sprintf("✗ %s: %s: %v", p.ID, opText(res.Op), res.Err))
-					case isSkip(res.Op):
+					case view.IsSkip(res.Op):
 						isSkipped = true
 						problems = append(problems, fmt.Sprintf("⊘ %s: %s", p.ID, res.Op.Detail))
 					case res.Op.IsNote():
@@ -465,7 +411,7 @@ func newWsUpCmd() *cobra.Command {
 			for _, pr := range problems {
 				_, _ = fmt.Fprintln(out, "  "+pr)
 			}
-			printLoadErrors(out, r.ws.loadErrs)
+			printLoadErrors(out, r.ws.LoadErrs)
 			if interruptedN > 0 {
 				interruptedLine(out, interruptedN)
 				return &ExitError{Code: exitInterrupted}
@@ -497,7 +443,7 @@ func newWsOpenCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			p, err := ws.requireProject(id)
+			p, err := ws.RequireProject(id)
 			if err != nil {
 				return err
 			}
@@ -519,7 +465,7 @@ func newWsOpenCmd() *cobra.Command {
 			r := &wsRun{ws: ws, drv: drv, socket: socket, snap: snap}
 			ops := nonDestructive(r.plan(id, false))
 			for _, op := range ops {
-				if isSkip(op) {
+				if view.IsSkip(op) {
 					_, _ = fmt.Fprintf(errOut, "cannot open %s: %s\n", id, op.Detail)
 					return &ExitError{Code: 1}
 				}
@@ -528,7 +474,7 @@ func newWsOpenCmd() *cobra.Command {
 				}
 			}
 			if actionable(ops) {
-				if err := renderResults(cmd.OutOrStdout(), reconcile.Apply(ctx, drv, ws.projects, ops)); err != nil {
+				if err := renderResults(cmd.OutOrStdout(), reconcile.Apply(ctx, drv, ws.Projects, ops)); err != nil {
 					return err
 				}
 			}
@@ -570,26 +516,6 @@ func switchOrAttach(cmd *cobra.Command, drv wsDriver, socket, session, sid strin
 	return execProcess(tmux.AttachCommand(socket, sid))
 }
 
-// statusJSON is the output of status --json.
-type statusJSON struct {
-	Projects   []statusRow     `json:"projects"`
-	LoadErrors []loadErrorJSON `json:"load_errors"`
-	Agents     agentsStatus    `json:"agents"`
-}
-
-// statusRow is one project in status --json.
-type statusRow struct {
-	ID             string `json:"id"`
-	Session        string `json:"session"`
-	Running        bool   `json:"running"`
-	Windows        int    `json:"windows"`
-	MissingWindows int    `json:"missing_windows"`
-	MissingPanes   int    `json:"missing_panes"`
-	DeadPanes      int    `json:"dead_panes"`
-	Extra          int    `json:"extra"`
-	Problem        string `json:"problem"`
-}
-
 func newWsStatusCmd() *cobra.Command {
 	var asJSON, forTmux bool
 	cmd := &cobra.Command{
@@ -609,46 +535,17 @@ func newWsStatusCmd() *cobra.Command {
 				return err
 			}
 			ops := r.plan("", false)
-			rows := []statusRow{}
-			for _, p := range r.ws.projects {
-				if p.Status != workspace.StatusActive {
-					continue
-				}
-				row := statusRow{ID: p.ID, Session: p.Session, Windows: len(p.Windows)}
-				for _, s := range r.snap.Sessions {
-					row.Running = row.Running || s.Key == p.ID
-				}
-				for _, op := range ops {
-					if op.Project != p.ID {
-						continue
-					}
-					switch {
-					case op.Kind == reconcile.KindCreateSession:
-						row.MissingWindows = len(p.Windows)
-					case op.Kind == reconcile.KindCreateWindow:
-						row.MissingWindows++
-					case op.Kind == reconcile.KindCreatePane:
-						row.MissingPanes++
-					case op.Kind == reconcile.KindRespawnPane || op.Kind == reconcile.KindReportDead:
-						row.DeadPanes++
-					case op.Kind == reconcile.KindReportExtra:
-						row.Extra++
-					case isSkip(op):
-						row.Problem = op.Detail
-					}
-				}
-				rows = append(rows, row)
-			}
+			rows := view.StatusRows(r.ws, r.snap, ops)
 			out := cmd.OutOrStdout()
-			ast, err := readAgentsStatus(agentStore(r.ws.dirs), false)
+			ast, err := view.ReadAgentsStatus(agentStore(r.ws.Dirs), false)
 			if err != nil {
 				// The workspace status does not depend on the agents store.
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "agents: cannot read the conversation records: %v\n", err)
 			}
 			if asJSON {
-				return writeJSON(out, statusJSON{Projects: rows, LoadErrors: loadErrorsJSON(r.ws), Agents: ast})
+				return writeJSON(out, view.StatusJSON{Projects: rows, LoadErrors: view.LoadErrorsJSON(r.ws), Agents: ast})
 			}
-			printLoadErrors(cmd.ErrOrStderr(), r.ws.loadErrs)
+			printLoadErrors(cmd.ErrOrStderr(), r.ws.LoadErrs)
 			defer printAgentsStatus(out, ast)
 			if len(rows) == 0 {
 				_, _ = fmt.Fprintln(out, "no active projects")

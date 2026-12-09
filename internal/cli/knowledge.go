@@ -32,11 +32,11 @@ type knowledgeEnv struct {
 func knowledgeProjects(ws *wsState) []knowledge.Project {
 	var out []knowledge.Project
 	idx := map[string]int{}
-	for _, p := range ws.projects {
+	for _, p := range ws.Projects {
 		idx[p.ID] = len(out)
 		out = append(out, knowledge.Project{ID: p.ID, Root: p.Root})
 	}
-	if ts, _, err := task.Load(wsRoot, ws.dirs); err == nil {
+	if ts, _, err := task.Load(wsRoot, ws.Dirs); err == nil {
 		for _, t := range ts {
 			i, ok := idx[t.Project]
 			if !ok {
@@ -61,11 +61,11 @@ func loadKnowledge() (*knowledgeEnv, error) {
 	if err != nil {
 		return nil, err
 	}
-	st, err := knowledge.NewStore(ws.dirs, cfg.Knowledge, knowledgeProjects(ws))
+	st, err := knowledge.NewStore(ws.Dirs, cfg.Knowledge, knowledgeProjects(ws))
 	if err != nil {
 		return nil, fmt.Errorf("knowledge.root: %w", err)
 	}
-	return &knowledgeEnv{dirs: ws.dirs, ws: ws, store: st, hist: historyStore(ws.dirs)}, nil
+	return &knowledgeEnv{dirs: ws.Dirs, ws: ws, store: st, hist: historyStore(ws.Dirs)}, nil
 }
 
 type knowledgeFlags struct {

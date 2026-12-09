@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +25,7 @@ import (
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/knowledge"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -167,15 +167,6 @@ func (e *agentsEnv) admitNew(out, errOut io.Writer, c conv.Conversation) {
 	case queued:
 		_, _ = fmt.Fprintf(out, "queued: position %d (at most %d agents run at once); %s starts when one finishes\n", pos, q.Max, convTitle(c))
 	}
-}
-
-// loadTasks reads the task files; a broken one is reported on w.
-func loadTasks(d xdg.Dirs, w io.Writer) ([]task.Task, error) {
-	ts, lerrs, err := task.Load(wsRoot, d)
-	for _, le := range lerrs {
-		_, _ = fmt.Fprintf(w, "skipped %s\n", le.Error())
-	}
-	return ts, err
 }
 
 // windowFor is the window an agent pane of c goes to: its task's window,
@@ -334,17 +325,8 @@ func readLine(ctx context.Context, in io.Reader) (string, error) {
 	}
 }
 
-// quoteArgv renders argv for display, quoting what a shell would split.
-func quoteArgv(argv []string) string {
-	out := make([]string, len(argv))
-	for i, a := range argv {
-		if a == "" || strings.ContainsFunc(a, func(r rune) bool { return r <= ' ' || strings.ContainsRune(`'"\$;&|<>()*?[]#~!{}`+"`", r) }) {
-			a = strconv.Quote(a)
-		}
-		out[i] = a
-	}
-	return strings.Join(out, " ")
-}
+// quoteArgv is view.QuoteArgv.
+func quoteArgv(argv []string) string { return view.QuoteArgv(argv) }
 
 func newTaskNewCmd() *cobra.Command {
 	var project, tool, from, profileName string
@@ -437,7 +419,7 @@ func newTaskNewCmd() *cobra.Command {
 // directory.
 func projectFor(ws *wsState, id string) (workspace.Project, error) {
 	if id != "" {
-		return ws.requireProject(id)
+		return ws.RequireProject(id)
 	}
 	wd, err := os.Getwd()
 	if err != nil {
@@ -492,7 +474,7 @@ func planTask(ctx context.Context, e *agentsEnv, st taskSettings, p workspace.Pr
 			}
 		}
 	}
-	existing, err := loadTasks(e.dirs, io.Discard)
+	existing, err := view.LoadTasks(envFor(e.dirs), io.Discard)
 	if err != nil {
 		return task.Task{}, err
 	}
@@ -752,21 +734,6 @@ func openTaskWindow(cmd *cobra.Command, e *agentsEnv, t task.Task, c conv.Conver
 	return jumpToPane(cmd, t.Project, key)
 }
 
-// taskRow is one task in task ls --json.
-type taskRow struct {
-	ID            string    `json:"id"`
-	Title         string    `json:"title"`
-	Slug          string    `json:"slug"`
-	Project       string    `json:"project"`
-	Status        string    `json:"status"`
-	Isolation     string    `json:"isolation"`
-	Repo          string    `json:"repo"`
-	Branch        string    `json:"branch"`
-	Worktree      string    `json:"worktree"`
-	Conversations int       `json:"conversations"`
-	CreatedAt     time.Time `json:"created_at"`
-}
-
 func newTaskLsCmd() *cobra.Command {
 	var project, status string
 	var asJSON bool
@@ -780,7 +747,7 @@ func newTaskLsCmd() *cobra.Command {
 				return err
 			}
 			e.reportPending(cmd.ErrOrStderr())
-			ts, err := loadTasks(e.dirs, cmd.ErrOrStderr())
+			ts, err := view.LoadTasks(envFor(e.dirs), cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
@@ -788,19 +755,7 @@ func newTaskLsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			n := map[string]int{}
-			for _, c := range cs {
-				n[c.Task]++
-			}
-			rows := []taskRow{}
-			for _, t := range ts {
-				if (project != "" && t.Project != project) || (status != "" && t.Status != status) {
-					continue
-				}
-				r := t.Repos[0]
-				rows = append(rows, taskRow{ID: t.ID, Title: t.Title, Slug: t.Slug, Project: t.Project, Status: t.Status,
-					Isolation: t.Isolation, Repo: r.Repo, Branch: r.Branch, Worktree: r.Worktree, Conversations: n[t.ID], CreatedAt: t.CreatedAt})
-			}
+			rows := view.TaskRows(envFor(e.dirs), ts, cs, project, status)
 			out := cmd.OutOrStdout()
 			if asJSON {
 				return writeJSON(out, rows)
@@ -841,7 +796,7 @@ func newTaskOpenCmd() *cobra.Command {
 				return err
 			}
 			e.reportPending(cmd.ErrOrStderr())
-			ts, err := loadTasks(e.dirs, cmd.ErrOrStderr())
+			ts, err := view.LoadTasks(envFor(e.dirs), cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
@@ -853,7 +808,7 @@ func newTaskOpenCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, err := ws.requireProject(t.Project); err != nil {
+			if _, err := ws.RequireProject(t.Project); err != nil {
 				return err
 			}
 			cs, err := e.store.List(conv.Filter{Task: t.ID, Archived: true})
@@ -868,7 +823,7 @@ func newTaskOpenCmd() *cobra.Command {
 			var c conv.Conversation
 			key, bound := "", false
 			for _, x := range cs {
-				if _, k, ok := bindingOf(ws, x.ID); ok && (!bound || x.LastActivityAt.After(c.LastActivityAt)) {
+				if _, k, ok := view.BindingOf(ws, x.ID); ok && (!bound || x.LastActivityAt.After(c.LastActivityAt)) {
 					c, key, bound = x, k, true
 				}
 			}

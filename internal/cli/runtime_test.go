@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/reconcile"
+	"github.com/mrqwer/cairn/internal/view"
 )
 
 // mustRun runs cairn and fails the test on an error.
@@ -49,7 +50,7 @@ func TestPlanEmptySnapshotListsCreates(t *testing.T) {
 	}
 
 	js := mustRun(t, "", "plan", "--json")
-	var got planJSON
+	var got view.PlanJSON
 	if err := json.Unmarshal([]byte(js), &got); err != nil {
 		t.Fatalf("plan --json: %v\n%s", err, js)
 	}

@@ -123,7 +123,7 @@ func newProjectLsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			printLoadErrors(cmd.ErrOrStderr(), ws.loadErrs)
+			printLoadErrors(cmd.ErrOrStderr(), ws.LoadErrs)
 			// Live state is best effort: without tmux (or with a broken
 			// server) it shows "?".
 			live, known := map[string]bool{}, false
@@ -140,7 +140,7 @@ func newProjectLsCmd() *cobra.Command {
 			out := cmd.OutOrStdout()
 			st, styled := styleFor(out)
 			n := 0
-			for _, p := range ws.projects {
+			for _, p := range ws.Projects {
 				if p.Status == workspace.StatusArchived && !all {
 					continue
 				}

@@ -21,6 +21,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -41,7 +42,7 @@ func taskStatusEdit(d xdg.Dirs, t task.Task) (fileEdit, error) {
 
 // findTask loads the tasks and resolves ref.
 func findTask(e *agentsEnv, w io.Writer, ref string) (task.Task, error) {
-	ts, err := loadTasks(e.dirs, w)
+	ts, err := view.LoadTasks(envFor(e.dirs), w)
 	if err != nil {
 		return task.Task{}, err
 	}

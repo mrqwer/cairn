@@ -25,6 +25,7 @@ import (
 	"github.com/mrqwer/cairn/internal/knowledge"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -103,50 +104,17 @@ func socketName(cmd *cobra.Command) string {
 	return os.Getenv("CAIRN_TMUX_SOCKET")
 }
 
-// wsState is the loaded workspace configuration. Projects holds every file
-// that loaded and validated (defaulted); LoadErrs the files that did not.
-type wsState struct {
-	dirs     xdg.Dirs
-	projects []workspace.Project
-	loadErrs []workspace.LoadError
-}
+// wsState is the loaded workspace configuration (view.Workspace).
+type wsState = view.Workspace
 
 // loadWorkspace resolves the XDG dirs and loads every project file. A broken
-// file is reported in loadErrs; the other projects stay usable.
+// file is reported in LoadErrs; the other projects stay usable.
 func loadWorkspace() (*wsState, error) {
-	dirs, err := xdg.Resolve(os.Getenv)
+	e, err := baseEnv()
 	if err != nil {
 		return nil, err
 	}
-	ps, lerrs, err := workspace.Load(wsRoot, dirs)
-	if err != nil {
-		return nil, err
-	}
-	return &wsState{dirs: dirs, projects: ps, loadErrs: lerrs}, nil
-}
-
-// project returns the loaded project id.
-func (ws *wsState) project(id string) (workspace.Project, bool) {
-	for _, p := range ws.projects {
-		if p.ID == id {
-			return p, true
-		}
-	}
-	return workspace.Project{}, false
-}
-
-// requireProject returns project id or an error explaining why it is not
-// usable (a broken file, or no such project).
-func (ws *wsState) requireProject(id string) (workspace.Project, error) {
-	if p, ok := ws.project(id); ok {
-		return p, nil
-	}
-	for _, le := range ws.loadErrs {
-		if filepath.Base(le.File) == id+".toml" {
-			return workspace.Project{}, fmt.Errorf("project %s cannot be loaded: %w", id, le)
-		}
-	}
-	return workspace.Project{}, fmt.Errorf("project %q is not in the config; create it with: cairn project add %s --root <dir>", id, id)
+	return view.LoadWorkspace(e)
 }
 
 // printLoadErrors warns about project files that could not be loaded.

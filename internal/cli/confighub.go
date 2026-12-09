@@ -54,7 +54,7 @@ func loadHub(_ *cobra.Command) (*hubEnv, error) {
 	e.FollowRoots = hubFollowRoots(cfg, dirs)
 	// A broken project registry does not stop the user-scope commands.
 	if ws, err := loadWorkspace(); err == nil {
-		for _, p := range ws.projects {
+		for _, p := range ws.Projects {
 			e.Projects = append(e.Projects, confighub.Project{ID: p.ID, Root: p.Root})
 		}
 	}
