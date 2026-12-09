@@ -319,6 +319,7 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 		// its 0600 mode), never as a file change. They are decided first:
 		// an approval this undo gives back allows the content it approved.
 		writeTrust := func() error { return nil }
+		var trustUndone []Op
 		regranted := map[string]bool{}
 		if len(trustOps) > 0 {
 			tu, tc, w, err := undoTrust(e, trustOps)
@@ -333,7 +334,7 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 					regranted[op.Key] = true
 				}
 			}
-			undone, writeTrust = append(undone, tu...), w
+			undone, writeTrust, trustUndone = append(undone, tu...), w, tu
 		}
 		// Executable content an op would put back (spec 12) must be approved
 		// now, or handed back by this undo's own trust ops; otherwise that
@@ -447,18 +448,38 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 		if len(undone) == 0 {
 			return plan, nil
 		}
-		inverse := make([]Op, len(undone))
-		for i, op := range undone {
-			inverse[i] = op
-			inverse[i].BeforeHash, inverse[i].AfterHash = op.AfterHash, op.BeforeHash
-			inverse[i].BeforeExists, inverse[i].AfterExists = op.AfterExists, op.BeforeExists
-			inverse[i].InvBefore, inverse[i].InvAfter = op.InvAfter, op.InvBefore
+		invert := func(ops []Op) (json.RawMessage, error) {
+			inverse := make([]Op, len(ops))
+			for i, op := range ops {
+				inverse[i] = op
+				inverse[i].BeforeHash, inverse[i].AfterHash = op.AfterHash, op.BeforeHash
+				inverse[i].BeforeExists, inverse[i].AfterExists = op.AfterExists, op.BeforeExists
+				inverse[i].InvBefore, inverse[i].InvAfter = op.InvAfter, op.InvBefore
+			}
+			return json.Marshal(inverse)
 		}
-		raw, err := json.Marshal(inverse)
+		raw, err := invert(undone)
 		if err != nil {
 			return history.UndoPlan{}, err
 		}
 		plan.Ops = raw
+		// A native op whose inverse failed is not recorded as undone, nor is
+		// the approval of its item (the tool still holds what was approved).
+		failed, failedItem := map[string]bool{}, map[string]bool{}
+		notUndone := func(op Op) bool {
+			return failed[op.Path+"\x00"+op.Key] || op.Ownership == OwnTrust && failedItem[op.Item]
+		}
+		plan.FinalOps = func() json.RawMessage {
+			keep := slices.DeleteFunc(slices.Clone(undone), notUndone)
+			if len(keep) == 0 {
+				return nil
+			}
+			raw, err := invert(keep)
+			if err != nil {
+				return plan.Ops
+			}
+			return raw
+		}
 		cleanups := u.cleanups
 		plan.Native = func() error {
 			for _, c := range cleanups {
@@ -467,19 +488,30 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 			// The tool's own commands; a target whose inverse failed keeps
 			// its ownership record as it is.
 			var errs []error
-			failed := map[string]bool{}
 			bctx, cancel := budgetCtx(context.Background())
 			defer cancel()
 			for _, nu := range natives {
 				if err := nu.run(bctx); err != nil {
 					errs = append(errs, err)
 					failed[nu.op.Path+"\x00"+nu.op.Key] = true
+					failedItem[nu.op.Item] = true
+				}
+			}
+			if len(failedItem) > 0 && len(trustUndone) > 0 {
+				keepTrust := slices.DeleteFunc(slices.Clone(trustUndone), notUndone)
+				writeTrust = func() error { return nil }
+				if len(keepTrust) > 0 {
+					_, _, w, err := undoTrust(e, keepTrust)
+					if err != nil {
+						return errors.Join(append(errs, err)...)
+					}
+					writeTrust = w
 				}
 			}
 			if err := writeTrust(); err != nil {
 				return errors.Join(append(errs, err)...)
 			}
-			keep := slices.DeleteFunc(slices.Clone(undone), func(op Op) bool { return failed[op.Path+"\x00"+op.Key] })
+			keep := slices.DeleteFunc(slices.Clone(undone), notUndone)
 			if err := restoreRecords(e, keep); err != nil {
 				errs = append(errs, err)
 			}

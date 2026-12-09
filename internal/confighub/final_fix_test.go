@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/internal/history"
 )
 
 // overrideDescriptor writes hub/targets/<tool>.toml: the current override
@@ -195,5 +196,36 @@ func TestReportNoDiffForUnchangedUntrusted(t *testing.T) {
 				t.Fatalf("%s@%s: %s diff %q", it.ID, rd.Tool, rd.State, rd.Diff)
 			}
 		}
+	}
+}
+
+// A native undo step that fails is not recorded as undone: with nothing
+// else undone no undo event is written, the event stays undoable, and a
+// retry (once the tool works again) undoes it.
+func TestNativeUndoFailureCanBeRetried(t *testing.T) {
+	r := nativeRig(t)
+	r.hub(mcpHub(`["a"]`), nil)
+	if _, err := r.apply(confighub.Filter{}, &trustApprover{yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	r.hub(mcpHub(`["b"]`), nil)
+	if _, err := r.apply(confighub.Filter{}, &trustApprover{yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	target := r.events()[0]
+	r.mode("fail-add") // the undo's re-add of ["a"] fails once
+	_, err := r.hs.Undo(target.ID)
+	var ne *history.NativeError
+	if !errors.As(err, &ne) {
+		t.Fatalf("undo: %v", err)
+	}
+	if evs := r.events(); evs[0].ID != target.ID {
+		t.Fatalf("an undo event was recorded for a failed native step: %s %s ops %s files %d", evs[0].Kind, evs[0].Summary, evs[0].Ops, len(evs[0].Files))
+	}
+	if _, err := r.hs.Undo(target.ID); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if args := r.server("srv1")["args"].([]any); len(args) != 1 || args[0] != "a" {
+		t.Fatalf("server after retry %v", r.server("srv1"))
 	}
 }

@@ -109,6 +109,10 @@ func (u *undoer) undoNative(op Op) (todo *nativeUndo, state, refused string, err
 func (nu nativeUndo) run(ctx context.Context) error {
 	n, op := nu.n, nu.op
 	label := ui.SafeLine(op.Path + "#" + op.Key)
+	// The value there now (the event's after value, checked when planned):
+	// put back when the earlier value cannot be added, so the target stays
+	// as the event left it and the undo can be retried.
+	cur, curOK, _, _, _, _ := n.read()
 	if op.AfterExists {
 		if err := n.remove(ctx); err != nil {
 			return fmt.Errorf("%s: %s", label, err.Error())
@@ -122,7 +126,15 @@ func (nu nativeUndo) run(ctx context.Context) error {
 			return fmt.Errorf("%s: unreadable earlier value", label)
 		}
 		if err := n.put(ctx, before); err != nil {
-			return fmt.Errorf("%s: %s", label, err.Error())
+			msg := label + ": " + err.Error()
+			if op.AfterExists && curOK {
+				if perr := n.put(context.WithoutCancel(ctx), cur); perr != nil {
+					msg += "; putting the present value back failed too: " + perr.Error()
+				} else {
+					msg += "; the present value was put back, run cairn undo again to retry"
+				}
+			}
+			return fmt.Errorf("%s", msg)
 		}
 	}
 	v, present, _, _, st, why := n.read()

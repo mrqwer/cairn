@@ -138,6 +138,11 @@ func reportPartialUndo(cmd *cobra.Command, id string, e history.Event, partial *
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s\n", safeField(e.Summary))
 	}
 	w := cmd.ErrOrStderr()
+	if e.ID == "" && native != nil && partial == nil {
+		_, _ = fmt.Fprintf(w, "event %s is not undone: the tool's own undo step failed: %s\n", id, safeField(native.Err.Error()))
+		_, _ = fmt.Fprintf(w, "nothing was recorded; run cairn undo %s again once the tool works\n", id)
+		return
+	}
 	_, _ = fmt.Fprintf(w, "event %s is only partly undone\n", id)
 	for _, f := range e.Files {
 		_, _ = fmt.Fprintf(w, "  undone: %s\n", ui.SafeLine(f.Path))

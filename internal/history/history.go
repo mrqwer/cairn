@@ -85,6 +85,11 @@ type UndoPlan struct {
 	// (config hub: executable content not approved now).
 	Refused []string
 	Native  func() error
+	// FinalOps, when set, is called after Native and replaces Ops: what
+	// was really undone (a failed native step is left out). An undo that
+	// wrote no file and has no final ops records no event, so the event
+	// can be undone again once the tool works.
+	FinalOps func() json.RawMessage
 }
 
 // ErrRefused is returned by Undo when the undo hook refused every target
@@ -735,7 +740,14 @@ func (s Store) undoWithHook(f *os.File, e Event, undone bool, hook UndoHook) (Ev
 			nativeErr = &NativeError{ID: e.ID, Err: err}
 		}
 	}
-	ev, err := s.appendLocked(f, KindUndo, fmt.Sprintf("%s %s: %s", KindUndo, e.ID, e.Summary), todo, plan.Ops)
+	ops := plan.Ops
+	if plan.FinalOps != nil {
+		ops = plan.FinalOps()
+		if nativeErr != nil && len(todo) == 0 && len(ops) == 0 {
+			return Event{}, nativeErr
+		}
+	}
+	ev, err := s.appendLocked(f, KindUndo, fmt.Sprintf("%s %s: %s", KindUndo, e.ID, e.Summary), todo, ops)
 	if err != nil {
 		return Event{}, err
 	}
