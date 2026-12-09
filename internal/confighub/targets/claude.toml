@@ -127,7 +127,7 @@ ownership = "entry"
 rewritten_by_tool = true
 enabled = true
 
-[[targets]] # U: uninstall verb and read-back key unverified (only install/enable/disable are V for claude; agy plugins unverified)
+[[targets]] # V verbs install/enable/disable (removal disables, uninstall is U); U: read-back key and value shape
 kind = "plugin"
 scope = "user"
 base = "claude"
@@ -135,9 +135,10 @@ path = "plugins/installed_plugins.json"
 format = "native"
 ownership = "native"
 add = ["plugin", "install", "{id}"]
-remove = ["plugin", "uninstall", "{id}"]
+enable = ["plugin", "enable", "{id}"]
+remove = ["plugin", "disable", "{id}"]
 enabled = false
 [targets.read_back]
 base = "claude"
 path = "plugins/installed_plugins.json"
-key = "plugins"
+key = "plugins.{id}"

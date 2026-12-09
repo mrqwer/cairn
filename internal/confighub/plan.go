@@ -127,6 +127,9 @@ type Step struct {
 	gatedState, gatedAction string
 	// elemHash is the value hash of the hook element ElementIndex names.
 	elemHash string
+	// readBack is, for a native target, the file and key its effect is
+	// read back from (Rendering.Path and Key).
+	readBack Resolved
 
 	noOverwrite         bool
 	curHash             string           // dir: DirHash of the tree read ("" none)
@@ -531,6 +534,12 @@ func (pl *planner) render(u *unit) {
 			u.unsup = why
 			return
 		}
+		if u.t.Ownership == "native" && u.it.Ref.Kind == KindPlugin {
+			// A plugin's read-back is its state in the tool's plugin file:
+			// installed and enabled. Its source reaches the add command
+			// (nativeJSON) and the trust value, not the read-back.
+			v = pluginEnabled
+		}
 		d.Value, d.Exists = v, true
 	default:
 		b, err := pl.body(u.it)
@@ -664,6 +673,7 @@ func (pl *planner) state(u *unit) Step {
 			return set(StateMalformed, fixDoctor)
 		}
 		read = u.readFrom
+		s.readBack = read
 		s.Rendering.Path, s.Rendering.Key = read.Abs, read.Key
 	}
 
@@ -719,6 +729,9 @@ func (pl *planner) state(u *unit) Step {
 		s.Rendering.Fix = "cairn config apply --overwrite " + path
 		if slices.Contains(pl.f.Overwrite, path) && !s.noOverwrite && !readOnly {
 			s.Action = ActionWrite
+			if u.t.Ownership == "native" {
+				s.Action = ActionNative
+			}
 		}
 		if s.noOverwrite {
 			pl.skip(path, "cannot tell which element is cairn's; edit it by hand or adopt it", "cairn config adopt --from "+path)

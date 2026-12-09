@@ -83,6 +83,9 @@ type Op struct {
 	AfterExists  bool      `json:"after_exists"`
 	InvBefore    *OpRecord `json:"inv_before,omitempty"`
 	InvAfter     *OpRecord `json:"inv_after,omitempty"`
+	// Native is set on an op of a native target: what undo runs the
+	// tool's commands with.
+	Native *NativeOp `json:"native,omitempty"`
 }
 
 // OpRecord is an ownership record (inventory entry) as an op keeps it:
@@ -201,11 +204,7 @@ func groupSteps(steps []Step, res *Result) []*group {
 	var out []*group
 	for _, s := range steps {
 		switch s.Action {
-		case ActionWrite, ActionRemove, ActionRelease:
-		case ActionNative:
-			res.Skipped = append(res.Skipped, s.Rendering)
-			res.warn("native targets are not applied by this version of cairn")
-			continue
+		case ActionWrite, ActionRemove, ActionRelease, ActionNative:
 		default:
 			if reportable(s.Rendering.State) {
 				res.Skipped = append(res.Skipped, s.Rendering)
@@ -218,11 +217,6 @@ func groupSteps(steps []Step, res *Result) []*group {
 		}
 		if s.Action == ActionRelease {
 			own = OwnRelease
-		}
-		if own == "native" {
-			res.Skipped = append(res.Skipped, s.Rendering)
-			res.warn("native targets are not applied by this version of cairn")
-			continue
 		}
 		k := s.Rendering.Path + "\x00" + s.Rendering.Key
 		if own == "entry" {
@@ -313,6 +307,9 @@ func Apply(ctx context.Context, p Plan, hs history.Store, a Approver) (Result, e
 	defer release()
 	if inv, err = loadOwned(e); err != nil {
 		return res, fmt.Errorf("%w: %s", ErrInventoryCorrupt, safeMsg(err))
+	}
+	if ds, _ := LoadDescriptors(e); len(todo) > 0 {
+		warnRunning(ds, todo, &res)
 	}
 	// The approvals given in phase 1 are recorded first, under the lock,
 	// in the same event as the writes they allow.
@@ -473,6 +470,7 @@ func run(ctx context.Context, e Env, inv *inventory.Inventory, gs []*group, res 
 	work := context.WithoutCancel(ctx)
 	var files []written
 	var ops []Op
+	var byTool map[string]Descriptor
 	for _, g := range gs {
 		if ctx.Err() != nil {
 			res.Interrupted = true
@@ -488,6 +486,17 @@ func run(ctx context.Context, e Env, inv *inventory.Inventory, gs []*group, res 
 			f, op := runEntries(g, o, inv, res)
 			files, ops = append(files, f...), append(ops, op...)
 			continue
+		case "native":
+			if byTool == nil {
+				byTool = map[string]Descriptor{}
+				ds, _ := LoadDescriptors(e)
+				for _, d := range ds {
+					byTool[d.Tool] = d
+				}
+			}
+			// The interrupt is seen between remove and add only: the value
+			// read before is put back then.
+			o = execNative(ctx, e, byTool[g.r.Tool], g, inv, res)
 		case OwnDir:
 			o = execDir(g, inv)
 		case OwnRelease:

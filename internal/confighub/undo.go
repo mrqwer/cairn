@@ -271,6 +271,7 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 		u := undoer{e: e, ds: ds, ev: ev, cur: cur, snaps: snaps, work: map[string]*entryWork{}, noWhole: map[string]bool{}}
 		var plan history.UndoPlan
 		var undone, entryOps, trustOps []Op
+		var natives []nativeUndo
 		conflict := func(op Op) {
 			label := op.Path
 			if op.Key != "" {
@@ -327,6 +328,25 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 				}
 				_, ref, _ := parsePolicy(op.Item)
 				plan.Refused = append(plan.Refused, ui.SafeLine(label)+": executable content not approved now; approve it with cairn config trust "+cleanLine(ref)+" and apply")
+				continue
+			}
+			if op.Ownership == "native" {
+				// Decided here, run in the Native step (under the locks,
+				// each command bounded by the native timeout).
+				nu, state, refused, err := u.undoNative(op)
+				switch {
+				case err != nil:
+					return history.UndoPlan{}, err
+				case refused != "":
+					plan.Refused = append(plan.Refused, refused)
+				case state == undoConflict:
+					conflict(op)
+				default:
+					if nu != nil {
+						natives = append(natives, *nu)
+					}
+					undone = append(undone, op)
+				}
 				continue
 			}
 			if op.Ownership == "entry" {
@@ -389,10 +409,24 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 			for _, c := range cleanups {
 				c()
 			}
-			if err := writeTrust(); err != nil {
-				return err
+			// The tool's own commands; a target whose inverse failed keeps
+			// its ownership record as it is.
+			var errs []error
+			failed := map[string]bool{}
+			for _, nu := range natives {
+				if err := nu.run(); err != nil {
+					errs = append(errs, err)
+					failed[nu.op.Path+"\x00"+nu.op.Key] = true
+				}
 			}
-			return restoreRecords(e, undone)
+			if err := writeTrust(); err != nil {
+				return errors.Join(append(errs, err)...)
+			}
+			keep := slices.DeleteFunc(slices.Clone(undone), func(op Op) bool { return failed[op.Path+"\x00"+op.Key] })
+			if err := restoreRecords(e, keep); err != nil {
+				errs = append(errs, err)
+			}
+			return errors.Join(errs...)
 		}
 		return plan, nil
 	}
@@ -486,6 +520,18 @@ func (u *undoer) restoresExec(op Op) bool {
 		case KindHook, KindPlugin, KindSnippet:
 			return true
 		}
+	case "native":
+		_, ref, _ := parsePolicy(op.Item)
+		r, err := ParseRef(ref)
+		if err != nil || r.Kind != KindMCP || op.Native == nil || len(op.Native.BeforeValue) == 0 {
+			return true
+		}
+		var srv map[string]any
+		if json.Unmarshal(op.Native.BeforeValue, &srv) != nil {
+			return true
+		}
+		_, cmd := srv["command"]
+		return cmd
 	case "file":
 		m, err := targetFor(u.e, u.ds, op.Path)
 		return err != nil || m.Target.Kind == KindSnippet
@@ -525,6 +571,11 @@ func (u *undoer) approved(op Op, regranted map[string]bool) bool {
 	}
 	if u.trusted == nil {
 		u.trusted = trustedValues(u.e)
+	}
+	if op.Ownership == "native" {
+		// A native value (a plugin's enabled state) says little by itself:
+		// only a trusted step of that very key approves it.
+		return u.trusted[filepath.Clean(op.Path)+"\x00"+op.Key+"\x00"+op.BeforeHash]
 	}
 	return u.trusted[filepath.Clean(op.Path)+"\x00"+op.BeforeHash]
 }

@@ -1,4 +1,7 @@
-// Package testtool writes fake AI tool executables for tests.
+// Package testtool writes fake AI tool executables for tests: Write makes a
+// sh script that logs its argv and environment; WriteNative (native.go) makes
+// a fake claude, codex or agy that re-executes the test binary (whose
+// TestMain calls MaybeRun first) and edits the tool files below a fake HOME.
 package testtool
 
 import (

@@ -357,8 +357,11 @@ func (pl *planner) orphan(en inventory.Entry, ds []Descriptor) (Step, bool) {
 	case inventory.HubEntry:
 		s.Rendering.Ownership = "entry"
 		return pl.orphanEntry(s, en, ds)
+	case inventory.HubNative:
+		s.Rendering.Ownership = "native"
+		return pl.orphanNative(s, en, ds)
 	default:
-		return s, false // native values: a later task
+		return s, false
 	}
 	fixRelease := "cairn config release " + ref
 	m, err := targetFor(pl.e, ds, en.Path)
@@ -522,6 +525,69 @@ func (pl *planner) orphanEntry(s Step, en inventory.Entry, ds []Descriptor) (Ste
 	s.setDiff(label, pretty(cur), true, nil, false)
 	h := ValueHash(cur)
 	switch {
+	case h != "" && h == en.SHA256:
+		s.Action = ActionRemove
+		return set(StatePending, "", "")
+	case slices.Contains(pl.f.Overwrite, en.Path):
+		s.Action = ActionRemove
+		return set(StateEdited, "", "")
+	}
+	return set(StateEdited, "", "cairn config apply --overwrite "+en.Path)
+}
+
+// orphanNative plans the removal of a native value of an item gone from
+// the hub: the tool's remove command runs when the value read back is the
+// recorded one (a value already gone only drops the record); one that
+// differs is edited (removed only with --overwrite). The path and key
+// must be what a currently enabled native target of the record's tool
+// reads back for that item.
+func (pl *planner) orphanNative(s Step, en inventory.Entry, ds []Descriptor) (Step, bool) {
+	set := func(state, reason, fix string) (Step, bool) {
+		s.Rendering.State, s.Rendering.Fix = state, fix
+		if reason != "" {
+			pl.skip(en.Path, reason, fix)
+		}
+		return s, true
+	}
+	_, ref, tool := parsePolicy(en.Policy)
+	fixRelease := "cairn config release " + ref
+	n, err := nativeTargetFor(pl.e, ds, tool, s.Item.Ref.Kind, s.Item.Ref.ID, en.Path, en.Key)
+	if err != nil {
+		return set(StateUnsupported, "orphaned output: "+safeMsg(err), fixRelease)
+	}
+	r, err := Resolve(pl.e, n.d, n.t, s.Item, "")
+	if err != nil {
+		r = Resolved{Tool: tool, Target: n.t}
+	}
+	s.Desired = Desired{Resolved: r}
+	s.readBack = n.rb
+	s.Rendering.Scope = n.t.Scope
+	st, err := pl.inspect(n.rb)
+	s.Current = st
+	switch {
+	case err != nil:
+		return set(StateMalformed, "cannot read: "+safeMsg(err), fixDoctor)
+	case st.Problem == "symlinked":
+		return set(StateSymlinked, "symlinked; add the link's root to confighub.follow_roots", fixDoctor)
+	case st.Problem == "too-large":
+		return set(StateTooLarge, "larger than 8 MiB", fixDoctor)
+	case st.Problem == "not-a-file", st.Problem == "base missing":
+		return set(StateMalformed, st.Problem, fixDoctor)
+	}
+	label := en.Path + "#" + en.Key
+	var cur any
+	present := false
+	if st.Exists {
+		if cur, present, err = entryValue(docFormat(n.rb.Target, n.rb.Rel), st.Data, en.Key); err != nil {
+			return set(StateMalformed, label+": "+entryReason(err), fixDoctor)
+		}
+	}
+	if n.gone(cur, present) {
+		s.Action = ActionRemove
+		return set(StatePending, "", "")
+	}
+	s.setDiff(label, pretty(cur), true, nil, false)
+	switch h := ValueHash(cur); {
 	case h != "" && h == en.SHA256:
 		s.Action = ActionRemove
 		return set(StatePending, "", "")

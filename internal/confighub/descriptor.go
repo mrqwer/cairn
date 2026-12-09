@@ -37,7 +37,9 @@ type Target struct {
 	SharedWith      []string `toml:"shared_with"`
 	Add             []string `toml:"add"`
 	Remove          []string `toml:"remove"`
-	ReadBack        ReadBack `toml:"read_back"`
+	// Enable, when set, runs after Add (a plugin: install, then enable).
+	Enable   []string `toml:"enable"`
+	ReadBack ReadBack `toml:"read_back"`
 }
 
 // ReadBack names the file and key a native command's effect is read from.
@@ -265,6 +267,14 @@ func parseDescriptor(file string, data []byte, want string) (Descriptor, []Probl
 			if err := checkArgv(t.Remove, true); err != nil {
 				bad("%s: remove: %v", who, err)
 			}
+			if err := checkArgv(t.Enable, false); err != nil {
+				bad("%s: enable: %v", who, err)
+			}
+			for _, a := range append(append(slices.Clone(t.Add), t.Remove...), t.Enable...) {
+				if err := checkNativeArg(a); err != nil {
+					bad("%s: %v", who, err)
+				}
+			}
 			if t.ReadBack.Base == "" || t.ReadBack.Path == "" {
 				bad("%s: native target needs read_back base and path", who)
 			} else if _, ok := d.Bases[t.ReadBack.Base]; !ok {
@@ -279,6 +289,16 @@ func parseDescriptor(file string, data []byte, want string) (Descriptor, []Probl
 		}
 	}
 	return d, ps
+}
+
+// checkNativeArg allows only {id}, {json} and {scope} in a native argv
+// template.
+func checkNativeArg(a string) error {
+	rest := strings.NewReplacer("{id}", "", "{json}", "", "{scope}", "").Replace(a)
+	if strings.ContainsAny(rest, "{}") {
+		return fmt.Errorf("native argument %q: only {id}, {json} and {scope} are expanded", ui.SafeLine(a))
+	}
+	return nil
 }
 
 func hasCtl(s string) bool {

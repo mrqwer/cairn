@@ -80,3 +80,17 @@ func SetAfterWrite(abs string, then func()) (restore func()) {
 	}
 	return func() { writeAtomic = old }
 }
+
+// SetNativeTimeout shortens the native command timeout.
+func SetNativeTimeout(d time.Duration) (restore func()) {
+	old := nativeTimeout
+	nativeTimeout = d
+	return func() { nativeTimeout = old }
+}
+
+// SetAfterNativeRemove runs f right after a native remove command.
+func SetAfterNativeRemove(f func()) (restore func()) {
+	old := afterNativeRemove
+	afterNativeRemove = f
+	return func() { afterNativeRemove = old }
+}

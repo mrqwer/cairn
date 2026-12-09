@@ -73,6 +73,12 @@ func trustedValues(e Env) map[string]bool {
 			continue
 		}
 		abs := s.Desired.Resolved.Abs
+		if s.Rendering.Ownership == "native" {
+			if s.Desired.Value != nil {
+				ok[filepath.Clean(s.Rendering.Path)+"\x00"+s.Rendering.Key+"\x00"+ValueHash(s.Desired.Value)] = true
+			}
+			continue
+		}
 		if s.Desired.Value != nil {
 			ok[abs+"\x00"+ValueHash(s.Desired.Value)] = true
 		}
