@@ -128,8 +128,11 @@ type Step struct {
 	// elemHash is the value hash of the hook element ElementIndex names.
 	elemHash string
 	// readBack is, for a native target, the file and key its effect is
-	// read back from (Rendering.Path and Key).
-	readBack Resolved
+	// read back from (Rendering.Path and Key); nativeBin is the tool's
+	// binary from the descriptor the plan was built with, so apply runs
+	// exactly the commands the plan resolved.
+	readBack  Resolved
+	nativeBin string
 
 	noOverwrite         bool
 	curHash             string           // dir: DirHash of the tree read ("" none)
@@ -162,6 +165,9 @@ type Plan struct {
 	Skipped  []Skipped
 	Problems []Problem
 
+	// descs are the descriptors the plan was built with (apply uses them,
+	// never a reload).
+	descs []Descriptor
 	// refuse is why Apply must not run this plan at all (orphans held back
 	// by a missing layer or the mass-removal safety net).
 	refuse error
@@ -234,6 +240,7 @@ func BuildPlan(ctx context.Context, h Hub, f Filter) (Plan, error) {
 	}
 	p := Plan{Hub: h}
 	ds, dps, _ := LoadDescriptorsNotes(h.Env)
+	p.descs = ds
 	p.Problems = append(p.Problems, dps...)
 	byTool := map[string]Descriptor{}
 	for _, d := range ds {
@@ -536,9 +543,9 @@ func (pl *planner) render(u *unit) {
 		}
 		if u.t.Ownership == "native" && u.it.Ref.Kind == KindPlugin {
 			// A plugin's read-back is its state in the tool's plugin file:
-			// installed and enabled. Its source reaches the add command
-			// (nativeJSON) and the trust value, not the read-back.
-			v = pluginEnabled
+			// enabled, installed from the approved source and marketplace
+			// (which the install command is given).
+			v = pluginValue(u.it)
 		}
 		d.Value, d.Exists = v, true
 	default:
@@ -673,7 +680,7 @@ func (pl *planner) state(u *unit) Step {
 			return set(StateMalformed, fixDoctor)
 		}
 		read = u.readFrom
-		s.readBack = read
+		s.readBack, s.nativeBin = read, u.d.Binary
 		s.Rendering.Path, s.Rendering.Key = read.Abs, read.Key
 	}
 

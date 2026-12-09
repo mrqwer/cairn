@@ -94,3 +94,11 @@ func SetAfterNativeRemove(f func()) (restore func()) {
 	afterNativeRemove = f
 	return func() { afterNativeRemove = old }
 }
+
+// SetNativeBudget shortens the time budget of all native commands of one
+// apply, rm or undo.
+func SetNativeBudget(d time.Duration) (restore func()) {
+	old := nativeBudget
+	nativeBudget = d
+	return func() { nativeBudget = old }
+}

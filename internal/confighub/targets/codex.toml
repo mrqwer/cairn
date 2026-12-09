@@ -79,15 +79,15 @@ ownership = "entry"
 rewritten_by_tool = true
 enabled = true
 
-[[targets]] # U: codex plugin subcommands
+[[targets]] # U: codex plugin subcommands, the {json} source argument and the read-back; disabled until verified
 kind = "plugin"
 scope = "user"
 base = "codex"
 path = "config.toml"
 format = "native"
 ownership = "native"
-add = ["plugin", "install", "{id}"]
-remove = ["plugin", "uninstall", "{id}"]
+add = ["plugin", "install", "--", "{id}", "{json}"]
+remove = ["plugin", "uninstall", "--", "{id}"]
 enabled = false
 [targets.read_back]
 base = "codex"

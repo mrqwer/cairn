@@ -46,10 +46,15 @@ type NativeCall struct {
 //     <dir>/<name>.child.pid, and both sleep for an hour
 //   - rewrite: rewrites settings.json / config.toml with an extra key
 //     before doing anything else
+//   - normalize: "mcp add-json" stores the value with an extra key (the
+//     read-back differs from what was added)
+//   - other-source: "plugin install" records another source than given
 //
-// Commands: claude mcp add-json <name> <json> --scope user|local, claude
-// mcp remove <name> --scope user|local, claude|agy plugin
-// install|enable|disable <id>, codex mcp list --json, --version.
+// Commands (options anywhere before "--", positionals after): claude mcp
+// add-json [--scope user|local] [--] <name> <json>, claude mcp remove
+// [--scope s] [--] <name>, claude|agy plugin install [--] <id> [<json with
+// source, marketplace>], claude|agy plugin enable|disable [--] <id>, codex
+// mcp list --json, --version.
 func WriteNative(t testing.TB, dir, name string) string {
 	t.Helper()
 	exe, err := os.Executable()
@@ -153,9 +158,9 @@ func runNative(name, dir string, args []string) (int, error) {
 	}
 	switch {
 	case name == "claude" && len(args) >= 2 && args[0] == "mcp":
-		return claudeMCP(args[1:], failAdd)
-	case (name == "claude" || name == "agy") && len(args) == 3 && args[0] == "plugin":
-		return plugin(name, args[1], args[2], failAdd)
+		return claudeMCP(args[1:], failAdd, mode)
+	case (name == "claude" || name == "agy") && len(args) >= 2 && args[0] == "plugin":
+		return plugin(name, args[1:], failAdd, mode)
 	case name == "codex" && len(args) == 3 && args[0] == "mcp" && args[1] == "list" && args[2] == "--json":
 		return codexList()
 	}
@@ -249,10 +254,14 @@ func object(m map[string]any, k string) map[string]any {
 
 // claudeMCP is "mcp add-json <name> <json> --scope s" and "mcp remove
 // <name> --scope s" over ~/.claude.json (local scope: below projects.<cwd>).
-func claudeMCP(args []string, failAdd func() bool) (int, error) {
-	scope := "local"
-	var pos []string
+// splitArgs separates options (--scope <s>) from positionals; "--" ends
+// the options.
+func splitArgs(args []string) (scope string, pos []string) {
+	scope = "local"
 	for i := 0; i < len(args); i++ {
+		if args[i] == "--" {
+			return scope, append(pos, args[i+1:]...)
+		}
 		if args[i] == "--scope" && i+1 < len(args) {
 			scope = args[i+1]
 			i++
@@ -260,6 +269,13 @@ func claudeMCP(args []string, failAdd func() bool) (int, error) {
 		}
 		pos = append(pos, args[i])
 	}
+	return scope, pos
+}
+
+func claudeMCP(args []string, failAdd func() bool, mode string) (int, error) {
+	verb := args[0]
+	scope, pos := splitArgs(args[1:])
+	pos = append([]string{verb}, pos...)
 	p := filepath.Join(os.Getenv("HOME"), ".claude.json")
 	doc, err := readDoc(p)
 	if err != nil {
@@ -284,6 +300,9 @@ func claudeMCP(args []string, failAdd func() bool) (int, error) {
 		if _, ok := servers[pos[1]]; ok {
 			return 1, fmt.Errorf("MCP server %s already exists in %s config", pos[1], scope)
 		}
+		if mode == "normalize" {
+			v["cairnNormalized"] = true
+		}
 		servers[pos[1]] = v
 	case len(pos) == 2 && pos[0] == "remove":
 		if _, ok := servers[pos[1]]; !ok {
@@ -296,9 +315,16 @@ func claudeMCP(args []string, failAdd func() bool) (int, error) {
 	return 0, writeDoc(p, doc)
 }
 
-// plugin is "plugin install|enable|disable <id>": the state file holds
-// plugins.<id> = {"enabled": bool}.
-func plugin(tool, verb, id string, failAdd func() bool) (int, error) {
+// plugin is "plugin install [--] <id> [<json>]" (json: source and
+// marketplace) and "plugin enable|disable [--] <id>": the state file holds
+// plugins.<id> = {"enabled": bool, "source": ..., "marketplace": ...}.
+func plugin(tool string, args []string, failAdd func() bool, mode string) (int, error) {
+	verb := args[0]
+	_, pos := splitArgs(args[1:])
+	if len(pos) < 1 || len(pos) > 2 || verb != "install" && len(pos) != 1 {
+		return 2, fmt.Errorf("unknown plugin command %q", strings.Join(args, " "))
+	}
+	id := pos[0]
 	p := filepath.Join(claudeDir(), "plugins", "installed_plugins.json")
 	if tool == "agy" {
 		p = filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity-cli", "settings.json")
@@ -314,8 +340,25 @@ func plugin(tool, verb, id string, failAdd func() bool) (int, error) {
 		if failAdd() {
 			return 1, errors.New("install failed (fail-add mode)")
 		}
+		src := map[string]any{}
+		if len(pos) == 2 {
+			if err := json.Unmarshal([]byte(pos[1]), &src); err != nil {
+				return 1, fmt.Errorf("invalid JSON: %w", err)
+			}
+		}
+		if mode == "other-source" {
+			src["source"] = "github:someone/else"
+		}
 		if !installed {
-			plugins[id] = map[string]any{"enabled": false}
+			cur = map[string]any{"enabled": false}
+			plugins[id] = cur
+		}
+		delete(cur, "source")
+		delete(cur, "marketplace")
+		for _, k := range []string{"source", "marketplace"} {
+			if v, ok := src[k]; ok {
+				cur[k] = v
+			}
 		}
 	case "enable", "disable":
 		if !installed {

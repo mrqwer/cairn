@@ -57,8 +57,9 @@ format = "native"
 ownership = "native"
 env_refs = "wrapper"
 shape = "claude-mcp"
-add = ["mcp", "add-json", "{id}", "{json}", "--scope", "user"]
-remove = ["mcp", "remove", "{id}", "--scope", "user"]
+# Options first, then -- before the positional name and value.
+add = ["mcp", "add-json", "--scope", "user", "--", "{id}", "{json}"]
+remove = ["mcp", "remove", "--scope", "user", "--", "{id}"]
 enabled = false
 [targets.read_back]
 base = "home"
@@ -127,16 +128,21 @@ ownership = "entry"
 rewritten_by_tool = true
 enabled = true
 
-[[targets]] # V verbs install/enable/disable (removal disables, uninstall is U); U: read-back key and value shape
+# V verbs install/enable/disable (removal disables, uninstall is U). U: the
+# install argument carrying the approved source and marketplace as JSON
+# ({json}), and the read-back plugins.<id> = {enabled, source, marketplace}.
+# Stays disabled until both are verified: approval covers the source, so
+# the command must install exactly it and the read-back must show it.
+[[targets]]
 kind = "plugin"
 scope = "user"
 base = "claude"
 path = "plugins/installed_plugins.json"
 format = "native"
 ownership = "native"
-add = ["plugin", "install", "{id}"]
-enable = ["plugin", "enable", "{id}"]
-remove = ["plugin", "disable", "{id}"]
+add = ["plugin", "install", "--", "{id}", "{json}"]
+enable = ["plugin", "enable", "--", "{id}"]
+remove = ["plugin", "disable", "--", "{id}"]
 enabled = false
 [targets.read_back]
 base = "claude"

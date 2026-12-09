@@ -200,9 +200,11 @@ X = `{env:CODEX_HOME|~/.codex}`, G = agy's global root `~/.gemini/config`.
 | `file` | files cairn created (rules, commands, agents, snippets, skill files); context files adopted whole | whole file | inventory path + hash |
 | `block` | context files (the user's file may exist or appear later) | bytes between `<!-- cairn:begin hub -->` and `<!-- cairn:end hub -->` | markers + inventory hash |
 | `entry` | JSON member or array element, TOML table or top-level key | that value | inventory path + key + semantic hash |
-| `native` | `~/.claude.json` MCP servers, plugins | what the tool's command created | inventory key + hash of the value read back |
+| `native` | `~/.claude.json` MCP servers, plugins | what the tool's command created | read-back path and key + hash of the value read back |
 
-- `inventory.Entry` gains `Key` (JSON pointer, dotted TOML path or `native:<id>`); uniqueness
+- `inventory.Entry` gains `Key` (JSON pointer or dotted TOML path; for a native value its
+  read-back file and key, e.g. `~/.claude.json` + `mcpServers.<id>`, which keeps file and
+  scope and is what adopt records for it); uniqueness
   becomes (Path, Key); format version stays 1 (omitempty; host entries have none). New classes
   `hub-file`, `hub-block`, `hub-entry`, `hub-native`, `hub-adopted` (§10).
 - Decision: ownership needs an inventory record; a marker alone never makes bytes ours,
@@ -285,7 +287,8 @@ conflict for that target only, with `cairn history restore` offered.
 - **Inventory after redo and restore (known limitation).** Undo of an undo event and `history
   restore` write files whole and leave `managed.json` as it is; the next plan shows the target
   `conflict` or `edited`, so nothing is overwritten, and the user adopts it or applies with
-  `--overwrite`.
+  `--overwrite`. Native targets have no snapshots: a redo or `history restore` changes
+  nothing of them (re-apply the hub instead).
 - **Snapshots hold the user's own bytes.** History snapshots are byte-exact copies of the
   target files, including any secret the user typed into parts cairn does not own; they stay
   only in the 0600 `history.jsonl` until pruned, and `history show`, diffs and `--json` must

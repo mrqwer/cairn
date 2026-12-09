@@ -54,9 +54,10 @@ func IsPerTool(kind string) bool {
 }
 
 var (
-	idRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
-	toolRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-	keyRe     = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	idRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	toolRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+	// keyRe never starts with "-": a key or id may reach a tool's argv.
+	keyRe     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]*$`)
 	envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 

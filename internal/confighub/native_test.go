@@ -70,6 +70,9 @@ func verbs(calls []testtool.NativeCall) []string {
 	return out
 }
 
+// last is the last argument of a call (the JSON value of an add).
+func last(c testtool.NativeCall) string { return c.Argv[len(c.Argv)-1] }
+
 func mcpHub(args string) string {
 	return "version = 1\n[mcp.srv1]\ntools = [\"claude\"]\ncommand = \"srv\"\nargs = " + args + "\n"
 }
@@ -102,8 +105,8 @@ func TestNativeAddReadBackInSync(t *testing.T) {
 		t.Fatalf("apply: %v %+v", err, res)
 	}
 	calls := r.calls()
-	if len(calls) != 1 || !slices.Equal(calls[0].Argv[:3], []string{"mcp", "add-json", "srv1"}) ||
-		!slices.Equal(calls[0].Argv[4:], []string{"--scope", "user"}) {
+	// Options first, then -- before the positional id and value.
+	if len(calls) != 1 || !slices.Equal(calls[0].Argv[:6], []string{"mcp", "add-json", "--scope", "user", "--", "srv1"}) || len(calls[0].Argv) != 7 {
 		t.Fatalf("calls %+v", calls)
 	}
 	if srv := r.server("srv1"); srv["command"] != "srv" || srv["type"] != "stdio" {
@@ -165,8 +168,8 @@ func TestNativeAddFailsReAddsBefore(t *testing.T) {
 	if v := verbs(calls); !slices.Equal(v, []string{"mcp add-json", "mcp remove", "mcp add-json", "mcp add-json"}) {
 		t.Fatalf("order %v", v)
 	}
-	if calls[3].Argv[3] != calls[0].Argv[3] {
-		t.Fatalf("re-add is not the before value: %q vs %q", calls[3].Argv[3], calls[0].Argv[3])
+	if last(calls[3]) != last(calls[0]) {
+		t.Fatalf("re-add is not the before value: %q vs %q", last(calls[3]), last(calls[0]))
 	}
 	if got := r.server("srv1"); got == nil || got["args"].([]any)[0] != before["args"].([]any)[0] {
 		t.Fatalf("before value not back: %v", got)
@@ -200,7 +203,7 @@ func TestNativeInterruptBetweenRemoveAndAdd(t *testing.T) {
 		t.Fatalf("not interrupted: %+v", res)
 	}
 	calls := r.calls()
-	if v := verbs(calls); !slices.Equal(v, []string{"mcp add-json", "mcp remove", "mcp add-json"}) || calls[2].Argv[3] != calls[0].Argv[3] {
+	if v := verbs(calls); !slices.Equal(v, []string{"mcp add-json", "mcp remove", "mcp add-json"}) || last(calls[2]) != last(calls[0]) {
 		t.Fatalf("calls %+v", calls)
 	}
 	if got := r.server("srv1"); got == nil || got["args"].([]any)[0] != "a" {
@@ -432,7 +435,7 @@ func TestNativeUndo(t *testing.T) {
 	if _, err := r.apply(confighub.Filter{}, &trustApprover{yes: true}); err != nil {
 		t.Fatal(err)
 	}
-	first := r.calls()[len(r.calls())-1].Argv[3]
+	first := last(r.calls()[len(r.calls())-1])
 	r.hub(mcpHub(`["b"]`), nil)
 	if _, err := r.apply(confighub.Filter{}, &trustApprover{yes: true}); err != nil {
 		t.Fatal(err)
@@ -442,7 +445,7 @@ func TestNativeUndo(t *testing.T) {
 		t.Fatalf("undo of update: %v", err)
 	}
 	calls := r.calls()[n:]
-	if v := verbs(calls); !slices.Equal(v, []string{"mcp remove", "mcp add-json"}) || calls[1].Argv[3] != first {
+	if v := verbs(calls); !slices.Equal(v, []string{"mcp remove", "mcp add-json"}) || last(calls[1]) != first {
 		t.Fatalf("undo of update ran %+v", calls)
 	}
 	if got := r.server("srv1"); got["args"].([]any)[0] != "a" {
@@ -469,9 +472,23 @@ func TestNativeUndo(t *testing.T) {
 	}
 }
 
+func pluginState(r *rig) map[string]any {
+	r.t.Helper()
+	b, err := os.ReadFile(r.fh.path(".claude/plugins/installed_plugins.json"))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		r.t.Fatal(err)
+	}
+	v, _ := m["plugins"].(map[string]any)["sp"].(map[string]any)
+	return v
+}
+
 func TestPluginEnableDisable(t *testing.T) {
 	r := nativeRig(t)
-	const hub = "version = 1\n[plugin.claude.sp]\nsource = \"github:o/sp\"\n"
+	const hub = "version = 1\n[plugin.claude.sp]\nsource = \"github:o/sp\"\nmarketplace = \"mk\"\n"
 	h := r.hub(hub, nil)
 	if s := oneStep(t, r.plan(h, confighub.Filter{}), "plugin.claude.sp", "claude"); s.Rendering.State != confighub.StateUntrusted || !s.Rendering.Executable {
 		t.Fatalf("step %+v", s.Rendering)
@@ -479,9 +496,14 @@ func TestPluginEnableDisable(t *testing.T) {
 	if _, err := r.apply(confighub.Filter{}, &trustApprover{yes: true}); err != nil {
 		t.Fatal(err)
 	}
+	// The approved source and marketplace reach the install command.
 	calls := r.calls()
-	if len(calls) != 2 || !slices.Equal(calls[0].Argv, []string{"plugin", "install", "sp"}) || !slices.Equal(calls[1].Argv, []string{"plugin", "enable", "sp"}) {
+	if len(calls) != 2 || !slices.Equal(calls[0].Argv, []string{"plugin", "install", "--", "sp", `{"marketplace":"mk","source":"github:o/sp"}`}) ||
+		!slices.Equal(calls[1].Argv, []string{"plugin", "enable", "--", "sp"}) {
 		t.Fatalf("calls %+v", calls)
+	}
+	if st := pluginState(r); st["enabled"] != true || st["source"] != "github:o/sp" || st["marketplace"] != "mk" {
+		t.Fatalf("state %v", st)
 	}
 	state := r.fh.path(".claude/plugins/installed_plugins.json")
 	if s := oneStep(t, r.plan(r.hub(hub, nil), confighub.Filter{}), "plugin.claude.sp", "claude"); s.Rendering.State != confighub.StateInSync || s.Rendering.Path != state {
@@ -492,14 +514,210 @@ func TestPluginEnableDisable(t *testing.T) {
 		t.Fatalf("rm: %v", err)
 	}
 	calls = r.calls()
-	if len(calls) != 3 || !slices.Equal(calls[2].Argv, []string{"plugin", "disable", "sp"}) {
+	if len(calls) != 3 || !slices.Equal(calls[2].Argv, []string{"plugin", "disable", "--", "sp"}) {
 		t.Fatalf("calls %+v", calls)
 	}
-	b, _ := os.ReadFile(state)
-	if !strings.Contains(string(b), `"enabled":false`) && !strings.Contains(string(b), `"enabled": false`) {
-		t.Fatalf("state %s", b)
+	if st := pluginState(r); st["enabled"] != false {
+		t.Fatalf("state %v", st)
 	}
 	if _, ok := r.inv().GetKey(state, "plugins.sp"); ok {
 		t.Fatal("record kept after rm")
+	}
+}
+
+// A plugin installed from another source than the approved one is never
+// taken for the approved plugin: the read-back covers the source.
+func TestPluginReadBackCoversSource(t *testing.T) {
+	r := nativeRig(t)
+	r.hub("version = 1\n[plugin.claude.sp]\nsource = \"github:o/sp\"\n", nil)
+	r.mode("other-source")
+	res, err := r.apply(confighub.Filter{}, &trustApprover{yes: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := skippedState(res, r.fh.path(".claude/plugins/installed_plugins.json")); st != confighub.StateNativeMismatch {
+		t.Fatalf("state %q %+v", st, res)
+	}
+}
+
+// Undo of an overwrite of a plugin the user had disabled ends disabled,
+// as it was, never installed and enabled.
+func TestPluginUndoRestoresDisabled(t *testing.T) {
+	r := nativeRig(t)
+	r.hub("version = 1\n[plugin.claude.sp]\nsource = \"github:o/sp\"\n", nil)
+	if _, err := r.apply(confighub.Filter{}, &trustApprover{yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(filepath.Join(r.fh.Bin, "claude"), "plugin", "disable", "--", "sp")
+	cmd.Env = []string{"HOME=" + r.fh.Home}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	state := r.fh.path(".claude/plugins/installed_plugins.json")
+	res, err := r.apply(confighub.Filter{Overwrite: []string{state}}, &trustApprover{yes: true})
+	if err != nil || len(res.Written) != 1 {
+		t.Fatalf("overwrite: %v %+v", err, res)
+	}
+	if st := pluginState(r); st["enabled"] != true {
+		t.Fatalf("state %v", st)
+	}
+	n := len(r.calls())
+	if _, err := r.undo(); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	for _, c := range r.calls()[n:] {
+		if slices.Contains(c.Argv, "enable") {
+			t.Fatalf("undo enabled the plugin: %+v", r.calls()[n:])
+		}
+	}
+	if st := pluginState(r); st["enabled"] != false || st["source"] != "github:o/sp" {
+		t.Fatalf("state after undo %v", st)
+	}
+}
+
+func TestNativeReadBackMismatch(t *testing.T) {
+	r := nativeRig(t)
+	r.hub(mcpHub(`["a"]`), nil)
+	r.mode("normalize")
+	res, err := r.apply(confighub.Filter{}, &trustApprover{yes: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := skippedState(res, r.claudeState()); st != confighub.StateNativeMismatch {
+		t.Fatalf("state %q %+v", st, res)
+	}
+	if _, ok := r.inv().GetKey(r.claudeState(), "mcpServers.srv1"); ok {
+		t.Fatal("a value that is not the desired one was recorded as cairn's")
+	}
+}
+
+func TestNativeValueCAS(t *testing.T) {
+	r := nativeRig(t)
+	r.hub(mcpHub(`["a"]`), nil)
+	if _, err := r.apply(confighub.Filter{}, &trustApprover{yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	edit := func(f func(m map[string]any)) {
+		b, _ := os.ReadFile(r.claudeState())
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		f(m)
+		b, _ = json.Marshal(m)
+		if err := os.WriteFile(r.claudeState(), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The tool changes the owned value between plan and apply: skipped.
+	p := r.plan(r.hub(mcpHub(`["b"]`), nil), confighub.Filter{})
+	edit(func(m map[string]any) { m["mcpServers"].(map[string]any)["srv1"].(map[string]any)["args"] = []any{"z"} })
+	n := len(r.calls())
+	res, err := confighub.Apply(context.Background(), p, r.hs, &trustApprover{yes: true})
+	if err != nil && !errors.Is(err, confighub.ErrUnchanged) {
+		t.Fatal(err)
+	}
+	if st := skippedState(res, r.claudeState()); st != confighub.StateChanged || len(r.calls()) != n {
+		t.Fatalf("state %q calls %+v", st, r.calls()[n:])
+	}
+	// An unrelated key of the tool's file does not block the change.
+	edit(func(m map[string]any) { m["mcpServers"].(map[string]any)["srv1"].(map[string]any)["args"] = []any{"a"} })
+	p = r.plan(r.hub(mcpHub(`["b"]`), nil), confighub.Filter{})
+	edit(func(m map[string]any) { m["numStartups"] = 42 })
+	if res, err := confighub.Apply(context.Background(), p, r.hs, &trustApprover{yes: true}); err != nil || len(res.Written) != 1 {
+		t.Fatalf("unrelated change blocked: %v %+v", err, res)
+	}
+}
+
+func TestNativeTimeBudget(t *testing.T) {
+	r := nativeRig(t)
+	t.Cleanup(confighub.SetNativeBudget(300 * time.Millisecond))
+	r.hub("version = 1\n[mcp.srv1]\ntools = [\"claude\"]\ncommand = \"a\"\n[mcp.srv2]\ntools = [\"claude\"]\ncommand = \"b\"\n", nil)
+	r.mode("hang")
+	start := time.Now()
+	res, err := r.apply(confighub.Filter{}, &trustApprover{yes: true})
+	if el := time.Since(start); el > 10*time.Second {
+		t.Fatalf("took %s", el)
+	}
+	if err != nil && !errors.Is(err, confighub.ErrUnchanged) {
+		t.Fatal(err)
+	}
+	if n := len(r.calls()); n != 1 {
+		t.Fatalf("%d native calls; the second target must be skipped once the budget is spent", n)
+	}
+	if w := strings.Join(res.Warnings, "\n"); !strings.Contains(w, "time budget") {
+		t.Fatalf("warnings %v", res.Warnings)
+	}
+}
+
+func TestNativeUndoRefusesSecretBeforeValue(t *testing.T) {
+	r := nativeRig(t)
+	r.hub(mcpHub(`["a"]`), nil)
+	if _, err := r.apply(confighub.Filter{}, &trustApprover{yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	// An op whose before value was not recorded (it held a secret) is
+	// refused with that reason, never with "approve it".
+	evs := r.events()
+	var ops []confighub.Op
+	if err := json.Unmarshal(evs[0].Ops, &ops); err != nil {
+		t.Fatal(err)
+	}
+	ops = slices.DeleteFunc(ops, func(op confighub.Op) bool { return op.Native == nil })
+	for i := range ops {
+		ops[i].BeforeExists, ops[i].BeforeHash = true, "x"
+		ops[i].Native.BeforeExists, ops[i].Native.BeforeValue = true, nil
+	}
+	raw, _ := json.Marshal(ops)
+	ev, err := r.hs.AppendOps(confighub.KindApply, "crafted", nil, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := len(r.calls())
+	_, err = r.hs.Undo(ev.ID)
+	if !errors.Is(err, history.ErrRefused) || !strings.Contains(err.Error(), "held a literal secret") || strings.Contains(err.Error(), "cairn config trust") {
+		t.Fatalf("undo: %v", err)
+	}
+	if len(r.calls()) != n {
+		t.Fatal("refused undo ran the tool")
+	}
+}
+
+func TestNativeRemoveOverwriteRefusesSecret(t *testing.T) {
+	r := nativeRig(t)
+	secret := "gh" + "p_" + strings.Repeat("Ab1", 12)
+	r.hub(mcpHub(`["a"]`), nil)
+	if _, err := r.apply(confighub.Filter{}, &trustApprover{yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(r.claudeState())
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	m["mcpServers"].(map[string]any)["srv1"].(map[string]any)["env"] = map[string]any{"TOKEN": secret}
+	b, _ = json.Marshal(m)
+	if err := os.WriteFile(r.claudeState(), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The item leaves the hub; an overwrite would remove the hand edit.
+	r.hub("version = 1\n[context.x]\ntools = [\"claude\"]\n", map[string]string{"context/x.md": "x\n"})
+	n := len(r.calls())
+	res, err := r.apply(confighub.Filter{Overwrite: []string{r.claudeState()}, PruneAll: true}, &trustApprover{yes: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.calls()) != n || r.server("srv1") == nil {
+		t.Fatalf("hand edit removed: %+v", r.calls()[n:])
+	}
+	if w := strings.Join(res.Warnings, "\n"); !strings.Contains(w, "literal secret") || strings.Contains(w, secret) {
+		t.Fatalf("warnings %v", res.Warnings)
+	}
+}
+
+func TestHubRejectsLeadingDash(t *testing.T) {
+	e, _ := newFakeHome(t)
+	put(t, userHub(e), "hub.toml", "version = 1\n[setting.claude]\n\"-h\" = 1\n")
+	if _, ps := confighub.Load(e); len(ps) == 0 {
+		t.Fatal("a setting key starting with - was accepted")
+	}
+	if _, err := confighub.ParseRef("setting.claude.-h"); err == nil {
+		t.Fatal("ParseRef accepted a leading -")
 	}
 }

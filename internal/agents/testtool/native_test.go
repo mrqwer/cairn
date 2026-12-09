@@ -65,7 +65,7 @@ func TestFakeClaudeMcpAddJSON(t *testing.T) {
 	if _, code := runFake(t, p, home, "mcp", "add-json", "gh", `{"command":"x"}`, "--scope", "user"); code == 0 {
 		t.Fatal("duplicate add accepted")
 	}
-	if out, code := runFake(t, p, home, "mcp", "remove", "gh", "--scope", "user"); code != 0 {
+	if out, code := runFake(t, p, home, "mcp", "remove", "--scope", "user", "--", "gh"); code != 0 {
 		t.Fatalf("remove: %d %s", code, out)
 	}
 	m = readJSON(t, filepath.Join(home, ".claude.json"))
@@ -87,17 +87,19 @@ func TestFakeClaudeMcpAddJSON(t *testing.T) {
 		t.Fatal("fail-add is one-shot")
 	}
 
-	// Plugins: install, enable, disable in the plugin state file.
-	for _, verb := range []string{"install", "enable"} {
-		if out, code := runFake(t, p, home, "plugin", verb, "sp"); code != 0 {
-			t.Fatalf("plugin %s: %d %s", verb, code, out)
-		}
+	// Plugins: install (with the source as JSON), enable, disable in the
+	// plugin state file; -- ends the options.
+	if out, code := runFake(t, p, home, "plugin", "install", "--", "sp", `{"source":"github:o/sp"}`); code != 0 {
+		t.Fatalf("plugin install: %d %s", code, out)
+	}
+	if out, code := runFake(t, p, home, "plugin", "enable", "--", "sp"); code != 0 {
+		t.Fatalf("plugin enable: %d %s", code, out)
 	}
 	st := readJSON(t, filepath.Join(home, ".claude", "plugins", "installed_plugins.json"))
-	if st["plugins"].(map[string]any)["sp"].(map[string]any)["enabled"] != true {
+	if sp := st["plugins"].(map[string]any)["sp"].(map[string]any); sp["enabled"] != true || sp["source"] != "github:o/sp" {
 		t.Fatalf("plugin state %v", st)
 	}
-	if _, code := runFake(t, p, home, "plugin", "disable", "sp"); code != 0 {
+	if _, code := runFake(t, p, home, "plugin", "disable", "--", "sp"); code != 0 {
 		t.Fatal("disable")
 	}
 	st = readJSON(t, filepath.Join(home, ".claude", "plugins", "installed_plugins.json"))

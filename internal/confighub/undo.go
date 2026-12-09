@@ -2,6 +2,7 @@ package confighub
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -312,6 +313,16 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 		// op is a conflict and nothing of it is written.
 		blocked := map[int]bool{}
 		for i, op := range ops {
+			// A native value that held a secret was never recorded:
+			// approving cannot bring it back, so say that first.
+			if msg := secretRefusal(op); msg != "" {
+				if _, state, _, err := u.undoNative(op); err == nil && state == undoDone {
+					continue
+				}
+				blocked[i] = true
+				plan.Refused = append(plan.Refused, msg)
+				continue
+			}
 			if op.Ownership != OwnTrust && u.restoresExec(op) && !u.approved(op, regranted) {
 				blocked[i] = true
 				u.noWhole[filepath.Clean(op.Path)] = true
@@ -319,6 +330,9 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 		}
 		for i, op := range ops {
 			if op.Ownership == OwnTrust {
+				continue
+			}
+			if blocked[i] && secretRefusal(op) != "" {
 				continue
 			}
 			if blocked[i] {
@@ -413,8 +427,10 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 			// its ownership record as it is.
 			var errs []error
 			failed := map[string]bool{}
+			bctx, cancel := budgetCtx(context.Background())
+			defer cancel()
 			for _, nu := range natives {
-				if err := nu.run(); err != nil {
+				if err := nu.run(bctx); err != nil {
 					errs = append(errs, err)
 					failed[nu.op.Path+"\x00"+nu.op.Key] = true
 				}
@@ -521,17 +537,7 @@ func (u *undoer) restoresExec(op Op) bool {
 			return true
 		}
 	case "native":
-		_, ref, _ := parsePolicy(op.Item)
-		r, err := ParseRef(ref)
-		if err != nil || r.Kind != KindMCP || op.Native == nil || len(op.Native.BeforeValue) == 0 {
-			return true
-		}
-		var srv map[string]any
-		if json.Unmarshal(op.Native.BeforeValue, &srv) != nil {
-			return true
-		}
-		_, cmd := srv["command"]
-		return cmd
+		return nativeRestoresExec(op)
 	case "file":
 		m, err := targetFor(u.e, u.ds, op.Path)
 		return err != nil || m.Target.Kind == KindSnippet

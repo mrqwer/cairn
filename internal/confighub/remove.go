@@ -342,11 +342,14 @@ func (pl *planner) orphan(en inventory.Entry, ds []Descriptor) (Step, bool) {
 	switch en.Class {
 	case inventory.HubAdopted:
 		s.Rendering.Ownership = "file"
-		switch {
-		case strings.HasPrefix(en.Key, "native:"):
-			s.Rendering.Ownership = "native"
-		case en.Key != "":
+		if en.Key != "" {
+			// A keyed record is a native value when an enabled native
+			// target of its tool reads that key back from that file
+			// (the inventory key of a native value is its read-back key).
 			s.Rendering.Ownership = "entry"
+			if _, err := nativeTargetFor(pl.e, ds, tool, r.Kind, r.ID, en.Path, en.Key); err == nil {
+				s.Rendering.Ownership = "native"
+			}
 		}
 		s.Action = ActionRelease
 		return set(StatePending, "", "")
@@ -555,12 +558,8 @@ func (pl *planner) orphanNative(s Step, en inventory.Entry, ds []Descriptor) (St
 	if err != nil {
 		return set(StateUnsupported, "orphaned output: "+safeMsg(err), fixRelease)
 	}
-	r, err := Resolve(pl.e, n.d, n.t, s.Item, "")
-	if err != nil {
-		r = Resolved{Tool: tool, Target: n.t}
-	}
-	s.Desired = Desired{Resolved: r}
-	s.readBack = n.rb
+	s.Desired = Desired{Resolved: n.target}
+	s.readBack, s.nativeBin = n.rb, n.bin
 	s.Rendering.Scope = n.t.Scope
 	st, err := pl.inspect(n.rb)
 	s.Current = st

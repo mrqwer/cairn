@@ -308,8 +308,8 @@ func Apply(ctx context.Context, p Plan, hs history.Store, a Approver) (Result, e
 	if inv, err = loadOwned(e); err != nil {
 		return res, fmt.Errorf("%w: %s", ErrInventoryCorrupt, safeMsg(err))
 	}
-	if ds, _ := LoadDescriptors(e); len(todo) > 0 {
-		warnRunning(ds, todo, &res)
+	if len(todo) > 0 {
+		warnRunning(p.descs, todo, &res)
 	}
 	// The approvals given in phase 1 are recorded first, under the lock,
 	// in the same event as the writes they allow.
@@ -470,7 +470,9 @@ func run(ctx context.Context, e Env, inv *inventory.Inventory, gs []*group, res 
 	work := context.WithoutCancel(ctx)
 	var files []written
 	var ops []Op
-	var byTool map[string]Descriptor
+	// All native commands of one run share one time budget.
+	nwork, ncancel := budgetCtx(ctx)
+	defer ncancel()
 	for _, g := range gs {
 		if ctx.Err() != nil {
 			res.Interrupted = true
@@ -487,16 +489,9 @@ func run(ctx context.Context, e Env, inv *inventory.Inventory, gs []*group, res 
 			files, ops = append(files, f...), append(ops, op...)
 			continue
 		case "native":
-			if byTool == nil {
-				byTool = map[string]Descriptor{}
-				ds, _ := LoadDescriptors(e)
-				for _, d := range ds {
-					byTool[d.Tool] = d
-				}
-			}
 			// The interrupt is seen between remove and add only: the value
 			// read before is put back then.
-			o = execNative(ctx, e, byTool[g.r.Tool], g, inv, res)
+			o = execNative(ctx, nwork, e, g, inv, res)
 		case OwnDir:
 			o = execDir(g, inv)
 		case OwnRelease:
