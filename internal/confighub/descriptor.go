@@ -130,7 +130,13 @@ func LoadDescriptorsNotes(e Env) ([]Descriptor, []Problem, []OverrideNote) {
 		if hasError(dps) {
 			continue
 		}
-		notes = append(notes, overrideNotes(byTool[d.Tool], d, file)...)
+		old := byTool[d.Tool]
+		notes = append(notes, overrideNotes(old, d, file)...)
+		// The built-in exec_keys and reserved_keys are a minimum: an
+		// override (it lives in the same synced tree as hub.toml) can add
+		// keys that need approval or must not be written, never remove one.
+		d.ExecKeys = unionKeys(old.ExecKeys, d.ExecKeys)
+		d.ReservedKeys = unionKeys(old.ReservedKeys, d.ReservedKeys)
 		byTool[d.Tool] = d
 	}
 
@@ -365,6 +371,7 @@ func overrideNotes(old, nw Descriptor, file string) []OverrideNote {
 	add := func(msg string) {
 		out = append(out, OverrideNote{Tool: nw.Tool, File: ui.SafeLine(file), Msg: ui.SafeLine(msg)})
 	}
+	add("replaces the built-in " + nw.Tool + " descriptor (paths, shapes and commands come from this file; executable items it changes need a new approval)")
 	for _, t := range nw.Targets {
 		if !t.Enabled {
 			continue
@@ -377,7 +384,18 @@ func overrideNotes(old, nw Descriptor, file string) []OverrideNote {
 	}
 	for _, k := range old.ExecKeys {
 		if !slices.Contains(nw.ExecKeys, k) {
-			add(fmt.Sprintf("drops exec key %s from exec_keys", k))
+			add(fmt.Sprintf("drops exec key %s from exec_keys; kept (the built-in exec_keys are a minimum)", k))
+		}
+	}
+	return out
+}
+
+// unionKeys is base plus the keys of extra it lacks, in order.
+func unionKeys(base, extra []string) []string {
+	out := slices.Clone(base)
+	for _, k := range extra {
+		if !slices.Contains(out, k) {
+			out = append(out, k)
 		}
 	}
 	return out

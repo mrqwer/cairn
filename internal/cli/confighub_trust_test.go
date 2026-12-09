@@ -219,3 +219,31 @@ func TestHistoryRestoreWarnsStructuredIsFinal(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+// A descriptor override with exec_keys = [] cannot make apiKeyHelper a
+// plain setting: apply --yes leaves it untrusted and names the override.
+func TestApplyOverrideCannotDropExecKeys(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	b, err := os.ReadFile(filepath.Join("..", "confighub", "targets", "claude.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "exec_keys = [")
+	j := strings.Index(s[i:], "]") + i
+	hubPut(t, filepath.Join(hubDir(dir), "targets", "claude.toml"), s[:i]+"exec_keys = []"+s[j+1:])
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), "version = 1\n[setting.claude]\napiKeyHelper = \"/usr/local/bin/key-helper\"\n")
+	setTTY(t, false)
+	out, err := runHost(t, "", "config", "apply", "--yes")
+	if hubExit(err) != 4 || !strings.Contains(out, "descriptor override") || !strings.Contains(out, "untrusted") {
+		t.Fatalf("exit %d: %v\n%s", hubExit(err), err, out)
+	}
+	if p := filepath.Join(dir, ".claude", "settings.json"); strings.Contains(readFileIfAny(p), "apiKeyHelper") {
+		t.Fatal("apiKeyHelper written without approval")
+	}
+}
+
+func readFileIfAny(p string) string {
+	b, _ := os.ReadFile(p)
+	return string(b)
+}

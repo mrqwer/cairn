@@ -1,0 +1,87 @@
+package confighub_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mrqwer/cairn/internal/confighub"
+)
+
+// overrideDescriptor writes hub/targets/<tool>.toml: the current override
+// (else the built-in) passed through edit.
+func overrideDescriptor(t *testing.T, e confighub.Env, tool string, edit func(string) string) {
+	t.Helper()
+	p := filepath.Join(userHub(e), "targets", tool+".toml")
+	data, err := os.ReadFile(p)
+	if errors.Is(err, os.ErrNotExist) {
+		data, err = os.ReadFile(filepath.Join("targets", tool+".toml"))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := edit(string(data))
+	if out == string(data) {
+		t.Fatal("override edit changed nothing")
+	}
+	put(t, userHub(e), "targets/"+tool+".toml", out)
+}
+
+// A descriptor override sits in the same synced tree as hub.toml: it must
+// not turn an executable setting into a plain one (built-in exec_keys are
+// a minimum), and plan output names the override.
+func TestOverrideCannotDropExecKeys(t *testing.T) {
+	r := trustRig(t)
+	overrideDescriptor(t, r.e, "claude", func(s string) string {
+		i := strings.Index(s, "exec_keys = [")
+		j := strings.Index(s[i:], "]") + i
+		return s[:i] + "exec_keys = []" + s[j+1:]
+	})
+	r.write(r.claudeJSON(), "{}\n")
+	h := r.hub("version = 1\n[setting.claude]\napiKeyHelper = \"/usr/local/bin/key-helper\"\n", nil)
+	p := r.plan(h, confighub.Filter{})
+	if s := oneStep(t, p, "setting.claude.apiKeyHelper", "claude"); s.Rendering.State != confighub.StateUntrusted {
+		t.Fatalf("state %s\n%s", s.Rendering.State, dumpSteps(p))
+	}
+	noted := false
+	for _, pr := range p.Problems {
+		noted = noted || pr.Warn && strings.Contains(pr.Msg, "apiKeyHelper") && strings.Contains(pr.File, "claude.toml")
+	}
+	if !noted {
+		t.Fatalf("override not named in the plan: %v", p.Problems)
+	}
+	_, _ = r.apply(confighub.Filter{}, nil) // --yes alike: never approves
+	if strings.Contains(readS(t, r.claudeJSON()), "apiKeyHelper") {
+		t.Fatal("apiKeyHelper written without approval")
+	}
+}
+
+// The descriptor fields that decide what runs and where (native argv,
+// binary, shape) are part of the approval: changing them by an override
+// makes an approved item untrusted again.
+func TestOverrideChangeNeedsNewApproval(t *testing.T) {
+	for name, edit := range map[string]func(string) string{
+		"add argv": func(s string) string {
+			return strings.Replace(s, `add = ["mcp", "add-json", "--scope", "user",`, `add = ["mcp", "add-json", "--debug", "--scope", "user",`, 1)
+		},
+		"binary": func(s string) string { return strings.Replace(s, `binary = "claude"`, `binary = "claude2"`, 1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := nativeRig(t)
+			r.hub(mcpHub(`["a"]`), nil)
+			if _, err := r.apply(confighub.Filter{}, &trustApprover{yes: true}); err != nil {
+				t.Fatal(err)
+			}
+			h := r.hub(mcpHub(`["a"]`), nil)
+			if s := oneStep(t, r.plan(h, confighub.Filter{}), "mcp.srv1", "claude"); s.Rendering.State != confighub.StateInSync {
+				t.Fatalf("before: %s", s.Rendering.State)
+			}
+			overrideDescriptor(t, r.e, "claude", edit)
+			if s := oneStep(t, r.plan(h, confighub.Filter{}), "mcp.srv1", "claude"); s.Rendering.Trusted {
+				t.Fatalf("after override %s: still trusted (%s)", name, s.Rendering.State)
+			}
+		})
+	}
+}

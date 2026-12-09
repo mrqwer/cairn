@@ -283,12 +283,19 @@ format = "dir"
 ownership = "file"
 enabled = true
 `)
-	_, ps, notes := confighub.LoadDescriptorsNotes(e)
-	if len(ps) != 0 || len(notes) != 3 {
+	ds, ps, notes := confighub.LoadDescriptorsNotes(e)
+	if len(ps) != 0 || len(notes) != 4 {
 		t.Fatalf("problems %s notes %+v", problems(ps), notes)
 	}
-	joined := notes[0].Msg + "|" + notes[1].Msg + "|" + notes[2].Msg
-	if !strings.Contains(joined, "enables context/user") || !strings.Contains(joined, "drops exec key notify") || notes[0].Tool != "codex" {
+	joined := notes[0].Msg + "|" + notes[1].Msg + "|" + notes[2].Msg + "|" + notes[3].Msg
+	if !strings.Contains(joined, "enables context/user") || !strings.Contains(joined, "drops exec key notify") ||
+		!strings.Contains(joined, "replaces the built-in codex descriptor") || notes[0].Tool != "codex" {
 		t.Fatalf("notes = %+v", notes)
+	}
+	// The built-in exec_keys are a minimum: the override's empty list keeps them.
+	for _, d := range ds {
+		if d.Tool == "codex" && strings.Join(d.ExecKeys, ",") != "notify,shell_environment_policy" {
+			t.Fatalf("codex exec_keys %v", d.ExecKeys)
+		}
 	}
 }

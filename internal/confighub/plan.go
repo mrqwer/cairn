@@ -309,9 +309,12 @@ func buildPlan(ctx context.Context, h Hub, f Filter, inv *inventory.Inventory) (
 		return Plan{}, err
 	}
 	p := Plan{Hub: h}
-	ds, dps, _ := LoadDescriptorsNotes(h.Env)
+	ds, dps, notes := LoadDescriptorsNotes(h.Env)
 	p.descs = ds
 	p.Problems = append(p.Problems, dps...)
+	for _, n := range notes {
+		p.Problems = append(p.Problems, Problem{File: n.File, Msg: "descriptor override: " + n.Msg, Warn: true})
+	}
 	byTool := map[string]Descriptor{}
 	for _, d := range ds {
 		byTool[d.Tool] = d

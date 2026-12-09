@@ -33,7 +33,10 @@ const maxConfigFile = 8 << 20
 // Resolved is a target bound to one item: Base is the symlink-resolved base
 // directory, Rel the confined relative path below it.
 type Resolved struct {
-	Tool      string
+	Tool string
+	// Binary is the tool's binary as the descriptor names it (what a
+	// native target runs).
+	Binary    string
 	Target    Target
 	Base, Rel string
 	Abs, Key  string
@@ -156,7 +159,7 @@ func Resolve(e Env, d Descriptor, t Target, it Item, project string) (Resolved, 
 	}
 	base, err := e.resolveBase(expanded)
 	if err != nil {
-		return Resolved{Tool: d.Tool, Target: t, Rel: rel, Key: key}, err
+		return Resolved{Tool: d.Tool, Binary: d.Binary, Target: t, Rel: rel, Key: key}, err
 	}
 	if err := CheckBase(e, base); err != nil {
 		return Resolved{}, err
@@ -174,7 +177,7 @@ func Resolve(e Env, d Descriptor, t Target, it Item, project string) (Resolved, 
 	if err := checkSecrets(e, abs); err != nil {
 		return Resolved{}, err
 	}
-	return Resolved{Tool: d.Tool, Target: t, Base: base, Rel: rel, Abs: abs, Key: key}, nil
+	return Resolved{Tool: d.Tool, Binary: d.Binary, Target: t, Base: base, Rel: rel, Abs: abs, Key: key}, nil
 }
 
 // baseVars are the variables of a base template; repo is the project root

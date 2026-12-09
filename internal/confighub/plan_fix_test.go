@@ -241,6 +241,9 @@ tools = ["agy", "claude", "codex"]
 		if !pr.Warn {
 			t.Fatalf("error problem %s", pr)
 		}
+		if strings.HasPrefix(pr.Msg, "descriptor override: ") {
+			continue // the overrides enabling rules, tested elsewhere
+		}
 		warns = append(warns, pr.Msg)
 	}
 	all := strings.Join(warns, "\n")

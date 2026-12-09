@@ -574,6 +574,10 @@ func RenderTrustValue(it Item, r Resolved, d Desired) []byte {
 	if it.Ref.Kind == KindSetting {
 		put("value", ValueHash(it.Setting))
 	}
+	// The descriptor fields that decide how and where it is written and
+	// what a native target runs: a descriptor override that changes them
+	// needs a new approval.
+	put("descriptor", descriptorTrust(r))
 	if d.Value != nil {
 		// What is written, so a renderer that maps the same fields to
 		// another executable value needs a new approval; the exec wrapper's
@@ -591,6 +595,40 @@ func RenderTrustValue(it Item, r Resolved, d Desired) []byte {
 		return nil
 	}
 	return b
+}
+
+// descriptorTrust is the part of r's target (and, for a native target,
+// the binary) that trust covers; empty fields are left out.
+func descriptorTrust(r Resolved) map[string]any {
+	t := r.Target
+	m := map[string]any{}
+	str := func(k, v string) {
+		if v != "" {
+			m[k] = v
+		}
+	}
+	list := func(k string, v []string) {
+		if len(v) > 0 {
+			a := make([]any, len(v))
+			for i, s := range v {
+				a[i] = s
+			}
+			m[k] = a
+		}
+	}
+	str("format", t.Format)
+	str("ownership", t.Ownership)
+	str("shape", t.Shape)
+	str("env_refs", t.EnvRefs)
+	str("key", t.Key)
+	if t.Ownership == "native" {
+		str("binary", r.Binary)
+		list("add", t.Add)
+		list("remove", t.Remove)
+		list("enable", t.Enable)
+		str("read_back", t.ReadBack.Base+"/"+t.ReadBack.Path+"#"+t.ReadBack.Key)
+	}
+	return m
 }
 
 // trustRendered is a rendered entry value with the exec wrapper's binary
