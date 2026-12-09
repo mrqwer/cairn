@@ -51,10 +51,25 @@ func HubDirs(e Env) []string {
 	return out
 }
 
-// isHubFile reports whether p is the hub.toml of a hub layer.
-func isHubFile(e Env, p string) bool {
+// hubSourceDirs are the directories of a hub layer that hold item sources
+// (adopt and capture back write them).
+var hubSourceDirs = []string{"context", "rules", "skills", "commands", "agents", "snippets"}
+
+// isHubSource reports whether p is a hub layer's hub.toml or a file below
+// one of its source directories (never a descriptor override, never below
+// a .git directory): what config rm, adopt and capture back write.
+func isHubSource(e Env, p string) bool {
+	p = filepath.Clean(p)
 	for _, d := range HubDirs(e) {
-		if p == filepath.Join(d, hubFileName) {
+		rel, ok := strings.CutPrefix(p, d+"/")
+		if !ok || fsx.CleanRel(rel) != nil {
+			continue
+		}
+		if rel == hubFileName {
+			return true
+		}
+		first, rest, _ := strings.Cut(rel, "/")
+		if rest != "" && slices.Contains(hubSourceDirs, first) && !slices.Contains(strings.Split(rel, "/"), ".git") {
 			return true
 		}
 	}
@@ -189,7 +204,7 @@ func expandedBase(e Env, d Descriptor, t Target, project string) string {
 // hub.toml, which config rm edits, is allowed too). Undo and restore of
 // config.* events trust the history only that far (spec 8.3).
 func CheckUndoPath(e Env, ds []Descriptor, p string) error {
-	if isHubFile(e, filepath.Clean(p)) || isTrustFile(e, p) {
+	if isHubSource(e, p) || isTrustFile(e, p) {
 		return nil
 	}
 	_, err := targetFor(e, ds, p)
@@ -227,7 +242,7 @@ func opslessCheck(e Env, ds []Descriptor, ev history.Event) error {
 		return nil
 	}
 	for _, f := range ev.Files {
-		if !isHubFile(e, filepath.Clean(f.Path)) && structured(e, ds, f.Path) {
+		if !isHubSource(e, f.Path) && structured(e, ds, f.Path) {
 			if ev.Kind == history.KindRestore {
 				return fmt.Errorf("event %s: %s (%s)", ev.ID, errRestoreFinal, ui.SafeLine(f.Path))
 			}
@@ -370,11 +385,25 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 				entryOps = append(entryOps, op)
 				continue
 			}
+			if op.Ownership == OwnAdopt {
+				// An ownership record adopt or capture back changed; no
+				// file is written for it.
+				state, err := u.adoptRecord(op)
+				if err != nil {
+					return history.UndoPlan{}, err
+				}
+				if state == undoConflict {
+					conflict(op)
+				} else {
+					undone = append(undone, op)
+				}
+				continue
+			}
 			if op.Ownership != OwnHub {
 				if err := CheckUndoPath(e, ds, op.Path); err != nil {
 					return history.UndoPlan{}, err
 				}
-			} else if !isHubFile(e, filepath.Clean(op.Path)) {
+			} else if !isHubSource(e, op.Path) {
 				return history.UndoPlan{}, fmt.Errorf("%s: not a hub file", cleanLine(op.Path))
 			}
 			files, state, err := u.undo(op)
@@ -906,6 +935,33 @@ func (u *undoer) dir(op Op) ([]history.FileChange, string, error) {
 	return files, undoWrite, nil
 }
 
+// adoptRecord undoes a record-only op (adopt, capture back): the record
+// still as the event left it gets its before state back; at the before
+// state it is already undone; anything else (released, re-adopted, written
+// by apply meanwhile) is a conflict for that target.
+func (u *undoer) adoptRecord(op Op) (string, error) {
+	inv, err := loadOwned(u.e)
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", ErrInventoryCorrupt, safeMsg(err))
+	}
+	cur, ok := inv.GetKey(op.Path, op.Key)
+	at := func(r *OpRecord) bool {
+		if r == nil {
+			return !ok
+		}
+		return ok && *recordOf(cur, true) == *r
+	}
+	switch {
+	case at(op.InvAfter) && at(op.InvBefore):
+		return undoDone, nil
+	case at(op.InvAfter):
+		return undoWrite, nil
+	case at(op.InvBefore):
+		return undoDone, nil
+	}
+	return undoConflict, nil
+}
+
 // release undoes a dropped record: nothing to write; the record is put
 // back unless the target is owned again meanwhile.
 func (u *undoer) release(op Op) ([]history.FileChange, string, error) {
@@ -1028,7 +1084,7 @@ func (u *undoer) hookEntry(op Op, w *entryWork, doc []byte) (string, error) {
 func RestoreIsFinal(e Env, ds []Descriptor, ev history.Event) bool {
 	for _, f := range ev.Files {
 		p := filepath.Clean(f.Path)
-		if !isHubFile(e, p) && !isTrustFile(e, p) && structured(e, ds, p) {
+		if !isHubSource(e, p) && !isTrustFile(e, p) && structured(e, ds, p) {
 			return true
 		}
 	}

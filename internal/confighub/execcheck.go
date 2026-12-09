@@ -29,7 +29,7 @@ type execUnit struct{ hash, label string }
 func ExecWriteCheck(e Env, ds []Descriptor, files []history.FileChange) error {
 	var need []execUnit
 	for _, f := range files {
-		if !f.AfterExists || isTrustFile(e, f.Path) || isHubFile(e, filepath.Clean(f.Path)) {
+		if !f.AfterExists || isTrustFile(e, f.Path) || isHubSource(e, f.Path) {
 			continue
 		}
 		cur, err := os.ReadFile(f.Path)

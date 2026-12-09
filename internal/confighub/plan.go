@@ -202,6 +202,11 @@ type unit struct {
 	derr     string
 	readFrom Resolved // native: the read-back file
 	readErr  error
+	// whole: a context section adopted whole (spec 10): its target file is
+	// owned as a file, rendered verbatim. blockedBy: another context
+	// section of a file adopted whole by that item (a conflict).
+	whole     bool
+	blockedBy string
 }
 
 type planner struct {
@@ -235,6 +240,12 @@ type bodyRead struct {
 // cannot be read the plan is still returned (states only, every action
 // skip) together with an error wrapping ErrInventoryCorrupt.
 func BuildPlan(ctx context.Context, h Hub, f Filter) (Plan, error) {
+	return buildPlan(ctx, h, f, nil)
+}
+
+// buildPlan is BuildPlan over the given inventory (nil: managed.json as
+// read now); adopt checks a plan of the records it is about to save.
+func buildPlan(ctx context.Context, h Hub, f Filter, inv *inventory.Inventory) (Plan, error) {
 	if err := ctx.Err(); err != nil {
 		return Plan{}, err
 	}
@@ -246,7 +257,10 @@ func BuildPlan(ctx context.Context, h Hub, f Filter) (Plan, error) {
 	for _, d := range ds {
 		byTool[d.Tool] = d
 	}
-	owned, err := loadOwned(h.Env)
+	owned, err := inv, error(nil)
+	if owned == nil {
+		owned, err = loadOwned(h.Env)
+	}
 	var invErr error
 	if err != nil {
 		invErr = fmt.Errorf("%w: %s: %s", ErrInventoryCorrupt, ui.SafeLine(managedFile(h.Env)), safeMsg(err))
@@ -468,6 +482,9 @@ func (pl *planner) renderBlocks(units []*unit) {
 	}
 	for _, abs := range order {
 		g := groups[abs]
+		if pl.adoptedWhole(abs, g) {
+			continue
+		}
 		var secs []section
 		seen := map[string]bool{}
 		fail := map[string]string{}
@@ -516,6 +533,50 @@ func (pl *planner) renderBlocks(units []*unit) {
 	}
 }
 
+// unitKey is the ownership record's item key of a unit.
+func unitKey(u *unit) string { return u.it.Layer + ":" + u.it.Ref.String() + "@" + u.tool }
+
+// policyHasKey reports whether a record's policy holds item key k.
+func policyHasKey(policy, k string) bool { return slices.Contains(strings.Fields(policy), k) }
+
+// adopted reports whether u's target is output that existed before cairn
+// and was adopted for u's item (a hub-adopted record of the whole file or
+// directory): it renders as its hub source is, without cairn's header.
+func (pl *planner) adopted(u *unit) bool {
+	en, ok := pl.owned.GetKey(u.r.Abs, "")
+	return ok && en.Class == inventory.HubAdopted && policyHasKey(en.Policy, unitKey(u))
+}
+
+// adoptedWhole handles a block file adopted whole (spec 10: a hand-written
+// context file becomes section <tool>-<scope>, owned as a file): the
+// adopted item renders the whole file verbatim from its source; every
+// other section mapped to that file is a conflict, never appended as a
+// block. It reports whether abs is such a file.
+func (pl *planner) adoptedWhole(abs string, g []*unit) bool {
+	en, ok := pl.owned.GetKey(abs, "")
+	if !ok || en.Class != inventory.HubAdopted {
+		return false
+	}
+	_, owner, _ := parsePolicy(en.Policy)
+	for _, u := range g {
+		if !policyHasKey(en.Policy, unitKey(u)) {
+			u.blockedBy = owner
+			u.desired = &Desired{Resolved: u.r}
+			continue
+		}
+		u.whole = true
+		u.desired = &Desired{Resolved: u.r}
+		b, err := pl.body(u.it)
+		if err != nil {
+			u.derr = err.Error()
+			pl.p.Problems = append(pl.p.Problems, Problem{File: u.it.File, Line: u.it.Line, Msg: ui.SafeLine(u.it.Ref.String() + ": " + err.Error())})
+			continue
+		}
+		u.desired.Bytes, u.desired.Exists = b, true
+	}
+	return true
+}
+
 // render computes the Desired of a non-block unit.
 func (pl *planner) render(u *unit) {
 	u.desired = &Desired{Resolved: u.r}
@@ -531,6 +592,10 @@ func (pl *planner) render(u *unit) {
 			return
 		}
 		d.Dir, d.Exists = renderSkill(src), true
+		if pl.adopted(u) {
+			// Output that existed before cairn renders as its source is.
+			d.Dir = src
+		}
 	case u.t.Ownership == "entry" || u.t.Ownership == "native":
 		v, why, err := renderValue(u.it, *u.t, u.tool)
 		if err != nil {
@@ -555,6 +620,11 @@ func (pl *planner) render(u *unit) {
 		}
 		if err != nil {
 			u.derr = err.Error()
+			return
+		}
+		if pl.adopted(u) {
+			// Output that existed before cairn renders as its source is.
+			d.Bytes, d.Exists = b, true
 			return
 		}
 		var warn string
@@ -619,6 +689,9 @@ func (pl *planner) state(u *unit) Step {
 		return set(StateUnsupported, "")
 	}
 	s.Rendering.Ownership = u.t.Ownership
+	if u.whole {
+		s.Rendering.Ownership = "file"
+	}
 	s.Rendering.Path, s.Rendering.Key = u.r.Abs, u.r.Key
 	if !u.t.Enabled {
 		if u.r.Abs == "" {
@@ -669,6 +742,11 @@ func (pl *planner) state(u *unit) Step {
 	if u.it.Layer == "repo" {
 		return set(StateProposed, "cairn config trust "+ref+" --from-repo")
 	}
+	if u.blockedBy != "" {
+		fix := "add this section to the source of " + u.blockedBy + ", or cairn config release " + u.blockedBy
+		pl.skip(u.r.Abs, "the file is adopted whole as "+u.blockedBy+"; no managed block is added to it", fix)
+		return set(StateConflict, fix)
+	}
 
 	read := u.r
 	if u.t.Ownership == "native" {
@@ -703,10 +781,12 @@ func (pl *planner) state(u *unit) Step {
 		case st.Problem == "not-a-file":
 			state, reason = StateMalformed, "not a regular file (directory, FIFO or device)"
 		default:
-			switch u.t.Ownership {
-			case "block":
+			switch {
+			case u.whole:
+				state, reason = pl.fileState(u, &s, st)
+			case u.t.Ownership == "block":
 				state, reason = pl.blockState(u, &s, st)
-			case "file":
+			case u.t.Ownership == "file":
 				state, reason = pl.fileState(u, &s, st)
 			default:
 				state, reason = pl.entryState(u, &s, st, read)
