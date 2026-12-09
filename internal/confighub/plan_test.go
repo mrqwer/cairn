@@ -281,7 +281,9 @@ func TestPlanStatesTable(t *testing.T) {
 				t.Fatalf("action %q, want %q", s.Action, c.action)
 			}
 			fix := s.Rendering.Fix
-			if fix != "" && !strings.HasPrefix(fix, "cairn config ") {
+			// A symlinked target's fix names the root to follow (spec 14).
+			followFix := strings.HasPrefix(fix, "add ") && strings.HasSuffix(fix, " to confighub.follow_roots")
+			if fix != "" && !strings.HasPrefix(fix, "cairn config ") && !followFix {
 				t.Fatalf("fix is not a command: %q", fix)
 			}
 			needsFix := []string{confighub.StateEdited, confighub.StateMissing, confighub.StateConflict, confighub.StateUntrusted,

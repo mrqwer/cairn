@@ -68,6 +68,18 @@ func isHubSource(e Env, p string) bool {
 		if rel == hubFileName {
 			return true
 		}
+		// A project override: projects/<id>.toml and its sources below
+		// projects/<id>/ (adopt --project writes them).
+		if pr, ok := strings.CutPrefix(rel, "projects/"); ok && d == filepath.Join(e.XDG.Config, hubDirName) {
+			if id, ok := strings.CutSuffix(pr, ".toml"); ok && ValidID(id) {
+				return true
+			}
+			id, inner, _ := strings.Cut(pr, "/")
+			if !ValidID(id) || inner == "" {
+				continue
+			}
+			rel = inner
+		}
 		first, rest, _ := strings.Cut(rel, "/")
 		if rest != "" && slices.Contains(hubSourceDirs, first) && !slices.Contains(strings.Split(rel, "/"), ".git") {
 			return true

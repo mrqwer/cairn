@@ -186,8 +186,44 @@ func (p Problem) String() string {
 	return ui.SafeLine(fmt.Sprintf("%s:%d: %s", p.File, p.Line, p.Msg))
 }
 
-// Layer is one hub source: its name, directory and hub.toml path.
-type Layer struct{ Name, Dir, File string }
+// Layer is one hub source: its name, directory and hub.toml path. Project
+// is the project id of a project override or repo proposal layer (whose
+// items have scope project:<id>); RepoHash is task.SetupHash of the repo
+// file's bytes as read (repo layers only).
+type Layer struct {
+	Name, Dir, File string
+	Project         string
+	RepoHash        string
+
+	// data is the repo file as read (shown whole by trust --from-repo);
+	// broken marks a repo layer that had problems: its items are not the
+	// whole truth, so their output is kept.
+	data   []byte
+	broken bool
+}
+
+// Key names the layer in ownership and trust records: "user", "profile",
+// "project/<id>" or "repo/<id>".
+func (l Layer) Key() string {
+	if l.Project != "" {
+		return l.Name + "/" + l.Project
+	}
+	return l.Name
+}
+
+// LayerKey is the Key of the layer the item was declared in.
+func (it Item) LayerKey() string {
+	if pid, ok := strings.CutPrefix(it.Scope, "project:"); ok && (it.Layer == LayerProject || it.Layer == LayerRepo) {
+		return it.Layer + "/" + pid
+	}
+	return it.Layer
+}
+
+// Layer names beyond user and profile (spec 6).
+const (
+	LayerProject = "project"
+	LayerRepo    = "repo"
+)
 
 // Hub is the merged result of Load. Replaced holds items that a later layer
 // replaced or disabled.
@@ -204,8 +240,13 @@ type Hub struct {
 
 // Load reads the user layer and then the profile layer, validates both and
 // merges them: a later layer replaces a whole item, disabled = true removes
-// it. Every problem is returned; a layer with a syntax error contributes no
-// items.
+// it. Then, per registered project, its project override
+// (<Config>/hub/projects/<id>.toml) and its repo proposal (<root>/.cairn.toml
+// [hub]) are merged the same way over each other; their items have scope
+// project:<id> and render into the project's targets, so they never take a
+// user-scope item away. Every problem is returned; a layer with a syntax
+// error contributes no items. A repo layer's problems are warnings (a cloned
+// repo never blocks the user's own apply); its output is then kept.
 func Load(e Env) (Hub, []Problem) {
 	h := Hub{Env: e}
 	var ps []Problem
@@ -238,6 +279,34 @@ func Load(e Env) (Hub, []Problem) {
 	for _, k := range sortedKeys(cur) {
 		h.Items = append(h.Items, cur[k])
 	}
+	for _, pr := range hubProjects(e, &ps) {
+		pcur := map[string]Item{}
+		for _, l := range []Layer{projectLayer(e, pr), repoLayer(pr)} {
+			var items []Item
+			var lps []Problem
+			if l.Name == LayerRepo {
+				items, lps = loadRepoLayer(e, &l)
+			} else {
+				items, lps = loadLayer(e, l)
+			}
+			h.Layers = append(h.Layers, l)
+			ps = append(ps, lps...)
+			for _, it := range items {
+				key := it.Ref.String()
+				if old, ok := pcur[key]; ok {
+					h.Replaced = append(h.Replaced, old)
+				}
+				if it.Disabled {
+					delete(pcur, key)
+					continue
+				}
+				pcur[key] = it
+			}
+		}
+		for _, k := range sortedKeys(pcur) {
+			h.Items = append(h.Items, pcur[k])
+		}
+	}
 	if len(h.Items) > maxItems {
 		ps = append(ps, Problem{File: hubFileName, Line: 1, Msg: fmt.Sprintf("hub holds %d items; the limit is %d", len(h.Items), maxItems)})
 	}
@@ -247,10 +316,23 @@ func Load(e Env) (Hub, []Problem) {
 
 // label is the file name shown in problems and Item.File.
 func (l Layer) label() string {
-	if l.Name == "user" {
+	switch l.Name {
+	case "user":
 		return hubFileName
+	case LayerProject:
+		return "projects/" + l.Project + ".toml"
+	case LayerRepo:
+		return l.File
 	}
 	return l.Name + "/" + hubFileName
+}
+
+// scope is the scope of the layer's items.
+func (l Layer) scope() string {
+	if l.Project != "" {
+		return "project:" + l.Project
+	}
+	return "user"
 }
 
 // rawItem is the union of the fields of every kind; strict decoding refuses
@@ -315,6 +397,11 @@ func loadLayer(e Env, l Layer) ([]Item, []Problem) {
 		return nil, c.ps
 	}
 	c.pos = scanPositions(data)
+	return c.items(top)
+}
+
+// items validates the decoded layer document top and builds its items.
+func (c *layerCtx) items(top map[string]any) ([]Item, []Problem) {
 	for _, k := range sortedKeys(top) {
 		if k != "version" && !slices.Contains(kinds, k) {
 			c.problem(c.pos.at(k, 0), "unknown kind %q (known: %s)", k, strings.Join(kinds, ", "))

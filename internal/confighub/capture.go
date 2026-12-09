@@ -259,8 +259,11 @@ func captureCheck(at, todo []Step) error {
 				ErrNotOneToOne, ui.SafeLine(s.Rendering.Path))
 		case s.noOverwrite:
 			return fmt.Errorf("%w: cannot tell which hook element in %s is cairn's; edit the hub instead", ErrNotOneToOne, ui.SafeLine(s.Rendering.Path))
-		case s.Item.Layer == "repo":
+		case s.Item.Layer == LayerRepo:
 			return fmt.Errorf("%s is proposed by a repository; it is not captured back", cleanLine(s.Item.Ref.String()))
+		case s.Item.Layer == LayerProject:
+			return fmt.Errorf("%w: %s is a project override; edit its source below the hub's projects directory instead",
+				ErrNotOneToOne, cleanLine(s.Item.Ref.String()))
 		}
 	}
 	return nil

@@ -279,7 +279,7 @@ func TestExecRefusesChangedSinceApproval(t *testing.T) {
 	ref := mustRef(t, "mcp.gh")
 	trusted := func(h confighub.Hub) func(confighub.Item, string) (bool, error) {
 		return func(it confighub.Item, tool string) (bool, error) {
-			return confighub.TrustedFor(context.Background(), h, it.Ref, tool)
+			return confighub.TrustedFor(context.Background(), h, it, tool)
 		}
 	}
 	h, _ := confighub.Load(r.loadedEnv())

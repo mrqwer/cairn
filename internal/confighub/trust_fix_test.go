@@ -200,13 +200,14 @@ func TestTrustedForOneToolNotAnother(t *testing.T) {
 	}
 	h, _ = confighub.Load(r.loadedEnv())
 	for tool, want := range map[string]bool{"codex": true, "agy": false} {
-		if ok, err := confighub.TrustedFor(context.Background(), h, ref, tool); err != nil || ok != want {
+		it, _ := find(h, "mcp.gh")
+		if ok, err := confighub.TrustedFor(context.Background(), h, it, tool); err != nil || ok != want {
 			t.Fatalf("TrustedFor(%s) = %v %v", tool, ok, err)
 		}
 	}
 	c := recordExec(t)
 	trusted := func(it confighub.Item, tool string) (bool, error) {
-		return confighub.TrustedFor(context.Background(), h, it.Ref, tool)
+		return confighub.TrustedFor(context.Background(), h, it, tool)
 	}
 	if err := confighub.Exec(context.Background(), h, ref, "agy", []string{"gh-mcp", "stdio"}, trusted); err == nil || c.called {
 		t.Fatal("exec from the unapproved tool")

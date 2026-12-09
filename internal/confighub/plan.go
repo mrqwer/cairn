@@ -229,6 +229,57 @@ type planner struct {
 	hookWant map[string]map[string]string
 	// trust is trust.json as read once (nil: unreadable, nothing trusted).
 	trust map[string]string
+	ctx   context.Context
+	// tracked caches tracked_by_git per path; gitWarned the projects whose
+	// git could not answer (warned once); r8 the repo file approvals.
+	tracked   map[string]bool
+	gitWarned map[string]bool
+	r8        map[string]bool
+}
+
+// repoHash is the hash of the repo file item it was read from.
+func (pl *planner) repoHash(it Item) string {
+	l, _ := pl.h.layerOf(it)
+	return l.RepoHash
+}
+
+// repoAccepted reports whether a repo item may render: an executable one
+// approved with trust --from-repo at its current hash (which includes the
+// repo file), any other once the repo file is approved in the task (R8)
+// trust store.
+func (pl *planner) repoAccepted(u *unit, s Step) bool {
+	if s.Rendering.Executable {
+		return s.Rendering.Trusted
+	}
+	h := pl.repoHash(u.it)
+	k := u.project + "\x00" + h
+	if ok, seen := pl.r8[k]; seen {
+		return ok
+	}
+	ok := repoFileTrusted(pl.e, u.project, h)
+	pl.r8[k] = ok
+	return ok
+}
+
+// trackedByGit labels a project file git tracks (spec 13); git failing
+// is one warning per project and no label.
+func (pl *planner) trackedByGit(project, path string) bool {
+	if v, ok := pl.tracked[path]; ok {
+		return v
+	}
+	root := pl.e.projectRoot(project)
+	rel, err := filepath.Rel(root, path)
+	if root == "" || err != nil || !within(path, root) || rel == "." {
+		return false
+	}
+	ok, err := TrackedByGit(pl.ctx, root, rel)
+	if err != nil && !pl.gitWarned[project] {
+		pl.gitWarned[project] = true
+		pl.p.Problems = append(pl.p.Problems, Problem{File: ui.SafeLine(root), Warn: true,
+			Msg: "project " + cleanLine(project) + ": tracked_by_git unknown, files git tracks are not labelled or asked about: " + safeMsg(err)})
+	}
+	pl.tracked[path] = ok
+	return ok
 }
 
 type fileRead struct {
@@ -278,7 +329,8 @@ func buildPlan(ctx context.Context, h Hub, f Filter, inv *inventory.Inventory) (
 	if invErr == nil && hubMissing(h) && slices.ContainsFunc(owned.Entries, func(en inventory.Entry) bool { return isHubClass(en.Class) }) {
 		return Plan{Hub: h}, ErrHubMissing
 	}
-	pl := &planner{e: h.Env, h: h, f: f, owned: owned, files: map[string]fileRead{}, bodies: map[string]bodyRead{}, p: &p}
+	pl := &planner{e: h.Env, h: h, f: f, owned: owned, files: map[string]fileRead{}, bodies: map[string]bodyRead{}, p: &p,
+		ctx: ctx, tracked: map[string]bool{}, gitWarned: map[string]bool{}, r8: map[string]bool{}}
 	if pl.trust, err = NewTrustStore(h.Env).All(); err != nil {
 		p.Problems = append(p.Problems, Problem{File: ui.SafeLine(TrustFile(h.Env)),
 			Msg: "trust store unreadable, nothing executable is trusted until it is repaired: " + safeMsg(err)})
@@ -433,15 +485,13 @@ func (pl *planner) resolve(u *unit) {
 
 // body reads an item's file below its layer's hub directory.
 func (pl *planner) body(it Item) ([]byte, error) {
-	k := it.Layer + "\x00" + it.Body
+	k := it.LayerKey() + "\x00" + it.Body
 	if b, ok := pl.bodies[k]; ok {
 		return b.data, b.err
 	}
 	var dir string
-	for _, l := range pl.h.Layers {
-		if l.Name == it.Layer {
-			dir = l.Dir
-		}
+	if l, ok := pl.h.layerOf(it); ok {
+		dir = l.Dir
 	}
 	var data []byte
 	var err error
@@ -461,14 +511,12 @@ func (pl *planner) body(it Item) ([]byte, error) {
 }
 
 func (pl *planner) skillSource(it Item) (map[string][]byte, error) {
-	for _, l := range pl.h.Layers {
-		if l.Name == it.Layer {
-			src, err := readTree(l.Dir, "skills/"+it.Ref.ID)
-			if err != nil {
-				return nil, fmt.Errorf("cannot read skills/%s: %s", it.Ref.ID, safeMsg(err))
-			}
-			return src, nil
+	if l, ok := pl.h.layerOf(it); ok {
+		src, err := readTree(l.Dir, "skills/"+it.Ref.ID)
+		if err != nil {
+			return nil, fmt.Errorf("cannot read skills/%s: %s", it.Ref.ID, safeMsg(err))
 		}
+		return src, nil
 	}
 	return nil, fmt.Errorf("no hub directory for layer %q", it.Layer)
 }
@@ -542,7 +590,7 @@ func (pl *planner) renderBlocks(units []*unit) {
 }
 
 // unitKey is the ownership record's item key of a unit.
-func unitKey(u *unit) string { return u.it.Layer + ":" + u.it.Ref.String() + "@" + u.tool }
+func unitKey(u *unit) string { return u.it.LayerKey() + ":" + u.it.Ref.String() + "@" + u.tool }
 
 // policyHasKey reports whether a record's policy holds item key k.
 func policyHasKey(policy, k string) bool { return slices.Contains(strings.Fields(policy), k) }
@@ -713,8 +761,17 @@ func (pl *planner) isOwned(path, key string) (inventory.Entry, bool) {
 
 const fixDoctor = "cairn config doctor"
 
-// state computes the Step of one unit.
+// state computes the Step of one unit; an existing project file git
+// tracks is labelled (apply asks once before writing it).
 func (pl *planner) state(u *unit) Step {
+	s := pl.stateOf(u)
+	if u.scope == "project" && s.Current.Exists && s.Rendering.Path != "" {
+		s.Rendering.TrackedByGit = pl.trackedByGit(u.project, s.Rendering.Path)
+	}
+	return s
+}
+
+func (pl *planner) stateOf(u *unit) Step {
 	s := Step{Item: u.it, Desired: *u.desired, Action: ActionSkip, ElementIndex: -1}
 	s.Rendering = Rendering{Tool: u.tool, Scope: u.scope}
 	execKeys := u.d.ExecKeys
@@ -723,16 +780,39 @@ func (pl *planner) state(u *unit) Step {
 	if s.Rendering.Executable {
 		s.trustKey = TrustKey(u.it, u.tool)
 		// Only a rendering that exists has something to approve.
-		if u.t != nil && u.t.Enabled && u.rerr == nil && u.desired != nil && u.desired.Exists && u.unsup == "" && u.derr == "" {
-			s.trustHash = TrustHash(RenderTrustValue(u.it, u.r, *u.desired))
+		renderable := u.t != nil && u.t.Enabled && u.rerr == nil && u.desired != nil && u.desired.Exists && u.unsup == "" && u.derr == ""
+		var tv []byte
+		if renderable {
+			tv = RenderTrustValue(u.it, u.r, *u.desired)
+			s.trustHash = TrustHash(tv)
 		}
-		s.Rendering.Trusted = pl.trusted(u.it, u.tool, s.trustKey, s.trustHash)
+		if u.it.Layer == LayerRepo {
+			// A repo item's approval covers the whole repo file too, and is
+			// only ever read from trust.json (never a test seam).
+			if !renderable {
+				tv = RenderTrustValue(u.it, u.r, Desired{})
+			}
+			s.trustHash = repoTrustHash(tv, pl.repoHash(u.it))
+			s.Rendering.Trusted = s.trustHash != "" && pl.trust != nil && pl.trust[s.trustKey] == s.trustHash
+		} else {
+			s.Rendering.Trusted = pl.trusted(u.it, u.tool, s.trustKey, s.trustHash)
+		}
 	}
 	ref := u.it.Ref.String()
 	label := u.tool + " " + u.it.Ref.Kind + "/" + u.scope
 	set := func(state, fix string) Step {
 		s.Rendering.State, s.Rendering.Fix = state, fix
 		return s
+	}
+	// A repo proposal (spec 12) is shown, never rendered, until approved:
+	// an executable one with trust --from-repo (at a hash that includes the
+	// repo file), any other once the repo file is approved (R8).
+	if u.it.Layer == LayerRepo && !pl.repoAccepted(u, s) {
+		if u.t != nil {
+			s.Rendering.Ownership = u.t.Ownership
+			s.Rendering.Path, s.Rendering.Key = u.r.Abs, u.r.Key
+		}
+		return set(StateProposed, "cairn config trust "+ref+" --from-repo")
 	}
 
 	if u.t == nil {
@@ -788,9 +868,6 @@ func (pl *planner) state(u *unit) Step {
 		}
 		pl.skip(where, u.derr, "cairn config validate")
 		return set(StateMalformed, "cairn config validate")
-	}
-	if u.it.Layer == "repo" {
-		return set(StateProposed, "cairn config trust "+ref+" --from-repo")
 	}
 	if u.released {
 		s.Rendering.Ownership = "file"
@@ -888,8 +965,12 @@ func (pl *planner) state(u *unit) Step {
 	case StateConflict:
 		s.Rendering.Fix = "cairn config adopt --from " + path
 	default:
-		pl.skip(path, reason, fixDoctor)
-		s.Rendering.Fix = fixDoctor
+		fix := fixDoctor
+		if state == StateSymlinked {
+			fix = followFix(read)
+		}
+		pl.skip(path, reason, fix)
+		s.Rendering.Fix = fix
 	}
 	if s.Rendering.Executable && !s.Rendering.Trusted {
 		switch {

@@ -66,8 +66,9 @@ func newConfigAdoptCmd() *cobra.Command {
 			"is not adopted: native expansion of references is not verified yet, so cairn renders it through the\n" +
 			"cairn config exec wrapper, which would change the tool's file. Declare it in hub.toml by hand\n" +
 			"([mcp.<id>] with env = { NAME = { env = \"NAME\" } }) and run cairn config apply instead.\n" +
-			"--project also scans a project's files, but project items stay unsupported until project overrides\n" +
-			"exist.\n\n" +
+			"--project also scans a project's files (its CLAUDE.md, AGENTS.md, rules, skills ...); what is\n" +
+			"accepted there becomes that project's override: declared in hub/projects/<project>.toml, its files\n" +
+			"below hub/projects/<project>/, rendered into the project only.\n\n" +
 			"--from <path> makes the present content of an edited (or conflicting) target the hub's source:\n" +
 			"a block's sections, a file, a skill directory or an entry; refused where the mapping is not\n" +
 			"one-to-one (rules folded into Codex's AGENTS.md, a block shared by two tools).\n" +
@@ -76,7 +77,7 @@ func newConfigAdoptCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error { return runAdopt(cmd, &o) },
 	}
 	cmd.Flags().StringArrayVar(&o.tools, "tool", nil, "only this tool (e.g. claude); repeatable")
-	cmd.Flags().StringVar(&o.project, "project", "", "also scan this project's files (its items stay unsupported until project overrides exist)")
+	cmd.Flags().StringVar(&o.project, "project", "", "also scan this project's files; accepted items become its project override")
 	cmd.Flags().StringArrayVar(&o.items, "item", nil, "adopt this item: tool:kind.id (or kind.id for every tool that agrees); repeatable")
 	cmd.Flags().StringVar(&o.show, "show", "", "print one found item (tool:kind.id), redacted")
 	cmd.Flags().StringVar(&o.from, "from", "", "make the present content of this edited target the hub's source")

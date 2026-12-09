@@ -115,7 +115,7 @@ func (c *layerCtx) build(kind, tool, id string, r rawItem) (Item, bool) {
 	who := p
 	it := Item{
 		Ref: Ref{Kind: kind, Tool: tool, ID: id}, Layer: c.l.Name, File: c.label, Line: line,
-		Scope: "user", Disabled: r.Disabled, Order: r.Order, Paths: r.Paths,
+		Scope: c.l.scope(), Disabled: r.Disabled, Order: r.Order, Paths: r.Paths,
 	}
 	if !ValidID(id) {
 		c.problem(line, "%s: id %q must match [a-z0-9][a-z0-9_-]{0,63}", who, id)
@@ -356,7 +356,7 @@ func (c *layerCtx) buildSetting(tool, key string, val any) (Item, bool) {
 	c.checkTool(tool, line, p)
 	it := Item{
 		Ref: Ref{Kind: KindSetting, Tool: tool, ID: key}, Layer: c.l.Name, File: c.label, Line: line,
-		Scope: "user", Tools: []string{tool}, Setting: val,
+		Scope: c.l.scope(), Tools: []string{tool}, Setting: val,
 	}
 	if m, ok := val.(map[string]any); ok && hasRefShape(m) {
 		c.problem(line, "%s: references are allowed only in env and headers", p)

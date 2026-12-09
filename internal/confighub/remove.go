@@ -44,17 +44,32 @@ func Remove(ctx context.Context, h Hub, ref Ref, hs history.Store) (Result, erro
 		return res, err
 	}
 	var layer Layer
+	var projectItem *Item
 	for _, it := range h.Items {
-		if it.Ref.String() == ref.String() {
-			for _, l := range h.Layers {
-				if l.Name == it.Layer {
-					layer = l
-				}
-			}
+		if it.Ref.String() != ref.String() {
+			continue
+		}
+		if it.Scope != "user" {
+			// A project override is the user's own file, edited by hand;
+			// a repo proposal belongs to the repository and is never
+			// written by cairn.
+			c := it
+			projectItem = &c
+			continue
+		}
+		if l, ok := h.layerOf(it); ok {
+			layer = l
 		}
 	}
 	if h.Broken {
 		return res, ErrHubInvalid
+	}
+	if layer.File == "" && projectItem != nil {
+		if l, ok := h.layerOf(*projectItem); ok && projectItem.Layer == LayerRepo {
+			return res, fmt.Errorf("%s is proposed by the repository file %s; cairn never edits it", cleanLine(ref.String()), ui.SafeLine(l.File))
+		} else if ok {
+			return res, fmt.Errorf("%s is a project override; remove it from %s by hand, then cairn config apply", cleanLine(ref.String()), ui.SafeLine(l.File))
+		}
 	}
 	if layer.File == "" {
 		return res, fmt.Errorf("no item %s in the hub", cleanLine(ref.String()))
@@ -218,7 +233,9 @@ func hubMissing(h Hub) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-// itemPresent reports whether the hub still has item ref for tool.
+// itemPresent reports whether the hub still has item ref for tool. A
+// project layer's record (project/<id>, repo/<id>) needs the item in that
+// project's scope; a user or profile record any item of that name.
 func (pl *planner) itemPresent(ref, tool string) bool {
 	for _, it := range pl.h.Items {
 		if it.Ref.String() == ref && slices.Contains(it.Tools, tool) {
@@ -226,6 +243,53 @@ func (pl *planner) itemPresent(ref, tool string) bool {
 		}
 	}
 	return false
+}
+
+// policyPresent reports whether any item key of a record's policy is still
+// in the hub (scoped as itemPresent says).
+func (pl *planner) policyPresent(policy string) bool {
+	for _, k := range strings.Fields(policy) {
+		layer, ref, tool := parsePolicy(k)
+		_, pid, scoped := strings.Cut(layer, "/")
+		for _, it := range pl.h.Items {
+			if it.Ref.String() != ref || !slices.Contains(it.Tools, tool) {
+				continue
+			}
+			if !scoped || it.Scope == "project:"+pid {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// projectHeld is why the output of a project layer's record is kept rather
+// than removed when its item is gone ("" when it may be removed): the
+// project is no longer registered (its layers are not read), or its repo
+// file had problems (its items are not the whole truth). Unlike a missing
+// profile this never refuses the whole apply: a cloned repo must not block
+// the user's own configuration.
+func (pl *planner) projectHeld(policy string) string {
+	for _, k := range strings.Fields(policy) {
+		layer, _, _ := parsePolicy(k)
+		if !strings.Contains(layer, "/") {
+			continue
+		}
+		found := false
+		for _, l := range pl.h.Layers {
+			if l.Key() != layer {
+				continue
+			}
+			found = true
+			if l.broken {
+				return "kept: the repository file of project " + l.Project + " has problems (cairn config validate)"
+			}
+		}
+		if !found {
+			return "kept: its hub layer " + layer + " is not read (is the project still registered?)"
+		}
+	}
+	return ""
 }
 
 // orphans plans the output of items gone from the hub: every hub record
@@ -257,11 +321,11 @@ func (pl *planner) orphans(ds []Descriptor) []Step {
 		if produced[en.Path+"\x00"+en.Key] {
 			continue
 		}
-		present := false
-		for _, rt := range policyRefs(en.Policy) {
-			present = present || pl.itemPresent(rt[0], rt[1])
+		if pl.policyPresent(en.Policy) {
+			continue
 		}
-		if present {
+		if why := pl.projectHeld(en.Policy); why != "" {
+			pl.skip(en.Path, why, "cairn config release <item>")
 			continue
 		}
 		// An item of a layer that is not there (a profile renamed, not
@@ -311,6 +375,9 @@ func (pl *planner) orphans(ds []Descriptor) []Step {
 func (pl *planner) missingLayer(policy string) string {
 	for _, k := range strings.Fields(policy) {
 		name, _, _ := strings.Cut(k, ":")
+		if strings.Contains(name, "/") {
+			continue // project layers: projectHeld
+		}
 		ok := false
 		for _, l := range pl.h.Layers {
 			if l.Name == name {

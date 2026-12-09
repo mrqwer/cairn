@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"syscall"
 
@@ -63,28 +64,52 @@ func wrapperArgs(it Item, tool string) []string {
 // set in the server's environment, and the server replaces this process
 // (execve, no shell). No value is ever printed or put on argv.
 func Exec(ctx context.Context, h Hub, ref Ref, tool string, argv []string, trusted func(Item, string) (bool, error)) error {
-	var it Item
-	found := false
+	// Every item of that name (the user's, a project's) whose command line
+	// is argv and that renders for tool is a candidate; the first one
+	// approved at its current hash is started, with its own env.
+	var cands []Item
+	found, cmdItem := false, false
 	for _, x := range h.Items {
-		if x.Ref.String() == ref.String() {
-			it, found = x, true
+		if x.Ref.String() != ref.String() {
+			continue
+		}
+		found = true
+		if ref.Kind != KindMCP || x.Command == "" {
+			continue
+		}
+		cmdItem = true
+		if slices.Equal(argv, append([]string{x.Command}, x.Args...)) {
+			cands = append(cands, x)
 		}
 	}
+	sort.SliceStable(cands, func(i, j int) bool { return cands[i].Scope == "user" && cands[j].Scope != "user" })
 	name := ui.SafeLine(ref.String())
 	switch {
 	case !found:
 		return fmt.Errorf("no item %s in the hub", name)
-	case ref.Kind != KindMCP || it.Command == "":
+	case !cmdItem:
 		return fmt.Errorf("%s is not an MCP server with a command", name)
-	case !slices.Equal(argv, append([]string{it.Command}, it.Args...)):
+	case len(cands) == 0:
 		return fmt.Errorf("refused: the command line differs from %s in the hub; run cairn config apply", name)
 	}
-	if tool == "" || !slices.Contains(it.Tools, tool) {
-		return fmt.Errorf("refused: %s is not rendered for tool %q; run cairn config apply", name, ui.SafeLine(tool))
+	var it Item
+	rendered, ok := false, false
+	for _, c := range cands {
+		if tool == "" || !slices.Contains(c.Tools, tool) {
+			continue
+		}
+		rendered = true
+		t, err := trusted(c, tool)
+		if err != nil {
+			return fmt.Errorf("%s: trust: %s", name, safeMsg(err))
+		}
+		if t {
+			it, ok = c, true
+			break
+		}
 	}
-	ok, err := trusted(it, tool)
-	if err != nil {
-		return fmt.Errorf("%s: trust: %s", name, safeMsg(err))
+	if !rendered {
+		return fmt.Errorf("refused: %s is not rendered for tool %q; run cairn config apply", name, ui.SafeLine(tool))
 	}
 	if !ok {
 		return fmt.Errorf("refused: %s changed since approval; run cairn config trust %s", name, name)

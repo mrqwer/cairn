@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -73,8 +74,10 @@ func UndoBases(e Env, ds []Descriptor) []string {
 // NewTrustStore is the trust store of e.
 func NewTrustStore(e Env) TrustStore { return TrustStore{Path: TrustFile(e)} }
 
-// TrustKey is the trust record key of item it for tool.
-func TrustKey(it Item, tool string) string { return it.Layer + ":" + it.Ref.String() + "@" + tool }
+// TrustKey is the trust record key of item it for tool:
+// <layer>:<ref>@<tool>, the layer of a project item naming its project
+// (project/<id>, repo/<id>).
+func TrustKey(it Item, tool string) string { return it.LayerKey() + ":" + it.Ref.String() + "@" + tool }
 
 // TrustHash is the hex sha256 of a canonical trust value.
 func TrustHash(v []byte) string {
@@ -432,7 +435,7 @@ type TrustResult struct {
 // per tool, narrowed by tools) are each shown to approve with TrustPrompt,
 // without any lock; the approvals are then recorded in trust.json under
 // the confighub lock with one config.trust event. An item from a repo
-// proposal is refused (it needs --from-repo, spec 12). With nothing new
+// proposal is left out (it needs TrustFromRepo, spec 12). With nothing new
 // approved it returns ErrUnchanged.
 func TrustItem(ctx context.Context, h Hub, ref Ref, tools []string, hs history.Store,
 	approve func(s Step, shown string) (bool, error)) (TrustResult, error) {
@@ -442,15 +445,16 @@ func TrustItem(ctx context.Context, h Hub, ref Ref, tools []string, hs history.S
 		return res, err
 	}
 	set := map[string]string{}
-	executable := false
+	executable, fromRepo := false, false
 	for _, s := range p.Steps {
+		if s.Item.Layer == LayerRepo {
+			fromRepo = true
+			continue
+		}
 		if !s.Rendering.Executable || s.trustKey == "" {
 			continue
 		}
 		executable = true
-		if s.Item.Layer == "repo" {
-			return res, fmt.Errorf("%s is proposed by a repository; approving it needs --from-repo", cleanLine(ref.String()))
-		}
 		switch {
 		case s.trustHash == "":
 			res.Unrendered = append(res.Unrendered, cleanLine(s.Rendering.Tool+" ("+s.Rendering.State+")"))
@@ -468,6 +472,9 @@ func TrustItem(ctx context.Context, h Hub, ref Ref, tools []string, hs history.S
 		if ok {
 			set[s.trustKey] = s.trustHash
 		}
+	}
+	if !executable && fromRepo {
+		return res, fmt.Errorf("%s is proposed by a repository; approving it needs cairn config trust %s --from-repo", cleanLine(ref.String()), cleanLine(ref.String()))
 	}
 	if !executable {
 		return res, fmt.Errorf("%s runs no code for any of its tools; there is nothing to trust", cleanLine(ref.String()))
@@ -534,19 +541,126 @@ func commitTrust(ctx context.Context, e Env, hs history.Store, sum string, chang
 	return res, nil
 }
 
-// TrustedFor reports whether item ref's rendering for tool is executable
+// TrustedFor reports whether item it's rendering for tool is executable
 // and approved at the hash of what the hub renders now: the check of
 // cairn config exec (the wrapper names its tool on its argv, so the one
-// rendering that launched it is checked, not any tool's). It reads only.
-func TrustedFor(ctx context.Context, h Hub, ref Ref, tool string) (bool, error) {
-	p, err := BuildPlan(ctx, h, Filter{Items: []Ref{ref}, Tools: []string{tool}, NoOrphans: true})
+// rendering that launched it is checked, not any tool's). The item is
+// matched by reference, scope and layer, so a project's item never borrows
+// the approval of the user's item of the same name. It reads only.
+func TrustedFor(ctx context.Context, h Hub, it Item, tool string) (bool, error) {
+	p, err := BuildPlan(ctx, h, Filter{Items: []Ref{it.Ref}, Tools: []string{tool}, NoOrphans: true})
 	if err != nil && !errors.Is(err, ErrInventoryCorrupt) {
 		return false, err
 	}
 	for _, s := range p.Steps {
-		if s.Item.Ref.String() == ref.String() && s.Rendering.Tool == tool {
-			return s.Rendering.Executable && s.Rendering.Trusted && s.Item.Layer != "repo", nil
+		if s.Item.Ref.String() == it.Ref.String() && s.Rendering.Tool == tool &&
+			s.Item.Scope == it.Scope && s.Item.LayerKey() == it.LayerKey() {
+			return s.Rendering.Executable && s.Rendering.Trusted && s.Rendering.State != StateProposed, nil
 		}
 	}
 	return false, nil
+}
+
+// RepoPrompt is what approving a repo proposal shows (spec 12): for an
+// executable item its TrustPrompt, then the whole repo file it came from,
+// every line quoted (nothing redacted, shortened or collapsed). Approving
+// a non-executable item approves the repo file itself (the task store,
+// R8), which also approves its [task] setup command.
+func RepoPrompt(h Hub, s Step) string {
+	var b strings.Builder
+	l, _ := h.layerOf(s.Item)
+	if s.Rendering.Executable {
+		b.WriteString(TrustPrompt(s))
+	} else {
+		fmt.Fprintf(&b, "%s (%s layer, %s): approving it approves the whole repository file, its [task] setup command included\n",
+			esc(s.Item.Ref.String()), esc(s.Item.LayerKey()), esc(s.Item.Source()))
+	}
+	fmt.Fprintf(&b, "  proposed by %s (project %s), shown whole, one line per line, quoted:\n", esc(l.File), esc(l.Project))
+	text := strings.TrimSuffix(string(l.data), "\n")
+	for _, line := range strings.Split(text, "\n") {
+		b.WriteString("    " + strconv.Quote(line) + "\n")
+	}
+	return b.String()
+}
+
+// TrustFromRepo is cairn config trust <item> --from-repo: the item as a
+// repo proposes it (of project, or of the one repo that proposes it). An
+// executable item is approved per tool at a hash that includes the whole
+// repo file (one config.trust event, like TrustItem); for any other item
+// the repo file itself is approved in the task (R8) trust store, which has
+// no history. Each approval is asked with RepoPrompt, without any lock.
+// With nothing approved it returns ErrUnchanged.
+func TrustFromRepo(ctx context.Context, h Hub, ref Ref, project string, tools []string, hs history.Store,
+	approve func(s Step, shown string) (bool, error)) (TrustResult, error) {
+	var res TrustResult
+	p, err := BuildPlan(ctx, h, Filter{Items: []Ref{ref}, Tools: tools, Project: project, NoOrphans: true})
+	if err != nil && !errors.Is(err, ErrInventoryCorrupt) {
+		return res, err
+	}
+	var steps []Step
+	var projects []string
+	for _, s := range p.Steps {
+		if s.Item.Layer != LayerRepo || s.Item.Ref.String() != ref.String() {
+			continue
+		}
+		pid := strings.TrimPrefix(s.Item.Scope, "project:")
+		if project != "" && pid != project {
+			continue
+		}
+		steps = append(steps, s)
+		if !slices.Contains(projects, pid) {
+			projects = append(projects, pid)
+		}
+	}
+	switch {
+	case len(steps) == 0:
+		return res, fmt.Errorf("no repository proposes %s; approve the hub's own item with cairn config trust %s", cleanLine(ref.String()), cleanLine(ref.String()))
+	case len(projects) > 1:
+		sort.Strings(projects)
+		return res, fmt.Errorf("%s is proposed by the repositories of several projects (%s); choose one with --project", cleanLine(ref.String()), cleanLine(strings.Join(projects, ", ")))
+	}
+	pid := projects[0]
+	if !steps[0].Rendering.Executable {
+		l, _ := h.layerOf(steps[0].Item)
+		if repoFileTrusted(h.Env, pid, l.RepoHash) {
+			res.Already = append(res.Already, cleanLine("repo file of project "+pid))
+			return res, ErrUnchanged
+		}
+		ok, err := approve(steps[0], RepoPrompt(h, steps[0]))
+		if err != nil || !ok {
+			if err == nil {
+				err = ErrUnchanged
+			}
+			return res, err
+		}
+		if err := repoTrustStore(h.Env).Trust(pid, l.RepoHash); err != nil {
+			return res, fmt.Errorf("record the approval of %s: %s", cleanLine(l.File), safeMsg(err))
+		}
+		res.Changed = append(res.Changed, cleanLine("repo file of project "+pid))
+		return res, nil
+	}
+	set := map[string]string{}
+	for _, s := range steps {
+		switch {
+		case s.trustHash == "":
+			res.Unrendered = append(res.Unrendered, cleanLine(s.Rendering.Tool+" ("+s.Rendering.State+")"))
+			continue
+		case s.Rendering.Trusted:
+			res.Already = append(res.Already, cleanLine(s.trustKey))
+			continue
+		case set[s.trustKey] == s.trustHash:
+			continue
+		}
+		ok, err := approve(s, RepoPrompt(h, s))
+		if err != nil {
+			return res, err
+		}
+		if ok {
+			set[s.trustKey] = s.trustHash
+		}
+	}
+	if len(set) == 0 {
+		return res, ErrUnchanged
+	}
+	return commitTrust(ctx, h.Env, hs, "trust "+ref.String()+" --from-repo", func() (map[string]string, error) { return set, nil }, res)
 }

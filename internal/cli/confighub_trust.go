@@ -32,9 +32,10 @@ func newTrustJSON(res confighub.TrustResult, unchanged bool) trustJSON {
 
 func newConfigTrustCmd() *cobra.Command {
 	var tools []string
-	var asJSON bool
+	var asJSON, fromRepo bool
+	var project string
 	cmd := &cobra.Command{
-		Use:   "trust <item>",
+		Use:   "trust <item> [--from-repo [--project P]]",
 		Short: "Approve an executable item (MCP server command, hook, plugin, snippet, command setting)",
 		Long: "Approve what an executable hub item runs, per tool: for each of its tools the exact command\n" +
 			"line (one argument per line), the env and header names with what each refers to (never a\n" +
@@ -43,7 +44,13 @@ func newConfigTrustCmd() *cobra.Command {
 			"directory): any change of the item, its target or its name needs a new approval, and apply\n" +
 			"renders the item only while it is approved. It always asks on a terminal; there is no --yes.\n\n" +
 			"It writes trust.json and one `config.trust` event in the history; `cairn undo` takes the\n" +
-			"approval back. `cairn config trust ls` lists the approvals, `cairn config untrust` revokes them.\n" +
+			"approval back. `cairn config trust ls` lists the approvals, `cairn config untrust` revokes them.\n\n" +
+			"--from-repo approves an item a repository proposes in its .cairn.toml [hub] (shown as proposed,\n" +
+			"never rendered until then): the whole repo file is shown, every line quoted. An executable item\n" +
+			"is approved per tool at a hash that includes the repo file, so any change of the file makes it\n" +
+			"proposed again. Any other item approves the repo file itself (the store `cairn task` uses for\n" +
+			"its setup command, which that approval also covers). --project names the project when several\n" +
+			"repositories propose the item.\n" +
 			"Exit codes: 0 approved, already approved or nothing to approve; 1 answered no, not a\n" +
 			"terminal, or an error.",
 		Args: cobra.ExactArgs(1),
@@ -76,7 +83,23 @@ func newConfigTrustCmd() *cobra.Command {
 				_, _ = io.WriteString(qout, "this runs code:\n"+ui.SafeText(shown))
 				return ask(ctx, cmd.InOrStdin(), qout, "Trust it at exactly this content?")
 			}
-			res, err := confighub.TrustItem(ctx, he.hub, ref, tools, historyStoreCtx(ctx, he.dirs), approve)
+			if project != "" && !fromRepo {
+				return errors.New("--project needs --from-repo")
+			}
+			if err := he.requireProject(project); err != nil {
+				return err
+			}
+			var res confighub.TrustResult
+			if fromRepo {
+				approve = func(_ confighub.Step, shown string) (bool, error) {
+					asked++
+					_, _ = io.WriteString(qout, "a repository proposes this:\n"+ui.SafeText(shown))
+					return ask(ctx, cmd.InOrStdin(), qout, "Trust it at exactly this content?")
+				}
+				res, err = confighub.TrustFromRepo(ctx, he.hub, ref, project, tools, historyStoreCtx(ctx, he.dirs), approve)
+			} else {
+				res, err = confighub.TrustItem(ctx, he.hub, ref, tools, historyStoreCtx(ctx, he.dirs), approve)
+			}
 			unchanged := errors.Is(err, confighub.ErrUnchanged)
 			if err != nil && !unchanged {
 				return hubFail(err)
@@ -102,6 +125,11 @@ func newConfigTrustCmd() *cobra.Command {
 					cmd.Printf("trusted %s\n", safe(k))
 				}
 				cmd.Printf("recorded as %s; to go back: cairn undo\n", safe(res.Event.ID))
+			case len(res.Changed) > 0:
+				// The repo file itself, in the task trust store (no history).
+				for _, k := range res.Changed {
+					cmd.Printf("trusted %s\n", safe(k))
+				}
 			case unchanged && asked > 0:
 				return errors.New("not approved: nothing was recorded")
 			case unchanged:
@@ -111,6 +139,8 @@ func newConfigTrustCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringArrayVar(&tools, "tool", nil, "only this tool's rendering (e.g. claude); repeatable")
+	cmd.Flags().BoolVar(&fromRepo, "from-repo", false, "approve the item a repository's .cairn.toml proposes (the whole file is shown)")
+	cmd.Flags().StringVar(&project, "project", "", "with --from-repo: the project whose repository proposes the item")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output (the questions go to stderr)")
 	cmd.AddCommand(newConfigTrustLsCmd())
 	return cmd

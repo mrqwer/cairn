@@ -360,6 +360,51 @@ func (g *adoptGroup) sources() map[string][]byte {
 	return nil
 }
 
+// where is the hub declaration file of a group's item and the prefix of
+// its source files, both relative to the user hub directory: hub.toml and
+// "" for a user item, projects/<id>.toml and projects/<id>/ for a project
+// override.
+func (g *adoptGroup) where() (docRel, prefix string) {
+	it := g.founds[0].item
+	if pid, ok := strings.CutPrefix(it.Scope, "project:"); ok && it.Layer == LayerProject {
+		return "projects/" + pid + ".toml", "projects/" + pid + "/"
+	}
+	return hubFileName, ""
+}
+
+// adoptDoc is one hub declaration file adopt edits.
+type adoptDoc struct {
+	key           string
+	before, after []byte
+	exists        bool
+	parsed        map[string]any
+}
+
+// readAdoptDoc reads a declaration file below the user hub directory: the
+// user's hub.toml must exist; a project override that does not is created.
+func readAdoptDoc(dir, docRel string) (*adoptDoc, error) {
+	d := &adoptDoc{key: "user"}
+	if pid, ok := strings.CutPrefix(docRel, "projects/"); ok {
+		d.key = LayerProject + "/" + strings.TrimSuffix(pid, ".toml")
+	}
+	data, _, err := fsx.Root{}.ReadFileBeneath(dir, docRel, maxHubFile)
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && docRel == hubFileName:
+		return nil, errors.New("there is no hub yet; create it with cairn config init")
+	case errors.Is(err, fs.ErrNotExist):
+		d.after = []byte("version = 1\n")
+		d.parsed = map[string]any{}
+		return d, nil
+	case err != nil:
+		return nil, fmt.Errorf("read %s: %s", ui.SafeLine(filepath.Join(dir, docRel)), safeMsg(err))
+	}
+	if err := toml.Unmarshal(data, &d.parsed); err != nil {
+		return nil, fmt.Errorf("%s does not parse; fix it first (cairn config validate)", ui.SafeLine(filepath.Join(dir, docRel)))
+	}
+	d.before, d.after, d.exists = data, data, true
+	return d, nil
+}
+
 // createHub creates a hub source file exclusively: the hub is private
 // (directories 0700, files 0600), confined below the hub directory.
 var createHub = func(base, rel string, data []byte) error {
@@ -409,20 +454,18 @@ func Adopt(ctx context.Context, h Hub, found []Found, cs []Choice, hs history.St
 	if err != nil {
 		return res, fmt.Errorf("%w: %s", ErrInventoryCorrupt, safeMsg(err))
 	}
-	data, _, err := fsx.Root{}.ReadFileBeneath(dir, hubFileName, maxHubFile)
-	if errors.Is(err, fs.ErrNotExist) {
-		return res, errors.New("there is no hub yet; create it with cairn config init")
-	}
-	if err != nil {
-		return res, fmt.Errorf("read %s: %s", ui.SafeLine(filepath.Join(dir, hubFileName)), safeMsg(err))
-	}
-	var hubDoc map[string]any
-	if err := toml.Unmarshal(data, &hubDoc); err != nil {
-		return res, fmt.Errorf("%s does not parse; fix it first (cairn config validate)", ui.SafeLine(filepath.Join(dir, hubFileName)))
-	}
-	doc := data
+	docs := map[string]*adoptDoc{}
 	var refs []Ref
 	for _, g := range groups {
+		it := g.item()
+		docRel, prefix := g.where()
+		d := docs[docRel]
+		if d == nil {
+			if d, err = readAdoptDoc(dir, docRel); err != nil {
+				return res, err
+			}
+			docs[docRel] = d
+		}
 		for _, f := range g.founds {
 			if _, owned := inv.GetKey(f.Path, f.Key); owned {
 				return res, fmt.Errorf("cannot adopt %s: %s", cleanLine(f.Name()), VerdictManaged)
@@ -431,19 +474,19 @@ func Adopt(ctx context.Context, h Hub, found []Found, cs []Choice, hs history.St
 				return res, fmt.Errorf("%s: %w", cleanLine(f.Name()), ErrChanged)
 			}
 		}
-		if hubDeclares(hubDoc, g.ref) {
-			return res, fmt.Errorf("%w: the hub already has %s", ErrAdoptConflict, cleanLine(g.ref.String()))
+		if hubDeclares(d.parsed, g.ref) {
+			return res, fmt.Errorf("%w: %s already has %s", ErrAdoptConflict, ui.SafeLine(docRel), cleanLine(g.ref.String()))
 		}
 		for rel := range g.sources() {
-			if hubPathTaken(h, rel) {
-				return res, fmt.Errorf("%w: the hub already has a file %s", ErrAdoptConflict, ui.SafeLine(rel))
+			if pathTaken(dir, prefix+rel) {
+				return res, fmt.Errorf("%w: the hub already has a file %s", ErrAdoptConflict, ui.SafeLine(prefix+rel))
 			}
 		}
-		if g.ref.Kind == KindSkill && hubPathTaken(h, "skills/"+g.ref.ID) {
-			return res, fmt.Errorf("%w: the hub already has skills/%s", ErrAdoptConflict, ui.SafeLine(g.ref.ID))
+		if g.ref.Kind == KindSkill && pathTaken(dir, prefix+"skills/"+g.ref.ID) {
+			return res, fmt.Errorf("%w: the hub already has %sskills/%s", ErrAdoptConflict, ui.SafeLine(prefix), ui.SafeLine(g.ref.ID))
 		}
-		if doc, err = declare(doc, g.item()); err != nil {
-			return res, fmt.Errorf("cannot declare %s in hub.toml: %s", cleanLine(g.ref.String()), safeMsg(err))
+		if d.after, err = declare(d.after, it); err != nil {
+			return res, fmt.Errorf("cannot declare %s in %s: %s", cleanLine(g.ref.String()), ui.SafeLine(docRel), safeMsg(err))
 		}
 		refs = append(refs, g.ref)
 	}
@@ -462,28 +505,42 @@ func Adopt(ctx context.Context, h Hub, found []Found, cs []Choice, hs history.St
 	}
 	for _, g := range groups {
 		srcs := g.sources()
+		_, prefix := g.where()
+		key := g.item().LayerKey() + ":" + g.ref.String()
 		for _, rel := range sortedKeys(srcs) {
-			top := newDirs(dir, rel)
-			if err := createHub(dir, rel, srcs[rel]); err != nil {
+			rel2 := prefix + rel
+			top := newDirs(dir, rel2)
+			if err := createHub(dir, rel2, srcs[rel]); err != nil {
 				if errors.Is(err, fs.ErrExist) {
-					err = fmt.Errorf("%w: the hub already has a file %s", ErrAdoptConflict, ui.SafeLine(rel))
+					err = fmt.Errorf("%w: the hub already has a file %s", ErrAdoptConflict, ui.SafeLine(rel2))
 				}
 				return fail(err)
 			}
-			p := filepath.Join(dir, rel)
-			wr = append(wr, written{base: dir, rel: rel, top: top, topNew: top != "",
+			p := filepath.Join(dir, rel2)
+			wr = append(wr, written{base: dir, rel: rel2, top: top, topNew: top != "",
 				fc: history.FileChange{Path: p, After: srcs[rel], AfterExists: true}})
-			ops = append(ops, Op{Item: "user:" + g.ref.String(), Path: p, Ownership: OwnHub, AfterHash: ContentHash(srcs[rel]), AfterExists: true})
+			ops = append(ops, Op{Item: key, Path: p, Ownership: OwnHub, AfterHash: ContentHash(srcs[rel]), AfterExists: true})
 		}
 	}
-	hubPath := filepath.Join(dir, hubFileName)
-	if err := writeAtomic(dir, hubFileName, doc); err != nil {
-		return fail(fmt.Errorf("write %s: %s", ui.SafeLine(hubPath), safeMsg(err)))
+	for _, docRel := range sortedKeys(docs) {
+		d := docs[docRel]
+		hubPath := filepath.Join(dir, docRel)
+		var err error
+		top := ""
+		if d.exists {
+			err = writeAtomic(dir, docRel, d.after)
+		} else {
+			top = newDirs(dir, docRel)
+			err = createHub(dir, docRel, d.after)
+		}
+		if err != nil {
+			return fail(fmt.Errorf("write %s: %s", ui.SafeLine(hubPath), safeMsg(err)))
+		}
+		wr = append(wr, written{base: dir, rel: docRel, top: top, topNew: top != "",
+			fc: history.FileChange{Path: hubPath, Before: d.before, After: d.after, BeforeExists: d.exists, AfterExists: true}})
+		ops = append(ops, Op{Item: d.key + ":" + refs[0].String(), Path: hubPath, Ownership: OwnHub,
+			BeforeHash: fileHash(d.before, d.exists), AfterHash: ContentHash(d.after), BeforeExists: d.exists, AfterExists: true})
 	}
-	wr = append(wr, written{base: dir, rel: hubFileName,
-		fc: history.FileChange{Path: hubPath, Before: data, After: doc, BeforeExists: true, AfterExists: true}})
-	ops = append(ops, Op{Item: "user:" + refs[0].String(), Path: hubPath, Ownership: OwnHub,
-		BeforeHash: ContentHash(data), AfterHash: ContentHash(doc), BeforeExists: true, AfterExists: true})
 
 	nh, ps := Load(e)
 	if nh.Broken {
@@ -497,7 +554,7 @@ func Adopt(ctx context.Context, h Hub, found []Found, cs []Choice, hs history.St
 	}
 	for _, g := range groups {
 		for _, f := range g.founds {
-			key := "user:" + g.ref.String() + "@" + f.Tool
+			key := g.item().LayerKey() + ":" + g.ref.String() + "@" + f.Tool
 			rec := inventory.Entry{Path: f.Path, Key: f.Key, Class: inventory.HubAdopted, Policy: key, SHA256: f.hash}
 			inv.Upsert(rec)
 			ops = append(ops, Op{Item: key, Tool: f.Tool, Path: f.Path, Key: f.Key, Ownership: OwnAdopt,

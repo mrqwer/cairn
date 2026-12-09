@@ -93,7 +93,7 @@ type applyOpts struct {
 }
 
 func (o *applyOpts) flags(cmd *cobra.Command, apply bool) {
-	cmd.Flags().StringVar(&o.project, "project", "", "include this project's items")
+	cmd.Flags().StringVar(&o.project, "project", "", "only the user items and this project's (override and repository proposals)")
 	cmd.Flags().BoolVar(&o.asJSON, "json", false, "machine-readable output")
 	cmd.Flags().BoolVar(&o.exitCode, "exit-code", false, "exit 3 when any target differs")
 	if !apply {
@@ -269,7 +269,12 @@ func printPlan(cmd *cobra.Command, p confighub.Plan, rep confighub.Report, quiet
 			}
 		}
 	}
+	tracked := map[string]bool{}
 	for _, s := range p.Steps {
+		if s.Rendering.TrackedByGit && s.Action != confighub.ActionNone && s.Action != confighub.ActionSkip && !tracked[s.Rendering.Path] {
+			tracked[s.Rendering.Path] = true
+			cmd.Printf("changes a file git tracks: %s\n", ui.SafeLine(s.Rendering.Path))
+		}
 		if s.Action == confighub.ActionWrite && s.Rendering.Ownership == "block" && s.Current.Exists {
 			if b, err := mdblock.Find(s.Current.Data); err == nil && !b.Found {
 				cmd.Printf("appends to your file: %s\n", ui.SafeLine(targetText(s.Rendering.Path, s.Rendering.Key)))
@@ -423,7 +428,13 @@ func newConfigApplyCmd() *cobra.Command {
 			"older cairn, or naming a cairn binary that moved, show `pending` once until the next apply.\n" +
 			"A target path (a file inside a skill directory also selects it) that matches nothing is an error.\n" +
 			"With --item, --tool or --target the output of items gone from the hub is not removed; only an\n" +
-			"unfiltered apply does that.\n\n" +
+			"unfiltered apply does that.\n" +
+			"Projects: items of a project override (hub/projects/<project>.toml) and of a repository's\n" +
+			".cairn.toml [hub] are written into the project (its CLAUDE.md, AGENTS.md, .agents/ ...); --project\n" +
+			"narrows apply to the user items and that project's. A project file git tracks is asked about once\n" +
+			"(`--yes` accepts). A repository's items stay `proposed` and are never written until approved with\n" +
+			"`cairn config trust <item> --from-repo` (--yes never approves them). A target reached through a\n" +
+			"symlink is written only below a confighub.follow_roots entry (the real file; the link stays).\n\n" +
 			"Exit codes: 0 done or nothing to change, 1 error, 4 some target was skipped, 130 interrupted.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return runApply(cmd, &o, "") },
@@ -763,7 +774,7 @@ func printItemDone(cmd *cobra.Command, verb string, ev history.Event, unchanged 
 // the item's rendering for the tool the wrapper names must be approved at
 // the hash of what the hub renders now.
 var hubExecTrusted = func(ctx context.Context, h confighub.Hub, it confighub.Item, tool string) (bool, error) {
-	return confighub.TrustedFor(ctx, h, it.Ref, tool)
+	return confighub.TrustedFor(ctx, h, it, tool)
 }
 
 func newConfigExecCmd() *cobra.Command {

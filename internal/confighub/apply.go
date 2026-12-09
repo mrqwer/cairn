@@ -148,7 +148,7 @@ type group struct {
 }
 
 // itemKey is the ownership record's item key "<layer>:<ref>@<tool>".
-func itemKey(s Step) string { return s.Item.Layer + ":" + s.Item.Ref.String() + "@" + s.Rendering.Tool }
+func itemKey(s Step) string { return s.Item.LayerKey() + ":" + s.Item.Ref.String() + "@" + s.Rendering.Tool }
 
 func (g *group) policy() string {
 	if g.orphan != nil {
@@ -248,9 +248,31 @@ func firstAppend(g *group, inv *inventory.Inventory) bool {
 	return err == nil && !b.Found
 }
 
-// Apply writes the plan. Phase 1, without any lock: the confirmations (the
-// first append of cairn's block to an existing hand-written file asks once
-// per file). Phase 2, under the confighub lock (bounded wait, ErrBusy):
+// tracked reports whether a group changes a file git tracks (spec 13).
+func (g *group) tracked() bool {
+	return slices.ContainsFunc(g.steps, func(s Step) bool { return s.Rendering.TrackedByGit })
+}
+
+// confirmQuestion is the one question apply asks before changing g's
+// file ("" for none): a file git tracks, and the first append of cairn's
+// block to a file cairn did not create, are asked about once per file.
+func confirmQuestion(g *group, inv *inventory.Inventory) string {
+	path := ui.SafeLine(g.path)
+	appendQ := firstAppend(g, inv)
+	switch {
+	case g.tracked() && appendQ:
+		return fmt.Sprintf("%s is tracked by git and cairn did not create it; add cairn's managed block to it?", path)
+	case g.tracked():
+		return fmt.Sprintf("%s is tracked by git; write cairn's change to it?", path)
+	case appendQ:
+		return fmt.Sprintf("Add cairn's managed block to %s, a file cairn did not create?", path)
+	}
+	return ""
+}
+
+// Apply writes the plan. Phase 1, without any lock: the confirmations (a
+// file git tracks, and the first append of cairn's block to an existing
+// hand-written file, ask once per file). Phase 2, under the confighub lock (bounded wait, ErrBusy):
 // managed.json is reloaded and every target is re-read and compared with
 // the bytes the plan showed (a difference skips it as changed), edited in
 // memory, checked, written atomically through the confined fsx helpers,
@@ -280,10 +302,9 @@ func Apply(ctx context.Context, p Plan, hs history.Store, a Approver) (Result, e
 	groups := groupSteps(steps, &res)
 	var todo []*group
 	for _, g := range groups {
-		if firstAppend(g, inv) {
+		if q := confirmQuestion(g, inv); q != "" {
 			ok := false
 			if a != nil {
-				q := fmt.Sprintf("Add cairn's managed block to %s, a file cairn did not create?", ui.SafeLine(g.path))
 				if ok, err = a.Confirm(ctx, q); err != nil {
 					return res, err
 				}

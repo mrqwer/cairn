@@ -113,3 +113,10 @@ func SetAfterAdoptPlan(f func(p *Plan)) (restore func()) {
 
 // ForceState gives a step another state, not held back by trust.
 func (s *Step) ForceState(state string) { s.Rendering.State, s.gated = state, false }
+
+// SetGitLookPath replaces the lookup of git for TrackedByGit.
+func SetGitLookPath(f func(string) (string, error)) (restore func()) {
+	old := gitLookPath
+	gitLookPath = f
+	return func() { gitLookPath = old }
+}

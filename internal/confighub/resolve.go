@@ -161,6 +161,11 @@ func Resolve(e Env, d Descriptor, t Target, it Item, project string) (Resolved, 
 	if err := CheckBase(e, base); err != nil {
 		return Resolved{}, err
 	}
+	// A link below the base into a follow root: the real file there is the
+	// target, confined below that root (spec 14).
+	if fr, frel, ok := e.follow(base, rel); ok {
+		base, rel = fr, frel
+	}
 	abs := filepath.Join(base, rel)
 	if err := checkSecrets(e, abs); err != nil {
 		return Resolved{}, err
@@ -187,7 +192,8 @@ func (e Env) baseVars(repo string) func(string) (string, bool) {
 // HistoryBases is every existing, writable, symlink-resolved base of ds
 // that passes CheckBase: the directories undo of a config.* event may
 // write below (confined). A {repo} base counts once per registered
-// project. Never included: the home base (the tool's own ~/.claude.json,
+// project; every usable follow root is one too (apply writes the real
+// files below it). Never included: the home base (the tool's own ~/.claude.json,
 // written only by the tool) and any base equal to or containing the home
 // or one of cairn's XDG directories (config, state, data, cache), so undo
 // can never reach history.jsonl, managed.json or the locks. The result is
@@ -242,6 +248,12 @@ func HistoryBases(e Env, ds []Descriptor) []string {
 					add(tmpl, p.Root)
 				}
 			}
+		}
+	}
+	for _, fr := range e.followRoots() {
+		if !seen[fr] && !containsProtected(fr) && unix.Access(fr, unix.W_OK) == nil {
+			seen[fr] = true
+			out = append(out, fr)
 		}
 	}
 	sort.Strings(out)

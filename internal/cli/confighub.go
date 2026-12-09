@@ -217,7 +217,7 @@ func refMap(m map[string]confighub.Value) map[string]string {
 
 func toShowItem(it confighub.Item, replacedBy string) showItem {
 	s := showItem{
-		ID: safe(it.Ref.String()), Kind: safe(it.Ref.Kind), Layer: safe(it.Layer), Scope: safe(it.Scope),
+		ID: safe(it.Ref.String()), Kind: safe(it.Ref.Kind), Layer: safe(it.LayerKey()), Scope: safe(it.Scope),
 		Source: safe(it.Source()), ReplacedBy: safe(replacedBy), Tools: safeAll(it.Tools), Body: safe(it.Body),
 		Paths: safeAll(it.Paths), Command: safe(it.Command), Args: safeAll(it.Args), URL: safe(it.URL),
 		Env: refMap(it.Env), Headers: refMap(it.Headers), Event: safe(it.Event), Matcher: safe(it.Matcher),
@@ -298,12 +298,15 @@ func newConfigShowCmd() *cobra.Command {
 			}
 			layerOrder := map[string]int{}
 			for i, l := range he.hub.Layers {
-				layerOrder[l.Name] = i
+				layerOrder[l.Key()] = i
 			}
+			// Replacement is per scope: a project's items replace each
+			// other, never the user's.
 			current := map[string]string{}
 			for _, it := range he.hub.Items {
-				if old, ok := current[it.Ref.String()]; !ok || layerOrder[it.Layer] > layerOrder[old] {
-					current[it.Ref.String()] = it.Layer
+				k := it.Ref.String() + "\x00" + it.Scope
+				if old, ok := current[k]; !ok || layerOrder[it.LayerKey()] > layerOrder[old] {
+					current[k] = it.LayerKey()
 				}
 			}
 			var out []showItem
@@ -314,10 +317,10 @@ func newConfigShowCmd() *cobra.Command {
 					}
 					// The layer that now holds the item, or, when a later
 					// layer disabled it, the first layer after this one.
-					by := current[it.Ref.String()]
+					by := current[it.Ref.String()+"\x00"+it.Scope]
 					if by == "" {
-						if i := layerOrder[it.Layer] + 1; i < len(he.hub.Layers) {
-							by = he.hub.Layers[i].Name
+						if i := layerOrder[it.LayerKey()] + 1; i < len(he.hub.Layers) {
+							by = he.hub.Layers[i].Key()
 						}
 					}
 					out = append(out, toShowItem(it, by))

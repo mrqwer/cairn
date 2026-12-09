@@ -150,16 +150,31 @@ func (sc *scanner) target(d Descriptor, t Target, project string) {
 	}
 }
 
-// hubHas reports whether the hub declares ref (in any layer).
-func (sc *scanner) hubHas(ref Ref) bool {
+// hubHas reports whether the hub declares ref in scope (in any layer).
+func (sc *scanner) hubHas(ref Ref, scope string) bool {
 	for _, its := range [][]Item{sc.h.Items, sc.h.Replaced} {
 		for _, it := range its {
-			if it.Ref.String() == ref.String() {
+			if it.Ref.String() == ref.String() && it.Scope == scope {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// projectItem turns the user-layer item of a found in a project location
+// into the project override item it is adopted as: declared in
+// projects/<id>.toml, its files below projects/<id>/ of the hub.
+func (sc *scanner) projectItem(it *Item, is *issues) *Item {
+	pid := sc.f.Project
+	l := projectLayer(sc.e, Project{ID: pid})
+	pit := *it
+	pit.Layer, pit.Scope, pit.File = LayerProject, l.scope(), l.label()
+	is.hubBody = ""
+	if pit.Body != "" && pathTaken(l.Dir, pit.Body) {
+		is.hubBody = "projects/" + pid + "/" + pit.Body
+	}
+	return &pit
 }
 
 // newItem is the user-layer item for one tool.
@@ -175,6 +190,11 @@ type issues struct {
 }
 
 func (sc *scanner) decide(f *Found, it *Item, is issues) {
+	scope := "user"
+	if f.scope == "project" && it != nil {
+		it = sc.projectItem(it, &is)
+		scope = it.Scope
+	}
 	switch {
 	case is.managed:
 		f.Verdict, f.Detail = VerdictManaged, "cairn already manages it (cairn config status)"
@@ -182,9 +202,9 @@ func (sc *scanner) decide(f *Found, it *Item, is issues) {
 		f.Verdict, f.Detail = VerdictMalformed, is.malformed
 	case is.secret != "":
 		f.Verdict, f.Detail = VerdictSecret, is.secret
-	case f.scope == "project":
-		f.Verdict, f.Detail = VerdictUnsupported, "project items need project overrides, which this version does not adopt yet"
-	case sc.hubHas(f.ref):
+	case f.scope == "project" && sc.f.Project == "":
+		f.Verdict, f.Detail = VerdictUnsupported, "a project location; adopt it with --project"
+	case sc.hubHas(f.ref, scope):
 		f.Verdict, f.Detail = VerdictConflict, "the hub already has "+f.ref.String()+"; rename one of them, or make this copy the hub's source with cairn config adopt --from on its path"
 	case is.hubBody != "":
 		f.Verdict, f.Detail = VerdictConflict, "the hub already has a file "+is.hubBody+"; move it away first"
@@ -209,12 +229,16 @@ func userHubDir(h Hub) string {
 }
 
 // hubPathTaken reports whether rel exists below the user hub directory.
-func hubPathTaken(h Hub, rel string) bool {
-	_, err := fsx.Root{}.ReadDirBeneath(userHubDir(h), rel)
+func hubPathTaken(h Hub, rel string) bool { return pathTaken(userHubDir(h), rel) }
+
+// pathTaken reports whether rel exists below dir (anything there, or
+// anything that cannot be read, counts).
+func pathTaken(dir, rel string) bool {
+	_, err := fsx.Root{}.ReadDirBeneath(dir, rel)
 	if err == nil {
 		return true
 	}
-	_, _, err = fsx.Root{}.ReadFileBeneath(userHubDir(h), rel, 1)
+	_, _, err = fsx.Root{}.ReadFileBeneath(dir, rel, 1)
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
