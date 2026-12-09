@@ -128,4 +128,6 @@ prompts and plugins; agy `GEMINI.md`, project MCP, hooks and plugins; the tmux s
 them `unsupported` and `cairn config doctor` lists them. To enable one after checking it, copy the
 built-in descriptor (`internal/confighub/targets/<tool>.toml` in the source) to
 `~/.config/cairn/hub/targets/<tool>.toml` and set `enabled = true` on that target. The file replaces
-the built-in by tool name; `cairn config doctor` warns what it changes.
+the built-in by tool name; `status`, `diff`, `apply` and `doctor` warn what it changes. It can add
+`exec_keys`, never remove a built-in one, and an executable item whose target, shape or native
+command it changes needs a new approval.
