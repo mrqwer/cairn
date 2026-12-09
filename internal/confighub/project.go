@@ -28,8 +28,10 @@ import (
 // repo proposal layer.
 const RepoFileName = task.RepoFile
 
-// maxRepoFile bounds the read of a repo's .cairn.toml.
-const maxRepoFile = 1 << 20
+// maxRepoFile bounds the read of a repo's .cairn.toml: every status and
+// apply loads it for every registered project (measured: about 1.6 s on
+// 1 MiB of tables; about 0.1 s for 1 900 items in 229 KiB).
+const maxRepoFile = 256 << 10
 
 // RepoTrustFile is the task (R8) trust store: per project the hash of the
 // repo file the user approved. A non-executable repo item renders once its
@@ -80,7 +82,7 @@ func repoLayer(p Project) Layer {
 }
 
 // loadRepoLayer reads <root>/.cairn.toml confined below the project root
-// (no symlink followed, at most 1 MiB) and loads its [hub] table. The file
+// (no symlink followed, at most 256 KiB) and loads its [hub] table. The file
 // is hostile input: every problem is a warning, and a layer with one is
 // marked broken (its recorded output is kept, never removed).
 func loadRepoLayer(e Env, l *Layer) ([]Item, []Problem) {
@@ -103,7 +105,7 @@ func loadRepoLayer(e Env, l *Layer) ([]Item, []Problem) {
 		c.problem(0, "%s is a symlink; a repo file is never followed, so it is not read", RepoFileName)
 		return nil, warnAll()
 	case errors.Is(err, fsx.ErrTooLarge):
-		c.problem(0, "%s is larger than 1 MiB; not read", RepoFileName)
+		c.problem(0, "%s is larger than 256 KiB; not read", RepoFileName)
 		return nil, warnAll()
 	default:
 		c.problem(0, "cannot read %s: %s", RepoFileName, safeMsg(err))

@@ -778,9 +778,9 @@ var hubExecTrusted = func(ctx context.Context, h confighub.Hub, it confighub.Ite
 }
 
 func newConfigExecCmd() *cobra.Command {
-	var tool string
+	var tool, scope string
 	cmd := &cobra.Command{
-		Use:   "exec --tool <tool> <item> -- <command> [args...]",
+		Use:   "exec --tool <tool> [--scope project:<id>] <item> -- <command> [args...]",
 		Short: "Start an MCP server with its secret references resolved (the wrapper apply renders)",
 		Long: "The command a tool runs for an MCP server whose env references it cannot expand itself:\n" +
 			"apply renders such a server as `cairn config exec --tool <tool> <item> -- <command> <args>`.\n" +
@@ -807,9 +807,10 @@ func newConfigExecCmd() *cobra.Command {
 			}
 			ctx := ctxOf(cmd)
 			trusted := func(it confighub.Item, tool string) (bool, error) { return hubExecTrusted(ctx, he.hub, it, tool) }
-			return hubFail(confighub.Exec(ctx, he.hub, ref, tool, args[1:], trusted))
+			return hubFail(confighub.ExecIn(ctx, he.hub, ref, tool, scope, args[1:], trusted))
 		},
 	}
 	cmd.Flags().StringVar(&tool, "tool", "", "the tool whose rendering started the server (required)")
+	cmd.Flags().StringVar(&scope, "scope", "user", "the scope of the item that started the server: user or project:<id>")
 	return cmd
 }

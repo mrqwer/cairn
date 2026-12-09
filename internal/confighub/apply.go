@@ -148,7 +148,9 @@ type group struct {
 }
 
 // itemKey is the ownership record's item key "<layer>:<ref>@<tool>".
-func itemKey(s Step) string { return s.Item.LayerKey() + ":" + s.Item.Ref.String() + "@" + s.Rendering.Tool }
+func itemKey(s Step) string {
+	return s.Item.LayerKey() + ":" + s.Item.Ref.String() + "@" + s.Rendering.Tool
+}
 
 func (g *group) policy() string {
 	if g.orphan != nil {

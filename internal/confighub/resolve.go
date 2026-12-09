@@ -162,9 +162,13 @@ func Resolve(e Env, d Descriptor, t Target, it Item, project string) (Resolved, 
 		return Resolved{}, err
 	}
 	// A link below the base into a follow root: the real file there is the
-	// target, confined below that root (spec 14).
-	if fr, frel, ok := e.follow(base, rel); ok {
-		base, rel = fr, frel
+	// target, confined below that root (spec 14). Never below a project
+	// base: the links in a project are the repository's, and following them
+	// would let a cloned repo (or a project item) write the user's own files.
+	if !strings.Contains(tmpl, "{repo}") {
+		if fr, frel, ok := e.follow(base, rel); ok {
+			base, rel = fr, frel
+		}
 	}
 	abs := filepath.Join(base, rel)
 	if err := checkSecrets(e, abs); err != nil {

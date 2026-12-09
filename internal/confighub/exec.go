@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"syscall"
 
@@ -51,8 +50,18 @@ func SetCairnPathForTest(f func() (string, error)) (restore func()) {
 // <args>... The tool is on the argv so the wrapper checks the approval of
 // exactly the rendering that started it (decision: an approval for one
 // tool never lets the server start from another tool's file).
+//
+// A project item's wrapper also names its scope (--scope project:<id>), so
+// the wrapper starts exactly that item with its own env references, never
+// the user's item of the same name and command line (nor the reverse: no
+// --scope is the user scope). User wrappers keep their argv.
 func wrapperArgs(it Item, tool string) []string {
-	return append([]string{"config", "exec", "--tool", tool, it.Ref.String(), "--", it.Command}, it.Args...)
+	out := []string{"config", "exec", "--tool", tool}
+	if it.Scope != "" && it.Scope != "user" {
+		out = append(out, "--scope", it.Scope)
+	}
+	out = append(out, it.Ref.String(), "--", it.Command)
+	return append(out, it.Args...)
 }
 
 // Exec is cairn config exec: the wrapper an MCP server whose references a
@@ -64,13 +73,25 @@ func wrapperArgs(it Item, tool string) []string {
 // set in the server's environment, and the server replaces this process
 // (execve, no shell). No value is ever printed or put on argv.
 func Exec(ctx context.Context, h Hub, ref Ref, tool string, argv []string, trusted func(Item, string) (bool, error)) error {
-	// Every item of that name (the user's, a project's) whose command line
-	// is argv and that renders for tool is a candidate; the first one
-	// approved at its current hash is started, with its own env.
+	return ExecIn(ctx, h, ref, tool, "user", argv, trusted)
+}
+
+// ExecIn is Exec of the item of scope ("user" or "project:<id>", what the
+// wrapper's --scope names): an item of another scope is never started,
+// whatever its command line.
+func ExecIn(ctx context.Context, h Hub, ref Ref, tool, scope string, argv []string, trusted func(Item, string) (bool, error)) error {
+	if scope == "" {
+		scope = "user"
+	}
+	if pid, ok := strings.CutPrefix(scope, "project:"); scope != "user" && (!ok || !ValidID(pid)) {
+		return fmt.Errorf("invalid scope %q: want user or project:<id>", ui.SafeLine(scope))
+	}
+	// The item of that name and scope whose command line is argv and that
+	// renders for tool is started when approved at its current hash.
 	var cands []Item
 	found, cmdItem := false, false
 	for _, x := range h.Items {
-		if x.Ref.String() != ref.String() {
+		if x.Ref.String() != ref.String() || x.Scope != scope {
 			continue
 		}
 		found = true
@@ -82,7 +103,6 @@ func Exec(ctx context.Context, h Hub, ref Ref, tool string, argv []string, trust
 			cands = append(cands, x)
 		}
 	}
-	sort.SliceStable(cands, func(i, j int) bool { return cands[i].Scope == "user" && cands[j].Scope != "user" })
 	name := ui.SafeLine(ref.String())
 	switch {
 	case !found:

@@ -297,6 +297,12 @@ func Load(e Env) (Hub, []Problem) {
 					h.Replaced = append(h.Replaced, old)
 				}
 				if it.Disabled {
+					if _, own := pcur[key]; !own {
+						if _, user := cur[key]; user {
+							ps = append(ps, Problem{File: it.File, Line: it.Line, Warn: true, Msg: ui.SafeLine(key +
+								": disabled = true only takes back this project's own item; the user item renders into the tools' global files and stays (disable it in hub.toml)")})
+						}
+					}
 					delete(pcur, key)
 					continue
 				}

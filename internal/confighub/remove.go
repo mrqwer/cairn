@@ -233,20 +233,10 @@ func hubMissing(h Hub) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-// itemPresent reports whether the hub still has item ref for tool. A
-// project layer's record (project/<id>, repo/<id>) needs the item in that
-// project's scope; a user or profile record any item of that name.
-func (pl *planner) itemPresent(ref, tool string) bool {
-	for _, it := range pl.h.Items {
-		if it.Ref.String() == ref && slices.Contains(it.Tools, tool) {
-			return true
-		}
-	}
-	return false
-}
-
 // policyPresent reports whether any item key of a record's policy is still
-// in the hub (scoped as itemPresent says).
+// in the hub: a project layer's key (project/<id>, repo/<id>) needs the
+// item in that project's scope, a user or profile key any item of that
+// name for that tool.
 func (pl *planner) policyPresent(policy string) bool {
 	for _, k := range strings.Fields(policy) {
 		layer, ref, tool := parsePolicy(k)
@@ -261,6 +251,19 @@ func (pl *planner) policyPresent(policy string) bool {
 		}
 	}
 	return false
+}
+
+// guardGroup is the source file a layer's records count against in the
+// mass-removal guard; a repo layer counts against none.
+func guardGroup(layer string) (string, bool) {
+	kind, pid, scoped := strings.Cut(layer, "/")
+	switch {
+	case !scoped:
+		return hubFileName, true
+	case kind == LayerProject:
+		return "projects/" + pid + ".toml", true
+	}
+	return "", false
 }
 
 // projectHeld is why the output of a project layer's record is kept rather
@@ -309,14 +312,28 @@ func (pl *planner) orphans(ds []Descriptor) []Step {
 		}
 	}
 	var out []Step
-	total, gone := map[string]bool{}, map[string]bool{}
+	// The mass-removal guard counts per source file: the user's hub.toml
+	// (user and profile layers) and each project override. A repository's
+	// items are never counted: a repo dropping its [hub] items only removes
+	// cairn's own output from that repo, and must never block the user's
+	// apply.
+	total, gone := map[string]map[string]bool{}, map[string]map[string]bool{}
+	mark := func(m map[string]map[string]bool, g, ref string) {
+		if m[g] == nil {
+			m[g] = map[string]bool{}
+		}
+		m[g][ref] = true
+	}
 	var held []string
 	for _, en := range pl.owned.Entries {
 		if !isHubClass(en.Class) {
 			continue
 		}
-		for _, rt := range policyRefs(en.Policy) {
-			total[rt[0]] = true
+		for _, k := range strings.Fields(en.Policy) {
+			layer, ref, _ := parsePolicy(k)
+			if g, ok := guardGroup(layer); ok {
+				mark(total, g, ref)
+			}
 		}
 		if produced[en.Path+"\x00"+en.Key] {
 			continue
@@ -338,9 +355,10 @@ func (pl *planner) orphans(ds []Descriptor) []Step {
 		if s, ok := pl.orphan(en, ds); ok {
 			out = append(out, s)
 			if s.Action == ActionRemove || s.Action == ActionRelease {
-				for _, rt := range policyRefs(en.Policy) {
-					if !pl.itemPresent(rt[0], rt[1]) {
-						gone[rt[0]] = true
+				for _, k := range strings.Fields(en.Policy) {
+					layer, ref, _ := parsePolicy(k)
+					if g, ok := guardGroup(layer); ok && !pl.policyPresent(k) {
+						mark(gone, g, ref)
 					}
 				}
 			}
@@ -354,17 +372,28 @@ func (pl *planner) orphans(ds []Descriptor) []Step {
 		pl.p.Problems = append(pl.p.Problems, Problem{File: hubFileName, Msg: ui.SafeLine(msg)})
 		pl.p.refuse = fmt.Errorf("%w: %s", ErrHubMissing, ui.SafeLine(msg))
 	}
-	if n := len(gone); n > 0 && !pl.f.PruneAll && (n == len(total) || 2*n > len(total)) {
-		msg := fmt.Sprintf("apply would remove the output of %d of %d managed items at once; nothing is removed without --prune-all (was hub.toml emptied or replaced by mistake?)", n, len(total))
-		for i := range out {
-			if out[i].Action == ActionRemove || out[i].Action == ActionRelease {
+	var mass []string
+	for _, g := range sortedKeys(gone) {
+		n, all := len(gone[g]), len(total[g])
+		if n > 0 && !pl.f.PruneAll && (n == all || 2*n > all) {
+			mass = append(mass, g)
+			msg := fmt.Sprintf("apply would remove the output of %d of %d managed items of %s at once; nothing is removed without --prune-all (was %s emptied or replaced by mistake?)", n, all, g, g)
+			pl.p.Problems = append(pl.p.Problems, Problem{File: g, Msg: msg})
+			if pl.p.refuse == nil {
+				pl.p.refuse = fmt.Errorf("%w: %s", ErrMassRemoval, msg)
+			}
+		}
+	}
+	for i := range out {
+		if out[i].Action != ActionRemove && out[i].Action != ActionRelease || out[i].orphan == nil {
+			continue
+		}
+		for _, k := range strings.Fields(out[i].orphan.Policy) {
+			layer, _, _ := parsePolicy(k)
+			if g, ok := guardGroup(layer); ok && slices.Contains(mass, g) {
 				out[i].Action = ActionSkip
 				out[i].Rendering.Fix = "cairn config apply --prune-all"
 			}
-		}
-		pl.p.Problems = append(pl.p.Problems, Problem{File: hubFileName, Msg: msg})
-		if pl.p.refuse == nil {
-			pl.p.refuse = fmt.Errorf("%w: %s", ErrMassRemoval, msg)
 		}
 	}
 	return out

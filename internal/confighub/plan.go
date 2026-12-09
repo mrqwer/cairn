@@ -966,7 +966,11 @@ func (pl *planner) stateOf(u *unit) Step {
 		s.Rendering.Fix = "cairn config adopt --from " + path
 	default:
 		fix := fixDoctor
-		if state == StateSymlinked {
+		switch {
+		case state == StateSymlinked && u.scope == "project":
+			// follow_roots never apply inside a project.
+			reason = "symlinked; a link inside a project is never followed"
+		case state == StateSymlinked:
 			fix = followFix(read)
 		}
 		pl.skip(path, reason, fix)

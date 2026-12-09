@@ -17,6 +17,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/history"
 )
@@ -575,12 +576,35 @@ func RepoPrompt(h Hub, s Step) string {
 		fmt.Fprintf(&b, "%s (%s layer, %s): approving it approves the whole repository file, its [task] setup command included\n",
 			esc(s.Item.Ref.String()), esc(s.Item.LayerKey()), esc(s.Item.Source()))
 	}
+	if !s.Rendering.Executable {
+		if argv := RepoSetup(h, s); len(argv) > 0 {
+			b.WriteString("  setup command (cairn task runs it, one argument per line):\n")
+			for _, a := range argv {
+				b.WriteString("    " + strconv.Quote(a) + "\n")
+			}
+		}
+	}
 	fmt.Fprintf(&b, "  proposed by %s (project %s), shown whole, one line per line, quoted:\n", esc(l.File), esc(l.Project))
 	text := strings.TrimSuffix(string(l.data), "\n")
 	for _, line := range strings.Split(text, "\n") {
 		b.WriteString("    " + strconv.Quote(line) + "\n")
 	}
 	return b.String()
+}
+
+// RepoSetup is the [task] setup argv of the repo file s's item came from
+// (nil when there is none or it does not parse): approving that file for a
+// non-executable item also lets cairn task run it.
+func RepoSetup(h Hub, s Step) []string {
+	l, ok := h.layerOf(s.Item)
+	if !ok || l.data == nil {
+		return nil
+	}
+	argv, err := task.SetupCommand(l.data)
+	if err != nil {
+		return nil
+	}
+	return argv
 }
 
 // TrustFromRepo is cairn config trust <item> --from-repo: the item as a

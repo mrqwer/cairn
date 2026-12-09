@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -50,7 +52,9 @@ func newConfigTrustCmd() *cobra.Command {
 			"is approved per tool at a hash that includes the repo file, so any change of the file makes it\n" +
 			"proposed again. Any other item approves the repo file itself (the store `cairn task` uses for\n" +
 			"its setup command, which that approval also covers). --project names the project when several\n" +
-			"repositories propose the item.\n" +
+			"repositories propose the item. The approval of the file is shared with `cairn task`: approving\n" +
+			"its setup command when a task is created also lets the repo's non-executable [hub] items render,\n" +
+			"and confighub has no untrust for it (edit the file, or the task trust store, to take it back).\n" +
 			"Exit codes: 0 approved, already approved or nothing to approve; 1 answered no, not a\n" +
 			"terminal, or an error.",
 		Args: cobra.ExactArgs(1),
@@ -91,10 +95,18 @@ func newConfigTrustCmd() *cobra.Command {
 			}
 			var res confighub.TrustResult
 			if fromRepo {
-				approve = func(_ confighub.Step, shown string) (bool, error) {
+				approve = func(s confighub.Step, shown string) (bool, error) {
 					asked++
 					_, _ = io.WriteString(qout, "a repository proposes this:\n"+ui.SafeText(shown))
-					return ask(ctx, cmd.InOrStdin(), qout, "Trust it at exactly this content?")
+					q := "Trust it at exactly this content?"
+					if !s.Rendering.Executable {
+						q = "Trust this repository file at exactly this content?"
+						if argv := confighub.RepoSetup(he.hub, s); len(argv) > 0 {
+							q = "Trust this repository file at exactly this content? This also approves running the repo's setup command: " +
+								ui.SafeLine(strings.Join(quoteAll(argv), " "))
+						}
+					}
+					return ask(ctx, cmd.InOrStdin(), qout, q)
 				}
 				res, err = confighub.TrustFromRepo(ctx, he.hub, ref, project, tools, historyStoreCtx(ctx, he.dirs), approve)
 			} else {
@@ -234,4 +246,12 @@ func newConfigUntrustCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
 	return cmd
+}
+
+func quoteAll(ss []string) []string {
+	out := make([]string, len(ss))
+	for i, s := range ss {
+		out[i] = strconv.Quote(s)
+	}
+	return out
 }

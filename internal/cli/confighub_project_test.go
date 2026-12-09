@@ -83,7 +83,9 @@ func TestConfigTrustFromRepoShowsWholeFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{filepath.Join(repo, ".cairn.toml"), `"setup = [\"make\", \"deps\"]"`, `"[hub.hook.claude.evil]"`, "trusted repo file of project p1"} {
+	for _, want := range []string{filepath.Join(repo, ".cairn.toml"), `"setup = [\"make\", \"deps\"]"`, `"[hub.hook.claude.evil]"`, "trusted repo file of project p1",
+		"setup command (cairn task runs it, one argument per line):\n    \"make\"\n    \"deps\"\n",
+		`This also approves running the repo's setup command: "make" "deps"`} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("output lacks %q:\n%s", want, out)
 		}
