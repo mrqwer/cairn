@@ -137,11 +137,13 @@ func TestHookMatcherChangeAndHandEditNeverDuplicates(t *testing.T) {
 	if len(els) != 2 || els[1]["matcher"] != "Bash" || hookCommand(els[1]) != "notify-send 'claude needs you'" {
 		t.Fatalf("after overwrite: %v", els)
 	}
-	// Undo gives the hand edit back.
-	if _, err := r.undo(); err != nil {
-		t.Fatal(err)
+	// The hand edit was never approved: undo refuses to put an executable
+	// edit back (spec 12) and says how to go on.
+	after := readS(t, r.claudeJSON())
+	if _, err := r.undo(); err == nil || !strings.Contains(err.Error(), "not approved now") {
+		t.Fatalf("undo: %v", err)
 	}
-	if got := readS(t, r.claudeJSON()); got != edited {
+	if got := readS(t, r.claudeJSON()); got != after {
 		t.Fatalf("after undo:\n%s", got)
 	}
 }

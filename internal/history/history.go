@@ -80,19 +80,37 @@ type UndoPlan struct {
 	Files     []FileChange
 	Ops       json.RawMessage
 	Conflicts []string
-	Native    func() error
+	// Refused are targets the hook will not write back for a reason other
+	// than a change since the event, each with that reason and its fix
+	// (config hub: executable content not approved now).
+	Refused []string
+	Native  func() error
 }
 
+// ErrRefused is returned by Undo when the undo hook refused every target
+// it did not undo for a reason of its own (UndoPlan.Refused).
+var ErrRefused = errors.New("history: not undone")
+
 // PartialError is returned by Undo, together with the recorded undo event,
-// when an undo hook undid part of an event and left the Conflicts alone.
+// when an undo hook undid part of an event and left the Conflicts (and the
+// Refused targets) alone. With nothing undone it is returned without an
+// event.
 type PartialError struct {
 	ID        string
 	Conflicts []string
+	Refused   []string
 }
 
 func (e *PartialError) Error() string {
-	return fmt.Sprintf("%v: %s; the rest of event %s is undone; run cairn history restore <id> to put a target back",
-		ErrConflict, strings.Join(e.Conflicts, ", "), e.ID)
+	var parts []string
+	if len(e.Refused) > 0 {
+		parts = append(parts, fmt.Sprintf("%v: %s", ErrRefused, strings.Join(e.Refused, "; ")))
+	}
+	if len(e.Conflicts) > 0 {
+		parts = append(parts, fmt.Sprintf("%v: %s", ErrConflict, strings.Join(e.Conflicts, ", ")))
+	}
+	return fmt.Sprintf("%s; the rest of event %s is undone; run cairn history restore <id> to put a target back",
+		strings.Join(parts, "; "), e.ID)
 }
 
 // Unwrap makes a PartialError an ErrConflict.
@@ -698,6 +716,13 @@ func (s Store) undoWithHook(f *os.File, e Event, undone bool, hook UndoHook) (Ev
 			conflicts = append(conflicts, c.Path)
 		}
 	}
+	if len(todo) == 0 && plan.Native == nil && len(plan.Refused) > 0 {
+		msg := strings.Join(plan.Refused, "; ")
+		if len(conflicts) > 0 {
+			msg += fmt.Sprintf("; %v: %s", ErrConflict, strings.Join(conflicts, ", "))
+		}
+		return Event{}, fmt.Errorf("%w: %s", ErrRefused, msg)
+	}
 	if len(todo) == 0 && plan.Native == nil && len(conflicts) > 0 {
 		return Event{}, fmt.Errorf("%w: %s", ErrConflict, strings.Join(conflicts, ", "))
 	}
@@ -715,8 +740,8 @@ func (s Store) undoWithHook(f *os.File, e Event, undone bool, hook UndoHook) (Ev
 		return Event{}, err
 	}
 	var partial error
-	if len(conflicts) > 0 {
-		partial = &PartialError{ID: e.ID, Conflicts: conflicts}
+	if len(conflicts) > 0 || len(plan.Refused) > 0 {
+		partial = &PartialError{ID: e.ID, Conflicts: conflicts, Refused: plan.Refused}
 	}
 	// errors.Join keeps both findable with errors.As.
 	return ev, errors.Join(nativeErr, partial)

@@ -321,7 +321,12 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 				continue
 			}
 			if blocked[i] {
-				conflict(op)
+				label := op.Path
+				if op.Key != "" {
+					label += " " + op.Key
+				}
+				_, ref, _ := parsePolicy(op.Item)
+				plan.Refused = append(plan.Refused, ui.SafeLine(label)+": executable content not approved now; approve it with cairn config trust "+cleanLine(ref)+" and apply")
 				continue
 			}
 			if op.Ownership == "entry" {
@@ -494,12 +499,16 @@ func (u *undoer) restoresExec(op Op) bool {
 // ownership record), or a currently trusted step renders exactly that
 // value at that path.
 func (u *undoer) approved(op Op, regranted map[string]bool) bool {
+	// An approval (given back, or still in trust.json) covers only the
+	// value its ownership record describes: a hand edit that the event
+	// replaced was never approved.
+	covered := op.InvBefore != nil && op.InvBefore.SHA256 != "" && op.InvBefore.SHA256 == op.BeforeHash
 	for _, k := range strings.Fields(op.Item) {
-		if regranted[k] {
+		if covered && regranted[k] {
 			return true
 		}
 	}
-	if op.InvBefore != nil {
+	if covered {
 		if t := parseEntryRec(op.InvBefore.Sep).Trust; t != "" {
 			if u.approvals == nil {
 				u.approvals, _ = NewTrustStore(u.e).All()

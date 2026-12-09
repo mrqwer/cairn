@@ -148,7 +148,13 @@ func reportPartialUndo(cmd *cobra.Command, id string, e history.Event, partial *
 	if native != nil {
 		_, _ = fmt.Fprintf(w, "the tool's own undo step failed: %s\n", safeField(native.Err.Error()))
 	}
-	if partial != nil {
+	if partial != nil && len(partial.Refused) > 0 {
+		_, _ = fmt.Fprintln(w, "not undone:")
+		for _, c := range partial.Refused {
+			_, _ = fmt.Fprintf(w, "  %s\n", ui.SafeLine(c))
+		}
+	}
+	if partial != nil && len(partial.Conflicts) > 0 {
 		_, _ = fmt.Fprintln(w, "left alone because they changed after the event:")
 		for _, c := range partial.Conflicts {
 			_, _ = fmt.Fprintf(w, "  %s\n", safeField(c))
