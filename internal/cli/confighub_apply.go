@@ -407,6 +407,14 @@ func newConfigApplyCmd() *cobra.Command {
 			"and never prunes). Without a terminal and without --yes it refuses. Edited or missing targets are\n" +
 			"skipped unless named by --overwrite PATH, which the plan then lists as replacing your edits.\n" +
 			"Removing the output of every, or more than half of the, managed items needs --prune-all.\n" +
+			"Executable items (MCP server commands, hooks, plugins, snippets, settings that run a program)\n" +
+			"are written only once approved at exactly their content: on a terminal without --yes apply\n" +
+			"shows each one (its command line one argument per line, and its target) and asks; otherwise\n" +
+			"they stay untrusted and are skipped (`cairn config trust <item>`).\n" +
+			"An MCP server whose secrets need the wrapper is written as `cairn config exec --tool <tool>\n" +
+			"<item> -- <command>`; for Codex its env_vars also pass through what the wrapper needs (HOME,\n" +
+			"PATH, CLAUDE_CONFIG_DIR, CODEX_HOME, XDG_*, agent sockets). Wrapper entries written by an\n" +
+			"older cairn, or naming a cairn binary that moved, show `pending` once until the next apply.\n" +
 			"A target path (a file inside a skill directory also selects it) that matches nothing is an error.\n" +
 			"With --item, --tool or --target the output of items gone from the hub is not removed; only an\n" +
 			"unfiltered apply does that.\n\n" +

@@ -37,7 +37,11 @@ func TestHookElementEditedLocatedInPlace(t *testing.T) {
 	doc := map[string]any{"hooks": map[string]any{"Stop": []any{user, claudeHookElem("true --edited-by-hand")}}}
 	data, _ := json.Marshal(doc)
 	writeFile(t, settings, string(data))
-	writeManaged(t, e, [3]string{settings, "hooks.Stop[done]", confighub.ValueHash(claudeHookElem("old"))})
+	// The record of cairn's write: the user's element was already there.
+	sep, _ := json.Marshal(map[string]any{"m": "", "o": []string{confighub.ValueHash(user)}})
+	rec, _ := json.Marshal(map[string]any{"version": 1, "entries": []map[string]string{{
+		"path": settings, "key": "hooks.Stop[done]", "sha256": confighub.ValueHash(claudeHookElem("old")), "sep": "entry1:" + string(sep)}}})
+	put(t, filepath.Join(e.XDG.State, "confighub"), "managed.json", string(rec))
 
 	s := oneStep(t, buildPlan(t, h, confighub.Filter{Overwrite: []string{settings}}), "hook.claude.done", "claude")
 	if s.Rendering.State != confighub.StateEdited {

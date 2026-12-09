@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 
 	"github.com/mrqwer/cairn/internal/confighub/jsonedit"
@@ -96,7 +97,13 @@ func hookWrite(doc []byte, docExisted bool, s Step, path, key, policy string, pr
 		}
 		want := ValueHash(s.Desired.Value)
 		matcher := s.Item.Matcher
-		rec := entryRec{Leaf: ptr, Matcher: &matcher}
+		seen := hookArrayHashes(doc, event)
+		if s.ElementIndex >= 0 && s.elemHash != "" {
+			if i := slices.Index(seen, s.elemHash); i >= 0 {
+				seen = slices.Delete(seen, i, i+1)
+			}
+		}
+		rec := entryRec{Leaf: ptr, Matcher: &matcher, Seen: &seen}
 		var e jsonedit.Edit
 		if s.ElementIndex >= 0 && s.elemHash != "" {
 			var wrote []byte
@@ -154,4 +161,20 @@ func hookWrite(doc []byte, docExisted bool, s Step, path, key, policy string, pr
 		he.out, he.beforeHash, he.beforeOK = out, prev.SHA256, true
 	}
 	return he, nil
+}
+
+// hookArrayHashes is the value hash of every element of hooks.<event> in
+// doc (none when absent or not parseable), never nil.
+func hookArrayHashes(doc []byte, event string) []string {
+	out := []string{}
+	m, err := parseDoc("json", doc)
+	if err != nil {
+		return out
+	}
+	arr, _, _ := lookup(m, "hooks."+event)
+	elems, _ := arr.([]any)
+	for _, el := range elems {
+		out = append(out, ValueHash(el))
+	}
+	return out
 }

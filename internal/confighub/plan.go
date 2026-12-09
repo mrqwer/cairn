@@ -732,6 +732,12 @@ func (pl *planner) state(u *unit) Step {
 	}
 	if s.Rendering.Executable && !s.Rendering.Trusted {
 		switch {
+		case state == StateInSync:
+			// Live in the tool's file with no current approval (revoked, or
+			// approved for other content): shown, never silently in sync.
+			s.gated, s.gatedState, s.gatedAction = true, state, s.Action
+			state, s.Action = StateUntrusted, ActionSkip
+			s.Rendering.Fix = "cairn config trust " + ref
 		case state == StatePending || state == StateMissing:
 			s.gated, s.gatedState, s.gatedAction = true, state, s.Action
 			state, s.Action = StateUntrusted, ActionSkip
@@ -1144,10 +1150,19 @@ func (pl *planner) hookElementState(u *unit, s *Step, elems []any, read Resolved
 	if rec.Matcher != nil {
 		matcher = *rec.Matcher
 	}
+	// An element that was already there when cairn wrote its own is never
+	// taken for cairn's (spec 8: only bytes cairn owns); without that
+	// record no element is taken by matcher at all.
+	seen := map[string]bool{}
+	if rec.Seen != nil {
+		for _, h := range *rec.Seen {
+			seen[h] = true
+		}
+	}
 	var cand []int
 	for i, el := range elems {
 		m, ok := el.(map[string]any)
-		if !ok || claimed[hashes[i]] {
+		if !ok || claimed[hashes[i]] || seen[hashes[i]] || rec.Seen == nil {
 			continue
 		}
 		if mt, _ := m["matcher"].(string); mt == matcher {

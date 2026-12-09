@@ -54,14 +54,14 @@ func TestBuiltinDescriptorsDecodeStrict(t *testing.T) {
 	if cl.Bases["claude"] != "{env:CLAUDE_CONFIG_DIR|{home}/.claude}" || cl.Bases["project"] != "{repo}" || cl.Bases["home"] != "{home}" {
 		t.Fatalf("claude bases = %v", cl.Bases)
 	}
-	if strings.Join(cl.ExecKeys, ",") != "statusLine.command,apiKeyHelper,awsAuthRefresh" || cl.TestedVersions[0] != "2.1.336" {
+	if strings.Join(cl.ExecKeys, ",") != "statusLine.command,apiKeyHelper,awsAuthRefresh,awsCredentialExport,otelHeadersHelper,env,enabledPlugins,extraKnownMarketplaces" || cl.TestedVersions[0] != "2.1.336" {
 		t.Fatalf("claude = %+v", cl)
 	}
 	if !targetOf(t, cl, "setting", "user").RewrittenByTool {
 		t.Fatal("claude settings.json must be rewritten_by_tool")
 	}
 	cx := descOf(t, ds, "codex")
-	if cx.Bases["codex"] != "{env:CODEX_HOME|{home}/.codex}" || strings.Join(cx.ExecKeys, ",") != "notify" || cx.TestedVersions[0] != "0.167.0" {
+	if cx.Bases["codex"] != "{env:CODEX_HOME|{home}/.codex}" || strings.Join(cx.ExecKeys, ",") != "notify,shell_environment_policy" || cx.TestedVersions[0] != "0.167.0" {
 		t.Fatalf("codex = %+v", cx)
 	}
 	if targetOf(t, cx, "context", "user").ContextMaxBytes != 32768 || !targetOf(t, cx, "setting", "user").RewrittenByTool {
@@ -284,10 +284,10 @@ ownership = "file"
 enabled = true
 `)
 	_, ps, notes := confighub.LoadDescriptorsNotes(e)
-	if len(ps) != 0 || len(notes) != 2 {
+	if len(ps) != 0 || len(notes) != 3 {
 		t.Fatalf("problems %s notes %+v", problems(ps), notes)
 	}
-	joined := notes[0].Msg + "|" + notes[1].Msg
+	joined := notes[0].Msg + "|" + notes[1].Msg + "|" + notes[2].Msg
 	if !strings.Contains(joined, "enables context/user") || !strings.Contains(joined, "drops exec key notify") || notes[0].Tool != "codex" {
 		t.Fatalf("notes = %+v", notes)
 	}

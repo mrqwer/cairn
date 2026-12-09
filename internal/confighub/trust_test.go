@@ -222,14 +222,14 @@ command = ["notify-send", "claude needs you", "it's done"]
 	}
 	got := a.shown[0]
 	for _, want := range []string{"hook.claude.notify for claude", r.claudeJSON() + "#hooks.Notification[notify]",
-		"event: Notification", `matcher: "Bash"`, "\n    notify-send\n", "\n    claude needs you\n", "\n    it's done\n"} {
+		`event: "Notification"`, `matcher: "Bash"`, "\n    \"notify-send\"\n", "\n    \"claude needs you\"\n", "\n    \"it's done\"\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, got)
 		}
 	}
 }
 
-func TestTrustPromptNamesEnvNotValues(t *testing.T) {
+func TestTrustPromptShowsLiteralsNotResolvedValues(t *testing.T) {
 	r := trustRig(t)
 	tok := "gh" + "p_" + strings.Repeat("Ab1", 12)
 	r.hub(`version = 1
@@ -241,8 +241,8 @@ env = { GITHUB_TOKEN = { env = "GH_TEST_TOKEN" }, LOG = "warn" }
 	r.fh.setenv("GH_TEST_TOKEN", tok)
 	a := &trustApprover{}
 	_, _ = r.apply(confighub.Filter{}, a)
-	if len(a.shown) != 1 || !strings.Contains(a.shown[0], "env GITHUB_TOKEN (a reference to the variable GH_TEST_TOKEN)") ||
-		!strings.Contains(a.shown[0], "env LOG (a literal value, not shown)") || strings.Contains(a.shown[0], "warn") || strings.Contains(a.shown[0], tok) {
+	if len(a.shown) != 1 || !strings.Contains(a.shown[0], `env "GITHUB_TOKEN" = the variable "GH_TEST_TOKEN"`) ||
+		!strings.Contains(a.shown[0], `env "LOG" = "warn"`) || strings.Contains(a.shown[0], tok) {
 		t.Fatalf("prompt:\n%v", a.shown)
 	}
 }

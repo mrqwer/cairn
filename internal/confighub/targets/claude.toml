@@ -4,7 +4,12 @@ tool = "claude"
 binary = "claude"
 version_check = ["--version"]
 tested_versions = ["2.1.336"]
-exec_keys = ["statusLine.command", "apiKeyHelper", "awsAuthRefresh"]
+# Settings that run a program or change what runs (spec 4, trust 12): a
+# command or script cairn would otherwise start unapproved, the
+# environment of every session (LD_PRELOAD, NODE_OPTIONS) and the plugins
+# Claude loads (their hooks and servers run code).
+exec_keys = ["statusLine.command", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper",
+  "env", "enabledPlugins", "extraKnownMarketplaces"]
 # Claude's own approvals (spec 3): never written by a setting.
 reserved_keys = ["enableAllProjectMcpServers", "enabledMcpjsonServers"]
 probes = [["mcp", "add-json", "--help"], ["mcp", "remove", "--help"]]

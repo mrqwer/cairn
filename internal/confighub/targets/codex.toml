@@ -5,7 +5,9 @@ tool = "codex"
 binary = "codex"
 version_check = ["--version"]
 tested_versions = ["0.167.0"]
-exec_keys = ["notify"]
+# notify runs a program; shell_environment_policy sets the environment of
+# every command Codex runs (LD_PRELOAD and the like).
+exec_keys = ["notify", "shell_environment_policy"]
 # Codex's own trust and hook state (spec 3): never written by a setting.
 reserved_keys = ["projects", "hooks"]
 probes = [["mcp", "list", "--help"], ["plugin", "--help"]]

@@ -217,8 +217,9 @@ func TestPlanStatesTable(t *testing.T) {
 				write(t, p, "print(2)\n")
 				writeManaged(t, e, [3]string{p, "", confighub.ContentHash([]byte("print(0)\n"))})
 			}},
+		// Present but not approved: untrusted, never silently in sync.
 		{name: "executable hook element present", hub: "version = 1\n[hook.claude.done]\nevent = \"Stop\"\ncommand = [\"true\"]\n",
-			ref: "hook.claude.done", tool: "claude", want: confighub.StateInSync, action: "none",
+			ref: "hook.claude.done", tool: "claude", want: confighub.StateUntrusted, action: "skip",
 			setup: func(t *testing.T, e confighub.Env, fh *fakeHome, h *confighub.Hub) {
 				write(t, settings(fh), `{"hooks": {"Stop": [{"matcher": "x", "hooks": []}, {"hooks": [{"type": "command", "command": "true"}], "matcher": ""}]}}`)
 			}},

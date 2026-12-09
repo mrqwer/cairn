@@ -44,7 +44,8 @@ func newConfigTrustCmd() *cobra.Command {
 			"renders the item only while it is approved. It always asks on a terminal; there is no --yes.\n\n" +
 			"It writes trust.json and one `config.trust` event in the history; `cairn undo` takes the\n" +
 			"approval back. `cairn config trust ls` lists the approvals, `cairn config untrust` revokes them.\n" +
-			"Exit codes: 0 approved or already approved, 1 refused, not a terminal, or an error.",
+			"Exit codes: 0 approved, already approved or nothing to approve; 1 answered no, not a\n" +
+			"terminal, or an error.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := ctxOf(cmd)
@@ -81,7 +82,13 @@ func newConfigTrustCmd() *cobra.Command {
 				return hubFail(err)
 			}
 			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), newTrustJSON(res, unchanged))
+				if err := writeJSON(cmd.OutOrStdout(), newTrustJSON(res, unchanged)); err != nil {
+					return err
+				}
+				if unchanged && asked > 0 {
+					return errors.New("not approved: nothing was recorded")
+				}
+				return nil
 			}
 			for _, k := range res.Already {
 				cmd.Printf("already trusted: %s\n", safe(k))
@@ -96,7 +103,7 @@ func newConfigTrustCmd() *cobra.Command {
 				}
 				cmd.Printf("recorded as %s; to go back: cairn undo\n", safe(res.Event.ID))
 			case unchanged && asked > 0:
-				cmd.Println("nothing approved")
+				return errors.New("not approved: nothing was recorded")
 			case unchanged:
 				cmd.Println("nothing to approve")
 			}

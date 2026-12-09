@@ -31,6 +31,11 @@ type entryRec struct {
 	// Matcher is a Claude hook element's matcher as written, so the
 	// element is still found after the hub changed the matcher.
 	Matcher *string `json:"m,omitempty"`
+	// Seen is, for a Claude hook element, the value hashes of the other
+	// elements of its array when cairn wrote it: none of them is ever
+	// taken for cairn's element (a user's hook with the same matcher stays
+	// the user's). nil (an older record): no element is taken by matcher.
+	Seen *[]string `json:"o,omitempty"`
 }
 
 const entrySepPrefix = "entry1:"

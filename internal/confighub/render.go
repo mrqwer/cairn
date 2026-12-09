@@ -574,6 +574,12 @@ func RenderTrustValue(it Item, r Resolved, d Desired) []byte {
 	if it.Ref.Kind == KindSetting {
 		put("value", ValueHash(it.Setting))
 	}
+	if d.Value != nil {
+		// What is written, so a renderer that maps the same fields to
+		// another executable value needs a new approval; the exec wrapper's
+		// binary path is left out (an upgrade that moves cairn keeps it).
+		put("rendered", ValueHash(trustRendered(d.Value)))
+	}
 	switch {
 	case d.Dir != nil:
 		put("content", DirHash(d.Dir))
@@ -585,6 +591,26 @@ func RenderTrustValue(it Item, r Resolved, d Desired) []byte {
 		return nil
 	}
 	return b
+}
+
+// trustRendered is a rendered entry value with the exec wrapper's binary
+// path (command of a value whose args start config exec) replaced by a
+// fixed name.
+func trustRendered(v any) any {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return v
+	}
+	args, _ := m["args"].([]any)
+	if len(args) < 2 || args[0] != "config" || args[1] != "exec" {
+		return v
+	}
+	out := make(map[string]any, len(m))
+	for k, x := range m {
+		out[k] = x
+	}
+	out["command"] = "cairn"
+	return out
 }
 
 func trustValues(vals map[string]Value) map[string]any {

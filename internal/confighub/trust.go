@@ -12,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/history"
@@ -311,33 +313,32 @@ func TrustList(p Plan) ([]TrustRecord, error) {
 	return out, nil
 }
 
-// TrustPrompt is what a human approves for step s: the item and tool, the
-// target path and key, and the exact command line one element per line,
-// env and header names with what each refers to (never a value), url,
-// event, matcher, plugin source, setting value or rendered content. Every
-// line is redacted and stripped of control characters.
+// TrustPrompt is what a human approves for step s, shown exactly (spec
+// 12): the item and tool, the target path and key, the command line one
+// argument per line, env and header names with their literal values or
+// what each reference names (a variable name, the secret command's argv
+// one argument per line; never a resolved value: the files hold only
+// references), url, event, matcher, plugin source, setting value or
+// rendered content. Nothing is redacted, shortened or collapsed: every
+// value is Go-quoted, so white space, newlines and control characters are
+// visible as escapes and none reaches the terminal raw.
 func TrustPrompt(s Step) string {
 	it := s.Item
 	var b strings.Builder
-	// Each line is its indentation, then the redacted text without
-	// control characters.
-	line := func(format string, a ...any) {
-		text := fmt.Sprintf(format, a...)
-		trimmed := strings.TrimLeft(text, " ")
-		b.WriteString(text[:len(text)-len(trimmed)] + cleanLine(trimmed) + "\n")
-	}
-	line("%s for %s (%s layer, %s)", it.Ref.String(), s.Rendering.Tool, it.Layer, it.Source())
-	line("  target: %s", targetLabel(s.Rendering.Path, s.Rendering.Key))
+	line := func(indent, text string) { b.WriteString(indent + text + "\n") }
+	q := strconv.Quote
+	line("", fmt.Sprintf("%s for %s (%s layer, %s)", esc(it.Ref.String()), esc(s.Rendering.Tool), esc(it.Layer), esc(it.Source())))
+	line("  ", "target: "+esc(targetLabel(s.Rendering.Path, s.Rendering.Key)))
 	if it.Event != "" {
-		line("  event: %s", it.Event)
+		line("  ", "event: "+q(it.Event))
 	}
 	if it.Ref.Kind == KindHook || it.Matcher != "" {
-		line("  matcher: %q", it.Matcher)
+		line("  ", "matcher: "+q(it.Matcher))
 	}
 	if argv := argvOf(it); len(argv) > 0 {
-		line("  command line (one argument per line):")
+		line("  ", "command line (one argument per line):")
 		for _, a := range argv {
-			line("    %s", a)
+			line("    ", q(fmt.Sprint(a)))
 		}
 	}
 	for _, kv := range []struct {
@@ -346,36 +347,64 @@ func TrustPrompt(s Step) string {
 	}{{"env", it.Env}, {"headers", it.Headers}} {
 		for _, k := range sortedKeys(kv.m) {
 			v := kv.m[k]
+			pre := ""
+			if v.Prefix != "" {
+				pre = ", prefix " + q(v.Prefix)
+			}
 			switch {
 			case v.Env != "":
-				line("  %s %s (a reference to the variable %s)", kv.name, k, v.Env)
+				line("  ", fmt.Sprintf("%s %s = the variable %s%s", kv.name, q(k), q(v.Env), pre))
 			case len(v.SecretCmd) > 0:
-				line("  %s %s (a reference to the output of the command %s)", kv.name, k, strings.Join(v.SecretCmd, " "))
+				line("  ", fmt.Sprintf("%s %s = the output of this command%s (one argument per line):", kv.name, q(k), pre))
+				for _, a := range v.SecretCmd {
+					line("    ", q(a))
+				}
 			default:
-				line("  %s %s (a literal value, not shown)", kv.name, k)
+				line("  ", fmt.Sprintf("%s %s = %s", kv.name, q(k), q(v.Literal)))
 			}
 		}
 	}
 	if it.URL != "" {
-		line("  url: %s", it.URL)
+		line("  ", "url: "+q(it.URL))
 	}
 	if it.PluginSource != "" {
-		line("  plugin source: %s", it.PluginSource)
+		line("  ", "plugin source: "+q(it.PluginSource))
 	}
 	if it.Marketplace != "" {
-		line("  marketplace: %s", it.Marketplace)
+		line("  ", "marketplace: "+q(it.Marketplace))
 	}
 	if it.Ref.Kind == KindSetting {
-		line("  value:")
+		line("  ", "value:")
 		for _, l := range strings.Split(strings.TrimRight(string(pretty(it.Setting)), "\n"), "\n") {
-			line("    %s", l)
+			line("    ", esc(l))
 		}
 	}
 	if d := s.Desired; d.Bytes != nil && it.Ref.Kind == KindSnippet {
-		line("  content:")
-		for _, l := range strings.Split(strings.TrimRight(string(Normalize(d.Bytes)), "\n"), "\n") {
-			line("    %s", l)
+		line("  ", "content (one line per line, quoted):")
+		for _, l := range strings.Split(strings.TrimSuffix(string(d.Bytes), "\n"), "\n") {
+			line("    ", q(l))
 		}
+	}
+	return b.String()
+}
+
+// esc is s with every rune that is not printable (control characters,
+// bidi overrides, invalid UTF-8) written as its Go escape.
+func esc(s string) string {
+	var b strings.Builder
+	for i, r := range s {
+		if r == utf8.RuneError {
+			if _, n := utf8.DecodeRuneInString(s[i:]); n == 1 {
+				fmt.Fprintf(&b, "\\x%02x", s[i])
+				continue
+			}
+		}
+		if strconv.IsPrint(r) {
+			b.WriteRune(r)
+			continue
+		}
+		e := strconv.QuoteRune(r)
+		b.WriteString(e[1 : len(e)-1])
 	}
 	return b.String()
 }

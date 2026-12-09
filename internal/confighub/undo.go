@@ -199,6 +199,11 @@ func CheckUndoPath(e Env, ds []Descriptor, p string) error {
 // per-entry record, and a stale or edited event must not write a hook.
 // Plain files and blocks may be put back whole. Undo uses it for
 // ops-less events; history restore runs it on every config.* event.
+//
+// It also refuses an event whose writes would put executable content (a
+// hook element, an MCP server with a command, a setting under an exec
+// key, a snippet) into a tool file without a current approval of exactly
+// that content (ExecWriteCheck), and any event that changed trust.json.
 func RestoreCheck(e Env, ds []Descriptor) func(history.Event) error {
 	return func(ev history.Event) error {
 		for _, f := range ev.Files {
@@ -206,17 +211,26 @@ func RestoreCheck(e Env, ds []Descriptor) func(history.Event) error {
 				return fmt.Errorf("event %s changed the trust store; approvals are never restored from history, give them again with cairn config trust", ev.ID)
 			}
 		}
-		if len(ev.Ops) > 0 {
-			return nil
+		if err := opslessCheck(e, ds, ev); err != nil {
+			return err
 		}
-		for _, f := range ev.Files {
-			if !isHubFile(e, filepath.Clean(f.Path)) && structured(e, ds, f.Path) {
-				return fmt.Errorf("event %s was recorded without ops; %s is a structured or executable target that is undone and restored per entry only; put it back by hand",
-					ev.ID, cleanLine(f.Path))
-			}
-		}
+		return ExecWriteCheck(e, ds, ev.Files)
+	}
+}
+
+// opslessCheck refuses an event recorded without ops on a structured or
+// executable target.
+func opslessCheck(e Env, ds []Descriptor, ev history.Event) error {
+	if len(ev.Ops) > 0 {
 		return nil
 	}
+	for _, f := range ev.Files {
+		if !isHubFile(e, filepath.Clean(f.Path)) && structured(e, ds, f.Path) {
+			return fmt.Errorf("event %s was recorded without ops; %s is a structured or executable target that is undone and restored per entry only; put it back by hand",
+				ev.ID, cleanLine(f.Path))
+		}
+	}
+	return nil
 }
 
 // UndoHook undoes config.* events per target: for each op the present
@@ -237,7 +251,7 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 			}
 		}
 		if len(ev.Ops) == 0 {
-			if err := RestoreCheck(e, ds)(ev); err != nil {
+			if err := opslessCheck(e, ds, ev); err != nil {
 				return history.UndoPlan{}, err
 			}
 			return undoWholeFiles(ev, cur)

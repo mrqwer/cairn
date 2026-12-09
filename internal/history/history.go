@@ -143,8 +143,11 @@ type Store struct {
 	KindGuards map[string]GuardFunc
 	// RestoreChecks, keyed by event kind prefix, may refuse the Restore of
 	// a whole event of that kind (or of an undo or restore that reverted
-	// one) before anything is written: the config hub refuses an event
-	// recorded without ops on a structured or executable target.
+	// one) before anything is written, and the Undo of an undo or restore
+	// event that reverted one (checked as an event whose After states are
+	// the whole files that undo writes back): the config hub refuses an
+	// event recorded without ops on a structured or executable target, and
+	// executable content without a current approval.
 	RestoreChecks map[string]func(Event) error
 
 	kindRoots  []string             // the KindRoots in force (set by scoped)
@@ -576,9 +579,27 @@ func (s Store) Undo(id string) (Event, error) {
 	if err != nil {
 		return Event{}, err
 	}
-	s = s.scoped(s.originKind(e))
+	origin := s.originKind(e)
+	s = s.scoped(origin)
 	if e, err = s.checkPaths(e); err != nil {
 		return Event{}, err
+	}
+	// Undoing an undo or restore event writes whole files back, as a
+	// restore of the original would: the original kind's RestoreChecks
+	// judge those writes (the event with each file's Before as its After).
+	if origin != e.Kind {
+		rev := e
+		rev.Files = make([]FileChange, len(e.Files))
+		for i, c := range e.Files {
+			rev.Files[i] = FileChange{Path: c.Path, Before: c.After, After: c.Before, BeforeExists: c.AfterExists, AfterExists: c.BeforeExists}
+		}
+		for prefix, check := range s.RestoreChecks {
+			if prefix != "" && check != nil && strings.HasPrefix(origin, prefix) {
+				if err := check(rev); err != nil {
+					return Event{}, err
+				}
+			}
+		}
 	}
 	if hook := s.hookFor(e.Kind); hook != nil {
 		return s.undoWithHook(f, e, undone, hook)

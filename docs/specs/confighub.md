@@ -70,7 +70,9 @@ Hub (layers: user → profile → project override → repo proposal)
   command file), so the user types the same name in every tool.
 - **Executable items:** `mcp` with a `command`, every `hook`, `plugin` and `snippet`, and a
   `setting` whose key the descriptor lists in `exec_keys` (Claude `statusLine.command`,
-  `apiKeyHelper`, `awsAuthRefresh`; Codex `notify`). They need trust (§12).
+  `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `otelHeadersHelper`, `env`,
+  `enabledPlugins`, `extraKnownMarketplaces`; Codex `notify`, `shell_environment_policy`).
+  They need trust (§12).
 
 ## 5. Storage
 

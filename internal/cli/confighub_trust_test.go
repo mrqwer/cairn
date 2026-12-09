@@ -69,7 +69,7 @@ func TestApplyTrustPromptOnTerminal(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	settings := filepath.Join(dir, ".claude", "settings.json")
-	for _, want := range []string{"this runs code:", settings + "#hooks.Notification[notify]", "\n    notify-send\n", "\n    claude needs you\n", "Trust it at exactly this content?"} {
+	for _, want := range []string{"this runs code:", settings + "#hooks.Notification[notify]", "\n    \"notify-send\"\n", "\n    \"claude needs you\"\n", "Trust it at exactly this content?"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -160,4 +160,45 @@ func TestConfigExecRefusesUntrustedAndOtherTool(t *testing.T) {
 
 func setExecSeam(called *bool) func() {
 	return confighub.SetExecForTest(func(string, []string, []string) error { *called = true; return nil })
+}
+
+func TestConfigTrustAnsweredNoExits1(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), cliHookHub)
+	setTTY(t, true)
+	out, err := runHost(t, "n\n", "config", "trust", "hook.claude.notify")
+	if hubExit(err) != 1 || !strings.Contains(out+err.Error(), "not approved") {
+		t.Fatalf("answered no: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(trustJSONPath(dir)); err == nil {
+		t.Fatal("trust.json written")
+	}
+}
+
+// Review: `cairn undo <undo event>` never writes a hook back without an
+// approval in trust.json.
+func TestUndoOfUndoRefusedForUntrustedHook(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), "version = 1\n[hook.claude.notify]\nevent = \"Notification\"\ncommand = [\"notify-send\", \"hi\"]\n")
+	setTTY(t, true)
+	if out, err := runHost(t, "y\n", "config", "apply"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	setTTY(t, false)
+	out, err := runHost(t, "", "undo")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	list, err := runHost(t, "", "history")
+	f := strings.Fields(list)
+	if err != nil || len(f) < 4 || f[3] != "undo" {
+		t.Fatalf("history: %v\n%s", err, list)
+	}
+	if out, err := runHost(t, "", "undo", f[0]); err == nil {
+		t.Fatalf("undo of the undo succeeded:\n%s", out)
+	}
+	settings := filepath.Join(dir, ".claude", "settings.json")
+	if b, err := os.ReadFile(settings); err == nil && strings.Contains(string(b), "notify-send") {
+		t.Fatalf("hook written without approval:\n%s", b)
+	}
 }
