@@ -370,6 +370,10 @@ func (s Store) find(id string) (Event, bool, error) {
 	return e, undone, nil
 }
 
+// OriginKind is the kind of the event e reverts, following undo and
+// restore events back; e's own kind for any other event.
+func (s Store) OriginKind(e Event) string { return s.originKind(e) }
+
 // originKind is the kind of the event e reverts, following undo and
 // restore events back (bounded); e's own kind for any other event.
 func (s Store) originKind(e Event) string {

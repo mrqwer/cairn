@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/internal/agents/index"
+	"github.com/mrqwer/cairn/internal/confighub"
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/xdg"
@@ -108,6 +109,16 @@ func newHistoryCmd() *cobra.Command {
 				return err
 			}
 			restoring, _ := s.Get(args[0])
+			// A restore event has no per-entry ops: on a structured tool file
+			// it is final. Say so before writing.
+			if strings.HasPrefix(s.OriginKind(restoring), "config.") {
+				if dirs, err := xdg.Resolve(os.Getenv); err == nil {
+					he, ds, _ := hubHistoryEnv(dirs)
+					if confighub.RestoreIsFinal(he, ds, restoring) {
+						_, _ = fmt.Fprintln(cmd.OutOrStdout(), "note: this restore writes structured tool files whole; restore events on structured targets cannot be undone; re-apply the hub or restore the earlier event to go back")
+					}
+				}
+			}
 			e, err := s.Restore(args[0])
 			if err != nil {
 				return err

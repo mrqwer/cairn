@@ -36,6 +36,21 @@ type entryRec struct {
 	// taken for cairn's element (a user's hook with the same matcher stays
 	// the user's). nil (an older record): no element is taken by matcher.
 	Seen *[]string `json:"o,omitempty"`
+	// Trust is the approval (trust.json hash) the written executable value
+	// was written under: undo puts that value back only while trust.json
+	// still approves it at this hash.
+	Trust string `json:"t,omitempty"`
+}
+
+// withTrust is a record's Sep with the step's trust hash (an executable
+// step only; any other record is returned as it is).
+func withTrust(sep string, s Step) string {
+	if !s.Rendering.Executable || s.trustHash == "" {
+		return sep
+	}
+	r := parseEntryRec(sep)
+	r.Trust = s.trustHash
+	return r.String()
 }
 
 const entrySepPrefix = "entry1:"
@@ -378,6 +393,7 @@ func execEntries(ctx context.Context, e Env, g *group, inv *inventory.Inventory)
 				// describes how to take the entry out again.
 				rec.Sep, rec.Created = prev.Sep, prev.Created
 			}
+			rec.Sep = withTrust(rec.Sep, s)
 			keepAdopted(rec, prev, owned)
 			er.rec = rec
 			doc, docExists = out, true

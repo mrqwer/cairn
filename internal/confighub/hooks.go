@@ -134,7 +134,7 @@ func hookWrite(doc []byte, docExisted bool, s Step, path, key, policy string, pr
 		rec.Wrote = string(e.Wrote)
 		he.out, he.afterHash, he.afterOK = e.Out, want, true
 		en := &inventory.Entry{Path: path, Key: key, Class: inventory.HubEntry, Policy: policy,
-			SHA256: want, Sep: rec.String(), Created: !docExisted}
+			SHA256: want, Sep: withTrust(rec.String(), s), Created: !docExisted}
 		if owned {
 			en.Created = prev.Created
 		}

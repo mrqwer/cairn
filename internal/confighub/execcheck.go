@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/mrqwer/cairn/internal/history"
+	"github.com/mrqwer/cairn/internal/ui"
 )
 
 // execUnit is one piece of executable content a whole-file write would
@@ -27,7 +28,6 @@ type execUnit struct{ hash, label string }
 // would be written. It reads only.
 func ExecWriteCheck(e Env, ds []Descriptor, files []history.FileChange) error {
 	var need []execUnit
-	paths := map[string]bool{}
 	for _, f := range files {
 		if !f.AfterExists || isTrustFile(e, f.Path) || isHubFile(e, filepath.Clean(f.Path)) {
 			continue
@@ -37,29 +37,12 @@ func ExecWriteCheck(e Env, ds []Descriptor, files []history.FileChange) error {
 			cur = nil
 		}
 		us := execUnits(e, ds, filepath.Clean(f.Path), cur, f.After)
-		if len(us) > 0 {
-			paths[filepath.Clean(f.Path)] = true
-			need = append(need, us...)
-		}
+		need = append(need, us...)
 	}
 	if len(need) == 0 {
 		return nil
 	}
-	ok := map[string]bool{}
-	if h, _ := Load(e); !h.Broken {
-		p, _ := BuildPlan(context.Background(), h, Filter{NoOrphans: true})
-		for _, s := range p.Steps {
-			if !s.Rendering.Executable || !s.Rendering.Trusted || !paths[s.Desired.Resolved.Abs] {
-				continue
-			}
-			if s.Desired.Value != nil {
-				ok[s.Desired.Resolved.Abs+"\x00"+ValueHash(s.Desired.Value)] = true
-			}
-			if s.Desired.Bytes != nil {
-				ok[s.Desired.Resolved.Abs+"\x00"+ContentHash(s.Desired.Bytes)] = true
-			}
-		}
-	}
+	ok := trustedValues(e)
 	var bad []string
 	for _, u := range need {
 		if !ok[u.hash] {
@@ -72,6 +55,32 @@ func ExecWriteCheck(e Env, ds []Descriptor, files []history.FileChange) error {
 	sort.Strings(bad)
 	return fmt.Errorf("refused: it would write executable content that is not approved now: %s; apply the hub and approve it (cairn config trust <item>)",
 		strings.Join(bad, ", "))
+}
+
+// trustedValues is "<path> NUL <hash>" of every value a currently trusted
+// executable step renders (ValueHash of an entry, ContentHash of a file):
+// what may be written back from history. A hub that does not load cleanly
+// trusts nothing.
+func trustedValues(e Env) map[string]bool {
+	ok := map[string]bool{}
+	h, _ := Load(e)
+	if h.Broken {
+		return ok
+	}
+	p, _ := BuildPlan(context.Background(), h, Filter{NoOrphans: true})
+	for _, s := range p.Steps {
+		if !s.Rendering.Executable || !s.Rendering.Trusted {
+			continue
+		}
+		abs := s.Desired.Resolved.Abs
+		if s.Desired.Value != nil {
+			ok[abs+"\x00"+ValueHash(s.Desired.Value)] = true
+		}
+		if s.Desired.Bytes != nil {
+			ok[abs+"\x00"+ContentHash(s.Desired.Bytes)] = true
+		}
+	}
+	return ok
 }
 
 // execUnits lists the executable content of after (a whole tool file) that
@@ -87,7 +96,9 @@ func execUnits(e Env, ds []Descriptor, path string, cur, after []byte) []execUni
 	}
 	var out []execUnit
 	add := func(hash, label string) {
-		out = append(out, execUnit{hash: path + "\x00" + hash, label: cleanLine(path + "#" + label)})
+		// A path is cairn's own (Task 8 ruling): stripped of control
+		// characters, never redacted.
+		out = append(out, execUnit{hash: path + "\x00" + hash, label: ui.SafeLine(path + "#" + label)})
 	}
 	for _, m := range ms {
 		t := m.Target

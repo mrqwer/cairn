@@ -16,6 +16,7 @@ import (
 	"github.com/mrqwer/cairn/internal/confighub/mdblock"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/history"
+	"github.com/mrqwer/cairn/internal/ui"
 )
 
 // placeholderID stands for {id} while a target's path pattern is computed.
@@ -226,6 +227,9 @@ func opslessCheck(e Env, ds []Descriptor, ev history.Event) error {
 	}
 	for _, f := range ev.Files {
 		if !isHubFile(e, filepath.Clean(f.Path)) && structured(e, ds, f.Path) {
+			if ev.Kind == history.KindRestore {
+				return fmt.Errorf("event %s: %s (%s)", ev.ID, errRestoreFinal, ui.SafeLine(f.Path))
+			}
 			return fmt.Errorf("event %s was recorded without ops; %s is a structured or executable target that is undone and restored per entry only; put it back by hand",
 				ev.ID, cleanLine(f.Path))
 		}
@@ -264,7 +268,7 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 		for _, f := range ev.Files {
 			snaps[filepath.Clean(f.Path)] = f
 		}
-		u := undoer{e: e, ds: ds, ev: ev, cur: cur, snaps: snaps, work: map[string]*entryWork{}}
+		u := undoer{e: e, ds: ds, ev: ev, cur: cur, snaps: snaps, work: map[string]*entryWork{}, noWhole: map[string]bool{}}
 		var plan history.UndoPlan
 		var undone, entryOps, trustOps []Op
 		conflict := func(op Op) {
@@ -280,6 +284,44 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 					return history.UndoPlan{}, fmt.Errorf("%s: not the trust store", cleanLine(op.Path))
 				}
 				trustOps = append(trustOps, op)
+			}
+		}
+		// Trust records are put back by the Native step (trust.json keeps
+		// its 0600 mode), never as a file change. They are decided first:
+		// an approval this undo gives back allows the content it approved.
+		writeTrust := func() error { return nil }
+		regranted := map[string]bool{}
+		if len(trustOps) > 0 {
+			tu, tc, w, err := undoTrust(e, trustOps)
+			if err != nil {
+				return history.UndoPlan{}, err
+			}
+			for _, op := range tc {
+				conflict(op)
+			}
+			for _, op := range tu {
+				if op.BeforeExists && op.BeforeHash != "" {
+					regranted[op.Key] = true
+				}
+			}
+			undone, writeTrust = append(undone, tu...), w
+		}
+		// Executable content an op would put back (spec 12) must be approved
+		// now, or handed back by this undo's own trust ops; otherwise that
+		// op is a conflict and nothing of it is written.
+		blocked := map[int]bool{}
+		for i, op := range ops {
+			if op.Ownership != OwnTrust && u.restoresExec(op) && !u.approved(op, regranted) {
+				blocked[i] = true
+				u.noWhole[filepath.Clean(op.Path)] = true
+			}
+		}
+		for i, op := range ops {
+			if op.Ownership == OwnTrust {
+				continue
+			}
+			if blocked[i] {
+				conflict(op)
 				continue
 			}
 			if op.Ownership == "entry" {
@@ -322,19 +364,6 @@ func UndoHook(e Env, ds []Descriptor) history.UndoHook {
 			undone = append(undone, op)
 		}
 		plan.Files = append(plan.Files, u.entryFiles()...)
-		// Trust records are put back by the Native step (trust.json keeps
-		// its 0600 mode), never as a file change.
-		writeTrust := func() error { return nil }
-		if len(trustOps) > 0 {
-			tu, tc, w, err := undoTrust(e, trustOps)
-			if err != nil {
-				return history.UndoPlan{}, err
-			}
-			for _, op := range tc {
-				conflict(op)
-			}
-			undone, writeTrust = append(undone, tu...), w
-		}
 		if len(undone) == 0 {
 			return plan, nil
 		}
@@ -406,6 +435,89 @@ type undoer struct {
 	// of one file go into one write); order keeps the first-seen order.
 	work  map[string]*entryWork
 	order []string
+	// noWhole: files with an op held back (unapproved executable content):
+	// never put back whole from the snapshot.
+	noWhole map[string]bool
+	// trusted: path NUL value hash of what currently trusted steps render
+	// (computed once, on demand).
+	trusted map[string]bool
+	// approvals: trust.json as read once (on demand).
+	approvals map[string]string
+}
+
+// restoresExec reports whether undoing op puts executable content back: a
+// hook element, an MCP server with a command, a setting under an exec key
+// or a snippet file that existed before the event.
+func (u *undoer) restoresExec(op Op) bool {
+	if !op.BeforeExists {
+		return false
+	}
+	switch op.Ownership {
+	case "entry":
+		if _, _, hook := parseHookKey(op.Key); hook {
+			return true
+		}
+		m, err := entryTargetFor(u.e, u.ds, op.Path, op.Key)
+		if err != nil {
+			return true
+		}
+		switch m.Target.Kind {
+		case KindSetting:
+			top, _, _ := strings.Cut(op.Key, ".")
+			for _, d := range u.ds {
+				if d.Tool == m.Tool && slices.ContainsFunc(d.ExecKeys, func(k string) bool { return k == top || strings.HasPrefix(k, top+".") }) {
+					return true
+				}
+			}
+		case KindMCP:
+			snap, ok := u.snaps[filepath.Clean(op.Path)]
+			if !ok {
+				return true
+			}
+			v, ok, err := entryValue(docFormat(m.Target, m.Rel), snap.Before, op.Key)
+			srv, _ := v.(map[string]any)
+			_, cmd := srv["command"]
+			return err != nil || !ok || cmd
+		case KindHook, KindPlugin, KindSnippet:
+			return true
+		}
+	case "file":
+		m, err := targetFor(u.e, u.ds, op.Path)
+		return err != nil || m.Target.Kind == KindSnippet
+	}
+	return false
+}
+
+// approved reports whether the content op puts back is approved now: its
+// item's approval is given back by this undo, trust.json still approves
+// the item at the hash the content was written under (kept with its
+// ownership record), or a currently trusted step renders exactly that
+// value at that path.
+func (u *undoer) approved(op Op, regranted map[string]bool) bool {
+	for _, k := range strings.Fields(op.Item) {
+		if regranted[k] {
+			return true
+		}
+	}
+	if op.InvBefore != nil {
+		if t := parseEntryRec(op.InvBefore.Sep).Trust; t != "" {
+			if u.approvals == nil {
+				u.approvals, _ = NewTrustStore(u.e).All()
+				if u.approvals == nil {
+					u.approvals = map[string]string{}
+				}
+			}
+			for _, k := range strings.Fields(op.Item) {
+				if u.approvals[k] == t {
+					return true
+				}
+			}
+		}
+	}
+	if u.trusted == nil {
+		u.trusted = trustedValues(u.e)
+	}
+	return u.trusted[filepath.Clean(op.Path)+"\x00"+op.BeforeHash]
 }
 
 // entryWork is one JSON or TOML file being undone entry by entry. whole:
@@ -432,7 +544,7 @@ func (u *undoer) entryWork(op Op) (*entryWork, error) {
 		return nil, err
 	}
 	w := &entryWork{format: docFormat(m.Target, m.Rel), orig: now, doc: now, origOK: ok, exist: ok}
-	if snap, has := u.snaps[p]; has && ok == snap.AfterExists && (!ok || bytes.Equal(now, snap.After)) {
+	if snap, has := u.snaps[p]; has && !u.noWhole[p] && ok == snap.AfterExists && (!ok || bytes.Equal(now, snap.After)) {
 		w.whole, w.doc, w.exist = true, snap.Before, snap.BeforeExists
 	}
 	u.work[p] = w
@@ -843,3 +955,20 @@ func (u *undoer) hookEntry(op Op, w *entryWork, doc []byte) (string, error) {
 	w.doc, w.exist = e.Out, true
 	return undoWrite, nil
 }
+
+// RestoreIsFinal reports whether a history restore of ev writes a
+// structured tool file whole: the restore event has no ops, so it cannot
+// be undone (re-apply the hub or restore the earlier event instead).
+func RestoreIsFinal(e Env, ds []Descriptor, ev history.Event) bool {
+	for _, f := range ev.Files {
+		p := filepath.Clean(f.Path)
+		if !isHubFile(e, p) && !isTrustFile(e, p) && structured(e, ds, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// errRestoreFinal is why the undo of a restore event on a structured
+// target is refused.
+const errRestoreFinal = "restore events on structured targets cannot be undone; re-apply the hub or restore the earlier event"

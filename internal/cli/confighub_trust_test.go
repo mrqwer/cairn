@@ -202,3 +202,20 @@ func TestUndoOfUndoRefusedForUntrustedHook(t *testing.T) {
 		t.Fatalf("hook written without approval:\n%s", b)
 	}
 }
+
+// N3: history restore of a settings event says up front that the restore
+// cannot be undone and how to go back.
+func TestHistoryRestoreWarnsStructuredIsFinal(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), "version = 1\n[setting.claude]\nmodel = \"opus\"\n")
+	if out, err := runHost(t, "", "config", "apply", "--yes"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	list, _ := runHost(t, "", "history")
+	id := strings.Fields(list)[0]
+	hubPut(t, filepath.Join(dir, ".claude", "settings.json"), "{}\n")
+	out, err := runHost(t, "", "history", "restore", id)
+	if err != nil || !strings.Contains(out, "cannot be undone") || !strings.Contains(out, "re-apply the hub or restore the earlier event") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
