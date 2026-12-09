@@ -218,7 +218,9 @@ func TestRmEditsHubTomlSurgically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := strings.Replace(hubTOML, "[rule.style]\ntools = [\"agy\"]\n# a note inside the item\n\n", "", 1)
+	// The comment after the item's last statement is kept (tomledit never
+	// deletes comment lines below a table's last statement).
+	want := strings.Replace(hubTOML, "[rule.style]\ntools = [\"agy\"]\n", "", 1)
 	if got := readS(t, filepath.Join(userHub(r.e), "hub.toml")); got != want {
 		t.Fatalf("hub.toml after rm:\n%q\nwant\n%q", got, want)
 	}

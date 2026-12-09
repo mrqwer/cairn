@@ -1,6 +1,7 @@
 package confighub_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -83,5 +84,25 @@ func TestOverrideChangeNeedsNewApproval(t *testing.T) {
 				t.Fatalf("after override %s: still trusted (%s)", name, s.Rendering.State)
 			}
 		})
+	}
+}
+
+// config rm of a Codex server keeps the user's comment lines right below
+// the table cairn wrote (a commented-out older server).
+func TestRmCodexTableKeepsUserComments(t *testing.T) {
+	r := newRig(t)
+	r.write(r.codexTOML(), "model = \"o3\"\n")
+	h := r.hub("version = 1\n[mcp.srv]\ntools = [\"codex\"]\nurl = \"https://mcp.example.com/mcp\"\n", nil)
+	if _, err := r.apply(confighub.Filter{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	mine := "#[mcp_servers.old]\n#command = \"legacy\"\n"
+	r.write(r.codexTOML(), readS(t, r.codexTOML())+mine)
+	if _, err := confighub.Remove(context.Background(), h, confighub.Ref{Kind: "mcp", ID: "srv"}, r.hs); err != nil {
+		t.Fatal(err)
+	}
+	got := readS(t, r.codexTOML())
+	if strings.Contains(got, "[mcp_servers.srv]") || !strings.HasSuffix(got, mine) || !strings.HasPrefix(got, "model = \"o3\"\n") {
+		t.Fatalf("config.toml after rm:\n%q", got)
 	}
 }

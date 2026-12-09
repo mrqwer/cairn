@@ -115,11 +115,18 @@ func TestSetTableReplaceAppendKeepsComments(t *testing.T) {
 	if err != nil || string(out) != "# head\nmodel = \"m\" # why\n\n# about b\n[b]\nz = 3\n" {
 		t.Fatalf("delete: %q %v", out, err)
 	}
-	// A trailing comment at EOF set apart by a blank line is not the run's.
-	tail := "[a]\nx = 1\n\n[t]\ny = 1\n# t's own\n\n# file trailer\n"
+	// Comment lines after the table's last statement are never its own
+	// (cairn writes none): a delete keeps them, set apart or not.
+	tail := "[a]\nx = 1\n\n[t]\ny = 1\n# user's note\n\n# file trailer\n"
 	out, err = tomledit.DeleteTable([]byte(tail), "t")
-	if err != nil || string(out) != "[a]\nx = 1\n\n# file trailer\n" {
+	if err != nil || string(out) != "[a]\nx = 1\n\n# user's note\n\n# file trailer\n" {
 		t.Fatalf("delete before trailer: %q %v", out, err)
+	}
+	// A commented-out table right below is the user's, like any comment.
+	old := "[mcp_servers.srv]\ncommand = \"srv\"\n#[mcp_servers.old]\n#command = \"legacy\"\n"
+	out, err = tomledit.DeleteTable([]byte(old), "mcp_servers.srv")
+	if err != nil || string(out) != "#[mcp_servers.old]\n#command = \"legacy\"\n" {
+		t.Fatalf("delete above a commented table: %q %v", out, err)
 	}
 	if _, err := tomledit.DeleteTable([]byte(doc), "nope"); !errors.Is(err, tomledit.ErrNotFound) {
 		t.Fatalf("delete missing: %v", err)
@@ -761,9 +768,8 @@ func related(a, p []string) bool {
 
 // keptOutside is a byte oracle independent of the editor's span logic:
 // every statement not at or below the owned path keeps its exact bytes
-// and order, and every full-line comment before the owned statements, or
-// after them (a removal: from the comment block directly above the next
-// statement on), is still there in order.
+// and order, and every full-line comment before or after the owned
+// statements is still there in order.
 func keptOutside(t *testing.T, doc, out []byte, p []string, removal bool) {
 	t.Helper()
 	sb, cb := scan(t, doc)
@@ -791,38 +797,11 @@ func keptOutside(t *testing.T, doc, out []byte, p []string, removal bool) {
 	if !reflect.DeepEqual(ib, ia) {
 		t.Fatalf("statements outside %v changed:\n%q\n%q", p, ib, ia)
 	}
+	// Comments after the last owned statement are never the owned run's,
+	// for a removal as for a replacement.
 	keepFrom := hi
-	if removal && hi >= 0 {
-		// The comment lines directly above the next statement (the package
-		// doc's rule), and every comment from the first one set apart from
-		// the removed statements by a blank line.
-		keepFrom = len(doc) + 1
-		if next < len(doc) {
-			keepFrom = next
-			for i := len(cb) - 1; i >= 0; i-- {
-				c := cb[i]
-				if c.off >= next || c.off < hi {
-					continue
-				}
-				gap := doc[c.off+len(c.text) : keepFrom]
-				if bytes.Count(gap, []byte("\n")) > 1 || len(bytes.Trim(gap, " \t\r\n")) > 0 {
-					break
-				}
-				keepFrom = c.off
-			}
-		}
-		prev := hi
-		for _, c := range cb {
-			if c.off < hi || c.off >= keepFrom {
-				continue
-			}
-			if bytes.Count(doc[prev:c.off], []byte("\n")) > 1 {
-				keepFrom = c.off
-				break
-			}
-			prev = c.off + len(c.text)
-		}
-	}
+	_ = removal
+	_ = next
 	var want []string
 	for _, c := range cb {
 		if lo < 0 || c.off < lo || c.off >= keepFrom {

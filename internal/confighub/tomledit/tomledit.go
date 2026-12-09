@@ -13,9 +13,10 @@
 //
 // A table is edited as its run: the "[path]" header line through every
 // following statement and "[path.*]" sub-table, up to the next header
-// not below path. The comment block directly above that next header, and
-// any comment set apart from the run by a blank line, are not part of the
-// run (they belong to what follows). A key is one key/value statement of
+// not below path, plus the blank lines right after its last statement.
+// No comment line after the last statement is part of the run (cairn
+// writes none, so they are the user's: a note, a commented-out table);
+// DeleteTable and SetTable both keep them. A key is one key/value statement of
 // the root (or of one table's own section), with its multi-line array or
 // string; SetKey rewrites only the value bytes, so its key spelling and
 // trailing comment stay. SetTable keeps the run's header line as written
@@ -290,7 +291,8 @@ func relation(a, p []string) rel {
 func refuse(s stmt, why string) error { return &NotSurgical{Line: s.line, Why: why} }
 
 // run is where a table's run lies: statements [first, after), bytes
-// [start, end) with the tail; contentEnd is the end of its last statement.
+// [start, end) with the blank lines after it; contentEnd is the end of
+// its last statement.
 type run struct {
 	first, after      int
 	start, contentEnd int
@@ -341,50 +343,29 @@ func (d *doc) table(p []string) (r run, found bool, err error) {
 	if after < len(d.stmts) {
 		next = d.stmts[after].start
 	}
-	r.end = d.tailEnd(r.contentEnd, next, after < len(d.stmts))
+	r.end = d.tailEnd(r.contentEnd, next)
 	return r, true, nil
 }
 
-// tailEnd is where a run's tail (blank and comment lines in [from, to))
-// stops: at the first comment set apart by a blank line, or at the
-// comment block directly above the next header.
-func (d *doc) tailEnd(from, to int, header bool) int {
-	type ln struct {
-		start int
-		blank bool
-	}
-	var lines []ln
-	for at := from; at < to; {
+// tailEnd is where a run's tail stops: after the blank lines that follow
+// its last statement, at the first non-blank line in [from, to). Comment
+// lines after the last statement are never the run's (cairn writes none;
+// a commented-out table there is the user's), so neither a delete nor a
+// replace takes them.
+func (d *doc) tailEnd(from, to int) int {
+	at := from
+	for at < to {
 		e := bytes.IndexByte(d.b[at:to], '\n')
 		next := to
 		if e >= 0 {
 			next = at + e + 1
 		}
-		lines = append(lines, ln{at, len(bytes.Trim(d.b[at:next], " \t\r\n")) == 0})
-		at = next
-	}
-	end := to
-	sawBlank := false
-	for _, l := range lines {
-		if l.blank {
-			sawBlank = true
-			continue
-		}
-		if sawBlank {
-			end = l.start
+		if len(bytes.Trim(d.b[at:next], " \t\r\n")) != 0 {
 			break
 		}
+		at = next
 	}
-	if header {
-		k := len(lines)
-		for k > 0 && !lines[k-1].blank {
-			k--
-		}
-		if k < len(lines) && lines[k].start < end {
-			end = lines[k].start
-		}
-	}
-	return end
+	return at
 }
 
 // commentBlockAbove is the start of the comment lines directly above the
