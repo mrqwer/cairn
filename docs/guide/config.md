@@ -95,10 +95,12 @@ as above and apply; a Claude hook element without a `matcher` key. After a hand 
 ## Undo
 
 `cairn undo` reverts the last event; a config apply, adopt or trust is reverted entry by entry, so
-an unrelated key the tool changed meanwhile survives. It never restores executable content that is not approved
-at that exact content now. Undo or restore events of JSON/TOML entries are final (not undone again);
-native targets (`claude mcp add-json`, plugins) have no snapshots, so redo and `history restore`
-leave them alone: apply the hub again.
+an unrelated key the tool changed meanwhile survives. It never restores executable content that is
+not approved at that exact content now. Undoing `config untrust` (or a `config rm` that revoked an
+approval) approves again: it names the approvals, asks on a terminal, refuses without one, and
+prints each one it gave back. A `history restore` of JSON/TOML entries is final (it cannot be undone
+in turn; an undo can). Native targets (`claude mcp add-json`, plugins) have no snapshots, so redo
+and `history restore` leave them alone: apply the hub again.
 
 ## Dotfiles, tmux and Neovim
 

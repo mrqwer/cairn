@@ -247,3 +247,51 @@ func readFileIfAny(p string) string {
 	b, _ := os.ReadFile(p)
 	return string(b)
 }
+
+// Undoing `config untrust` gives an approval back: a bare `cairn undo`
+// does not do that silently. Off a terminal it refuses (nothing undone);
+// on one it names the approvals and asks; afterwards it says what came back.
+func TestUndoOfUntrustAsksBeforeRegranting(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), cliHookHub)
+	trustViaCLI(t, "hook.claude.notify")
+	if out, err := runHost(t, "", "config", "untrust", "hook.claude.notify"); err != nil {
+		t.Fatalf("untrust: %v\n%s", err, out)
+	}
+	setTTY(t, false)
+	out, err := runHost(t, "", "undo")
+	if err == nil || !strings.Contains(out+err.Error(), "user:hook.claude.notify@claude") || strings.Contains(readFile(t, trustJSONPath(dir)), "notify") {
+		t.Fatalf("undo off a terminal: %v\n%s", err, out)
+	}
+	setTTY(t, true)
+	if out, err := runHost(t, "n\n", "undo"); err == nil || strings.Contains(readFile(t, trustJSONPath(dir)), "notify") {
+		t.Fatalf("undo answered no: %v\n%s", err, out)
+	}
+	out, err = runHost(t, "y\n", "undo")
+	if err != nil || !strings.Contains(out, "approval given back: user:hook.claude.notify@claude") || !strings.Contains(readFile(t, trustJSONPath(dir)), "notify") {
+		t.Fatalf("undo answered yes: %v\n%s", err, out)
+	}
+}
+
+// The undo of a config undo names the config hub's next step, not the
+// workspace's: nextStep follows the event back to its origin.
+func TestUndoOfConfigUndoNamesConfigApply(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), "version = 1\n[setting.claude]\nmodel = \"opus\"\n")
+	setTTY(t, false)
+	if out, err := runHost(t, "", "config", "apply", "--yes"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if out, err := runHost(t, "", "undo"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	out, err := runHost(t, "", "history") // newest first: the undo event
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	undoID := strings.Fields(strings.Split(strings.TrimSpace(out), "\n")[0])[0]
+	out, err = runHost(t, "", "undo", undoID)
+	if err != nil || !strings.Contains(out, "cairn config apply") {
+		t.Fatalf("undo %s: %v\n%s", undoID, err, out)
+	}
+}

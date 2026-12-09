@@ -1106,3 +1106,24 @@ func RestoreIsFinal(e Env, ds []Descriptor, ev history.Event) bool {
 // errRestoreFinal is why the undo of a restore event on a structured
 // target is refused.
 const errRestoreFinal = "restore events on structured targets cannot be undone; re-apply the hub or restore the earlier event"
+
+// RegrantedByUndo lists the approvals (trust keys) that undoing ev gives
+// back: its trust ops whose before state held an approval. An undo of
+// `config untrust` (or of a rm that revoked one) approves again, so the
+// CLI asks first.
+func RegrantedByUndo(ev history.Event) []string {
+	if len(ev.Ops) == 0 {
+		return nil
+	}
+	var ops []Op
+	if err := json.Unmarshal(ev.Ops, &ops); err != nil {
+		return nil
+	}
+	var keys []string
+	for _, op := range ops {
+		if op.Ownership == OwnTrust && op.BeforeExists && op.BeforeHash != "" && !slices.Contains(keys, op.Key) {
+			keys = append(keys, op.Key)
+		}
+	}
+	return keys
+}

@@ -171,7 +171,10 @@ func newUndoCmd() *cobra.Command {
 		Long: "Undo a config change (the latest one by default).\n\n" +
 			"Undoing a task new also removes its worktree (only when nothing in it is work) and its branch\n" +
 			"(only without new commits). --force lets ignored files in the worktree go as well (they are\n" +
-			"listed); with an already undone task new it retries that removal.",
+			"listed); with an already undone task new it retries that removal.\n\n" +
+			"Undoing a `config untrust` (or a `config rm` that revoked an approval) approves those items\n" +
+			"again at the content they were approved at: it names them and asks on a terminal, refuses\n" +
+			"without one (approval is never given by a script), and prints each approval it gave back.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			s, err := openHistoryCtx(ctxOf(cmd))
@@ -198,6 +201,23 @@ func newUndoCmd() *cobra.Command {
 				}
 			}
 			undoing, _ := s.Get(id)
+			// Undoing an untrust (or a rm that revoked an approval) approves
+			// again: never silently, and never off a terminal (approval is a
+			// human act, spec 12).
+			regrant := confighub.RegrantedByUndo(undoing)
+			if len(regrant) > 0 {
+				list := strings.Join(safeAll(regrant), ", ")
+				if !hubStdinTTY(cmd) {
+					return fmt.Errorf("undoing event %s gives approvals back (%s): that needs a terminal; nothing was undone", id, list)
+				}
+				ok, err := ask(ctxOf(cmd), cmd.InOrStdin(), out, "Undoing event "+id+" gives these approvals back: "+list+". Undo it?")
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return fmt.Errorf("not undone: event %s", id)
+				}
+			}
 			e, err := s.Undo(id)
 			var partial *history.PartialError
 			var native *history.NativeError
@@ -222,7 +242,10 @@ func newUndoCmd() *cobra.Command {
 			case err != nil:
 				return err
 			}
-			_, _ = fmt.Fprintf(out, "%s\n%s\n", ui.SafeLine(e.Summary), nextStep(undoing.Kind))
+			_, _ = fmt.Fprintf(out, "%s\n%s\n", ui.SafeLine(e.Summary), nextStep(s.OriginKind(undoing)))
+			for _, k := range regrant {
+				_, _ = fmt.Fprintf(out, "approval given back: %s\n", safe(k))
+			}
 			if undoing.Kind == "task.new" {
 				afterTaskUndo(cmd, undoing, force)
 			}
