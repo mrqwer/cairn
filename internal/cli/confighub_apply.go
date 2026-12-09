@@ -209,6 +209,12 @@ func narrow(p confighub.Plan, targets []string) (confighub.Plan, error) {
 	return p, nil
 }
 
+// hubSame reports a state with nothing to change: in sync, or a file
+// released after a whole adoption (left as it is).
+func hubSame(state string) bool {
+	return state == confighub.StateInSync || state == confighub.StateReleased
+}
+
 func hubActionable(s confighub.Step) bool {
 	switch s.Action {
 	case confighub.ActionWrite, confighub.ActionRemove, confighub.ActionRelease, confighub.ActionNative:
@@ -250,7 +256,7 @@ func printPlan(cmd *cobra.Command, p confighub.Plan, rep confighub.Report, quiet
 	for _, it := range rep.Items {
 		for _, r := range it.Renderings {
 			counts[r.State]++
-			if r.State == confighub.StateInSync {
+			if hubSame(r.State) {
 				continue
 			}
 			differs = true
@@ -444,7 +450,7 @@ func runApply(cmd *cobra.Command, o *applyOpts, item string) error {
 	differs := false
 	for _, it := range rep.Items {
 		for _, r := range it.Renderings {
-			differs = differs || r.State != confighub.StateInSync
+			differs = differs || !hubSame(r.State)
 		}
 	}
 	if o.dryRun {

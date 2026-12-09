@@ -70,6 +70,8 @@ type Found struct {
 	desired   Desired
 	trustHash string
 	src       scanSource
+	// wrapper: an MCP server whose references need the exec wrapper.
+	wrapper bool
 }
 
 // scanSource is how a found is read again (compare-and-swap before adopt).
@@ -90,6 +92,10 @@ func (f Found) Name() string { return f.Tool + ":" + f.ref.String() }
 func (f Found) Adoptable() bool {
 	return f.item != nil && (f.Verdict == VerdictCanAdopt || f.Verdict == VerdictExecutable || f.Verdict == VerdictConflict)
 }
+
+// NeedsWrapper reports an MCP server whose env references only the
+// cairn config exec wrapper can pass on that target.
+func (f Found) NeedsWrapper() bool { return f.wrapper }
 
 // Choice is one item to adopt: Ref, optionally narrowed to one Tool (needed
 // when the tools hold different content under the id). Approve records
@@ -354,6 +360,15 @@ func (g *adoptGroup) sources() map[string][]byte {
 	return nil
 }
 
+// createHub creates a hub source file exclusively: the hub is private
+// (directories 0700, files 0600), confined below the hub directory.
+var createHub = func(base, rel string, data []byte) error {
+	return fsx.Root{}.CreateExclusiveBeneathDirs(base, rel, data, 0o600, 0o700)
+}
+
+// afterAdoptPlan, when set (tests only), sees the plan Adopt checks.
+var afterAdoptPlan func(p *Plan)
+
 // Adopt creates hub sources for the chosen founds (spec 10), under the
 // confighub lock: each found is read again and must be unchanged; an item
 // the hub already declares (even disabled) or a source file already there
@@ -449,7 +464,7 @@ func Adopt(ctx context.Context, h Hub, found []Found, cs []Choice, hs history.St
 		srcs := g.sources()
 		for _, rel := range sortedKeys(srcs) {
 			top := newDirs(dir, rel)
-			if err := createExclusive(dir, rel, srcs[rel]); err != nil {
+			if err := createHub(dir, rel, srcs[rel]); err != nil {
 				if errors.Is(err, fs.ErrExist) {
 					err = fmt.Errorf("%w: the hub already has a file %s", ErrAdoptConflict, ui.SafeLine(rel))
 				}
@@ -492,6 +507,9 @@ func Adopt(ctx context.Context, h Hub, found []Found, cs []Choice, hs history.St
 	p, err := buildPlan(context.WithoutCancel(ctx), nh, Filter{Items: refs, NoOrphans: true}, inv)
 	if err != nil {
 		return fail(err)
+	}
+	if afterAdoptPlan != nil {
+		afterAdoptPlan(&p)
 	}
 	approved := map[string]string{}
 	for _, g := range groups {

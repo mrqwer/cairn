@@ -167,7 +167,7 @@ func CaptureBack(ctx context.Context, h Hub, path string, hs history.Store) (Res
 			err = fsx.Root{}.RemoveBeneath(dir, rel)
 		case !ok:
 			top = newDirs(dir, rel)
-			err = createExclusive(dir, rel, data)
+			err = createHub(dir, rel, data)
 		default:
 			err = writeAtomic(dir, rel, data)
 		}

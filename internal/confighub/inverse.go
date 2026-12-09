@@ -58,6 +58,13 @@ func inverseOf(d Descriptor, t Target, rt Resolved, f *Found, v any) (*Item, iss
 		}
 		return it, is
 	}
+	if f.Kind == KindMCP && refMode(*it, t) == "wrapper" {
+		// Spec 18: native expansion of references is unverified, so every
+		// target passes them through the exec wrapper (or cannot carry them).
+		f.wrapper = true
+		is.unsup = wrapperDetail(*it)
+		return it, is
+	}
 	var got any
 	if t.Ownership == "native" && f.Kind == KindPlugin {
 		got = pluginValue(*it)
@@ -76,9 +83,6 @@ func inverseOf(d Descriptor, t Target, rt Resolved, f *Found, v any) (*Item, iss
 	}
 	if h := ValueHash(got); h == "" || h != ValueHash(v) {
 		is.unsup = "cairn would write it differently, so adopting it would change the file"
-		if f.Kind == KindMCP && refMode(*it, t) == "wrapper" {
-			is.unsup = "cairn writes its env references through the cairn config exec wrapper here, so adopting it would change the file"
-		}
 		return it, is
 	}
 	if _, _, err := hubTable(*it); err != nil {
@@ -246,21 +250,34 @@ func inverseClaudeHook(it *Item, event string, v any) string {
 	if !ok {
 		return "not an object"
 	}
+	for _, k := range sortedKeys(m) {
+		if k != "matcher" && k != "hooks" {
+			return "the element has a " + k + " key, which cairn does not write (it renders matcher and hooks only)"
+		}
+	}
+	matcher, ok := m["matcher"].(string)
+	if !ok {
+		return "the element has no matcher key (cairn always writes one, \"matcher\": \"\", so adopting would change the file)"
+	}
 	hs, _ := m["hooks"].([]any)
 	if len(hs) != 1 {
-		return "cairn adopts a hook element with exactly one command"
+		return "cairn adopts a hook element with exactly one command in hooks"
 	}
 	h, _ := hs[0].(map[string]any)
+	for _, k := range sortedKeys(h) {
+		if k != "type" && k != "command" {
+			return "the command has a " + k + " key, which cairn does not write (it renders type and command only)"
+		}
+	}
 	cmd, _ := h["command"].(string)
 	if h["type"] != "command" || cmd == "" {
-		return "cairn adopts command hooks only"
+		return "cairn adopts command hooks only (type \"command\")"
 	}
 	argv, err := shellSplit(cmd)
 	if err != nil {
 		return "the command is not a plain argument list (" + err.Error() + ")"
 	}
-	it.Event, it.Argv = event, argv
-	it.Matcher, _ = m["matcher"].(string)
+	it.Event, it.Argv, it.Matcher = event, argv, matcher
 	return ""
 }
 
@@ -444,4 +461,26 @@ func maskSecrets(v any, inCreds bool, key string) any {
 		}
 	}
 	return v
+}
+
+// wrapperDetail says why an MCP server with references is not adopted and
+// how to manage it by hand.
+func wrapperDetail(it Item) string {
+	if it.Command == "" {
+		return "its header references need native env expansion, which is not verified for this tool (cairn config doctor); " +
+			"cairn cannot write it here, so leave it to the tool"
+	}
+	var names []string
+	for _, k := range sortedKeys(it.Env) {
+		if it.Env[k].IsRef() {
+			names = append(names, it.Env[k].Env)
+		}
+	}
+	ex := "NAME"
+	if len(names) > 0 {
+		ex = names[0]
+	}
+	return fmt.Sprintf("its env references (%s) need the cairn config exec wrapper here, so adopting it as it is would change the tool's file; "+
+		"to manage it, add [mcp.%s] to hub.toml with command, args and env = { %s = { env = %q } }, then run cairn config apply (it is rewritten as the wrapper after approval)",
+		strings.Join(names, ", "), it.Ref.ID, ex, ex)
 }

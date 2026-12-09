@@ -46,6 +46,10 @@ const (
 	// StateOutsideRoots: the target's base resolves outside $HOME, the
 	// project roots, cairn's XDG directories and the follow roots (spec 14).
 	StateOutsideRoots = "outside-roots"
+	// StateReleased: a context file that was adopted whole and then
+	// released; it holds exactly the item's text and is not managed, so
+	// nothing is written until the hub item changes.
+	StateReleased = "released"
 )
 
 // ErrInventoryCorrupt is returned by BuildPlan, together with a read-only
@@ -207,6 +211,10 @@ type unit struct {
 	// section of a file adopted whole by that item (a conflict).
 	whole     bool
 	blockedBy string
+	// released: a context file that holds exactly this item's text and no
+	// record (adopted whole, then released): left alone (StateReleased);
+	// blockedReleased marks the other sections of such a file.
+	released, blockedReleased bool
 }
 
 type planner struct {
@@ -554,7 +562,10 @@ func (pl *planner) adopted(u *unit) bool {
 // block. It reports whether abs is such a file.
 func (pl *planner) adoptedWhole(abs string, g []*unit) bool {
 	en, ok := pl.owned.GetKey(abs, "")
-	if !ok || en.Class != inventory.HubAdopted {
+	if !ok {
+		return pl.releasedWhole(g)
+	}
+	if en.Class != inventory.HubAdopted {
 		return false
 	}
 	_, owner, _ := parsePolicy(en.Policy)
@@ -573,6 +584,45 @@ func (pl *planner) adoptedWhole(abs string, g []*unit) bool {
 			continue
 		}
 		u.desired.Bytes, u.desired.Exists = b, true
+	}
+	return true
+}
+
+// releasedWhole handles a file without ownership record and without
+// cairn's block that holds exactly one context item's text (a whole-file
+// adoption that was released): appending the item as a block would put a
+// second copy into the file, so that item is left alone (released) and
+// every other section of the file is a conflict, until the item changes.
+func (pl *planner) releasedWhole(g []*unit) bool {
+	st, err := pl.inspect(g[0].r)
+	if err != nil || !st.Exists || st.Problem != "" && st.Problem != "read-only" {
+		return false
+	}
+	if b, err := mdblock.Find(Normalize(st.Data)); err != nil || b.Found {
+		return false
+	}
+	var owner *unit
+	for _, u := range g {
+		if u.fold || u.it.Ref.Kind != KindContext {
+			continue
+		}
+		if b, err := pl.body(u.it); err == nil && ContentHash(b) == ContentHash(st.Data) {
+			owner = u
+			break
+		}
+	}
+	if owner == nil {
+		return false
+	}
+	for _, u := range g {
+		u.desired = &Desired{Resolved: u.r}
+		if u == owner {
+			b, _ := pl.body(u.it)
+			u.released = true
+			u.desired.Bytes, u.desired.Exists = b, true
+			continue
+		}
+		u.blockedBy, u.blockedReleased = owner.it.Ref.String(), true
 	}
 	return true
 }
@@ -742,9 +792,20 @@ func (pl *planner) state(u *unit) Step {
 	if u.it.Layer == "repo" {
 		return set(StateProposed, "cairn config trust "+ref+" --from-repo")
 	}
+	if u.released {
+		s.Rendering.Ownership = "file"
+		s.Action = ActionNone
+		return set(StateReleased, "edit the hub item to manage the file again, or cairn config rm "+ref+" (the file stays)")
+	}
 	if u.blockedBy != "" {
-		fix := "add this section to the source of " + u.blockedBy + ", or cairn config release " + u.blockedBy
-		pl.skip(u.r.Abs, "the file is adopted whole as "+u.blockedBy+"; no managed block is added to it", fix)
+		// Never release here: a released whole-file item would come back as
+		// a block holding a second copy of the file.
+		fix := "add this section to the source of " + u.blockedBy + ", or cairn config rm " + u.blockedBy + " (the file stays as it is)"
+		why := "the file is adopted whole as " + u.blockedBy + "; no managed block is added to it"
+		if u.blockedReleased {
+			why = "the file holds the text of " + u.blockedBy + ", which is not managed; no managed block is added to it"
+		}
+		pl.skip(u.r.Abs, why, fix)
 		return set(StateConflict, fix)
 	}
 

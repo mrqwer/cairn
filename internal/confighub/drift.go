@@ -235,8 +235,8 @@ func projectDrift(e Env, ds []Descriptor, pr Project, warns *[]string) []Project
 		f.imports, f.onlyImp = importsOf(norm)
 		f.text = norm
 		if slices.Contains(f.tools, "claude") {
-			im := importer{e: e, root: f.base, warns: warns, seen: map[string]bool{f.abs: true}}
-			f.text = im.expand(f.abs, norm, 0)
+			im := importer{e: e, root: f.base, warns: warns}
+			f.text = im.expand(f.abs, norm, []string{f.abs})
 		}
 		present = append(present, f)
 	}
@@ -348,14 +348,14 @@ func resolveImport(dir, p, home string) string {
 }
 
 // importer expands Claude @path imports for reading (never written):
-// depth at most maxImportDepth, only below the project root or the home,
-// no symlink followed; what it cannot follow stays as the import line and
-// is warned about.
+// depth at most maxImportDepth, only below the project root or the home and
+// never inside a secrets directory (spec 14), no symlink followed; a file
+// is expanded every time it is imported, except inside itself (a cycle).
+// What it cannot follow stays as the import line and is warned about.
 type importer struct {
 	e     Env
 	root  string
 	warns *[]string
-	seen  map[string]bool
 }
 
 func (im importer) warn(msg string) {
@@ -365,7 +365,9 @@ func (im importer) warn(msg string) {
 	}
 }
 
-func (im importer) expand(file string, text []byte, depth int) []byte {
+// expand expands the imports of text, the content of the last file of
+// stack (the chain of files that imported it).
+func (im importer) expand(file string, text []byte, stack []string) []byte {
 	var b bytes.Buffer
 	fence := ""
 	lines := strings.SplitAfter(string(text), "\n")
@@ -383,12 +385,12 @@ func (im importer) expand(file string, text []byte, depth int) []byte {
 			b.WriteString(l)
 			continue
 		}
-		got, ok := im.read(file, m[1], depth)
+		got, ok := im.read(file, m[1], stack)
 		if !ok {
 			b.WriteString(l)
 			continue
 		}
-		b.Write(textBody(im.expand(got.abs, got.data, depth+1)))
+		b.Write(textBody(im.expand(got.abs, got.data, append(slices.Clip(stack), got.abs))))
 	}
 	return b.Bytes()
 }
@@ -398,7 +400,7 @@ type imported struct {
 	data []byte
 }
 
-func (im importer) read(file, p string, depth int) (imported, bool) {
+func (im importer) read(file, p string, stack []string) (imported, bool) {
 	home := im.e.XDG.Home
 	if hs := forms(home); len(hs) > 1 {
 		home = hs[1]
@@ -416,11 +418,16 @@ func (im importer) read(file, p string, depth int) (imported, bool) {
 		im.warn(fmt.Sprintf("%s: import %s is outside the project and the home; not followed", file, p))
 		return imported{}, false
 	}
-	if depth+1 > maxImportDepth {
+	if err := checkSecrets(im.e, abs); err != nil {
+		im.warn(fmt.Sprintf("%s: import %s is inside a secrets directory; not followed", file, p))
+		return imported{}, false
+	}
+	if len(stack) > maxImportDepth {
 		im.warn(fmt.Sprintf("%s: imports deeper than %d levels are not followed (@%s)", file, maxImportDepth, p))
 		return imported{}, false
 	}
-	if im.seen[abs] {
+	if slices.Contains(stack, abs) {
+		im.warn(fmt.Sprintf("%s: import %s is a cycle; not followed", file, p))
 		return imported{}, false
 	}
 	rel, err := filepath.Rel(base, abs)
@@ -434,6 +441,5 @@ func (im importer) read(file, p string, depth int) (imported, bool) {
 		}
 		return imported{}, false
 	}
-	im.seen[abs] = true
 	return imported{abs: abs, data: Normalize(data)}, true
 }

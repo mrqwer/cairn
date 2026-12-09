@@ -627,3 +627,225 @@ func TestCaptureBackEditedEntry(t *testing.T) {
 		t.Fatalf("after: %s", s.Rendering.State)
 	}
 }
+
+// Review fix 1: a whole-adopted file that is released is the item's
+// content, unmanaged: apply never appends it a second time as a block.
+func TestAdoptReleaseThenApplyKeepsFile(t *testing.T) {
+	r := newRig(t)
+	put(t, userHub(r.e), "hub.toml", "version = 1\n")
+	md := r.put(".claude/CLAUDE.md", "# Mine\nline\n")
+	h, found, _ := r.scan(confighub.Filter{Tools: []string{"claude"}})
+	if _, err := confighub.Adopt(context.Background(), h, found, []confighub.Choice{{Ref: "context.claude-user"}}, r.hs); err != nil {
+		t.Fatal(err)
+	}
+	// Another section aimed at the file: its fix never recommends release.
+	put(t, userHub(r.e), "hub.toml", readS(t, filepath.Join(userHub(r.e), "hub.toml"))+"\n[context.base]\ntools = [\"claude\"]\n")
+	put(t, userHub(r.e), "context/base.md", "Base\n")
+	h2, _ := confighub.Load(r.loadedEnv())
+	p := r.plan(h2, confighub.Filter{})
+	if s := oneStep(t, p, "context.base", "claude"); s.Rendering.State != confighub.StateConflict ||
+		strings.Contains(s.Rendering.Fix, "release") || !strings.Contains(s.Rendering.Fix, "cairn config rm context.claude-user") {
+		t.Fatalf("context.base: %s fix %q", s.Rendering.State, s.Rendering.Fix)
+	}
+	if _, err := confighub.Release(context.Background(), h2, confighub.Ref{Kind: "context", ID: "claude-user"}, r.hs); err != nil {
+		t.Fatal(err)
+	}
+	before := stamps(t, r.fh.Home)
+	h3, _ := confighub.Load(r.loadedEnv())
+	p = r.plan(h3, confighub.Filter{})
+	if s := oneStep(t, p, "context.claude-user", "claude"); s.Rendering.State != confighub.StateReleased || s.Action != confighub.ActionNone {
+		t.Fatalf("released item: %s %s\n%s", s.Rendering.State, s.Action, dumpSteps(p))
+	}
+	if s := oneStep(t, p, "context.base", "claude"); s.Rendering.State != confighub.StateConflict || strings.Contains(s.Rendering.Fix, "release") {
+		t.Fatalf("context.base after release: %s %q", s.Rendering.State, s.Rendering.Fix)
+	}
+	if _, err := confighub.Apply(context.Background(), p, r.hs, &approver{yes: true}); err != nil && !errors.Is(err, confighub.ErrUnchanged) {
+		t.Fatal(err)
+	}
+	if got := stamps(t, r.fh.Home); fmt.Sprint(got) != fmt.Sprint(before) {
+		t.Fatalf("apply after release changed the file:\n%s", readS(t, md))
+	}
+	// Once the hub item changes, it is an ordinary section again.
+	put(t, userHub(r.e), "context/claude-user.md", "# Mine\nline two\n")
+	h4, _ := confighub.Load(r.loadedEnv())
+	if s := oneStep(t, r.plan(h4, confighub.Filter{}), "context.claude-user", "claude"); s.Rendering.State != confighub.StatePending {
+		t.Fatalf("changed item: %s", s.Rendering.State)
+	}
+}
+
+// Review fix 2: an adopted item that would not be in sync puts every hub
+// write back and records nothing.
+func TestAdoptRollbackWhenNotInSync(t *testing.T) {
+	r := newRig(t)
+	put(t, userHub(r.e), "hub.toml", "version = 1\n# mine\n")
+	r.put(".claude/CLAUDE.md", "# Mine\n")
+	r.put(".gemini/config/rules/style.md", "Use tabs.\n")
+	r.put(".codex/config.toml", "[mcp_servers.fs]\ncommand = \"fs-mcp\"\n")
+	h, found, _ := r.scan(confighub.Filter{})
+	defer confighub.SetAfterAdoptPlan(func(p *confighub.Plan) {
+		for i := range p.Steps {
+			if p.Steps[i].Item.Ref.String() == "rule.style" {
+				p.Steps[i].ForceState(confighub.StatePending)
+			}
+		}
+	})()
+	hubBefore := stamps(t, userHub(r.e))
+	_, err := confighub.Adopt(context.Background(), h, found, adoptable(found), r.hs)
+	if err == nil || !strings.Contains(err.Error(), "not in sync") {
+		t.Fatalf("want refusal: %v", err)
+	}
+	got := stamps(t, userHub(r.e))
+	if len(got) != len(hubBefore) {
+		t.Fatalf("hub files left behind: %v", got)
+	}
+	for p, st := range hubBefore {
+		if got[p].data != st.data {
+			t.Fatalf("%s not put back: %q", p, got[p].data)
+		}
+	}
+	for _, d := range []string{"context", "rules"} {
+		if exists(filepath.Join(userHub(r.e), d)) {
+			t.Errorf("hub directory %s left behind", d)
+		}
+	}
+	if exists(r.managed()) || exists(confighub.TrustFile(r.e)) || len(r.events()) != 0 {
+		t.Fatal("records, approvals or an event were written")
+	}
+}
+
+// Review fix 4: hub sources are private: directories 0700, files 0600.
+func TestAdoptHubModes(t *testing.T) {
+	r := newRig(t)
+	put(t, userHub(r.e), "hub.toml", "version = 1\n")
+	r.put(".claude/CLAUDE.md", "# Mine\n")
+	r.put(".claude/skills/walkthrough/SKILL.md", skillWalk)
+	r.put(".claude/skills/walkthrough/ref/a.md", "A\n")
+	h, found, _ := r.scan(confighub.Filter{Tools: []string{"claude"}})
+	if _, err := confighub.Adopt(context.Background(), h, found, adoptable(found), r.hs); err != nil {
+		t.Fatal(err)
+	}
+	for rel, want := range map[string]os.FileMode{
+		"context": 0o700, "context/claude-user.md": 0o600, "skills": 0o700, "skills/walkthrough/ref": 0o700,
+		"skills/walkthrough/ref/a.md": 0o600, "skills/walkthrough/SKILL.md": 0o600,
+	} {
+		st, err := os.Stat(filepath.Join(userHub(r.e), rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm() != want {
+			t.Errorf("%s: mode %o, want %o", rel, st.Mode().Perm(), want)
+		}
+	}
+}
+
+// Review fix 5: a native item (Claude's MCP server in ~/.claude.json) is
+// recorded by its read-back key and in sync; no file changes.
+func TestAdoptNativeMCP(t *testing.T) {
+	r := newRig(t)
+	put(t, userHub(r.e), "hub.toml", "version = 1\n")
+	enableTargets(t, r.e, "claude", "mcp/user")
+	cj := r.put(".claude.json", `{"numStartups": 3, "mcpServers": {"gh": {"type": "stdio", "command": "gh-mcp", "args": ["stdio"], "env": {}}}}`)
+	before := stamps(t, r.fh.Home)
+	h, found, _ := r.scan(confighub.Filter{Tools: []string{"claude"}})
+	if _, err := confighub.Adopt(context.Background(), h, found, []confighub.Choice{{Tool: "claude", Ref: "mcp.gh", Approve: true}}, r.hs); err != nil {
+		t.Fatal(err)
+	}
+	en, ok := r.inv().GetKey(cj, "mcpServers.gh")
+	if !ok || en.Class != inventory.HubAdopted || en.Policy != "user:mcp.gh@claude" {
+		t.Fatalf("record %+v %v\n%+v", en, ok, r.inv().Entries)
+	}
+	h2, _ := confighub.Load(r.loadedEnv())
+	s := oneStep(t, r.plan(h2, confighub.Filter{}), "mcp.gh", "claude")
+	if s.Rendering.Ownership != "native" || s.Rendering.State != confighub.StateInSync || s.Rendering.Path != cj || s.Rendering.Key != "mcpServers.gh" {
+		t.Fatalf("%+v", s.Rendering)
+	}
+	if got := stamps(t, r.fh.Home); fmt.Sprint(got) != fmt.Sprint(before) {
+		t.Fatal("adopt changed a tool file")
+	}
+}
+
+// Review fix 3: an MCP server whose env references need the exec wrapper
+// says so and how to manage it by hand.
+func TestScanEnvRefMCPDetail(t *testing.T) {
+	r := newRig(t)
+	put(t, userHub(r.e), "hub.toml", "version = 1\n")
+	r.put(".codex/config.toml", "[mcp_servers.fs]\ncommand = \"fs-mcp\"\nenv_vars = [\"FS_TOKEN\"]\n[mcp_servers.web]\nurl = \"https://mcp.example.com/mcp\"\nbearer_token_env_var = \"WEB_TOKEN\"\n")
+	r.put(".gemini/config/mcp_config.json", `{"mcpServers": {"gh": {"command": "gh-mcp", "env": {"GH_TOKEN": "${GH_TOKEN}"}}}}`)
+	_, found, _ := r.scan(confighub.Filter{})
+	if f := mustFound(t, found, "codex:mcp.web"); f.Verdict != confighub.VerdictUnsupported || !f.NeedsWrapper() || !strings.Contains(f.Detail, "header") {
+		t.Errorf("codex:mcp.web: %s %q", f.Verdict, f.Detail)
+	}
+	for _, n := range []string{"codex:mcp.fs", "agy:mcp.gh"} {
+		f := mustFound(t, found, n)
+		if f.Verdict != confighub.VerdictUnsupported || !f.NeedsWrapper() || !strings.Contains(f.Detail, "cairn config exec") ||
+			!strings.Contains(f.Detail, "[mcp."+f.ID+"]") || !strings.Contains(f.Detail, "cairn config apply") {
+			t.Errorf("%s: %s %q", n, f.Verdict, f.Detail)
+		}
+	}
+}
+
+// Review fix 6: an unadoptable Claude hook names the key that stops it.
+func TestScanHookDetailNamesKey(t *testing.T) {
+	r := newRig(t)
+	put(t, userHub(r.e), "hub.toml", "version = 1\n")
+	r.put(".claude/settings.json", `{"hooks": {
+ "Stop": [{"hooks": [{"type": "command", "command": "say done"}]}],
+ "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "check", "timeout": 5}]}]}}`)
+	_, found, _ := r.scan(confighub.Filter{Tools: []string{"claude"}})
+	var stop, pre confighub.Found
+	for _, f := range found {
+		switch {
+		case f.Kind == "hook" && strings.HasPrefix(f.ID, "stop-"):
+			stop = f
+		case f.Kind == "hook" && strings.HasPrefix(f.ID, "pretooluse-"):
+			pre = f
+		}
+	}
+	if stop.Verdict != confighub.VerdictUnsupported || !strings.Contains(stop.Detail, "matcher") {
+		t.Errorf("stop: %s %q", stop.Verdict, stop.Detail)
+	}
+	if pre.Verdict != confighub.VerdictUnsupported || !strings.Contains(pre.Detail, "timeout") {
+		t.Errorf("pretooluse: %s %q", pre.Verdict, pre.Detail)
+	}
+}
+
+// Review fix 7: a hook's id comes from its content, so a reorder or an
+// inserted hook never changes it.
+func TestScanHookIDStableUnderReorder(t *testing.T) {
+	r := newRig(t)
+	put(t, userHub(r.e), "hub.toml", "version = 1\n")
+	a := `{"matcher": "", "hooks": [{"type": "command", "command": "notify-send a"}]}`
+	b := `{"matcher": "", "hooks": [{"type": "command", "command": "notify-send b"}]}`
+	ids := func(arr string) map[string]string {
+		r.put(".claude/settings.json", `{"hooks": {"Notification": [`+arr+`]}}`)
+		_, found, _ := r.scan(confighub.Filter{Tools: []string{"claude"}})
+		out := map[string]string{}
+		for _, f := range found {
+			if f.Kind == "hook" {
+				if !confighub.ValidID(f.ID) || !strings.HasPrefix(f.ID, "notification-") {
+					t.Fatalf("id %q", f.ID)
+				}
+				out[f.Value.(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"].(string)] = f.ID
+			}
+		}
+		return out
+	}
+	one := ids(a + "," + b)
+	two := ids(b + "," + a)
+	if len(one) != 2 || fmt.Sprint(one) != fmt.Sprint(two) || one["notify-send a"] == one["notify-send b"] {
+		t.Fatalf("ids differ by order: %v %v", one, two)
+	}
+}
+
+// Review fix 10: a binary skill file holding a token is a literal secret.
+func TestScanBinarySkillSecret(t *testing.T) {
+	r := newRig(t)
+	put(t, userHub(r.e), "hub.toml", "version = 1\n")
+	tok := "gh" + "p_" + strings.Repeat("Ab1", 12)
+	r.put(".claude/skills/bin/SKILL.md", "---\nname: bin\ndescription: d\n---\n")
+	r.put(".claude/skills/bin/blob.dat", "\xff\xfe\x00"+tok+"\x00\xff")
+	_, found, _ := r.scan(confighub.Filter{Tools: []string{"claude"}})
+	if f := mustFound(t, found, "claude:skill.bin"); f.Verdict != confighub.VerdictSecret || strings.Contains(f.Detail, tok) {
+		t.Fatalf("%s %q", f.Verdict, f.Detail)
+	}
+}

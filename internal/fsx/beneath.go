@@ -100,6 +100,12 @@ func symErr(dirfd int, name string, err error) error {
 // symlinks, creating missing ones when mkdir is set. The caller owns the
 // returned fd; dirfd is left open.
 func descend(dirfd int, parts []string, mkdir bool) (int, error) {
+	return descendMode(dirfd, parts, mkdir, 0o755)
+}
+
+// descendMode is descend creating missing directories with mode dirPerm
+// (before the umask).
+func descendMode(dirfd int, parts []string, mkdir bool, dirPerm fs.FileMode) (int, error) {
 	cur, err := unix.FcntlInt(uintptr(dirfd), unix.F_DUPFD_CLOEXEC, 0)
 	if err != nil {
 		return -1, err
@@ -107,7 +113,7 @@ func descend(dirfd int, parts []string, mkdir bool) (int, error) {
 	for _, p := range parts {
 		next, err := unix.Openat(cur, p, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if errors.Is(err, unix.ENOENT) && mkdir {
-			if err = unix.Mkdirat(cur, p, 0o755); err == nil || errors.Is(err, unix.EEXIST) {
+			if err = unix.Mkdirat(cur, p, uint32(dirPerm.Perm())); err == nil || errors.Is(err, unix.EEXIST) {
 				next, err = unix.Openat(cur, p, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 			}
 		}
@@ -300,6 +306,11 @@ func removeOldTemps(dirfd int) {
 
 // parentFor opens the directory that holds rel (creating it when mkdir).
 func parentFor(base, rel string, mkdir bool) (pfd int, name string, err error) {
+	return parentForMode(base, rel, mkdir, 0o755)
+}
+
+// parentForMode is parentFor creating missing directories with dirPerm.
+func parentForMode(base, rel string, mkdir bool, dirPerm fs.FileMode) (pfd int, name string, err error) {
 	if err := CleanRel(rel); err != nil {
 		return -1, "", err
 	}
@@ -309,7 +320,7 @@ func parentFor(base, rel string, mkdir bool) (pfd int, name string, err error) {
 	}
 	defer func() { _ = unix.Close(bfd) }()
 	dir, name := split(rel)
-	pfd, err = descend(bfd, dir, mkdir)
+	pfd, err = descendMode(bfd, dir, mkdir, dirPerm)
 	if err != nil {
 		return -1, "", &fs.PathError{Op: "open", Path: base + "/" + rel, Err: err}
 	}
@@ -362,7 +373,13 @@ func (r Root) WriteAtomicBeneath(base, rel string, data []byte, perm fs.FileMode
 // atomically with fs.ErrExist. There is no fallback for filesystems without
 // hard links (see CreateExclusive).
 func (r Root) CreateExclusiveBeneath(base, rel string, data []byte, perm fs.FileMode) error {
-	pfd, name, err := parentFor(base, rel, true)
+	return r.CreateExclusiveBeneathDirs(base, rel, data, perm, 0o755)
+}
+
+// CreateExclusiveBeneathDirs is CreateExclusiveBeneath creating missing
+// parent directories with mode dirPerm (private trees: 0700).
+func (r Root) CreateExclusiveBeneathDirs(base, rel string, data []byte, perm, dirPerm fs.FileMode) error {
+	pfd, name, err := parentForMode(base, rel, true, dirPerm)
 	if err != nil {
 		return err
 	}

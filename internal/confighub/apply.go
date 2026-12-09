@@ -176,7 +176,7 @@ func (g *group) tools() string {
 // not set up.
 func reportable(state string) bool {
 	switch state {
-	case StateInSync, StateUnsupported, StateBaseMissing, "":
+	case StateInSync, StateUnsupported, StateBaseMissing, StateReleased, "":
 		return false
 	}
 	return true

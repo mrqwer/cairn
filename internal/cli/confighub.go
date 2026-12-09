@@ -136,11 +136,13 @@ func newConfigInitCmd() *cobra.Command {
 			// Directories first, hub.toml last: a failure never leaves a
 			// hub.toml without its directories, and a re-run completes them.
 			for _, d := range []string{"context", "rules", "skills", "commands", "agents", "snippets"} {
-				if err := os.MkdirAll(filepath.Join(hub, d), 0o755); err != nil {
+				// The hub is private (it holds the user's prompts): 0700 dirs,
+				// 0600 files.
+				if err := os.MkdirAll(filepath.Join(hub, d), 0o700); err != nil {
 					return safeErr(err)
 				}
 			}
-			err = fsx.Root{Dir: "/"}.CreateExclusive(file, []byte(hubTemplate), 0o644)
+			err = fsx.Root{Dir: "/"}.CreateExclusive(file, []byte(hubTemplate), 0o600)
 			if errors.Is(err, fs.ErrExist) {
 				cmd.Printf("hub already exists: %s\n", safe(file))
 				return nil
@@ -424,7 +426,7 @@ func newConfigStatusCmd() *cobra.Command {
 			for _, it := range rep.Items {
 				for _, r := range it.Renderings {
 					counts[r.State]++
-					diff = diff || r.State != confighub.StateInSync
+					diff = diff || !hubSame(r.State)
 				}
 			}
 			if asJSON {

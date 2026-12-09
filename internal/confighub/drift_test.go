@@ -120,3 +120,37 @@ func TestDriftImportDepthLimitWarns(t *testing.T) {
 		t.Fatalf("diff:\n%s", d)
 	}
 }
+
+// Review fix 8: drift never reads an import below ~/.ssh, ~/.aws, ~/.gnupg
+// or ~/.kube.
+func TestDriftImportDenyList(t *testing.T) {
+	_, h, repo := projectRig(t)
+	home := h.Env.XDG.Home
+	put(t, home, ".aws/credentials", "something = plainvalue123\n")
+	put(t, repo, "AGENTS.md", "Agents.\n")
+	put(t, repo, "CLAUDE.md", "Top.\n@~/.aws/credentials\n")
+	rep := drift(t, h)
+	if s := fmt.Sprintf("%+v", rep); strings.Contains(s, "plainvalue123") {
+		t.Fatalf("a secrets directory was read:\n%s", s)
+	}
+	warned := false
+	for _, w := range rep.Warnings {
+		warned = warned || strings.Contains(w, ".aws")
+	}
+	if !warned {
+		t.Fatalf("no warning: %q", rep.Warnings)
+	}
+}
+
+// Review fix 9: a file imported twice is read twice, as Claude reads it;
+// only a cycle stops.
+func TestDriftImportTwiceExpandsTwice(t *testing.T) {
+	_, h, repo := projectRig(t)
+	put(t, repo, "rule.md", "Use tabs.\n")
+	put(t, repo, "loop.md", "Loop.\n@loop.md\n")
+	put(t, repo, "AGENTS.md", "Use tabs.\nUse tabs.\nLoop.\n@loop.md\n")
+	put(t, repo, "CLAUDE.md", "@rule.md\n@rule.md\n@loop.md\n")
+	if rep := drift(t, h); rep.Differs() {
+		t.Fatalf("drift: %+v", rep.Projects)
+	}
+}

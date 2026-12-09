@@ -102,3 +102,14 @@ func SetNativeBudget(d time.Duration) (restore func()) {
 	nativeBudget = d
 	return func() { nativeBudget = old }
 }
+
+// SetAfterAdoptPlan runs f on the plan Adopt checks its adopted items
+// against, before the check.
+func SetAfterAdoptPlan(f func(p *Plan)) (restore func()) {
+	old := afterAdoptPlan
+	afterAdoptPlan = f
+	return func() { afterAdoptPlan = old }
+}
+
+// ForceState gives a step another state, not held back by trust.
+func (s *Step) ForceState(state string) { s.Rendering.State, s.gated = state, false }

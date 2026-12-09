@@ -152,3 +152,32 @@ func TestDriftExitCode3(t *testing.T) {
 		t.Fatalf("json: %v\n%s", err, out)
 	}
 }
+
+// Review fix 3: adopt counts the MCP servers that need the exec wrapper.
+func TestAdoptListCountsWrapperServers(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), "version = 1\n")
+	hubPut(t, filepath.Join(dir, ".codex", "config.toml"), "[mcp_servers.fs]\ncommand = \"fs-mcp\"\nenv_vars = [\"FS_TOKEN\"]\n")
+	setTTY(t, false)
+	out, err := runHost(t, "", "config", "adopt")
+	if err != nil || !strings.Contains(out, "1 MCP server") || !strings.Contains(out, "cairn config exec") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// Review fix 4: config init makes the hub private.
+func TestConfigInitHubModes(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	if out, err := runHost(t, "", "config", "init"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for rel, want := range map[string]os.FileMode{"": 0o700, "context": 0o700, "skills": 0o700, "hub.toml": 0o600} {
+		st, err := os.Stat(filepath.Join(hubDir(dir), rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm() != want {
+			t.Errorf("%q: mode %o, want %o", rel, st.Mode().Perm(), want)
+		}
+	}
+}

@@ -3,6 +3,8 @@ package confighub
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -373,11 +375,11 @@ func (sc *scanner) skillDir(d Descriptor, t Target, r Resolved, id string) {
 		if _, ok := tree["SKILL.md"]; !ok || !fm.Present || name.IsList || name.Scalar != id || desc.IsList || strings.TrimSpace(desc.Scalar) == "" {
 			is.malformed = fmt.Sprintf("SKILL.md needs frontmatter with name: %s and a description", id)
 		}
+		// Every file, binary ones too: their bytes are checked as text, so
+		// a token inside a blob is found before it is copied into the hub.
 		for _, n := range sortedKeys(tree) {
-			if utf8.Valid(tree[n]) {
-				if l := secretLine(tree[n]); l != "" && is.secret == "" {
-					is.secret = n + ": " + l
-				}
+			if l := secretLine(tree[n]); l != "" && is.secret == "" {
+				is.secret = n + ": " + l
 			}
 		}
 	}
@@ -490,8 +492,20 @@ func memberOf(format string, data []byte, prefix string) (map[string]any, error)
 // hookIDRe is what a generated hook id may hold.
 var hookIDRe = regexp.MustCompile(`[^a-z0-9_-]+`)
 
+// hookID is a scanned Claude hook's item id: the event, then a short hash
+// of the event and the element (matcher and handlers), so neither a
+// reorder nor an inserted hook changes it.
+func hookID(event string, el any) string {
+	base := strings.Trim(hookIDRe.ReplaceAllString(strings.ToLower(event), "-"), "-_")
+	if len(base) > 50 {
+		base = base[:50]
+	}
+	h := sha256.Sum256([]byte(event + "\x00" + ValueHash(el)))
+	return base + "-" + hex.EncodeToString(h[:])[:8]
+}
+
 // claudeHooks scans the hooks of Claude's settings.json: one found per
-// element of each event's array, named <event>-<n>.
+// element of each event's array, named by hookID.
 func (sc *scanner) claudeHooks(d Descriptor, t Target, r Resolved, project string) {
 	data, _, err := fsx.Root{}.ReadFileBeneath(r.Base, r.Rel, maxConfigFile)
 	if err != nil {
@@ -509,17 +523,19 @@ func (sc *scanner) claudeHooks(d Descriptor, t Target, r Resolved, project strin
 			sc.skip(r.Abs+"#hooks."+ev, "not an array of hooks under a plain event name")
 			continue
 		}
-		for i, el := range arr {
-			base := strings.Trim(hookIDRe.ReplaceAllString(strings.ToLower(ev), "-"), "-_")
-			if len(base) > 50 {
-				base = base[:50]
-			}
-			id := fmt.Sprintf("%s-%d", base, i+1)
+		ids := map[string]bool{}
+		for _, el := range arr {
+			id := hookID(ev, el)
 			key := "hooks." + ev + "[" + id + "]"
 			where := r.Abs + "#" + key
 			if !sc.room(where) {
 				return
 			}
+			if ids[id] {
+				sc.skip(where, "the same hook appears twice under this event; only the first is listed")
+				continue
+			}
+			ids[id] = true
 			ref := Ref{Kind: KindHook, Tool: d.Tool, ID: id}
 			if !ValidID(id) {
 				sc.skip(where, "the event name makes no valid item id")

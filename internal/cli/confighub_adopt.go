@@ -61,7 +61,13 @@ func newConfigAdoptCmd() *cobra.Command {
 			"writing, and `cairn config diff` is empty for every adopted item afterwards. An executable item is\n" +
 			"shown in full and accepting it on a terminal also approves it; --yes never approves, so it is\n" +
 			"adopted untrusted (`cairn config trust <item>`). Same id with different content in two tools:\n" +
-			"choose one with --item tool:kind.id.\n\n" +
+			"choose one with --item tool:kind.id.\n" +
+			"An MCP server that passes secrets as env references (${VAR}, Codex env_vars or bearer_token_env_var)\n" +
+			"is not adopted: native expansion of references is not verified yet, so cairn renders it through the\n" +
+			"cairn config exec wrapper, which would change the tool's file. Declare it in hub.toml by hand\n" +
+			"([mcp.<id>] with env = { NAME = { env = \"NAME\" } }) and run cairn config apply instead.\n" +
+			"--project also scans a project's files, but project items stay unsupported until project overrides\n" +
+			"exist.\n\n" +
 			"--from <path> makes the present content of an edited (or conflicting) target the hub's source:\n" +
 			"a block's sections, a file, a skill directory or an entry; refused where the mapping is not\n" +
 			"one-to-one (rules folded into Codex's AGENTS.md, a block shared by two tools).\n" +
@@ -70,7 +76,7 @@ func newConfigAdoptCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error { return runAdopt(cmd, &o) },
 	}
 	cmd.Flags().StringArrayVar(&o.tools, "tool", nil, "only this tool (e.g. claude); repeatable")
-	cmd.Flags().StringVar(&o.project, "project", "", "also scan this project's files")
+	cmd.Flags().StringVar(&o.project, "project", "", "also scan this project's files (its items stay unsupported until project overrides exist)")
 	cmd.Flags().StringArrayVar(&o.items, "item", nil, "adopt this item: tool:kind.id (or kind.id for every tool that agrees); repeatable")
 	cmd.Flags().StringVar(&o.show, "show", "", "print one found item (tool:kind.id), redacted")
 	cmd.Flags().StringVar(&o.from, "from", "", "make the present content of this edited target the hub's source")
@@ -237,6 +243,16 @@ func printFound(cmd *cobra.Command, found []confighub.Found, skipped []confighub
 	}
 	for _, s := range skipped {
 		cmd.Printf("skipped  %s  %s\n", ui.SafeLine(s.Path), safe(s.Reason))
+	}
+	wrapped := 0
+	for _, f := range found {
+		if f.NeedsWrapper() {
+			wrapped++
+		}
+	}
+	if wrapped > 0 {
+		cmd.Printf("%d MCP server(s) pass env references that only the cairn config exec wrapper can carry here; adopting would change the tool's file, "+
+			"so declare them in hub.toml with env references and run cairn config apply (details: --show <tool:kind.id>)\n", wrapped)
 	}
 	switch {
 	case len(found) == 0:

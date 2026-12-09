@@ -365,3 +365,19 @@ func TestRemoveEmptyDirBeneath(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateExclusiveBeneathDirsMode(t *testing.T) {
+	base := t.TempDir()
+	if err := (fsx.Root{}).CreateExclusiveBeneathDirs(base, "a/b/f", []byte("x"), 0o600, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for rel, want := range map[string]os.FileMode{"a": 0o700, "a/b": 0o700, "a/b/f": 0o600} {
+		st, err := os.Stat(filepath.Join(base, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm() != want {
+			t.Errorf("%s: %o, want %o", rel, st.Mode().Perm(), want)
+		}
+	}
+}
