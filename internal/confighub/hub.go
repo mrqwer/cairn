@@ -380,6 +380,9 @@ func (c *layerCtx) problem(line int, format string, a ...any) {
 func loadLayer(e Env, l Layer) ([]Item, []Problem) {
 	c := &layerCtx{e: e, l: l, label: l.label()}
 	data, err := readLimited(l.File)
+	if b, ok := e.hubBytes[l.File]; ok {
+		data, err = b, nil
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		// Absent is "no items"; something there that cannot be followed (a
 		// dangling dotfiles link, a link to a moved directory) is an error,

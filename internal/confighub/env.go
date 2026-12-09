@@ -31,6 +31,10 @@ type Env struct {
 	KnownTool func(string) bool
 
 	memo *baseMemo
+	// hubBytes, when set, is the content Load uses for the layer file it
+	// names instead of reading it (rm plans the edited hub before writing
+	// hub.toml).
+	hubBytes map[string][]byte
 }
 
 // baseMemo caches the symlink-resolved bases of one Env; only successes are

@@ -131,3 +131,47 @@ func TestReleasedBlockStateAndFix(t *testing.T) {
 		t.Fatalf("changed hub over a released block: %s fix %q", s.Rendering.State, s.Rendering.Fix)
 	}
 }
+
+// config rm writes the tool files first, then trust.json, then hub.toml,
+// then the history event: a crash before the end leaves either the item
+// still declared and approved (the next apply puts its output back) or
+// rm's whole result (only its undo record missing), never an edited hub
+// with output and approvals half gone.
+func TestRmWritesHubTomlLast(t *testing.T) {
+	r := trustRig(t)
+	r.write(r.codexTOML(), "model = \"o3\"\n")
+	hubTOML := "version = 1\n[mcp.srv]\ntools = [\"codex\"]\ncommand = \"srv\"\n"
+	h := r.hub(hubTOML, nil)
+	r.applyTrusting(confighub.Filter{})
+	if len(r.trustItems()) == 0 {
+		t.Fatal("not approved")
+	}
+	hubFile := filepath.Join(userHub(r.e), "hub.toml")
+	seen := 0
+	t.Cleanup(confighub.SetBeforeWrite(func(p string) {
+		if p != r.codexTOML() {
+			return
+		}
+		seen++
+		if readS(t, hubFile) != hubTOML {
+			t.Error("hub.toml edited before the tool file")
+		}
+		if len(r.trustItems()) == 0 {
+			t.Error("approval revoked before the tool file")
+		}
+	}))
+	res, err := confighub.Remove(context.Background(), h, confighub.Ref{Kind: "mcp", ID: "srv"}, r.hs)
+	if err != nil || seen == 0 {
+		t.Fatalf("rm: %v (tool file seen %d)", err, seen)
+	}
+	if strings.Contains(readS(t, hubFile), "mcp.srv") || len(r.trustItems()) != 0 || res.Event.Kind != "config.rm" ||
+		strings.Contains(readS(t, r.codexTOML()), "mcp_servers.srv") {
+		t.Fatalf("rm incomplete: %+v", res)
+	}
+	if _, err := r.undo(); err != nil {
+		t.Fatal(err)
+	}
+	if readS(t, hubFile) != hubTOML || len(r.trustItems()) == 0 || !strings.Contains(readS(t, r.codexTOML()), "mcp_servers.srv") {
+		t.Fatal("undo did not put rm back")
+	}
+}

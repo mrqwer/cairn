@@ -32,9 +32,9 @@ func policyHas(policy, ref string) bool {
 }
 
 // Remove is config rm: under the confighub lock the item is cut from its
-// layer's hub.toml (tomledit, checked by its invariant), the hub is
-// reloaded and planned, and every target the item owned is brought in
-// line: created files and skill directories deleted, blocks removed (or
+// layer's hub.toml in memory (tomledit, checked by its invariant), the hub
+// is planned as it will be, and every target the item owned is brought in
+// line (tool files first, then trust.json, then hub.toml, then the event): created files and skill directories deleted, blocks removed (or
 // rewritten without the item's section), adopted output only released,
 // edited output skipped. One config.rm event records
 // hub.toml and the targets, so undo puts both back.
@@ -100,21 +100,16 @@ func Remove(ctx context.Context, h Hub, ref Ref, hs history.Store) (Result, erro
 		res.Interrupted = true
 		return res, err
 	}
-	if err := writeAtomic(layer.Dir, hubFileName, edited); err != nil {
-		return res, fmt.Errorf("write %s: %s", cleanLine(layer.File), safeMsg(err))
-	}
-	files := []written{{base: layer.Dir, rel: hubFileName,
-		fc: history.FileChange{Path: layer.File, Before: data, After: edited, BeforeExists: true, AfterExists: true}}}
-	ops := []Op{{Item: layer.Name + ":" + ref.String(), Path: layer.File, Ownership: OwnHub,
-		BeforeHash: ContentHash(data), AfterHash: ContentHash(edited), BeforeExists: true, AfterExists: true}}
-	// The item's approvals go with it (undo brings them back): an item of
-	// that name added later is asked about again.
-	if fc, tops, err := revokeItemTrust(e, layer.Name, ref); err != nil {
-		res.warn("approvals kept: " + safeMsg(err))
-	} else if fc != nil {
-		files = append(files, written{base: TrustDir(e), rel: filepath.Base(fc.Path), fc: *fc})
-		ops = append(ops, tops...)
-	}
+	// Write order, so a crash at any point leaves a state the next command
+	// recovers from: the tool files first (the item is still declared and
+	// approved, so the next apply puts them back), then trust.json, then
+	// hub.toml, then the history event (only the undo record can be lost).
+	hubFC := written{base: layer.Dir, rel: hubFileName,
+		fc: history.FileChange{Path: layer.File, Before: data, After: edited, BeforeExists: true, AfterExists: true}}
+	hubOp := Op{Item: layer.Name + ":" + ref.String(), Path: layer.File, Ownership: OwnHub,
+		BeforeHash: ContentHash(data), AfterHash: ContentHash(edited), BeforeExists: true, AfterExists: true}
+	var files []written
+	var ops []Op
 
 	affected := map[string]bool{}
 	for _, en := range inv.Entries {
@@ -123,7 +118,12 @@ func Remove(ctx context.Context, h Hub, ref Ref, hs history.Store) (Result, erro
 		}
 	}
 	if len(affected) > 0 {
-		nh, _ := Load(e)
+		// The hub as it is once hub.toml holds the edit, planned before
+		// that file is written.
+		pe := e
+		pe.hubBytes = map[string][]byte{layer.File: edited}
+		nh, _ := Load(pe)
+		nh.Env.hubBytes = nil
 		// rm is explicit: its own removals are never a mistaken mass removal.
 		p, err := BuildPlan(context.WithoutCancel(ctx), nh, Filter{PruneAll: true})
 		if err != nil {
@@ -149,6 +149,23 @@ func Remove(ctx context.Context, h Hub, ref Ref, hs history.Store) (Result, erro
 			files, ops = append(files, f...), append(ops, o...)
 		}
 	}
+	// The item's approvals go with it (undo brings them back): an item of
+	// that name added later is asked about again.
+	if fc, tops, err := revokeItemTrust(e, layer.Name, ref); err != nil {
+		res.warn("approvals kept: " + safeMsg(err))
+	} else if fc != nil {
+		files = append(files, written{base: TrustDir(e), rel: filepath.Base(fc.Path), fc: *fc})
+		ops = append(ops, tops...)
+	}
+	if err := writeAtomic(layer.Dir, hubFileName, edited); err != nil {
+		res.warn("hub.toml not changed: " + safeMsg(err))
+		// Nothing recorded yet: put back what was written (the item is
+		// still in the hub).
+		rollback(files)
+		res.Written = nil
+		return res, fmt.Errorf("write %s: %s; the rest was rolled back", cleanLine(layer.File), safeMsg(err))
+	}
+	files, ops = append(files, hubFC), append(ops, hubOp)
 	return commit(e, hs, inv, KindRm, "rm "+ref.String(), files, ops, &res)
 }
 
