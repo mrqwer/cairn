@@ -721,3 +721,23 @@ func TestHubRejectsLeadingDash(t *testing.T) {
 		t.Fatal("ParseRef accepted a leading -")
 	}
 }
+
+// A package manager's store path for cairn (Nix: a hash segment the
+// redactor reads as random) is cairn's own binary, not a secret: the
+// wrapper rendering still goes on argv.
+func TestNativeArgvAllowsStorePathOfCairn(t *testing.T) {
+	r := nativeRig(t)
+	store := "/nix/store/0c7yh1kp5ka5ibz7sb0wl0x0a5ygaqmj-cairn-1.0/bin/cairn"
+	t.Cleanup(confighub.SetCairnPathForTest(func() (string, error) { return store, nil }))
+	r.hub("version = 1\n[mcp.gh]\ntools = [\"claude\"]\ncommand = \"github-mcp-server\"\nargs = [\"stdio\"]\n"+
+		"env = { GITHUB_TOKEN = { env = \"GITHUB_TOKEN\" } }\n", nil)
+	res, err := r.apply(confighub.Filter{}, &trustApprover{yes: true})
+	if err != nil || len(res.Skipped) != 0 {
+		t.Fatalf("apply: %v %+v %v", err, res.Skipped, res.Warnings)
+	}
+	calls := r.calls()
+	if len(calls) != 1 || !strings.Contains(last(calls[0]), store) {
+		t.Fatalf("calls %+v", calls)
+	}
+
+}

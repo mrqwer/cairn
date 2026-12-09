@@ -202,8 +202,20 @@ func nativeArgv(bin string, tmpl []string, id, scope string, js []byte) []string
 }
 
 // argvSafe reports whether a value may go on argv (visible in ps): the
-// redactor finds nothing secret-looking in it.
-func argvSafe(js []byte) bool { return index.Redact(string(js)) == string(js) }
+// redactor finds nothing secret-looking in it once the path of the cairn
+// binary (the exec wrapper's command, which cairn put there itself) is
+// taken out, because a package manager's store path (Nix: a hash segment)
+// reads as random to the redactor.
+func argvSafe(js []byte) bool {
+	s := string(js)
+	if p, err := cairnPath(); err == nil && p != "" {
+		if q, err := json.Marshal(p); err == nil {
+			s = strings.ReplaceAll(s, string(q[1:len(q)-1]), "cairn")
+		}
+		s = strings.ReplaceAll(s, p, "cairn")
+	}
+	return index.Redact(s) == s
+}
 
 // native is one native target being changed or undone: the tool's binary
 // and target as the plan (or the undo) resolved them, the item id, scope
@@ -230,7 +242,8 @@ func (n native) run(ctx context.Context, tmpl []string, js []byte) error {
 		return fmt.Errorf("refusing item id %q on argv", ui.SafeLine(n.id))
 	}
 	argv := nativeArgv(n.bin, tmpl, n.id, n.scope, js)
-	if !argvSafe([]byte(strings.Join(argv, "\x00"))) {
+	// argv[0] is the tool's binary as found on PATH, not a value.
+	if !argvSafe([]byte(strings.Join(argv[1:], "\x00"))) {
 		return errors.New(nativeLabel(argv) + ": refusing a secret-looking value on argv")
 	}
 	_, err := RunNative(ctx, n.e, argv, n.dir)

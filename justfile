@@ -4,10 +4,10 @@ build:
 test:
     go test ./...
 
-# timed performance targets (knowledge, redactor); never run under -race
+# timed performance targets (knowledge, redactor, config hub); never run under -race
 perf:
-    CAIRN_PERF=1 go test -count=1 -v -run 'Perf|LargeInputStaysFast' ./internal/knowledge/ ./internal/agents/index/
-    CAIRN_PERF=1 go test -tags e2e -count=1 -v -run KnowledgeGeneratedVault5000 ./internal/e2e/
+    CAIRN_PERF=1 go test -count=1 -v -run 'Perf|LargeInputStaysFast' ./internal/knowledge/ ./internal/agents/index/ ./internal/confighub/
+    CAIRN_PERF=1 go test -tags e2e -count=1 -v -run 'KnowledgeGeneratedVault5000|ConfighubLarge' ./internal/e2e/
     CAIRN_PERF=1 go test -count=1 -v -run 'LargeDocLinear|HugeArrayElemEdit' ./internal/confighub/jsonedit/ ./internal/confighub/tomledit/
 
 lint:

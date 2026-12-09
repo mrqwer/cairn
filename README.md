@@ -62,6 +62,6 @@ NVIDIA today); nothing else depends on it.
 ## Docs
 
 - [Principles](docs/principles.md): the ideas the whole system rests on.
-- Guides: [workspace](docs/guide/workspace.md), [agents](docs/guide/agents.md), [knowledge](docs/guide/knowledge.md).
+- Guides: [workspace](docs/guide/workspace.md), [agents](docs/guide/agents.md), [knowledge](docs/guide/knowledge.md), [config hub](docs/guide/config.md).
 - [Program](docs/program.md): the projects, their order, dependencies and decisions so far.
 - `docs/specs/`: one design document per module, written and reviewed before building.
