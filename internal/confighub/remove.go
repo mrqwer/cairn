@@ -234,9 +234,10 @@ func hubMissing(h Hub) bool {
 }
 
 // policyPresent reports whether any item key of a record's policy is still
-// in the hub: a project layer's key (project/<id>, repo/<id>) needs the
-// item in that project's scope, a user or profile key any item of that
-// name for that tool.
+// in the hub in the record's own scope: a project layer's key
+// (project/<id>, repo/<id>) needs the item in that project's scope, a user
+// or profile key a user-scope item of that name for that tool (a project
+// item of the same name never keeps the user item's output alive).
 func (pl *planner) policyPresent(policy string) bool {
 	for _, k := range strings.Fields(policy) {
 		layer, ref, tool := parsePolicy(k)
@@ -245,7 +246,7 @@ func (pl *planner) policyPresent(policy string) bool {
 			if it.Ref.String() != ref || !slices.Contains(it.Tools, tool) {
 				continue
 			}
-			if !scoped || it.Scope == "project:"+pid {
+			if !scoped && it.Scope == "user" || scoped && it.Scope == "project:"+pid {
 				return true
 			}
 		}

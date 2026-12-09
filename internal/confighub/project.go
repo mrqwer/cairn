@@ -192,12 +192,18 @@ var ErrGitUnavailable = errors.New("git cannot tell whether the file is tracked"
 // repository root is in: git ls-files --error-unmatch, read only (no
 // optional locks, no fsmonitor, no hooks, literal pathspecs), with a
 // minimal environment that ignores the user's and the system's git
-// configuration, bounded to 10 s. root not in a repository, or rel not
+// configuration, bounded to 10 s. A root whose .git is a symlink is not
+// asked (false and an error). root not in a repository, or rel not
 // tracked: false. git missing or failing: false and an error wrapping
 // ErrGitUnavailable, which callers report as a warning and go on.
 func TrackedByGit(ctx context.Context, root, rel string) (bool, error) {
 	if err := fsx.CleanRel(rel); err != nil {
 		return false, fmt.Errorf("%w: %s", ErrGitUnavailable, safeMsg(err))
+	}
+	// A .git that is a symlink would answer from another repository (a
+	// cloned repo chooses its links): not asked.
+	if st, err := os.Lstat(filepath.Join(root, ".git")); err == nil && st.Mode()&fs.ModeSymlink != 0 {
+		return false, fmt.Errorf("%w: %s/.git is a symlink; not followed", ErrGitUnavailable, ui.SafeLine(root))
 	}
 	bin, err := gitLookPath("git")
 	if err != nil {

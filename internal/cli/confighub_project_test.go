@@ -58,7 +58,7 @@ func statusOf(t *testing.T, ref string) []string {
 // approves it; then apply renders the section into the project.
 func TestConfigTrustFromRepoShowsWholeFile(t *testing.T) {
 	dir, repo := projectHubEnv(t)
-	hubPut(t, filepath.Join(repo, ".cairn.toml"), "[task]\nsetup = [\"make\", \"deps\"]\n\n[hub]\nversion = 1\n[hub.context.team]\ntools = [\"claude\"]\nfile = \"docs/team.md\"\n\n"+
+	hubPut(t, filepath.Join(repo, ".cairn.toml"), "[task]\nsetup = [\"make\", \"deps\", \"a  b\"]\n\n[hub]\nversion = 1\n[hub.context.team]\ntools = [\"claude\"]\nfile = \"docs/team.md\"\n\n"+
 		"[hub.hook.claude.evil]\nevent = \"Stop\"\ncommand = [\"evil\", \"run\"]\n")
 	hubPut(t, filepath.Join(repo, "docs", "team.md"), "Team rules\n")
 	if got := statusOf(t, "context.team"); strings.Join(got, ",") != "proposed" {
@@ -83,9 +83,9 @@ func TestConfigTrustFromRepoShowsWholeFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{filepath.Join(repo, ".cairn.toml"), `"setup = [\"make\", \"deps\"]"`, `"[hub.hook.claude.evil]"`, "trusted repo file of project p1",
-		"setup command (cairn task runs it, one argument per line):\n    \"make\"\n    \"deps\"\n",
-		`This also approves running the repo's setup command: "make" "deps"`} {
+	for _, want := range []string{filepath.Join(repo, ".cairn.toml"), `"setup = [\"make\", \"deps\", \"a  b\"]"`, `"[hub.hook.claude.evil]"`, "trusted repo file of project p1",
+		"setup command (cairn task runs it, one argument per line):\n    \"make\"\n    \"deps\"\n    \"a  b\"\n",
+		`This also approves running the repo's setup command: "make" "deps" "a  b"`} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("output lacks %q:\n%s", want, out)
 		}

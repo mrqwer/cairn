@@ -103,7 +103,10 @@ func newConfigTrustCmd() *cobra.Command {
 						q = "Trust this repository file at exactly this content?"
 						if argv := confighub.RepoSetup(he.hub, s); len(argv) > 0 {
 							q = "Trust this repository file at exactly this content? This also approves running the repo's setup command: " +
-								ui.SafeLine(strings.Join(quoteAll(argv), " "))
+								// Exactly as the block above shows it: each argument
+								// Go-quoted (no newline or control character survives
+								// quoting), spaces inside an argument kept.
+								ui.SafeText(strings.Join(quoteAll(argv), " "))
 						}
 					}
 					return ask(ctx, cmd.InOrStdin(), qout, q)

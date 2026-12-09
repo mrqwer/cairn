@@ -198,3 +198,54 @@ func TestRepoFileCap(t *testing.T) {
 		t.Fatalf("problems:\n%s", problems(ps))
 	}
 }
+
+// Fix round 2: a project item of the same ref and tool never keeps a
+// deleted user item's output alive.
+func TestDeletedUserItemRemovedDespiteProjectItem(t *testing.T) {
+	r, repo := projRig(t)
+	put(t, userHub(r.e), "hub.toml", "version = 1\n[rule.x]\ntools = [\"agy\"]\n[rule.keep]\ntools = [\"agy\"]\n[rule.keep2]\ntools = [\"agy\"]\n")
+	for _, id := range []string{"x", "keep", "keep2"} {
+		put(t, userHub(r.e), "rules/"+id+".md", "User "+id+"\n")
+	}
+	put(t, userHub(r.e), "projects/p1.toml", "version = 1\n[rule.x]\ntools = [\"agy\"]\n")
+	put(t, userHub(r.e), "projects/p1/rules/x.md", "Project x\n")
+	if _, err := r.apply(confighub.Filter{}, &approver{yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	userFile := r.fh.path(".gemini/config/rules/x.md")
+	projFile := filepath.Join(repo, ".agents/rules/x.md")
+	if !exists(userFile) || !exists(projFile) {
+		t.Fatal("not applied")
+	}
+	put(t, userHub(r.e), "hub.toml", "version = 1\n[rule.keep]\ntools = [\"agy\"]\n[rule.keep2]\ntools = [\"agy\"]\n")
+	if _, err := r.apply(confighub.Filter{}, &approver{yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if exists(userFile) {
+		t.Fatal("the deleted user rule's output was kept alive by the project item")
+	}
+	if !strings.Contains(readS(t, projFile), "Project x") {
+		t.Fatal("project output touched")
+	}
+}
+
+// Fix round 2: a project whose .git is a symlink (to another repository) is
+// never asked: untracked, with an error the plan turns into a warning.
+func TestTrackedByGitRefusesGitSymlink(t *testing.T) {
+	r, repo := projRig(t)
+	other := r.fh.path("other")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := gitRepo(t, other)
+	put(t, other, "CLAUDE.md", "x\n")
+	git("add", "CLAUDE.md")
+	if err := os.Symlink(filepath.Join(other, ".git"), filepath.Join(repo, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, repo, "CLAUDE.md", "x\n")
+	ok, err := confighub.TrackedByGit(context.Background(), repo, "CLAUDE.md")
+	if ok || !errors.Is(err, confighub.ErrGitUnavailable) {
+		t.Fatalf("tracked %v err %v", ok, err)
+	}
+}
