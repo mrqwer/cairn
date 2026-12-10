@@ -1,0 +1,154 @@
+package tui_test
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mrqwer/cairn/internal/ui/term"
+	"github.com/mrqwer/cairn/internal/ui/tui"
+	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/internal/view/viewtest"
+)
+
+var update = flag.Bool("update", false, "rewrite golden files")
+
+type size struct{ w, h int }
+
+// goldenFrame is one frame of the corpus: a model and how to bring it to
+// the state drawn.
+type goldenFrame struct {
+	screen view.ScreenID
+	state  string
+	sz     size
+	color  bool
+}
+
+func (g goldenFrame) name() string {
+	n := fmt.Sprintf("%s-%s-%dx%d", g.screen, g.state, g.sz.w, g.sz.h)
+	if !g.color {
+		n += "-nocolor"
+	}
+	return n + ".txt"
+}
+
+// model builds the model of g's state.
+func (g goldenFrame) model(t *testing.T) *tui.Model {
+	t.Helper()
+	var src *viewtest.Fake
+	switch g.state {
+	case "data", "detail", "loading":
+		src = dataFake()
+	case "empty":
+		src = emptyFake()
+	case "error":
+		src = errorFake()
+	case "partial":
+		src = partialFake()
+	}
+	if g.state == "loading" {
+		c := &clock{t: t0}
+		m := newModel(src, c, g.screen, g.color)
+		m.Init() // asked, never answered
+		c.add(200 * time.Millisecond)
+		return m
+	}
+	if g.state == "partial" && (g.screen == view.ScreenDoctor || g.screen == view.ScreenSettings) {
+		c := &clock{t: t0}
+		m := newModel(src, c, g.screen, g.color)
+		for _, req := range m.Init().Loads {
+			s, err := m.Fetch(t.Context(), req, nil)
+			s.Problems = append(s.Problems, partialExtra)
+			m.Loaded(req, s, err, c.now())
+		}
+		return m
+	}
+	m, c := open(t, src, g.screen, g.color)
+	if g.state == "detail" {
+		press(t, m, c, key(term.KeyEnter))
+	}
+	return m
+}
+
+func goldenFrames() []goldenFrame {
+	var out []goldenFrame
+	for _, id := range view.Screens {
+		for _, color := range []bool{true, false} {
+			for _, st := range []string{"data", "empty", "error", "partial", "loading", "detail"} {
+				out = append(out, goldenFrame{id, st, size{120, 40}, color})
+			}
+			out = append(out, goldenFrame{id, "data", size{80, 24}, color}, goldenFrame{id, "data", size{200, 50}, color})
+		}
+	}
+	return out
+}
+
+func TestFrameGoldens(t *testing.T) {
+	for _, g := range goldenFrames() {
+		t.Run(strings.TrimSuffix(g.name(), ".txt"), func(t *testing.T) {
+			b := frame(g.model(t), g.sz.w, g.sz.h)
+			got := b.Text() + "\n---\n" + b.StyleLayer() + "\n"
+			path := filepath.Join("testdata", "frames", g.name())
+			if *update {
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			want, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("%v (run with -update)", err)
+			}
+			if got != string(want) {
+				t.Errorf("frame differs from %s (run with -update and review):\n%s", path, got)
+			}
+		})
+	}
+}
+
+// TestFrameGoldensComplete fails on a golden file no frame writes, so a
+// renamed state cannot leave a stale file behind.
+func TestFrameGoldensComplete(t *testing.T) {
+	want := map[string]bool{}
+	for _, g := range goldenFrames() {
+		want[g.name()] = true
+	}
+	entries, err := os.ReadDir(filepath.Join("testdata", "frames"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if !want[e.Name()] {
+			t.Errorf("stale golden %s", e.Name())
+		}
+	}
+}
+
+// TestNoColorKeepsWordsAndBar: without colour the frame has the same words
+// and the selection bar, and its style layer has only bold, reverse and
+// plain cells.
+func TestNoColorKeepsWordsAndBar(t *testing.T) {
+	for _, id := range view.Screens {
+		mc, _ := open(t, dataFake(), id, true)
+		mn, _ := open(t, dataFake(), id, false)
+		bc, bn := frame(mc, 120, 40), frame(mn, 120, 40)
+		if bc.Text() != bn.Text() {
+			t.Errorf("%s: words differ without colour:\n%s\n---\n%s", id, bc.Text(), bn.Text())
+		}
+		for _, r := range bn.StyleLayer() {
+			if !strings.ContainsRune("rb.\n", r) {
+				t.Fatalf("%s: style %q without colour:\n%s", id, r, bn.StyleLayer())
+			}
+		}
+		if !strings.Contains(bn.Text(), "▌") {
+			t.Errorf("%s: no selection bar without colour:\n%s", id, bn.Text())
+		}
+	}
+}
