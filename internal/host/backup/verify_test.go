@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -37,7 +38,8 @@ restore)
     --include) mkdir -p "$tgt$(dirname "$2")"; cp "$FAKE_SNAP$2" "$tgt$2"; shift 2 ;;
     *) shift ;;
     esac
-  done ;;
+  done
+  if [ -n "$FAKE_RO" ]; then find "$tgt" -mindepth 1 -type f -exec chmod 444 {} +; find "$tgt" -mindepth 1 -type d -exec chmod 555 {} +; fi ;;
 stats) echo '{"total_size":4096,"total_file_count":3}' ;;
 esac
 exit ${FAKE_EXIT:-0}
@@ -418,5 +420,77 @@ func TestLargeFilesTop20(t *testing.T) {
 	}
 	if got := LargeFiles(disk.Walker{}, []string{root}, 1<<30, 20); len(got) != 0 {
 		t.Fatalf("over threshold: %+v", got)
+	}
+}
+
+func TestSampleRestoreRemovesReadOnlyDirs(t *testing.T) {
+	e := verifyEnv(t)
+	tg := e.target(t, config.BackupTarget{Name: "snap", URL: "path:/bk/snap"})
+	a := e.live(t, "p/sub/a.txt", "alpha", snapTime.Add(-time.Hour))
+	e.snapshot(t, map[string]string{a: "alpha"}, nil)
+	t.Setenv("FAKE_RO", "1")
+	st := &VerifyState{LastCheck: map[string]time.Time{"snap": e.r.Now()}}
+	res, err := e.r.Verify(context.Background(), tg, st, true, rand.New(rand.NewPCG(1, 2)))
+	if err != nil || res.Status != StatusOK {
+		t.Fatalf("%+v %v", res, err)
+	}
+	noRestoreDirsLeft(t, e)
+}
+
+func TestSampleRestoreRemovalFailureFails(t *testing.T) {
+	e := verifyEnv(t)
+	tg := e.target(t, config.BackupTarget{Name: "snap", URL: "path:/bk/snap"})
+	a := e.live(t, "p/a.txt", "alpha", snapTime.Add(-time.Hour))
+	e.snapshot(t, map[string]string{a: "alpha"}, nil)
+	old := removeTree
+	t.Cleanup(func() { removeTree = old })
+	removeTree = func(string) error { return errors.New("device busy") }
+	st := &VerifyState{LastCheck: map[string]time.Time{"snap": e.r.Now()}}
+	res, err := e.r.Verify(context.Background(), tg, st, true, rand.New(rand.NewPCG(1, 2)))
+	if err != nil || res.Status != StatusFailed || !strings.Contains(res.Reason, e.d.Cache+"/restore-") || !strings.Contains(res.Reason, "device busy") {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, ok := st.LastSample["snap"]; ok {
+		t.Fatal("recorded as success")
+	}
+	removeTree = old
+	ents, _ := os.ReadDir(e.d.Cache)
+	for _, en := range ents {
+		_ = removeTree(filepath.Join(e.d.Cache, en.Name()))
+	}
+}
+
+func TestSampleSweepsStaleRestoreDirs(t *testing.T) {
+	e := verifyEnv(t)
+	tg := e.target(t, config.BackupTarget{Name: "snap", URL: "path:/bk/snap"})
+	a := e.live(t, "p/a.txt", "alpha", snapTime.Add(-time.Hour))
+	e.snapshot(t, map[string]string{a: "alpha"}, nil)
+	mk := func(name string, age time.Duration) string {
+		p := filepath.Join(e.d.Cache, name)
+		if err := os.MkdirAll(filepath.Join(p, "ro"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filepath.Join(p, "ro"), 0o555); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-age)
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	stale, fresh, other := mk("restore-111", 48*time.Hour), mk("restore-222", time.Hour), mk("keep-me", 48*time.Hour)
+	st := &VerifyState{LastCheck: map[string]time.Time{"snap": e.r.Now()}}
+	if res, err := e.r.Verify(context.Background(), tg, st, true, rand.New(rand.NewPCG(1, 2))); err != nil || res.Status != StatusOK {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, err := os.Lstat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale restore dir kept: %v", err)
+	}
+	for _, p := range []string{fresh, other} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Fatalf("%s removed: %v", p, err)
+		}
+		_ = os.Chmod(filepath.Join(p, "ro"), 0o700)
 	}
 }

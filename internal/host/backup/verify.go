@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mrqwer/cairn/internal/events"
@@ -325,11 +326,21 @@ func (r Runner) sampleRestore(ctx context.Context, tg Target, pw PasswordSource,
 	if err := os.MkdirAll(r.Dirs.Cache, 0o700); err != nil {
 		return failed("restore dir: " + err.Error())
 	}
+	sweepRestoreDirs(r.Dirs.Cache)
 	dir, err := os.MkdirTemp(r.Dirs.Cache, "restore-")
 	if err != nil {
 		return failed("restore dir: " + err.Error())
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	res := r.restoreAndCompare(ctx, tg, pw, dir, files)
+	if err := removeTree(dir); err != nil {
+		return failed("restore dir " + dir + " not removed: " + err.Error())
+	}
+	return res
+}
+
+// restoreAndCompare restores files into dir and compares them with the
+// live files; the caller removes dir.
+func (r Runner) restoreAndCompare(ctx context.Context, tg Target, pw PasswordSource, dir string, files []string) Result {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return failed("restore dir: " + err.Error())
 	}
@@ -350,6 +361,51 @@ func (r Runner) sampleRestore(ctx context.Context, tg Target, pw PasswordSource,
 		return failed("restored files differ: " + strings.Join(bad, ", "))
 	}
 	return Result{Status: StatusOK, Reason: fmt.Sprintf("%d files match", len(files))}
+}
+
+// removeTree removes a restore directory (a seam for tests).
+var removeTree = forceRemove
+
+// forceRemove removes dir and everything in it. restic restores directory
+// modes, so each directory is first made u+rwx; the walk does not follow
+// symlinks.
+func forceRemove(dir string) error {
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if d != nil && d.IsDir() {
+			if fi, ierr := d.Info(); ierr == nil {
+				_ = os.Chmod(p, fi.Mode().Perm()|0o700)
+			}
+		}
+		return nil
+	})
+	return os.RemoveAll(dir)
+}
+
+// staleRestoreAge is the age past which a leftover restore-* directory is
+// swept before a new sample restore.
+const staleRestoreAge = 24 * time.Hour
+
+// sweepRestoreDirs removes restore-* directories in cache that are older
+// than staleRestoreAge and owned by this user (left by a crashed run).
+func sweepRestoreDirs(cache string) {
+	ents, err := os.ReadDir(cache)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		if !strings.HasPrefix(e.Name(), "restore-") {
+			continue
+		}
+		p := filepath.Join(cache, e.Name())
+		fi, err := os.Lstat(p)
+		if err != nil || !fi.IsDir() || time.Since(fi.ModTime()) < staleRestoreAge {
+			continue
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
+			continue
+		}
+		_ = removeTree(p)
+	}
 }
 
 // sameContent compares two regular files byte for byte; a symlink at
