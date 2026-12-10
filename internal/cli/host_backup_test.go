@@ -57,7 +57,9 @@ url = "path:/run/media/$USER/usb"
 	bin = t.TempDir()
 	script := "#!/bin/sh\necho \"$(basename \"$0\") $*\" >> " + bin + "/calls\n" +
 		"if [ \"$(basename \"$0\")\" = restic ] && [ \"$1\" = backup ] && [ -n \"$FAKE_RESTIC_EXIT\" ]; then echo 'Fatal: repo broken' >&2; exit $FAKE_RESTIC_EXIT; fi\n" +
-		"if [ \"$(basename \"$0\")\" = restic ] && [ \"$1\" = ls ]; then echo '{\"time\":\"2026-01-01T00:00:00Z\",\"id\":\"abc\",\"struct_type\":\"snapshot\"}'; fi\nexit 0\n"
+		"if [ \"$(basename \"$0\")\" = restic ] && [ \"$1\" = ls ]; then echo '{\"time\":\"2026-01-01T00:00:00Z\",\"id\":\"abc\",\"struct_type\":\"snapshot\"}'; fi\n" +
+		"if [ \"$(basename \"$0\")\" = restic ] && [ \"$1\" = init ]; then env | grep '^RESTIC_PASSWORD' >> " + bin + "/initenv; for v in $(env | sed -n 's/^RESTIC_PASSWORD_FILE=//p'); do cat \"$v\" >> " + bin + "/initpw; done; [ -n \"$FAKE_INIT_EXIT\" ] && exit $FAKE_INIT_EXIT; fi\n" +
+		"if [ \"$(basename \"$0\")\" = secret-tool ] && [ \"$1\" = lookup ]; then if [ -n \"$FAKE_SECRET\" ]; then printf old-pw; else exit 1; fi; fi\nexit 0\n"
 	for _, n := range []string{"restic", "rsync", "ssh", "secret-tool", "gdbus"} {
 		must(os.WriteFile(filepath.Join(bin, n), []byte(script), 0o755))
 	}
@@ -166,6 +168,8 @@ type initFakes struct {
 	prompts []string
 	fake    *execx.FakeRunner
 	stdin   []string
+	// callsAtStore is the fake bin's calls file when the password was stored.
+	callsAtStore string
 }
 
 func initSeams(t *testing.T, tty bool) *initFakes {
@@ -183,6 +187,10 @@ func initSeams(t *testing.T, tty bool) *initFakes {
 	backupStdinRunner = func(in io.Reader) execx.Runner {
 		b, _ := io.ReadAll(in)
 		f.stdin = append(f.stdin, string(b))
+		if bin := os.Getenv("FAKE_BIN"); bin != "" {
+			c, _ := os.ReadFile(filepath.Join(bin, "calls"))
+			f.callsAtStore = string(c)
+		}
 		return f.fake
 	}
 	return f
@@ -205,9 +213,22 @@ func TestInitStoresViaStdinNeverArgv(t *testing.T) {
 	dir, bin := setupBackup(t)
 	addVault(t, dir)
 	f := initSeams(t, true)
+	t.Setenv("FAKE_BIN", bin)
 	out, err := runHost(t, "y\n", "host", "backup", "init", "vault")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(f.callsAtStore, "restic init") {
+		t.Fatalf("stored before restic init: %q", f.callsAtStore)
+	}
+	if pw, _ := os.ReadFile(filepath.Join(bin, "initpw")); string(pw) != "s3cret-pw" {
+		t.Fatalf("restic init read %q", pw)
+	}
+	if env, _ := os.ReadFile(filepath.Join(bin, "initenv")); !strings.HasPrefix(string(env), "RESTIC_PASSWORD_FILE=") || strings.Contains(string(env), "s3cret") {
+		t.Fatalf("restic init env %q", env)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "run/cairn/init-*")); len(left) != 0 {
+		t.Fatalf("temp password dir left: %v", left)
 	}
 	if !strings.Contains(out, "/bk/vault") || !strings.Contains(out, "initialised") {
 		t.Fatalf("output:\n%s", out)
@@ -222,7 +243,7 @@ func TestInitStoresViaStdinNeverArgv(t *testing.T) {
 		t.Fatalf("stdin runner calls %q", f.fake.Calls)
 	}
 	c := backupCalls(t, bin)
-	if strings.TrimSpace(c) != "restic init" {
+	if strings.TrimSpace(c) != "secret-tool lookup service cairn-backup target vault\nrestic init" {
 		t.Fatalf("calls %q", c)
 	}
 	for _, s := range []string{c, out, strings.Join(f.fake.Calls[0], " ")} {
@@ -407,5 +428,48 @@ func TestBackupRunOnMountFlag(t *testing.T) {
 	out, err := runHost(t, "", "host", "backup", "run", "mirror", "--run", "--on-mount")
 	if err != nil || !strings.Contains(out, "mirror: skipped (recent)") || backupCalls(t, bin) != before {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestInitStoresOnlyAfterResticInit(t *testing.T) {
+	dir, _ := setupBackup(t)
+	addVault(t, dir)
+	f := initSeams(t, true)
+	t.Setenv("FAKE_INIT_EXIT", "1")
+	if out, err := runHost(t, "", "host", "backup", "init", "vault", "--yes"); err == nil {
+		t.Fatalf("want failure\n%s", out)
+	}
+	if len(f.stdin) != 0 || len(f.fake.Calls) != 0 {
+		t.Fatalf("stored after failed init: %q", f.stdin)
+	}
+	secret := filepath.Join(dir, "config/cairn/secrets/backup-snap")
+	if err := os.Remove(secret); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runHost(t, "", "host", "backup", "init", "snap", "--yes"); err == nil {
+		t.Fatalf("headless: want failure\n%s", out)
+	}
+	if _, err := os.Lstat(secret); !os.IsNotExist(err) {
+		t.Fatalf("headless file written after failed init: %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "run/cairn/init-*")); len(left) != 0 {
+		t.Fatalf("temp password dir left: %v", left)
+	}
+}
+
+func TestInitKeepsExistingKeyringEntry(t *testing.T) {
+	dir, bin := setupBackup(t)
+	addVault(t, dir)
+	f := initSeams(t, true)
+	t.Setenv("FAKE_SECRET", "1")
+	out, err := runHost(t, "", "host", "backup", "init", "vault", "--yes")
+	if err == nil || !strings.Contains(err.Error()+out, "--force") {
+		t.Fatalf("want refusal: %v\n%s", err, out)
+	}
+	if len(f.prompts) != 0 || len(f.stdin) != 0 || strings.Contains(backupCalls(t, bin), "restic init") || strings.Contains(out, "old-pw") {
+		t.Fatalf("acted: prompts %q stdin %q calls %q\n%s", f.prompts, f.stdin, backupCalls(t, bin), out)
+	}
+	if out, err := runHost(t, "", "host", "backup", "init", "vault", "--yes", "--force"); err != nil || len(f.stdin) != 1 {
+		t.Fatalf("--force: %v %q\n%s", err, f.stdin, out)
 	}
 }

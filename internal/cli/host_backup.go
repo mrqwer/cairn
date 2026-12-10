@@ -304,7 +304,7 @@ func newBackupTestCmd() *cobra.Command {
 }
 
 func newBackupInitCmd() *cobra.Command {
-	var yes bool
+	var yes, force bool
 	cmd := &cobra.Command{
 		Use:   "init <name>",
 		Short: "Store a target's repository password (keyring, or the headless file) and create the restic repository",
@@ -325,7 +325,7 @@ func newBackupInitCmd() *cobra.Command {
 				if tg.Headless {
 					where = filepath.Join(dirs.Config, "secrets", "backup-"+tg.Name) + " (mode 0600)"
 				}
-				_, _ = fmt.Fprintf(out, "  the password is asked twice on the terminal and stored in %s; then restic init runs\n", where)
+				_, _ = fmt.Fprintf(out, "  the password is asked twice on the terminal; restic init runs, then it is stored in %s\n", where)
 			} else {
 				_, _ = fmt.Fprintln(out, "  a mirror needs nothing created; only reachability is tested")
 			}
@@ -352,45 +352,59 @@ func newBackupInitCmd() *cobra.Command {
 				_, _ = fmt.Fprintf(out, "%s: reachable\n", tg.Name)
 				return nil
 			}
-			if err := storePassword(ctx, cmd, tg, dirs); err != nil {
+			if err := initRepository(ctx, cmd, r, tg, dirs, force); err != nil {
 				return err
-			}
-			pw, err := backup.Password(tg, dirs, r.Tools, fsx.Root{Dir: "/"})
-			if err != nil {
-				return err
-			}
-			c := backup.ResticInit(tg, pw)
-			if b, err := backupRunner.RunEnv(ctx, c.Env, c.Argv[0], c.Argv[1:]...); err != nil {
-				return fmt.Errorf("restic init: %s", ui.SafeLine(strings.TrimSpace(string(b))+" "+err.Error()))
 			}
 			_, _ = fmt.Fprintf(out, "%s: repository initialised; check it with: cairn host backup test %s\n", tg.Name, tg.Name)
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation (the password is still asked on the terminal)")
+	cmd.Flags().BoolVar(&force, "force", false, "replace an existing keyring entry for the target")
 	return cmd
 }
 
-// storePassword asks the password twice and stores it: in the keyring
-// through secret-tool's stdin, or in the headless file (0600, never
-// overwritten: an existing file is used as it is).
-func storePassword(ctx context.Context, cmd *cobra.Command, tg backup.Target, dirs xdg.Dirs) error {
+// initRepository creates the restic repository and only then stores its
+// password, so a failed init stores nothing. A headless target whose
+// password file exists uses it as it is. An existing keyring entry is
+// never replaced without force. The new password reaches restic only
+// through a 0600 file in a private runtime directory, removed afterwards.
+func initRepository(ctx context.Context, cmd *cobra.Command, r backup.Runner, tg backup.Target, dirs xdg.Dirs, force bool) error {
 	file := filepath.Join(dirs.Config, "secrets", "backup-"+tg.Name)
+	runInit := func(pw backup.PasswordSource) error {
+		c := backup.ResticInit(tg, pw)
+		if b, err := backupRunner.RunEnv(ctx, c.Env, c.Argv[0], c.Argv[1:]...); err != nil {
+			return fmt.Errorf("restic init: %s", ui.SafeLine(strings.TrimSpace(string(b))+" "+err.Error()))
+		}
+		return nil
+	}
 	if tg.Headless {
 		if _, err := os.Lstat(file); err == nil {
 			cmd.Printf("%s exists; using it\n", file)
-			return nil
+			pw, err := backup.Password(tg, dirs, r.Tools, fsx.Root{Dir: "/"})
+			if err != nil {
+				return err
+			}
+			return runInit(pw)
+		}
+	} else {
+		// lookup prints the password: it is only tested for, then cleared.
+		b, err := backupRunner.Run(ctx, "secret-tool", "lookup", "service", "cairn-backup", "target", tg.Name)
+		exists := err == nil && len(bytes.TrimSpace(b)) > 0
+		clear(b)
+		if exists && !force {
+			return fmt.Errorf("the keyring already has a password for backup target %s; nothing changed (pass --force to replace it)", tg.Name)
 		}
 	}
 	pw, err := backupReadPassword("Repository password for " + tg.Name + ": ")
 	if err != nil {
 		return err
 	}
+	defer clear(pw)
 	again, err := backupReadPassword("Repeat the password: ")
 	if err != nil {
 		return err
 	}
-	defer clear(pw)
 	defer clear(again)
 	if len(pw) == 0 {
 		return errors.New("empty password; nothing stored")
@@ -398,23 +412,43 @@ func storePassword(ctx context.Context, cmd *cobra.Command, tg backup.Target, di
 	if !bytes.Equal(pw, again) {
 		return errors.New("the passwords differ; nothing stored")
 	}
+	if err := os.MkdirAll(dirs.Runtime, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(dirs.Runtime, "init-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	pwFile := filepath.Join(tmp, "password")
+	if err := writePrivate(pwFile, pw); err != nil {
+		return err
+	}
+	if err := runInit(backup.PasswordSource{File: pwFile}); err != nil {
+		return err
+	}
 	if tg.Headless {
 		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 			return err
 		}
-		f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return err
-		}
-		_, werr := f.Write(pw)
-		return errors.Join(werr, f.Close())
+		return writePrivate(file, pw)
 	}
 	label := "cairn backup " + tg.Name
 	if b, err := backupStdinRunner(bytes.NewReader(pw)).Run(ctx, "secret-tool", "store", "--label", label,
 		"service", "cairn-backup", "target", tg.Name); err != nil {
-		return fmt.Errorf("secret-tool store: %s", ui.SafeLine(strings.TrimSpace(string(b))+" "+err.Error()))
+		return fmt.Errorf("repository created, but secret-tool store failed: %s", ui.SafeLine(strings.TrimSpace(string(b))+" "+err.Error()))
 	}
 	return nil
+}
+
+// writePrivate creates p (mode 0600, never over an existing file) with b.
+func writePrivate(p string, b []byte) error {
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(b)
+	return errors.Join(werr, f.Close())
 }
 
 // readPasswordTTY prints prompt on /dev/tty and reads one line from it
