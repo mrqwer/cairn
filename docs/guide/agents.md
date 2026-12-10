@@ -225,7 +225,7 @@ and never fails), and `cairn doctor` includes them.
 ## Finding and importing conversations
 
 ```
-cairn agents import [--tool claude|codex] [--dry-run]
+cairn agents import [--tool claude|codex|agy] [--dry-run]
 cairn agents find login retry [--project api --tool claude --tag x --since 7d --archived --json] [--reindex]
 cairn agents index purge --project api      # delete its indexed text and keep it out
 cairn agents index include --project api    # index it again
@@ -245,13 +245,21 @@ index, it says so and waits up to 30 s, then searches the index as it stands.
 - **Index:** `<State>/agents/index/`, directory 0700, one text file per conversation plus
   `manifest.json` and `excluded.json`, all 0600. Only user and assistant text is indexed: not tool calls,
   tool output, file contents or pasted images. `--reindex` reads every transcript again.
-- **Tools:** claude (`~/.claude/projects/*/<id>.jsonl`) and codex (`~/.codex/sessions/YYYY/MM/DD/
+- **Tools:** claude (`~/.claude/projects/*/<id>.jsonl`), agy (below) and codex (`~/.codex/sessions/YYYY/MM/DD/
   rollout-*-<id>.jsonl`). For codex the session id and working directory come from the file's
   `session_meta` record (`turn_context` gives the directory if it has none); the text is that of the
   user and assistant messages. Left out as well: developer/system instructions, the context codex
   injects into user messages (`AGENTS.md` instructions, `<environment_context>`, `<turn_aborted>`,
   skills, subagent reports; dropped per message part, and only when the part is that whole element, so
   a prompt that merely starts with `<skill>` is kept), reasoning, and the `event_msg` records that repeat the messages.
+- **agy:** `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`, read together
+  with `transcript_full.jsonl` beside it (each holds part of the steps; a step in both is kept once, its
+  untruncated copy). The text is the user's request (`<USER_REQUEST>`, without the metadata and settings
+  agy adds) and the model's responses; thinking, tool calls and output, system and ephemeral messages and
+  the subagent reports agy passes as responses are left out. agy has no names, so imported conversations
+  are unnamed until `agents name`. The working directory comes from `history.jsonl` (the conversation's
+  `workspace`), else `cache/last_conversations.json`; without either the conversation is imported without
+  a project. `agents resume` runs `agy --conversation <id>`.
 - **Purge:** `index purge` deletes a project's indexed text and records the project as excluded, so
   later updates leave it out until `index include`. The transcripts themselves are the tool's and are not
   touched.
@@ -265,14 +273,14 @@ index, it says so and waits up to 30 s, then searches the index as it stands.
   `secret_fields` change, it is redacted again on the next `find`.
 - **Terminal safety:** escape sequences and other control characters from transcripts, file names and
   records are removed from the index and from everything `find`, `import`, `ls` and `name` print.
-- **Tolerant parsing:** parsers are versioned (`claude-jsonl@1`, `codex-jsonl@1`). A malformed line is
+- **Tolerant parsing:** parsers are versioned (`claude-jsonl@1`, `codex-jsonl@1`, `agy-history@1`). A malformed line is
   left out and a record type the parser does not know is ignored (codex's older layout, items without a
   `session_meta` wrapper, is read too); image data (and codex's `data:` URLs) is dropped while reading,
   so a pasted screenshot does not make a line too long; a line still over 4 MiB is skipped without being
   held in memory (its session id, directory and time are still read). A file that is not a transcript,
   a symlink, or over 256 MiB is listed under "skipped" with the reason. A tool whose parser cairn does
   not know (a custom adapter's, or a future version) is reported once and skipped; a tool without
-  `history.locator` (agy) is not indexed. None of these is an error exit.
+  `history.locator` is not indexed. `agents doctor` reports per tool whether it is indexed (`history`). None of these is an error exit.
 
 ## Profiles and safety
 
