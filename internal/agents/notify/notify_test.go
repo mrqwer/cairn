@@ -1,0 +1,198 @@
+package notify
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/fsx"
+)
+
+var t0 = time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+
+func rec(id, state string) conv.Conversation {
+	return conv.Conversation{ID: id, Name: "n-" + id, Project: "demo", State: state}
+}
+
+func recorded(c conv.Conversation) string { return c.State }
+
+var on = Config{Enabled: true, MinInterval: 30 * time.Second, MaxPerMinute: 6}
+
+func seeded(cs ...conv.Conversation) *Ledger {
+	l := &Ledger{}
+	Decide(l, cs, recorded, on, t0)
+	return l
+}
+
+func TestDecideFirstRunSeeds(t *testing.T) {
+	l := &Ledger{}
+	out, sup := Decide(l, []conv.Conversation{rec("a", conv.StateWaiting), rec("b", conv.StateDone)}, recorded, on, t0)
+	if len(out) != 0 || sup != 0 {
+		t.Fatalf("first run notified %v (suppressed %d)", out, sup)
+	}
+	if !l.Seeded || l.Seen["a"].State != conv.StateWaiting || l.Seen["b"].State != conv.StateDone {
+		t.Fatalf("ledger %+v", l)
+	}
+}
+
+func TestDecideTransitionOnly(t *testing.T) {
+	l := seeded(rec("a", conv.StateIdle), rec("b", conv.StateWorking))
+	out, _ := Decide(l, []conv.Conversation{rec("a", conv.StateWaiting), rec("b", conv.StateWorking)}, recorded, on, t0.Add(time.Minute))
+	if len(out) != 1 || out[0].ID != "a" || out[0].State != conv.StateWaiting || out[0].Name != "n-a" {
+		t.Fatalf("notices %+v", out)
+	}
+	out, _ = Decide(l, []conv.Conversation{rec("a", conv.StateWaiting), rec("b", conv.StateWorking)}, recorded, on, t0.Add(2*time.Minute))
+	if len(out) != 0 {
+		t.Fatalf("repeat notified %+v", out)
+	}
+	// working is not a notify state.
+	out, _ = Decide(l, []conv.Conversation{rec("a", conv.StateWorking), rec("b", conv.StateIdle)}, recorded, on, t0.Add(3*time.Minute))
+	if len(out) != 0 {
+		t.Fatalf("non-notify states notified %+v", out)
+	}
+	// A conversation new since the seed that is already done notifies.
+	out, _ = Decide(l, []conv.Conversation{rec("c", conv.StateDone)}, recorded, on, t0.Add(4*time.Minute))
+	if len(out) != 1 || out[0].ID != "c" {
+		t.Fatalf("new record %+v", out)
+	}
+}
+
+func TestDecideMinInterval(t *testing.T) {
+	l := seeded(rec("a", conv.StateWorking))
+	step := func(state string, at time.Duration) int {
+		out, _ := Decide(l, []conv.Conversation{rec("a", state)}, recorded, on, t0.Add(at))
+		return len(out)
+	}
+	n := step(conv.StateWaiting, time.Second) + step(conv.StateWorking, 2*time.Second) + step(conv.StateWaiting, 3*time.Second)
+	if n != 1 {
+		t.Fatalf("flapping within min_interval notified %d times", n)
+	}
+	step(conv.StateWorking, 40*time.Second)
+	if step(conv.StateWaiting, 41*time.Second) != 1 {
+		t.Fatal("after min_interval a new transition must notify")
+	}
+}
+
+func TestDecideGlobalCap(t *testing.T) {
+	var before, after []conv.Conversation
+	for i := range 10 {
+		id := string(rune('a' + i))
+		before = append(before, rec(id, conv.StateWorking))
+		after = append(after, rec(id, conv.StateDone))
+	}
+	l := seeded(before...)
+	out, sup := Decide(l, after, recorded, on, t0.Add(time.Second))
+	if len(out) != 6 || sup != 4 {
+		t.Fatalf("got %d notices, %d suppressed; want 6, 4", len(out), sup)
+	}
+	// The suppressed ones are not sent later: the transition is past.
+	out, sup = Decide(l, after, recorded, on, t0.Add(2*time.Minute))
+	if len(out) != 0 || sup != 0 {
+		t.Fatalf("later: %d notices, %d suppressed", len(out), sup)
+	}
+	// The cap is per minute: a minute later there is room again.
+	l.Seen["a"] = Entry{State: conv.StateWorking}
+	out, _ = Decide(l, after, recorded, on, t0.Add(3*time.Minute))
+	if len(out) != 1 {
+		t.Fatalf("after a minute: %d notices", len(out))
+	}
+}
+
+func TestDecideDisabled(t *testing.T) {
+	l := seeded(rec("a", conv.StateWorking))
+	off := on
+	off.Enabled = false
+	out, sup := Decide(l, []conv.Conversation{rec("a", conv.StateWaiting)}, recorded, off, t0.Add(time.Second))
+	if len(out) != 0 || sup != 0 || l.Seen["a"].State != conv.StateWaiting {
+		t.Fatalf("disabled: %v %d %+v", out, sup, l.Seen)
+	}
+}
+
+func TestDecideForgetsGone(t *testing.T) {
+	l := seeded(rec("a", conv.StateWorking), rec("b", conv.StateIdle))
+	Decide(l, []conv.Conversation{rec("a", conv.StateWorking)}, recorded, on, t0.Add(time.Second))
+	if _, ok := l.Seen["b"]; ok {
+		t.Fatalf("removed record kept: %+v", l.Seen)
+	}
+}
+
+func TestDecideEffectiveState(t *testing.T) {
+	l := seeded(rec("a", conv.StateWorking))
+	stopped := func(conv.Conversation) string { return conv.StateStopped }
+	out, _ := Decide(l, []conv.Conversation{rec("a", conv.StateWaiting)}, stopped, on, t0.Add(time.Second))
+	if len(out) != 0 || l.Seen["a"].State != conv.StateStopped {
+		t.Fatalf("a dead record notified: %v %+v", out, l.Seen)
+	}
+}
+
+func TestSendArgvSafe(t *testing.T) {
+	n := Notice{ID: "01ABC", Name: "-x <b>&\x1b[31mred", Project: "demo", State: conv.StateFailed, Reason: "line1\nline2"}
+	args := Args(n)
+	i := slices.Index(args, "--")
+	if i < 0 || i != len(args)-3 {
+		t.Fatalf("argv %q: summary and body must follow --", args)
+	}
+	if !slices.Contains(args, "--app-name=cairn") || !slices.Contains(args, "--urgency=critical") {
+		t.Fatalf("argv %q", args)
+	}
+	for _, a := range args[i+1:] {
+		if strings.ContainsAny(a, "\x1b<>") || strings.Contains(a, "&b") {
+			t.Fatalf("unsafe text %q", a)
+		}
+	}
+	if !strings.Contains(args[i+1], "&lt;b&gt;&amp;") || !strings.Contains(args[i+2], "cairn agents jump 01ABC") {
+		t.Fatalf("summary/body %q", args[i+1:])
+	}
+	if strings.Contains(args[i+2], "line1\nline2") {
+		t.Fatalf("reason kept its newline: %q", args[i+2])
+	}
+	w := Args(Notice{ID: "x", State: conv.StateWaiting})
+	if !slices.Contains(w, "--urgency=normal") {
+		t.Fatalf("waiting urgency %q", w)
+	}
+	r := &execx.FakeRunner{Responses: map[string]execx.Response{
+		strings.Join(append([]string{"/fake/notify-send"}, args...), " "): {},
+	}}
+	if err := Send(context.Background(), r, "/fake/notify-send", n); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Calls) != 1 || r.Calls[0][0] != "/fake/notify-send" {
+		t.Fatalf("calls %q", r.Calls)
+	}
+}
+
+func TestLedgerRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	root := fsx.Root{Dir: "/"}
+	p := filepath.Join(dir, "agents", "notify.json")
+	l, err := LoadLedger(root, p)
+	if err != nil || l.Seeded {
+		t.Fatalf("missing ledger: %+v %v", l, err)
+	}
+	l = *seeded(rec("a", conv.StateWaiting))
+	l.Sent = []time.Time{t0}
+	if err := SaveLedger(root, p, l); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(p)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v %v", fi, err)
+	}
+	got, err := LoadLedger(root, p)
+	if err != nil || !got.Seeded || got.Seen["a"].State != conv.StateWaiting || len(got.Sent) != 1 {
+		t.Fatalf("round trip %+v %v", got, err)
+	}
+	// A corrupt ledger starts over (seeded again), it is not an error.
+	if err := os.WriteFile(p, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = LoadLedger(root, p); err != nil || got.Seeded {
+		t.Fatalf("corrupt: %+v %v", got, err)
+	}
+}
