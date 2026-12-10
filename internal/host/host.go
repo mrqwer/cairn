@@ -14,6 +14,7 @@ import (
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/detect"
 	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/host/disk"
 	"github.com/mrqwer/cairn/internal/host/gpu"
 	"github.com/mrqwer/cairn/internal/host/repair"
 	"github.com/mrqwer/cairn/internal/host/sleep"
@@ -50,10 +51,11 @@ Exec = ` + self + " host record-sleep reboot-required\n"
 // DesiredActions returns the root-level actions of the apply plan: the root
 // part of sleep.Actions, gpu.NvidiaActions (vendorNvidia is the content of
 // the vendor modprobe file), enabling the present NVIDIA vendor sleep units
-// (nvidiaUnits) and, on pacman systems, the reboot-required hook; root
+// (nvidiaUnits), on pacman systems the reboot-required hook, then the disk
+// drop-ins (paccacheInstalled: pacman-contrib's timer is present); root
 // daemon-reloads come last. User-level actions come from UserActions, since
 // they need the user's unit directory.
-func DesiredActions(cfg *config.Config, sys detect.System, self string, vendorNvidia []byte, nvidiaUnits []string) []plan.Action {
+func DesiredActions(cfg *config.Config, sys detect.System, self string, vendorNvidia []byte, nvidiaUnits []string, paccacheInstalled bool) []plan.Action {
 	var out, cmds []plan.Action
 	for _, a := range sleep.Actions(cfg.Host.Sleep, sys, self, "") {
 		switch {
@@ -69,18 +71,35 @@ func DesiredActions(cfg *config.Config, sys detect.System, self string, vendorNv
 	if sys.PkgManager == "pacman" {
 		out = append(out, PacmanHook(self))
 	}
+	out = append(out, disk.RootActions(cfg.Host.Disk, sys, paccacheInstalled)...)
 	return append(out, cmds...)
 }
 
-// UserActions returns the user-level actions of the apply plan.
-func UserActions(cfg *config.Config, sys detect.System, self, userUnitDir string) []plan.Action {
-	var out []plan.Action
-	for _, a := range sleep.Actions(cfg.Host.Sleep, sys, self, userUnitDir) {
-		if !a.NeedsRoot {
-			out = append(out, a)
+// UserActions returns the user-level actions of the apply plan: the sleep
+// policy's user actions with the disk unit files inserted before the user
+// daemon-reload, and the disk timer enables after the sleep ones.
+func UserActions(cfg *config.Config, sys detect.System, self, userUnitDir string, dirs xdg.Dirs) []plan.Action {
+	var files, enables []plan.Action
+	for _, a := range disk.UserActions(cfg.Host.Disk, self, userUnitDir, dirs) {
+		if a.Kind == plan.EnableUnit {
+			enables = append(enables, a)
+		} else {
+			files = append(files, a)
 		}
 	}
-	return out
+	var out []plan.Action
+	for _, a := range sleep.Actions(cfg.Host.Sleep, sys, self, userUnitDir) {
+		if a.NeedsRoot {
+			continue
+		}
+		if a.Kind == plan.RunCommand && len(a.Cmd) == 3 && a.Cmd[1] == "--user" && a.Cmd[2] == "daemon-reload" {
+			out = append(out, files...)
+			files = nil
+		}
+		out = append(out, a)
+	}
+	out = append(out, files...)
+	return append(out, enables...)
 }
 
 // UserUnitDir is the user's systemd unit directory: systemd/user next to
@@ -113,7 +132,7 @@ func (b Builder) Build(mode string, h config.Host, sys detect.System, self strin
 			}
 			vendor, units = v, gpu.PresentUnits(b.Root)
 		}
-		return DesiredActions(&config.Config{Host: h}, sys, self, vendor, units), nil
+		return DesiredActions(&config.Config{Host: h}, sys, self, vendor, units, b.paccacheInstalled()), nil
 	case plan.ModeRepair:
 		if b.Probes.Offset == nil {
 			return nil, errors.New("repair needs a resume offset function")
@@ -138,7 +157,14 @@ func (b Builder) Build(mode string, h config.Host, sys detect.System, self strin
 	return nil, fmt.Errorf("unknown mode %q", mode)
 }
 
-// Notes returns the report-only findings for mode. Repair: why boot entries
+// paccacheInstalled reports whether root sees pacman-contrib's paccache.timer.
+func (b Builder) paccacheInstalled() bool {
+	_, err := b.Root.Stat(disk.PaccacheTimerPath)
+	return err == nil
+}
+
+// Notes returns the report-only findings for mode. Apply: when the journald
+// limits take effect and the package cache notes. Repair: why boot entries
 // were not updated, and the problems repair only reports. Uninstall: every
 // repair recorded in the system inventory, which uninstall does not revert.
 func (b Builder) Notes(mode string, h config.Host, sys detect.System) []string {
@@ -158,6 +184,13 @@ func (b Builder) Notes(mode string, h config.Host, sys detect.System) []string {
 			}
 		}
 		return out
+	}
+	if mode == plan.ModeApply {
+		var out []string
+		if h.Disk.Journal.SystemMaxUse.Bytes > 0 || h.Disk.Journal.SystemKeepFree.Bytes > 0 {
+			out = append(out, disk.JournaldNote)
+		}
+		return append(out, disk.Notes(h.Disk, sys, b.paccacheInstalled())...)
 	}
 	if mode != plan.ModeRepair {
 		return nil

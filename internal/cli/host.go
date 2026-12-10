@@ -36,7 +36,7 @@ var hostDesired = func(_ context.Context, cfg *config.Config, sys detect.System,
 	if err != nil {
 		return nil, err
 	}
-	return host.UserActions(cfg, sys, self, host.UserUnitDir(dirs)), nil
+	return host.UserActions(cfg, sys, self, host.UserUnitDir(dirs), dirs), nil
 }
 
 // The root builder is registered here and nowhere else: it reads the system
@@ -346,6 +346,9 @@ func newHostPlanCmd() *cobra.Command {
 			}
 			hs.renderUser(cmd.OutOrStdout())
 			hs.renderRootPreview(cmd.OutOrStdout())
+			for _, n := range plan.RootNotes(plan.ModeApply, hs.cfg.Host, hs.sys) {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "note: %s\n", n)
+			}
 			hs.renderSleepBlockers(ctxOf(cmd), cmd.OutOrStdout())
 			if st, ok := styleFor(cmd.OutOrStdout()); ok {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), " %s %s\n\n", st.Dim("To apply:"), st.Cyan("cairn host apply"))

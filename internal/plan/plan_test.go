@@ -184,6 +184,45 @@ func TestAllowedRootPath(t *testing.T) {
 	}
 }
 
+func TestRootAllowlistAcceptsDiskDropIns(t *testing.T) {
+	for _, p := range []string{
+		"/etc/systemd/journald.conf.d/50-cairn.conf",
+		"/etc/systemd/coredump.conf.d/50-cairn.conf",
+		"/etc/systemd/system/paccache.service.d/50-cairn.conf",
+	} {
+		a := plan.Action{Kind: plan.WriteFile, Path: p, Content: []byte("x\n"), Mode: 0o644, NeedsRoot: true}
+		if err := plan.CheckRootAction(a, nil, plan.ModeApply); err != nil {
+			t.Errorf("apply %s: %v", p, err)
+		}
+		rm := plan.Action{Kind: plan.RemoveFile, Path: p, NeedsRoot: true}
+		if err := plan.CheckRootAction(rm, nil, plan.ModeUninstall); err != nil {
+			t.Errorf("uninstall %s: %v", p, err)
+		}
+	}
+	en := plan.Action{Kind: plan.EnableUnit, Unit: "paccache.timer", NeedsRoot: true}
+	if err := plan.CheckRootAction(en, nil, plan.ModeApply); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestRootAllowlistRefusesJournaldMainConf(t *testing.T) {
+	for _, p := range []string{
+		"/etc/systemd/journald.conf",
+		"/etc/systemd/coredump.conf",
+		"/etc/systemd/system/paccache.service",
+		"/etc/systemd/journald.conf.d/../journald.conf",
+	} {
+		a := plan.Action{Kind: plan.WriteFile, Path: p, Content: []byte("x\n"), Mode: 0o644, NeedsRoot: true}
+		if err := plan.CheckRootAction(a, nil, plan.ModeApply); err == nil {
+			t.Errorf("%s allowed", p)
+		}
+	}
+	cmd := plan.Action{Kind: plan.RunCommand, Cmd: []string{"systemctl", "restart", "systemd-journald"}, NeedsRoot: true}
+	if err := plan.CheckRootAction(cmd, nil, plan.ModeApply); err == nil {
+		t.Error("journald restart allowed")
+	}
+}
+
 func TestCheckRootActionKinds(t *testing.T) {
 	extra := []string{"/home/nvidia-suspend"}
 	cases := []struct {

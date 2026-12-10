@@ -21,6 +21,9 @@ var (
 	rootDirs = []string{
 		"/etc/systemd/logind.conf.d",
 		"/etc/systemd/sleep.conf.d",
+		"/etc/systemd/journald.conf.d",
+		"/etc/systemd/coredump.conf.d",
+		systemUnitDir + "/paccache.service.d",
 		"/var/lib/cairn",
 	}
 	// rootFiles are exact paths cairn may write as root.

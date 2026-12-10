@@ -17,6 +17,7 @@ import (
 	"github.com/mrqwer/cairn/internal/host/sleep"
 	"github.com/mrqwer/cairn/internal/inventory"
 	"github.com/mrqwer/cairn/internal/plan"
+	"github.com/mrqwer/cairn/internal/xdg"
 )
 
 const (
@@ -62,7 +63,7 @@ func newRoundTrip(t *testing.T) *roundTrip {
 			MemSleepDeep: true, UPowerDropIns: true,
 		},
 	}
-	for _, u := range []string{"cairn-host-notify.path", "cairn-host-boot-check.service"} {
+	for _, u := range []string{"cairn-host-notify.path", "cairn-host-boot-check.service", "cairn-disk-clean.timer", "cairn-disk-watch.timer"} {
 		rt.runner.Responses["systemctl --user is-enabled "+u] = execx.Response{Out: []byte("disabled\n"), Err: errExit1}
 		rt.runner.Responses["systemctl --user enable "+u] = execx.Response{}
 		rt.runner.Responses["systemctl --user disable "+u] = execx.Response{}
@@ -115,7 +116,7 @@ func (rt *roundTrip) userActs(mode string, userEnv plan.Env) []plan.Action {
 	if mode == plan.ModeUninstall {
 		return UninstallPlan(nil, userEnv.UserInv).Actions
 	}
-	return UserActions(rt.cfg, rt.sys, e2eSelf, e2eUnitDir)
+	return UserActions(rt.cfg, rt.sys, e2eSelf, e2eUnitDir, xdg.Dirs{Home: "/home/u", Config: "/config/cairn", State: "/state/cairn"})
 }
 
 // plan returns the pending actions of both sides, as `cairn host plan` sees
@@ -163,11 +164,15 @@ func TestRoundTrip(t *testing.T) {
 		"/usr/lib/systemd/system-sleep/50-cairn",
 		"/etc/UPower/UPower.conf.d/50-cairn.conf",
 		PacmanHookPath,
+		"/etc/systemd/journald.conf.d/50-cairn.conf",
+		"/etc/systemd/coredump.conf.d/50-cairn.conf",
 	}
 	userFiles := []string{
 		e2eUnitDir + "/cairn-host-notify.path",
 		e2eUnitDir + "/cairn-host-notify.service",
 		e2eUnitDir + "/cairn-host-boot-check.service",
+		e2eUnitDir + "/cairn-disk-clean.timer",
+		e2eUnitDir + "/cairn-disk-watch.service",
 	}
 	for _, p := range rootFiles {
 		if !rt.sysRoot.Exists(p) {
