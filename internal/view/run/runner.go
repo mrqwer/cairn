@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -25,6 +27,11 @@ const MaxOutput = 1 << 20
 const (
 	keepJobs = 20
 	subBuf   = 256
+)
+
+// Default grace periods; each Runner keeps its own copy, so a test can
+// shorten them.
+const (
 	// killGrace is how long a job may take to stop after its context
 	// ends and SIGINT was sent, before the group is killed.
 	killGrace = 5 * time.Second
@@ -85,6 +92,8 @@ type Runner struct {
 	busy    []string // argv of the job or handoff in progress
 	pgid    int      // the running job's process group, 0 once it exited
 
+	killGrace, drainGrace time.Duration
+
 	subMu   sync.Mutex
 	nextSub int
 	subs    map[int]chan JobEvent
@@ -96,7 +105,8 @@ type Runner struct {
 // TMUX_PANE, since it is not inside the user's tmux client.
 func NewRunner(b Binary, surface, origin, socket string, environ []string) *Runner {
 	return &Runner{bin: b, surface: surface, origin: origin, socket: socket,
-		environ: append([]string(nil), environ...), subs: map[int]chan JobEvent{}}
+		environ: append([]string(nil), environ...), subs: map[int]chan JobEvent{},
+		killGrace: killGrace, drainGrace: drainGrace}
 }
 
 // env is the child environment; run mode adds NO_COLOR=1.
@@ -195,7 +205,7 @@ func (r *Runner) watch(ctx context.Context, job *Job, cmd *exec.Cmd, pr *os.File
 		_ = syscall.Kill(-pgid, syscall.SIGINT)
 		select {
 		case <-exited:
-		case <-time.After(killGrace):
+		case <-time.After(r.killGrace):
 			_ = syscall.Kill(-pgid, syscall.SIGKILL)
 		}
 	}()
@@ -204,25 +214,33 @@ func (r *Runner) watch(ctx context.Context, job *Job, cmd *exec.Cmd, pr *os.File
 	r.pgid = 0 // the leader is reaped: Cancel signals nothing from now on
 	r.mu.Unlock()
 	close(exited)
-	select {
-	case <-readDone:
-	case <-time.After(drainGrace):
-		// Something left in the group still holds the output: it is an
-		// orphan of this job.
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		select {
-		case <-readDone:
-		case <-time.After(drainGrace):
-			_ = pr.Close() // escaped the group (setsid); stop reading
-			<-readDone
-		}
-	}
+	r.settle(pgid, readDone, pr)
 	code := exitCode(cmd.ProcessState)
 	r.mu.Lock()
 	job.Done, job.Code = true, code
 	r.running, r.busy = nil, nil
 	r.mu.Unlock()
 	r.publish(JobEvent{Job: job.ID, Done: true, Code: code})
+}
+
+// settle waits, after the leader of group pgid was reaped, for the
+// output reader to finish. A process still in the group that holds the
+// pipe after drainGrace is an orphan of the command and is killed; one
+// that left the group (a setsid daemon such as the tmux server) is not
+// the command's to kill, so the pipe is closed on it instead.
+func (r *Runner) settle(pgid int, readDone <-chan struct{}, pr *os.File) {
+	select {
+	case <-readDone:
+		return
+	case <-time.After(r.drainGrace):
+	}
+	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	select {
+	case <-readDone:
+	case <-time.After(r.drainGrace):
+		_ = pr.Close()
+		<-readDone
+	}
 }
 
 // exitCode is the child's exit code, 128+N when signal N ended it.
@@ -250,7 +268,9 @@ func (r *Runner) read(job *Job, pr *os.File) {
 	var partial []byte
 	captured, truncated, inKey := 0, false, false
 	emit := func(raw []byte) {
-		line := string(raw)
+		// Sanitise first: an escape sequence inside a token must not
+		// hide it from Redact and rebuild it once removed.
+		line := ui.SafeLine(string(raw))
 		switch {
 		case inKey:
 			// A key block spans lines; Redact sees one line at a time.
@@ -262,7 +282,7 @@ func (r *Runner) read(job *Job, pr *os.File) {
 		default:
 			line = index.Redact(line)
 		}
-		r.addLine(job, ui.SafeLine(line))
+		r.addLine(job, line)
 	}
 	for {
 		n, err := pr.Read(buf)
@@ -391,8 +411,10 @@ func (w *limitWriter) Write(p []byte) (int, error) {
 }
 
 // Output runs a read-only command (a preview) and returns at most limit
-// bytes of its combined output, redacted but otherwise as printed, and
-// its exit code. It does not count as a job, so it runs while one does.
+// bytes of its combined output, with escape sequences removed and
+// secrets redacted but lines as printed, and its exit code. It does not
+// count as a job, so it runs while one does. A straggler left in the
+// command's group is killed as in Start.
 // When timeout passes the child's group is killed and the error wraps
 // context.DeadlineExceeded.
 func (r *Runner) Output(ctx context.Context, argv []string, limit int64, timeout time.Duration) ([]byte, int, error) {
@@ -407,21 +429,49 @@ func (r *Runner) Output(ctx context.Context, argv []string, limit int64, timeout
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	cmd := exec.CommandContext(ctx, r.bin.Path)
-	cmd.Args = append([]string{"cairn"}, argv...)
-	cmd.Env = r.env(true)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = drainGrace
-	lw := &limitWriter{max: limit}
-	cmd.Stdout, cmd.Stderr = lw, lw // stdin is /dev/null
-	err := cmd.Run()
-	out := []byte(index.Redact(lw.buf.String()))
-	if ctx.Err() != nil {
-		return out, -1, fmt.Errorf("cairn %s: %w", view.QuoteArgv(argv), ctx.Err())
+	devnull, err := os.Open(os.DevNull)
+	if err != nil {
+		return nil, -1, err
 	}
-	if cmd.ProcessState == nil {
-		return out, -1, err
+	defer func() { _ = devnull.Close() }()
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return nil, -1, err
+	}
+	cmd := r.cmd(argv, r.env(true))
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = devnull, pw, pw
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	err = cmd.Start()
+	_ = pw.Close()
+	if err != nil {
+		_ = pr.Close()
+		return nil, -1, err
+	}
+	pgid := cmd.Process.Pid
+	lw := &limitWriter{max: limit}
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		defer func() { _ = pr.Close() }()
+		_, _ = io.Copy(lw, pr)
+	}()
+	var killed atomic.Bool
+	exited := make(chan struct{})
+	go func() {
+		select {
+		case <-exited:
+		case <-ctx.Done():
+			killed.Store(true)
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		}
+	}()
+	_ = cmd.Wait()
+	close(exited)
+	r.settle(pgid, readDone, pr)
+	// Sanitised before Redact (see read); newlines and tabs stay.
+	out := []byte(index.Redact(ui.SafeText(lw.buf.String())))
+	if killed.Load() {
+		return out, -1, fmt.Errorf("cairn %s: %w", view.QuoteArgv(argv), ctx.Err())
 	}
 	return out, exitCode(cmd.ProcessState), nil
 }

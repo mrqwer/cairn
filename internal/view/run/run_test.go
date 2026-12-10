@@ -76,6 +76,34 @@ func fake(mode string) int {
 		case <-time.After(20 * time.Second):
 		}
 		return 0
+	case mode == "split-token":
+		fmt.Println("tok=gh\x1b[0mp_" + strings.Repeat("Ab1", 12))
+		return 0
+	case mode == "hold-int":
+		// Catches SIGINT and keeps going: only SIGKILL ends it.
+		ints := make(chan os.Signal, 1)
+		signal.Notify(ints, syscall.SIGINT)
+		fmt.Println("ready")
+		<-ints
+		fakeRecord("child.int", "1")
+		time.Sleep(20 * time.Second)
+		return 0
+	case mode == "straggler", mode == "daemon":
+		// Leaves a process behind that holds the output pipe: in the
+		// job's group (straggler) or in a session of its own (daemon).
+		self, _ := os.Executable()
+		gc := exec.Command(self)
+		gc.Env = append(os.Environ(), "RUN_FAKE=sleep")
+		gc.Stdout = os.Stdout
+		if mode == "daemon" {
+			gc.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		}
+		if err := gc.Start(); err != nil {
+			return 2
+		}
+		fakeRecord("left.pid", strconv.Itoa(gc.Process.Pid))
+		fmt.Println("left one behind")
+		return 0
 	case mode == "sleep":
 		time.Sleep(20 * time.Second)
 		return 0
@@ -594,5 +622,156 @@ func TestExecArgvAndEnv(t *testing.T) {
 	env := strings.Join(gotEnv, "\n")
 	if strings.Contains(env, "NO_COLOR") || !strings.Contains(env, "CAIRN_ORIGIN=ui") {
 		t.Errorf("env %q", gotEnv)
+	}
+}
+
+// shortGraces makes the kill and drain grace periods short for one test.
+func shortGraces(r *Runner) {
+	r.killGrace, r.drainGrace = 200*time.Millisecond, 200*time.Millisecond
+}
+
+// alive reports whether pid still runs (a zombie waiting for init counts
+// as gone once reaped, so it is polled for a while).
+func alive(pid int) bool {
+	for range 100 {
+		if syscall.Kill(pid, 0) != nil {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return true
+}
+
+func (f fixture) leftPID(t *testing.T) int {
+	t.Helper()
+	data, _ := os.ReadFile(filepath.Join(f.dir, "left.pid"))
+	pid, err := strconv.Atoi(string(data))
+	if err != nil || pid <= 0 {
+		t.Fatalf("no pid recorded: %q", data)
+	}
+	return pid
+}
+
+func TestSplitTokenMasked(t *testing.T) {
+	f := newFixture(t, "split-token", "ui")
+	j, err := f.r.Start(context.Background(), []string{"x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j = wait(t, f.r, j.ID, 10*time.Second)
+	if all := strings.Join(j.Lines, "\n"); strings.Contains(all, "p_Ab1") || strings.Contains(all, "Ab1Ab1") || !strings.Contains(all, "tok=") {
+		t.Errorf("lines %q", j.Lines)
+	}
+	out, _, err := f.r.Output(context.Background(), []string{"x"}, 1<<20, 10*time.Second)
+	if err != nil || strings.Contains(string(out), "p_Ab1") || strings.Contains(string(out), "\x1b") {
+		t.Errorf("output %q err %v", out, err)
+	}
+}
+
+func TestContextEndInterruptsJob(t *testing.T) {
+	f := newFixture(t, "sleep-until-int", "ui")
+	ctx, cancel := context.WithCancel(context.Background())
+	events, stop := f.r.Subscribe()
+	defer stop()
+	j, err := f.r.Start(ctx, []string{"apply"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ev := range events {
+		if ev.Line == "ready" {
+			break
+		}
+	}
+	cancel()
+	if j = wait(t, f.r, j.ID, 10*time.Second); j.Code != 130 || !f.exists("child.int") || !f.exists("grandchild.int") {
+		t.Errorf("code %d, SIGINT child %v grandchild %v", j.Code, f.exists("child.int"), f.exists("grandchild.int"))
+	}
+}
+
+func TestContextEndKillsAfterGrace(t *testing.T) {
+	f := newFixture(t, "hold-int", "ui")
+	shortGraces(f.r)
+	ctx, cancel := context.WithCancel(context.Background())
+	events, stop := f.r.Subscribe()
+	defer stop()
+	j, err := f.r.Start(ctx, []string{"apply"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ev := range events {
+		if ev.Line == "ready" {
+			break
+		}
+	}
+	start := time.Now()
+	cancel()
+	j = wait(t, f.r, j.ID, 10*time.Second)
+	if j.Code != 128+int(syscall.SIGKILL) || !f.exists("child.int") {
+		t.Errorf("code %d, SIGINT seen %v", j.Code, f.exists("child.int"))
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("kill took %s", d)
+	}
+}
+
+func TestStragglerInGroupKilled(t *testing.T) {
+	f := newFixture(t, "straggler", "ui")
+	shortGraces(f.r)
+	j, err := f.r.Start(context.Background(), []string{"x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = wait(t, f.r, j.ID, 5*time.Second); j.Code != 0 || !hasLine(j.Lines, "left one behind") {
+		t.Errorf("code %d lines %q", j.Code, j.Lines)
+	}
+	if pid := f.leftPID(t); alive(pid) {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Error("straggler in the job's group survived")
+	}
+}
+
+func TestOutputStragglerKilled(t *testing.T) {
+	f := newFixture(t, "straggler", "ui")
+	shortGraces(f.r)
+	start := time.Now()
+	out, code, err := f.r.Output(context.Background(), []string{"x"}, 1<<20, 10*time.Second)
+	if err != nil || code != 0 || !strings.Contains(string(out), "left one behind") {
+		t.Errorf("out %q code %d err %v", out, code, err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("output took %s", d)
+	}
+	if pid := f.leftPID(t); alive(pid) {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Error("straggler in the preview's group survived")
+	}
+}
+
+// A daemon the command starts in its own session (as tmux does for its
+// server) is not the job's to kill, even while it holds the output.
+func TestSetsidDaemonSurvives(t *testing.T) {
+	f := newFixture(t, "daemon", "ui")
+	shortGraces(f.r)
+	j, err := f.r.Start(context.Background(), []string{"x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j = wait(t, f.r, j.ID, 5*time.Second)
+	pid := f.leftPID(t)
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	if j.Code != 0 {
+		t.Errorf("code %d", j.Code)
+	}
+	if syscall.Kill(pid, 0) != nil {
+		t.Error("the daemon was killed")
+	}
+	_, _, err = f.r.Output(context.Background(), []string{"x"}, 1<<20, 10*time.Second)
+	if err != nil {
+		t.Errorf("output: %v", err)
+	}
+	pid2 := f.leftPID(t)
+	t.Cleanup(func() { _ = syscall.Kill(pid2, syscall.SIGKILL) })
+	if syscall.Kill(pid2, 0) != nil {
+		t.Error("the preview's daemon was killed")
 	}
 }
