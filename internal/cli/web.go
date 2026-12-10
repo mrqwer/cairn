@@ -123,7 +123,7 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 		return fmt.Errorf("cairn web cannot find its own binary: %w", err)
 	}
 	s, err := web.New(o, web.Deps{Source: view.NewSource(e), Dirs: dirs, Now: time.Now, Watcher: view.NewWatcher(e, time.Now),
-		Runner: run.NewRunner(bin, "web", "web", e.Socket, os.Environ()), Stderr: errOut})
+		Runner: run.NewRunner(bin, "web", "web", e.Socket, os.Environ()), Stderr: errOut, Tools: uiTools(e)})
 	if err != nil {
 		return err
 	}

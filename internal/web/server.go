@@ -45,6 +45,9 @@ type Deps struct {
 	Watcher *view.Watcher
 	Runner  *run.Runner
 	Stderr  io.Writer
+	// Tools are the agent tools a new task can start (the adapters'
+	// names): the choices of task.new's tool.
+	Tools []string
 }
 
 // ErrRemoteNeedsFlag refuses a non-loopback address without
@@ -89,6 +92,15 @@ type Server struct {
 
 	fetching chan struct{} // the one on-demand load (doctor, usage, host) in flight
 	loadWait time.Duration // how long a page waits before it is sent loading
+
+	// previews are the previews shown and not run yet (key → expiry,
+	// under mu): a confirmation needs one (actions.go).
+	previews map[string]time.Time
+	// jobCtx is the context jobs run in: not a request's (a job outlives
+	// the POST that started it); stopJobs ends it when the server stops,
+	// which interrupts a running job as Cancel does.
+	jobCtx   context.Context
+	stopJobs context.CancelFunc
 }
 
 // New checks o and makes the launch token from d.Rand. A non-loopback
@@ -120,7 +132,8 @@ func New(o Options, d Deps) (*Server, error) {
 	}
 	s := &Server{o: o, d: d, bind: bind, remote: remote, token: base64.RawURLEncoding.EncodeToString(b[:]),
 		slots: make(chan struct{}, maxInFlight), bodyTimeout: bodyTimeout, codes: map[string]time.Time{},
-		fetching: make(chan struct{}, 1), loadWait: loadingAfter}
+		fetching: make(chan struct{}, 1), loadWait: loadingAfter, previews: map[string]time.Time{}}
+	s.jobCtx, s.stopJobs = context.WithCancel(context.Background())
 	s.csrf = CSRF(s.token)
 	s.events, s.sseWrite = newBroker(d.Watcher, d.Now, realTick), sseWriteTimeout
 	s.errLog = log.New(&scrubWriter{w: d.Stderr, secrets: []string{s.token, s.csrf}}, "cairn web: ", 0)
@@ -263,6 +276,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	done := make(chan error, 1)
 	go func() { done <- hs.Serve(ln) }()
 	defer s.events.Close()
+	defer s.stopJobs()
 	select {
 	case err := <-done:
 		return err
@@ -291,13 +305,18 @@ func (s *Server) chain(inner http.Handler) http.Handler {
 	return withHeaders(s.capConcurrency(s.capBody(s.checkHost(s.checkToken(s.checkWrite(inner))))))
 }
 
-// routes are the pages and the API.
+// routes are the pages, the API and the actions; the only writes are
+// POST /actions/{id} and POST /jobs/{n}/cancel.
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.root)
 	mux.HandleFunc("GET /api/v1/{name...}", s.api)
 	mux.HandleFunc("GET /events", s.serveEvents)
 	mux.HandleFunc("GET /static/{name}", s.static)
+	mux.HandleFunc("GET /actions/{id}", s.actionPage)
+	mux.HandleFunc("POST /actions/{id}", s.actionRun)
+	mux.HandleFunc("GET /jobs/{n}", s.jobPage)
+	mux.HandleFunc("POST /jobs/{n}/cancel", s.jobCancel)
 	mux.HandleFunc("GET /{screen}", s.page)
 	mux.HandleFunc("GET /{screen}/{id...}", s.page)
 	return mux

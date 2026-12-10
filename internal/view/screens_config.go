@@ -49,7 +49,12 @@ func configDiffAction(item string) Action {
 	return Action{ID: "config.diff", Label: "Diff", Key: "d", Argv: []string{"config", "diff", item}, Mode: ModeRead, Web: ModeRead}
 }
 
+// configApplyAction applies item, or every item when item is "".
 func configApplyAction(item string) Action {
+	if item == "" {
+		return Action{ID: "config.apply", Label: "Apply", Key: "a", Argv: []string{"config", "apply"},
+			Mode: ModeHandoff, Web: ModeConfirm, Preview: []string{"config", "diff", "--json"}, Yes: true}
+	}
 	return Action{ID: "config.apply", Label: "Apply", Key: "a", Argv: []string{"config", "apply", "--item", item},
 		Mode: ModeHandoff, Web: ModeConfirm, Preview: []string{"config", "diff", item, "--json"}, Yes: true}
 }

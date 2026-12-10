@@ -1,0 +1,7 @@
+{{define "job"}}<div class="head"><div><h1>{{.Title}} <span class="pill {{.Tone}}"{{if .Running}} data-running="1"{{end}}>{{.Word}}</span></h1></div></div>
+<div class="stack">
+<div class="panel"><header>{{.RunsLabel}}</header><div class="pad"><pre class="code"><code>{{.Command}}</code></pre></div></div>
+<div class="panel"><div class="pad"><pre class="code wrap" role="log" aria-live="polite"><code>{{range .Lines}}{{.}}
+{{else}}{{.Empty}}{{end}}</code></pre></div></div>
+{{if .Running}}<form method="post" action="{{.Cancel}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit" class="btn">{{.Label}}</button></form>{{end}}
+</div>{{end}}

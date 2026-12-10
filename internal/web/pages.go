@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"embed"
+	"encoding/json"
 	"errors"
 	"html/template"
 	"net/http"
@@ -75,6 +76,8 @@ type mainData struct {
 	Now      nowData
 	S        *screenView
 	Help     helpData
+	Preview  *previewView // an action's page (actions.go)
+	Job      *jobView     // a job's page (jobs.go)
 }
 
 type nowData struct {
@@ -122,7 +125,8 @@ type panelView struct {
 type actionView struct {
 	Label, Key, Command, Why string
 	Copy, Copied             string
-	Hook                     bool // the bar binds Key to this action (cairn.js)
+	Hook                     bool   // the bar binds Key to this action (cairn.js)
+	Href, Run                string // the action's preview page, when the web runs it
 }
 
 type fieldView struct{ Label, Value string }
@@ -180,6 +184,7 @@ type screenView struct {
 	AsOf       string // "as of HH:MM:SS": shown when Stale, else for cairn.js
 	Stale      bool   // a refresh failed: the data is AsOf
 	Ran        string // Doctor: the age of the kept run shown
+	RunsHere   bool   // actions the web runs link to their preview
 }
 
 type helpData struct {
@@ -414,8 +419,59 @@ func (s *Server) mainOf(ctx context.Context, id view.ScreenID, p view.Params, wa
 		md.S.Ran = view.WebRanAgo(s.d.Source.Now(), at)
 	}
 	md.S.Actions = barOf(scr)
+	md.S.RunsHere = !s.o.ReadOnly && s.d.Runner != nil
+	if !md.S.RunsHere {
+		noRuns(md.S)
+	} else if id == view.ScreenConfig && p.ID != "" && md.S.Detail != nil && scr.Detail != nil {
+		md.S.Detail.Sections = append(md.S.Detail.Sections, s.trustSections(ctx, scr.Detail.Actions)...)
+	}
 	md.Help = helpData{Global: view.WebKeys, Screen: md.S.Actions}
 	return md, nil
+}
+
+// noRuns drops the preview links of v: on a read-only server, or one
+// that cannot run cairn, every action stays a command block.
+func noRuns(v *screenView) {
+	drop := func(as []actionView) {
+		for i := range as {
+			as[i].Href = ""
+		}
+	}
+	drop(v.Actions)
+	for i := range v.Rows {
+		drop(v.Rows[i].Cmds)
+	}
+	for i := range v.Panels {
+		for j := range v.Panels[i].Rows {
+			drop(v.Panels[i].Rows[j].Cmds)
+		}
+	}
+}
+
+// trustSections show, for an item a trust waits for, what cairn config
+// trust --preview shows (its Preview, a read-only command) and where it
+// is approved: on a terminal, never from the web (spec §10).
+func (s *Server) trustSections(ctx context.Context, as []view.Action) []sectionView {
+	i := slices.IndexFunc(as, func(a view.Action) bool { return a.ID == "config.trust" && a.Preview != nil })
+	if i < 0 {
+		return nil
+	}
+	out, code, err := s.d.Runner.Output(ctx, as[i].Preview, previewLimit, previewTimeout)
+	var tp view.TrustPreviewJSON
+	if err != nil || code != 0 || json.Unmarshal(out, &tp) != nil {
+		return []sectionView{{Title: view.WebTrustTitle, Lines: []string{line(view.WebTrustWhere(as[i].Command()))}}}
+	}
+	var prompts []string
+	hidden := false
+	for _, r := range tp.Renderings {
+		prompts = append(prompts, r.Prompt)
+		hidden = hidden || r.Hidden
+	}
+	where := []string{line(view.WebTrustWhere(as[i].Command()))}
+	if hidden {
+		where = append([]string{view.TrustHiddenNote}, where...)
+	}
+	return []sectionView{{Title: view.WebTrustTitle, Code: pText(strings.Join(prompts, "\n"))}, {Lines: where}}
 }
 
 // doctorRun is the result of the last doctor run through this server.
@@ -862,8 +918,9 @@ func nodeOf(n *layout.Node, panes []view.PaneBox, depth int) *nodeView {
 	return &nodeView{Split: dir, A: a, B: b}
 }
 
-// actionViews are as as command blocks: in U3 every action is shown, with
-// the reason it is disabled (on every surface, or on the web only).
+// actionViews are as as command blocks, with the reason one is disabled
+// (on every surface, or on the web only) and, for one the web runs, the
+// link to its preview (mainOf drops the links when nothing runs here).
 func actionViews(as []view.Action) []actionView {
 	var out []actionView
 	for _, a := range as {
@@ -872,7 +929,7 @@ func actionViews(as []view.Action) []actionView {
 			why = a.WebDisabled
 		}
 		out = append(out, actionView{Label: line(a.Label), Key: line(a.Key), Command: ui.SafeText(a.Command()), Why: line(why),
-			Copy: view.WebCopy, Copied: view.WebCopied})
+			Copy: view.WebCopy, Copied: view.WebCopied, Href: runHref(a), Run: view.WebRun})
 	}
 	return out
 }

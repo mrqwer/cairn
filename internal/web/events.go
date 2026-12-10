@@ -6,10 +6,13 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/internal/view/run"
 )
 
 // Live updates (spec §8.4, §9).
@@ -264,11 +267,40 @@ func (b *broker) publish(changed []view.ScreenID) {
 	}
 }
 
+// subBufDrain bounds how many waiting job events one write takes in.
+const subBufDrain = 256
+
+// jobEvents is one "event: job" per job among ev and the events already
+// waiting on more (a burst of output lines is one event per job).
+func jobEvents(ev run.JobEvent, more <-chan run.JobEvent) string {
+	ids := []int{ev.Job}
+drain:
+	for range subBufDrain {
+		select {
+		case e, ok := <-more:
+			if !ok {
+				break drain
+			}
+			if !slices.Contains(ids, e.Job) {
+				ids = append(ids, e.Job)
+			}
+		default:
+			break drain
+		}
+	}
+	var b strings.Builder
+	for _, id := range ids {
+		b.WriteString("event: job\ndata: " + strconv.Itoa(id) + "\n\n")
+	}
+	return b.String()
+}
+
 // serveEvents answers GET /events: a text/event-stream with "changed" and the
 // screens whose data changed, a heartbeat every heartbeatEvery, and
 // "closed" when a newer client took this one's place. The query names the
 // page's screen (screen=<id>) and an open detail (detail=1), so tmux is
-// read only for those that show it.
+// read only for those that show it. "event: job" with a job's number says
+// that job printed or ended.
 func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodHead { // the headers only: no stream to hold open
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -297,6 +329,13 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 	defer unsubscribe()
 	hb, stopHB := s.events.tick(heartbeatEvery)
 	defer stopHB()
+	// A job's output and end are "event: job" with its number only.
+	var jobs <-chan run.JobEvent
+	if s.d.Runner != nil {
+		ch, stop := s.d.Runner.Subscribe()
+		defer stop()
+		jobs = ch
+	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
@@ -328,6 +367,12 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			msg = "event: changed\ndata: " + string(data) + "\n\n"
+		case ev, ok := <-jobs:
+			if !ok {
+				jobs = nil
+				continue
+			}
+			msg = jobEvents(ev, jobs)
 		case <-hb:
 			msg = ": hb\n\n"
 		}

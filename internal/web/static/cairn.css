@@ -121,6 +121,8 @@ pre.code.wrap{white-space:pre-wrap;overflow-wrap:anywhere}
 .kv{display:grid;grid-template-columns:150px minmax(0,1fr);gap:6px 14px;font-size:13px;margin:0}
 .kv dt{color:var(--muted)} .kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .lines p{overflow-wrap:anywhere}
+.steps{margin:0;padding-left:18px}.steps li{overflow-wrap:anywhere;margin:2px 0}
+.refuse{padding:10px 14px;border-left:3px solid var(--crit);background:var(--crit-soft)}
 .checks{list-style:none;margin:0;padding:0}
 .checks li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;align-items:baseline;padding:10px 14px;border-bottom:1px solid var(--line2)}
 .checks li:last-child{border-bottom:0}

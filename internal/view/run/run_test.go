@@ -361,6 +361,29 @@ func TestOneJobAtATime(t *testing.T) {
 	wait(t, f.r, j2.ID, 10*time.Second)
 }
 
+// TestCancelJobOnlyThatJob: CancelJob interrupts job id only while it is
+// the running one; an ended or other job is left alone.
+func TestCancelJobOnlyThatJob(t *testing.T) {
+	f := newFixture(t, "sleep", "web")
+	j, err := f.r.Start(context.Background(), []string{"apply"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.CancelJob(j.ID + 1); !errors.Is(err, ErrNoJob) {
+		t.Fatalf("other id: %v", err)
+	}
+	if got, _ := f.r.Job(j.ID); got.Done {
+		t.Fatal("cancelled by another id")
+	}
+	if err := f.r.CancelJob(j.ID); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, f.r, j.ID, 10*time.Second)
+	if err := f.r.CancelJob(j.ID); !errors.Is(err, ErrNoJob) {
+		t.Fatalf("ended job: %v", err)
+	}
+}
+
 func TestCancelSendsSIGINTToGroup(t *testing.T) {
 	f := newFixture(t, "sleep-until-int", "ui")
 	events, stop := f.r.Subscribe()

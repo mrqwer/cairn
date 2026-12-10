@@ -149,9 +149,8 @@ func (f *form) argv() []string {
 	if !f.newTask {
 		return f.act.WithFlag(f.fields[0].choice()).Argv
 	}
-	argv := append([]string(nil), f.act.Argv...)
-	return append(argv, "--project", f.fields[fieldProject].choice(), "--tool", f.fields[fieldTool].choice(),
-		f.fields[fieldCheckout].choice(), "--", ui.SafeLine(f.fields[fieldTitle].value))
+	return f.act.WithNewTask(f.fields[fieldProject].choice(), f.fields[fieldTool].choice(),
+		f.fields[fieldCheckout].choice(), f.fields[fieldTitle].value).Argv
 }
 
 // submit is Enter: the completed action runs, or the form says what is

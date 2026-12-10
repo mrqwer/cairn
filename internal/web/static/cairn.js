@@ -70,9 +70,10 @@
   // swap no key asked for (live=1) runs no staleness check (spec §9).
   function fragURL(keepFetch, live) {
     var u = new URL(location.href);
+    var m = main();
     if (!keepFetch) { u.searchParams.delete('fetch'); }
     u.searchParams.delete('wait');
-    u.searchParams.set('frag', 'main');
+    u.searchParams.set('frag', (m && m.dataset.frag) || 'main');
     if (live) { u.searchParams.set('live', '1'); }
     return u.pathname + u.search;
   }
@@ -83,8 +84,12 @@
   }
 
   // A page of an on-demand load (doctor, host, usage: fetch=1) shows a
-  // result that only an explicit run replaces: it is never refreshed.
-  function onDemand() { return new URL(location.href).searchParams.get('fetch') === '1'; }
+  // result that only an explicit run replaces, and an action's preview
+  // (data-frozen) is what its confirmation runs: neither is refreshed.
+  function onDemand() {
+    var m = main();
+    return new URL(location.href).searchParams.get('fetch') === '1' || !!(m && m.dataset.frozen);
+  }
 
   // The focus inside <main> survives a swap: the element with the same
   // id, else the same action key, data key or link in the new <main>.
@@ -199,6 +204,11 @@
       var m = main();
       if (m && Array.isArray(screens) && screens.indexOf(m.dataset.screen) >= 0) { dirty = true; flush(); }
     });
+    // A job page follows its job: "job" names the job that printed.
+    es.addEventListener('job', function (ev) {
+      var m = main();
+      if (m && m.dataset.job && m.dataset.job === String(ev.data)) { dirty = true; flush(); }
+    });
     es.addEventListener('closed', function () { evicted = true; es.close(); startPolling(); });
   }
 
@@ -309,10 +319,12 @@
   var keyRun = {};
   keyTable.forEach(function (row) { row.keys.forEach(function (k) { keyRun[k] = row; }); });
 
-  // A screen action's key shows its command as a click on Copy does (in
-  // U3 nothing runs from a page).
+  // A screen action's key opens its preview when the web runs it, else
+  // shows its command as a click on Copy does.
   function actionKey(k) {
     var items = all('#main [data-action-key]').filter(function (li) { return li.dataset.actionKey === k; });
+    var run = items.length && items[0].querySelector('a[data-run]');
+    if (run) { location.href = run.href; return true; }
     var btn = items.length && items[0].querySelector('[data-copy]');
     if (!btn) { return false; }
     btn.focus();

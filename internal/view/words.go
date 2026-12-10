@@ -239,7 +239,7 @@ const (
 	WebShowOnly    = "Run it in a terminal"
 	WebLogHide     = "hide"
 	WebLogShow     = "show"
-	WebLogEmpty    = "Commands you copy are listed here. Nothing runs from this page yet."
+	WebLogEmpty    = "Commands you copy are listed here."
 	WebTheme       = "Theme"
 	WebBack        = "← Back"
 	WebFilter      = "Filter"
@@ -254,6 +254,65 @@ const (
 	WebAPIFix      = "GET /api/v1/ one of: status, plan?project=, tasks, conversations?archived=1, usage?by=, " +
 		"knowledge?q=, config/status, config/diff, history?limit=, doctor?scope=, host/plan, settings"
 )
+
+// Wording of the web's actions (spec §6, §8.4): the preview page, its
+// refusals and the job page.
+const (
+	// WebRun is the link that opens an action's preview, and the button
+	// of the preview that runs it.
+	WebRun = "Run…"
+	// WebRunConfirm is the preview's run button.
+	WebRunConfirm = "Run it"
+	// WebPreviewOf heads the rendered preview: the command that printed it.
+	WebPreviewOf = "What it would do"
+	// WebRunsCommand heads the exact command the run button runs.
+	WebRunsCommand = "Runs"
+	// WebFillIn heads the form that completes an action (title, mode).
+	WebFillIn = "Fill in, then preview"
+	// WebPreviewButton submits that form: a GET that shows the preview.
+	WebPreviewButton = "Preview"
+	// WebPlanChanged refuses a confirmation whose preview is not the one
+	// shown now, was never shown, or already ran.
+	WebPlanChanged = "The plan changed; review it again"
+	// WebConfirmSlug labels the field a not-undoable run needs.
+	WebConfirmSlug = "Type the task slug to confirm"
+	// WebConfirmWrong refuses a not-undoable run whose typed slug is not
+	// the task's.
+	WebConfirmWrong = "The typed slug is not the task's; nothing ran"
+	// WebNotUndoable marks a step that cannot be undone.
+	WebNotUndoable = "not undoable"
+	// WebPreviewFailed replaces the run button when the preview command
+	// failed: there is nothing reviewed to run.
+	WebPreviewFailed = "The preview failed, so nothing can run from it; run the command in a terminal"
+	// WebNoRunner answers an action on a server that cannot run cairn.
+	WebNoRunner = "cairn web cannot run commands here; run the command in a terminal"
+	// WebUnknownAction answers an action id the web does not run.
+	WebUnknownAction = "cairn web does not run this action; run it in a terminal"
+	// WebJobTitle heads a job page.
+	WebJobTitle = "Job"
+	// WebJobRunning is a job's word until it exits.
+	WebJobRunning = "running"
+	// WebJobCancel is the button that interrupts a running job.
+	WebJobCancel = "Stop after this step"
+	// WebJobEmpty stands in for a job that printed nothing yet.
+	WebJobEmpty = "No output yet."
+	// WebTrustTitle heads the trust preview of an Agent config item.
+	WebTrustTitle = "Trust (approved on a terminal only)"
+	// WebLoss and the rest head the lists of a finish preview.
+	WebLoss, WebBlocked, WebUnmerged, WebUnpushed, WebChangedFiles = "Would lose", "Blocked", "Not merged", "Not pushed", "Changed files"
+)
+
+// WebFinishRefused replaces the run button of a finish that would lose
+// work or is blocked: the CLI keeps --force to a terminal.
+func WebFinishRefused(slug, mode string) string {
+	return "This would lose work or is blocked; run cairn task finish " + QuoteArgv([]string{slug}) + " --" + mode + " in a terminal"
+}
+
+// WebTrustWhere says where a trust is approved.
+func WebTrustWhere(cmd string) string { return "Approve it on a terminal: " + cmd }
+
+// WebBadParam refuses a parameter of an action (400).
+func WebBadParam(name, why string) string { return "parameter " + name + ": " + why }
 
 // WebPageTitle is the browser title of a page: "Workspaces · cairn".
 func WebPageTitle(title string) string { return title + " · " + Brand }

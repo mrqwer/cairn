@@ -343,6 +343,18 @@ func (r *Runner) Cancel() error {
 	return syscall.Kill(-r.pgid, syscall.SIGINT)
 }
 
+// CancelJob is Cancel for job id only: ErrNoJob unless id is the job
+// running now (a web page's cancel names its job, which may have ended
+// while another started).
+func (r *Runner) CancelJob(id int) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.running == nil || r.running.ID != id || r.pgid == 0 {
+		return ErrNoJob
+	}
+	return syscall.Kill(-r.pgid, syscall.SIGINT)
+}
+
 // Subscribe follows every job's lines and ends. A subscriber too slow to
 // keep up misses lines (Job has them all) but never a Done event. Call
 // the returned func to stop; it closes the channel.

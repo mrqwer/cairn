@@ -613,14 +613,15 @@ var (
 		"div": true, "nav": true, "a": true, "span": true, "button": true, "main": true, "section": true, "header": true,
 		"p": true, "h1": true, "h3": true, "form": true, "label": true, "input": true, "table": true, "thead": true, "tbody": true,
 		"tr": true, "th": true, "td": true, "ul": true, "li": true, "pre": true, "code": true, "details": true, "summary": true,
-		"dl": true, "dt": true, "dd": true, "small": true, "svg": true, "ellipse": true}
+		"dl": true, "dt": true, "dd": true, "small": true, "svg": true, "ellipse": true, "select": true, "option": true}
 	allowedAttrs = map[string]bool{"lang": true, "charset": true, "name": true, "content": true, "rel": true, "href": true, "type": true,
 		"src": true, "defer": true, "class": true, "aria-label": true, "data-key": true, "aria-current": true, "id": true, "hidden": true,
 		"data-hide": true, "data-show": true, "role": true, "data-show-prefix": true, "data-placeholder": true, "data-screen": true,
 		"aria-busy": true, "aria-live": true, "data-back": true, "data-refresh": true, "data-copy": true, "data-copied": true,
 		"data-wait": true, "data-action-key": true, "method": true, "action": true, "for": true, "value": true, "autocomplete": true, "scope": true,
 		"aria-pressed": true, "aria-selected": true, "xmlns": true, "viewbox": true, "fill": true, "aria-hidden": true,
-		"focusable": true, "cx": true, "cy": true, "rx": true, "ry": true, "opacity": true}
+		"focusable": true, "cx": true, "cy": true, "rx": true, "ry": true, "opacity": true,
+		"autofocus": true, "data-run": true, "data-frozen": true, "data-job": true, "data-frag": true, "data-running": true}
 )
 
 func TestContentCorpusHTML(t *testing.T) {
