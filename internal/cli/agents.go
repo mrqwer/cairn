@@ -833,7 +833,12 @@ func resumeHere(cmd *cobra.Command, e *agentsEnv, c conv.Conversation, dir strin
 		return err
 	}
 	if os.Getenv("TMUX") != "" {
-		argv := []string{"new-window", "-c", dir, "--", agentSelf(), "agents", "pane", c.ID, "--now", "--dir", dir}
+		// -c is expanded as a format; the command's argv only needs a
+		// trailing ';' escaped (as internal/tmux does for panes).
+		argv := []string{"new-window", "-c", tmux.EscFormat(dir), "--"}
+		for _, a := range []string{agentSelf(), "agents", "pane", c.ID, "--now", "--dir", dir} {
+			argv = append(argv, tmux.EscSemi(a))
+		}
 		if out, err := exec.CommandContext(cmd.Context(), "tmux", argv...).CombinedOutput(); err != nil {
 			return fmt.Errorf("tmux new-window: %v: %s", err, ui.SafeLine(strings.TrimSpace(string(out))))
 		}

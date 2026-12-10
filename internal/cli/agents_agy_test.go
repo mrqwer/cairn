@@ -184,3 +184,43 @@ func TestAgentsResumeWithoutProjectInTmux(t *testing.T) {
 		t.Fatalf("windows:\n%s", wins)
 	}
 }
+
+// A directory name with tmux format syntax is passed literally: no
+// command runs and the window opens in that directory.
+func TestAgentsResumeTmuxEscapesFormats(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("no tmux")
+	}
+	dir, _, _ := agentsTestEnv(t)
+	work := t.TempDir()
+	sock := filepath.Join(t.TempDir(), "s")
+	tm := func(args ...string) string {
+		c := exec.Command("tmux", append([]string{"-S", sock, "-f", "/dev/null"}, args...)...)
+		c.Dir = work
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %v: %v %s", args, err, out)
+		}
+		return string(out)
+	}
+	tm("new-session", "-d", "-s", "priv", "-c", work, "sleep 30")
+	tm("set-option", "-g", "remain-on-exit", "on")
+	t.Cleanup(func() { _ = exec.Command("tmux", "-S", sock, "kill-server").Run() })
+	t.Setenv("TMUX", sock+",1,0")
+	odd := filepath.Join(work, "a b #(touch PWNED) #{session_name}")
+	if err := os.MkdirAll(odd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	putConv(t, dir, conv.Conversation{ID: conv.NewID(findT0, nil), Tool: "fake", NativeID: nativeUUID(10), Cwd: odd,
+		LaunchArgv: []string{"fake"}, State: conv.StateStopped, StateSource: conv.SourceNative, CreatedAt: findT0, LastActivityAt: findT0})
+	mustRun(t, "", "agents", "resume", onlyConv(t, dir).ID)
+	time.Sleep(300 * time.Millisecond)
+	for _, d := range []string{work, odd, dir} {
+		if _, err := os.Stat(filepath.Join(d, "PWNED")); err == nil {
+			t.Fatalf("format command ran (PWNED in %s)", d)
+		}
+	}
+	if wins := tm("list-windows", "-t", "priv", "-F", "#{pane_start_path}"); !strings.Contains(wins, odd+"\n") {
+		t.Fatalf("windows:\n%s", wins)
+	}
+}

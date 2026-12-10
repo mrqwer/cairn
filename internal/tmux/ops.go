@@ -466,3 +466,11 @@ func (c Client) SessionIDByKey(ctx context.Context, key string) (string, bool, e
 	}
 	return "", false, nil
 }
+
+// EscFormat escapes a value tmux expands as a format (-c, -n, -s) for
+// callers outside this package.
+func EscFormat(s string) string { return escFormat(s) }
+
+// EscSemi escapes a trailing ';' of a pane argv element for callers
+// outside this package.
+func EscSemi(s string) string { return escSemi(s) }
