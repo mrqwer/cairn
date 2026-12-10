@@ -38,16 +38,30 @@ type CleanStep struct {
 	Cmd    []string `json:"cmd,omitempty"`
 	Remove []string `json:"remove,omitempty"`
 	Bytes  int64    `json:"bytes"`
+
+	// root is the identity of the rule's root recorded by Plan; Run
+	// refuses to remove anything when it no longer matches.
+	root rootID
+}
+
+// rootID identifies an opened root directory.
+type rootID struct {
+	path          string
+	dev, ino, mnt uint64
 }
 
 // Cleaner plans and runs the disk-clean job.
 type Cleaner struct {
-	Cfg      config.Disk
-	Home     string
-	Runner   execx.Runner
-	LookPath func(string) (string, error)
-	Walker   Walker
-	Now      func() time.Time
+	Cfg  config.Disk
+	Home string
+	// CacheHome is $XDG_CACHE_HOME as set (no app suffix), Projects the
+	// workspace project roots; both feed config.CacheRoots.
+	CacheHome string
+	Projects  []string
+	Runner    execx.Runner
+	LookPath  func(string) (string, error)
+	Walker    Walker
+	Now       func() time.Time
 }
 
 func (c Cleaner) now() time.Time {
@@ -125,33 +139,21 @@ func (c Cleaner) planContainers(ctx context.Context) ([]CleanStep, []string) {
 	return steps, nil
 }
 
-// cleanRoot expands a declared path and refuses anything that is not a
-// clean absolute path strictly below home's parent level: "/", home itself,
-// relative or unclean paths.
+// cleanRoot resolves a declared cache path through config.CacheRoots: no
+// symlink below home, strictly inside home or the cache directory, clear
+// of secrets, keyrings, config and project roots.
 func (c Cleaner) cleanRoot(p string) (string, error) {
-	switch {
-	case p == "~":
-		p = c.Home
-	case strings.HasPrefix(p, "~/"):
-		p = c.Home + "/" + p[2:]
-	}
-	if !filepath.IsAbs(p) || filepath.Clean(p) != p {
-		return "", errors.New("path must be absolute and clean")
-	}
-	if p == "/" || p == filepath.Clean(c.Home) {
-		return "", errors.New("refusing home or / as a cache path")
-	}
-	return p, nil
+	return config.CacheRoots{Home: c.Home, CacheHome: c.CacheHome, Projects: c.Projects}.Check(p)
 }
 
-// rootFor returns the declared root of a rule, from config (never from the
+// rootFor returns the resolved root of a rule, from config (never from the
 // step), so a step cannot widen what Run may delete.
 func (c Cleaner) rootFor(rule string) (string, error) {
 	if rule == RuleTrash {
 		if !c.Cfg.Trash.Empty {
 			return "", errors.New("trash emptying is not enabled")
 		}
-		return c.trashDir(), nil
+		return c.trashDir()
 	}
 	if name, ok := strings.CutPrefix(rule, cacheRulePrefix); ok {
 		for _, cc := range c.Cfg.Caches {
@@ -161,6 +163,58 @@ func (c Cleaner) rootFor(rule string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("unknown rule %q", rule)
+}
+
+// openRoot opens the resolved path from "/" one component at a time with
+// O_NOFOLLOW, so no symlink anywhere on the way is followed.
+func openRoot(path string) (int, rootID, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return -1, rootID{}, errors.New("unclean root")
+	}
+	fd, err := unix.Open("/", dirFlags, 0)
+	if err != nil {
+		return -1, rootID{}, err
+	}
+	for _, comp := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		if comp == "" {
+			continue
+		}
+		nfd, err := unix.Openat(fd, comp, dirFlags, 0)
+		_ = unix.Close(fd)
+		if err != nil {
+			return -1, rootID{}, err
+		}
+		fd = nfd
+	}
+	id, err := fdID(fd)
+	if err != nil {
+		_ = unix.Close(fd)
+		return -1, rootID{}, err
+	}
+	id.path = path
+	return fd, id, nil
+}
+
+func fdID(fd int) (rootID, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return rootID{}, err
+	}
+	m, err := mntID(fd, "")
+	if err != nil {
+		return rootID{}, err
+	}
+	return rootID{dev: uint64(st.Dev), ino: st.Ino, mnt: m}, nil //nolint:unconvert // Dev is not uint64 on every platform
+}
+
+// identify records the identity of a resolved root for Run.
+func identify(path string) (rootID, error) {
+	fd, id, err := openRoot(path)
+	if err != nil {
+		return rootID{}, err
+	}
+	_ = unix.Close(fd)
+	return id, nil
 }
 
 func (c Cleaner) planCache(cc config.Cache) (*CleanStep, string) {
@@ -174,8 +228,15 @@ func (c Cleaner) planCache(cc config.Cache) (*CleanStep, string) {
 	if _, err := os.Lstat(root); errors.Is(err, fs.ErrNotExist) {
 		return nil, "" // nothing to trim
 	}
+	id, err := identify(root)
+	if err != nil {
+		return nil, err.Error()
+	}
 	files, err := c.Walker.Files(root)
-	if err != nil && !errors.Is(err, ErrWalkLimit) {
+	if errors.Is(err, ErrWalkLimit) {
+		return nil, "walk limit reached, not trimmed"
+	}
+	if err != nil {
 		return nil, err.Error()
 	}
 	var total int64
@@ -192,7 +253,7 @@ func (c Cleaner) planCache(cc config.Cache) (*CleanStep, string) {
 		return files[i].Path < files[j].Path
 	})
 	target := cc.Max.Bytes * 9 / 10
-	s := &CleanStep{Rule: cacheRulePrefix + cc.Name, Desc: fmt.Sprintf("trim %s (%d bytes) to 90%% of %s, oldest first", cc.Path, total, cc.Max)}
+	s := &CleanStep{root: id, Rule: cacheRulePrefix + cc.Name, Desc: fmt.Sprintf("trim %s (%d bytes) to 90%% of %s, oldest first", cc.Path, total, cc.Max)}
 	for _, f := range files {
 		if total <= target {
 			break
@@ -204,14 +265,32 @@ func (c Cleaner) planCache(cc config.Cache) (*CleanStep, string) {
 	return s, ""
 }
 
-func (c Cleaner) trashDir() string { return filepath.Join(c.Home, ".local/share/Trash") }
+func (c Cleaner) trashDir() (string, error) {
+	return config.CacheRoots{Home: c.Home}.Check("~/.local/share/Trash")
+}
+
+// trashName reports whether base is one plain path element: not empty,
+// no "/", and not made of dots only (".", "..", "...").
+func trashName(base string) bool {
+	return base != "" && !strings.Contains(base, "/") && strings.Trim(base, ".") != ""
+}
 
 // planTrash pairs files/<x> with info/<x>.trashinfo older than the age. A
 // trashed directory is listed in post-order; one that holds another device
 // or is past the walk limits is left alone. An info file whose entry is
 // already gone is removed alone.
 func (c Cleaner) planTrash() (*CleanStep, string) {
-	dir := c.trashDir()
+	dir, err := c.trashDir()
+	if err != nil {
+		return nil, err.Error()
+	}
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil, ""
+	}
+	id, err := identify(dir)
+	if err != nil {
+		return nil, err.Error()
+	}
 	infoDir := filepath.Join(dir, "info")
 	names, err := readNames(infoDir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -222,10 +301,10 @@ func (c Cleaner) planTrash() (*CleanStep, string) {
 	}
 	sort.Strings(names)
 	cutoff := c.now().Add(-c.Cfg.Trash.Age.Duration)
-	s := &CleanStep{Rule: RuleTrash, Desc: "empty trash entries deleted before " + cutoff.Format(time.DateOnly)}
+	s := &CleanStep{root: id, Rule: RuleTrash, Desc: "empty trash entries deleted before " + cutoff.Format(time.DateOnly)}
 	for _, n := range names {
 		base, ok := strings.CutSuffix(n, ".trashinfo")
-		if !ok || base == "" {
+		if !ok || !trashName(base) {
 			continue
 		}
 		info := filepath.Join(infoDir, n)
@@ -238,6 +317,9 @@ func (c Cleaner) planTrash() (*CleanStep, string) {
 			continue
 		}
 		f := filepath.Join(dir, "files", base)
+		if filepath.Dir(f) != filepath.Join(dir, "files") {
+			continue
+		}
 		fi, err := os.Lstat(f)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -337,8 +419,16 @@ func (c Cleaner) runStep(ctx context.Context, s CleanStep) (freed int64, skipped
 	if err != nil {
 		return 0, 0, err
 	}
-	if _, err := rootInfo(root); err != nil {
-		return 0, 0, err
+	if s.root.path == "" || s.root.path != root {
+		return 0, 0, errors.New("root not recorded by plan or changed since")
+	}
+	rfd, id, err := openRoot(root)
+	if err != nil {
+		return 0, 0, fmt.Errorf("open root: %w", err)
+	}
+	defer func() { _ = unix.Close(rfd) }()
+	if id != s.root {
+		return 0, 0, errors.New("root changed since plan (device, inode or mount)")
 	}
 	trash := s.Rule == RuleTrash
 	for _, p := range s.Remove {
@@ -348,12 +438,16 @@ func (c Cleaner) runStep(ctx context.Context, s CleanStep) (freed int64, skipped
 		if trash && filepath.Dir(p) == filepath.Join(root, "info") {
 			// Keep the info while its entry is still there.
 			base := strings.TrimSuffix(filepath.Base(p), ".trashinfo")
+			if !trashName(base) {
+				skipped++
+				continue
+			}
 			if _, err := os.Lstat(filepath.Join(root, "files", base)); !errors.Is(err, fs.ErrNotExist) {
 				skipped++
 				continue
 			}
 		}
-		n, err := removeUnder(root, p, trash)
+		n, err := removeUnder(rfd, id, p, trash)
 		if err != nil {
 			skipped++
 			continue
@@ -368,40 +462,53 @@ func firstLine(b []byte) string {
 	return l
 }
 
-// removeUnder removes p, which must be strictly below root, walking from
-// root one directory at a time with O_NOFOLLOW so that no symlink is
-// followed, and checking that every directory and p itself are on the
-// root's device.
-// Only regular files are removed, plus (when trash) symlinks themselves and
-// empty directories. It returns the bytes freed.
-func removeUnder(root, p string, trash bool) (int64, error) {
+const dirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+
+// sameMount checks that fd (opened as name under parent) is on the root's
+// device and mount.
+func sameMount(parent, fd int, name string, id rootID) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	m1, err1 := mntID(fd, "")
+	m2, err2 := mntID(parent, name)
+	if uint64(st.Dev) != id.dev || err1 != nil || err2 != nil || m1 != id.mnt || m2 != id.mnt { //nolint:unconvert // Dev is not uint64 on every platform
+		return errors.New("other device or mount")
+	}
+	return nil
+}
+
+// removeUnder removes p, which must be strictly below the opened root,
+// descending from rfd one directory at a time with O_NOFOLLOW and checking
+// every directory and p against the root's device and mount id. Only
+// regular files are removed, plus (when trash) symlinks themselves and
+// empty directories. It returns the bytes freed; a file with other hard
+// links frees nothing.
+func removeUnder(rfd int, id rootID, p string, trash bool) (int64, error) {
 	if !filepath.IsAbs(p) || filepath.Clean(p) != p {
 		return 0, errors.New("unclean path")
 	}
-	rel, err := filepath.Rel(root, p)
+	rel, err := filepath.Rel(id.path, p)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
 		return 0, errors.New("outside root")
 	}
 	parts := strings.Split(rel, "/")
-	const dirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
-	fd, err := unix.Open(root, dirFlags, 0)
+	fd, err := unix.Dup(rfd)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = unix.Close(fd) }()
-	dev, err := fdDev(fd)
-	if err != nil {
-		return 0, err
-	}
 	for _, d := range parts[:len(parts)-1] {
 		nfd, err := unix.Openat(fd, d, dirFlags, 0)
 		if err != nil {
 			return 0, err
 		}
+		merr := sameMount(fd, nfd, d, id)
 		_ = unix.Close(fd)
 		fd = nfd
-		if d, err := fdDev(fd); err != nil || d != dev {
-			return 0, errors.New("other device")
+		if merr != nil {
+			return 0, merr
 		}
 	}
 	leaf := parts[len(parts)-1]
@@ -409,12 +516,16 @@ func removeUnder(root, p string, trash bool) (int64, error) {
 	if err := unix.Fstatat(fd, leaf, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return 0, err
 	}
-	if uint64(st.Dev) != dev { //nolint:unconvert // Dev is not uint64 on every platform
-		return 0, errors.New("other device")
+	if m, err := mntID(fd, leaf); uint64(st.Dev) != id.dev || err != nil || m != id.mnt { //nolint:unconvert // Dev is not uint64 on every platform
+		return 0, errors.New("other device or mount")
 	}
 	switch st.Mode & unix.S_IFMT {
 	case unix.S_IFREG:
-		return st.Size, unix.Unlinkat(fd, leaf, 0)
+		freed := st.Size
+		if st.Nlink > 1 {
+			freed = 0
+		}
+		return freed, unix.Unlinkat(fd, leaf, 0)
 	case unix.S_IFLNK:
 		if trash {
 			return 0, unix.Unlinkat(fd, leaf, 0)
@@ -425,12 +536,4 @@ func removeUnder(root, p string, trash bool) (int64, error) {
 		}
 	}
 	return 0, errors.New("not a regular file")
-}
-
-func fdDev(fd int) (uint64, error) {
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		return 0, err
-	}
-	return uint64(st.Dev), nil //nolint:unconvert // Dev is not uint64 on every platform
 }

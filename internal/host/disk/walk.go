@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // ErrWalkLimit is returned with a partial result when a walk stops at its
@@ -28,8 +30,27 @@ var devOf = func(fi fs.FileInfo) uint64 {
 	return 0
 }
 
+// mntID reports the mount id of name relative to dirfd without following a
+// symlink (name "" means dirfd itself). A same-filesystem bind mount has
+// the root's st_dev but its own mount id. It is a seam for tests; 0 means
+// the kernel does not report mount ids.
+var mntID = func(dirfd int, name string) (uint64, error) {
+	flags := unix.AT_SYMLINK_NOFOLLOW
+	if name == "" {
+		flags |= unix.AT_EMPTY_PATH
+	}
+	var stx unix.Statx_t
+	if err := unix.Statx(dirfd, name, flags, unix.STATX_MNT_ID, &stx); err != nil {
+		return 0, err
+	}
+	if stx.Mask&unix.STATX_MNT_ID == 0 {
+		return 0, nil
+	}
+	return stx.Mnt_id, nil
+}
+
 // Walker is a bounded walk that never follows symlinks and stays on the
-// root's device. Zero fields mean the defaults.
+// root's mount (device and mount id). Zero fields mean the defaults.
 type Walker struct {
 	MaxEntries int
 	Deadline   time.Time
@@ -77,6 +98,10 @@ func (w Walker) walk(root string) (out []entry, foreign []string, err error) {
 		deadline = time.Now().Add(DefaultWalkTime)
 	}
 	dev := devOf(rfi)
+	mnt, err := mntID(unix.AT_FDCWD, root)
+	if err != nil {
+		return nil, nil, err
+	}
 	n := 0
 	var visit func(dir string) error
 	visit = func(dir string) error {
@@ -95,7 +120,7 @@ func (w Walker) walk(root string) (out []entry, foreign []string, err error) {
 				continue // vanished
 			}
 			if fi.IsDir() {
-				if devOf(fi) != dev {
+				if m, merr := mntID(unix.AT_FDCWD, p); devOf(fi) != dev || merr != nil || m != mnt {
 					foreign = append(foreign, p)
 					continue
 				}

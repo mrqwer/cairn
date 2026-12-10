@@ -166,6 +166,11 @@ func (c *Config) validateDisk() []FieldError {
 	for _, ch := range d.Caches {
 		if e := checkCleanPath("host.disk.cache", ch.Path); e != nil {
 			errs = append(errs, *e)
+		} else if h := os.Getenv("HOME"); h != "" {
+			r := CacheRoots{Home: h, CacheHome: os.Getenv("XDG_CACHE_HOME")}
+			if _, err := r.Check(ch.Path); err != nil {
+				errs = append(errs, FieldError{"host.disk.cache", fmt.Sprintf("%q: %v", ch.Name, err)})
+			}
 		}
 		if ch.Max.Bytes < 0 {
 			errs = append(errs, FieldError{"host.disk.cache", fmt.Sprintf("%q: max is negative", ch.Name)})

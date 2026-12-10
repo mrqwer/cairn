@@ -163,7 +163,7 @@ path = "~/tmp/scratch"
 age = "7d"
 [[host.disk.cache]]
 name = "abs"
-path = "/var/cache/mine"
+path = "~/.cache/mine"
 max = "1G"
 [[host.backup.target]]
 name = "a1"

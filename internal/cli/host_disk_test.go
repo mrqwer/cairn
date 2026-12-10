@@ -141,3 +141,24 @@ func TestDiskCleanRun(t *testing.T) {
 		t.Fatalf("%d events:\n%s", n, b)
 	}
 }
+
+func TestDiskCleanProtectsProjectRoots(t *testing.T) {
+	dir, _ := setupDiskClean(t)
+	proj := "id = \"c\"\nname = \"c\"\nroot = \"~/cache\"\n\n[[windows]]\nkey = \"main\"\nname = \"main\"\n\n[[windows.panes]]\n"
+	if err := os.MkdirAll(filepath.Join(dir, "config/cairn/projects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config/cairn/projects/c.toml"), []byte(proj), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runHost(t, "", "host", "disk-clean", "--run")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if left, _ := os.ReadDir(filepath.Join(dir, "cache")); len(left) != 4 {
+		t.Fatalf("project root trimmed: %d left\n%s", len(left), out)
+	}
+	if !strings.Contains(out, "skipped cache.x") {
+		t.Fatalf("output:\n%s", out)
+	}
+}

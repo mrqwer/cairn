@@ -15,6 +15,7 @@ import (
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/host/disk"
 	"github.com/mrqwer/cairn/internal/host/units"
+	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -47,7 +48,23 @@ func newDiskCleanCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c := disk.Cleaner{Cfg: cfg.Host.Disk, Home: dirs.Home, Runner: diskRunner, LookPath: diskLookPath}
+			// Project roots are protected from cache trims; when they cannot
+			// all be read, nothing is trimmed for real.
+			ps, lerrs, err := workspace.Load(fsx.Root{Dir: "/"}, dirs)
+			if err != nil {
+				return fmt.Errorf("read workspace projects: %w", err)
+			}
+			if run && len(lerrs) > 0 {
+				return fmt.Errorf("read workspace projects: %w (fix it before cleaning)", lerrs[0])
+			}
+			var roots []string
+			for _, p := range ps {
+				if p.Root != "" {
+					roots = append(roots, p.Root)
+				}
+			}
+			c := disk.Cleaner{Cfg: cfg.Host.Disk, Home: dirs.Home, CacheHome: os.Getenv("XDG_CACHE_HOME"), Projects: roots,
+				Runner: diskRunner, LookPath: diskLookPath}
 			ctx := ctxOf(cmd)
 			steps, skipped := c.Plan(ctx)
 			res := diskCleanJSON{Run: run, Steps: steps, Skipped: skipped}

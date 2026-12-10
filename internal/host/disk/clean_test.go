@@ -369,3 +369,144 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+// Review attacks: a symlinked parent, a link to "/", an ancestor of home.
+func TestCacheRootAttacksRefused(t *testing.T) {
+	c, home := cleaner(t)
+	projects := filepath.Join(home, "projects")
+	writeSized(t, filepath.Join(projects, "important.go"), 5000, now0.Add(-day(400)))
+	writeSized(t, filepath.Join(home, ".ssh/id_ed25519"), 5000, now0.Add(-day(400)))
+	rootLike := t.TempDir()
+	writeSized(t, filepath.Join(rootLike, "usr/bin/ls"), 5000, now0.Add(-day(400)))
+	must(t, os.MkdirAll(filepath.Join(home, ".cache"), 0o755))
+	must(t, os.Symlink(home, filepath.Join(home, ".cache/lnk")))
+	must(t, os.Symlink(rootLike, filepath.Join(home, ".cacheroot")))
+	c.Cfg.Caches = []config.Cache{
+		{Name: "lnk", Path: "~/.cache/lnk/projects", Max: config.Size{Bytes: 10}},
+		{Name: "slash", Path: "~/.cacheroot/usr", Max: config.Size{Bytes: 10}},
+		{Name: "parent", Path: filepath.Dir(home), Max: config.Size{Bytes: 10}},
+	}
+	steps, skipped := c.Plan(context.Background())
+	if len(steps) != 0 || len(skipped) != 3 {
+		t.Fatalf("steps %+v skipped %q", steps, skipped)
+	}
+	// Forged steps for the same rules remove nothing either.
+	l, _ := testLog(t)
+	_ = c.Run(context.Background(), []CleanStep{
+		{Rule: "cache.lnk", Remove: []string{filepath.Join(home, ".cache/lnk/projects/important.go"), filepath.Join(projects, "important.go")}},
+		{Rule: "cache.parent", Remove: []string{filepath.Join(home, ".ssh/id_ed25519")}},
+	}, l)
+	for _, p := range []string{filepath.Join(projects, "important.go"), filepath.Join(home, ".ssh/id_ed25519"), filepath.Join(rootLike, "usr/bin/ls")} {
+		if !exists(p) {
+			t.Errorf("%s removed", p)
+		}
+	}
+}
+
+// A cache root swapped between Plan and Run (for a symlink or another
+// directory) is refused.
+func TestRunRefusesSwappedRoot(t *testing.T) {
+	for _, swap := range []string{"symlink", "dir"} {
+		t.Run(swap, func(t *testing.T) {
+			c, home := cleaner(t)
+			cache := filepath.Join(home, "cache")
+			writeSized(t, filepath.Join(cache, "a"), 2000, now0.Add(-day(9)))
+			c.Cfg.Caches = []config.Cache{{Name: "x", Path: "~/cache", Max: config.Size{Bytes: 1000}}}
+			steps, _ := c.Plan(context.Background())
+			if len(steps) != 1 {
+				t.Fatalf("steps = %+v", steps)
+			}
+			other := filepath.Join(home, "other")
+			writeSized(t, filepath.Join(other, "a"), 10, time.Time{})
+			must(t, os.Rename(cache, filepath.Join(home, "moved")))
+			if swap == "symlink" {
+				must(t, os.Symlink(other, cache))
+			} else {
+				must(t, os.Rename(other, cache))
+			}
+			l, _ := testLog(t)
+			if err := c.Run(context.Background(), steps, l); err == nil {
+				t.Fatal("swapped root not refused")
+			}
+			if !exists(filepath.Join(cache, "a")) || !exists(filepath.Join(home, "moved/a")) {
+				t.Fatal("file removed after the root was swapped")
+			}
+		})
+	}
+}
+
+func TestTrashDotNamesRefused(t *testing.T) {
+	c, home := cleaner(t)
+	c.Cfg.Trash.Empty = true
+	freshF, freshI := trashEntry(t, home, "fresh", now0.Add(day(300)), true)
+	for _, n := range []string{".", "..", "...", ""} {
+		p := filepath.Join(home, ".local/share/Trash/info", n+".trashinfo")
+		body := "[Trash Info]\nDeletionDate=2000-01-01T00:00:00\n"
+		must(t, os.WriteFile(p, []byte(body), 0o644))
+	}
+	steps, _ := c.Plan(context.Background())
+	l, _ := testLog(t)
+	_ = c.Run(context.Background(), steps, l)
+	for _, p := range []string{freshF, freshI, filepath.Dir(freshF)} {
+		if !exists(p) {
+			t.Errorf("%s removed", p)
+		}
+	}
+}
+
+func TestBindMountNotEnteredOrRemoved(t *testing.T) {
+	c, home := cleaner(t)
+	cache := filepath.Join(home, "cache")
+	writeSized(t, filepath.Join(cache, "a"), 2000, now0.Add(-day(9)))
+	writeSized(t, filepath.Join(cache, "bind/p"), 2000, now0.Add(-day(99)))
+	real := mntID
+	mntID = func(fd int, name string) (uint64, error) {
+		if filepath.Base(name) == "bind" {
+			return 999999, nil
+		}
+		return real(fd, name)
+	}
+	t.Cleanup(func() { mntID = real })
+	c.Cfg.Caches = []config.Cache{{Name: "x", Path: "~/cache", Max: config.Size{Bytes: 1000}}}
+	steps, _ := c.Plan(context.Background())
+	if len(steps) != 1 || !reflect.DeepEqual(steps[0].Remove, []string{filepath.Join(cache, "a")}) {
+		t.Fatalf("steps = %+v", steps)
+	}
+	// A forged removal inside the bind mount is refused at Run.
+	steps[0].Remove = append(steps[0].Remove, filepath.Join(cache, "bind/p"))
+	l, _ := testLog(t)
+	_ = c.Run(context.Background(), steps, l)
+	if !exists(filepath.Join(cache, "bind/p")) {
+		t.Fatal("file in a bind mount removed")
+	}
+	if exists(filepath.Join(cache, "a")) {
+		t.Fatal("cache file kept")
+	}
+}
+
+func TestHardLinkCountsZeroFreed(t *testing.T) {
+	c, home := cleaner(t)
+	cache := filepath.Join(home, "cache")
+	writeSized(t, filepath.Join(cache, "a"), 2000, now0.Add(-day(9)))
+	must(t, os.Link(filepath.Join(cache, "a"), filepath.Join(home, "elsewhere")))
+	c.Cfg.Caches = []config.Cache{{Name: "x", Path: "~/cache", Max: config.Size{Bytes: 1000}}}
+	steps, _ := c.Plan(context.Background())
+	l, evs := testLog(t)
+	must(t, c.Run(context.Background(), steps, l))
+	if e := evs(); len(e) != 1 || e[0].Data["bytes_freed"] != float64(0) {
+		t.Fatalf("events = %+v", e)
+	}
+}
+
+func TestWalkLimitSkipsTrim(t *testing.T) {
+	c, home := cleaner(t)
+	for i := 0; i < 5; i++ {
+		writeSized(t, filepath.Join(home, "cache", string(rune('a'+i))), 300, now0.Add(-day(9)))
+	}
+	c.Walker = Walker{MaxEntries: 2}
+	c.Cfg.Caches = []config.Cache{{Name: "x", Path: "~/cache", Max: config.Size{Bytes: 100}}}
+	steps, skipped := c.Plan(context.Background())
+	if len(steps) != 0 || len(skipped) != 1 || !strings.Contains(skipped[0], "walk limit reached, not trimmed") {
+		t.Fatalf("steps %+v skipped %q", steps, skipped)
+	}
+}
