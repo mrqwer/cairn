@@ -24,7 +24,7 @@ func TestHostApplyHandoffWebShow(t *testing.T) {
 	f := &viewtest.Fake{Host: hostFixture(), DoctorRes: []view.DoctorResult{
 		{ID: "sleep.swap.present", Title: "Swap file present", Status: "ok", Evidence: "16 GiB at /swapfile"},
 		{ID: "gpu.nvidia.units", Title: "NVIDIA services", Status: "warn", Evidence: "not enabled", Fix: "cairn host apply"}}}
-	s := load(t, f, view.ScreenHost, view.Params{})
+	s := load(t, f, view.ScreenHost, view.Params{Fetch: true})
 	a, ok := actionByID(s.Actions, "host.apply")
 	if !ok || a.Command() != "cairn host apply" || a.Mode != view.ModeHandoff || a.Web != view.ModeShow || a.Key != "a" || a.WebArgv() != nil {
 		t.Fatalf("host apply %+v", a)
@@ -48,16 +48,10 @@ func TestHostApplyHandoffWebShow(t *testing.T) {
 	if len(files) != 1 || files[0].Title != "/etc/systemd/sleep.conf.d/10-cairn.conf" || files[0].Lines[2] != "HibernateDelaySec=15min" {
 		t.Fatalf("files %+v", files)
 	}
-	head := s.Detail.Sections[0]
-	if head.Title != "Files cairn would write" {
+	if head := s.Detail.Sections[0]; head.Title != "Files cairn would write" {
 		t.Fatalf("files header %+v", head)
 	}
-	// Checks run only when asked.
-	if f.Calls("Doctor") != 0 || len(s.Rows) != 0 {
-		t.Fatalf("host checks ran on entry: %d", f.Calls("Doctor"))
-	}
-	s = load(t, f, view.ScreenHost, view.Params{Fetch: true})
-	if f.Calls("Doctor") != 1 || len(s.Rows) != 2 {
+	if f.Calls("Doctor") != 1 || f.Calls("HostPlan") != 1 || len(s.Rows) != 2 {
 		t.Fatalf("checks %+v", s.Rows)
 	}
 	r := s.Rows[1]
@@ -66,11 +60,43 @@ func TestHostApplyHandoffWebShow(t *testing.T) {
 	}
 }
 
+// TestHostNoProbeWithoutFetch: the host plan detects the machine and runs
+// the sleep checks, so on a plain load (a poller's reload) neither it nor
+// the checks run: the sleep policy comes from the settings, and no file or
+// blocker is shown until the user asks.
+func TestHostNoProbeWithoutFetch(t *testing.T) {
+	h := hostFixture()
+	h.Blockers = []string{"Swap file present — cairn host swap"}
+	f := &viewtest.Fake{Host: h, DoctorRes: []view.DoctorResult{{ID: "sleep.x", Title: "X", Status: "CRIT"}},
+		SettingList: []view.SettingJSON{{Key: "host.sleep.hibernate_after", Value: "15min"}, {Key: "knowledge.root", Value: "~/n"}}}
+	s := load(t, f, view.ScreenHost, view.Params{})
+	if f.Calls("HostPlan") != 0 || f.Calls("Doctor") != 0 {
+		t.Fatalf("probes ran without fetch: plan %d doctor %d", f.Calls("HostPlan"), f.Calls("Doctor"))
+	}
+	if len(s.Problems) != 0 || len(s.Rows) != 0 || s.Empty != "Checks have not run in this session. Run them: cairn doctor host" {
+		t.Fatalf("screen without fetch %+v", s)
+	}
+	if s.Detail == nil || len(s.Detail.Fields) != 1 || s.Detail.Fields[0] != (view.Field{Label: "host.sleep.hibernate_after", Value: "15min"}) {
+		t.Fatalf("sleep policy %+v", s.Detail)
+	}
+	for _, sec := range s.Detail.Sections {
+		if sec.Code {
+			t.Fatalf("files shown without fetch: %+v", sec)
+		}
+	}
+	if s.Detail.Sections[0].Lines[0] != "The files depend on this machine; they are worked out when the checks run. See them: cairn host plan" {
+		t.Fatalf("files note %+v", s.Detail.Sections[0])
+	}
+	if a, ok := actionByID(s.Actions, "host.apply"); !ok || a.Mode != view.ModeHandoff {
+		t.Fatalf("apply %+v", a)
+	}
+}
+
 func TestHostBlockersAreProblems(t *testing.T) {
 	h := hostFixture()
 	h.Blockers = []string{"Swap file present — cairn host swap"}
 	h.Stale = true
-	s := load(t, &viewtest.Fake{Host: h}, view.ScreenHost, view.Params{})
+	s := load(t, &viewtest.Fake{Host: h}, view.ScreenHost, view.Params{Fetch: true})
 	var msgs []string
 	for _, p := range s.Problems {
 		msgs = append(msgs, p.Msg+" | "+p.Fix)

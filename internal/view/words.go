@@ -40,14 +40,15 @@ const (
 	ConfigEmpty    = "No config items. Add one to the hub, or import what your tools have: cairn config adopt"
 	DiffTitle      = "Diff"
 
-	HostSubtitle     = "Optional. Makes a Linux laptop survive closing the lid and an empty battery: suspend first, hibernate later, refuse when hibernation cannot work."
-	SleepPolicyTitle = "Sleep policy"
-	HostFilesTitle   = "Files cairn would write"
-	HostFilesNote    = "needs root, run in a terminal"
-	HostNoFiles      = "Nothing to write. The files are in place."
-	HostChecksNotRun = "Checks have not run in this session. Run them: cairn doctor host"
-	HostStale        = "root's saved copy of your settings is out of date"
-	HostRefused      = "hibernation will be refused at sleep entry until: "
+	HostSubtitle       = "Optional. Makes a Linux laptop survive closing the lid and an empty battery: suspend first, hibernate later, refuse when hibernation cannot work."
+	SleepPolicyTitle   = "Sleep policy"
+	HostFilesTitle     = "Files cairn would write"
+	HostFilesNote      = "needs root, run in a terminal"
+	HostNoFiles        = "Nothing to write. The files are in place."
+	HostFilesNotLoaded = "The files depend on this machine; they are worked out when the checks run. See them: cairn host plan"
+	HostChecksNotRun   = "Checks have not run in this session. Run them: cairn doctor host"
+	HostStale          = "root's saved copy of your settings is out of date"
+	HostRefused        = "hibernation will be refused at sleep entry until: "
 
 	HistorySubtitle = "Every config change is recorded. Undo restores the file as it was. Undo changes config only; run apply afterwards."
 	HistoryEmpty    = "No config changes recorded yet."
@@ -167,4 +168,10 @@ func knowledgeEmpty(root string) string {
 // undoRegrants is why the web refuses an undo that gives approvals back.
 func undoRegrants(id string, items []string) string {
 	return "Undoing this gives approvals back (" + strings.Join(items, ", ") + "); run cairn undo " + QuoteArgv([]string{id}) + " in a terminal"
+}
+
+// undoRegrantsUnchecked is why the web refuses an undo whose regrants could
+// not be read.
+func undoRegrantsUnchecked(id string) string {
+	return "Whether undoing this gives approvals back could not be checked; run cairn undo " + QuoteArgv([]string{id}) + " in a terminal"
 }

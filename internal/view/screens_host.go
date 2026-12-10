@@ -29,11 +29,29 @@ func checkRow(r DoctorResult) Row {
 }
 
 // hostScreen is the sleep policy (read-only text, as the slider is until
-// U5), the files cairn would write, and the host checks, which probe the
-// machine and so run only when asked (Fetch).
+// U5), the files cairn would write, and the host checks. The plan detects
+// the machine and runs the sleep checks, so the plan, its blockers and the
+// checks load only when asked (Fetch: entry and r, never a poller's
+// reload); without it the sleep policy comes from the settings.
 func hostScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 	s := Screen{ID: ScreenHost, Title: ScreenHost.Title(), Subtitle: HostSubtitle, Columns: []string{"CHECK", "STATE"},
 		LoadedAt: src.Now(), Actions: []Action{hostApplyAction()}}
+	det := &Detail{Title: SleepPolicyTitle, Actions: []Action{hostApplyAction()}}
+	s.Detail = det
+	if !p.Fetch {
+		ss, err := src.Settings(ctx)
+		if err != nil {
+			return failed(s, err, FixSettings)
+		}
+		for _, st := range ss {
+			if strings.HasPrefix(st.Key, "host.sleep.") {
+				det.Fields = append(det.Fields, Field{ui.SafeLine(st.Key), Safe(st.Value)})
+			}
+		}
+		det.Sections = append(det.Sections, Section{Title: HostFilesTitle, Lines: []string{HostFilesNotLoaded}})
+		s.Empty = HostChecksNotRun
+		return s, nil
+	}
 	hp, err := src.HostPlan(ctx)
 	if err != nil {
 		return failed(s, err, FixHost)
@@ -44,7 +62,6 @@ func hostScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 	if hp.Stale {
 		s.Problems = append(s.Problems, Problem{Msg: HostStale, Fix: FixHostApply})
 	}
-	det := &Detail{Title: SleepPolicyTitle, Actions: []Action{hostApplyAction()}}
 	for _, st := range hp.Sleep {
 		det.Fields = append(det.Fields, Field{ui.SafeLine(st.Key), Safe(st.Value)})
 	}
@@ -59,11 +76,6 @@ func hostScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 	}
 	if files == 0 {
 		det.Sections[0].Lines = []string{HostNoFiles}
-	}
-	s.Detail = det
-	if !p.Fetch {
-		s.Empty = HostChecksNotRun
-		return s, nil
 	}
 	rs, err := src.Doctor(ctx, "host")
 	if cancelled(err) {

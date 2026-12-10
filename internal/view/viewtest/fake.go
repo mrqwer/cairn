@@ -49,6 +49,7 @@ type Fake struct {
 	HistErr     error
 	Shown       map[string]view.HistoryShowJSON
 	Regrant     map[string][]string
+	RegrantErr  error
 	DoctorRes   []view.DoctorResult
 	DoctorErr   error
 	SettingList []view.SettingJSON
@@ -201,6 +202,9 @@ func (f *Fake) HistoryShow(ctx context.Context, id string) (view.HistoryShowJSON
 func (f *Fake) Regrants(ctx context.Context, ids []string) (map[string][]string, error) {
 	if err := f.enter(ctx, "Regrants"); err != nil {
 		return nil, err
+	}
+	if f.RegrantErr != nil {
+		return nil, f.RegrantErr
 	}
 	out := map[string][]string{}
 	for _, id := range ids {

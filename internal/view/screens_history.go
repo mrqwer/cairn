@@ -23,11 +23,16 @@ func absTime(t time.Time) string {
 
 // undoAction undoes event id. One that gives approvals back (regrants) is
 // asked about by the CLI on a terminal, so the TUI hands off and the web
-// refuses, as the CLI refuses without a terminal.
-func undoAction(id string, regrants []string) Action {
+// refuses, as the CLI refuses without a terminal; so does one whose
+// regrants could not be checked (unchecked).
+func undoAction(id string, regrants []string, unchecked bool) Action {
 	a := Action{ID: "history.undo", Label: "Undo", Key: "u", Argv: []string{"undo", id}, Mode: ModeRun, Web: ModeConfirm,
 		Preview: []string{"history", "show", id, "--json"}}
-	if len(regrants) > 0 {
+	switch {
+	case unchecked:
+		a.Mode = ModeHandoff
+		a.WebDisabled = undoRegrantsUnchecked(id)
+	case len(regrants) > 0:
 		a.Mode = ModeHandoff
 		a.WebDisabled = undoRegrants(id, regrants)
 	}
@@ -45,10 +50,12 @@ func undoable(e HistoryEvent) bool {
 	return !e.Undone && e.Kind != history.KindUndo && e.Kind != history.KindRestore
 }
 
+// eventActions are the keys of event e; regrants nil means they could not
+// be checked.
 func eventActions(e HistoryEvent, regrants map[string][]string) []Action {
 	var out []Action
 	if undoable(e) {
-		out = append(out, undoAction(e.ID, regrants[e.ID]))
+		out = append(out, undoAction(e.ID, regrants[e.ID], regrants == nil))
 	}
 	return append(out, restoreAction(e.ID))
 }
@@ -81,12 +88,12 @@ func historyScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 			return Screen{}, err
 		}
 		if err != nil {
-			// Unknown regrants: every undo hands off to the CLI, which asks.
+			// Unchecked regrants (nil): every undo hands off to the CLI,
+			// which asks.
 			s.Problems = append(s.Problems, Problem{Msg: "cannot tell which undo gives approvals back: " + Safe(err.Error()), Fix: FixHistory})
+			regrants = nil
+		} else if regrants == nil {
 			regrants = map[string][]string{}
-			for _, id := range ids {
-				regrants[id] = []string{"unknown"}
-			}
 		}
 	}
 	now := src.Now()

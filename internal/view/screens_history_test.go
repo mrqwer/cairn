@@ -1,6 +1,7 @@
 package view_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -100,5 +101,12 @@ func TestUndoRegrantHandoffAndWebDisabled(t *testing.T) {
 	}
 	if f.Calls("Regrants") != 1 {
 		t.Fatalf("regrants calls %d: one batch per load", f.Calls("Regrants"))
+	}
+	// Regrants that cannot be read: hand off, and the web says so.
+	f.RegrantErr = errors.New("history: permission denied")
+	s = load(t, f, view.ScreenHistory, view.Params{})
+	u, _ := actionByID(s.Rows[0].Actions, "history.undo")
+	if u.Mode != view.ModeHandoff || u.WebDisabled != "Whether undoing this gives approvals back could not be checked; run cairn undo 000003 in a terminal" {
+		t.Fatalf("undo with unread regrants %+v", u)
 	}
 }
