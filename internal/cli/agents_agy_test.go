@@ -88,3 +88,47 @@ func TestAgentsAgyImportFindShow(t *testing.T) {
 		t.Fatalf("show:\n%q", out)
 	}
 }
+
+func putConv(t *testing.T, dir string, c conv.Conversation) {
+	t.Helper()
+	if _, err := testStore(dir).InsertNew([]conv.Conversation{c}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A conversation without a project resumes in this terminal: in its
+// known directory, else --cwd, else HOME; never refused. The message says
+// where and how to give it a project.
+func TestAgentsResumeWithoutProject(t *testing.T) {
+	dir, _, tool := agentsTestEnv(t)
+	known := t.TempDir()
+	putConv(t, dir, conv.Conversation{ID: conv.NewID(findT0, nil), Tool: "fake", NativeID: nativeUUID(7), Cwd: known, LaunchArgv: []string{"fake"},
+		State: conv.StateStopped, StateSource: conv.SourceNative, CreatedAt: findT0, LastActivityAt: findT0})
+	c := onlyConv(t, dir)
+
+	out := mustRun(t, "", "agents", "resume", c.ID)
+	if !strings.Contains(out, "no project") || !strings.Contains(out, known) || !strings.Contains(out, "cairn project add") {
+		t.Fatalf("resume:\n%s", out)
+	}
+	log := toolLog(t, tool)
+	if !strings.Contains(log, "resume\n  "+nativeUUID(7)) || !strings.Contains(log, "PWD="+known) {
+		t.Fatalf("tool log:\n%s", log)
+	}
+
+	other := t.TempDir()
+	out = mustRun(t, "", "agents", "resume", c.ID, "--cwd", other)
+	if !strings.Contains(out, other) || !strings.Contains(toolLog(t, tool), "PWD="+other) {
+		t.Fatalf("--cwd:\n%s", out)
+	}
+
+	// --cwd inside a project's root attaches the conversation to it.
+	sub := filepath.Join(dir, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustRun(t, "", "up")
+	mustRun(t, "", "agents", "resume", c.ID, "--cwd", sub)
+	if got := onlyConv(t, dir); got.Project != "demo" || got.Cwd != sub {
+		t.Fatalf("not attached: %+v", got)
+	}
+}

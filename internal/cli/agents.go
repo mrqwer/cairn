@@ -704,10 +704,15 @@ func hasControlChars(s string) bool {
 }
 
 func newAgentsResumeCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "resume <id|name>",
+	var cwdFlag string
+	cmd := &cobra.Command{
+		Use:   "resume <id|name> [--cwd DIR]",
 		Short: "Jump to a conversation's pane, opening one (and unarchiving) if needed",
-		Args:  cobra.ExactArgs(1),
+		Long: "Jump to a conversation's pane, opening one (and unarchiving) if needed.\n\n" +
+			"A conversation without a project (an imported one whose directory is in no project) is\n" +
+			"resumed in this terminal, in --cwd, else its known directory, else HOME. A --cwd (or\n" +
+			"known directory) inside a project's root attaches it to that project.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, err := loadAgents()
 			if err != nil {
@@ -721,6 +726,26 @@ func newAgentsResumeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			here := ""
+			if c.Project == "" || cwdFlag != "" {
+				dir, err := resumeDir(cwdFlag, c.Cwd, e.dirs.Home)
+				if err != nil {
+					return err
+				}
+				pid := c.Project
+				if p, ok := projectOfDir(ws, dir); ok && c.Project == "" {
+					pid = p.ID
+				}
+				if c, err = e.store.Update(c.ID, func(r *conv.Conversation) error {
+					r.Project, r.Cwd = pid, dir
+					return nil
+				}); err != nil {
+					return err
+				}
+				if c.Project == "" {
+					here = dir
+				}
+			}
 			var extra []fileEdit
 			if c.ArchivedAt != nil {
 				ce, err := e.curatedEdit(c.ID, func(cu *conv.Curated) { cu.ArchivedAt = nil })
@@ -729,16 +754,22 @@ func newAgentsResumeCmd() *cobra.Command {
 				}
 				extra = append(extra, ce)
 			}
-			p, key, bound := view.BindingOf(ws, c.ID)
 			summary := "resume agent " + convTitle(c)
+			if here != "" {
+				if err := commitEdits(e.dirs, "agents.resume", summary, extra); err != nil {
+					return err
+				}
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s has no project: resuming it here in %s.\n"+
+					"To give it one: cairn project add <id> --root <dir> (a root holding %s), then cairn agents resume %s --cwd <dir in it>\n",
+					convTitle(c), ui.SafeLine(here), ui.SafeLine(here), c.ID)
+				return resumeHere(cmd, e, c)
+			}
+			p, key, bound := view.BindingOf(ws, c.ID)
 			if bound {
 				if err := commitEdits(e.dirs, "agents.resume", summary, extra); err != nil {
 					return err
 				}
 			} else {
-				if c.Project == "" {
-					return fmt.Errorf("%s has no project to open it in", convTitle(c))
-				}
 				if p, err = ws.RequireProject(c.Project); err != nil {
 					return err
 				}
@@ -760,6 +791,46 @@ func newAgentsResumeCmd() *cobra.Command {
 			return jumpToPane(cmd, p.ID, key)
 		},
 	}
+	cmd.Flags().StringVar(&cwdFlag, "cwd", "", "directory to resume in (a conversation without a project; inside a project's root it attaches it)")
+	return cmd
+}
+
+// resumeDir is where a conversation is resumed: flag (made absolute; it
+// must be a directory), else its known directory if it still is one, else
+// home.
+func resumeDir(flag, known, home string) (string, error) {
+	isDir := func(d string) bool { fi, err := os.Stat(d); return err == nil && fi.IsDir() }
+	if flag != "" {
+		d, err := filepath.Abs(flag)
+		if err != nil {
+			return "", err
+		}
+		if !isDir(d) {
+			return "", fmt.Errorf("--cwd %s is not a directory", ui.SafeLine(d))
+		}
+		return d, nil
+	}
+	if known != "" && filepath.IsAbs(known) && isDir(known) {
+		return known, nil
+	}
+	return home, nil
+}
+
+// resumeHere runs the conversation's pane wrapper in this terminal: the
+// tool resumes at once, with cairn's locks, state and hooks as in a pane.
+func resumeHere(cmd *cobra.Command, e *agentsEnv, c conv.Conversation) error {
+	if err := agents.RequestStart(e.store, c.ID); err != nil {
+		return err
+	}
+	pc := newAgentsPaneCmd()
+	pc.SetIn(cmd.InOrStdin())
+	pc.SetOut(cmd.OutOrStdout())
+	pc.SetErr(cmd.ErrOrStderr())
+	pc.SetContext(cmd.Context())
+	if err := pc.Flags().Set("now", "true"); err != nil {
+		return err
+	}
+	return pc.RunE(pc, []string{c.ID})
 }
 
 func newAgentsLsCmd() *cobra.Command {
