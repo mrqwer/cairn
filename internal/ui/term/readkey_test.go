@@ -29,6 +29,15 @@ func TestReadKeyWhileSuspended(t *testing.T) {
 	if err := term.Suspend(); err != nil {
 		t.Fatal(err)
 	}
+	// The master is read asynchronously: wait until Suspend's leave-alt-screen
+	// has arrived, or the mark lands before Open's output and that output
+	// would be blamed on ReadKey.
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(log.String(), "\x1b[?1049l"); {
+		if time.Now().After(deadline) {
+			t.Fatal("Suspend output never arrived")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	mark := len(log.String())
 	got := make(chan error, 1)
 	go func() { got <- term.ReadKey(ctx) }()
