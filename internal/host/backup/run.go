@@ -135,12 +135,18 @@ var gdbusLocked = []string{"call", "--session", "--dest", "org.freedesktop.secre
 // (restic targets that read the password from it). A gate that stops the
 // run gives "skipped". Every outcome of a real run appends one backup.run
 // event; a dry run evaluates the gates, lists the commands and records
-// nothing. The returned error is only a failure to write the event.
+// nothing. A real run first takes the repository's job lock and is
+// "skipped: busy" while another backup, mount run or verify holds it. The returned error is only a failure to write the event.
 func (r Runner) Run(ctx context.Context, tg Target, b config.Backup, dryRun bool) (Result, error) {
-	res := r.run(ctx, tg, b, dryRun)
 	if dryRun {
-		return res, nil
+		return r.run(ctx, tg, b, true), nil
 	}
+	unlock, res, stop := r.acquire(tg)
+	if stop {
+		return res, r.Record(tg.Name, res)
+	}
+	defer unlock()
+	res = r.run(ctx, tg, b, false)
 	return res, r.Record(tg.Name, res)
 }
 

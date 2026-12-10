@@ -274,7 +274,7 @@ func TestRunSnapshotParsesSummary(t *testing.T) {
 		}
 	}
 	// The private dir holding the exclude files is gone.
-	if ents, _ := os.ReadDir(e.d.Runtime); len(ents) != 0 {
+	if ents := runtimeLeft(e.d.Runtime); len(ents) != 0 {
 		t.Fatalf("runtime dir left %v", ents)
 	}
 	envs, _ := os.ReadFile(filepath.Join(e.bin, "env"))
@@ -599,7 +599,7 @@ func TestRunRemovesExcludeDirOnFailure(t *testing.T) {
 	if !strings.Contains(strings.Join(calls(t, e.bin), "\n"), "--exclude-file") {
 		t.Fatal("restic backup not run")
 	}
-	if ents, _ := os.ReadDir(e.d.Runtime); len(ents) != 0 {
+	if ents := runtimeLeft(e.d.Runtime); len(ents) != 0 {
 		t.Fatalf("runtime dir left %v", ents)
 	}
 }
@@ -631,4 +631,60 @@ func TestRunOnMountSkipsRecent(t *testing.T) {
 	if res, _ := e.r.Run(context.Background(), tg, e.b, false); res.Status != StatusOK {
 		t.Fatalf("timer run: %+v", res)
 	}
+}
+
+func TestJobsSerialisedPerRepository(t *testing.T) {
+	e := newRunEnv(t)
+	e.r.KeyringLocked = func(context.Context) (bool, error) { return false, nil }
+	e.r.Config = e.b
+	if err := os.MkdirAll(filepath.Join(e.r.Root.Dir, "bk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := e.target(t, config.BackupTarget{Name: "a", Kind: "mirror", URL: "path:/bk/same"})
+	b := e.target(t, config.BackupTarget{Name: "b", Kind: "mirror", URL: "path:/bk/same"})
+	other := e.target(t, config.BackupTarget{Name: "o", Kind: "mirror", URL: "path:/bk/other"})
+	unlock, busy, err := e.r.lock(a)
+	if err != nil || busy {
+		t.Fatalf("first lock: %v %v", busy, err)
+	}
+	res, err := e.r.Run(context.Background(), b, e.b, false)
+	if err != nil || res.Status != StatusSkipped || res.Reason != "busy" || len(calls(t, e.bin)) != 0 {
+		t.Fatalf("run while locked: %+v %v %q", res, err, calls(t, e.bin))
+	}
+	vres, err := e.r.Verify(context.Background(), b, &VerifyState{}, false, nil)
+	if err != nil || vres.Status != StatusSkipped || vres.Reason != "busy" {
+		t.Fatalf("verify while locked: %+v %v", vres, err)
+	}
+	// A dry run does not take the lock.
+	if res, _ := e.r.Run(context.Background(), b, e.b, true); res.Reason == "busy" {
+		t.Fatal("dry run waited for the lock")
+	}
+	if res, _ := e.r.Run(context.Background(), other, e.b, false); res.Status != StatusOK {
+		t.Fatalf("other repository: %+v", res)
+	}
+	unlock()
+	if res, _ := e.r.Run(context.Background(), b, e.b, false); res.Status != StatusOK {
+		t.Fatalf("after unlock: %+v", res)
+	}
+	var busyEvents int
+	for _, ev := range e.events(t) {
+		if ev.Data["reason"] == "busy" && ev.Data["result"] == StatusSkipped {
+			busyEvents++
+		}
+	}
+	if busyEvents != 2 {
+		t.Fatalf("%d busy events", busyEvents)
+	}
+}
+
+// runtimeLeft lists the runtime dir without the job lock files, which stay.
+func runtimeLeft(dir string) []string {
+	ents, _ := os.ReadDir(dir)
+	var out []string
+	for _, e := range ents {
+		if e.Name() != "backup-locks" {
+			out = append(out, e.Name())
+		}
+	}
+	return out
 }

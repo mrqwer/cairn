@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,8 +16,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/internal/events"
 	"github.com/mrqwer/cairn/internal/fsx"
@@ -149,7 +154,12 @@ func (r Runner) Verify(ctx context.Context, tg Target, st *VerifyState, due bool
 	if len(steps) == 0 {
 		return skipped(ReasonNotDue), nil
 	}
-	pw, gated, stop := r.gates(ctx, tg, r.Config.MinBattery)
+	unlock, gated, stop := r.acquire(tg)
+	var pw PasswordSource
+	if !stop {
+		defer unlock()
+		pw, gated, stop = r.gates(ctx, tg, r.Config.MinBattery)
+	}
 	var errs []error
 	if stop {
 		for _, s := range steps {
@@ -654,4 +664,58 @@ func (r Runner) Reachable(ctx context.Context, tg Target) string {
 		return ""
 	}
 	return r.reachable(ctx, tg, PasswordSource{})
+}
+
+// ReasonBusy is the reason of a job skipped because another job holds its
+// repository's lock.
+const ReasonBusy = "busy"
+
+// lockKey identifies tg's repository (or mirror destination), so targets
+// that share one share the lock.
+func lockKey(tg Target) string {
+	id := "restic " + tg.Repository()
+	if !tg.Snapshot() {
+		id = "mirror " + rsyncDest(tg)
+	}
+	sum := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(sum[:8])
+}
+
+// lock takes the per-repository job lock without waiting, so backup runs,
+// mount runs and verifications of one repository never overlap. busy is
+// true when another job holds it. The lock file lives in the private
+// runtime directory.
+func (r Runner) lock(tg Target) (unlock func(), busy bool, err error) {
+	dir := filepath.Join(r.Dirs.Runtime, "backup-locks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, false, err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, lockKey(tg)+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = f.Close()
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return nil, true, nil
+		}
+		return nil, false, err
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() })
+	}, false, nil
+}
+
+// acquire takes tg's lock for a job; stop is true with the result to
+// record when the job must not run.
+func (r Runner) acquire(tg Target) (unlock func(), res Result, stop bool) {
+	unlock, busy, err := r.lock(tg)
+	switch {
+	case err != nil:
+		return nil, failed("job lock: " + err.Error()), true
+	case busy:
+		return nil, skipped(ReasonBusy), true
+	}
+	return unlock, Result{}, false
 }

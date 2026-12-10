@@ -53,13 +53,13 @@ func TestBackupUnitsPerTarget(t *testing.T) {
 	}
 	hdr := "# Managed by cairn host (backup). Do not edit; run \"cairn host ...\"\n"
 	want := map[string]string{
-		"cairn-backup-t-server.service":         hdr + "[Unit]\nDescription=cairn: back up to server\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/cairn host backup run server --run\nNice=19\nIOSchedulingClass=idle\nCPUSchedulingPolicy=idle\nTimeoutStartSec=6h\n",
-		"cairn-backup-t-server.timer":           hdr + "[Unit]\nDescription=cairn: scheduled backup to server\n\n[Timer]\nOnCalendar=hourly\nPersistent=true\nRandomizedDelaySec=5min\nOnStartupSec=5min\n\n[Install]\nWantedBy=timers.target\n",
-		"cairn-backup-t-usb-disk.service":       hdr + "[Unit]\nDescription=cairn: back up to usb-disk\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/cairn host backup run usb-disk --run\nNice=19\nIOSchedulingClass=idle\nCPUSchedulingPolicy=idle\nTimeoutStartSec=6h\n",
-		"cairn-backup-t-usb-disk.timer":         hdr + "[Unit]\nDescription=cairn: scheduled backup to usb-disk\n\n[Timer]\nOnCalendar=0/6:00\nPersistent=true\nRandomizedDelaySec=5min\nOnStartupSec=5min\n\n[Install]\nWantedBy=timers.target\n",
+		"cairn-backup-t-server.service":   hdr + "[Unit]\nDescription=cairn: back up to server\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/cairn host backup run server --run\nNice=19\nIOSchedulingClass=idle\nCPUSchedulingPolicy=idle\nTimeoutStartSec=6h\n",
+		"cairn-backup-t-server.timer":     hdr + "[Unit]\nDescription=cairn: scheduled backup to server\n\n[Timer]\nOnCalendar=hourly\nPersistent=true\nRandomizedDelaySec=5min\nOnStartupSec=5min\n\n[Install]\nWantedBy=timers.target\n",
+		"cairn-backup-t-usb-disk.service": hdr + "[Unit]\nDescription=cairn: back up to usb-disk\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/cairn host backup run usb-disk --run\nNice=19\nIOSchedulingClass=idle\nCPUSchedulingPolicy=idle\nTimeoutStartSec=6h\n",
+		"cairn-backup-t-usb-disk.timer":   hdr + "[Unit]\nDescription=cairn: scheduled backup to usb-disk\n\n[Timer]\nOnCalendar=0/6:00\nPersistent=true\nRandomizedDelaySec=5min\nOnStartupSec=5min\n\n[Install]\nWantedBy=timers.target\n",
 		"cairn-backup-m-usb-disk.service": hdr + "[Unit]\nDescription=cairn: back up to usb-disk when its disk is mounted\nAfter=run-media-u-backup.mount\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/cairn host backup run usb-disk --run --on-mount\nNice=19\nIOSchedulingClass=idle\nCPUSchedulingPolicy=idle\nTimeoutStartSec=6h\n\n[Install]\nWantedBy=run-media-u-backup.mount\n",
-		"cairn-backup-verify.service":         hdr + "[Unit]\nDescription=cairn: verify backups (weekly check, monthly sample)\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/cairn host backup verify --due --run\nNice=19\nIOSchedulingClass=idle\nCPUSchedulingPolicy=idle\nTimeoutStartSec=6h\n",
-		"cairn-backup-verify.timer":           hdr + "[Unit]\nDescription=cairn: daily backup verification check\n\n[Timer]\nOnCalendar=daily\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n",
+		"cairn-backup-verify.service":     hdr + "[Unit]\nDescription=cairn: verify backups (weekly check, monthly sample)\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/cairn host backup verify --due --run\nNice=19\nIOSchedulingClass=idle\nCPUSchedulingPolicy=idle\nTimeoutStartSec=6h\n",
+		"cairn-backup-verify.timer":       hdr + "[Unit]\nDescription=cairn: daily backup verification check\n\n[Timer]\nOnCalendar=daily\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n",
 	}
 	if len(files) != len(want) {
 		t.Errorf("files %v", keys(files))
