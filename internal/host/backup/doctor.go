@@ -197,18 +197,28 @@ func targetRow(tg Target, env CheckEnv) doctor.Result {
 }
 
 // verifyRow: per target the last check (restic) and sample. Crit when a
-// step's last result is failed; Warn when a check is older than 14 days
+// step failed and no ok or partial of that step came after; Warn when a check is older than 14 days
 // or a sample older than 45 days (or either never ran).
 func verifyRow(targets []Target, env CheckEnv) doctor.Result {
+	// A failure stays until a later ok or partial of the same step; a
+	// skipped attempt does not clear it.
 	type key struct{ target, step string }
-	lastEv := map[key]events.Event{}
+	lastFail := map[key]events.Event{}
+	lastGood := map[key]time.Time{}
 	for _, e := range env.Events {
 		if e.Kind != events.KindBackupVerify {
 			continue
 		}
 		k := key{str(e.Data, "target"), str(e.Data, "step")}
-		if p, ok := lastEv[k]; !ok || !e.TS.Before(p.TS) {
-			lastEv[k] = e
+		switch str(e.Data, "result") {
+		case StatusFailed:
+			if p, ok := lastFail[k]; !ok || !e.TS.Before(p.TS) {
+				lastFail[k] = e
+			}
+		case StatusOK, StatusPartial:
+			if e.TS.After(lastGood[k]) {
+				lastGood[k] = e.TS
+			}
 		}
 	}
 	now := env.now()
@@ -230,7 +240,7 @@ func verifyRow(targets []Target, env CheckEnv) doctor.Result {
 			if s.step == StepCheck && !tg.Snapshot() {
 				continue
 			}
-			if e, ok := lastEv[key{tg.Name, s.step}]; ok && str(e.Data, "result") == StatusFailed {
+			if e, ok := lastFail[key{tg.Name, s.step}]; ok && !lastGood[key{tg.Name, s.step}].After(e.TS) {
 				raise(doctor.Crit)
 				p = append(p, ui.SafeLine(s.step+" failed "+ageText(now.Sub(e.TS))+" ago: "+str(e.Data, "reason")))
 				continue

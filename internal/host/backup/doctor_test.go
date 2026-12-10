@@ -154,3 +154,28 @@ func TestDoctorLargeFilesReport(t *testing.T) {
 		t.Fatalf("none: %+v", r)
 	}
 }
+
+func TestDoctorVerifyFailedNotClearedBySkip(t *testing.T) {
+	snap := docTarget(t, "server", "", "sftp:backup@server:/srv/r")
+	st := VerifyState{
+		LastCheck:  map[string]time.Time{"server": docNow.Add(-8 * day)},
+		LastSample: map[string]time.Time{"server": docNow.Add(-10 * day)},
+	}
+	evs := []events.Event{
+		verifyEvent("server", StepCheck, StatusFailed, docNow.Add(-2*day)),
+		verifyEvent("server", StepCheck, StatusSkipped, docNow.Add(-day)),
+	}
+	r := rows(t, config.Backup{}, []Target{snap}, CheckEnv{Tools: haveAll, State: st, Events: evs})["host.backup.verify"]
+	if r.Status != doctor.Crit || !strings.Contains(r.Evidence, "check failed") {
+		t.Fatalf("failed then skipped: %+v", r)
+	}
+	// A success of the other step does not clear it either.
+	evs = append(evs, verifyEvent("server", StepSample, StatusOK, docNow.Add(-time.Hour)))
+	if r := rows(t, config.Backup{}, []Target{snap}, CheckEnv{Tools: haveAll, State: st, Events: evs})["host.backup.verify"]; r.Status != doctor.Crit {
+		t.Fatalf("sample ok: %+v", r)
+	}
+	evs = append(evs, verifyEvent("server", StepCheck, StatusOK, docNow.Add(-time.Minute)))
+	if r := rows(t, config.Backup{}, []Target{snap}, CheckEnv{Tools: haveAll, State: st, Events: evs})["host.backup.verify"]; r.Status != doctor.OK {
+		t.Fatalf("check ok after: %+v", r)
+	}
+}
