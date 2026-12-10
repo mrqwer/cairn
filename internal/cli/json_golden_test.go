@@ -306,6 +306,9 @@ func jsonCases() []jsonCase {
 			t.Helper()
 			writeFile(t, filepath.Join(f.dir, "config/systemd/user/cairn-tmux.service"), "[Unit]\n")
 		}},
+		{name: "agents_show", args: []string{"agents", "show", "fix login", "--json"}},
+		{name: "config_trust_preview", args: []string{"config", "trust", "mcp.srv", "--preview", "--json"}},
+		{name: "task_finish_dry_run_merge", args: []string{"task", "finish", "fix-login", "--merge", "--dry-run", "--json"}, setup: jsonGitTask},
 		{name: "config_explain_all", args: []string{"config", "explain", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
 			writeFile(t, filepath.Join(f.dir, "config/cairn/cairn.toml"), "[tasks]\nbranch_prefix = \"wip/\"\n")
@@ -349,6 +352,53 @@ func jsonCases() []jsonCase {
 			t.Helper()
 			mustRun(t, "", "knowledge", "archive", "demo/pool")
 		}},
+	}
+}
+
+// jsonGitTask makes demo a git repository (fixed author, dates and
+// default branch, so commit ids are stable) with task fix-login's branch
+// and worktree: one commit on the branch, one uncommitted file.
+func jsonGitTask(t *testing.T, f *jsonFix) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	gc := filepath.Join(f.dir, "gitconfig")
+	writeFile(t, gc, "[init]\n\tdefaultBranch = main\n")
+	when := jsonT0.Format(time.RFC3339)
+	for k, v := range map[string]string{
+		"GIT_CONFIG_GLOBAL": gc, "GIT_CONFIG_NOSYSTEM": "1",
+		"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_AUTHOR_DATE": when,
+		"GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_COMMITTER_DATE": when,
+	} {
+		t.Setenv(k, v)
+	}
+	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
+		t.Setenv(k, "")
+		_ = os.Unsetenv(k)
+	}
+	git(t, f.demo, "init", "-q", "-b", "main")
+	writeFile(t, filepath.Join(f.demo, "README"), "demo\n")
+	git(t, f.demo, "add", "README")
+	git(t, f.demo, "commit", "-q", "-m", "init")
+	base := git(t, f.demo, "rev-parse", "HEAD")
+	wt := filepath.Join(f.dir, "worktrees/demo/fix-login")
+	git(t, f.demo, "worktree", "add", "-q", "-b", "task/fix-login", wt)
+	writeFile(t, filepath.Join(wt, "login.go"), "package login\n")
+	git(t, wt, "add", "login.go")
+	git(t, wt, "commit", "-q", "-m", "fix the login flow")
+	writeFile(t, filepath.Join(wt, "notes.md"), "draft\n")
+	ts := loadTaskFiles(t)
+	for _, tk := range ts {
+		if tk.Slug != "fix-login" {
+			continue
+		}
+		tk.Repos[0].BaseCommit = base
+		b, err := tk.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, task.Path(testDirs(t), tk.ID), string(b))
 	}
 }
 

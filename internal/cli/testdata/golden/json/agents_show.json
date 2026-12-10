@@ -1,0 +1,22 @@
+{
+  "id": "01JW00000000000000000000W1",
+  "name": "fix login",
+  "tool": "claude",
+  "project": "demo",
+  "task": "01JT0000000000000000000FIX",
+  "state": "waiting",
+  "lines": [
+    {
+      "role": "user",
+      "at": "2026-11-02T08:30:00Z",
+      "text": "fix the login flow"
+    },
+    {
+      "role": "assistant",
+      "at": "2026-11-02T08:30:01Z",
+      "text": "the session cookie expires early"
+    }
+  ],
+  "truncated": false,
+  "note": ""
+}

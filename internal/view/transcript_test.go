@@ -1,0 +1,163 @@
+package view
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mrqwer/cairn/internal/agents/adapter"
+	"github.com/mrqwer/cairn/internal/agents/conv"
+)
+
+var tailT0 = time.Date(2026, 11, 2, 9, 30, 0, 0, time.UTC)
+
+func tailAdapter() adapter.Adapter {
+	return adapter.Adapter{Name: "claude", History: adapter.History{Locator: "~/t/{native_id}.jsonl", Parser: "claude-jsonl@1",
+		SecretFields: []string{"session_blob"}}}
+}
+
+// writeTail writes a Claude transcript of native id with one message per
+// text, alternating user and assistant.
+func writeTail(t *testing.T, e Env, native string, texts ...string) {
+	t.Helper()
+	var b strings.Builder
+	for i, tx := range texts {
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		line, _ := json.Marshal(map[string]any{"type": role, "sessionId": native, "cwd": "/w",
+			"timestamp": tailT0.Add(time.Duration(i) * time.Second).Format(time.RFC3339),
+			"message":   map[string]any{"role": role, "content": tx}})
+		b.Write(line)
+		b.WriteByte('\n')
+	}
+	writeTestFile(t, filepath.Join(e.Dirs.Home, "t", native+".jsonl"), b.String())
+}
+
+func tailConv(native string) conv.Conversation {
+	return conv.Conversation{ID: "01TAIL", Name: "tail me", Tool: "claude", NativeID: native, Project: "demo", State: conv.StateIdle}
+}
+
+func TestTranscriptTailRedactsAndStrips(t *testing.T) {
+	e := testEnv(t)
+	tok := "gh" + "p_" + strings.Repeat("Ab1", 12)
+	blob := strings.Repeat("Zq9", 4)
+	writeTail(t, e, "n1",
+		"use "+tok+" please\nsecond \x1b[31mred\x1b[0m line",
+		"clip \x1b]52;c;"+"aGVsbG8="+"\x07done\nsession_blob="+blob)
+	got, err := TranscriptTail(e, tailAdapter(), tailConv("n1"), 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(got)
+	s := string(b)
+	for _, bad := range []string{tok, "\x1b", "\\u001b", "52;", blob, "\x07", "\\u0007"} {
+		if strings.Contains(s, bad) {
+			t.Fatalf("%q leaked: %s", bad, s)
+		}
+	}
+	want := []string{"use [redacted] please", "second red line", "clip done", "session_blob=[redacted]"}
+	if len(got.Lines) != len(want) {
+		t.Fatalf("lines %+v", got.Lines)
+	}
+	for i, w := range want {
+		if got.Lines[i].Text != w {
+			t.Fatalf("line %d %q, want %q", i, got.Lines[i].Text, w)
+		}
+	}
+	if got.Lines[0].Role != "user" || got.Lines[3].Role != "assistant" || !got.Lines[3].At.Equal(tailT0.Add(time.Second)) {
+		t.Fatalf("roles/times %+v", got.Lines)
+	}
+	if got.Truncated || got.Note != "" || got.Name != "tail me" || got.State != conv.StateIdle {
+		t.Fatalf("tail %+v", got)
+	}
+}
+
+func TestTranscriptTailBounds(t *testing.T) {
+	e := testEnv(t)
+	var lines []string
+	for i := range 300 {
+		lines = append(lines, fmt.Sprintf("line %03d", i))
+	}
+	writeTail(t, e, "n2", strings.Join(lines, "\n"))
+	got, err := TranscriptTail(e, tailAdapter(), tailConv("n2"), 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Lines) != 200 || got.Lines[0].Text != "line 100" || got.Lines[199].Text != "line 299" || got.Truncated {
+		t.Fatalf("%d lines, first %+v, truncated %v", len(got.Lines), got.Lines[0], got.Truncated)
+	}
+
+	// 100 KiB of text in 200 lines: the oldest go until 64 KiB remain.
+	long := strings.Repeat("w ", 256) // 512 bytes a line
+	lines = lines[:0]
+	for i := range 200 {
+		lines = append(lines, fmt.Sprintf("%03d %s", i, long))
+	}
+	writeTail(t, e, "n3", strings.Join(lines, "\n"))
+	got, err = TranscriptTail(e, tailAdapter(), tailConv("n3"), 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for _, l := range got.Lines {
+		total += len(l.Text)
+	}
+	if total > MaxTailBytes || !got.Truncated || len(got.Lines) == 200 || !strings.HasPrefix(got.Lines[len(got.Lines)-1].Text, "199 ") {
+		t.Fatalf("total %d, truncated %v, %d lines", total, got.Truncated, len(got.Lines))
+	}
+
+	// One line over the bound alone is cut.
+	writeTail(t, e, "n4", strings.Repeat("é", MaxTailBytes))
+	got, err = TranscriptTail(e, tailAdapter(), tailConv("n4"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Lines) != 1 || len(got.Lines[0].Text) > MaxTailBytes || !got.Truncated {
+		t.Fatalf("%d lines, %d bytes", len(got.Lines), len(got.Lines[0].Text))
+	}
+
+	for _, n := range []int{0, 201, -1} {
+		if _, err := TranscriptTail(e, tailAdapter(), tailConv("n2"), n); err == nil || err.Error() != "--tail must be 1..200" {
+			t.Fatalf("n %d: %v", n, err)
+		}
+	}
+}
+
+func TestTranscriptTailNoTranscript(t *testing.T) {
+	e := testEnv(t)
+	for _, c := range []conv.Conversation{
+		{ID: "01NONE", Name: "none", Tool: "claude"},                // no native id
+		{ID: "01GONE", Name: "gone", Tool: "claude", NativeID: "x"}, // no file
+		{ID: "01REF", Tool: "claude", TranscriptRef: filepath.Join(e.Dirs.Home, "missing.jsonl")},
+	} {
+		got, err := TranscriptTail(e, tailAdapter(), c, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Lines == nil || len(got.Lines) != 0 || got.Note != "no transcript known for "+ConvTitle(c) {
+			t.Fatalf("%s: %+v", c.ID, got)
+		}
+		b, _ := json.Marshal(got)
+		if !strings.Contains(string(b), `"lines":[]`) {
+			t.Fatalf("%s", b)
+		}
+	}
+}
+
+func TestTranscriptTailRefusesSymlink(t *testing.T) {
+	e := testEnv(t)
+	writeTail(t, e, "real")
+	link := filepath.Join(e.Dirs.Home, "t", "link.jsonl")
+	if err := os.Symlink(filepath.Join(e.Dirs.Home, "t", "real.jsonl"), link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TranscriptTail(e, tailAdapter(), conv.Conversation{ID: "01L", Tool: "claude", TranscriptRef: link}, 20); err == nil {
+		t.Fatal("a symlinked transcript was read")
+	}
+}

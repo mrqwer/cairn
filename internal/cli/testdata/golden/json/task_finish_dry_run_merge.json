@@ -1,0 +1,36 @@
+{
+  "task": "01JT0000000000000000000FIX",
+  "slug": "fix-login",
+  "mode": "merge",
+  "steps": [
+    {
+      "text": "merge task/fix-login into main in <TMP>/src/demo (1 commit)",
+      "not_undoable": true
+    },
+    {
+      "text": "remove worktree <TMP>/worktrees/demo/fix-login, losing what is listed",
+      "not_undoable": true
+    },
+    {
+      "text": "delete branch task/fix-login (merged into main)",
+      "not_undoable": false
+    }
+  ],
+  "loss": [
+    "uncommitted notes.md"
+  ],
+  "blocked": [
+    "conversation fix login is running"
+  ],
+  "unmerged": [
+    "b691545 fix the login flow"
+  ],
+  "unpushed": [
+    "b691545 fix the login flow"
+  ],
+  "changed_files": [
+    "login.go",
+    "notes.md"
+  ],
+  "needs_force": true
+}

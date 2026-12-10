@@ -2,15 +2,19 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/agents/task"
+	"github.com/mrqwer/cairn/internal/view"
 )
 
 // newWorktreeTask runs task new "Fix login" --worktree in project api and
@@ -658,5 +662,150 @@ func TestFinishCommitNoteIsSafeAndAccurate(t *testing.T) {
 	}
 	if !strings.Contains(n, "branch tip while the branch exists, else the base HEAD") {
 		t.Fatalf("%q", n)
+	}
+}
+
+// gitLog puts a git on PATH that logs each command's arguments, one call
+// per line, then runs the real git; call stop before
+// the test's own git commands.
+func gitLog(t *testing.T) (log string, stop func()) {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	bin := t.TempDir()
+	log = filepath.Join(bin, "log")
+	writeFile(t, filepath.Join(bin, "git"), "#!/bin/sh\necho \"$*\" >> '"+log+"'\nexec '"+real+"' \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := os.Getenv("PATH")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+old)
+	return log, func() { _ = os.Setenv("PATH", old) }
+}
+
+// gitWriteVerb matches a logged git command that changes a repository.
+var gitWriteVerb = regexp.MustCompile(`(?m)^(merge|push|commit|switch|checkout|reset|rebase|update-ref|tag|fetch|pull|stash|apply|am|gc|prune|clean|cherry-pick|revert|mv|rm|add)\b|^branch .*(-[dDmMcCf]\b|--delete|--move|--force)|^worktree (add|remove|prune|move|repair|lock|unlock)\b|^config .*(--add|--unset|--replace)`)
+
+func TestFinishDryRunWritesNothing(t *testing.T) {
+	dir, repo, _ := taskTestEnv(t)
+	wt := newWorktreeTask(t, dir)
+	writeFile(t, filepath.Join(wt, "a.txt"), "a\n")
+	git(t, wt, "add", "a.txt")
+	git(t, wt, "commit", "-q", "-m", "add a")
+	writeFile(t, filepath.Join(wt, "notes.md"), "mine\n")
+	tk := loadTaskFiles(t)[0]
+	if err := writeFinishIntent(testDirs(t), tk.ID, finishIntent{Mode: task.ModeMerge, Tip: git(t, repo, "rev-parse", "task/fix-login")}); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(dir, "state")
+	refs := git(t, repo, "for-each-ref")
+	before := snapshot(t, state, wt)
+	log, stop := gitLog(t)
+	for _, mode := range []string{"--merge", "--pr", "--abandon"} {
+		for _, extra := range [][]string{nil, {"--json"}, {"--force", "--yes"}} {
+			args := append([]string{"task", "finish", "fix-login", mode, "--dry-run"}, extra...)
+			out, err := runHost(t, "", args...)
+			if err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+			if extra == nil && (!strings.Contains(out, "dry run: nothing was changed") || !strings.Contains(out, "uncommitted notes.md")) {
+				t.Fatalf("%v:\n%s", args, out)
+			}
+		}
+	}
+	stop()
+	logged := regexp.MustCompile(`(?m)^-C \S+ `).ReplaceAllString(readFile(t, log), "")
+	if m := gitWriteVerb.FindString(logged); m != "" || logged == "" {
+		t.Fatalf("git write %q in:\n%s", m, logged)
+	}
+	if git(t, repo, "for-each-ref") != refs {
+		t.Fatal("refs changed")
+	}
+	after := snapshot(t, state, wt)
+	if len(after) != len(before) {
+		t.Fatalf("files %d -> %d", len(before), len(after))
+	}
+	for p, b := range before {
+		if after[p] != b {
+			t.Fatalf("%s changed", p)
+		}
+	}
+	unchanged(t, dir, repo, wt, "")
+}
+
+func TestFinishDryRunRunningAgentBlocked(t *testing.T) {
+	dir, repo, _ := taskTestEnv(t)
+	wt := newWorktreeTask(t, dir)
+	var c0 conv.Conversation
+	for _, c := range listConvs(t, dir) {
+		c0 = c
+	}
+	rel, err := testStore(dir).AcquireLock(c0.Tool, "cairn-"+c0.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rel()
+	out := mustRun(t, "", "task", "finish", "fix-login", "--abandon", "--dry-run", "--json")
+	var pj view.FinishPreviewJSON
+	if err := json.Unmarshal([]byte(out), &pj); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	want := "conversation " + c0.Name + " is running"
+	if c0.Name == "" {
+		want = "conversation " + c0.ID + " is running"
+	}
+	if len(pj.Blocked) == 0 || pj.Blocked[0] != want {
+		t.Fatalf("blocked %q, want %q", pj.Blocked, want)
+	}
+	// The real finish refuses for the same reason, and the lock was not taken
+	// by the dry run (it is still ours).
+	if _, err := runHost(t, "", "task", "finish", "fix-login", "--abandon"); err == nil || !strings.Contains(err.Error(), "runs") {
+		t.Fatalf("finish: %v", err)
+	}
+	unchanged(t, dir, repo, wt, out)
+	// --pr without tasks.pr_tool: the CLI's refusal is listed too.
+	out = mustRun(t, "", "task", "finish", "fix-login", "--pr", "--dry-run")
+	if !strings.Contains(out, "cannot finish: no pull request tool is configured (set tasks.pr_tool to gh or glab)") {
+		t.Fatalf("%s", out)
+	}
+}
+
+func TestFinishDryRunJSONShape(t *testing.T) {
+	dir, _, _ := taskTestEnv(t)
+	wt := newWorktreeTask(t, dir)
+	writeFile(t, filepath.Join(wt, "a.txt"), "a\n")
+	git(t, wt, "add", "a.txt")
+	git(t, wt, "commit", "-q", "-m", "add a")
+	writeFile(t, filepath.Join(wt, "b.txt"), "b\n")
+	out := mustRun(t, "", "task", "finish", "fix-login", "--merge", "--dry-run", "--json")
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(out), &raw); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, k := range []string{"task", "slug", "mode", "steps", "loss", "blocked", "unmerged", "unpushed", "changed_files", "needs_force"} {
+		if _, ok := raw[k]; !ok {
+			t.Errorf("no %q in\n%s", k, out)
+		}
+	}
+	if len(raw) != 10 {
+		t.Fatalf("keys %d:\n%s", len(raw), out)
+	}
+	var pj view.FinishPreviewJSON
+	_ = json.Unmarshal([]byte(out), &pj)
+	if pj.Slug != "fix-login" || pj.Mode != task.ModeMerge || !pj.NeedsForce || len(pj.Unmerged) != 1 ||
+		strings.Join(pj.ChangedFiles, ",") != "a.txt,b.txt" || len(pj.Steps) == 0 || pj.Blocked == nil {
+		t.Fatalf("%+v", pj)
+	}
+	notUndoable := false
+	for _, s := range pj.Steps {
+		notUndoable = notUndoable || s.NotUndoable
+	}
+	if !notUndoable || !strings.Contains(out, `"not_undoable": true`) || !strings.Contains(out, `"blocked": []`) {
+		t.Fatalf("%s", out)
+	}
+	if _, err := runHost(t, "", "task", "finish", "fix-login", "--merge", "--json"); err == nil || !strings.Contains(err.Error(), "--dry-run") {
+		t.Fatalf("--json without --dry-run: %v", err)
 	}
 }

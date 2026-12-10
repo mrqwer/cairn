@@ -536,7 +536,7 @@ func newAgentsCmd() *cobra.Command {
 		Use:   "agents",
 		Short: "AI agent conversations: start, resume, list, find, import, name, tag, archive, remove, profiles, usage",
 	}
-	cmd.AddCommand(newAgentsNewCmd(), newAgentsResumeCmd(), newAgentsLsCmd(), newAgentsNameCmd(),
+	cmd.AddCommand(newAgentsNewCmd(), newAgentsResumeCmd(), newAgentsLsCmd(), newAgentsNameCmd(), newAgentsShowCmd(),
 		newAgentsTagCmd(), newAgentsArchiveCmd(), newAgentsRmCmd(), newAgentsPaneCmd(), newAgentsDoctorCmd(),
 		newAgentsImportCmd(), newAgentsFindCmd(), newAgentsIndexCmd(), newAgentsProfileCmd(), newAgentsUsageCmd())
 	return cmd
@@ -826,25 +826,54 @@ func newAgentsLsCmd() *cobra.Command {
 // locateTranscript is the transcript file of c: its transcript_ref, else
 // the adapter's history.locator with the native id (exactly one match).
 func (e *agentsEnv) locateTranscript(c conv.Conversation) (string, error) {
-	if c.TranscriptRef != "" {
-		return c.TranscriptRef, nil
+	a, _ := e.adapter(c.Tool)
+	return view.LocateTranscript(envFor(e.dirs), a, c)
+}
+
+func newAgentsShowCmd() *cobra.Command {
+	var tail int
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "show <id|name>",
+		Short: "Show the last lines of a conversation's transcript (redacted)",
+		Long: "Prints the last --tail lines (1..200, default 20) of the conversation's transcript, read\n" +
+			"with its tool's history parser: each message split into lines, each line redacted and\n" +
+			"stripped of terminal control sequences, at most 64 KiB of text (the oldest lines go first).\n" +
+			"A conversation without a transcript prints a note and exits 0. It writes nothing.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if tail < 1 || tail > view.MaxTailLines {
+				return fmt.Errorf("--tail must be 1..%d", view.MaxTailLines)
+			}
+			e, err := loadAgents()
+			if err != nil {
+				return err
+			}
+			c, err := e.resolve(args[0])
+			if err != nil {
+				return err
+			}
+			a, _ := e.adapter(c.Tool)
+			tj, err := view.TranscriptTail(envFor(e.dirs), a, c, tail)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				return writeJSON(out, tj)
+			}
+			if tj.Note != "" {
+				_, _ = fmt.Fprintln(out, tj.Note)
+			}
+			for _, l := range tj.Lines {
+				_, _ = fmt.Fprintf(out, "%s  %s\n", l.Role, l.Text)
+			}
+			return nil
+		},
 	}
-	a, ok := e.adapter(c.Tool)
-	if !ok || a.History.Locator == "" || c.NativeID == "" {
-		return "", fmt.Errorf("no transcript known for %s", convTitle(c))
-	}
-	loc := a.History.Locator
-	if strings.HasPrefix(loc, "~/") {
-		loc = filepath.Join(e.dirs.Home, loc[2:])
-	}
-	ms, err := filepath.Glob(wsRoot.Path(strings.ReplaceAll(loc, "{native_id}", c.NativeID)))
-	if err != nil {
-		return "", err
-	}
-	if len(ms) != 1 {
-		return "", fmt.Errorf("no single transcript for %s (%d matches of %s)", convTitle(c), len(ms), loc)
-	}
-	return ms[0], nil
+	cmd.Flags().IntVar(&tail, "tail", view.DefaultTailLines, "number of lines (1..200)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
+	return cmd
 }
 
 func newAgentsNameCmd() *cobra.Command {

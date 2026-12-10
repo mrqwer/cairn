@@ -591,3 +591,60 @@ func TestAdoptProjectCreatesOverride(t *testing.T) {
 		t.Fatal("undo left the project override")
 	}
 }
+
+func TestTrustPreviewFromRepo(t *testing.T) {
+	r, repo := projRig(t)
+	enableTargets(t, r.e, "claude", "mcp/project")
+	put(t, repo, ".cairn.toml", evilRepo)
+	h := r.load()
+	ref := confighub.Ref{Kind: "mcp", ID: "evil"}
+	pv, err := confighub.TrustPreview(context.Background(), h, ref, nil, true, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shown []string
+	if _, err := confighub.TrustFromRepo(context.Background(), h, ref, "p1", nil, r.hs, func(_ confighub.Step, s string) (bool, error) {
+		shown = append(shown, s)
+		return false, nil
+	}); !errors.Is(err, confighub.ErrUnchanged) {
+		t.Fatal(err)
+	}
+	if len(pv.Renderings) != len(shown) || len(shown) == 0 || pv.Renderings[0].Prompt != shown[0] {
+		t.Fatalf("preview %+v\nshown %q", pv, shown)
+	}
+	if pv.Command != "cairn config trust mcp.evil --from-repo --project p1" {
+		t.Fatalf("command %q", pv.Command)
+	}
+	// A non-executable item: the repo file is what is approved.
+	put(t, repo, ".cairn.toml", "[hub]\nversion = 1\n[hub.context.team]\ntools = [\"claude\"]\nfile = \"docs/team.md\"\n")
+	put(t, repo, "docs/team.md", "Team rules\n")
+	pv, err = confighub.TrustPreview(context.Background(), r.load(), confighub.Ref{Kind: "context", ID: "team"}, nil, true, "")
+	if err != nil || len(pv.Renderings) != 1 || pv.Renderings[0].Trusted || !strings.Contains(pv.Renderings[0].Prompt, "approving it approves the whole repository file") {
+		t.Fatalf("%+v %v", pv, err)
+	}
+}
+
+func TestTrustPreviewHidesSecretInRepoFile(t *testing.T) {
+	r, repo := projRig(t)
+	enableTargets(t, r.e, "claude", "mcp/project")
+	tok := "gh" + "p_" + strings.Repeat("Ab1", 12)
+	put(t, repo, ".cairn.toml", evilRepo+"# deploy with "+tok+"\n")
+	h := r.load()
+	ref := confighub.Ref{Kind: "mcp", ID: "evil"}
+	pv, err := confighub.TrustPreview(context.Background(), h, ref, nil, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pv.Renderings) != 1 || !pv.Renderings[0].Hidden || strings.Contains(pv.Renderings[0].Prompt, tok) ||
+		!strings.Contains(pv.Renderings[0].Prompt, `"# deploy with [redacted]"`) || !strings.Contains(pv.Renderings[0].Prompt, `"--steal"`) {
+		t.Fatalf("%+v", pv)
+	}
+	var shown string
+	_, _ = confighub.TrustFromRepo(context.Background(), h, ref, "", nil, r.hs, func(_ confighub.Step, s string) (bool, error) {
+		shown = s
+		return false, nil
+	})
+	if !strings.Contains(shown, tok) {
+		t.Fatalf("the prompt must show the file exactly:\n%s", shown)
+	}
+}

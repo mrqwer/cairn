@@ -35,10 +35,10 @@ func newTrustJSON(res confighub.TrustResult, unchanged bool) trustJSON {
 
 func newConfigTrustCmd() *cobra.Command {
 	var tools []string
-	var asJSON, fromRepo bool
+	var asJSON, fromRepo, preview bool
 	var project string
 	cmd := &cobra.Command{
-		Use:   "trust <item> [--from-repo [--project P]]",
+		Use:   "trust <item> [--from-repo [--project P]] [--preview]",
 		Short: "Approve an executable item (MCP server command, hook, plugin, snippet, command setting)",
 		Long: "Approve what an executable hub item runs, per tool: for each of its tools the exact command\n" +
 			"line (one argument per line), the env and header names with what each refers to (never a\n" +
@@ -56,6 +56,9 @@ func newConfigTrustCmd() *cobra.Command {
 			"repositories propose the item. The approval of the file is shared with `cairn task`: approving\n" +
 			"its setup command when a task is created also lets the repo's non-executable [hub] items render,\n" +
 			"and confighub has no untrust for it (edit the file, or the task trust store, to take it back).\n" +
+			"--preview prints what the prompt would show for each rendering and approves nothing: it\n" +
+			"needs no terminal, takes no lock and writes nothing. Values that look like secrets are\n" +
+			"hidden there (the prompt itself shows them exactly).\n" +
 			"Exit codes: 0 approved, already approved or nothing to approve; 1 answered no, not a\n" +
 			"terminal, or an error.",
 		Args: cobra.ExactArgs(1),
@@ -74,6 +77,15 @@ func newConfigTrustCmd() *cobra.Command {
 					return fmt.Errorf("unknown tool %s", view.Safe(t))
 				}
 			}
+			if project != "" && !fromRepo {
+				return errors.New("--project needs --from-repo")
+			}
+			if err := he.RequireProject(project); err != nil {
+				return err
+			}
+			if preview {
+				return trustPreview(cmd, he, ref, tools, fromRepo, project, asJSON)
+			}
 			if !hubStdinTTY(cmd) {
 				return errors.New("approving needs a terminal: standard input is not one (approval is never given by a script)")
 			}
@@ -87,12 +99,6 @@ func newConfigTrustCmd() *cobra.Command {
 				asked++
 				_, _ = io.WriteString(qout, "this runs code:\n"+ui.SafeText(shown))
 				return ask(ctx, cmd.InOrStdin(), qout, "Trust it at exactly this content?")
-			}
-			if project != "" && !fromRepo {
-				return errors.New("--project needs --from-repo")
-			}
-			if err := he.RequireProject(project); err != nil {
-				return err
 			}
 			var res confighub.TrustResult
 			if fromRepo {
@@ -157,9 +163,42 @@ func newConfigTrustCmd() *cobra.Command {
 	cmd.Flags().StringArrayVar(&tools, "tool", nil, "only this tool's rendering (e.g. claude); repeatable")
 	cmd.Flags().BoolVar(&fromRepo, "from-repo", false, "approve the item a repository's .cairn.toml proposes (the whole file is shown)")
 	cmd.Flags().StringVar(&project, "project", "", "with --from-repo: the project whose repository proposes the item")
+	cmd.Flags().BoolVar(&preview, "preview", false, "print what the prompt would show; approve nothing")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output (the questions go to stderr)")
 	cmd.AddCommand(newConfigTrustLsCmd())
 	return cmd
+}
+
+// trustPreview is config trust --preview: what the prompt would show, with
+// secret-looking values hidden; no terminal, no lock, nothing written.
+func trustPreview(cmd *cobra.Command, he *hubEnv, ref confighub.Ref, tools []string, fromRepo bool, project string, asJSON bool) error {
+	res, err := confighub.TrustPreview(ctxOf(cmd), he.Hub, ref, tools, fromRepo, project)
+	if err != nil {
+		return hubFail(err)
+	}
+	pj := view.TrustPreviewJSONOf(res)
+	if asJSON {
+		return writeJSON(cmd.OutOrStdout(), pj)
+	}
+	out := cmd.OutOrStdout()
+	head := "this runs code:"
+	if fromRepo {
+		head = "a repository proposes this:"
+	}
+	for _, r := range pj.Renderings {
+		_, _ = io.WriteString(out, head+"\n"+ui.SafeText(r.Prompt))
+		if r.Hidden {
+			_, _ = fmt.Fprintln(out, view.TrustHiddenNote)
+		}
+		if r.Trusted {
+			_, _ = fmt.Fprintln(out, "already trusted at exactly this content")
+		}
+	}
+	for _, t := range pj.Unrendered {
+		_, _ = fmt.Fprintf(out, "not rendered now, nothing to approve: %s\n", t)
+	}
+	_, _ = fmt.Fprintf(out, "approve on a terminal with: %s\n", pj.Command)
+	return nil
 }
 
 func newConfigTrustLsCmd() *cobra.Command {

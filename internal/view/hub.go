@@ -180,3 +180,37 @@ func CleanRenderings(rs []confighub.Rendering) []confighub.Rendering {
 	}
 	return out
 }
+
+// TrustPreviewJSON is cairn config trust <item> --preview --json: what the
+// prompt would show per rendering (values redacted; hidden when that
+// changed it), and the command that asks for real.
+type TrustPreviewJSON struct {
+	Item       string           `json:"item"`
+	Renderings []TrustShownJSON `json:"renderings"`
+	Unrendered []string         `json:"unrendered"`
+	Command    string           `json:"command"`
+}
+
+// TrustShownJSON is one rendering of a trust preview.
+type TrustShownJSON struct {
+	Tool    string `json:"tool"`
+	Target  string `json:"target"`
+	Prompt  string `json:"prompt"`
+	Trusted bool   `json:"trusted"`
+	Hidden  bool   `json:"hidden"`
+}
+
+// TrustHiddenNote is said under a preview whose prompt had a value hidden.
+const TrustHiddenNote = "a value is hidden here; the terminal prompt of cairn config trust shows it exactly"
+
+// TrustPreviewJSONOf is the JSON of a trust preview ([] when empty); the
+// prompt is kept as text (ui.SafeText), every other string one safe line.
+func TrustPreviewJSONOf(p confighub.TrustPreviewResult) TrustPreviewJSON {
+	out := TrustPreviewJSON{Item: ui.SafeLine(p.Item), Renderings: []TrustShownJSON{}, Unrendered: []string{}, Command: ui.SafeLine(p.Command)}
+	for _, r := range p.Renderings {
+		out.Renderings = append(out.Renderings, TrustShownJSON{Tool: ui.SafeLine(r.Tool), Target: ui.SafeLine(r.Target),
+			Prompt: ui.SafeText(r.Prompt), Trusted: r.Trusted, Hidden: r.Hidden})
+	}
+	out.Unrendered = append(out.Unrendered, SafeAll(p.Unrendered)...)
+	return out
+}

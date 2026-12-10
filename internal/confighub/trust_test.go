@@ -431,3 +431,57 @@ func TestTrustItemNothingToApproveForDisabledTarget(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 }
+
+func TestTrustPreviewMatchesPromptAndWritesNothing(t *testing.T) {
+	r := trustRig(t)
+	h := r.hub(trustMCPHub, nil)
+	ref := mustRef(t, "mcp.gh")
+	pv, err := confighub.TrustPreview(context.Background(), h, ref, nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists(r.trustFile()) || exists(filepath.Join(r.e.XDG.State, "history")) {
+		t.Fatal("the preview wrote")
+	}
+	var shown []string
+	if _, err := confighub.TrustItem(context.Background(), h, ref, nil, r.hs, func(_ confighub.Step, s string) (bool, error) {
+		shown = append(shown, s)
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(pv.Renderings) != 1 || len(shown) != 1 || pv.Renderings[0].Prompt != shown[0] || pv.Renderings[0].Hidden ||
+		pv.Renderings[0].Trusted || pv.Renderings[0].Tool != "codex" || pv.Renderings[0].Target != r.codexTOML()+"#mcp_servers.gh" {
+		t.Fatalf("preview %+v\nshown %q", pv, shown)
+	}
+	if pv.Item != "mcp.gh" || pv.Command != "cairn config trust mcp.gh" || pv.Unrendered == nil {
+		t.Fatalf("preview %+v", pv)
+	}
+	// Approved now: the preview says so.
+	pv, err = confighub.TrustPreview(context.Background(), r.load(), ref, nil, false, "")
+	if err != nil || len(pv.Renderings) != 1 || !pv.Renderings[0].Trusted {
+		t.Fatalf("after trust: %+v %v", pv, err)
+	}
+	// Nothing to trust is the same error as trust's.
+	h = r.hub("version = 1\n[setting.codex]\nmodel = \"o3\"\n", nil)
+	if _, err := confighub.TrustPreview(context.Background(), h, mustRef(t, "setting.codex.model"), nil, false, ""); err == nil ||
+		!strings.Contains(err.Error(), "nothing to trust") {
+		t.Fatalf("non-executable: %v", err)
+	}
+}
+
+// An env reference is not a secret: the preview shows it as the prompt
+// does, and an exact literal whose name says secret is impossible (the hub
+// refuses it), so hiding is tested on a repo file (project_test.go).
+func TestTrustPreviewKeepsReferences(t *testing.T) {
+	r := trustRig(t)
+	h := r.hub(strings.Replace(trustMCPHub, `env = {`, `env = { LOG = "warn", `, 1), nil)
+	pv, err := confighub.TrustPreview(context.Background(), h, mustRef(t, "mcp.gh"), nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pv.Renderings) != 1 || pv.Renderings[0].Hidden || !strings.Contains(pv.Renderings[0].Prompt, `env "GITHUB_TOKEN" = the variable "GH_TEST_TOKEN"`) ||
+		!strings.Contains(pv.Renderings[0].Prompt, `env "LOG" = "warn"`) {
+		t.Fatalf("%+v", pv)
+	}
+}
