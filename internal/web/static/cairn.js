@@ -115,7 +115,7 @@
       .then(function (r) { if (!(r.ok || r.status === 404)) { throw new Error(String(r.status)); } return r.text(); })
       .then(function (text) {
         var cur = main();
-        if (!cur || (busyTyping() && !keepFetch)) { return; }
+        if (!cur || (busyTyping() && !keepFetch)) { dirty = true; return; }
         var next = new DOMParser().parseFromString(text, 'text/html').getElementById('main');
         if (!next) { return; }
         var help = cur.querySelector('#help');
@@ -136,7 +136,16 @@
         var a = doc.getElementById('asof');
         if (a) { a.hidden = false; }
       })
-      .then(function () { inflight = false; });
+      .then(function () { inflight = false; flush(); });
+  }
+
+  // A change that cannot be shown now (a swap in flight, a field with
+  // focus, a hidden tab) is kept: one swap follows when it can.
+  var dirty = false;
+  function flush() {
+    if (!dirty || inflight || busyTyping() || onDemand() || doc.visibilityState === 'hidden') { return; }
+    dirty = false;
+    swap(false, true);
   }
 
   // A page sent while its data still loads asks for the rest at once.
@@ -147,44 +156,69 @@
 
   // Server-sent events (/events) say which screens changed: data is a
   // JSON list of screen ids, never data, and the fragment is fetched
-  // again through the same authenticated route. Without them (no
-  // EventSource, a stream that fails or never opens, or "closed" when
-  // newer tabs took the server's last stream) the fragment is polled
-  // every 10 s while the tab is visible.
+  // again through the same authenticated route. Whenever the stream has
+  // not been open for 10 s (no EventSource, a server gone, a browser
+  // still reconnecting, or "closed" when newer tabs took the server's
+  // last stream) the fragment is polled every 10 s while the tab is
+  // visible, until the stream opens again.
   var pollEvery = 10000;
   var pollTimer = null;
+  function poll() {
+    if (doc.visibilityState === 'visible') { swap(false, true); }
+  }
   function startPolling() {
     if (pollTimer) { return; }
-    pollTimer = setInterval(function () {
-      if (doc.visibilityState === 'visible') { swap(false, true); }
-    }, pollEvery);
+    poll();
+    pollTimer = setInterval(poll, pollEvery);
+  }
+  function stopPolling() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   }
 
-  function eventsURL() {
+  // A hidden tab keeps its stream without a screen, so it asks the
+  // server for no tmux reads.
+  function eventsURL(hidden) {
     var m = main();
     var q = new URLSearchParams();
-    if (m && m.dataset.screen) { q.set('screen', m.dataset.screen); }
-    if (doc.getElementById('detail')) { q.set('detail', '1'); }
+    if (!hidden && m && m.dataset.screen) { q.set('screen', m.dataset.screen); }
+    if (!hidden && doc.getElementById('detail')) { q.set('detail', '1'); }
     return '/events?' + q.toString();
   }
 
-  function listen() {
-    if (!window.EventSource) { startPolling(); return; }
-    var es;
-    try { es = new EventSource(eventsURL()); } catch (e) { startPolling(); return; }
-    function fallBack() { es.close(); startPolling(); }
+  var es = null;
+  var lastOpen = 0;
+  var evicted = false;
+  function connect() {
+    if (es) { es.close(); }
+    lastOpen = Date.now();
+    try { es = new EventSource(eventsURL(doc.visibilityState === 'hidden')); } catch (e) { es = null; startPolling(); return; }
+    es.addEventListener('open', function () { lastOpen = Date.now(); stopPolling(); });
     es.addEventListener('changed', function (ev) {
       var screens;
       try { screens = JSON.parse(ev.data); } catch (e) { return; }
       var m = main();
-      if (m && Array.isArray(screens) && screens.indexOf(m.dataset.screen) >= 0) { swap(false, true); }
+      if (m && Array.isArray(screens) && screens.indexOf(m.dataset.screen) >= 0) { dirty = true; flush(); }
     });
-    es.addEventListener('closed', fallBack);
-    es.addEventListener('error', function () {
-      if (es.readyState === EventSource.CLOSED) { startPolling(); }
+    es.addEventListener('closed', function () { evicted = true; es.close(); startPolling(); });
+  }
+
+  function listen() {
+    if (!window.EventSource) { startPolling(); return; }
+    connect();
+    setInterval(function () {
+      if (evicted) { return; }
+      if (es && es.readyState === EventSource.OPEN) { lastOpen = Date.now(); stopPolling(); return; }
+      if (Date.now() - lastOpen >= pollEvery) { startPolling(); }
+    }, 1000);
+    doc.addEventListener('visibilitychange', function () {
+      if (evicted || !es) { flush(); return; }
+      // Hidden: no screen interest. Visible: the screen again, and one
+      // swap, since what only its screen watches went unseen meanwhile.
+      if (doc.visibilityState === 'visible') { dirty = true; }
+      connect();
+      flush();
     });
-    // A stream that never opens falls back as well.
-    setTimeout(function () { if (es.readyState !== EventSource.OPEN) { fallBack(); } }, pollEvery);
+    doc.addEventListener('focusout', function () { setTimeout(flush, 0); });
   }
 
   // Keys (spec §7), inactive while a text field has focus.

@@ -4,7 +4,12 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"net"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -340,18 +345,145 @@ func TestSSENeedsToken(t *testing.T) {
 	_ = st.resp.Body.Close()
 }
 
-// TestSSENoDeadlineCutsStream: a stream outlives every server timeout
-// (ReadHeaderTimeout, IdleTimeout, the body deadline) while heartbeats go
-// out; the test shortens the body deadline to make it bite fast.
-func TestSSENoDeadlineCutsStream(t *testing.T) {
+// TestSSEIdleStreamOutlivesWriteDeadline: a stream idle for longer than
+// its write deadline (shortened here) and every other server timeout
+// still takes the next heartbeat: the deadline is set per write.
+func TestSSEIdleStreamOutlivesWriteDeadline(t *testing.T) {
 	sh := newSSEHome(t)
-	l := startWith(t, Options{}, sh.h.Source(), func(s *Server) { s.events = sh.b; s.bodyTimeout = 50 * time.Millisecond })
+	l := startWith(t, Options{}, sh.h.Source(), func(s *Server) {
+		s.events = sh.b
+		s.bodyTimeout = 50 * time.Millisecond
+		s.sseWrite = 100 * time.Millisecond
+	})
 	st := openEvents(t, l, "")
 	waitUntil(t, "the heartbeat ticker", func() bool { return sh.ticks.running(heartbeatEvery) == 1 })
-	time.Sleep(200 * time.Millisecond)
-	sh.ticks.fire(heartbeatEvery)
-	if got := st.next(t); got != ": hb\n\n" {
-		t.Fatalf("got %q", got)
+	for range 2 {
+		time.Sleep(400 * time.Millisecond) // 4 write deadlines, idle
+		sh.ticks.fire(heartbeatEvery)
+		if got := st.next(t); got != ": hb\n\n" {
+			t.Fatalf("got %q", got)
+		}
+	}
+}
+
+// TestSSEStalledReaderIsCut: a client that stops reading is cut once a
+// write blocks past the write deadline, and its slot is freed.
+func TestSSEStalledReaderIsCut(t *testing.T) {
+	sh := newSSEHome(t)
+	l := startWith(t, Options{}, sh.h.Source(), func(s *Server) { s.events = sh.b; s.sseWrite = 200 * time.Millisecond })
+	c, err := net.DialTimeout("tcp", l.addr, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.(*net.TCPConn).SetReadBuffer(1024)
+	req := "GET /events HTTP/1.1\r\nHost: " + l.addr + "\r\nCookie: cairn_" + strconv.Itoa(l.port) + "=" + l.s.token + "\r\n\r\n"
+	if _, err := io.WriteString(c, req); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the client", func() bool { return sh.b.clients() == 1 })
+	// Never read: big events fill the socket buffers until a write blocks.
+	deadline := time.Now().Add(20 * time.Second)
+	for i := 0; sh.b.clients() == 1; i++ {
+		if time.Now().After(deadline) {
+			t.Fatal("a reader that never reads was not cut")
+		}
+		sh.b.publish([]view.ScreenID{view.ScreenID(strconv.Itoa(i) + strings.Repeat("x", 16<<10))})
+		time.Sleep(2 * time.Millisecond)
+	}
+	waitUntil(t, "the heartbeat to stop", func() bool { return sh.ticks.running(heartbeatEvery) == 0 })
+}
+
+// TestSSENoGoroutineGrowth: 200 connects and disconnects leave no
+// goroutine, ticker or client behind.
+func TestSSENoGoroutineGrowth(t *testing.T) {
+	sh := newSSEHome(t)
+	l := startSSE(t, sh)
+	tr := &http.Transport{DisableKeepAlives: true}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr}
+	cycle := func() {
+		req, err := http.NewRequest(http.MethodGet, "http://"+l.addr+"/events?screen=workspaces", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range l.cookie() {
+			req.Header.Set(k, v)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("/events: %d", resp.StatusCode)
+		}
+		_ = resp.Body.Close()
+	}
+	cycle()
+	waitUntil(t, "the first client to leave", func() bool { return sh.b.clients() == 0 && sh.ticks.running(pollEvery) == 0 })
+	before := runtime.NumGoroutine()
+	for range 200 {
+		cycle()
+	}
+	waitUntil(t, "every client to leave", func() bool {
+		return sh.b.clients() == 0 && sh.ticks.running(pollEvery) == 0 && sh.ticks.running(heartbeatEvery) == 0
+	})
+	var n int
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		n = runtime.NumGoroutine()
+		if n <= before+2 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n > before+2 {
+		t.Fatalf("goroutines %d before, %d after 200 cycles", before, n)
+	}
+}
+
+// TestSSEForeignOriginRefused: a page of another origin (another port of
+// this host shares the cookie) cannot hold a stream: 403 when Origin is
+// not ours or Sec-Fetch-Site is not same-origin, and nothing subscribes.
+func TestSSEForeignOriginRefused(t *testing.T) {
+	sh := newSSEHome(t)
+	l := startSSE(t, sh)
+	for _, hdr := range []map[string]string{
+		{"Origin": "http://127.0.0.1:1"},
+		{"Origin": "http://evil.example"},
+		{"Origin": "null"},
+		{"Sec-Fetch-Site": "same-site"},
+		{"Sec-Fetch-Site": "cross-site"},
+		{"Sec-Fetch-Site": "none"},
+		{"Origin": "http://" + l.addr, "Sec-Fetch-Site": "same-site"},
+	} {
+		resp, body := l.do(t, http.MethodGet, "/events?screen=workspaces", "", merge(l.cookie(), hdr), nil)
+		if resp.StatusCode != http.StatusForbidden || body != view.WebForbidden+"\n" {
+			t.Errorf("%v: %d %q", hdr, resp.StatusCode, body)
+		}
+		checkHeaders(t, "/events 403", resp.Header)
+	}
+	if sh.b.clients() != 0 || sh.ticks.madeOf(pollEvery) != 0 {
+		t.Fatalf("a foreign page subscribed: %d clients", sh.b.clients())
+	}
+	// Our own page (Origin ours, same-origin) and clients that send
+	// neither header stream.
+	for _, hdr := range []map[string]string{{"Origin": "http://" + l.addr, "Sec-Fetch-Site": "same-origin"}, {"Sec-Fetch-Site": "same-origin"}, {}} {
+		req, err := http.NewRequest(http.MethodGet, "http://"+l.addr+"/events", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range merge(l.cookie(), hdr) {
+			req.Header.Set(k, v)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%v: %d", hdr, resp.StatusCode)
+		}
 	}
 }
 
@@ -542,29 +674,28 @@ func TestLiveSwapWithoutCheckHasNoPills(t *testing.T) {
 	}
 }
 
-// TestJSListensToEvents: cairn.js opens /events with its screen, reads the
-// JSON list of screen ids, swaps <main> with live=1 when its screen is
-// named, and polls every 10 s instead when the stream fails, never opens
-// or is closed for a newer tab.
-func TestJSListensToEvents(t *testing.T) {
-	js := string(mustStatic("cairn.js"))
-	for _, need := range []string{
-		"new EventSource(eventsURL())",
-		"'/events?'",
-		"q.set('screen', m.dataset.screen)",
-		"addEventListener('changed'",
-		"JSON.parse(ev.data)",
-		"screens.indexOf(m.dataset.screen) >= 0) { swap(false, true); }",
-		"addEventListener('closed', fallBack)",
-		"var pollEvery = 10000;",
-		"u.searchParams.set('live', '1')",
-	} {
-		if !strings.Contains(js, need) {
-			t.Errorf("cairn.js lacks %q", need)
-		}
+// TestJSLiveRefresh runs testdata/live_refresh.js, a behaviour test of
+// cairn.js's live refresh over a fake document, EventSource, fetch and
+// clock: the poll starts within ~10 s of the stream not being open
+// (CONNECTING or CLOSED) and stops when it opens; an event mid-swap or
+// under a focused field is kept and swapped once; a hidden tab keeps
+// changes pending, drops its screen interest and swaps once when shown;
+// "closed" polls for good. It needs node, which is no dependency of the
+// build: without it the test skips.
+func TestJSLiveRefresh(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
 	}
-	// r and a page's own loading are not live: they check staleness.
-	if !strings.Contains(js, "swap(true); }") || !strings.Contains(js, "{ swap(false); } } }") {
-		t.Error("cairn.js: r or the loading swap asks for a live load")
+	js := filepath.Join(t.TempDir(), "cairn.js")
+	if err := os.WriteFile(js, mustStatic("cairn.js"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, filepath.Join("testdata", "live_refresh.js"), js)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("cairn.js live refresh: %v\n%s", err, out)
 	}
 }

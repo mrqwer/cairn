@@ -21,9 +21,11 @@ const (
 	heartbeatEvery = 25 * time.Second
 	// maxSSEClients bounds the open streams; one more closes the oldest.
 	maxSSEClients = 8
-	// sseWriteTimeout bounds one write to a stream: a client that stopped
-	// reading is cut instead of holding its request slot. It is set
-	// before each write, so it never ends a healthy, idle stream.
+	// sseWriteTimeout bounds one write to a stream that blocks: a client
+	// whose socket buffers are full is cut. It is set before each write,
+	// so it never ends a healthy, idle stream. A stalled reader of
+	// heartbeats alone takes long to fill the buffers; the client cap and
+	// eviction are what bound those.
 	sseWriteTimeout = 10 * time.Second
 )
 
@@ -272,6 +274,17 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		return
 	}
+	// Only this server's own page may hold a stream: another port of
+	// this host gets the cookie too (SameSite is per site, not port), so
+	// a foreign Origin or a fetch that is not same-origin is refused.
+	if o := r.Header.Values("Origin"); len(o) > 1 || len(o) == 1 && o[0] != "http://"+r.Host {
+		forbidden(w)
+		return
+	}
+	if sf := r.Header.Values("Sec-Fetch-Site"); len(sf) > 1 || len(sf) == 1 && sf[0] != "same-origin" {
+		forbidden(w)
+		return
+	}
 	rc := http.NewResponseController(w)
 	// A GET has no body, so capBody set no read deadline, and the server
 	// has no write timeout; clear both anyway so no deadline cuts the
@@ -288,7 +301,7 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
 	write := func(msg string) bool {
-		_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
+		_ = rc.SetWriteDeadline(time.Now().Add(s.sseWrite))
 		if _, err := io.WriteString(w, msg); err != nil {
 			return false
 		}

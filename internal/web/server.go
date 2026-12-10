@@ -84,7 +84,8 @@ type Server struct {
 	doctorRun *doctorRun
 	kept      map[view.ScreenID]keptScreen
 
-	events *broker // the shared poller and its SSE clients
+	events   *broker       // the shared poller and its SSE clients
+	sseWrite time.Duration // how long one write to an event stream may block
 
 	fetching chan struct{} // the one on-demand load (doctor, usage, host) in flight
 	loadWait time.Duration // how long a page waits before it is sent loading
@@ -121,7 +122,7 @@ func New(o Options, d Deps) (*Server, error) {
 		slots: make(chan struct{}, maxInFlight), bodyTimeout: bodyTimeout, codes: map[string]time.Time{},
 		fetching: make(chan struct{}, 1), loadWait: loadingAfter}
 	s.csrf = CSRF(s.token)
-	s.events = newBroker(d.Watcher, d.Now, realTick)
+	s.events, s.sseWrite = newBroker(d.Watcher, d.Now, realTick), sseWriteTimeout
 	s.errLog = log.New(&scrubWriter{w: d.Stderr, secrets: []string{s.token, s.csrf}}, "cairn web: ", 0)
 	if remote {
 		s.o.ReadOnly = true
