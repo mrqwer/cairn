@@ -48,3 +48,27 @@ func TestRenderStyledSkip(t *testing.T) {
 		}
 	}
 }
+
+// Evidence columns line up when a title has wide runes, and the column is
+// sized by display width, so the widest title is not cut.
+func TestRenderStyledWideTitleAligns(t *testing.T) {
+	var b bytes.Buffer
+	RenderStyled(&b, []Result{
+		{ID: "x.a", Title: "Project 日本語日本", Status: OK, Evidence: "one"},
+		{ID: "x.b", Title: "Project abcdefgh", Status: OK, Evidence: "two"},
+	}, ui.Style{Width: 100}, "cairn doctor")
+	col := map[string]int{}
+	for _, l := range strings.Split(b.String(), "\n") {
+		for _, ev := range []string{"one", "two"} {
+			if i := strings.Index(l, ev); i >= 0 {
+				col[ev] = ui.Width(l[:i])
+			}
+		}
+	}
+	if !strings.Contains(b.String(), "Project 日本語日本 ") {
+		t.Errorf("wide title cut:\n%s", b.String())
+	}
+	if col["one"] == 0 || col["one"] != col["two"] {
+		t.Errorf("evidence columns %v differ:\n%s", col, b.String())
+	}
+}

@@ -7,7 +7,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -53,27 +52,29 @@ func (s Style) Red(t string) string    { return s.paint("31", t) }
 func (s Style) Blue(t string) string   { return s.paint("34", t) }
 func (s Style) Cyan(t string) string   { return s.paint("36", t) }
 
-// Pad right-pads t with spaces to n display columns.
+// Pad right-pads t with spaces to n display columns (see Width).
 func Pad(t string, n int) string {
-	if w := utf8.RuneCountInString(t); w < n {
+	if w := Width(t); w < n {
 		return t + strings.Repeat(" ", n-w)
 	}
 	return t
 }
 
-// Truncate shortens t to at most n display columns, ending in "…".
+// Truncate shortens t to at most n display columns, ending in "…". It
+// never splits a wide rune or separates a mark from its base.
 func Truncate(t string, n int) string {
 	if n <= 0 {
 		return ""
 	}
-	if utf8.RuneCountInString(t) <= n {
+	if Width(t) <= n {
 		return t
 	}
-	r := []rune(t)
-	return string(r[:n-1]) + "…"
+	p, _ := prefix(t, n-1)
+	return p + "…"
 }
 
-// Wrap breaks t into lines of at most n columns at spaces.
+// Wrap breaks t into lines of at most n display columns at spaces. A word
+// wider than n gets a line of its own.
 func Wrap(t string, n int) []string {
 	if n < 10 {
 		n = 10
@@ -84,7 +85,7 @@ func Wrap(t string, n int) []string {
 		switch {
 		case line == "":
 			line = word
-		case utf8.RuneCountInString(line)+1+utf8.RuneCountInString(word) <= n:
+		case Width(line)+1+Width(word) <= n:
 			line += " " + word
 		default:
 			lines = append(lines, line)
