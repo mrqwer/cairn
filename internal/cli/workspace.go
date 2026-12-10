@@ -136,14 +136,7 @@ func projectsDir(d xdg.Dirs) string { return filepath.Join(d.Config, "projects")
 func projectFile(d xdg.Dirs, id string) string { return filepath.Join(projectsDir(d), id+".toml") }
 
 // checkID applies the project id slug rule before any path is built from id.
-func checkID(id string) error {
-	for _, fe := range (workspace.Project{ID: id}).Validate() {
-		if fe.Key == "id" {
-			return fmt.Errorf("invalid project id: %s", fe.Msg)
-		}
-	}
-	return nil
-}
+func checkID(id string) error { return view.CheckID(id) }
 
 // historyLockWait bounds how long undo and restore wait for each writer
 // lock (a seam for tests).
