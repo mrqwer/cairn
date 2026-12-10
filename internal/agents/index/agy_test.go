@@ -229,3 +229,39 @@ func TestIndexAgyFindsTextNotToolOutputOrSecrets(t *testing.T) {
 		t.Fatalf("hits %+v", hits)
 	}
 }
+
+// A change to transcript_full.jsonl alone is noticed.
+func TestIndexAgyNoticesFullTranscriptChange(t *testing.T) {
+	e := newEnv(t)
+	copyAgy(t, e.home)
+	convs := []conv.Conversation{convFor("C1", "agy", agyA, "demo")}
+	up := func() index.Report {
+		t.Helper()
+		rep, err := e.ix.Update(context.Background(), convs, index.Parsers(), []adapter.Adapter{agyAdapter()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	if rep := up(); rep.Indexed != 1 {
+		t.Fatalf("first %+v", rep)
+	}
+	if rep := up(); rep.Indexed != 0 || rep.Unchanged != 1 {
+		t.Fatalf("unchanged %+v", rep)
+	}
+	full := filepath.Join(e.home, ".gemini/antigravity-cli/brain", agyA, ".system_generated/logs/transcript_full.jsonl")
+	f, err := os.OpenFile(full, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"step_index":3,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-10-01T09:00:03Z","content":"<USER_REQUEST>\nquokka question\n</USER_REQUEST>"}` + "\n")
+	_ = f.Close()
+	later := time.Now().Add(time.Minute)
+	_ = os.Chtimes(full, later, later)
+	if rep := up(); rep.Indexed != 1 {
+		t.Fatalf("after full changed %+v", rep)
+	}
+	if hits, _ := e.ix.Search("quokka", conv.Filter{}, 10); len(hits) != 1 {
+		t.Fatalf("hits %+v", hits)
+	}
+}

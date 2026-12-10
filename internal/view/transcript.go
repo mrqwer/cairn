@@ -142,6 +142,9 @@ func TranscriptTail(e Env, a adapter.Adapter, c conv.Conversation, n int) (TailJ
 	if err != nil {
 		return out, err
 	}
+	if tp, ok := p.(index.TailParser); ok {
+		return tailMerged(out, tp, path, n, a.History.SecretFields)
+	}
 	size := fi.Size()
 	for w := int64(tailWindow); ; w *= 2 {
 		w = min(w, size, maxTailWindow)
@@ -155,6 +158,30 @@ func TranscriptTail(e Env, a adapter.Adapter, c conv.Conversation, n int) (TailJ
 			out.Lines, out.Truncated = lines, cut
 			return out, nil
 		case w == size:
+			out.Lines = lines
+			return out, nil
+		case w == maxTailWindow:
+			out.Lines, out.Truncated = lines, true
+			return out, nil
+		}
+	}
+}
+
+// tailMerged is the tail of a transcript read with other files (agy): the
+// same doubling windows, over every file at once.
+func tailMerged(out TailJSON, tp index.TailParser, path string, n int, fields []string) (TailJSON, error) {
+	for w := int64(tailWindow); ; w *= 2 {
+		w = min(w, maxTailWindow)
+		tr, whole, err := tp.ParseTail(path, w)
+		if err != nil {
+			return out, fmt.Errorf("%s: %s", ui.SafeLine(path), ui.SafeLine(err.Error()))
+		}
+		lines, full, cut := tailLines(tr.Messages, n, fields)
+		switch {
+		case full:
+			out.Lines, out.Truncated = lines, cut
+			return out, nil
+		case whole:
 			out.Lines = lines
 			return out, nil
 		case w == maxTailWindow:

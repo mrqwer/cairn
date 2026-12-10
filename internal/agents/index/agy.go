@@ -54,6 +54,70 @@ func (agyParser) Parse(r io.Reader) (Transcript, error) {
 	return tr, nil
 }
 
+// TailParser is a Parser that reads the end of a transcript together with
+// the files read with it. ParseTail parses the last w bytes of each (a
+// window starting inside a file drops its partial first line); whole
+// reports whether every file was read from its start.
+type TailParser interface {
+	ParseTail(path string, w int64) (tr Transcript, whole bool, err error)
+}
+
+// SiblingParser is a Parser that also reads files beside the transcript;
+// a change to any of them changes the conversation.
+type SiblingParser interface {
+	Siblings(path string) []string
+}
+
+func (agyParser) Siblings(path string) []string {
+	return []string{filepath.Join(filepath.Dir(path), "transcript_full.jsonl")}
+}
+
+// agyTailSteps reads the last w bytes of the file at path.
+func agyTailSteps(path string, w int64) (steps []agyStep, whole bool, err error) {
+	f, err := openRegular(path)
+	if err != nil {
+		return nil, true, err
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, true, err
+	}
+	off := max(fi.Size()-w, 0)
+	buf := make([]byte, fi.Size()-off)
+	if _, err := f.ReadAt(buf, off); err != nil && !errors.Is(err, io.EOF) {
+		return nil, false, err
+	}
+	if off > 0 {
+		i := bytes.IndexByte(buf, '\n')
+		if i < 0 {
+			return nil, false, nil
+		}
+		buf = buf[i+1:]
+	}
+	steps, _, err = agySteps(bytes.NewReader(buf))
+	if errors.Is(err, ErrNoTranscript) {
+		err = nil
+	}
+	return steps, off == 0, err
+}
+
+func (p agyParser) ParseTail(path string, w int64) (Transcript, bool, error) {
+	steps, whole, err := agyTailSteps(path, w)
+	if err != nil {
+		return Transcript{}, whole, err
+	}
+	for _, sib := range p.Siblings(path) {
+		more, wh, err := agyTailSteps(sib, w)
+		if err != nil {
+			continue // missing or unreadable: the main file alone
+		}
+		whole = whole && wh
+		steps = mergeAgySteps(more, steps)
+	}
+	return agyTranscript(steps), whole, nil
+}
+
 func (agyParser) ParseFile(f *os.File, path string, limit int64) (Transcript, error) {
 	steps, skipped, err := agySteps(io.LimitReader(f, limit))
 	if err != nil {
