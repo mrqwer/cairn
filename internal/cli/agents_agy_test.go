@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -130,5 +131,56 @@ func TestAgentsResumeWithoutProject(t *testing.T) {
 	mustRun(t, "", "agents", "resume", c.ID, "--cwd", sub)
 	if got := onlyConv(t, dir); got.Project != "demo" || got.Cwd != sub {
 		t.Fatalf("not attached: %+v", got)
+	}
+}
+
+// --cwd on a conversation with a project chooses where this resume runs;
+// its recorded directory stays.
+func TestAgentsResumeCwdKeepsRecordedDir(t *testing.T) {
+	dir, _, tool := agentsTestEnv(t)
+	putConv(t, dir, conv.Conversation{ID: conv.NewID(findT0, nil), Tool: "fake", NativeID: nativeUUID(8), Cwd: dir, Project: "demo",
+		LaunchArgv: []string{"fake"}, State: conv.StateStopped, StateSource: conv.SourceNative, CreatedAt: findT0, LastActivityAt: findT0})
+	c := onlyConv(t, dir)
+	other := t.TempDir()
+	out := mustRun(t, "", "agents", "resume", c.ID, "--cwd", other)
+	if !strings.Contains(out, other) || !strings.Contains(toolLog(t, tool), "PWD="+other) {
+		t.Fatalf("resume:\n%s\n%s", out, toolLog(t, tool))
+	}
+	if got := onlyConv(t, dir); got.Cwd != dir || got.Project != "demo" {
+		t.Fatalf("record changed: %+v", got)
+	}
+}
+
+// Inside tmux, a resume without a project opens a window in the current
+// session at the chosen directory (private tmux server).
+func TestAgentsResumeWithoutProjectInTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("no tmux")
+	}
+	dir, _, _ := agentsTestEnv(t)
+	sock := filepath.Join(t.TempDir(), "s")
+	tm := func(args ...string) string {
+		out, err := exec.Command("tmux", append([]string{"-S", sock, "-f", "/dev/null"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %v: %v %s", args, err, out)
+		}
+		return string(out)
+	}
+	tm("new-session", "-d", "-s", "priv", "sleep 30")
+	tm("set-option", "-g", "remain-on-exit", "on") // the fake cairn path does not exist
+	t.Cleanup(func() { _ = exec.Command("tmux", "-S", sock, "kill-server").Run() })
+	t.Setenv("TMUX", sock+",1,0")
+	t.Setenv("TMUX_PANE", strings.TrimSpace(tm("display-message", "-p", "-t", "priv", "#{pane_id}")))
+	known := t.TempDir()
+	putConv(t, dir, conv.Conversation{ID: conv.NewID(findT0, nil), Tool: "fake", NativeID: nativeUUID(9), Cwd: known,
+		LaunchArgv: []string{"fake"}, State: conv.StateStopped, StateSource: conv.SourceNative, CreatedAt: findT0, LastActivityAt: findT0})
+	c := onlyConv(t, dir)
+	out := mustRun(t, "", "agents", "resume", c.ID)
+	if !strings.Contains(out, "new tmux window") || !strings.Contains(out, known) {
+		t.Fatalf("resume:\n%s", out)
+	}
+	wins := tm("list-windows", "-t", "priv", "-F", "#{pane_start_path}|#{pane_start_command}")
+	if !strings.Contains(wins, known+"|") || !strings.Contains(wins, "agents pane") || !strings.Contains(wins, c.ID) {
+		t.Fatalf("windows:\n%s", wins)
 	}
 }

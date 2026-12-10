@@ -41,6 +41,9 @@ type PaneEnv struct {
 	Poll time.Duration
 	// Now starts the tool without waiting for a client.
 	Now bool
+	// Dir, when set, is where the tool runs this time instead of the
+	// conversation's recorded directory (which is not changed).
+	Dir string
 	// Close and Archive remove the pane binding (one history event each);
 	// Archive also archives the conversation.
 	Close, Archive func(conv.Conversation) error
@@ -259,6 +262,9 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 	argv = withHooks(env, a, c, argv)
 
 	var d *discovery
+	if env.Dir != "" {
+		c.Cwd = env.Dir
+	}
 	if disc != nil {
 		if d, err = startDiscovery(ctx, env, a, c); err != nil {
 			return c // ctx done while waiting: the tool is not started
@@ -281,6 +287,9 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 			d.stop()
 		}
 		return conv.Conversation{ID: id}
+	}
+	if env.Dir != "" {
+		c.Cwd = env.Dir
 	}
 	if c.Cwd != "" {
 		if fi, err := os.Stat(c.Cwd); err != nil || !fi.IsDir() {

@@ -732,18 +732,16 @@ func newAgentsResumeCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				pid := c.Project
 				if p, ok := projectOfDir(ws, dir); ok && c.Project == "" {
-					pid = p.ID
-				}
-				if c, err = e.store.Update(c.ID, func(r *conv.Conversation) error {
-					r.Project, r.Cwd = pid, dir
-					return nil
-				}); err != nil {
-					return err
-				}
-				if c.Project == "" {
-					here = dir
+					// Attach: the conversation now belongs to the project.
+					if c, err = e.store.Update(c.ID, func(r *conv.Conversation) error {
+						r.Project, r.Cwd = p.ID, dir
+						return nil
+					}); err != nil {
+						return err
+					}
+				} else {
+					here = dir // this resume only; the record keeps its directory
 				}
 			}
 			var extra []fileEdit
@@ -759,10 +757,20 @@ func newAgentsResumeCmd() *cobra.Command {
 				if err := commitEdits(e.dirs, "agents.resume", summary, extra); err != nil {
 					return err
 				}
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s has no project: resuming it here in %s.\n"+
-					"To give it one: cairn project add <id> --root <dir> (a root holding %s), then cairn agents resume %s --cwd <dir in it>\n",
-					convTitle(c), ui.SafeLine(here), ui.SafeLine(here), c.ID)
-				return resumeHere(cmd, e, c)
+				out := cmd.OutOrStdout()
+				where := "here"
+				if os.Getenv("TMUX") != "" {
+					where = "in a new tmux window"
+				}
+				if c.Project == "" {
+					_, _ = fmt.Fprintf(out, "%s has no project: resuming it %s in %s.\n"+
+						"To give it one: cairn project add <id> --root <dir> (a root holding %s), then cairn agents resume %s --cwd <dir in it>\n",
+						convTitle(c), where, ui.SafeLine(here), ui.SafeLine(here), c.ID)
+				} else {
+					_, _ = fmt.Fprintf(out, "resuming %s %s in %s (its directory stays %s)\n",
+						convTitle(c), where, ui.SafeLine(here), ui.SafeLine(c.Cwd))
+				}
+				return resumeHere(cmd, e, c, here)
 			}
 			p, key, bound := view.BindingOf(ws, c.ID)
 			if bound {
@@ -816,19 +824,30 @@ func resumeDir(flag, known, home string) (string, error) {
 	return home, nil
 }
 
-// resumeHere runs the conversation's pane wrapper in this terminal: the
-// tool resumes at once, with cairn's locks, state and hooks as in a pane.
-func resumeHere(cmd *cobra.Command, e *agentsEnv, c conv.Conversation) error {
+// resumeHere resumes c in dir outside its project's panes: inside tmux
+// ($TMUX set) in a new window of the current session running the pane
+// wrapper, otherwise the wrapper runs in this terminal. Either way the tool
+// keeps cairn's locks, state and hooks.
+func resumeHere(cmd *cobra.Command, e *agentsEnv, c conv.Conversation, dir string) error {
 	if err := agents.RequestStart(e.store, c.ID); err != nil {
 		return err
+	}
+	if os.Getenv("TMUX") != "" {
+		argv := []string{"new-window", "-c", dir, "--", agentSelf(), "agents", "pane", c.ID, "--now", "--dir", dir}
+		if out, err := exec.CommandContext(cmd.Context(), "tmux", argv...).CombinedOutput(); err != nil {
+			return fmt.Errorf("tmux new-window: %v: %s", err, ui.SafeLine(strings.TrimSpace(string(out))))
+		}
+		return nil
 	}
 	pc := newAgentsPaneCmd()
 	pc.SetIn(cmd.InOrStdin())
 	pc.SetOut(cmd.OutOrStdout())
 	pc.SetErr(cmd.ErrOrStderr())
 	pc.SetContext(cmd.Context())
-	if err := pc.Flags().Set("now", "true"); err != nil {
-		return err
+	for k, v := range map[string]string{"now": "true", "dir": dir} {
+		if err := pc.Flags().Set(k, v); err != nil {
+			return err
+		}
 	}
 	return pc.RunE(pc, []string{c.ID})
 }
@@ -1228,6 +1247,7 @@ func rawKeys(in io.Reader) func() (restore func()) {
 
 func newAgentsPaneCmd() *cobra.Command {
 	var now bool
+	var dir string
 	cmd := &cobra.Command{
 		Use:    "pane <id>",
 		Short:  "Run inside an agent pane: show the conversation and start its tool lazily",
@@ -1270,6 +1290,7 @@ func newAgentsPaneCmd() *cobra.Command {
 				RawKeys: rawKeys(cmd.InOrStdin()),
 				Out:     cmd.OutOrStdout(),
 				Now:     now,
+				Dir:     dir,
 				Root:    wsRoot,
 				Home:    e.dirs.Home,
 				Runner:  agentRunner,
@@ -1300,6 +1321,7 @@ func newAgentsPaneCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&now, "now", false, "start the tool without waiting for a client")
+	cmd.Flags().StringVar(&dir, "dir", "", "run the tool in this directory this time (the record keeps its own)")
 	return cmd
 }
 
