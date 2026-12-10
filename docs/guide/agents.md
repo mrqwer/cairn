@@ -89,12 +89,14 @@ never calls tmux or a tool. The notification names the conversation, its project
   does not repeat old news. What it has seen is kept in `~/.local/state/cairn/agents/notify.json`.
 - **De-duplicated and rate-limited.** The same state of one conversation notifies again only after
   `agents.notify.min_interval` (default `30s`), so a prompt that flaps between waiting and working
-  notifies once. At most `agents.notify.max_per_minute` (default 6, 0 = no cap) are sent per minute; the
+  notifies once. At most `agents.notify.max_per_minute` (default 6, at least 1) are sent per minute; the
   rest are dropped and `watch` prints how many.
 - A conversation whose tool is not running (its pane crashed, or after a reboot) counts as `stopped`,
   as in `cairn status`: a stale `waiting` record never notifies.
 - `agents.notify.enabled = false` keeps it quiet; the setting is read again on every check, so no restart
-  is needed. Without `notify-send` (package `libnotify`) it says so once and goes on.
+  is needed. A config that does not load, or an invalid `agents.notify` value (`min_interval` below 0,
+  `max_per_minute` below 1), never turns notifications on: `watch` says so and keeps the last good
+  settings, or stays quiet when it has none yet. Without `notify-send` (package `libnotify`) it says so once and goes on.
 - One watcher runs at a time (a lock in `~/.local/state/cairn/agents/watch.lock`).
 
 ```toml

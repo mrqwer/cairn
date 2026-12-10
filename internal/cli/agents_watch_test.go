@@ -272,3 +272,53 @@ func TestJumpUnbound(t *testing.T) {
 		t.Fatalf("unbound: %v", err)
 	}
 }
+
+func writeUserConfig(t *testing.T, dir, text string) {
+	t.Helper()
+	p := filepath.Join(dir, "config/cairn/cairn.toml")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Review 3: a configuration that does not load or is invalid never turns
+// notifications on: the watcher keeps the last good one, else stays off.
+func TestWatchBadConfigFailsClosed(t *testing.T) {
+	dir := hostTestEnv(t)
+	log := fakeNotifySend(t)
+	putLive(t, testStore(dir), watchConv("A1", conv.StateWorking), true)
+	writeUserConfig(t, dir, "[agents.notify]\nmax_per_minute = -1\n")
+	out := mustRun(t, "", "agents", "watch", "--once")
+	setState(t, dir, "A1", conv.StateWaiting)
+	out += mustRun(t, "", "agents", "watch", "--once")
+	if c := notifyCalls(t, log); len(c) != 0 {
+		t.Fatalf("invalid config notified: %q", c)
+	}
+	if !strings.Contains(out, "max_per_minute") {
+		t.Fatalf("invalid config not reported:\n%s", out)
+	}
+
+	// Within one watcher: off, then the file breaks: it stays off.
+	var buf strings.Builder
+	w := &watcher{dirs: testDirs(t), store: testStore(dir), out: &buf}
+	writeUserConfig(t, dir, "[agents.notify]\nenabled = false\n")
+	if c := w.config(); c.Enabled {
+		t.Fatalf("enabled = false read as %+v", c)
+	}
+	writeUserConfig(t, dir, "[agents.notify\nenabled = tru")
+	if c := w.config(); c.Enabled {
+		t.Fatalf("a broken config re-enabled notifications: %+v", c)
+	}
+	// On, then broken: the last good config (on) is kept.
+	writeUserConfig(t, dir, "")
+	if c := w.config(); !c.Enabled || c.MaxPerMinute != 6 {
+		t.Fatalf("defaults %+v", c)
+	}
+	writeUserConfig(t, dir, "[agents.notify]\nmax_per_minute = 0\n")
+	if c := w.config(); !c.Enabled || c.MaxPerMinute != 6 {
+		t.Fatalf("invalid config replaced the last good one: %+v", c)
+	}
+}

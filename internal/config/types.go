@@ -94,7 +94,7 @@ type Notify struct {
 	// MinInterval is the shortest time between two notifications of the
 	// same state of one conversation.
 	MinInterval Duration `toml:"min_interval"`
-	// MaxPerMinute caps notifications over all conversations; 0 is no cap.
+	// MaxPerMinute caps notifications over all conversations (at least 1).
 	MaxPerMinute int `toml:"max_per_minute"`
 }
 

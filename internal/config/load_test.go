@@ -477,4 +477,13 @@ func TestNotifyConfigDefaultsAndValidation(t *testing.T) {
 	if !keys(cfg.Validate())["agents.notify.max_per_minute"] {
 		t.Fatalf("negative max_per_minute accepted: %v", cfg.Validate())
 	}
+	// Review 3: 0 is not "no cap"; the cap is at least 1.
+	cfg = loadUser(t, "[agents.notify]\nmax_per_minute = 0\n")
+	if !keys(cfg.Validate())["agents.notify.max_per_minute"] {
+		t.Fatalf("max_per_minute = 0 accepted: %v", cfg.Validate())
+	}
+	cfg.Agents.Notify.MaxPerMinute, cfg.Agents.Notify.MinInterval.Duration = 1, -time.Second
+	if !keys(cfg.Validate())["agents.notify.min_interval"] {
+		t.Fatalf("negative min_interval accepted: %v", cfg.Validate())
+	}
 }

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -125,6 +126,8 @@ type watcher struct {
 	out   io.Writer
 	// said keeps one-time notes from repeating every tick.
 	said map[string]bool
+	// good is the last notification config that loaded and validated.
+	good *notify.Config
 }
 
 func (w *watcher) note(key, format string, a ...any) {
@@ -139,16 +142,31 @@ func (w *watcher) note(key, format string, a ...any) {
 }
 
 // config reads agents.notify again each tick, so a change applies without
-// a restart; a configuration that does not load keeps the defaults.
+// a restart. It fails closed: a configuration that does not load, or whose
+// agents.notify keys are invalid, keeps the last good one, and with none
+// yet notifications stay off. An error never turns them on.
 func (w *watcher) config() notify.Config {
-	cfg := notify.Config{Enabled: true, MinInterval: 30 * time.Second, MaxPerMinute: 6}
+	fallback := func(why string) notify.Config {
+		if w.good != nil {
+			w.note("config:"+why, "note: %s; keeping the last good notification settings", why)
+			return *w.good
+		}
+		w.note("config:"+why, "note: %s; notifications stay off until it is fixed", why)
+		return notify.Config{}
+	}
 	c, _, err := config.Load(wsRoot, w.dirs, os.Getenv)
 	if err != nil {
-		w.note("config", "note: %v; notifications use the defaults", err)
-		return cfg
+		return fallback(err.Error())
+	}
+	for _, fe := range c.Validate() {
+		if strings.HasPrefix(fe.Key, "agents.notify.") {
+			return fallback(fe.Error())
+		}
 	}
 	n := c.Agents.Notify
-	return notify.Config{Enabled: n.Enabled, MinInterval: n.MinInterval.Duration, MaxPerMinute: max(n.MaxPerMinute, 0)}
+	good := notify.Config{Enabled: n.Enabled, MinInterval: n.MinInterval.Duration, MaxPerMinute: n.MaxPerMinute}
+	w.good = &good
+	return good
 }
 
 // effectiveState is the recorded state, except that a live state whose
