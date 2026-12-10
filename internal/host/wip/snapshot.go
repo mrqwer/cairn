@@ -182,6 +182,9 @@ type RepoState struct {
 	Failures   int           `json:"failures,omitempty"`
 	LastError  string        `json:"last_error,omitempty"`
 	Capped     bool          `json:"capped,omitempty"`
+	// Refspecs are the remote settings that would fetch or push refs/wip
+	// (CheckRefspecs), refreshed on each run for doctor.
+	Refspecs []string `json:"refspecs,omitempty"`
 }
 
 // LedgerEntry is the new blob bytes of one snapshot.
@@ -681,6 +684,9 @@ func RunAll(ctx context.Context, s Snapshotter, repos []Repo, st *State, log eve
 		wasCapped := rs.Capped
 		cctx, cancel := context.WithTimeout(ctx, RepoTimeout)
 		out, err := s.Snapshot(cctx, r, &rs)
+		if err == nil {
+			rs.Refspecs = CheckRefspecs(cctx, s.Git, r)
+		}
 		cancel()
 		rs.LastRun = s.now()
 		if err != nil {

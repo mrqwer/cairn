@@ -18,6 +18,7 @@ import (
 	"github.com/mrqwer/cairn/internal/host/gpu"
 	"github.com/mrqwer/cairn/internal/host/repair"
 	"github.com/mrqwer/cairn/internal/host/sleep"
+	"github.com/mrqwer/cairn/internal/host/wip"
 	"github.com/mrqwer/cairn/internal/inventory"
 	"github.com/mrqwer/cairn/internal/plan"
 	"github.com/mrqwer/cairn/internal/xdg"
@@ -83,6 +84,7 @@ func UserActions(cfg *config.Config, sys detect.System, self, userUnitDir string
 	if err != nil {
 		return nil, err
 	}
+	diskActs = append(diskActs, wip.UserActions(cfg.Host.WIP, self, userUnitDir, dirs)...)
 	var files, enables []plan.Action
 	for _, a := range diskActs {
 		if a.Kind == plan.EnableUnit {

@@ -338,15 +338,15 @@ func TestReflogExpireCalledWithSpecValue(t *testing.T) {
 	head := "1111111111111111111111111111111111111111"
 	f := &execx.FakeRunner{Responses: map[string]execx.Response{
 		key("status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames"): {Out: []byte("? n.txt\x00")},
-		key("symbolic-ref", "-q", "HEAD"):                                                {Out: []byte("refs/heads/main\n")},
-		key("rev-parse", "-q", "--verify", "HEAD^{commit}"):                              {Out: []byte(head + "\n")},
-		key("read-tree", head):                        {},
-		key("update-index", "--add", "--remove", "-z", "--stdin"): {},
+		key("symbolic-ref", "-q", "HEAD"):                                              {Out: []byte("refs/heads/main\n")},
+		key("rev-parse", "-q", "--verify", "HEAD^{commit}"):                            {Out: []byte(head + "\n")},
+		key("read-tree", head):                                                         {},
+		key("update-index", "--add", "--remove", "-z", "--stdin"):                      {},
 		key("write-tree"): {Out: []byte("2222222222222222222222222222222222222222\n")},
-		key("diff-tree", "-r", "-z", "--no-renames", head, "2222222222222222222222222222222222222222"): {},
+		key("diff-tree", "-r", "-z", "--no-renames", head, "2222222222222222222222222222222222222222"):                                      {},
 		key("commit-tree", "--no-gpg-sign", "2222222222222222222222222222222222222222", "-p", head, "-m", "cairn wip 2026-12-10T12:01:00Z"): {Out: []byte("3333333333333333333333333333333333333333\n")},
-		key("update-ref", "--create-reflog", "-m", "cairn wip", "refs/wip/main/main", "3333333333333333333333333333333333333333"): {},
-		key("reflog", "expire", "--expire=14.days", "--expire-unreachable=14.days", "refs/wip/main/main"):                    {},
+		key("update-ref", "--create-reflog", "-m", "cairn wip", "refs/wip/main/main", "3333333333333333333333333333333333333333"):           {},
+		key("reflog", "expire", "--expire=14.days", "--expire-unreachable=14.days", "refs/wip/main/main"):                                   {},
 	}}
 	s := testSnapshotter(t)
 	s.Git = Git{Runner: f}
@@ -512,5 +512,17 @@ func TestStateRoundTrip(t *testing.T) {
 	}
 	if !strings.HasSuffix(p, filepath.Join("wip", "state.json")) {
 		t.Fatal(p)
+	}
+}
+
+func TestRunAllStoresRefspecFindings(t *testing.T) {
+	r, g := newRepo(t, repoOpts{})
+	g("remote", "add", "m", "https://example.invalid/m.git")
+	g("config", "remote.m.mirror", "true")
+	st := &State{}
+	log := events.Log{Root: fsx.Root{Dir: "/"}, Path: filepath.Join(t.TempDir(), "events.jsonl")}
+	RunAll(context.Background(), testSnapshotter(t), []Repo{r}, st, log, 50)
+	if got := st.Repos[r.WorkTree].Refspecs; !slices.Equal(got, []string{"remote.m.mirror true"}) {
+		t.Fatalf("refspecs %q", got)
 	}
 }

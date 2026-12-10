@@ -324,6 +324,7 @@ func newHostCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "host", Short: "Manage host settings"}
 	cmd.AddCommand(newHostPlanCmd(), newHostApplyCmd(), newHostUninstallCmd(), newHostRepairCmd(),
 		newHostApplyRootCmd(), newSleepCheckCmd(), newRecordSleepCmd(), newBootCheckCmd(), newNotifyCmd(), newDiskCleanCmd(), newDiskWatchCmd(), newHostBackupCmd())
+	cmd.AddCommand(newWipSnapshotCmd())
 	return cmd
 }
 

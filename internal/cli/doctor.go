@@ -56,6 +56,9 @@ var hostChecks = func(ctx context.Context) ([]doctor.Check, error) {
 		checks = append(checks, diskChecks(ctx, cfg.Host.Disk, sys, dirs)...)
 		checks = append(checks, sleep.FindingsCheck(sysRoot, filepath.Join(dirs.State, "host", "findings.jsonl"), time.Now))
 	}
+	if dirs, err := userDirs(); err == nil {
+		checks = append(checks, wipChecks(ctx, cfg.Host.WIP, dirs)...)
+	}
 	if !cfg.Host.GPU.Nvidia.Manage || sys.GPU != "nvidia" {
 		return checks, nil
 	}
