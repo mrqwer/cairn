@@ -43,7 +43,11 @@ func oneOf(key, val string, allowed ...string) *FieldError {
 // Validate checks value ranges and enumerations.
 func (c *Config) Validate() []FieldError {
 	errs := append(c.ValidateHost(), c.validateAgents()...)
-	return append(errs, c.validateConfighub()...)
+	errs = append(errs, c.validateConfighub()...)
+	if p := c.UI.Web.Port; p < 0 || p > 65535 {
+		errs = append(errs, FieldError{"ui.web.port", fmt.Sprintf("%d must be a port from 0 (any free port) to 65535", p)})
+	}
+	return errs
 }
 
 // toolNameRe is the spelling of a tool name in confighub.tools.

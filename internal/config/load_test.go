@@ -428,3 +428,31 @@ func TestConfighubKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigUIWebPortKey(t *testing.T) {
+	root := fsx.Root{Dir: t.TempDir()}
+	cfg, prov, err := config.Load(root, testDirs, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.UI.Web.Port != 0 {
+		t.Fatalf("default port %d", cfg.UI.Web.Port)
+	}
+	if got, err := config.Explain(cfg, prov, "ui.web.port"); err != nil || got != "0  defaults  (embedded)" {
+		t.Fatalf("explain %q %v", got, err)
+	}
+	cfg, _, err = config.Load(root, testDirs, env(map[string]string{"CAIRN_UI_WEB_PORT": "8765"}))
+	if err != nil || cfg.UI.Web.Port != 8765 || len(cfg.Validate()) != 0 {
+		t.Fatalf("env: %+v %v %v", cfg.UI, err, cfg.Validate())
+	}
+	for _, bad := range []string{"70000", "-1", "65536"} {
+		cfg = loadUser(t, "[ui.web]\nport = "+bad+"\n")
+		if !keys(cfg.Validate())["ui.web.port"] {
+			t.Errorf("port %s accepted: %v", bad, cfg.Validate())
+		}
+	}
+	cfg = loadUser(t, "[ui.web]\nport = 65535\n")
+	if errs := cfg.Validate(); len(errs) != 0 {
+		t.Fatalf("65535 refused: %v", errs)
+	}
+}

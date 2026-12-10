@@ -185,3 +185,30 @@ func undoRegrants(id string, items []string) string {
 func undoRegrantsUnchecked(id string) string {
 	return "Whether undoing this gives approvals back could not be checked; run cairn undo " + QuoteArgv([]string{id}) + " in a terminal"
 }
+
+// Sentences of cairn web (spec §8.3).
+const (
+	// WebOpenURL is the whole page answered to a request without the
+	// launch token: it says where the token is and nothing else.
+	WebOpenURL = "Open the URL printed by cairn web"
+	// WebWrongHost answers a request whose Host is not this server's own
+	// (DNS rebinding).
+	WebWrongHost = "This address is not cairn web's own. Open the URL printed by cairn web"
+	// WebBusy answers a request beyond the concurrency limit.
+	WebBusy = "cairn web is busy; try again in a moment"
+	// WebTooLarge answers a request body over the limit.
+	WebTooLarge = "The request is too large"
+	// WebForbidden answers a write that did not come from this server's own
+	// page (wrong Origin, cross-site, missing or wrong form token).
+	WebForbidden = "This request did not come from cairn web's own page; reload it and try again"
+	// WebReadOnly answers a write on a read-only server.
+	WebReadOnly = "cairn web runs read-only; run the command in a terminal"
+	// WebNotFound answers an unknown page.
+	WebNotFound = "No such page"
+	// WebNotRunning is cairn web --url when no server runs.
+	WebNotRunning = "cairn web is not running"
+	// WebRemoteWarning is printed when cairn web listens beyond loopback.
+	WebRemoteWarning = "warning: cairn web listens on %s without TLS: the token crosses the network in clear; it runs read-only"
+	// WebRemoteRefused refuses a non-loopback address without the flag.
+	WebRemoteRefused = "refusing to listen on %s: pass --insecure-remote (read-only, no TLS)"
+)

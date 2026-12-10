@@ -1,0 +1,148 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/mrqwer/cairn/internal/config"
+	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/internal/view/run"
+	"github.com/mrqwer/cairn/internal/web"
+	"github.com/mrqwer/cairn/internal/xdg"
+)
+
+var (
+	// browserLookPath finds xdg-open (tests swap it: no real browser).
+	browserLookPath = exec.LookPath
+	// openBrowser opens url in the user's browser (tests record it).
+	openBrowser = launchBrowser
+)
+
+// launchBrowser runs xdg-open url when xdg-open is installed; without it
+// the printed URL is all there is.
+func launchBrowser(url string) error {
+	p, err := browserLookPath("xdg-open")
+	if err != nil {
+		return nil
+	}
+	c := exec.Command(p, url)
+	if err := c.Start(); err != nil {
+		return err
+	}
+	go func() { _ = c.Wait() }()
+	return nil
+}
+
+func newWebCmd() *cobra.Command {
+	var (
+		o              web.Options
+		noOpen, urlOut bool
+	)
+	cmd := &cobra.Command{
+		Use:   "web [--port N] [--no-open] [--read-only] [--listen ADDR --insecure-remote] | --url",
+		Short: "Serve the dashboard on a loopback port; --url prints the running server's URL",
+		Long: "Serves the dashboard on 127.0.0.1 until Ctrl-C and prints its URL with a per-launch token.\n" +
+			"A second cairn web prints the running server's URL instead. --listen beyond loopback needs\n" +
+			"--insecure-remote and is always read-only: there is no TLS.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if urlOut && cmd.Flags().NFlag() > 1 {
+				return errors.New("--url takes no other flag")
+			}
+			portSet := cmd.Flags().Changed("port")
+			return runWeb(cmd, o, portSet, noOpen, urlOut)
+		},
+	}
+	f := cmd.Flags()
+	f.IntVar(&o.Port, "port", 0, "port to listen on (default ui.web.port; 0 picks a free one)")
+	f.BoolVar(&noOpen, "no-open", false, "do not open a browser")
+	f.BoolVar(&o.ReadOnly, "read-only", false, "refuse every action")
+	f.StringVar(&o.Listen, "listen", "", "IP address to listen on (default 127.0.0.1; beyond loopback needs --insecure-remote)")
+	f.BoolVar(&o.InsecureRemote, "insecure-remote", false, "allow --listen beyond loopback: read-only, no TLS")
+	f.BoolVar(&urlOut, "url", false, "print the running server's URL and exit")
+	return cmd
+}
+
+// runWeb prints the URL of a running server, or serves until the command's
+// context ends (Ctrl-C), with the runtime file written while it runs.
+func runWeb(cmd *cobra.Command, o web.Options, portSet, noOpen, urlOut bool) error {
+	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		return err
+	}
+	ri, ok, err := web.ReadRuntime(dirs)
+	if err != nil {
+		return err
+	}
+	if ok && ri.Live() {
+		_, err := fmt.Fprintln(out, ri.URL())
+		return err
+	}
+	if urlOut {
+		_, _ = fmt.Fprintln(errOut, view.WebNotRunning)
+		return &ExitError{Code: 1}
+	}
+	if !portSet {
+		if o.Port, err = configWebPort(dirs); err != nil {
+			return err
+		}
+	}
+	e, err := viewEnv(cmd)
+	if err != nil {
+		return err
+	}
+	// Actions run this binary as a child (U4); resolved once, here.
+	bin, err := run.ResolveBinary()
+	if err != nil {
+		return fmt.Errorf("cairn web cannot find its own binary: %w", err)
+	}
+	s, err := web.New(o, web.Deps{Source: view.NewSource(e), Dirs: dirs, Now: time.Now, Watcher: view.NewWatcher(e, time.Now),
+		Runner: run.NewRunner(bin, "web", "web", e.Socket, os.Environ()), Stderr: errOut})
+	if err != nil {
+		return err
+	}
+	ln, err := s.Listen()
+	if err != nil {
+		return fmt.Errorf("cairn web cannot listen: %w", err)
+	}
+	mine := web.RuntimeInfo{PID: os.Getpid(), Port: s.Port(), Token: s.Token(), Started: time.Now().UTC(), Listen: s.Bind()}
+	if err := web.WriteRuntime(dirs, mine); err != nil {
+		_ = ln.Close()
+		return fmt.Errorf("cairn web cannot write %s: %w", web.RuntimePath(dirs), err)
+	}
+	defer func() { _ = web.RemoveRuntime(dirs, mine) }()
+	if _, err := fmt.Fprintln(out, s.URL()); err != nil {
+		_ = ln.Close()
+		return err
+	}
+	if !noOpen {
+		if err := openBrowser(s.URL()); err != nil {
+			_, _ = fmt.Fprintf(errOut, "cannot open a browser (%v); open the URL above\n", err)
+		}
+	}
+	return s.Serve(ctxOf(cmd), ln)
+}
+
+// configWebPort is ui.web.port, refused when out of range.
+func configWebPort(dirs xdg.Dirs) (int, error) {
+	if err := config.CheckEnv(os.Environ()); err != nil {
+		return 0, err
+	}
+	cfg, _, err := config.Load(fsx.Root{Dir: "/"}, dirs, os.Getenv)
+	if err != nil {
+		return 0, err
+	}
+	for _, fe := range cfg.Validate() {
+		if fe.Key == "ui.web.port" {
+			return 0, fe
+		}
+	}
+	return cfg.UI.Web.Port, nil
+}

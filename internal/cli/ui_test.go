@@ -41,21 +41,21 @@ func TestRootNoArgsHelpWhenNotTTY(t *testing.T) {
 		t.Fatalf("cairn: %v\n%s", err, errOut)
 	}
 	// The help as it was before cairn ui existed (captured from that
-	// binary), with only the new command's line added.
+	// binary), with only the new commands' lines (ui, web) added.
 	golden, err := os.ReadFile(filepath.Join("testdata", "root_help_before_ui.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var kept []string
 	for _, l := range strings.SplitAfter(out, "\n") {
-		if !strings.HasPrefix(l, "  ui  ") {
+		if !strings.HasPrefix(l, "  ui  ") && !strings.HasPrefix(l, "  web  ") {
 			kept = append(kept, l)
 		}
 	}
 	if got := strings.Join(kept, ""); got != string(golden) {
 		t.Fatalf("cairn without a terminal is not today's help\n got:\n%s\nwant:\n%s", got, golden)
 	}
-	for _, want := range []string{"Usage:\n", "  cairn [command]\n", "Available Commands:", "  ui          ", "Flags:"} {
+	for _, want := range []string{"Usage:\n", "  cairn [command]\n", "Available Commands:", "  ui          ", "  web         ", "Flags:"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("help lacks %q:\n%s", want, out)
 		}

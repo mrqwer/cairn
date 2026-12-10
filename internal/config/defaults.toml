@@ -34,3 +34,6 @@ max_running = 4
 [confighub]
 tools = []
 follow_roots = []
+
+[ui.web]
+port = 0

@@ -152,5 +152,12 @@
     "layer": "defaults",
     "file": "embedded",
     "changed": false
+  },
+  {
+    "key": "ui.web.port",
+    "value": "0",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
   }
 ]
