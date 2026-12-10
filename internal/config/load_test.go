@@ -456,3 +456,96 @@ func TestConfigUIWebPortKey(t *testing.T) {
 		t.Fatalf("65535 refused: %v", errs)
 	}
 }
+
+func TestHostHygieneDefaults(t *testing.T) {
+	root := fsx.Root{Dir: t.TempDir()}
+	cfg, _, err := config.Load(root, testDirs, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := cfg.Host
+	d := h.Disk
+	if d.Watch.Warn.Value != 85 || d.Watch.Critical.Value != 95 || d.Watch.Interval.Duration != 15*time.Minute ||
+		len(d.Watch.Roots) != 1 || d.Watch.Roots[0] != "~" {
+		t.Errorf("watch %+v", d.Watch)
+	}
+	if d.Journal.SystemMaxUse.Bytes != 1<<30 || d.Journal.SystemKeepFree.Bytes != 5<<30 || d.Coredump.MaxUse.Bytes != 2<<30 {
+		t.Errorf("journal %+v coredump %+v", d.Journal, d.Coredump)
+	}
+	if !d.PackageCache.Manage || d.PackageCache.Keep != 2 {
+		t.Errorf("package cache %+v", d.PackageCache)
+	}
+	c := d.Containers
+	if !c.Manage || c.BuildCacheAge.Duration != 14*24*time.Hour || !c.PruneDangling || c.PruneUnusedImages ||
+		c.UnusedImageAge.Duration != 30*24*time.Hour {
+		t.Errorf("containers %+v", c)
+	}
+	if d.Trash.Empty || d.Trash.Age.Duration != 30*24*time.Hour || len(d.Tmp) != 0 {
+		t.Errorf("trash %+v tmp %+v", d.Trash, d.Tmp)
+	}
+	want := []config.Cache{
+		{Name: "go-build", Path: "~/.cache/go-build", Max: config.Size{Bytes: 10 << 30}},
+		{Name: "pip", Path: "~/.cache/pip", Max: config.Size{Bytes: 2 << 30}},
+		{Name: "npm", Path: "~/.npm/_cacache", Max: config.Size{Bytes: 2 << 30}},
+		{Name: "yarn", Path: "~/.cache/yarn", Max: config.Size{Bytes: 2 << 30}},
+		{Name: "pnpm", Path: "~/.local/share/pnpm/store", Max: config.Size{Bytes: 5 << 30}},
+		{Name: "cargo", Path: "~/.cargo/registry/cache", Max: config.Size{Bytes: 2 << 30}},
+	}
+	if len(d.Caches) != len(want) {
+		t.Fatalf("caches %+v", d.Caches)
+	}
+	for i := range want {
+		if d.Caches[i] != want[i] {
+			t.Errorf("cache %d = %+v, want %+v", i, d.Caches[i], want[i])
+		}
+	}
+	b := h.Backup
+	if b.Keep != (config.Keep{Hourly: 24, Daily: 7, Weekly: 4, Monthly: 12}) || b.MinBattery != 30 ||
+		b.LargeFile.Bytes != 1<<30 || len(b.Targets) != 0 {
+		t.Errorf("backup %+v", b)
+	}
+	w := h.WIP
+	if !w.Enable || len(w.Roots) != 0 || w.Interval.Duration != 5*time.Minute || w.MaxFileSize.Bytes != 20<<20 ||
+		w.Expire.Duration != 14*24*time.Hour || w.SizeCap.Bytes != 500<<20 || w.MaxRepos != 50 {
+		t.Errorf("wip %+v", w)
+	}
+	if errs := cfg.Validate(); len(errs) != 0 {
+		t.Errorf("defaults invalid: %v", errs)
+	}
+}
+
+func TestHostHygieneUserOverridesAndExplain(t *testing.T) {
+	cfg := loadUser(t, `[host.disk.watch]
+warn = "70%"
+[[host.disk.cache]]
+name = "mine"
+path = "~/.cache/mine"
+max = "3G"
+[[host.backup.target]]
+name = "usb"
+kind = "mirror"
+url = "path:/mnt/b"
+interval = "2h"
+max_age = "3d"
+git_ignore = false
+`)
+	if cfg.Host.Disk.Watch.Warn.Value != 70 || len(cfg.Host.Disk.Caches) != 1 || cfg.Host.Disk.Caches[0].Max.Bytes != 3<<30 {
+		t.Fatalf("disk %+v", cfg.Host.Disk)
+	}
+	ts := cfg.Host.Backup.Targets
+	if len(ts) != 1 || ts[0].Kind != "mirror" || ts[0].Interval.Duration != 2*time.Hour ||
+		ts[0].MaxAge.Duration != 72*time.Hour || ts[0].GitIgnore == nil || *ts[0].GitIgnore {
+		t.Fatalf("targets %+v", ts)
+	}
+	if errs := cfg.Validate(); len(errs) != 0 {
+		t.Fatalf("valid refused: %v", errs)
+	}
+	for _, k := range config.Keys() {
+		if _, err := config.Explain(cfg, config.Provenance{}, k); err != nil {
+			t.Errorf("explain %s: %v", k, err)
+		}
+	}
+	if v, _ := cfg.Value("host.disk.journal.system_max_use"); v != "1G" {
+		t.Errorf("journal value %q", v)
+	}
+}

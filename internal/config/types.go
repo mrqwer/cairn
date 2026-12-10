@@ -86,8 +86,146 @@ type Agents struct {
 
 // Host holds settings for the host module.
 type Host struct {
-	Sleep Sleep `toml:"sleep"`
-	GPU   GPU   `toml:"gpu"`
+	Sleep  Sleep  `toml:"sleep"`
+	GPU    GPU    `toml:"gpu"`
+	Disk   Disk   `toml:"disk"`
+	Backup Backup `toml:"backup"`
+	WIP    WIP    `toml:"wip"`
+}
+
+// Disk configures disk hygiene: limits, cleanups and the space watch.
+type Disk struct {
+	Watch        DiskWatch    `toml:"watch"`
+	Journal      Journal      `toml:"journal"`
+	Coredump     Coredump     `toml:"coredump"`
+	PackageCache PackageCache `toml:"package_cache"`
+	Containers   Containers   `toml:"containers"`
+	Caches       []Cache      `toml:"cache"`
+	Tmp          []TmpDir     `toml:"tmp"`
+	Trash        Trash        `toml:"trash"`
+}
+
+// DiskWatch configures the free-space watch.
+type DiskWatch struct {
+	Warn     Percent  `toml:"warn"`
+	Critical Percent  `toml:"critical"`
+	Interval Duration `toml:"interval"`
+	Roots    []string `toml:"roots"`
+}
+
+// Journal caps the systemd journal.
+type Journal struct {
+	SystemMaxUse   Size `toml:"system_max_use"`
+	SystemKeepFree Size `toml:"system_keep_free"`
+}
+
+// Coredump caps systemd-coredump storage.
+type Coredump struct {
+	MaxUse Size `toml:"max_use"`
+}
+
+// PackageCache configures package cache trimming (pacman in v1).
+type PackageCache struct {
+	Manage bool `toml:"manage"`
+	Keep   int  `toml:"keep"`
+}
+
+// Containers configures container build cache and image pruning. Volumes are
+// never pruned.
+type Containers struct {
+	Manage            bool     `toml:"manage"`
+	BuildCacheAge     Duration `toml:"build_cache_age"`
+	PruneDangling     bool     `toml:"prune_dangling"`
+	PruneUnusedImages bool     `toml:"prune_unused_images"`
+	UnusedImageAge    Duration `toml:"unused_image_age"`
+}
+
+// Cache is a user cache directory trimmed to Max, oldest first.
+type Cache struct {
+	Name string `toml:"name"`
+	Path string `toml:"path"`
+	Max  Size   `toml:"max"`
+}
+
+// TmpDir is a directory whose entries older than Age are removed.
+type TmpDir struct {
+	Path string   `toml:"path"`
+	Age  Duration `toml:"age"`
+}
+
+// Trash configures emptying the user trash (opt-in).
+type Trash struct {
+	Empty bool     `toml:"empty"`
+	Age   Duration `toml:"age"`
+}
+
+// Backup configures backup targets and what they save.
+type Backup struct {
+	Roots      []string       `toml:"roots"`
+	Excludes   []string       `toml:"excludes"`
+	GitIgnore  bool           `toml:"git_ignore"`
+	LargeFile  Size           `toml:"large_file"`
+	MinBattery int            `toml:"min_battery"`
+	Keep       Keep           `toml:"keep"`
+	Targets    []BackupTarget `toml:"target"`
+}
+
+// Keep is the snapshot retention of restic targets.
+type Keep struct {
+	Hourly  int `toml:"hourly"`
+	Daily   int `toml:"daily"`
+	Weekly  int `toml:"weekly"`
+	Monthly int `toml:"monthly"`
+}
+
+// BackupTarget is one destination. Zero fields are filled by Normalized.
+type BackupTarget struct {
+	Name      string   `toml:"name"`
+	Kind      string   `toml:"kind"`
+	URL       string   `toml:"url"`
+	Roots     []string `toml:"roots"`
+	Interval  Duration `toml:"interval"`
+	MaxAge    Duration `toml:"max_age"`
+	Headless  bool     `toml:"headless"`
+	Delete    bool     `toml:"delete"`
+	GitIgnore *bool    `toml:"git_ignore"`
+}
+
+// Normalized returns t with the defaults for unset fields: kind snapshot,
+// interval 1h, max_age 72h, roots and git_ignore from b. The result shares
+// no mutable state with t.
+func (t BackupTarget) Normalized(b Backup) BackupTarget {
+	if t.Kind == "" {
+		t.Kind = "snapshot"
+	}
+	if t.Interval.Duration == 0 {
+		t.Interval = Duration{time.Hour}
+	}
+	if t.MaxAge.Duration == 0 {
+		t.MaxAge = Duration{72 * time.Hour}
+	}
+	if len(t.Roots) == 0 {
+		t.Roots = append([]string(nil), b.Roots...)
+	} else {
+		t.Roots = append([]string(nil), t.Roots...)
+	}
+	g := b.GitIgnore
+	if t.GitIgnore != nil {
+		g = *t.GitIgnore
+	}
+	t.GitIgnore = &g
+	return t
+}
+
+// WIP configures work-in-progress snapshots of repositories under Roots.
+type WIP struct {
+	Enable      bool     `toml:"enable"`
+	Roots       []string `toml:"roots"`
+	Interval    Duration `toml:"interval"`
+	MaxFileSize Size     `toml:"max_file_size"`
+	Expire      Duration `toml:"expire"`
+	SizeCap     Size     `toml:"size_cap"`
+	MaxRepos    int      `toml:"max_repos"`
 }
 
 // Sleep configures suspend and hibernate behaviour.
@@ -182,6 +320,10 @@ func (d Duration) MarshalText() ([]byte, error) { return []byte(d.SystemdSpan())
 
 // UnmarshalText implements encoding.TextUnmarshaler.
 func (d *Duration) UnmarshalText(b []byte) error {
+	if strings.TrimSpace(string(b)) == "0" { // what MarshalText writes for zero
+		*d = Duration{}
+		return nil
+	}
 	v, err := ParseDuration(string(b))
 	if err != nil {
 		return err

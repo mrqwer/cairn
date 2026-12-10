@@ -71,6 +71,13 @@ func hostSnapshot() (h config.Host, usedDefaults bool, err error) {
 	if err != nil {
 		return config.Host{}, false, err
 	}
+	// A snapshot written before the disk keys existed lacks them: start from
+	// the defaults so the missing ones keep their default values.
+	def, err := config.Defaults()
+	if err != nil {
+		return config.Host{}, false, err
+	}
+	h = def.Host
 	if err := json.Unmarshal(data, &h); err != nil {
 		return config.Host{}, false, fmt.Errorf("parse %s: %w", plan.HostConfigPath, err)
 	}

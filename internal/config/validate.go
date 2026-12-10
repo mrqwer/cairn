@@ -135,8 +135,21 @@ func (c *Config) validateAgents() []FieldError {
 	return errs
 }
 
-// ValidateHost checks the host keys only (what the root side receives).
+// ValidateHost checks every host key.
 func (c *Config) ValidateHost() []FieldError {
+	errs := c.ValidateRoot()
+	errs = append(errs, c.validateBackup()...)
+	return append(errs, c.validateWIP()...)
+}
+
+// ValidateRoot checks the host keys the root side receives: sleep, GPU and
+// disk. Backup and WIP never reach root.
+func (c *Config) ValidateRoot() []FieldError {
+	errs := c.validateSleepGPU()
+	return append(errs, c.validateDisk()...)
+}
+
+func (c *Config) validateSleepGPU() []FieldError {
 	var errs []FieldError
 	add := func(e *FieldError) {
 		if e != nil {

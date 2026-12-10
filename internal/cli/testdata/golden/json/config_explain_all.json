@@ -21,6 +21,202 @@
     "changed": false
   },
   {
+    "key": "host.backup.excludes",
+    "value": "",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.backup.git_ignore",
+    "value": "true",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.backup.keep.daily",
+    "value": "7",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.backup.keep.hourly",
+    "value": "24",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.backup.keep.monthly",
+    "value": "12",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.backup.keep.weekly",
+    "value": "4",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.backup.large_file",
+    "value": "1G",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.backup.min_battery",
+    "value": "30",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.backup.roots",
+    "value": "",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.backup.target",
+    "value": "",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.cache",
+    "value": "go-build=10G, pip=2G, npm=2G, yarn=2G, pnpm=5G, cargo=2G",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.containers.build_cache_age",
+    "value": "336h",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.containers.manage",
+    "value": "true",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.containers.prune_dangling",
+    "value": "true",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.containers.prune_unused_images",
+    "value": "false",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.containers.unused_image_age",
+    "value": "720h",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.coredump.max_use",
+    "value": "2G",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.journal.system_keep_free",
+    "value": "5G",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.journal.system_max_use",
+    "value": "1G",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.package_cache.keep",
+    "value": "2",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.package_cache.manage",
+    "value": "true",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.tmp",
+    "value": "",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.trash.age",
+    "value": "720h",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.trash.empty",
+    "value": "false",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.watch.critical",
+    "value": "95%",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.watch.interval",
+    "value": "15min",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.watch.roots",
+    "value": "~",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.disk.watch.warn",
+    "value": "85%",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
     "key": "host.gpu.nvidia.manage",
     "value": "true",
     "layer": "defaults",
@@ -72,6 +268,55 @@
   {
     "key": "host.sleep.lid_ac",
     "value": "suspend-then-hibernate",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.wip.enable",
+    "value": "true",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.wip.expire",
+    "value": "336h",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.wip.interval",
+    "value": "5min",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.wip.max_file_size",
+    "value": "20M",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.wip.max_repos",
+    "value": "50",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.wip.roots",
+    "value": "",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.wip.size_cap",
+    "value": "500M",
     "layer": "defaults",
     "file": "embedded",
     "changed": false

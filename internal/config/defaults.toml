@@ -14,6 +14,90 @@ path = ""
 manage = true
 temporary_file_path = "/var/tmp"
 
+[host.disk]
+tmp = []
+
+[host.disk.watch]
+warn = "85%"
+critical = "95%"
+interval = "15min"
+roots = ["~"]
+
+[host.disk.journal]
+system_max_use = "1G"
+system_keep_free = "5G"
+
+[host.disk.coredump]
+max_use = "2G"
+
+[host.disk.package_cache]
+manage = true
+keep = 2
+
+[host.disk.containers]
+manage = true
+build_cache_age = "14d"
+prune_dangling = true
+prune_unused_images = false
+unused_image_age = "30d"
+
+[host.disk.trash]
+empty = false
+age = "30d"
+
+[[host.disk.cache]]
+name = "go-build"
+path = "~/.cache/go-build"
+max = "10G"
+
+[[host.disk.cache]]
+name = "pip"
+path = "~/.cache/pip"
+max = "2G"
+
+[[host.disk.cache]]
+name = "npm"
+path = "~/.npm/_cacache"
+max = "2G"
+
+[[host.disk.cache]]
+name = "yarn"
+path = "~/.cache/yarn"
+max = "2G"
+
+[[host.disk.cache]]
+name = "pnpm"
+path = "~/.local/share/pnpm/store"
+max = "5G"
+
+[[host.disk.cache]]
+name = "cargo"
+path = "~/.cargo/registry/cache"
+max = "2G"
+
+[host.backup]
+roots = []
+excludes = []
+git_ignore = true
+large_file = "1G"
+min_battery = 30
+target = []
+
+[host.backup.keep]
+hourly = 24
+daily = 7
+weekly = 4
+monthly = 12
+
+[host.wip]
+enable = true
+roots = []
+interval = "5min"
+max_file_size = "20MB"
+expire = "14d"
+size_cap = "500MB"
+max_repos = 50
+
 [tasks]
 default_isolation = "ask"
 branch_prefix = "task"

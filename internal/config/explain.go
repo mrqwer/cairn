@@ -65,7 +65,7 @@ func (c *Config) Value(key string) (string, bool) {
 	case "ui.web.port":
 		return strconv.Itoa(c.UI.Web.Port), true
 	}
-	return "", false
+	return c.hygieneValue(key)
 }
 
 // Explain renders "<value>  <layer>  (<file>)" for key.

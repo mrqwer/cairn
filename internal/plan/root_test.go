@@ -454,3 +454,41 @@ func TestTrustedDirWalksFromRoot(t *testing.T) {
 		t.Fatal("user-owned chain trusted")
 	}
 }
+
+func TestRootRequestOmitsBackupAndWIP(t *testing.T) {
+	cfg, err := config.Defaults()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := cfg.Host
+	h.Backup.Roots = []string{"~/secret-root"}
+	h.Backup.Targets = []config.BackupTarget{{Name: "srv", URL: "sftp:backup@server:/srv/x", Roots: []string{"~/r"}}}
+	h.WIP.Roots = []string{"~/wip-root"}
+	req := plan.NewRootRequest(plan.ModeApply, h)
+	data, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(data)
+	for _, leak := range []string{"secret-root", "sftp:", "srv", "wip-root", "~/r\""} {
+		if strings.Contains(s, leak) {
+			t.Errorf("request carries %q: %s", leak, s)
+		}
+	}
+	if len(req.Host.Backup.Targets) != 0 || len(req.Host.Backup.Roots) != 0 || len(req.Host.WIP.Roots) != 0 {
+		t.Errorf("not zeroed: %+v %+v", req.Host.Backup, req.Host.WIP)
+	}
+	if req.Host.Disk.Watch.Warn.Value != 85 {
+		t.Errorf("disk config dropped: %+v", req.Host.Disk)
+	}
+	if err := req.Validate(); err != nil {
+		t.Errorf("stripped request invalid: %v", err)
+	}
+	back, err := plan.ReadRootRequest(strings.NewReader(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Host.Disk.Caches[0].Max.Bytes != 10<<30 {
+		t.Errorf("round trip %+v", back.Host.Disk.Caches)
+	}
+}

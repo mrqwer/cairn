@@ -58,7 +58,15 @@ func ExtraPaths(host config.Host) []string {
 
 // NewRootRequest builds the request for mode and host.
 func NewRootRequest(mode string, host config.Host) RootRequest {
-	return RootRequest{Version: requestVersion, Mode: mode, Host: host}
+	return RootRequest{Version: requestVersion, Mode: mode, Host: RootHost(host)}
+}
+
+// RootHost is host as root may see it: Backup and WIP are zeroed, so backup
+// URLs and roots never reach root or the host config snapshot.
+func RootHost(host config.Host) config.Host {
+	host.Backup = config.Backup{}
+	host.WIP = config.WIP{}
+	return host
 }
 
 // Validate checks every field; any failure rejects the whole request.
@@ -71,7 +79,7 @@ func (r RootRequest) Validate() error {
 	}
 	var errs []error
 	cfg := config.Config{Host: r.Host}
-	for _, e := range cfg.ValidateHost() {
+	for _, e := range cfg.ValidateRoot() {
 		errs = append(errs, e)
 	}
 	errs = append(errs, checkExtra(ExtraPaths(r.Host)))
@@ -259,7 +267,7 @@ func (env Env) precheckDirs(p Plan) error {
 
 // HostSnapshot is the content of HostConfigPath for host.
 func HostSnapshot(host config.Host) ([]byte, error) {
-	data, err := json.MarshalIndent(host, "", "  ")
+	data, err := json.MarshalIndent(RootHost(host), "", "  ")
 	if err != nil {
 		return nil, err
 	}

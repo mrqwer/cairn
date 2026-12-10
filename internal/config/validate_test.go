@@ -1,7 +1,9 @@
 package config_test
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/fsx"
@@ -94,5 +96,111 @@ func TestValidateTemporaryPathWhitespace(t *testing.T) {
 	cfg.Host.GPU.Nvidia.TemporaryFilePath = "/home/my dumps"
 	if got := keys(cfg.ValidateHost()); !got["host.gpu.nvidia.temporary_file_path"] || len(got) != 1 {
 		t.Fatalf("errors %v", got)
+	}
+}
+
+func TestValidateHygiene(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	tests := []struct {
+		name string
+		toml string
+		key  string
+		not  string // text that must not appear in the message
+	}{
+		{"warn>=critical", "[host.disk.watch]\nwarn = \"95%\"\n", "host.disk.watch.warn", ""},
+		{"watch interval", "[host.disk.watch]\ninterval = \"7min\"\n", "host.disk.watch.interval", ""},
+		{"wip interval", "[host.wip]\ninterval = \"3min\"\n", "host.wip.interval", ""},
+		{"cache home", "[[host.disk.cache]]\nname=\"x\"\npath=\"~\"\nmax=\"1G\"\n", "host.disk.cache", ""},
+		{"cache root", "[[host.disk.cache]]\nname=\"x\"\npath=\"/\"\nmax=\"1G\"\n", "host.disk.cache", ""},
+		{"cache config", "[[host.disk.cache]]\nname=\"x\"\npath=\"~/.config\"\nmax=\"1G\"\n", "host.disk.cache", ""},
+		{"cache data", "[[host.disk.cache]]\nname=\"x\"\npath=\"~/.local/share\"\nmax=\"1G\"\n", "host.disk.cache", ""},
+		{"cache ssh", "[[host.disk.cache]]\nname=\"x\"\npath=\"~/.ssh/x\"\nmax=\"1G\"\n", "host.disk.cache", ""},
+		{"cache secrets", "[[host.disk.cache]]\nname=\"x\"\npath=\"~/.config/cairn/secrets\"\nmax=\"1G\"\n", "host.disk.cache", ""},
+		{"cache relative", "[[host.disk.cache]]\nname=\"x\"\npath=\"cache\"\nmax=\"1G\"\n", "host.disk.cache", ""},
+		{"cache unclean", "[[host.disk.cache]]\nname=\"x\"\npath=\"~/a/../b\"\nmax=\"1G\"\n", "host.disk.cache", ""},
+		{"tmp gnupg", "[[host.disk.tmp]]\npath=\"~/.gnupg\"\nage=\"1d\"\n", "host.disk.tmp", ""},
+		{"dup target", "[[host.backup.target]]\nname=\"a\"\nurl=\"path:/x\"\n[[host.backup.target]]\nname=\"a\"\nurl=\"path:/y\"\n", "host.backup.target", ""},
+		{"bad name", "[[host.backup.target]]\nname=\"A b\"\nurl=\"path:/x\"\n", "host.backup.target", ""},
+		{"bad kind", "[[host.backup.target]]\nname=\"a\"\nkind=\"clone\"\nurl=\"path:/x\"\n", "host.backup.target", ""},
+		{"mirror s3", "[[host.backup.target]]\nname=\"a\"\nkind=\"mirror\"\nurl=\"s3:host/bucket\"\n", "host.backup.target", ""},
+		{"rest password", "[[host.backup.target]]\nname=\"a\"\nurl=\"rest:https://u:p@h/\"\n", "host.backup.target", "u:p"},
+		{"ftp scheme", "[[host.backup.target]]\nname=\"a\"\nurl=\"ftp:h/x\"\n", "host.backup.target", ""},
+		{"control char", "[[host.backup.target]]\nname=\"a\"\nurl=\"path:/x\\ny\"\n", "host.backup.target", ""},
+		{"target interval", "[[host.backup.target]]\nname=\"a\"\nurl=\"path:/x\"\ninterval=\"5h\"\n", "host.backup.target", ""},
+		{"battery", "[host.backup]\nmin_battery = 101\n", "host.backup.min_battery", ""},
+		{"keep", "[host.backup.keep]\ndaily = -1\n", "host.backup.keep.daily", ""},
+		{"max_repos", "[host.wip]\nmax_repos = 0\n", "host.wip.max_repos", ""},
+		{"max_repos high", "[host.wip]\nmax_repos = 501\n", "host.wip.max_repos", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := loadUser(t, tc.toml).Validate()
+			if len(errs) == 0 {
+				t.Fatal("accepted")
+			}
+			if tc.key != "" && !keys(errs)[tc.key] {
+				t.Errorf("no error for %s: %v", tc.key, errs)
+			}
+			for _, e := range errs {
+				if tc.not != "" && strings.Contains(e.Error(), tc.not) {
+					t.Errorf("message leaks %q: %v", tc.not, e)
+				}
+			}
+		})
+	}
+}
+
+func TestValidateHygieneAccepts(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cfg := loadUser(t, `[[host.disk.tmp]]
+path = "~/tmp/scratch"
+age = "7d"
+[[host.disk.cache]]
+name = "abs"
+path = "/var/cache/mine"
+max = "1G"
+[[host.backup.target]]
+name = "a1"
+url = "sftp:backup@server:/srv/r"
+[[host.backup.target]]
+name = "b_2-x"
+kind = "mirror"
+url = "path:/mnt/b"
+interval = "24h"
+[[host.backup.target]]
+name = "s3"
+url = "rest:https://h/repo"
+[[host.backup.target]]
+name = "rc"
+kind = "snapshot"
+url = "rclone:remote:path"
+`)
+	if errs := cfg.Validate(); len(errs) != 0 {
+		t.Fatalf("refused: %v", errs)
+	}
+}
+
+func TestTargetNormalized(t *testing.T) {
+	yes, no := true, false
+	b := config.Backup{Roots: []string{"~/p"}, GitIgnore: true}
+	got := config.BackupTarget{Name: "a", URL: "path:/x"}.Normalized(b)
+	if got.Kind != "snapshot" || got.Interval.Duration != time.Hour || got.MaxAge.Duration != 72*time.Hour ||
+		len(got.Roots) != 1 || got.Roots[0] != "~/p" || got.GitIgnore == nil || !*got.GitIgnore {
+		t.Errorf("zero target: %+v", got)
+	}
+	set := config.BackupTarget{Name: "b", Kind: "mirror", Roots: []string{"~/q"}, Interval: config.Duration{Duration: 2 * time.Hour},
+		MaxAge: config.Duration{Duration: time.Hour}, GitIgnore: &no}.Normalized(b)
+	if set.Kind != "mirror" || set.Roots[0] != "~/q" || set.Interval.Duration != 2*time.Hour ||
+		set.MaxAge.Duration != time.Hour || *set.GitIgnore {
+		t.Errorf("set target changed: %+v", set)
+	}
+	b.GitIgnore = false
+	if g := (config.BackupTarget{GitIgnore: &yes}).Normalized(b); !*g.GitIgnore {
+		t.Error("explicit git_ignore overridden")
+	}
+	if g := (config.BackupTarget{}).Normalized(b); *g.GitIgnore {
+		t.Error("git_ignore not inherited from backup")
 	}
 }
