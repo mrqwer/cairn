@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -173,6 +175,7 @@ func (w *watcher) tick(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	before, _ := json.Marshal(l)
 	cs, err := w.store.List(conv.Filter{})
 	if err != nil {
 		return err
@@ -194,6 +197,10 @@ func (w *watcher) tick(ctx context.Context, now time.Time) error {
 	}
 	if held > 0 {
 		_, _ = fmt.Fprintf(w.out, "held back %d notification(s): more than %d a minute (agents.notify.max_per_minute)\n", held, cfg.MaxPerMinute)
+	}
+	// Written only when it changed: the loop runs every 2 s.
+	if after, _ := json.Marshal(l); bytes.Equal(before, after) {
+		return nil
 	}
 	return notify.SaveLedger(root, w.ledgerPath(), l)
 }
