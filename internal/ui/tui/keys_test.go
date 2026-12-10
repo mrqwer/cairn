@@ -484,6 +484,16 @@ func TestSlowLoadKeepsKeysResponsive(t *testing.T) {
 	start(m.Init())
 	drain(view.ScreenWorkspaces)
 	start(answered(typed("7")[0]))
+	// The Doctor load is running (blocked in the source) before the keys
+	// that follow: with one CPU its goroutine may otherwise not have
+	// started by the final count.
+	for wait := time.After(5 * time.Second); f.Calls("Doctor") == 0; {
+		select {
+		case <-wait:
+			t.Fatal("doctor load never started")
+		case <-time.After(time.Millisecond):
+		}
+	}
 	c.add(200 * time.Millisecond)
 	contains(t, frame(m, 120, 40), "Loading Doctor…")
 	answered(typed("j")[0])
