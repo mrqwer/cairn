@@ -38,13 +38,19 @@ func TestRedactKeepsErrorChains(t *testing.T) {
 		"tmux list-sessions: signal: interrupt",
 		"tmux list-sessions: exit status 1: no server running on /tmp/tmux-1000/default",
 		"read session: context canceled",
+		"needs a session: check inside an agy session",
+		"needs a session: check with codex mcp list",
+		"token: not set",
+		"session: failed: exit status 1",
 	} {
 		if got := index.Redact(in); got != in {
 			t.Errorf("Redact(%q) = %q", in, got)
 		}
 	}
-	// A secret after a colon is still masked.
-	for _, in := range []string{"session: abc123def456", "password: hunter2", "token: sk-abcdefghijklmnop"} {
+	// A secret after a colon is still masked, prose after it or not.
+	for _, in := range []string{"session: abc123def456", "password: hunter2", "token: sk-abcdefghijklmnop",
+		"api_key: swordfish now", "auth: letmein please", "token: hunterpass more text", "session: abcdefghijkl next",
+		"token: hunter:", "export TOKEN: opensesame and"} {
 		if got := index.Redact(in); !strings.Contains(got, index.Mask) {
 			t.Errorf("Redact(%q) = %q, want masked", in, got)
 		}

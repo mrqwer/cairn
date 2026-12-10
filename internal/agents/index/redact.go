@@ -278,25 +278,28 @@ func maskKV(key, sep, val, rest string) bool {
 	}
 }
 
-// errorChain reports whether a value after ':' is a word of an error
-// message, as Go wraps errors ("list-sessions: signal: interrupt", "read
-// session: context canceled"): a short lowercase word followed by ':' or
-// by another word.
+// errorChain reports whether a value after ':' is a word of error prose
+// rather than a credential, from a fixed list only (any other word, prose
+// after it or not, may be a password): an error-prose word ("needs a
+// session: check inside ...", "token: not set"), or an error verb that
+// Go's error wrapping follows with ':' ("tmux list-sessions: signal:
+// interrupt", "read session: context canceled").
 func errorChain(v, rest string) bool {
 	w, colon := strings.CutSuffix(v, ":")
-	if w == "" || len(w) > 12 {
-		return false
+	if proseWords[w] {
+		return colon || rest == "" || rest[0] == ' ' || rest[0] == '\n'
 	}
-	for i := 0; i < len(w); i++ {
-		if w[i] < 'a' || w[i] > 'z' {
-			return false
-		}
-	}
-	if colon {
-		return true
-	}
-	return len(rest) >= 2 && rest[0] == ' ' && rest[1] >= 'a' && rest[1] <= 'z'
+	return errorVerbs[w] && colon
 }
+
+// proseWords are words an error or hint puts after "key:".
+var proseWords = map[string]bool{"check": true, "not": true, "no": true, "none": true, "failed": true, "is": true,
+	"missing": true, "unknown": true, "invalid": true, "empty": true, "unset": true, "required": true, "expired": true,
+	"denied": true, "refused": true, "unavailable": true, "context": true, "exit": true, "see": true, "run": true}
+
+// errorVerbs are the operations Go errors name before ':'.
+var errorVerbs = map[string]bool{"signal": true, "exit": true, "read": true, "write": true, "open": true, "dial": true,
+	"exec": true, "fork": true, "wait": true, "kill": true, "stat": true, "context": true}
 
 func unquote(v string) string {
 	if len(v) >= 4 && strings.HasPrefix(v, `\"`) && strings.HasSuffix(v, `\"`) {
