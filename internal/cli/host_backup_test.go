@@ -1,13 +1,18 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
+	"github.com/mrqwer/cairn/internal/detect"
 	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/fsx"
 )
@@ -50,7 +55,8 @@ url = "path:/run/media/$USER/usb"
 
 	bin = t.TempDir()
 	script := "#!/bin/sh\necho \"$(basename \"$0\") $*\" >> " + bin + "/calls\n" +
-		"if [ \"$(basename \"$0\")\" = restic ] && [ \"$1\" = backup ] && [ -n \"$FAKE_RESTIC_EXIT\" ]; then echo 'Fatal: repo broken' >&2; exit $FAKE_RESTIC_EXIT; fi\nexit 0\n"
+		"if [ \"$(basename \"$0\")\" = restic ] && [ \"$1\" = backup ] && [ -n \"$FAKE_RESTIC_EXIT\" ]; then echo 'Fatal: repo broken' >&2; exit $FAKE_RESTIC_EXIT; fi\n" +
+		"if [ \"$(basename \"$0\")\" = restic ] && [ \"$1\" = ls ]; then echo '{\"time\":\"2026-01-01T00:00:00Z\",\"struct_type\":\"snapshot\"}'; fi\nexit 0\n"
 	for _, n := range []string{"restic", "rsync", "ssh", "secret-tool", "gdbus"} {
 		must(os.WriteFile(filepath.Join(bin, n), []byte(script), 0o755))
 	}
@@ -149,5 +155,205 @@ func TestBackupRunExitCodes(t *testing.T) {
 	}
 	if _, err := runHost(t, "", "host", "backup", "run", "nope"); err == nil {
 		t.Fatal("unknown target accepted")
+	}
+}
+
+// initSeams fakes the terminal checks, the password prompt and the
+// stdin-fed runner. It returns the prompts asked and, per stdin-fed call,
+// the runner's calls and what it read on stdin.
+type initFakes struct {
+	prompts []string
+	fake    *execx.FakeRunner
+	stdin   []string
+}
+
+func initSeams(t *testing.T, tty bool) *initFakes {
+	t.Helper()
+	f := &initFakes{fake: &execx.FakeRunner{Responses: map[string]execx.Response{
+		"secret-tool store --label cairn backup vault service cairn-backup target vault": {},
+	}}}
+	oldTTY, oldRead, oldStdin := backupTTY, backupReadPassword, backupStdinRunner
+	t.Cleanup(func() { backupTTY, backupReadPassword, backupStdinRunner = oldTTY, oldRead, oldStdin })
+	backupTTY = func(*cobra.Command) bool { return tty }
+	backupReadPassword = func(prompt string) ([]byte, error) {
+		f.prompts = append(f.prompts, prompt)
+		return []byte("s3cret-pw"), nil
+	}
+	backupStdinRunner = func(in io.Reader) execx.Runner {
+		b, _ := io.ReadAll(in)
+		f.stdin = append(f.stdin, string(b))
+		return f.fake
+	}
+	return f
+}
+
+func addVault(t *testing.T, dir string) {
+	t.Helper()
+	p := filepath.Join(dir, "config/cairn/cairn.toml")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = append(b, []byte("[[host.backup.target]]\nname = \"vault\"\nurl = \"path:/bk/vault\"\n")...)
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInitStoresViaStdinNeverArgv(t *testing.T) {
+	dir, bin := setupBackup(t)
+	addVault(t, dir)
+	f := initSeams(t, true)
+	out, err := runHost(t, "y\n", "host", "backup", "init", "vault")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out, "/bk/vault") || !strings.Contains(out, "initialised") {
+		t.Fatalf("output:\n%s", out)
+	}
+	if len(f.prompts) != 2 {
+		t.Fatalf("password asked %d times", len(f.prompts))
+	}
+	if len(f.stdin) != 1 || f.stdin[0] != "s3cret-pw" {
+		t.Fatalf("stdin %q", f.stdin)
+	}
+	if len(f.fake.Calls) != 1 || strings.Join(f.fake.Calls[0], " ") != "secret-tool store --label cairn backup vault service cairn-backup target vault" {
+		t.Fatalf("stdin runner calls %q", f.fake.Calls)
+	}
+	c := backupCalls(t, bin)
+	if strings.TrimSpace(c) != "restic init" {
+		t.Fatalf("calls %q", c)
+	}
+	for _, s := range []string{c, out, strings.Join(f.fake.Calls[0], " ")} {
+		if strings.Contains(s, "s3cret") {
+			t.Fatalf("password leaked: %q", s)
+		}
+	}
+}
+
+func TestInitHeadlessWritesPrivateFile(t *testing.T) {
+	dir, bin := setupBackup(t)
+	f := initSeams(t, false)
+	secret := filepath.Join(dir, "config/cairn/secrets/backup-snap")
+	if err := os.Remove(secret); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runHost(t, "", "host", "backup", "init", "snap", "--yes")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	fi, err := os.Stat(secret)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("secret file %v %v", fi, err)
+	}
+	if b, _ := os.ReadFile(secret); string(b) != "s3cret-pw" {
+		t.Fatalf("secret %q", b)
+	}
+	if len(f.stdin) != 0 || strings.TrimSpace(backupCalls(t, bin)) != "restic init" {
+		t.Fatalf("stdin %q calls %q", f.stdin, backupCalls(t, bin))
+	}
+}
+
+func TestInitRequiresConfirmation(t *testing.T) {
+	dir, bin := setupBackup(t)
+	addVault(t, dir)
+	f := initSeams(t, false)
+	out, err := runHost(t, "y\n", "host", "backup", "init", "vault")
+	if err == nil || !strings.Contains(err.Error()+out, "--yes") {
+		t.Fatalf("want refusal: %v\n%s", err, out)
+	}
+	if len(f.prompts) != 0 || len(f.stdin) != 0 || backupCalls(t, bin) != "" {
+		t.Fatalf("ran something: prompts %q stdin %q calls %q", f.prompts, f.stdin, backupCalls(t, bin))
+	}
+	// On a terminal, "no" changes nothing.
+	f = initSeams(t, true)
+	if out, err := runHost(t, "n\n", "host", "backup", "init", "vault"); err != nil || !strings.Contains(out, "nothing changed") {
+		t.Fatalf("declined: %v\n%s", err, out)
+	}
+	if len(f.prompts) != 0 || backupCalls(t, bin) != "" {
+		t.Fatal("ran after no")
+	}
+}
+
+func TestInitMirrorOnlyTestsReachability(t *testing.T) {
+	_, bin := setupBackup(t)
+	f := initSeams(t, false)
+	out, err := runHost(t, "", "host", "backup", "init", "mirror", "--yes")
+	if err != nil || !strings.Contains(out, "reachable") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(f.prompts) != 0 || backupCalls(t, bin) != "" {
+		t.Fatalf("mirror init asked or ran: %q %q", f.prompts, backupCalls(t, bin))
+	}
+	if out, err := runHost(t, "", "host", "backup", "init", "usb", "--yes"); err == nil || !strings.Contains(out+err.Error(), "unreachable") {
+		t.Fatalf("unplugged usb: %v\n%s", err, out)
+	}
+}
+
+func TestBackupTestCommand(t *testing.T) {
+	_, bin := setupBackup(t)
+	out, err := runHost(t, "", "host", "backup", "test", "snap")
+	if err != nil || !strings.Contains(out, "snap: reachable, repository ok") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if c := backupCalls(t, bin); !strings.Contains(c, "restic snapshots --json") {
+		t.Fatalf("calls %q", c)
+	}
+	if out, err := runHost(t, "", "host", "backup", "test", "usb"); err == nil || !strings.Contains(out, "unreachable") {
+		t.Fatalf("usb: %v\n%s", err, out)
+	}
+}
+
+func TestBackupVerifyCommand(t *testing.T) {
+	dir, bin := setupBackup(t)
+	out, err := runHost(t, "", "host", "backup", "verify", "snap")
+	if err != nil || !strings.Contains(out, "restic check --read-data-subset=5%") || !strings.Contains(out, "--run") {
+		t.Fatalf("dry run: %v\n%s", err, out)
+	}
+	if backupCalls(t, bin) != "" {
+		t.Fatal("dry run ran commands")
+	}
+	state := filepath.Join(dir, "state/cairn/host/backup-verify.json")
+	if _, err := os.Stat(state); err == nil {
+		t.Fatal("dry run wrote state")
+	}
+	big := filepath.Join(dir, "p", "big.iso")
+	if err := os.WriteFile(big, make([]byte, 2048), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "config/cairn/cairn.toml")
+	b, _ := os.ReadFile(p)
+	if err := os.WriteFile(p, []byte(strings.Replace(string(b), "[host.backup]\n", "[host.backup]\nlarge_file = \"1K\"\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runHost(t, "", "host", "backup", "verify", "snap", "--run", "--due")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if c := backupCalls(t, bin); !strings.Contains(c, "restic check") || !strings.Contains(c, "restic ls --json -- latest") {
+		t.Fatalf("calls %q", c)
+	}
+	sb, err := os.ReadFile(state)
+	if err != nil || !strings.Contains(string(sb), `"snap"`) || !strings.Contains(string(sb), big) {
+		t.Fatalf("state %s %v", sb, err)
+	}
+	ev, _ := os.ReadFile(filepath.Join(dir, "state/cairn/host/events.jsonl"))
+	if !strings.Contains(string(ev), `"kind":"backup.verify"`) {
+		t.Fatalf("events %s", ev)
+	}
+	// Nothing is due a second time.
+	if out, err := runHost(t, "", "host", "backup", "verify", "snap", "--run", "--due"); err != nil || !strings.Contains(out, "not due") {
+		t.Fatalf("second: %v\n%s", err, out)
+	}
+}
+
+func TestInitHostHintsBackup(t *testing.T) {
+	hostTestEnv(t)
+	old := detectSystem
+	t.Cleanup(func() { detectSystem = old })
+	detectSystem = func(context.Context) (detect.System, error) { return detect.System{}, nil }
+	out, err := runHost(t, "", "init", "--host")
+	if err != nil || !strings.Contains(out, "no backup target configured; see cairn host backup init") {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

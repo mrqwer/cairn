@@ -108,6 +108,8 @@ type Runner struct {
 	Now           func() time.Time
 	HTTPHead      func(ctx context.Context, url string) error
 	KeyringLocked func(ctx context.Context) (bool, error)
+	// Config gives Verify the retention and the battery threshold.
+	Config config.Backup
 }
 
 const (
@@ -135,14 +137,17 @@ func (r Runner) Run(ctx context.Context, tg Target, b config.Backup, dryRun bool
 	return res, r.Record(tg.Name, res)
 }
 
-func (r Runner) run(ctx context.Context, tg Target, b config.Backup, dryRun bool) Result {
+// gates runs the gates of a job on tg, in order: tools, power,
+// reachability, keyring (restic targets that read the password from it).
+// stop is true when one stopped the job, with its result: "skipped", or
+// "failed" when the password source is unusable.
+func (r Runner) gates(ctx context.Context, tg Target, minBattery int) (pw PasswordSource, res Result, stop bool) {
 	if m := r.Tools.Missing(tg); len(m) > 0 {
-		return skipped(strings.Join(m, ", ") + " not installed")
+		return pw, skipped(strings.Join(m, ", ") + " not installed"), true
 	}
-	if p := ReadPower(r.Root); !p.OnAC && p.Known && p.Percent < b.MinBattery {
-		return skipped(fmt.Sprintf("on battery at %d%% (< %d%%)", p.Percent, b.MinBattery))
+	if p := ReadPower(r.Root); !p.OnAC && p.Known && p.Percent < minBattery {
+		return pw, skipped(fmt.Sprintf("on battery at %d%% (< %d%%)", p.Percent, minBattery)), true
 	}
-	var pw PasswordSource
 	password := func() error {
 		if !tg.Snapshot() {
 			return nil
@@ -157,22 +162,30 @@ func (r Runner) run(ctx context.Context, tg Target, b config.Backup, dryRun bool
 	probeNeedsPassword := tg.Snapshot() && (tg.Scheme == SchemeS3 || tg.Scheme == SchemeRclone)
 	if probeNeedsPassword {
 		if res, stop := r.keyringGate(ctx, tg); stop {
-			return res
+			return pw, res, true
 		}
 		if err := password(); err != nil {
-			return failed(err.Error())
+			return pw, failed(err.Error()), true
 		}
 	}
 	if reason := r.reachable(ctx, tg, pw); reason != "" {
-		return skipped("unreachable: " + reason)
+		return pw, skipped("unreachable: " + reason), true
 	}
 	if !probeNeedsPassword {
 		if res, stop := r.keyringGate(ctx, tg); stop {
-			return res
+			return pw, res, true
 		}
 		if err := password(); err != nil {
-			return failed(err.Error())
+			return pw, failed(err.Error()), true
 		}
+	}
+	return pw, Result{}, false
+}
+
+func (r Runner) run(ctx context.Context, tg Target, b config.Backup, dryRun bool) Result {
+	pw, gated, stop := r.gates(ctx, tg, b.MinBattery)
+	if stop {
+		return gated
 	}
 	tg.Roots = existing(tg.Roots)
 	if len(tg.Roots) == 0 {

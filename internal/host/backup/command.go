@@ -177,6 +177,12 @@ func ResticStats(tg Target, pw PasswordSource) Cmd {
 	return restic(tg, pw, "stats", "--mode", "raw-data", "--json")
 }
 
+// ResticSnapshots lists the snapshots; `cairn host backup test` uses it to
+// prove the repository opens with the password.
+func ResticSnapshots(tg Target, pw PasswordSource) Cmd {
+	return restic(tg, pw, "snapshots", "--json")
+}
+
 const sshCommand = "ssh -o BatchMode=yes -o ConnectTimeout=10"
 
 func rsyncDest(tg Target) string { return strings.TrimSuffix(tg.Dest, "/") + "/" }
@@ -208,6 +214,15 @@ func RsyncMirror(tg Target, home, excludeFile string) Cmd {
 		argv = append(argv, relSource(home, r))
 	}
 	return Cmd{Argv: append(argv, rsyncDest(tg))}
+}
+
+// RsyncProbe lists the mirror's top directory without copying anything.
+func RsyncProbe(tg Target) Cmd {
+	argv := []string{"rsync", "--dry-run", "--list-only"}
+	if tg.Scheme == SchemeSFTP {
+		argv = append(argv, "-e", sshCommand)
+	}
+	return Cmd{Argv: append(argv, "--", rsyncDest(tg))}
 }
 
 // RsyncCompare lists, without copying, the files of listFile (relative to

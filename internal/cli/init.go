@@ -61,6 +61,7 @@ func newInitCmd() *cobra.Command {
 			path := filepath.Join(dirs.Config, "cairn.toml")
 			if _, err := sysRoot.Stat(path); err == nil {
 				cmd.Printf("%s already exists; leaving it unchanged\n", path)
+				backupHint(cmd)
 				return nil
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return err
@@ -82,9 +83,17 @@ func newInitCmd() *cobra.Command {
 				cmd.Printf("  detected %s; check it with: cairn config explain %s\n", k, k)
 			}
 			cmd.Println("Everything else uses the defaults; see any value with: cairn config explain <key> (e.g. host.sleep.lid)")
+			backupHint(cmd)
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&hostFlag, "host", false, "write detected host values")
 	return cmd
+}
+
+// backupHint points at backup init when no backup target is configured.
+func backupHint(cmd *cobra.Command) {
+	if cfg, _, err := loadConfig(); err == nil && len(cfg.Host.Backup.Targets) == 0 {
+		cmd.Println("no backup target configured; see cairn host backup init")
+	}
 }

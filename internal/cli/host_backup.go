@@ -1,22 +1,30 @@
 package cli
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/events"
 	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/host/backup"
+	"github.com/mrqwer/cairn/internal/host/disk"
 	"github.com/mrqwer/cairn/internal/host/units"
+	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -27,6 +35,13 @@ var (
 	backupLookPath                 = exec.LookPath
 	backupSysRoot                  = sysRoot
 	backupHTTPHead                 = backup.DefaultHTTPHead
+	// backupTTY reports whether init can ask on the terminal.
+	backupTTY = func(*cobra.Command) bool { return isTerminal(os.Stdin) && isTerminal(os.Stdout) }
+	// backupReadPassword reads one line from /dev/tty without echo.
+	backupReadPassword = readPasswordTTY
+	// backupStdinRunner runs a command with stdin as its input (the
+	// password goes to secret-tool this way, never on argv).
+	backupStdinRunner = func(stdin io.Reader) execx.Runner { return execx.OSRunner{Stdin: stdin} }
 )
 
 type backupRunJSON struct {
@@ -36,7 +51,7 @@ type backupRunJSON struct {
 
 func newHostBackupCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "backup", Short: "Back up the configured targets"}
-	cmd.AddCommand(newBackupRunCmd())
+	cmd.AddCommand(newBackupRunCmd(), newBackupVerifyCmd(), newBackupInitCmd(), newBackupTestCmd())
 	return cmd
 }
 
@@ -59,11 +74,7 @@ func newBackupRunCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			r := backup.Runner{
-				Exec: backupRunner, Root: backupSysRoot, Tools: backup.DetectTools(backupLookPath),
-				Dirs: dirs, Home: dirs.Home, HTTPHead: backupHTTPHead,
-				Log: events.Log{Root: fsx.Root{Dir: "/"}, Path: units.UserEventsPath(dirs)},
-			}
+			r := newBackupRunner(dirs, b)
 			user := os.Getenv("USER")
 			roots := projectRoots(dirs)
 			ctx := ctxOf(cmd)
@@ -147,4 +158,290 @@ func pickTargets(all []config.BackupTarget, names []string) ([]config.BackupTarg
 		}
 	}
 	return out, nil
+}
+
+// newBackupRunner is the job runner every backup command uses.
+func newBackupRunner(dirs xdg.Dirs, b config.Backup) backup.Runner {
+	return backup.Runner{
+		Exec: backupRunner, Root: backupSysRoot, Tools: backup.DetectTools(backupLookPath),
+		Dirs: dirs, Home: dirs.Home, HTTPHead: backupHTTPHead, Config: b,
+		Log: events.Log{Root: fsx.Root{Dir: "/"}, Path: units.UserEventsPath(dirs)},
+	}
+}
+
+// oneTarget loads the config and resolves the target called name.
+func oneTarget(name string) (backup.Runner, backup.Target, xdg.Dirs, error) {
+	cfg, err := loadValidConfig()
+	if err != nil {
+		return backup.Runner{}, backup.Target{}, xdg.Dirs{}, err
+	}
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		return backup.Runner{}, backup.Target{}, xdg.Dirs{}, err
+	}
+	b := cfg.Host.Backup
+	ts, err := pickTargets(b.Targets, []string{name})
+	if err != nil {
+		return backup.Runner{}, backup.Target{}, xdg.Dirs{}, err
+	}
+	tg, err := backup.Resolve(ts[0], b, dirs.Home, os.Getenv("USER"), projectRoots(dirs))
+	if err != nil {
+		return backup.Runner{}, backup.Target{}, xdg.Dirs{}, err
+	}
+	return newBackupRunner(dirs, b), tg, dirs, nil
+}
+
+func printBackupResults(out io.Writer, results []backupRunJSON) {
+	for _, res := range results {
+		line := res.Target + ": " + res.Status
+		if res.Reason != "" && (res.Status != backup.StatusOK || res.Reason != "dry run") {
+			line += " (" + res.Reason + ")"
+		}
+		_, _ = fmt.Fprintln(out, line)
+		for _, c := range res.Commands {
+			_, _ = fmt.Fprintf(out, "  run: %s\n", c)
+		}
+	}
+	if len(results) == 0 {
+		_, _ = fmt.Fprintln(out, "no backup targets configured")
+	}
+}
+
+func newBackupVerifyCmd() *cobra.Command {
+	var run, due bool
+	cmd := &cobra.Command{
+		Use:   "verify [<name>...]",
+		Short: "Verify every target, or the named ones: weekly restic check and prune, monthly sample restore or mirror compare (dry run unless --run)",
+		RunE: func(cmd *cobra.Command, names []string) error {
+			cfg, err := loadValidConfig()
+			if err != nil {
+				return err
+			}
+			dirs, err := xdg.Resolve(os.Getenv)
+			if err != nil {
+				return err
+			}
+			b := cfg.Host.Backup
+			targets, err := pickTargets(b.Targets, names)
+			if err != nil {
+				return err
+			}
+			user := fsx.Root{Dir: "/"}
+			statePath := backup.VerifyStatePath(dirs.State)
+			st, err := backup.LoadVerifyState(user, statePath)
+			if err != nil {
+				return err
+			}
+			r := newBackupRunner(dirs, b)
+			ctx := ctxOf(cmd)
+			var results []backupRunJSON
+			var failedNames, roots []string
+			var errs []error
+			ran := false
+			for _, t := range targets {
+				var res backup.Result
+				tg, err := backup.Resolve(t, b, dirs.Home, os.Getenv("USER"), projectRoots(dirs))
+				switch {
+				case err != nil:
+					res = backup.Result{Status: backup.StatusFailed, Reason: err.Error()}
+				case !run:
+					res = r.VerifyPlan(tg, st, due)
+				default:
+					var rerr error
+					res, rerr = r.Verify(ctx, tg, st, due, nil)
+					errs = append(errs, rerr)
+					roots = append(roots, tg.Roots...)
+					ran = ran || res.Reason != backup.ReasonNotDue
+				}
+				if res.Status == backup.StatusFailed {
+					failedNames = append(failedNames, t.Name)
+				}
+				results = append(results, backupRunJSON{Target: t.Name, Result: res})
+			}
+			if run && ran && b.LargeFile.Bytes > 0 {
+				st.Large = backup.LargeFiles(disk.Walker{}, roots, b.LargeFile.Bytes, backup.LargeFilesKept)
+			}
+			if run {
+				errs = append(errs, st.Save(user, statePath))
+			}
+			out := cmd.OutOrStdout()
+			printBackupResults(out, results)
+			if !run {
+				_, _ = fmt.Fprintln(out, "dry run, nothing verified (pass --run)")
+			}
+			if len(failedNames) > 0 {
+				errs = append(errs, fmt.Errorf("backup verification failed: %s", strings.Join(failedNames, ", ")))
+			}
+			return errors.Join(errs...)
+		},
+	}
+	cmd.Flags().BoolVar(&run, "run", false, "verify for real and record the results (default: print the commands)")
+	cmd.Flags().BoolVar(&due, "due", false, "run only the steps whose interval has passed (check 7 days, sample 30 days)")
+	return cmd
+}
+
+func newBackupTestCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "test <name>",
+		Short: "Check that a target is reachable and its repository opens",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			r, tg, _, err := oneTarget(args[0])
+			if err != nil {
+				return err
+			}
+			res := r.Test(ctxOf(cmd), tg)
+			if res.Status != backup.StatusOK {
+				cmd.Printf("%s: %s (%s)\n", tg.Name, res.Status, res.Reason)
+				return fmt.Errorf("backup target %s did not pass the test", tg.Name)
+			}
+			cmd.Printf("%s: %s\n", tg.Name, res.Reason)
+			return nil
+		},
+	}
+}
+
+func newBackupInitCmd() *cobra.Command {
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   "init <name>",
+		Short: "Store a target's repository password (keyring, or the headless file) and create the restic repository",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			r, tg, dirs, err := oneTarget(args[0])
+			if err != nil {
+				return err
+			}
+			ctx := ctxOf(cmd)
+			out := cmd.OutOrStdout()
+			_, _ = fmt.Fprintf(out, "backup target %s: %s to %s\n", tg.Name, tg.Kind, ui.SafeLine(tg.Dest))
+			for _, root := range tg.Roots {
+				_, _ = fmt.Fprintf(out, "  root %s\n", ui.SafeLine(root))
+			}
+			if tg.Snapshot() {
+				where := "the keyring (secret-tool)"
+				if tg.Headless {
+					where = filepath.Join(dirs.Config, "secrets", "backup-"+tg.Name) + " (mode 0600)"
+				}
+				_, _ = fmt.Fprintf(out, "  the password is asked twice on the terminal and stored in %s; then restic init runs\n", where)
+			} else {
+				_, _ = fmt.Fprintln(out, "  a mirror needs nothing created; only reachability is tested")
+			}
+			if !yes {
+				if !backupTTY(cmd) {
+					return errors.New("refusing to initialise without confirmation: standard input is not a terminal; pass --yes")
+				}
+				ok, err := ask(ctx, cmd.InOrStdin(), out, "Initialise this target?")
+				if err != nil {
+					return err
+				}
+				if !ok {
+					_, _ = fmt.Fprintln(out, "nothing changed")
+					return nil
+				}
+			}
+			if m := r.Tools.Missing(tg); len(m) > 0 {
+				return fmt.Errorf("backup target %s: %s not installed", tg.Name, strings.Join(m, ", "))
+			}
+			if reason := r.Reachable(ctx, tg); reason != "" {
+				return fmt.Errorf("backup target %s: unreachable: %s", tg.Name, reason)
+			}
+			if !tg.Snapshot() {
+				_, _ = fmt.Fprintf(out, "%s: reachable\n", tg.Name)
+				return nil
+			}
+			if err := storePassword(ctx, cmd, tg, dirs); err != nil {
+				return err
+			}
+			pw, err := backup.Password(tg, dirs, r.Tools, fsx.Root{Dir: "/"})
+			if err != nil {
+				return err
+			}
+			c := backup.ResticInit(tg, pw)
+			if b, err := backupRunner.RunEnv(ctx, c.Env, c.Argv[0], c.Argv[1:]...); err != nil {
+				return fmt.Errorf("restic init: %s", ui.SafeLine(strings.TrimSpace(string(b))+" "+err.Error()))
+			}
+			_, _ = fmt.Fprintf(out, "%s: repository initialised; check it with: cairn host backup test %s\n", tg.Name, tg.Name)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation (the password is still asked on the terminal)")
+	return cmd
+}
+
+// storePassword asks the password twice and stores it: in the keyring
+// through secret-tool's stdin, or in the headless file (0600, never
+// overwritten: an existing file is used as it is).
+func storePassword(ctx context.Context, cmd *cobra.Command, tg backup.Target, dirs xdg.Dirs) error {
+	file := filepath.Join(dirs.Config, "secrets", "backup-"+tg.Name)
+	if tg.Headless {
+		if _, err := os.Lstat(file); err == nil {
+			cmd.Printf("%s exists; using it\n", file)
+			return nil
+		}
+	}
+	pw, err := backupReadPassword("Repository password for " + tg.Name + ": ")
+	if err != nil {
+		return err
+	}
+	again, err := backupReadPassword("Repeat the password: ")
+	if err != nil {
+		return err
+	}
+	defer clear(pw)
+	defer clear(again)
+	if len(pw) == 0 {
+		return errors.New("empty password; nothing stored")
+	}
+	if !bytes.Equal(pw, again) {
+		return errors.New("the passwords differ; nothing stored")
+	}
+	if tg.Headless {
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		_, werr := f.Write(pw)
+		return errors.Join(werr, f.Close())
+	}
+	label := "cairn backup " + tg.Name
+	if b, err := backupStdinRunner(bytes.NewReader(pw)).Run(ctx, "secret-tool", "store", "--label", label,
+		"service", "cairn-backup", "target", tg.Name); err != nil {
+		return fmt.Errorf("secret-tool store: %s", ui.SafeLine(strings.TrimSpace(string(b))+" "+err.Error()))
+	}
+	return nil
+}
+
+// readPasswordTTY prints prompt on /dev/tty and reads one line from it
+// with echo off; the terminal state is restored afterwards.
+func readPasswordTTY(prompt string) ([]byte, error) {
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return nil, fmt.Errorf("no terminal to ask the password on: %w", err)
+	}
+	defer func() { _ = tty.Close() }()
+	fd := int(tty.Fd())
+	old, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	if err != nil {
+		return nil, fmt.Errorf("no terminal to ask the password on: %w", err)
+	}
+	noEcho := *old
+	noEcho.Lflag &^= unix.ECHO
+	noEcho.Lflag |= unix.ICANON | unix.ISIG
+	if err := unix.IoctlSetTermios(fd, unix.TCSETS, &noEcho); err != nil {
+		return nil, err
+	}
+	defer func() { _ = unix.IoctlSetTermios(fd, unix.TCSETS, old) }()
+	if _, err := tty.WriteString(prompt); err != nil {
+		return nil, err
+	}
+	line, err := bufio.NewReader(tty).ReadBytes('\n')
+	_, _ = tty.WriteString("\n")
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	return bytes.TrimRight(line, "\r\n"), nil
 }
