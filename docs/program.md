@@ -11,7 +11,7 @@ The workspace is the product, so it comes first; `host` is an optional add-on.
 | # | Project | Dir | Depends on | Status |
 |---|---|---|---|---|
 | 1 | Workspace engine (M1) | `engine/` | foundation | implemented, e2e verified |
-| 2 | AI agent sessions (M2–M5) | `agents/` | 1 | building: M2 implemented (conversations, tasks, finish records, doctor, find/import, profiles, usage); notifications, daemon, fork and quota status not yet |
+| 2 | AI agent sessions (M2–M5) | `agents/` | 1 | building: M2 implemented (conversations, tasks, finish records, doctor, find/import, profiles, usage); M3 implemented (desktop notifications from `agents watch` with an opt-in user unit, `agents jump`, native fork with lineage, local quota status); not yet: quiet hours/per-project mute, codex fork verified on a real install; the cairnd daemon of the spec is not planned |
 | 3 | Knowledge & playbooks | `knowledge/` | 2 (task records) | done: K1-K4 implemented (notes, anchors, staleness, search, MCP); playbooks not yet |
 | 4 | Config hub | `confighub/` | 1 | done: C1–C6 implemented (hub, files and blocks, JSON/TOML entries, trust and native targets, adopt and drift, projects); unverified (U) targets ship disabled until checked on a real install |
 | 5 | Surfaces (TUI + web) | `ui/` | 1, 2, 3, 4 | building: U0–U4 implemented (read models in internal/view, terminal UI, web dashboard with confirmed actions); U5 editing not yet |
