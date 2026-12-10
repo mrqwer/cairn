@@ -27,18 +27,20 @@ end, "cwd = task worktree")
 T.eq(1, #T.shown, "done tasks are not offered")
 T.ok(T.shown[1]:find("fix-login", 1, true), "task item shows slug")
 
--- agents: resume through the CLI with the conversation id.
+-- agents: resume through the CLI, in a terminal buffer without a timeout
+-- (the tool may start there and run for long).
+cairn.setup({ timeout = 100 })
 T.respond("agents ls", { { id = "01JW00000000000000000000W1", name = "fix login", tool = "claude", project = "api", state = "waiting" } })
-T.respond("agents resume", "switched to api\n")
+T.respond("agents resume", "switched to api\n", nil, nil, 0.5)
 cairn.agents()
+local resume = { "agents", "resume", "--", "01JW00000000000000000000W1" }
 T.wait(function()
-  return #T.calls_of("agents", "resume") == 1
-end, "agents resume")
-T.eq({ "agents", "resume", "01JW00000000000000000000W1" }, T.calls_of("agents", "resume")[1], "resume argv")
-T.wait(function()
-  return #T.notes > 0
-end, "resume output notified")
-T.eq("switched to api", T.notes[#T.notes].msg, "resume output")
+  local text = T.term_text(resume)
+  return text and text:find("switched to api", 1, true)
+end, "resume output in a terminal buffer")
+T.eq({ resume }, T.calls_of("agents", "resume"), "resume argv")
+T.eq(0, #T.notes, "no timeout, no error")
+cairn.setup({ timeout = 10000 })
 
 -- cancelling a picker does nothing.
 T.choose(nil)

@@ -29,19 +29,20 @@ If Neovim does not see `cairn` on its `PATH`: `require("cairn").setup({ cmd = "/
 |---|---|
 | `:Cairn projects` | pick a project; `:tcd` to its root |
 | `:Cairn tasks` | pick an open or in-review task; `:tcd` to its worktree (or the repo) |
-| `:Cairn agents` | pick a conversation; `cairn agents resume <id>` jumps to its tmux pane |
+| `:Cairn agents` | pick a conversation; `cairn agents resume` runs in a terminal window and jumps to its tmux pane |
 | `:Cairn note` | pick a note anchored to this file and open it, or "New note…" |
 | `:'<,'>Cairn note` | the same; a new note is anchored to the selected lines |
 | `:Cairn note sym` | the same; a new note is also anchored to the word under the cursor |
 | `:Cairn plan` | `cairn plan <project>` for the current buffer's project, in a scratch window (`q` closes) |
-| `:Cairn apply` | `cairn apply <project>`; never `--prune`, so nothing is killed |
+| `:Cairn apply` | `cairn apply <project>` in a terminal window; never `--prune`, so nothing is killed |
 
 Pickers use `vim.ui.select`, so they look like whatever picker you set up (Telescope, fzf-lua,
 snacks or the built-in list). A new note asks for a title and a first line, saves it with
 `cairn knowledge add` and opens the file; write the rest there.
 
-Errors from cairn show up as a notification with cairn's message. `agents resume` outside tmux
-prints the attach command instead of jumping.
+Errors from cairn show up as a notification with cairn's message. `apply` and `agents resume`
+run in a terminal window (`q` closes it once the command is done) with no time limit; outside
+tmux, `resume` may start the agent right there.
 
 ## Statusline
 

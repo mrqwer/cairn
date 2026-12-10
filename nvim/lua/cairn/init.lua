@@ -32,7 +32,7 @@ end
 
 --- Where path sits: cairn project which --json.
 local function which(path, opts, cb)
-  cli.json({ "project", "which", path, "--json" }, opts, cb)
+  cli.json({ "project", "which", "--json", "--", path }, opts, cb)
 end
 
 --- The project of the current buffer (or directory); cb(id) only when found.
@@ -114,11 +114,8 @@ function M.agents()
       if not c then
         return
       end
-      cli.run({ "agents", "resume", c.id }, {}, function(ok, out)
-        if ok and vim.trim(out) ~= "" then
-          notify(vim.trim(out))
-        end
-      end)
+      -- In a terminal, without a timeout: resume may start the tool here.
+      cli.term({ "agents", "resume", "--", c.id })
     end)
   end)
 end
@@ -127,12 +124,15 @@ end
 
 local cache = {} -- dir -> { text, at, stale, busy }
 local MAX_AGE = 5000
+local MAX_DIRS = 64
 
 local function refresh(dir, e)
-  e.busy = true
+  -- Clear the mark when the refresh starts: a mark set while it runs
+  -- queues another one when it ends.
+  e.busy, e.stale = true, false
   vim.schedule(function()
     which(dir, { quiet = true }, function(w)
-      e.busy, e.stale, e.at = false, false, vim.uv.now()
+      e.busy, e.at = false, vim.uv.now()
       local text = ""
       if w and (w.project or "") ~= "" then
         local parts = {}
@@ -148,6 +148,9 @@ local function refresh(dir, e)
         e.text = text
         pcall(vim.cmd.redrawstatus)
       end
+      if e.stale then
+        refresh(dir, e)
+      end
     end)
   end)
 end
@@ -161,6 +164,9 @@ function M.statusline()
   local dir = file and vim.fs.dirname(file) or vim.fn.getcwd()
   local e = cache[dir]
   if not e then
+    if vim.tbl_count(cache) >= MAX_DIRS then
+      cache = {} -- bounded: start over rather than grow
+    end
     e = { text = "", at = 0 }
     cache[dir] = e
   end
@@ -273,15 +279,16 @@ local function scratch(name, text)
   vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = buf, nowait = true })
 end
 
-local function run_in_project(verb)
+--- cairn plan <project of the current buffer>, shown in a scratch buffer.
+function M.plan()
   current_project(function(p)
-    local args = { verb, p }
+    local args = { "plan", "--", p }
     cli.run(args, { quiet = true }, function(ok, out, err)
       local text = ok and out or vim.trim(vim.trim(out) .. "\n" .. err)
       if vim.trim(text) == "" then
         text = "(no output)"
       end
-      scratch("cairn://" .. verb .. "/" .. p, text)
+      scratch("cairn://plan/" .. p, text)
       if not ok then
         notify("cairn " .. table.concat(args, " ") .. ": " .. err, vim.log.levels.ERROR)
       end
@@ -289,14 +296,12 @@ local function run_in_project(verb)
   end)
 end
 
---- cairn plan <project of the current buffer>, shown in a scratch buffer.
-function M.plan()
-  run_in_project("plan")
-end
-
---- cairn apply <project of the current buffer> (never --prune).
+--- cairn apply <project of the current buffer> (never --prune), in a
+--- terminal buffer without a timeout.
 function M.apply()
-  run_in_project("apply")
+  current_project(function(p)
+    cli.term({ "apply", "--", p })
+  end)
 end
 
 -- Setup --------------------------------------------------------------------

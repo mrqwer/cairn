@@ -27,20 +27,32 @@ function T.read(path)
 end
 
 --- Canned answer of the fake cairn for "<arg1> <arg2>": out is a string or
---- a table (encoded as JSON); exit and err optional.
-function T.respond(key, out, exit, err)
+--- a table (encoded as JSON); exit, err and sleep (seconds) optional.
+function T.respond(key, out, exit, err, sleep)
   key = key:gsub(" ", "_")
   if type(out) == "table" then
     out = vim.json.encode(out)
   end
-  if out then
-    write(T.fake .. "/" .. key .. ".out", out)
+  -- Every answer replaces the previous one for the key entirely.
+  local given = { out = out, exit = exit, err = err, sleep = sleep }
+  for _, ext in ipairs({ "out", "exit", "err", "sleep" }) do
+    local v, f = given[ext], T.fake .. "/" .. key .. "." .. ext
+    if v then
+      write(f, tostring(v))
+    else
+      os.remove(f)
+    end
   end
-  if exit then
-    write(T.fake .. "/" .. key .. ".exit", tostring(exit))
-  end
-  if err then
-    write(T.fake .. "/" .. key .. ".err", err)
+end
+
+--- The text of the first terminal buffer whose job ran cairn with these
+--- arguments, or nil.
+function T.term_text(want)
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(b) and vim.bo[b].buftype == "terminal" and vim.b[b].cairn_args
+      and vim.deep_equal(vim.b[b].cairn_args, want) then
+      return table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n")
+    end
   end
 end
 

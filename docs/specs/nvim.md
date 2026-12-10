@@ -72,9 +72,12 @@ cairn never rewrites it. The runtime dir needs no write outside cairn's own dire
 
 ### 5.1 Calls
 
-All Lua goes through one function: `cli.run(args, opts, cb)` = `vim.system({cmd, ...args},
-{text = true, stdin = opts.stdin, timeout = 10 s}, ...)`; `cb(err, stdout)` runs on the main
-loop (`vim.schedule`). `cli.json` decodes stdout with `vim.json.decode`. A non-zero exit or a
+Read-only queries go through `cli.run(args, opts, cb)` = `vim.system({cmd, ...args},
+{text = true, stdin = opts.stdin, timeout = 10 s}, ...)`; `cb(ok, stdout, err)` runs on the main
+loop (`vim.schedule`). Commands that change things or may start a tool (`apply`, `agents
+resume`) run with `cli.term(args)`: a terminal job (`jobstart(argv, {term = true})`,
+`termopen` before 0.11) in a new window, with no timeout. Every positional argument follows
+`--`. `cli.json` decodes stdout with `vim.json.decode`. A non-zero exit or a
 decode error goes to `vim.notify` at ERROR level with cairn's stderr. `setup({cmd = "cairn"})`
 sets the binary (a path or a name looked up on `PATH`).
 
@@ -82,10 +85,10 @@ sets the binary (a path or a name looked up on `PATH`).
 |---|---|
 | projects | `project ls --json` → `:tcd <root>` + `:edit <root>` |
 | tasks | `task ls --json` (status `open` or `review`) → `:tcd <worktree or repo>` |
-| agents | `agents ls --json` → `agents resume <id>` (output notified) |
-| context | `project which <file> --json` (new, §5.2) |
+| agents | `agents ls --json` → `agents resume -- <id>` in a terminal window |
+| context | `project which --json -- <file>` (new, §5.2) |
 | note | `knowledge ls --anchor <abs file> --json --limit 200`; pick or "New note…" → ask a title and a first line → `knowledge add --project P --anchor "P:rel[#Ls-e][ sym=S]" --text-file - --json -- <title>` (stdin `# <title>\n\n<first line>\n`) → `knowledge show --path -- <ref>` (new) → `:edit` |
-| plan / apply | `plan <project>` / `apply <project>` → scratch buffer |
+| plan / apply | `plan -- <project>` → scratch buffer; `apply -- <project>` in a terminal window |
 
 **Ruling:** a new note asks for a first line, because `knowledge add` refuses a body that is
 only the title heading ("empty note"); the user writes the rest in the opened file.
@@ -112,7 +115,9 @@ never kills anything (workspace guide). `--prune` is not offered.
 `statusline()` returns the cached string for the current buffer's directory and schedules a
 refresh when the entry is missing or older than 5 s (one `project which` in flight per
 directory). Autocmds on `BufEnter`, `FocusGained`, `DirChanged`, `BufWritePost` mark every
-entry stale; only the directories still shown are refreshed. When a refresh changes the string, `redrawstatus`. A buffer that is not a file
+entry stale. A refresh clears the mark when it starts, so a mark set while it runs starts
+another refresh when it ends. When a refresh changes the string, `redrawstatus`. The cache
+holds at most 64 directories (then it starts over). A buffer that is not a file
 uses the current directory. Errors leave "" (no notify from a statusline).
 
 ### 5.4 Doctor row

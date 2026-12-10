@@ -18,16 +18,22 @@ T.wait(function()
   return scratch("cairn://plan/api") ~= nil
 end, "plan buffer")
 T.eq({ "+ session api", "+ window api/main" }, scratch("cairn://plan/api"), "plan output")
-T.eq({ "plan", "api" }, T.calls_of("plan")[1], "plan argv")
+T.eq({ "plan", "--", "api" }, T.calls_of("plan")[1], "plan argv")
 T.eq("nofile", vim.bo[vim.fn.bufnr("cairn://plan/api")].buftype, "scratch buffer")
 
+-- apply runs in a terminal buffer, without the timeout of read-only queries.
 vim.cmd("wincmd p")
+cairn.setup({ timeout = 100 })
+T.respond("apply api", "created session api\n", nil, nil, 0.5)
 cairn.apply()
+local apply = { "apply", "--", "api" }
 T.wait(function()
-  return scratch("cairn://apply/api") ~= nil
-end, "apply buffer")
-T.eq({ "created session api" }, scratch("cairn://apply/api"), "apply output")
-T.eq({ "apply", "api" }, T.calls_of("apply")[1], "apply argv, never --prune")
+  local text = T.term_text(apply)
+  return text and text:find("created session api", 1, true)
+end, "apply output in a terminal buffer")
+T.eq({ apply }, T.calls_of("apply"), "apply argv, never --prune")
+T.eq(0, #T.notes, "no timeout, no error")
+cairn.setup({ timeout = 10000 })
 
 -- A failing plan still shows its output, and notifies once.
 T.respond("plan api", "partial\n", 1, "tmux not running")

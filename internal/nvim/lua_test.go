@@ -16,17 +16,29 @@ import (
 // spec that sees the call in the log therefore also sees its stdin, even
 // with the delay below between the two (it used to fail the note spec).
 const fakeCairn = `#!/bin/sh
-key="$1_$2"
+# The key is the first two arguments, skipping a "--" (plan -- api: plan_api).
+k2="$2"; if [ "$k2" = "--" ]; then k2="$3"; fi
+key="$1_$k2"
 if [ "$1" = knowledge ] && [ "$2" = add ]; then
   cat > "$FAKE_DIR/stdin.tmp.$$" && mv "$FAKE_DIR/stdin.tmp.$$" "$FAKE_DIR/stdin"
   sleep 0.05
 fi
 tmp="$FAKE_LOG.tmp.$$"
 { cat "$FAKE_LOG" 2>/dev/null; for a in "$@"; do printf '%s\037' "$a"; done; printf '\n'; } > "$tmp" && mv "$tmp" "$FAKE_LOG"
-if [ -f "$FAKE_DIR/$key.err" ]; then cat "$FAKE_DIR/$key.err" >&2; fi
-if [ -f "$FAKE_DIR/$key.out" ]; then cat "$FAKE_DIR/$key.out"; fi
-if [ -f "$FAKE_DIR/$key.exit" ]; then exit "$(cat "$FAKE_DIR/$key.exit")"; fi
-exit 0
+# The answer is taken when the call starts, so a later answer for the same
+# key does not leak into a call that is still sleeping.
+ans="$FAKE_DIR/.answer.$$"
+mkdir "$ans"
+for ext in out err exit sleep; do
+  if [ -f "$FAKE_DIR/$key.$ext" ]; then cp "$FAKE_DIR/$key.$ext" "$ans/$ext"; fi
+done
+if [ -f "$ans/sleep" ]; then sleep "$(cat "$ans/sleep")"; fi
+if [ -f "$ans/err" ]; then cat "$ans/err" >&2; fi
+if [ -f "$ans/out" ]; then cat "$ans/out"; fi
+code=0
+if [ -f "$ans/exit" ]; then code="$(cat "$ans/exit")"; fi
+rm -rf "$ans"
+exit "$code"
 `
 
 // TestLua runs each testdata/*_spec.lua in a headless Neovim with no user

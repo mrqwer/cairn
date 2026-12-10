@@ -1,5 +1,6 @@
--- Calls to the cairn binary: always an argv list through vim.system, never a
--- shell string. Callbacks run on the main loop.
+-- Calls to the cairn binary: always an argv list (vim.system, or a terminal
+-- job), never a shell string. Callbacks run on the main loop. Read-only
+-- queries have a timeout; commands run in a terminal (M.term) have none.
 local M = {}
 
 M.config = { cmd = "cairn", timeout = 10000 }
@@ -49,6 +50,29 @@ function M.run(args, opts, cb)
       fail("cannot run " .. M.config.cmd .. ": " .. tostring(err))
     end)
   end
+end
+
+--- Run cairn with args in a terminal buffer in a new window, with no
+--- timeout: for commands that change things or start a tool (apply,
+--- agents resume), which may run long or need a terminal. q closes it.
+---@param args string[]
+function M.term(args)
+  local argv = { M.config.cmd }
+  vim.list_extend(argv, args)
+  vim.cmd("botright new")
+  local buf = vim.api.nvim_get_current_buf()
+  local ok, job
+  if vim.fn.has("nvim-0.11") == 1 then
+    ok, job = pcall(vim.fn.jobstart, argv, { term = true })
+  else
+    ok, job = pcall(vim.fn.termopen, argv)
+  end
+  if not ok or job <= 0 then
+    vim.cmd("close")
+    return notify(label(args) .. ": cannot run " .. M.config.cmd .. (ok and "" or (": " .. tostring(job))))
+  end
+  vim.b[buf].cairn_args = args
+  vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = buf, nowait = true })
 end
 
 --- Run cairn with args and decode its JSON stdout. cb(value) or cb(nil, err).
