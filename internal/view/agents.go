@@ -8,6 +8,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -164,12 +165,15 @@ func Conversations(e Env, f conv.Filter) ([]ConvJSON, error) {
 	}
 	rows := make([]ConvJSON, 0, len(cs))
 	for _, c := range cs {
-		tags := c.Tags
-		if tags == nil {
-			tags = []string{}
+		// Records are written by hooks and tools: their free text leaves
+		// without control characters (ids and states are validated).
+		tags := []string{}
+		for _, tg := range c.Tags {
+			tags = append(tags, ui.SafeLine(tg))
 		}
-		rows = append(rows, ConvJSON{ID: c.ID, Name: c.Name, Purpose: c.Purpose, Tool: c.Tool, NativeID: c.NativeID,
-			Project: c.Project, Task: c.Task, State: c.State, Tags: tags, Pane: c.Pane, Profile: c.Profile, Risk: c.Risk,
+		rows = append(rows, ConvJSON{ID: c.ID, Name: ui.SafeLine(c.Name), Purpose: ui.SafeLine(c.Purpose), Tool: ui.SafeLine(c.Tool),
+			NativeID: ui.SafeLine(c.NativeID), Project: ui.SafeLine(c.Project), Task: c.Task, State: ui.SafeLine(c.State), Tags: tags,
+			Pane: ui.SafeLine(c.Pane), Profile: ui.SafeLine(c.Profile), Risk: c.Risk,
 			Archived: c.ArchivedAt != nil || c.State == conv.StateArchived, CreatedAt: c.CreatedAt, LastActivityAt: c.LastActivityAt})
 	}
 	return rows, nil
