@@ -70,9 +70,12 @@ var errQuit = errors.New("quit")
 // anyway (the job then goes on without the UI).
 const quitWait = 30 * time.Second
 
-// handoffWait is how long a terminal that went away during a handoff
-// waits for the child to end before the loop returns.
-const handoffWait = 5 * time.Second
+// handoffWait bounds the wait for the key read to stop when the loop ends
+// during a handoff; childWait the wait for a child still running then.
+const (
+	handoffWait = 5 * time.Second
+	childWait   = time.Second
+)
 
 // app is the event loop's state. Only the loop goroutine touches it and
 // the model; loaders, Now inputs and polls run in goroutines of their own
@@ -517,11 +520,18 @@ type handoffResult struct {
 }
 
 // handoff runs argv attached to the terminal (spec §6): the UI leaves the
-// alternate screen, the child runs, "Press any key to return" waits for a
-// key, and the UI comes back drawn in full with the exit word in the log.
-// The loop still watches signals meanwhile: a terminal that went away (the
-// popup closed) or a terminating signal restores the terminal and ends
-// the loop with a *SignalError, once the child ended (≤ 5 s).
+// alternate screen, the child runs from a fresh line, "Press any key to
+// return" waits for a key, and the UI comes back drawn in full with the
+// exit word in the log.
+//
+// A Ctrl-C meanwhile is the child's (it shares the terminal's process
+// group): the term layer drops SIGINT while suspended and the UI's context
+// does not end on it (cli). The loop still watches the other signals: a
+// terminal that went away (the popup closed) or a terminating signal, and
+// the loop's context ending, give the terminal back and end the loop. Each
+// of these first stops the key read and waits for it, so the termios it
+// set is put back; the child gets up to childWait to end (it got the
+// hangup too), then goes on without the UI.
 func (a *app) handoff(argv []string) error {
 	a.m.Started(argv)
 	if err := a.t.Suspend(); err != nil {
@@ -531,38 +541,54 @@ func (a *app) handoff(argv []string) error {
 	hctx, hcancel := context.WithCancel(a.ctx)
 	defer hcancel()
 	done := make(chan handoffResult, 1)
+	childEnded := make(chan struct{})
 	go func() {
 		var res handoffResult
+		ended := false
 		defer func() {
 			if r := recover(); r != nil {
 				res = handoffResult{code: -1, err: fmt.Errorf("handoff failed: %v", r)}
 			}
+			if !ended {
+				close(childEnded)
+			}
 			done <- res
 		}()
 		tty := a.t.TTY()
+		if tty != nil {
+			_, _ = tty.WriteString("\r\n") // after whatever the main screen last held
+		}
 		res.code, res.err = a.r.Handoff(argv, tty)
-		if res.err != nil {
-			return // the child never ran: nothing to read on screen
+		ended = true
+		close(childEnded)
+		if res.err != nil || hctx.Err() != nil {
+			return // the child never ran, or nobody waits for the key
 		}
 		if tty != nil {
 			_, _ = tty.WriteString("\r\n" + view.PressAnyKey + " ")
 		}
 		res.keyErr = a.t.ReadKey(hctx)
 	}()
-	gone := func(sig os.Signal) error {
+	// leave stops the key read and waits for it, gives the child up to
+	// childWait, and gives the terminal back.
+	leave := func() {
 		hcancel()
-		_ = a.t.Restore()
 		select {
-		case <-done:
-		case <-time.After(handoffWait):
+		case <-childEnded:
+			select {
+			case <-done:
+			case <-time.After(handoffWait):
+			}
+		case <-time.After(childWait):
 		}
-		return &SignalError{Signal: sig}
+		_ = a.t.Restore()
 	}
 	for {
 		select {
 		case res := <-done:
 			if res.keyErr != nil && !errors.Is(res.keyErr, context.Canceled) {
-				return gone(syscall.SIGHUP)
+				leave()
+				return &SignalError{Signal: syscall.SIGHUP}
 			}
 			if err := a.t.Resume(); err != nil {
 				return err
@@ -572,14 +598,15 @@ func (a *app) handoff(argv []string) error {
 			return nil
 		case ev, ok := <-a.events:
 			if !ok {
-				return gone(syscall.SIGHUP)
+				leave()
+				return &SignalError{Signal: syscall.SIGHUP}
 			}
 			if ev.Signal != nil {
-				return gone(ev.Signal)
+				leave()
+				return &SignalError{Signal: ev.Signal}
 			}
 		case <-a.ctx.Done():
-			hcancel()
-			_ = a.t.Restore()
+			leave()
 			return errQuit
 		}
 	}

@@ -137,6 +137,8 @@ func (f *fakeTerm) ReadKey(ctx context.Context) error {
 	case <-f.keys:
 		return nil
 	case <-ctx.Done():
+		time.Sleep(20 * time.Millisecond) // putting the termios back
+		f.rec.add("keyread done")
 		return ctx.Err()
 	}
 }
@@ -173,10 +175,11 @@ func waitCalls(t *testing.T, rec *recorder, what string, cond func([]string) boo
 
 // harness is the event loop over a fake terminal and runner.
 type harness struct {
-	rec  *recorder
-	t    *fakeTerm
-	r    *fakeRunner
-	done chan error
+	rec    *recorder
+	t      *fakeTerm
+	r      *fakeRunner
+	done   chan error
+	cancel context.CancelFunc
 }
 
 func startFake(t *testing.T, src view.Source, o tui.Options) *harness {
@@ -191,6 +194,7 @@ func startFake(t *testing.T, src view.Source, o tui.Options) *harness {
 		o.Now = func() time.Time { return t0 }
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	h.cancel = cancel
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
@@ -616,4 +620,46 @@ func TestCtrlZStops(t *testing.T) {
 	h.t.pressKey(term.KeyCtrlZ)
 	waitCalls(t, h.rec, "the stop", func(c []string) bool { return slices.Contains(c, "stop") })
 	h.running(t)
+}
+
+// The loop's context ending during a handoff stops the key read and waits
+// for it before the terminal is given back.
+func TestHandoffContextEndWaitsForKeyRead(t *testing.T) {
+	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
+	h.t.waitFrame(t, "the first frame", "api")
+	h.t.press("e")
+	waitCalls(t, h.rec, "the handoff", func(c []string) bool { return slices.Contains(c, "handoff project edit api") })
+	close(h.r.release)
+	waitCalls(t, h.rec, "the key wait", func(c []string) bool { return slices.Contains(c, "readkey") })
+	h.cancel()
+	if err := h.wait(t); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"suspend", "handoff project edit api", "readkey", "keyread done", "restore"}
+	if got := h.rec.list(); !slices.Equal(got, want) {
+		t.Fatalf("calls %q, want %q", got, want)
+	}
+}
+
+// SIGTERM while the child still runs ends the loop (the child goes on);
+// no key is waited for.
+func TestHandoffSIGTERMWithChildRunning(t *testing.T) {
+	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
+	h.t.waitFrame(t, "the first frame", "api")
+	h.t.press("e")
+	waitCalls(t, h.rec, "the handoff", func(c []string) bool { return slices.Contains(c, "handoff project edit api") })
+	h.t.events <- term.Event{Signal: syscall.SIGTERM}
+	err := h.wait(t)
+	var se *tui.SignalError
+	if !errors.As(err, &se) || se.Signal != syscall.SIGTERM {
+		t.Fatalf("Run: %v, want a SIGTERM SignalError", err)
+	}
+	if h.rec.count("restore") != 1 || h.rec.count("readkey") != 0 || h.rec.count("resume") != 0 {
+		t.Fatalf("calls %q", h.rec.list())
+	}
+	close(h.r.release) // the child ends later: nothing reads a key
+	time.Sleep(50 * time.Millisecond)
+	if h.rec.count("readkey") != 0 {
+		t.Fatalf("key read after the loop ended: %q", h.rec.list())
+	}
 }
