@@ -1,6 +1,6 @@
 # Spec: nvim — cairn inside Neovim (minimal)
 
-Status: **design** · Module dirs: `nvim/` (the Lua runtime dir, embedded in the binary),
+Status: **implemented** · Module dirs: `nvim/` (the Lua runtime dir, embedded in the binary),
 `internal/nvim/` (install, doctor) · Depends on: engine (1), agents (2), knowledge (3) ·
 Date: 2026-12-11
 
@@ -84,8 +84,11 @@ sets the binary (a path or a name looked up on `PATH`).
 | tasks | `task ls --json` (status `open` or `review`) → `:tcd <worktree or repo>` |
 | agents | `agents ls --json` → `agents resume <id>` (output notified) |
 | context | `project which <file> --json` (new, §5.2) |
-| note | `knowledge ls --anchor <abs file> --json --limit 200`; pick or "New note…" → `knowledge add <title> --project P --anchor "P:rel[#Ls-e][ sym=S]" --text-file - --json` (stdin `# <title>\n\n`) → `knowledge show <ref> --path` (new) → `:edit` |
+| note | `knowledge ls --anchor <abs file> --json --limit 200`; pick or "New note…" → ask a title and a first line → `knowledge add --project P --anchor "P:rel[#Ls-e][ sym=S]" --text-file - --json -- <title>` (stdin `# <title>\n\n<first line>\n`) → `knowledge show --path -- <ref>` (new) → `:edit` |
 | plan / apply | `plan <project>` / `apply <project>` → scratch buffer |
+
+**Ruling:** a new note asks for a first line, because `knowledge add` refuses a body that is
+only the title heading ("empty note"); the user writes the rest in the opened file.
 
 **Ruling:** `apply` runs without asking: without `--prune` it only adds and fixes windows and
 never kills anything (workspace guide). `--prune` is not offered.
@@ -108,8 +111,8 @@ never kills anything (workspace guide). `--prune` is not offered.
 
 `statusline()` returns the cached string for the current buffer's directory and schedules a
 refresh when the entry is missing or older than 5 s (one `project which` in flight per
-directory). Autocmds on `BufEnter`, `FocusGained`, `DirChanged`, `BufWritePost` mark the
-entry stale. When a refresh changes the string, `redrawstatus`. A buffer that is not a file
+directory). Autocmds on `BufEnter`, `FocusGained`, `DirChanged`, `BufWritePost` mark every
+entry stale; only the directories still shown are refreshed. When a refresh changes the string, `redrawstatus`. A buffer that is not a file
 uses the current directory. Errors leave "" (no notify from a statusline).
 
 ### 5.4 Doctor row
