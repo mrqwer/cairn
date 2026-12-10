@@ -140,7 +140,9 @@ from. The first launch runs the adapter's `fork` command; later launches resume 
 - claude: `claude --resume <id> --fork-session --session-id <new id> --name <name>`; the new id is
   assigned by cairn.
 - codex: `codex fork -- <id>`; the new id is discovered after launch, as for a start. **Not yet verified
-  against a real codex fork.**
+  against a real codex fork.** When the new id is not found, the fork is marked pending
+  (`fork_pending_since`): the next launch looks for it again instead of forking a second time, and if it
+  is still not found it says `fork created but id unknown; run cairn agents import`.
 - agy, and any tool whose adapter does not set `capabilities.fork`: refused (`agy has no native fork`).
   cairn never copies a conversation itself.
 

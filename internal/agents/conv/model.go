@@ -54,8 +54,12 @@ type Conversation struct {
 	// ForkedFrom is the id of the conversation this one was forked from,
 	// and ForkedFromNative the tool's id of it at the fork: the first
 	// launch runs the tool's fork command on it.
-	ForkedFrom       string     `json:"forked_from,omitempty"`
-	ForkedFromNative string     `json:"forked_from_native,omitempty"`
+	ForkedFrom       string `json:"forked_from,omitempty"`
+	ForkedFromNative string `json:"forked_from_native,omitempty"`
+	// ForkPendingSince is set when a fork ran but the tool's id of the new
+	// conversation was not found: a relaunch retries the discovery (from
+	// this time) instead of forking again.
+	ForkPendingSince *time.Time `json:"fork_pending_since,omitempty"`
 	HandoffFrom      string     `json:"handoff_from,omitempty"`
 	TranscriptRef    string     `json:"transcript_ref,omitempty"`
 	TranscriptParser string     `json:"transcript_parser,omitempty"`

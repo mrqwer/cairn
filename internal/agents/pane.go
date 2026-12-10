@@ -242,8 +242,16 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 			return c
 		}
 	}
+	if c.ForkPendingSince != nil && c.NativeID == "" {
+		var ok bool
+		if c, ok = retryForkDiscovery(ctx, env, a, c); !ok {
+			env.printf("%s: fork created but id unknown; run cairn agents import to find it (it is not forked again)\n", title(c))
+			return c
+		}
+	}
 	var argv []string
 	var disc *Discovery
+	forking := false
 	if ShouldResume(env.Root, env.Home, a, c) {
 		argv, err = BuildResume(a, c, profile)
 	} else {
@@ -251,6 +259,7 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 			env.printf("the tool's id for %s is unknown; starting a new conversation\n", title(c))
 		}
 		if c.ForkedFromNative != "" {
+			forking = true
 			argv, disc, err = BuildFork(a, c, profile)
 		} else {
 			argv, disc, err = BuildStart(a, c, profile)
@@ -276,6 +285,10 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 	if c, err = env.Store.Update(id, func(r *conv.Conversation) error {
 		r.LaunchArgv = argv
 		r.LastActivityAt = started
+		if forking && disc != nil {
+			// Cleared when the new id is found (discovery.record).
+			r.ForkPendingSince = &started
+		}
 		if r.ArchivedAt == nil {
 			// Whatever an earlier run left (even a hook state after a
 			// crash), a launch starts over; hooks take it from here.
@@ -303,6 +316,11 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 	stopObserve()
 	if d != nil {
 		d.stop()
+	}
+	if forking && disc != nil {
+		if u, ok, _ := env.Store.Get(id); ok && u.ForkPendingSince != nil {
+			env.printf("%s: fork created but id unknown; run cairn agents import to find it (it is not forked again)\n", title(c))
+		}
 	}
 	status := code
 	if runErr != nil {
@@ -557,7 +575,7 @@ func (d *discovery) try(ctx context.Context) bool {
 }
 
 func (d *discovery) record(id string) {
-	_, _ = d.env.Store.Update(d.c.ID, func(r *conv.Conversation) error { r.NativeID = id; return nil })
+	_, _ = d.env.Store.Update(d.c.ID, func(r *conv.Conversation) error { r.NativeID, r.ForkPendingSince = id, nil; return nil })
 	rel, err := d.env.Store.AcquireLock(d.c.Tool, id)
 	if err != nil {
 		d.env.printf("warning: the conversation %s is also open elsewhere: %v\n", id, err)
@@ -578,6 +596,35 @@ func (d *discovery) releaseCwdLock() {
 	}
 }
 
+// retryForkDiscovery looks again for the id of a fork that ran before
+// (c.ForkPendingSince) but was not identified: a session file (or list
+// entry) of c's directory changed since then that no other record holds.
+// Two candidates are not guessed. On success the id is recorded and the
+// pending mark cleared.
+func retryForkDiscovery(ctx context.Context, env PaneEnv, a adapter.Adapter, c conv.Conversation) (conv.Conversation, bool) {
+	before, err := TakeSnapshot(ctx, env.Root, a, env.Runner, env.Home)
+	if err != nil {
+		return c, false
+	}
+	// Everything counts as new; the time bound and the directory decide.
+	before.Paths, before.IDs = map[string]bool{}, map[string]bool{}
+	if before.State != nil {
+		before.State = map[string]string{}
+	}
+	id, err := Discover(ctx, env.Root, a, env.Runner, before, *c.ForkPendingSince, c.Cwd)
+	if err != nil {
+		return c, false
+	}
+	if ids, lerr := env.Store.NativeIDs(a.Name); lerr != nil || ids[id] {
+		return c, false
+	}
+	u, err := env.Store.Update(c.ID, func(r *conv.Conversation) error { r.NativeID, r.ForkPendingSince = id, nil; return nil })
+	if err != nil {
+		return c, false
+	}
+	return u, true
+}
+
 // stop ends polling after the tool exited and makes one last attempt, for a
 // tool that wrote its session just before exiting.
 func (d *discovery) stop() {
@@ -592,7 +639,9 @@ func (d *discovery) stop() {
 	d.mu.Unlock()
 	if !found {
 		if !d.try(context.Background()) {
-			d.env.printf("the tool's id for %s was not found; it will start as a new conversation next time\n", title(d.c))
+			if d.c.ForkedFromNative == "" {
+				d.env.printf("the tool's id for %s was not found; it will start as a new conversation next time\n", title(d.c))
+			}
 		}
 	}
 	d.releaseCwdLock()

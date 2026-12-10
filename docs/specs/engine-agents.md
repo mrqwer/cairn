@@ -220,7 +220,8 @@ parser = "claude-jsonl@1"
   (cairn id) and `forked_from_native` (the tool's id at the fork); its first launch renders the
   adapter's `fork` command (`{id}` the original, `{new_id}` the fork's pre-assigned id), later
   launches resume. claude: `--resume {id} --fork-session --session-id {new_id}`; codex:
-  `codex fork -- {id}`, new id discovered (unverified against a real fork). A tool without
+  `codex fork -- {id}`, new id discovered (unverified against a real fork); an
+  unidentified fork is marked `fork_pending_since` and a relaunch retries discovery, never re-forks. A tool without
   `capabilities.fork` is refused.
 - **Gaps are filled by cairn:** no names → cairn names; no list → cairn's own record; no
   hooks → state from pane observation (fallback, marked as lower confidence); no fork →
