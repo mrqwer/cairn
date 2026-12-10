@@ -144,7 +144,7 @@ func RedactFields(s string, fields []string) string {
 			}
 			return indent + sub[2] + next + Mask
 		})
-		s = replaceKV(secretKV, s, maskKV)
+		s = replaceKVTail(secretKV, s, maskKVTail)
 		s = replaceKV(argFlag, s, func(key, _, v, _ string) bool {
 			v = unquote(v)
 			return v != "" && v != Mask && classify(key) != keyWeak
@@ -189,6 +189,18 @@ func hasTokenRun(s string, n int) bool {
 // quote, separator, value) for which mask(key, separator, value, rest)
 // holds; rest is the text after the value.
 func replaceKV(re *regexp.Regexp, s string, mask func(key, sep, val, rest string) bool) string {
+	return replaceKVTail(re, s, func(key, sep, val, rest string) int {
+		if mask(key, sep, val, rest) {
+			return 0
+		}
+		return -1
+	})
+}
+
+// replaceKVTail is replaceKV where mask also says how much of rest to
+// mask with the value: -1 keeps the value, 0 masks the value only, n > 0
+// masks the value and the first n bytes of rest.
+func replaceKVTail(re *regexp.Regexp, s string, mask func(key, sep, val, rest string) int) string {
 	idx := re.FindAllStringSubmatchIndex(s, -1)
 	if idx == nil {
 		return s
@@ -197,12 +209,16 @@ func replaceKV(re *regexp.Regexp, s string, mask func(key, sep, val, rest string
 	last := 0
 	for _, m := range idx {
 		g := func(i int) string { return s[m[2*i]:m[2*i+1]] }
-		if !mask(g(2), g(4), g(5), s[m[11]:]) {
+		if m[10] < last {
+			continue // inside a tail already masked
+		}
+		n := mask(g(2), g(4), g(5), s[m[11]:])
+		if n < 0 {
 			continue
 		}
 		b.WriteString(s[last:m[10]])
 		b.WriteString(Mask)
-		last = m[11]
+		last = m[11] + n
 	}
 	b.WriteString(s[last:])
 	return b.String()
@@ -244,6 +260,44 @@ func classify(key string) keyClass {
 		}
 	}
 	return keyWeak
+}
+
+// maskKVTail is maskKV, except that error prose after a key ("token: not
+// set") is kept only when nothing credential-like follows it on the line
+// and the key is not one that only ever names a credential (api_key,
+// auth); otherwise the value and the rest of its line are masked, since
+// a secret may follow the prose word ("api_key: failed: hunter2").
+func maskKVTail(key, sep, val, rest string) int {
+	v := unquote(val)
+	if strings.Trim(sep, " \t") != ":" || v == "" || v == Mask || !errorChain(v, rest) {
+		if maskKV(key, sep, val, rest) {
+			return 0
+		}
+		return -1
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	k := strings.ToLower(key)
+	strict := strings.Contains(k, "api") || strings.Contains(k, "auth") || classify(key) == keyMedium
+	if !strict && !credentialLikeIn(line) {
+		if maskKV(key, sep, val, rest) {
+			return 0
+		}
+		return -1
+	}
+	return len(line)
+}
+
+// credentialLikeIn reports whether any word of line looks like a credential.
+func credentialLikeIn(line string) bool {
+	for _, w := range strings.Fields(line) {
+		if strings.HasPrefix(w, "/") || strings.HasPrefix(w, "~/") || strings.HasPrefix(w, "./") {
+			continue // a path in an error message
+		}
+		if credentialLike(strings.Trim(w, ":,;.()\"'")) {
+			return true
+		}
+	}
+	return false
 }
 
 // maskKV decides whether the value of a secret-sounding key is masked;

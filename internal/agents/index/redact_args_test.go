@@ -79,3 +79,15 @@ func TestRedactFoldedKeyStillMasked(t *testing.T) {
 		}
 	}
 }
+
+// A secret after an error-prose word is masked with the rest of its line.
+func TestRedactSecretAfterProseWord(t *testing.T) {
+	for _, in := range []string{"api_key: failed: hunter2", "auth: no letmein", "token: not hunter2pass xyz"} {
+		got := index.Redact(in)
+		for _, secret := range []string{"hunter2", "letmein", "hunter2pass"} {
+			if strings.Contains(got, secret) {
+				t.Errorf("Redact(%q) = %q, secret kept", in, got)
+			}
+		}
+	}
+}
