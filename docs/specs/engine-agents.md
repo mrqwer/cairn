@@ -431,7 +431,11 @@ of the tool's files, covered by conformance tests:
   user's `<USER_REQUEST>` text and the model's response text are indexed. The working
   directory, which the transcript lacks, comes from the prompt history `history.jsonl`
   (`workspace` of the conversation's rows), else `cache/last_conversations.json`.
-  `conversation_summaries.db` and `conversations/*.db` (SQLite/protobuf) are not read.
+  `conversation_summaries.db` and `conversations/*.db` (SQLite/protobuf) are not read. Launch
+  discovery reads the adapter's `state_file` (`cache/last_conversations.json`, directory -> newest
+  conversation): the id is the entry of the launch's directory that changed since the launch.
+  `show --tail` and the index read both transcript files; the index re-reads a conversation when
+  either changes.
 
 ## 15. Builder's calls
 

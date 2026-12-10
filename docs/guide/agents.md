@@ -259,7 +259,13 @@ index, it says so and waits up to 30 s, then searches the index as it stands.
   the subagent reports agy passes as responses are left out. agy has no names, so imported conversations
   are unnamed until `agents name`. The working directory comes from `history.jsonl` (the conversation's
   `workspace`), else `cache/last_conversations.json`; without either the conversation is imported without
-  a project. `agents resume` runs `agy --conversation <id>`.
+  a project. `agents resume` runs `agy --conversation <id>`; `show --tail` merges both files like the index,
+  and the index re-reads a conversation when either file changes. A conversation started from cairn is
+  identified from agy's `cache/last_conversations.json` (the adapter's `state_file`).
+- **No project:** `agents resume <id> [--cwd DIR]` on a conversation without a project resumes it in this
+  terminal (not a tmux pane) in `--cwd`, else its known directory, else your home directory, and says where.
+  If that directory is inside a project's root, the conversation is attached to that project and opens in
+  its pane as usual: add a project with `cairn project add <id> --root <dir>`, then resume with `--cwd`.
 - **Purge:** `index purge` deletes a project's indexed text and records the project as excluded, so
   later updates leave it out until `index include`. The transcripts themselves are the tool's and are not
   touched.
