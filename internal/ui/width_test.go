@@ -154,3 +154,21 @@ func TestWrapWide(t *testing.T) {
 		}
 	}
 }
+
+func TestEachRuneMatchesWidth(t *testing.T) {
+	for _, s := range []string{"", "abc", "語x", "é", "👨‍👩‍👧", "🇰🇿🇰", "👍🏽", "a\xffb"} {
+		sum, n := 0, 0
+		EachRune(s, func(r rune, w int) bool { sum += w; n++; return true })
+		if sum != Width(s) {
+			t.Errorf("%q: EachRune sums %d, Width %d", s, sum, Width(s))
+		}
+		if s == "a\xffb" && n != 3 {
+			t.Errorf("invalid byte runes %d", n)
+		}
+	}
+	n := 0
+	EachRune("abc", func(rune, int) bool { n++; return false })
+	if n != 1 {
+		t.Errorf("did not stop: %d", n)
+	}
+}

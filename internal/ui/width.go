@@ -122,3 +122,14 @@ func Clip(s string, n int) string {
 	p, w := prefix(s, n)
 	return p + strings.Repeat(" ", n-w)
 }
+
+// EachRune calls fn with each rune of s and the columns it takes in
+// context (the same widths Width sums), stopping when fn returns false. An
+// invalid byte is U+FFFD of width 1. The terminal cell buffer uses it so
+// that what it draws is exactly as wide as Width says.
+func EachRune(s string, fn func(r rune, w int) bool) {
+	widths(s, func(i, size, w int) bool {
+		r, _ := utf8.DecodeRuneInString(s[i : i+size])
+		return fn(r, w)
+	})
+}
