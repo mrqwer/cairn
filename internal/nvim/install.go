@@ -5,6 +5,7 @@ package nvim
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -135,7 +136,8 @@ func Install(dir string) ([]Change, error) {
 
 // Uninstall removes the embedded files present in dir, then the
 // directories left empty (dir included). Any other file is kept and
-// listed. With dry nothing is removed.
+// listed. With dry nothing is removed. On an error, removed holds the
+// files already gone and the error names the path that failed.
 func Uninstall(dir string, dry bool) (removed, kept []string, err error) {
 	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil, nil, nil
@@ -170,10 +172,14 @@ func Uninstall(dir string, dry bool) (removed, kept []string, err error) {
 		return removed, kept, err
 	}
 	base, name := filepath.Dir(dir), filepath.Base(dir)
-	for _, f := range removed {
+	planned := removed
+	removed = nil
+	for _, f := range planned {
 		if err := root.RemoveBeneath(base, name+"/"+f); err != nil {
-			return removed, kept, err
+			// What is gone so far is reported; the error names the file.
+			return removed, kept, fmt.Errorf("remove %s: %w", filepath.Join(dir, filepath.FromSlash(f)), err)
 		}
+		removed = append(removed, f)
 	}
 	// Deepest first; a directory still holding a kept file stays.
 	sort.Slice(dirs, func(i, j int) bool { return strings.Count(dirs[i], "/") > strings.Count(dirs[j], "/") })
@@ -183,7 +189,7 @@ func Uninstall(dir string, dry bool) (removed, kept []string, err error) {
 			rel += "/" + d
 		}
 		if err := root.RemoveEmptyDirBeneath(base, rel); err != nil && !isNotEmpty(err) {
-			return removed, kept, err
+			return removed, kept, fmt.Errorf("remove %s: %w", filepath.Join(base, filepath.FromSlash(rel)), err)
 		}
 	}
 	return removed, kept, nil

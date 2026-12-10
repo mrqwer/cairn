@@ -99,13 +99,17 @@ func newNvimUninstallCmd() *cobra.Command {
 				return err
 			}
 			removed, kept, err := nvim.Uninstall(dir, dry)
-			if err != nil {
-				return err
-			}
 			out := cmd.OutOrStdout()
 			verb := "removed"
 			if dry {
 				verb = "would remove"
+			}
+			if err != nil {
+				// Say what is already gone before the error.
+				for _, f := range removed {
+					_, _ = fmt.Fprintf(out, "%s %s\n", verb, filepath.Join(dir, filepath.FromSlash(f)))
+				}
+				return err
 			}
 			if len(removed) == 0 {
 				_, _ = fmt.Fprintln(out, "nothing to remove")

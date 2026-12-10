@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	runtime "github.com/mrqwer/cairn/nvim"
@@ -130,5 +131,40 @@ func TestUninstallMissingIsNoop(t *testing.T) {
 	removed, kept, err := Uninstall(filepath.Join(t.TempDir(), "nvim"), false)
 	if err != nil || len(removed) != 0 || len(kept) != 0 {
 		t.Fatalf("%v %v %v", removed, kept, err)
+	}
+}
+
+func TestUninstallReportsPartialProgress(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nvim")
+	if _, err := Install(dir); err != nil {
+		t.Fatal(err)
+	}
+	// The last embedded file is a symlink: removing it is refused.
+	files := embedded(t)
+	last := filepath.Join(dir, files[len(files)-1])
+	target := filepath.Join(t.TempDir(), "mine.lua")
+	if err := os.WriteFile(target, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(last); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, last); err != nil {
+		t.Fatal(err)
+	}
+	removed, _, err := Uninstall(dir, false)
+	if err == nil || !strings.Contains(err.Error(), last) {
+		t.Fatalf("error without the path: %v", err)
+	}
+	if !slices.Equal(removed, files[:len(files)-1]) {
+		t.Fatalf("removed %v, want %v", removed, files[:len(files)-1])
+	}
+	for _, f := range removed {
+		if _, err := os.Lstat(filepath.Join(dir, f)); !os.IsNotExist(err) {
+			t.Fatalf("%s reported removed but present", f)
+		}
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "mine" {
+		t.Fatal("symlink target touched")
 	}
 }

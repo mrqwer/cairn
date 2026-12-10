@@ -64,3 +64,23 @@ func TestDoctorNvimScopeWiring(t *testing.T) {
 		t.Fatalf("doctor nvim: %v\n%s", err, out)
 	}
 }
+
+func TestNvimUninstallPrintsPartialProgress(t *testing.T) {
+	dir := hostTestEnv(t)
+	plugin := filepath.Join(dir, "data/cairn/nvim")
+	mustRun(t, "", "nvim", "install")
+	init := filepath.Join(plugin, "lua/cairn/init.lua")
+	if err := os.Remove(init); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "elsewhere.lua"), init); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runHost(t, "", "nvim", "uninstall")
+	if err == nil || !strings.Contains(err.Error(), init) {
+		t.Fatalf("error %v", err)
+	}
+	if !strings.Contains(out, "removed "+filepath.Join(plugin, "lua/cairn/cli.lua")) {
+		t.Fatalf("partial progress not printed:\n%s", out)
+	}
+}
