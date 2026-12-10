@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,12 +107,23 @@ func withArg(words []string, arg string) []string {
 	return append(out, arg)
 }
 
+// argThen is words, arg and flags, with arg never read as a flag: one
+// starting with "-" goes last, after the flags and "--".
+func argThen(words []string, arg string, flags ...string) []string {
+	if strings.HasPrefix(arg, "-") {
+		return withArg(append(append([]string(nil), words...), flags...), arg)
+	}
+	return append(append(append([]string(nil), words...), arg), flags...)
+}
+
 // WithFlag is a with flag (a choice made in a form, such as the finish
 // mode --merge) added to its argv and, before the preview's own flags, to
 // its preview.
 func (a Action) WithFlag(flag string) Action {
 	a.Argv = beforeDashes(a.Argv, flag)
-	if a.Preview != nil {
+	if slices.Contains(a.Preview, "--") {
+		a.Preview = beforeDashes(a.Preview, flag)
+	} else if a.Preview != nil {
 		n := len(a.Preview)
 		for n > 0 && strings.HasPrefix(a.Preview[n-1], "--") {
 			n--

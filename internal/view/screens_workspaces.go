@@ -55,14 +55,14 @@ func upAction() Action {
 }
 
 func planAction(id string) Action {
-	return Action{ID: "ws.plan", Label: "Plan", Key: "p", Argv: []string{"plan", id}, Mode: ModeRead, Web: ModeRead}
+	return Action{ID: "ws.plan", Label: "Plan", Key: "p", Argv: withArg([]string{"plan"}, id), Mode: ModeRead, Web: ModeRead}
 }
 
 // applyAction applies project id's n changes; with tmux unreadable
 // (known false) what apply would change is unknown, and it says so.
 func applyAction(id string, n int, known bool) Action {
-	a := Action{ID: "ws.apply", Label: "Apply", Key: "a", Argv: []string{"apply", id}, Mode: ModeRun, Web: ModeConfirm,
-		Preview: []string{"plan", id, "--json"}, Yes: true}
+	a := Action{ID: "ws.apply", Label: "Apply", Key: "a", Argv: withArg([]string{"apply"}, id), Mode: ModeRun, Web: ModeConfirm,
+		Preview: argThen([]string{"plan"}, id, "--json"), Yes: true}
 	switch {
 	case !known:
 		a.Disabled = PlanUnknown
@@ -75,11 +75,11 @@ func applyAction(id string, n int, known bool) Action {
 }
 
 func openAction(id string) Action {
-	return Action{ID: "ws.open", Label: "Open in terminal", Key: "o", Argv: []string{"open", id}, Mode: ModeExec, Web: ModeShow}
+	return Action{ID: "ws.open", Label: "Open in terminal", Key: "o", Argv: withArg([]string{"open"}, id), Mode: ModeExec, Web: ModeShow}
 }
 
 func editAction(id string) Action {
-	return Action{ID: "ws.edit", Label: "Edit project file", Key: "e", Argv: []string{"project", "edit", id}, Mode: ModeHandoff, Web: ModeShow}
+	return Action{ID: "ws.edit", Label: "Edit project file", Key: "e", Argv: withArg([]string{"project", "edit"}, id), Mode: ModeHandoff, Web: ModeShow}
 }
 
 func adoptAction(session string) Action {

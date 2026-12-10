@@ -86,15 +86,15 @@ func newTaskAction() Action {
 }
 
 func taskOpenAction(slug string) Action {
-	return Action{ID: "task.open", Label: "Open in terminal", Key: "o", Argv: []string{"task", "open", slug}, Mode: ModeExec, Web: ModeShow}
+	return Action{ID: "task.open", Label: "Open in terminal", Key: "o", Argv: withArg([]string{"task", "open"}, slug), Mode: ModeExec, Web: ModeShow}
 }
 
 func resumeAction(convID string) Action {
-	return Action{ID: "agents.resume", Label: "Resume conversation", Key: "R", Argv: []string{"agents", "resume", convID}, Mode: ModeRun, Web: ModeConfirm}
+	return Action{ID: "agents.resume", Label: "Resume conversation", Key: "R", Argv: withArg([]string{"agents", "resume"}, convID), Mode: ModeRun, Web: ModeConfirm}
 }
 
 func reviewAction(slug string) Action {
-	return Action{ID: "task.review", Label: "Review diff", Key: "v", Argv: []string{"task", "review", slug}, Mode: ModeHandoff, Web: ModeShow}
+	return Action{ID: "task.review", Label: "Review diff", Key: "v", Argv: withArg([]string{"task", "review"}, slug), Mode: ModeHandoff, Web: ModeShow}
 }
 
 // FinishModes are the flags one of which a finish needs (a form picks it:
@@ -102,16 +102,16 @@ func reviewAction(slug string) Action {
 var FinishModes = []string{"--merge", "--pr", "--abandon"}
 
 func finishAction(slug string) Action {
-	return Action{ID: ActionFinish, Label: "Finish", Key: "f", Argv: []string{"task", "finish", slug}, Mode: ModeHandoff, Web: ModeConfirm,
-		Preview: []string{"task", "finish", slug, "--dry-run", "--json"}, NotUndoable: true, Yes: true}
+	return Action{ID: ActionFinish, Label: "Finish", Key: "f", Argv: withArg([]string{"task", "finish"}, slug), Mode: ModeHandoff, Web: ModeConfirm,
+		Preview: argThen([]string{"task", "finish"}, slug, "--dry-run", "--json"), NotUndoable: true, Yes: true}
 }
 
 func recordAction(slug string) Action {
-	return Action{ID: "task.record", Label: "Write record", Key: "w", Argv: []string{"task", "record", slug, "--edit"}, Mode: ModeHandoff, Web: ModeShow}
+	return Action{ID: "task.record", Label: "Write record", Key: "w", Argv: argThen([]string{"task", "record"}, slug, "--edit"), Mode: ModeHandoff, Web: ModeShow}
 }
 
 func archiveAction(convID string) Action {
-	return Action{ID: "agents.archive", Label: "Archive conversation", Key: "x", Argv: []string{"agents", "archive", convID}, Mode: ModeRun, Web: ModeConfirm}
+	return Action{ID: "agents.archive", Label: "Archive conversation", Key: "x", Argv: withArg([]string{"agents", "archive"}, convID), Mode: ModeRun, Web: ModeConfirm}
 }
 
 // convArchived reports an archived conversation.
