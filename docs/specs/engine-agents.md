@@ -433,7 +433,8 @@ of the tool's files, covered by conformance tests:
   (`workspace` of the conversation's rows), else `cache/last_conversations.json`.
   `conversation_summaries.db` and `conversations/*.db` (SQLite/protobuf) are not read. Launch
   discovery reads the adapter's `state_file` (`cache/last_conversations.json`, directory -> newest
-  conversation): the id is the entry of the launch's directory that changed since the launch.
+  conversation): the id is the entry of the launch's directory that changed since the launch
+  (paths compared with symlinks resolved).
   `show --tail` and the index read both transcript files; the index re-reads a conversation when
   either changes.
 
