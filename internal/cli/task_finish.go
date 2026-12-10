@@ -269,8 +269,7 @@ func finishDryRun(cmd *cobra.Command, e *agentsEnv, st taskSettings, t task.Task
 		return err
 	}
 	blocked := view.RunningBlocks(e.store, cs)
-	g, cancel := finishGit(ctxOf(cmd), r.Repo)
-	defer cancel()
+	g := readGit(ctxOf(cmd), r.Repo)
 	finished := t.Status == task.StatusDone || t.Status == task.StatusAbandoned
 	var p task.FinishPlan
 	if finished {
@@ -504,6 +503,16 @@ func finishGit(ctx context.Context, dir string) (task.Git, func()) {
 	run.Interrupt = syscall.SIGTERM
 	g := task.Git{R: timedRunner{run, finishGitTimeout}, Dir: dir, Ctx: context.WithoutCancel(ctx)}
 	return g, func() {}
+}
+
+// readGit is finishGit for reading only (task finish --dry-run): git is
+// told not to take optional locks, so git status never refreshes the
+// index of the repository or a worktree.
+func readGit(ctx context.Context, dir string) task.Git {
+	run := taskRunner()
+	run.Interrupt = syscall.SIGTERM
+	run.Env = append(run.Env, "GIT_OPTIONAL_LOCKS=0")
+	return task.Git{R: timedRunner{run, finishGitTimeout}, Dir: dir, Ctx: context.WithoutCancel(ctx)}
 }
 
 // timedRunner gives every command its own timeout.

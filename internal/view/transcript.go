@@ -83,12 +83,30 @@ func LocateTranscript(e Env, a adapter.Adapter, c conv.Conversation) (string, er
 	return ms[0], nil
 }
 
+// Transcript tail read window: the end of the file is read in windows
+// that start at tailWindow bytes and double up to maxTailWindow (the text
+// the parser keeps of one read, index.MaxText), so the cost is that of the
+// tail, not of the file.
+const (
+	tailWindow    = 256 << 10
+	maxTailWindow = index.MaxText
+)
+
 // TranscriptTail is cairn agents show: the last n (1..MaxTailLines) text
-// lines of c's transcript, read with a's history parser. Each message is
-// split on newlines; every line is redacted (with a's secret fields) and
-// made one safe line, and empty lines are left out. The text of the lines
-// kept is at most MaxTailBytes, oldest lines dropped first (Truncated).
-// Without a transcript, Lines is empty and Note says so.
+// lines of c's transcript, read with a's history parser from the end of
+// the file. Messages are taken newest first, and only those that give the
+// lines shown are redacted: each (a long one in pieces of at least
+// tailChunk cut at line starts, newest first) is made safe text and
+// redacted whole (a secret spanning lines is masked before the split),
+// then split on
+// newlines, each line redacted again (with a's secret fields) and made one
+// safe line; empty lines are left out. The text of the lines is at most
+// MaxTailBytes (a single longer line is cut at a rune).
+//
+// Truncated is set when older lines exist that are not shown although
+// fewer than n are: the 64 KiB bound was reached, or the read window
+// (maxTailWindow) ended before the start of the file. Without a
+// transcript, Lines is empty and Note says so.
 func TranscriptTail(e Env, a adapter.Adapter, c conv.Conversation, n int) (TailJSON, error) {
 	if n < 1 || n > MaxTailLines {
 		return TailJSON{}, fmt.Errorf("--tail must be 1..%d", MaxTailLines)
@@ -107,79 +125,151 @@ func TranscriptTail(e Env, a adapter.Adapter, c conv.Conversation, n int) (TailJ
 	if err != nil {
 		return noTranscript()
 	}
-	tr, err := readTranscript(a, path)
+	p, err := index.ParserFor(index.Parsers(), a.History.Parser)
+	if err != nil {
+		return out, err
+	}
+	f, err := openTranscript(path)
 	if errors.Is(err, errNoTranscript) {
 		return noTranscript()
 	}
 	if err != nil {
 		return out, err
 	}
-	fields := a.History.SecretFields
-	ring := make([]TailLine, 0, n)
-	for _, m := range tr.Messages {
-		// The whole message is redacted first so that a secret spanning
-		// lines (a private key block) is masked before the split; each
-		// line is then redacted on its own as well.
-		text := index.RedactFields(ui.SafeText(m.Text), fields)
-		for _, l := range strings.Split(text, "\n") {
-			l = ui.SafeLine(index.RedactFields(l, fields))
-			if l == "" {
-				continue
-			}
-			if len(ring) == n {
-				copy(ring, ring[1:])
-				ring = ring[:n-1]
-			}
-			ring = append(ring, TailLine{Role: ui.SafeLine(m.Role), At: m.At, Text: l})
-		}
-	}
-	total := 0
-	for _, l := range ring {
-		total += len(l.Text)
-	}
-	for total > MaxTailBytes && len(ring) > 1 {
-		total -= len(ring[0].Text)
-		ring = ring[1:]
-		out.Truncated = true
-	}
-	if total > MaxTailBytes {
-		// One line over the bound: its start is kept, cut at a rune.
-		ring[0].Text = string(bytes.ToValidUTF8([]byte(ring[0].Text[:MaxTailBytes]), nil))
-		out.Truncated = true
-	}
-	out.Lines = append(out.Lines, ring...)
-	out.Truncated = out.Truncated || tr.Truncated
-	return out, nil
-}
-
-// readTranscript parses the transcript at path like the search index
-// does: a regular file (no symlink), at most index.DefaultMaxFileSize.
-func readTranscript(a adapter.Adapter, path string) (index.Transcript, error) {
-	p, err := index.ParserFor(index.Parsers(), a.History.Parser)
-	if err != nil {
-		return index.Transcript{}, err
-	}
-	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-	if errors.Is(err, fs.ErrNotExist) {
-		return index.Transcript{}, errNoTranscript
-	}
-	if err != nil {
-		return index.Transcript{}, fmt.Errorf("%s: %w", ui.SafeLine(path), err)
-	}
 	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil {
-		return index.Transcript{}, err
+		return out, err
 	}
-	if !fi.Mode().IsRegular() {
-		return index.Transcript{}, fmt.Errorf("%s: not a regular file", ui.SafeLine(path))
+	size := fi.Size()
+	for w := int64(tailWindow); ; w *= 2 {
+		w = min(w, size, maxTailWindow)
+		ms, err := parseWindow(f, p, size-w, w)
+		if err != nil {
+			return out, fmt.Errorf("%s: %s", ui.SafeLine(path), ui.SafeLine(err.Error()))
+		}
+		lines, full, cut := tailLines(ms, n, a.History.SecretFields)
+		switch {
+		case full:
+			out.Lines, out.Truncated = lines, cut
+			return out, nil
+		case w == size:
+			out.Lines = lines
+			return out, nil
+		case w == maxTailWindow:
+			out.Lines, out.Truncated = lines, true
+			return out, nil
+		}
 	}
-	tr, err := p.Parse(io.LimitReader(f, index.DefaultMaxFileSize))
-	if errors.Is(err, index.ErrNoTranscript) {
-		return tr, nil
+}
+
+// openTranscript opens the transcript at path like the search index does:
+// a regular file, never through a symlink, never blocking on a FIFO.
+func openTranscript(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, errNoTranscript
 	}
 	if err != nil {
-		return tr, fmt.Errorf("%s: %s", ui.SafeLine(path), ui.SafeLine(err.Error()))
+		return nil, fmt.Errorf("%s: %w", ui.SafeLine(path), err)
 	}
-	return tr, nil
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = fmt.Errorf("%s: not a regular file", ui.SafeLine(path))
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// parseWindow parses the w bytes of f at off; a window that starts inside
+// the file drops its first, partial line. A window without a transcript
+// line has no messages.
+func parseWindow(f *os.File, p index.Parser, off, w int64) ([]index.Message, error) {
+	buf := make([]byte, w)
+	if _, err := f.ReadAt(buf, off); err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	if off > 0 {
+		i := bytes.IndexByte(buf, '\n')
+		if i < 0 {
+			return nil, nil
+		}
+		buf = buf[i+1:]
+	}
+	tr, err := p.Parse(bytes.NewReader(buf))
+	if errors.Is(err, index.ErrNoTranscript) {
+		return nil, nil
+	}
+	return tr.Messages, err
+}
+
+// tailChunk is how much of a message is redacted at once, newest part
+// first: a long message is cut into pieces of at least this size at line
+// boundaries, so --tail 1 of a huge message costs one piece.
+const tailChunk = 32 << 10
+
+// tailLines are the last n lines of ms, newest first until n lines or
+// MaxTailBytes of text are taken (full; cut when the byte bound left a line
+// out or cut one), returned oldest first. Only the messages (of a long
+// message, the pieces) they come from are redacted.
+func tailLines(ms []index.Message, n int, fields []string) (lines []TailLine, full, cut bool) {
+	var rev []TailLine // newest first
+	total := 0
+	for i := len(ms) - 1; i >= 0; i-- {
+		m := ms[i]
+		role := ui.SafeLine(m.Role)
+		for end := len(m.Text); end > 0; {
+			start := lastPiece(m.Text, end)
+			// The piece is made safe text and redacted whole (a secret
+			// spanning lines inside it is masked before the split), then
+			// each line again on its own.
+			piece := index.RedactFields(ui.SafeText(m.Text[start:end]), fields)
+			ls := strings.Split(piece, "\n")
+			for j := len(ls) - 1; j >= 0; j-- {
+				l := ui.SafeLine(index.RedactFields(ls[j], fields))
+				if l == "" {
+					continue
+				}
+				if total+len(l) > MaxTailBytes {
+					if len(rev) == 0 {
+						// One line over the bound: its start is kept.
+						l = string(bytes.ToValidUTF8([]byte(l[:MaxTailBytes]), nil))
+						rev = append(rev, TailLine{Role: role, At: m.At, Text: l})
+					}
+					return reverse(rev), true, true
+				}
+				total += len(l)
+				rev = append(rev, TailLine{Role: role, At: m.At, Text: l})
+				if len(rev) == n {
+					return reverse(rev), true, false
+				}
+			}
+			end = max(start-1, 0) // before the newline that ends the previous piece
+		}
+	}
+	return reverse(rev), false, false
+}
+
+// lastPiece is the start of the last piece of text[:end]: at least
+// tailChunk bytes back, at the start of a line (0 for the whole text).
+func lastPiece(text string, end int) int {
+	if end <= tailChunk {
+		return 0
+	}
+	start := end - tailChunk
+	if i := strings.LastIndexByte(text[:start], '\n'); i >= 0 {
+		return i + 1
+	}
+	return 0
+}
+
+func reverse(ls []TailLine) []TailLine {
+	out := make([]TailLine, len(ls))
+	for i, l := range ls {
+		out[len(ls)-1-i] = l
+	}
+	return out
 }

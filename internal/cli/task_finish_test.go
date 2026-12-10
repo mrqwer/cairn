@@ -699,9 +699,18 @@ func TestFinishDryRunWritesNothing(t *testing.T) {
 	if err := writeFinishIntent(testDirs(t), tk.ID, finishIntent{Mode: task.ModeMerge, Tip: git(t, repo, "rev-parse", "task/fix-login")}); err != nil {
 		t.Fatal(err)
 	}
+	// Tracked files with a new mtime: a git status that may take optional
+	// locks would refresh the stat cache in .git/index (and the worktree's
+	// index below .git/worktrees).
+	later := time.Now().Add(time.Hour)
+	for _, f := range []string{filepath.Join(repo, "README"), filepath.Join(wt, "a.txt")} {
+		if err := os.Chtimes(f, later, later); err != nil {
+			t.Fatal(err)
+		}
+	}
 	state := filepath.Join(dir, "state")
 	refs := git(t, repo, "for-each-ref")
-	before := snapshot(t, state, wt)
+	before := treeState(t, state, wt, repo)
 	log, stop := gitLog(t)
 	for _, mode := range []string{"--merge", "--pr", "--abandon"} {
 		for _, extra := range [][]string{nil, {"--json"}, {"--force", "--yes"}} {
@@ -723,16 +732,50 @@ func TestFinishDryRunWritesNothing(t *testing.T) {
 	if git(t, repo, "for-each-ref") != refs {
 		t.Fatal("refs changed")
 	}
-	after := snapshot(t, state, wt)
-	if len(after) != len(before) {
-		t.Fatalf("files %d -> %d", len(before), len(after))
-	}
+	after := treeState(t, state, wt, repo)
 	for p, b := range before {
 		if after[p] != b {
 			t.Fatalf("%s changed", p)
 		}
 	}
+	for p := range after {
+		if _, ok := before[p]; !ok {
+			t.Fatalf("%s appeared", p)
+		}
+	}
 	unchanged(t, dir, repo, wt, "")
+}
+
+// treeState is every file and directory below roots (.git included) with
+// its mode, modification time and bytes.
+func treeState(t *testing.T, roots ...string) map[string]string {
+	t.Helper()
+	m := map[string]string{}
+	for _, r := range roots {
+		err := filepath.WalkDir(r, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			fi, err := d.Info()
+			if err != nil {
+				return err
+			}
+			v := fi.Mode().String() + " " + fi.ModTime().String()
+			if fi.Mode().IsRegular() {
+				b, err := os.ReadFile(p)
+				if err != nil {
+					return err
+				}
+				v += " " + string(b)
+			}
+			m[p] = v
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return m
 }
 
 func TestFinishDryRunRunningAgentBlocked(t *testing.T) {

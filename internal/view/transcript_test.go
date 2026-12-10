@@ -161,3 +161,120 @@ func TestTranscriptTailRefusesSymlink(t *testing.T) {
 		t.Fatal("a symlinked transcript was read")
 	}
 }
+
+// bigMessage is about size bytes of multi-line text starting with tag.
+func bigMessage(tag string, size int) string {
+	line := tag + " " + strings.Repeat("lorem ipsum ", 8) + "\n"
+	return strings.Repeat(line, size/len(line))
+}
+
+// A transcript longer than what the index keeps in memory (8 MiB of
+// text): the tail is still its true end, and reading it costs the tail.
+func TestTranscriptTailLongTranscriptShowsLast(t *testing.T) {
+	e := testEnv(t)
+	var msgs []string
+	for i := range 10 {
+		msgs = append(msgs, bigMessage(fmt.Sprintf("m%d", i), 1<<20))
+	}
+	msgs = append(msgs, "THE LAST MESSAGE")
+	writeTail(t, e, "long", msgs...)
+	start := time.Now()
+	got, err := TranscriptTail(e, tailAdapter(), tailConv("long"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("tail of a 10 MiB transcript took %s", d)
+	}
+	if len(got.Lines) != 1 || got.Lines[0].Text != "THE LAST MESSAGE" || got.Truncated {
+		t.Fatalf("%+v", got)
+	}
+	got, err = TranscriptTail(e, tailAdapter(), tailConv("long"), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Lines) != 3 || !strings.HasPrefix(got.Lines[0].Text, "m9 ") || got.Lines[2].Text != "THE LAST MESSAGE" || got.Truncated {
+		t.Fatalf("%+v", got.Lines)
+	}
+}
+
+// Truncated says that older text exists that is not shown although fewer
+// than n lines are: here the read window ends inside text that holds no
+// line at all.
+func TestTranscriptTailTruncatedWhenWindowEnds(t *testing.T) {
+	e := testEnv(t)
+	blank := strings.Repeat(" \n", 3<<19) // 3 MiB of empty lines
+	writeTail(t, e, "blank", "early words", blank, blank, blank)
+	got, err := TranscriptTail(e, tailAdapter(), tailConv("blank"), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Lines) != 0 || !got.Truncated {
+		t.Fatalf("%+v", got)
+	}
+	// A short transcript read whole is not truncated though it has fewer
+	// lines than asked for.
+	writeTail(t, e, "short", "one", "two")
+	if got, _ = TranscriptTail(e, tailAdapter(), tailConv("short"), 5); len(got.Lines) != 2 || got.Truncated {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// TestTranscriptTailPerf: the tail of a 10 MiB transcript in under
+// 100 ms (spec §9 at 2× slack is the 64 KiB read, not the file size).
+func TestTranscriptTailPerf(t *testing.T) {
+	if os.Getenv("CAIRN_PERF") != "1" {
+		t.Skip("timed performance test: set CAIRN_PERF=1 (just perf)")
+	}
+	if raceEnabled {
+		t.Skip("timed test under -race")
+	}
+	e := testEnv(t)
+	var msgs []string
+	for i := range 10 {
+		msgs = append(msgs, bigMessage(fmt.Sprintf("m%d", i), 1<<20))
+	}
+	writeTail(t, e, "perf", msgs...)
+	start := time.Now()
+	got, err := TranscriptTail(e, tailAdapter(), tailConv("perf"), MaxTailLines)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 100*time.Millisecond || len(got.Lines) != MaxTailLines {
+		t.Fatalf("%s, %d lines", d, len(got.Lines))
+	}
+}
+
+// A long message is redacted in pieces from its end: a secret in the
+// newest piece is masked, and its lines come out in order.
+func TestTranscriptTailLongMessagePieces(t *testing.T) {
+	e := testEnv(t)
+	tok := "gh" + "p_" + strings.Repeat("Ab1", 12)
+	// Lines of ~300 bytes: 200 of them span more than one piece.
+	writeTail(t, e, "piece", bigMessage("old"+strings.Repeat(" word", 40), 200<<10)+"key "+tok+"\nlast line")
+	got, err := TranscriptTail(e, tailAdapter(), tailConv("piece"), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Lines) != 2 || got.Lines[0].Text != "key [redacted]" || got.Lines[1].Text != "last line" {
+		t.Fatalf("%+v", got.Lines)
+	}
+	// Lines across a piece boundary keep their order and none is lost.
+	got, err = TranscriptTail(e, tailAdapter(), tailConv("piece"), MaxTailLines)
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for _, l := range got.Lines {
+		total += len(l.Text)
+	}
+	if len(got.Lines) != MaxTailLines || got.Lines[MaxTailLines-1].Text != "last line" || !strings.HasPrefix(got.Lines[0].Text, "old ") ||
+		total <= tailChunk || got.Truncated {
+		t.Fatalf("%d lines, %d bytes", len(got.Lines), total)
+	}
+	for _, l := range got.Lines[:MaxTailLines-2] {
+		if l.Text != got.Lines[0].Text {
+			t.Fatalf("line %q differs from %q", l.Text, got.Lines[0].Text)
+		}
+	}
+}
