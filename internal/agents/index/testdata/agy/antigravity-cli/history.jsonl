@@ -1,0 +1,5 @@
+{"display": "/model", "timestamp": 1790000000000, "workspace": "/home/u/projects/demo", "type": "slash_command"}
+{"display": "Fix the flaky login test", "timestamp": 1790000001000, "workspace": "/home/u/projects/demo", "conversationId": "aaaa1111-0000-4000-8000-000000000001"}
+{"display": "use a fake clock", "timestamp": 1790000002000, "workspace": "/home/u/projects/demo", "conversationId": "aaaa1111-0000-4000-8000-000000000001"}
+not json
+{"display": "elsewhere", "timestamp": 1790000003000, "workspace": "/home/u/projects/zzz", "conversationId": "cccc3333-0000-4000-8000-000000000003"}

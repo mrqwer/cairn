@@ -1,0 +1,90 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mrqwer/cairn/internal/agents/conv"
+)
+
+// writeAgyConversation writes a synthetic agy conversation under the test
+// HOME (dir) for the built-in agy adapter's locator: a step list with a
+// tool call and tool output, texts alternating user and assistant, and a
+// prompt history row giving its directory.
+func writeAgyConversation(t *testing.T, dir, native, cwd string, at time.Time, texts ...string) {
+	t.Helper()
+	ag := filepath.Join(dir, ".gemini/antigravity-cli")
+	step := func(i int, typ string, extra map[string]any) string {
+		m := map[string]any{"step_index": i, "source": "MODEL", "type": typ, "status": "DONE",
+			"created_at": at.Add(time.Duration(i) * time.Second).UTC().Format(time.RFC3339)}
+		for k, v := range extra {
+			m[k] = v
+		}
+		b, _ := json.Marshal(m)
+		return string(b) + "\n"
+	}
+	var b strings.Builder
+	b.WriteString(step(0, "PLANNER_RESPONSE", map[string]any{"thinking": "zebra thoughts", "tool_calls": []any{map[string]any{"name": "run_command"}}}))
+	b.WriteString(step(1, "RUN_COMMAND", map[string]any{"content": "zebra output from a tool"}))
+	for i, tx := range texts {
+		if i%2 == 0 {
+			b.WriteString(step(i+2, "USER_INPUT", map[string]any{"content": "<USER_REQUEST>\n" + tx + "\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\ninjected\n</ADDITIONAL_METADATA>"}))
+		} else {
+			b.WriteString(step(i+2, "PLANNER_RESPONSE", map[string]any{"content": tx}))
+		}
+	}
+	p := filepath.Join(ag, "brain", native, ".system_generated/logs/transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	row, _ := json.Marshal(map[string]any{"display": texts[0], "timestamp": at.UnixMilli(), "workspace": cwd, "conversationId": native})
+	f, err := os.OpenFile(filepath.Join(ag, "history.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.Write(append(row, '\n'))
+	_ = f.Close()
+}
+
+// agy conversations are imported under the project of their directory,
+// found by their text (not tool output or injected metadata) and shown
+// with --tail.
+func TestAgentsAgyImportFindShow(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	tok := "gh" + "p_" + strings.Repeat("Ab1", 12)
+	writeAgyConversation(t, dir, nativeUUID(1), filepath.Join(dir, "sub"), findT0, "untangle the billing retry with "+tok, "billing retry untangled")
+
+	out := mustRun(t, "", "agents", "import", "--tool", "agy")
+	if !strings.Contains(out, "imported 1") || strings.Contains(out, "unsupported") {
+		t.Fatalf("import:\n%s", out)
+	}
+	c := onlyConv(t, dir)
+	if c.Tool != "agy" || c.NativeID != nativeUUID(1) || c.Project != "demo" || c.State != conv.StateStopped || c.TranscriptParser != "agy-history@1" || c.Name != "" {
+		t.Fatalf("record %+v", c)
+	}
+	if out := mustRun(t, "", "agents", "import"); !strings.Contains(out, "1 already recorded") || strings.Contains(out, "unsupported") {
+		t.Fatalf("second import:\n%s", out)
+	}
+
+	out = mustRun(t, "", "agents", "find", "billing", "untangle")
+	if !strings.Contains(out, "billing retry") || !strings.Contains(out, c.ID) || strings.Contains(out, tok) || strings.Contains(out, "skipped") {
+		t.Fatalf("find:\n%s", out)
+	}
+	for _, w := range []string{"zebra", "injected"} {
+		if out := mustRun(t, "", "agents", "find", w); !strings.Contains(out, "no matches") {
+			t.Fatalf("%s indexed:\n%s", w, out)
+		}
+	}
+
+	out = mustRun(t, "", "agents", "show", c.ID, "--tail", "5")
+	if out != "user  untangle the billing retry with [redacted]\nassistant  billing retry untangled\n" {
+		t.Fatalf("show:\n%q", out)
+	}
+}

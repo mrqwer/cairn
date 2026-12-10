@@ -17,3 +17,10 @@ resume = ["agy", "--conversation", "{native_id}", "{profile_args...}"]
 
 [profile_flags]
 model = ["--model", "{value}"]
+
+# One directory per conversation under brain/; the prompt history beside it
+# (history.jsonl, cache/last_conversations.json) gives the working
+# directory. transcript_full.jsonl next to the file is read with it.
+[history]
+locator = "~/.gemini/antigravity-cli/brain/{native_id}/.system_generated/logs/transcript.jsonl"
+parser = "agy-history@1"

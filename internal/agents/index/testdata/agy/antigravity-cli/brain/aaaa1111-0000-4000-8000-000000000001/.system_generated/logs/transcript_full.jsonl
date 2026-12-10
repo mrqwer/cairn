@@ -1,0 +1,8 @@
+{"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-10-01T09:00:00Z", "content": "<USER_REQUEST>\nFix the flaky login test\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-10-01T14:00:00+05:00.\n</ADDITIONAL_METADATA>"}
+{"step_index": 1, "source": "SYSTEM", "type": "CONVERSATION_HISTORY", "status": "DONE", "created_at": "2026-10-01T09:00:01Z"}
+{"step_index": 2, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-10-01T09:00:02Z", "thinking": "private thinking zebra", "tool_calls": [{"name": "view_file", "args": {"AbsolutePath": "/home/u/projects/demo/login_test.go"}}]}
+{"step_index": 3, "source": "MODEL", "type": "VIEW_FILE", "status": "DONE", "created_at": "2026-10-01T09:00:03Z", "content": "file contents zebra"}
+{"step_index": 4, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-10-01T09:00:04Z", "thinking": "more zebra", "content": "The login test waits on a real timer."}
+{"step_index": 5, "source": "SYSTEM", "type": "EPHEMERAL_MESSAGE", "status": "DONE", "created_at": "2026-10-01T09:01:00Z", "content": "ephemeral zebra reminder"}
+{"step_index": 6, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-10-01T09:01:01Z", "content": "<USER_SETTINGS_CHANGE>\nmode zebra\n</USER_SETTINGS_CHANGE>\n<USER_REQUEST>\nuse a fake clock\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-10-01T14:00:00+05:00.\n</ADDITIONAL_METADATA>"}
+{"step_index": 7, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-10-01T09:01:02Z", "content": "Switched the test to a fake clock; it passes 100 runs."}

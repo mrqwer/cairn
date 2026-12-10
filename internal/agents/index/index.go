@@ -382,7 +382,12 @@ func (ix Index) indexOne(c conv.Conversation, path string, p Parser, fields []st
 	if fi.Size() > ix.maxFile() {
 		return fail(e, fmt.Sprintf("too large (%d bytes, limit %d)", fi.Size(), ix.maxFile()))
 	}
-	tr, err := p.Parse(io.LimitReader(f, ix.maxFile()))
+	var tr Transcript
+	if fp, ok := p.(FileParser); ok {
+		tr, err = fp.ParseFile(f, path, ix.maxFile())
+	} else {
+		tr, err = p.Parse(io.LimitReader(f, ix.maxFile()))
+	}
 	if err != nil {
 		return fail(e, p.Name()+": "+err.Error())
 	}

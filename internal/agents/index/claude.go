@@ -55,7 +55,7 @@ type Parser interface {
 
 // Parsers returns every parser cairn ships, by name.
 func Parsers() map[string]Parser {
-	return map[string]Parser{claudeJSONL1: claudeParser{}, codexJSONL1: codexParser{}}
+	return map[string]Parser{claudeJSONL1: claudeParser{}, codexJSONL1: codexParser{}, agyHistory1: agyParser{}}
 }
 
 // ParserFor returns the parser called name, or ErrUnsupportedParser.

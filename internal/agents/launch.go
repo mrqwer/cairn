@@ -297,15 +297,26 @@ func mentions(p, cwd string) bool {
 const uuidRe = `[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`
 
 // idFromPath extracts {native_id} from a path matched by the locator. The
-// base name is matched with the id as a UUID first (tools commonly use them,
-// and a '*' next to the id makes the split ambiguous otherwise), then as any
-// non-empty text.
+// path component holding it (the file name or a directory) is matched with
+// the id as a UUID first (tools commonly use them, and a '*' next to the id
+// makes the split ambiguous otherwise), then as any non-empty text.
 func idFromPath(a adapter.Adapter, p string) string {
-	base := filepath.Base(a.History.Locator)
-	if !strings.Contains(base, "{native_id}") {
+	// The path component holding {native_id}, counted from the end: the
+	// file name (0) or a directory above it.
+	locParts := strings.Split(a.History.Locator, "/")
+	k := -1
+	for i := len(locParts) - 1; i >= 0; i-- {
+		if strings.Contains(locParts[i], "{native_id}") {
+			k = len(locParts) - 1 - i
+			break
+		}
+	}
+	pParts := strings.Split(p, "/")
+	if k < 0 || k >= len(pParts) {
 		return ""
 	}
-	pre, post, _ := strings.Cut(base, "{native_id}")
+	comp := pParts[len(pParts)-1-k]
+	pre, post, _ := strings.Cut(locParts[len(locParts)-1-k], "{native_id}")
 	glob := func(s string) string {
 		return strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(s), `\*`, `.*?`), `\?`, `.`)
 	}
@@ -314,7 +325,7 @@ func idFromPath(a adapter.Adapter, p string) string {
 		if err != nil {
 			return ""
 		}
-		if m := re.FindStringSubmatch(filepath.Base(p)); m != nil {
+		if m := re.FindStringSubmatch(comp); m != nil {
 			return m[1]
 		}
 	}
@@ -410,6 +421,7 @@ func epoch(n int64) time.Time {
 func LocatorGlob(a adapter.Adapter, home string) (string, error) { return locatorGlob(a, home) }
 
 // NativeIDFromPath extracts {native_id} from a path matched by the
-// adapter's locator; "" when the locator's base name has no {native_id}.
+// adapter's locator, from the path component (file name or directory) that
+// holds it in the locator; "" when the locator has no {native_id}.
 // The result is not validated: check it with ValidNativeID.
 func NativeIDFromPath(a adapter.Adapter, p string) string { return idFromPath(a, p) }

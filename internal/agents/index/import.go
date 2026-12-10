@@ -74,8 +74,8 @@ func Import(ctx context.Context, root fsx.Root, adapters []adapter.Adapter, stor
 			rep.Skipped = append(rep.Skipped, Skip{Path: "tool " + a.Name, Reason: err.Error()})
 			continue
 		}
-		if !strings.Contains(filepath.Base(a.History.Locator), "{native_id}") {
-			rep.Skipped = append(rep.Skipped, Skip{Path: "tool " + a.Name, Reason: "history.locator must name {native_id} in its file name"})
+		if !strings.Contains(a.History.Locator, "{native_id}") {
+			rep.Skipped = append(rep.Skipped, Skip{Path: "tool " + a.Name, Reason: "history.locator must name {native_id}"})
 			continue
 		}
 		pat, err := agents.LocatorGlob(a, opt.Home)
@@ -147,7 +147,9 @@ func importOne(a adapter.Adapter, p Parser, path, nativeID string, opt ImportOpt
 		return conv.Conversation{}, errors.New("not a regular file")
 	}
 	var tr Transcript
-	if hp, ok := p.(headParser); ok {
+	if fp, ok := p.(FileParser); ok {
+		tr, err = fp.ParseFile(f, path, importHead)
+	} else if hp, ok := p.(headParser); ok {
 		tr, err = hp.ParseHead(f, importHead)
 	} else {
 		tr, err = p.Parse(io.LimitReader(f, importHead))

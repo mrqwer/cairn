@@ -209,3 +209,35 @@ func TestDiscoverRejectsUnsafeIDs(t *testing.T) {
 		t.Fatal("ValidNativeID")
 	}
 }
+
+// The id may name a directory of the locator rather than its file (agy
+// keeps one directory per conversation).
+func TestNativeIDFromPathInDirectory(t *testing.T) {
+	a := adapter.Adapter{Name: "agy", History: adapter.History{
+		Locator: "~/.gemini/antigravity-cli/brain/{native_id}/.system_generated/logs/transcript.jsonl", Parser: "agy-history@1"}}
+	p := "/home/u/.gemini/antigravity-cli/brain/" + uuid + "/.system_generated/logs/transcript.jsonl"
+	if got := agents.NativeIDFromPath(a, p); got != uuid {
+		t.Fatalf("id %q", got)
+	}
+	if got := agents.NativeIDFromPath(a, "/home/u/x/"+uuid+"/a/logs/transcript.jsonl"); got != uuid {
+		t.Fatalf("component count: %q", got)
+	}
+	if got := agents.NativeIDFromPath(a, "transcript.jsonl"); got != "" {
+		t.Fatalf("short path: %q", got)
+	}
+	// A builtin agy adapter declares this locator.
+	if b := builtin(t, "agy"); b.History.Parser != "agy-history@1" || agents.NativeIDFromPath(b, p) != uuid {
+		t.Fatalf("builtin agy history %+v", b.History)
+	}
+}
+
+// An imported agy conversation resumes with --conversation <id>.
+func TestBuildResumeAgy(t *testing.T) {
+	argv, err := agents.BuildResume(builtin(t, "agy"), conv.Conversation{ID: "01AGY", Tool: "agy", NativeID: uuid}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(argv, []string{"agy", "--conversation", uuid}) {
+		t.Fatalf("argv %q", argv)
+	}
+}
