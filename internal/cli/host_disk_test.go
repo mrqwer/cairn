@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/host/disk"
 )
 
 func treeSum(t *testing.T, root string) string {
@@ -178,5 +180,60 @@ func fakeContainerTools(t *testing.T, fr *execx.FakeRunner, names ...string) {
 			t.Fatalf("%s resolves to %s, outside the test bin dir", n, p)
 		}
 		return p, err
+	}
+}
+
+type watchRec struct{ calls [][]string }
+
+func (w *watchRec) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	w.calls = append(w.calls, append([]string{name}, args...))
+	return nil, nil
+}
+
+func setupDiskWatch(t *testing.T, pct int) (string, *watchRec) {
+	t.Helper()
+	dir := hostTestEnv(t)
+	oldM, oldU, oldR := diskMounts, diskUsages, diskRunner
+	t.Cleanup(func() { diskMounts, diskUsages, diskRunner = oldM, oldU, oldR })
+	diskMounts = func() ([]disk.Mount, error) { return []disk.Mount{{Dev: "/dev/x", Dir: "/", FSType: "ext4"}}, nil }
+	diskUsages = func(ms []disk.Mount) ([]disk.Usage, error) {
+		return []disk.Usage{{Mount: ms[0], Pct: pct}}, nil
+	}
+	rec := &watchRec{}
+	diskRunner = rec
+	return dir, rec
+}
+
+func TestDiskWatchDryRunSavesNothing(t *testing.T) {
+	dir, rec := setupDiskWatch(t, 90)
+	before := treeSum(t, dir)
+	out, err := runHost(t, "", "host", "disk-watch")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out, "warn") || !strings.Contains(out, "90%") {
+		t.Fatalf("table:\n%s", out)
+	}
+	if treeSum(t, dir) != before || len(rec.calls) != 0 {
+		t.Fatalf("dry run acted: %v", rec.calls)
+	}
+}
+
+func TestDiskWatchRunNotifiesOnceAndLogs(t *testing.T) {
+	dir, rec := setupDiskWatch(t, 90)
+	for i := 0; i < 2; i++ {
+		if out, err := runHost(t, "", "host", "disk-watch", "--run"); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+	if len(rec.calls) != 1 || rec.calls[0][0] != "notify-send" || !strings.Contains(strings.Join(rec.calls[0], " "), "cairn: disk / at 90%") {
+		t.Fatalf("calls = %v", rec.calls)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "state/cairn/host/events.jsonl"))
+	if err != nil || strings.Count(string(b), `"kind":"disk.watch"`) != 1 {
+		t.Fatalf("%v events:\n%s", err, b)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "state/cairn/host/disk-watch.json")); err != nil {
+		t.Fatal(err)
 	}
 }

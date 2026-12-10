@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -116,5 +117,76 @@ func newDiskCleanCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&run, "run", false, "clean for real (default: print the plan)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the plan as JSON")
+	return cmd
+}
+
+// diskMounts and diskUsages are seams for tests: disk-watch reads the real
+// mount table and statfs through them.
+var (
+	diskMounts = func() ([]disk.Mount, error) { return disk.Mounts(fsx.Root{Dir: "/"}) }
+	diskUsages = disk.Usages
+)
+
+func newDiskWatchCmd() *cobra.Command {
+	var run bool
+	cmd := &cobra.Command{
+		Use:   "disk-watch",
+		Short: "Check free space on real filesystems and notify on a rise to warn or critical (prints a table unless --run)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := loadValidConfig()
+			if err != nil {
+				return err
+			}
+			dirs, err := xdg.Resolve(os.Getenv)
+			if err != nil {
+				return err
+			}
+			ms, err := diskMounts()
+			if err != nil {
+				return err
+			}
+			usage, uerr := diskUsages(ms)
+			if uerr != nil {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %v\n", uerr)
+			}
+			user := fsx.Root{Dir: "/"}
+			statePath := disk.WatchStatePath(dirs.State)
+			st, err := disk.LoadWatchState(user, statePath)
+			if err != nil {
+				return err
+			}
+			if !run {
+				// Work on a copy: the table never changes the saved state.
+				cp := *st
+				cp.Levels = map[string]string{}
+				for k, v := range st.Levels {
+					cp.Levels[k] = v
+				}
+				st = &cp
+			}
+			ctx := ctxOf(cmd)
+			changes, top := disk.Watch(ctx, cfg.Host.Disk.Watch, usage, st, disk.Walker{}, dirs.Home, time.Now())
+			out := cmd.OutOrStdout()
+			for _, u := range usage {
+				_, _ = fmt.Fprintf(out, "%-5s %3d%%  %s (%s)\n", st.Levels[u.Dir], u.Pct, u.Dir, u.Dev)
+			}
+			if len(usage) == 0 {
+				_, _ = fmt.Fprintln(out, "no watched filesystems")
+			}
+			for _, g := range top {
+				_, _ = fmt.Fprintf(out, "grew %d bytes in a week: %s\n", g.Delta, g.Dir)
+			}
+			if !run {
+				_, _ = fmt.Fprintln(out, "dry run, nothing saved or sent (pass --run)")
+				return nil
+			}
+			log := events.Log{Root: user, Path: units.UserEventsPath(dirs)}
+			// State is saved first: a failed notification must not repeat
+			// on the next run.
+			return errors.Join(st.Save(user, statePath), disk.RecordChanges(log, changes), disk.Notify(ctx, diskRunner, changes, top))
+		},
+	}
+	cmd.Flags().BoolVar(&run, "run", false, "save state, log changes and notify (default: print the table)")
 	return cmd
 }
