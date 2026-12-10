@@ -12,16 +12,20 @@ import (
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/detect"
 	"github.com/mrqwer/cairn/internal/doctor"
+	"github.com/mrqwer/cairn/internal/events"
 	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/host"
 	"github.com/mrqwer/cairn/internal/host/disk"
 	"github.com/mrqwer/cairn/internal/host/gpu"
 	"github.com/mrqwer/cairn/internal/host/sleep"
+	"github.com/mrqwer/cairn/internal/host/units"
 	"github.com/mrqwer/cairn/internal/inventory"
 	"github.com/mrqwer/cairn/internal/plan"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/workspace/wsdoctor"
+	"github.com/mrqwer/cairn/internal/xdg"
 )
 
 // ExitError asks main to terminate the process with Code.
@@ -48,6 +52,7 @@ var hostChecks = func(ctx context.Context) ([]doctor.Check, error) {
 	checks = append(checks, sleep.RecentEvents(sysRoot, sleep.EventsPath))
 	checks = append(checks, disk.ContainersCheck(cfg.Host.Disk.Containers, diskLookPath))
 	if dirs, err := userDirs(); err == nil {
+		checks = append(checks, diskChecks(ctx, cfg.Host.Disk, sys, dirs)...)
 		checks = append(checks, sleep.FindingsCheck(sysRoot, filepath.Join(dirs.State, "host", "findings.jsonl"), time.Now))
 	}
 	if !cfg.Host.GPU.Nvidia.Manage || sys.GPU != "nvidia" {
@@ -59,6 +64,43 @@ var hostChecks = func(ctx context.Context) ([]doctor.Check, error) {
 	}
 	checks = append(checks, nvidiaChecks(ctx, cfg.Host.GPU.Nvidia, sys, inv)...)
 	return append(checks, gpu.UnitsCheck(sysRoot, func(u string) string { return unitState(ctx, u) })), nil
+}
+
+// diskChecks builds the disk rows. The watch state and the event log are
+// read once here; mounts, docker and sizes are read when a row runs. An
+// unreadable state or log reads as empty: the rows then say so.
+func diskChecks(ctx context.Context, d config.Disk, sys detect.System, dirs xdg.Dirs) []doctor.Check {
+	user := fsx.Root{Dir: "/"}
+	st, err := disk.LoadWatchState(user, disk.WatchStatePath(dirs.State))
+	if err != nil || st == nil {
+		st = &disk.WatchState{}
+	}
+	evs, _, _ := events.Log{Root: user, Path: units.UserEventsPath(dirs)}.ReadFrom(0)
+	d.Watch.Roots = disk.WatchRoots(d.Watch.Roots, dirs.Home, projectRoots(dirs))
+	return disk.Checks(d, disk.CheckEnv{
+		Root: user, Home: dirs.Home, PkgManager: sys.PkgManager, State: *st, Events: evs,
+		Mounts: func() ([]disk.Usage, error) {
+			ms, err := diskMounts()
+			if err != nil {
+				return nil, err
+			}
+			return diskUsages(ms)
+		},
+		Runner: diskRunner, LookPath: diskLookPath,
+		UnitState: func(userUnit bool, unit string) string {
+			args := []string{"is-enabled", unit}
+			if userUnit {
+				args = []string{"--user", "is-enabled", unit}
+			}
+			// is-enabled exits non-zero for disabled units; its output is the state.
+			out, _ := diskRunner.Run(ctx, "systemctl", args...)
+			if s, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n"); s != "" {
+				return s
+			}
+			return "unknown"
+		},
+		Now: time.Now,
+	})
 }
 
 // Seam for tests: the tmux client the workspace checks read through.

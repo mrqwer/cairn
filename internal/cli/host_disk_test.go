@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -14,7 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/detect"
+	"github.com/mrqwer/cairn/internal/doctor"
 	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/host/disk"
 )
 
@@ -236,4 +240,53 @@ func TestDiskWatchRunNotifiesOnceAndLogs(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "state/cairn/host/disk-watch.json")); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestHostDoctorIncludesDiskRows(t *testing.T) {
+	dir := hostTestEnv(t)
+	oldRoot, oldDet, oldM, oldU := sysRoot, detectSystem, diskMounts, diskUsages
+	t.Cleanup(func() { sysRoot, detectSystem, diskMounts, diskUsages = oldRoot, oldDet, oldM, oldU })
+	sysRoot = fsx.Root{Dir: t.TempDir()}
+	detectSystem = func(context.Context) (detect.System, error) { return detect.System{PkgManager: "pacman"}, nil }
+	diskMounts = func() ([]disk.Mount, error) { return []disk.Mount{{Dev: "/dev/x", Dir: "/home", FSType: "ext4"}}, nil }
+	diskUsages = func(ms []disk.Mount) ([]disk.Usage, error) { return []disk.Usage{{Mount: ms[0], Pct: 96}}, nil }
+	fr := &execx.FakeRunner{Responses: map[string]execx.Response{
+		"docker system df -v --format {{json .}}": {Out: []byte(`{"Volumes":[{"Name":"v1","Links":"0","Size":"1GB"}]}`)},
+		"systemctl is-enabled paccache.timer":     {Out: []byte("disabled\n"), Err: errors.New("exit 1")},
+	}}
+	fakeContainerTools(t, fr, "docker", "paccache")
+
+	checks, err := hostChecks(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]doctor.Result{}
+	for _, c := range checks {
+		if strings.HasPrefix(c.ID(), "host.disk.") {
+			got[c.ID()] = c.Run(context.Background())
+		}
+	}
+	for _, id := range []string{"host.disk.usage", "host.disk.clean", "host.disk.volumes", "host.disk.pkgcache", "host.disk.cache"} {
+		if _, ok := got[id]; !ok {
+			t.Fatalf("no row %s in %v", id, got)
+		}
+	}
+	if got["host.disk.usage"].Status != doctor.Crit || !strings.Contains(got["host.disk.usage"].Evidence, "/home 96%") {
+		t.Fatalf("usage: %+v", got["host.disk.usage"])
+	}
+	if r := got["host.disk.volumes"]; r.Status != doctor.OK || !strings.Contains(r.Evidence, "1 unused volumes, 1.0G: v1") {
+		t.Fatalf("volumes: %+v", r)
+	}
+	if r := got["host.disk.pkgcache"]; r.Status != doctor.Warn || r.Fix != "cairn host apply" {
+		t.Fatalf("pkgcache: %+v", r)
+	}
+	if r := got["host.disk.clean"]; r.Status != doctor.Warn {
+		t.Fatalf("clean: %+v", r)
+	}
+	for _, c := range fr.Calls {
+		if c[0] != "docker" && c[0] != "systemctl" {
+			t.Fatalf("unexpected call %v", c)
+		}
+	}
+	_ = dir
 }
