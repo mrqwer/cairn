@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/agents/index"
 	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/ui"
@@ -129,16 +130,22 @@ func Decide(l *Ledger, convs []conv.Conversation, state func(conv.Conversation) 
 // markup escapes the characters notification servers read as markup.
 var markup = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
-func clean(s string, max int) string {
-	s = ui.SafeLine(s)
+// plain is free text made safe to show: secrets redacted (as in the search
+// index), control characters removed, one line, at most max runes.
+func plain(s string, max int) string {
+	s = ui.SafeLine(index.Redact(s))
 	if r := []rune(s); len(r) > max {
 		s = string(r[:max-1]) + "…"
 	}
-	return markup.Replace(s)
+	return s
 }
 
-// Message is the notification's summary and body.
-func Message(n Notice) (summary, body string) {
+// body is plain text escaped for the body, which servers read as markup.
+func body(s string, max int) string { return markup.Replace(plain(s, max)) }
+
+// Message is the notification's summary (plain text: servers show it as
+// is) and body (markup-escaped).
+func Message(n Notice) (summary, text string) {
 	name := n.Name
 	if name == "" {
 		name = n.ID
@@ -147,19 +154,19 @@ func Message(n Notice) (summary, body string) {
 	if verb == "" {
 		verb = n.State
 	}
-	summary = "cairn: " + clean(name, 80) + " " + verb
+	summary = "cairn: " + plain(name, 80) + " " + verb
 	var parts []string
 	if n.Project != "" {
-		parts = append(parts, clean(n.Project, 60))
+		parts = append(parts, body(n.Project, 60))
 	}
 	if n.Reason != "" {
-		parts = append(parts, clean(n.Reason, 200))
+		parts = append(parts, body(n.Reason, 200))
 	}
 	if len(parts) > 0 {
-		body = strings.Join(parts, " · ") + "\n"
+		text = strings.Join(parts, " · ") + "\n"
 	}
-	body += "cairn agents jump " + clean(n.ID, 64)
-	return summary, body
+	text += "cairn agents jump " + body(n.ID, 64)
+	return summary, text
 }
 
 // Args is the notify-send argv after the binary: options, then "--" so a

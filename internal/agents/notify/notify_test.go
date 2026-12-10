@@ -132,7 +132,7 @@ func TestDecideEffectiveState(t *testing.T) {
 }
 
 func TestSendArgvSafe(t *testing.T) {
-	n := Notice{ID: "01ABC", Name: "-x <b>&\x1b[31mred", Project: "demo", State: conv.StateFailed, Reason: "line1\nline2"}
+	n := Notice{ID: "01ABC", Name: "-x <b>&\x1b[31mred", Project: "<i>demo", State: conv.StateFailed, Reason: "line1\nline2"}
 	args := Args(n)
 	i := slices.Index(args, "--")
 	if i < 0 || i != len(args)-3 {
@@ -141,13 +141,12 @@ func TestSendArgvSafe(t *testing.T) {
 	if !slices.Contains(args, "--app-name=cairn") || !slices.Contains(args, "--urgency=critical") {
 		t.Fatalf("argv %q", args)
 	}
-	for _, a := range args[i+1:] {
-		if strings.ContainsAny(a, "\x1b<>") || strings.Contains(a, "&b") {
-			t.Fatalf("unsafe text %q", a)
-		}
+	if strings.ContainsAny(args[i+1], "\x1b") || !strings.Contains(args[i+1], "-x <b>&red") {
+		t.Fatalf("summary %q", args[i+1])
 	}
-	if !strings.Contains(args[i+1], "&lt;b&gt;&amp;") || !strings.Contains(args[i+2], "cairn agents jump 01ABC") {
-		t.Fatalf("summary/body %q", args[i+1:])
+	if strings.ContainsAny(args[i+2], "\x1b<>") || !strings.Contains(args[i+2], "&lt;i&gt;demo") ||
+		!strings.Contains(args[i+2], "cairn agents jump 01ABC") {
+		t.Fatalf("body %q", args[i+2])
 	}
 	if strings.Contains(args[i+2], "line1\nline2") {
 		t.Fatalf("reason kept its newline: %q", args[i+2])
@@ -194,5 +193,28 @@ func TestLedgerRoundTrip(t *testing.T) {
 	}
 	if got, err = LoadLedger(root, p); err != nil || got.Seeded {
 		t.Fatalf("corrupt: %+v %v", got, err)
+	}
+}
+
+// Review 1: free text is redacted before it reaches the notification server.
+func TestMessageRedactsSecrets(t *testing.T) {
+	tok := "ghp_0123456789abcdefABCDEF0123456789abcd"
+	n := Notice{ID: "01ABC", Name: "deploy " + tok, Project: "demo", State: conv.StateWaiting,
+		Reason: "Allow curl -H 'Authorization: Bearer " + tok + "'?"}
+	summary, body := Message(n)
+	if strings.Contains(summary, tok) || strings.Contains(body, tok) {
+		t.Fatalf("token leaked:\n%s\n%s", summary, body)
+	}
+}
+
+// Review 6: the summary is plain text (servers show it as is); only the
+// body, which servers read as markup, is escaped.
+func TestSummaryNotEscaped(t *testing.T) {
+	summary, body := Message(Notice{ID: "01ABC", Name: "a & b <x>", Project: "r&d", State: conv.StateDone})
+	if !strings.Contains(summary, "a & b <x>") {
+		t.Fatalf("summary escaped: %q", summary)
+	}
+	if !strings.Contains(body, "r&amp;d") {
+		t.Fatalf("body not escaped: %q", body)
 	}
 }
