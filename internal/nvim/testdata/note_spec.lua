@@ -28,6 +28,7 @@ vim.api.nvim_win_set_cursor(0, { 3, 6 }) -- on "main"
 T.choose(2)
 local title = [[-it's "a"; test $(x)]]
 T.inputs = { title, "first line" }
+T.respond("knowledge add", { ref = "api/new.md" })
 cairn.note({ range = { 3, 5 }, sym = true })
 T.wait(function()
   return #T.calls_of("knowledge", "add") == 1
@@ -35,20 +36,23 @@ end, "knowledge add")
 T.eq({ "knowledge", "add", "--project", "api", "--anchor", "api:main.go#L3-5 sym=main", "--text-file", "-", "--json", "--", title },
   T.calls_of("knowledge", "add")[1], "add argv")
 T.eq("# " .. title .. "\n\nfirst line\n", T.read(T.fake .. "/stdin"), "add stdin")
+T.wait(function()
+  return #T.calls_of("knowledge", "show") == 2
+end, "the new note opened")
+T.eq(0, #T.notes, "no notification on success")
 
 -- The command form with a one-line range; no notes yet, so no picker.
 T.respond("knowledge ls", { hits = {}, skipped = {} })
-T.respond("knowledge add", { ref = "api/new.md" })
 T.inputs = { "One line", "body" }
 vim.cmd.edit(file)
 T.shown = nil
 vim.cmd("2Cairn note")
 T.wait(function()
-  return #T.calls_of("knowledge", "add") == 2 and #T.calls_of("knowledge", "show") == 2
+  return #T.calls_of("knowledge", "add") == 2 and #T.calls_of("knowledge", "show") == 3
 end, "second add and open")
 T.eq(nil, T.shown, "no picker without notes")
 T.eq("api:main.go#L2", T.calls_of("knowledge", "add")[2][6], "single-line anchor")
-T.eq({ "knowledge", "show", "--path", "--", "api/new.md" }, T.calls_of("knowledge", "show")[2], "opens the new note")
+T.eq({ "knowledge", "show", "--path", "--", "api/new.md" }, T.calls_of("knowledge", "show")[3], "opens the new note")
 
 -- An empty first line saves nothing.
 T.inputs = { "Title", "" }

@@ -9,13 +9,20 @@ import (
 	"time"
 )
 
-// fakeCairn logs its argv (arguments separated by \x1f, one call per
-// line) to $FAKE_LOG, keeps the stdin of knowledge add in $FAKE_DIR/stdin
-// and answers from $FAKE_DIR/<arg1>_<arg2>.{err,out,exit}.
+// fakeCairn answers from $FAKE_DIR/<arg1>_<arg2>.{err,out,exit} and records
+// each call. The stdin of knowledge add is saved to $FAKE_DIR/stdin first;
+// only then is the argv (arguments separated by \x1f, one call per line)
+// added to $FAKE_LOG, by writing a new copy and renaming it over the log. A
+// spec that sees the call in the log therefore also sees its stdin, even
+// with the delay below between the two (it used to fail the note spec).
 const fakeCairn = `#!/bin/sh
 key="$1_$2"
-{ for a in "$@"; do printf '%s\037' "$a"; done; printf '\n'; } >> "$FAKE_LOG"
-if [ "$1" = knowledge ] && [ "$2" = add ]; then cat > "$FAKE_DIR/stdin"; fi
+if [ "$1" = knowledge ] && [ "$2" = add ]; then
+  cat > "$FAKE_DIR/stdin.tmp.$$" && mv "$FAKE_DIR/stdin.tmp.$$" "$FAKE_DIR/stdin"
+  sleep 0.05
+fi
+tmp="$FAKE_LOG.tmp.$$"
+{ cat "$FAKE_LOG" 2>/dev/null; for a in "$@"; do printf '%s\037' "$a"; done; printf '\n'; } > "$tmp" && mv "$tmp" "$FAKE_LOG"
 if [ -f "$FAKE_DIR/$key.err" ]; then cat "$FAKE_DIR/$key.err" >&2; fi
 if [ -f "$FAKE_DIR/$key.out" ]; then cat "$FAKE_DIR/$key.out"; fi
 if [ -f "$FAKE_DIR/$key.exit" ]; then exit "$(cat "$FAKE_DIR/$key.exit")"; fi
