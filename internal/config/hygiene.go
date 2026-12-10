@@ -194,8 +194,11 @@ func checkURL(name, kind, url string) string {
 	if kind == "mirror" && scheme != "path" && scheme != "sftp" {
 		return "a mirror target supports only path: and sftp: urls"
 	}
-	if scheme == "rest" {
-		after := strings.TrimPrefix(strings.TrimPrefix(rest, "https://"), "http://")
+	if scheme != "path" {
+		after := rest
+		if _, tail, ok := strings.Cut(after, "//"); ok {
+			after = tail
+		}
 		if i := strings.IndexAny(after, "/?#"); i >= 0 {
 			after = after[:i]
 		}

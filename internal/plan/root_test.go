@@ -492,3 +492,26 @@ func TestRootRequestOmitsBackupAndWIP(t *testing.T) {
 		t.Errorf("round trip %+v", back.Host.Disk.Caches)
 	}
 }
+
+func TestHostSnapshotDropsBackupAndWIP(t *testing.T) {
+	cfg, err := config.Defaults()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := cfg.Host
+	h.Backup.Roots = []string{"~/secret-root"}
+	h.Backup.Targets = []config.BackupTarget{{Name: "srv", URL: "sftp:backup@server:/srv/x"}}
+	h.WIP.Roots = []string{"~/wip-root"}
+	snap, err := plan.HostSnapshot(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{"secret-root", "sftp:", "srv", "wip-root"} {
+		if strings.Contains(string(snap), leak) {
+			t.Errorf("snapshot carries %q", leak)
+		}
+	}
+	if !strings.Contains(string(snap), "go-build") {
+		t.Error("disk config missing from snapshot")
+	}
+}

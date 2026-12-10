@@ -288,3 +288,22 @@ func TestSleepCheckTimesOut(t *testing.T) {
 		t.Fatalf("event: %q", l)
 	}
 }
+
+func TestSleepCheckOldSnapshotWithoutHygieneKeys(t *testing.T) {
+	e := setupSC(t)
+	legacy := `{"Sleep":{"Lid":"suspend","LidAC":"suspend","CriticalBattery":"hibernate","IdleBattery":"hibernate",` +
+		`"HibernateAfter":"15min","HibernationSwap":{"Path":"/not-active"}},"GPU":{"Nvidia":{"Manage":true,"TemporaryFilePath":"/var/tmp"}}}`
+	if err := e.root.WriteAtomic(plan.HostConfigPath, []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h, used, err := hostSnapshot()
+	if err != nil || used {
+		t.Fatalf("err=%v usedDefaults=%v", err, used)
+	}
+	if h.Sleep.Lid != "suspend" || h.Disk.Watch.Critical.Value != 95 || len(h.Disk.Caches) != 6 {
+		t.Fatalf("legacy not merged over defaults: %+v", h)
+	}
+	if errs := (&config.Config{Host: h}).ValidateRoot(); len(errs) != 0 {
+		t.Fatalf("invalid: %v", errs)
+	}
+}
