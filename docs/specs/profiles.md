@@ -87,8 +87,10 @@ A second test scans `examples/` for home paths, e-mail addresses and token prefi
   XDG directories.
 - No per-project note command (the old Alt-n): the closest is the Knowledge screen.
 - No quota view (the old usage popup showed limits): `agents usage` shows tokens and cost.
-- Agent conversations live in the project's `agents` window, not in one session per tool;
-  sessions such as `claude-<project>` are adopted as their own projects or retired.
+- Agent conversations live in the project's `agents` window, not in one session per tool.
+  Sessions such as `claude-<project>` are not adopted (adopt records a busy pane as a plain
+  shell); their conversations come in through `cairn agents import`, and the user closes the
+  old session when done.
 
 ## 8. Milestones
 

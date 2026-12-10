@@ -21,8 +21,9 @@ tmux ls > ~/tmux-sessions.before-cairn
 ```
 
 **Check:** `tmux ls | wc -l` equals `wc -l < ~/tmux-sessions.before-cairn`. Repeat this check
-after every step: no step below creates or kills a session on your server unless it says so
-(step 4 adds `cairn-base` at the next login).
+after every step: no step below creates or kills a session on your server unless it says so.
+One exception: from the first login after step 4 on, expect the count **+1** (the `cairn-base`
+session the service adds).
 
 ## 1. Install
 
@@ -42,17 +43,19 @@ cairn works with no config file at all. Two optional starts:
 - **Host values** (only if you will use the host module, step 8): `cairn init --host` writes
   `~/.config/cairn/cairn.toml` with the detected hibernation swap. It never overwrites an existing
   file and applies nothing.
-- **An example profile** (`profiles/examples/` in the repository). Try it in a throwaway config
-  first, then copy without overwriting:
+- **Settings from an example profile** (`profiles/examples/` in the repository). Try the whole
+  example in a throwaway config, then copy only its `cairn.toml`, without overwriting:
 
   ```
-  TRY=$(mktemp -d); mkdir -p $TRY/cairn && cp -r profiles/examples/minimal/. $TRY/cairn/
+  TRY=$(mktemp -d); mkdir -p $TRY/cairn && cp -r profiles/examples/solo-ai/. $TRY/cairn/
   XDG_CONFIG_HOME=$TRY cairn config validate
   XDG_CONFIG_HOME=$TRY cairn --socket try plan
-  cp -rn profiles/examples/minimal/. ~/.config/cairn/
+  mkdir -p ~/.config/cairn && cp -n profiles/examples/solo-ai/cairn.toml ~/.config/cairn/cairn.toml
   ```
 
-  For this guide you do not need example projects: step 3 creates them from your live sessions.
+  Do not copy the example's `projects/`: step 3 creates your projects from your live sessions,
+  and an example project would show up in `cairn plan` and `cairn project ls`. If `init --host`
+  already wrote a `cairn.toml`, `cp -n` keeps it: merge the example's lines by hand.
 
 **Check:** `cairn config validate` prints `configuration ok`; `cairn config explain` lists every
 key and the layer that set it.
@@ -160,9 +163,7 @@ while. Your old script stays on disk until you no longer want it.
 In the `|` row of Alt-q, write a plain `|` in your tmux.conf (it is escaped here for the table).
 `profiles/examples/tmux-heavy/tmux.conf.example` holds all these lines in one file.
 
-Last, and only after one reboot restored everything through step 4: retire tmux-resurrect and
-tmux-continuum (`set -g @continuum-restore 'off'`, then remove their `@plugin` lines and the
-save/restore scripts they call). Two restore systems on one server fight each other.
+tmux-resurrect and tmux-continuum stay until step 9.
 
 **Check:** press the key; `tmux list-keys -n | grep M-p` shows the new binding.
 **Undo:** delete the line (or `cp ~/.tmux.conf.before-cairn ~/.tmux.conf`), then
@@ -182,11 +183,35 @@ cairn host apply                     # asks, then runs the root part through sud
 **Check:** `cairn doctor host`.
 **Undo:** `cairn host uninstall` (removes everything it manages and restores what it replaced).
 
-## 9. Roll back or uninstall
+## 9. Retire tmux-resurrect and tmux-continuum, last (live: your tmux.conf and scripts)
+
+Only after one reboot restored everything through step 4. Two restore systems on one server
+fight each other. Back up first, outside anything you might delete later:
+
+```
+B=~/.local/share/cairn/migration-backup; mkdir -p $B
+cp ~/.tmux.conf $B/tmux.conf
+cp -r ~/.tmux/resurrect $B/ 2>/dev/null       # resurrect's saved snapshots, if any
+cp <each save/restore script your tmux.conf names> $B/
+```
+
+Then in `~/.tmux.conf`: `set -g @continuum-restore 'off'`, remove the `tmux-resurrect` and
+`tmux-continuum` `@plugin` lines, the `@resurrect-*`/`@continuum-*` options and any hook or key
+that runs a save script; `tmux source-file ~/.tmux.conf`. Delete the scripts only when you no
+longer want them (they are in the backup).
+
+**Check:** reboot (or log out and in); `tmux ls` shows your projects and `cairn-base`,
+`cairn plan` prints `nothing to do`, `cairn doctor workspace` is all `ok`.
+**Undo:** `cp $B/tmux.conf ~/.tmux.conf`, copy the scripts back from `$B`, then
+`tmux source-file ~/.tmux.conf`. Note that the full uninstall below removes
+`~/.local/share/cairn`: move `$B` elsewhere first if you still want it.
+
+## 10. Roll back or uninstall
 
 In reverse order of what you did; each line is optional:
 
 ```
+# 9: the Undo of step 9 (restore tmux.conf and scripts from the backup)
 # 8: cairn host uninstall
 # 7: cp ~/.tmux.conf.before-cairn ~/.tmux.conf && tmux source-file ~/.tmux.conf
 # 5: cairn config rm <item> for items cairn wrote; cairn config release <item> to keep the bytes
