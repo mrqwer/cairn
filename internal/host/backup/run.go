@@ -1,0 +1,523 @@
+package backup
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/mrqwer/cairn/internal/config"
+	"github.com/mrqwer/cairn/internal/events"
+	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/xdg"
+)
+
+// Run results.
+const (
+	StatusOK      = "ok"
+	StatusSkipped = "skipped"
+	StatusFailed  = "failed"
+)
+
+// Power is the machine's power state. Known reports that a battery was
+// found; without one OnAC is true.
+type Power struct {
+	OnAC    bool
+	Percent int
+	Known   bool
+}
+
+// ReadPower reads /sys/class/power_supply/*/{type,online,capacity} under
+// root. The first battery gives Percent; any online mains or USB supply
+// means AC.
+func ReadPower(root fsx.Root) Power {
+	dir := "/sys/class/power_supply"
+	ents, err := os.ReadDir(root.Path(dir))
+	if err != nil {
+		return Power{OnAC: true}
+	}
+	read := func(name, f string) string {
+		b, err := root.ReadFile(filepath.Join(dir, name, f))
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(b))
+	}
+	var p Power
+	mains := false
+	for _, e := range ents {
+		switch read(e.Name(), "type") {
+		case "Battery":
+			if p.Known {
+				continue
+			}
+			if n, err := strconv.Atoi(read(e.Name(), "capacity")); err == nil {
+				p.Known, p.Percent = true, n
+			}
+		case "Mains", "USB":
+			if read(e.Name(), "online") == "1" {
+				mains = true
+			}
+		}
+	}
+	p.OnAC = mains || !p.Known
+	return p
+}
+
+// Result is the outcome of one target's run. Commands holds the argv of
+// each command a dry run would run (never environment values).
+type Result struct {
+	Status   string   `json:"status"`
+	Reason   string   `json:"reason"`
+	Bytes    int64    `json:"bytes"`
+	Snapshot string   `json:"snapshot"`
+	Commands []string `json:"commands,omitempty"`
+}
+
+// Runner runs backup targets. Exec runs every external command; when it is
+// an execx.OSRunner the restic environment is added to the inherited one,
+// other runners (fakes) get the argv only. Root is where /sys and the
+// destination of path: targets are looked up. HTTPHead and KeyringLocked
+// default to DefaultHTTPHead and a gdbus query through Exec.
+type Runner struct {
+	Exec          execx.Runner
+	Root          fsx.Root
+	Tools         Tools
+	Dirs          xdg.Dirs
+	Home          string
+	Log           events.Log
+	Now           func() time.Time
+	HTTPHead      func(ctx context.Context, url string) error
+	KeyringLocked func(ctx context.Context) (bool, error)
+}
+
+const (
+	probeTimeout   = 30 * time.Second
+	httpTimeout    = 10 * time.Second
+	maxReasonBytes = 200
+)
+
+// gdbusLocked asks the secret service whether the default collection is
+// locked. It reads a property only, so it never prompts.
+var gdbusLocked = []string{"call", "--session", "--dest", "org.freedesktop.secrets",
+	"--object-path", "/org/freedesktop/secrets/aliases/default",
+	"--method", "org.freedesktop.DBus.Properties.Get", "org.freedesktop.Secret.Collection", "Locked"}
+
+// Run backs tg up. Gates, in order: tools, power, reachability, keyring
+// (restic targets that read the password from it). A gate that stops the
+// run gives "skipped". Every outcome of a real run appends one backup.run
+// event; a dry run evaluates the gates, lists the commands and records
+// nothing. The returned error is only a failure to write the event.
+func (r Runner) Run(ctx context.Context, tg Target, b config.Backup, dryRun bool) (Result, error) {
+	res := r.run(ctx, tg, b, dryRun)
+	if dryRun {
+		return res, nil
+	}
+	return res, r.Record(tg.Name, res)
+}
+
+func (r Runner) run(ctx context.Context, tg Target, b config.Backup, dryRun bool) Result {
+	if m := r.Tools.Missing(tg); len(m) > 0 {
+		return skipped(strings.Join(m, ", ") + " not installed")
+	}
+	if p := ReadPower(r.Root); !p.OnAC && p.Known && p.Percent < b.MinBattery {
+		return skipped(fmt.Sprintf("on battery at %d%% (< %d%%)", p.Percent, b.MinBattery))
+	}
+	var pw PasswordSource
+	password := func() error {
+		if !tg.Snapshot() {
+			return nil
+		}
+		var err error
+		pw, err = Password(tg, r.Dirs, r.Tools, fsx.Root{Dir: "/"})
+		return err
+	}
+	// restic cat config reads the password, so for s3: and rclone: the
+	// keyring is checked and the password source resolved before that
+	// probe. Elsewhere an unreachable target is skipped first.
+	probeNeedsPassword := tg.Snapshot() && (tg.Scheme == SchemeS3 || tg.Scheme == SchemeRclone)
+	if probeNeedsPassword {
+		if res, stop := r.keyringGate(ctx, tg); stop {
+			return res
+		}
+		if err := password(); err != nil {
+			return failed(err.Error())
+		}
+	}
+	if reason := r.reachable(ctx, tg, pw); reason != "" {
+		return skipped("unreachable: " + reason)
+	}
+	if !probeNeedsPassword {
+		if res, stop := r.keyringGate(ctx, tg); stop {
+			return res
+		}
+		if err := password(); err != nil {
+			return failed(err.Error())
+		}
+	}
+	tg.Roots = existing(tg.Roots)
+	if len(tg.Roots) == 0 {
+		return failed("none of the backup roots exist")
+	}
+	if dryRun {
+		return r.plan(tg, b, pw)
+	}
+	ex, err := r.excludeLines(ctx, tg, b)
+	if err != nil {
+		return failed(err.Error())
+	}
+	dir, files, err := r.writeExcludes(tg, ex)
+	if dir != "" {
+		defer func() { _ = os.RemoveAll(dir) }()
+	}
+	if err != nil {
+		return failed(err.Error())
+	}
+	if !tg.Snapshot() {
+		if out, err := r.exec(ctx, RsyncMirror(tg, r.Home, files.rsync)); err != nil {
+			return failed(lastLine(out, err))
+		}
+		return Result{Status: StatusOK}
+	}
+	out, err := r.exec(ctx, ResticBackup(tg, pw, files.exclude, files.iexclude))
+	bytesAdded, snap := summary(out)
+	if err != nil {
+		res := failed(lastLine(out, err))
+		res.Bytes, res.Snapshot = bytesAdded, snap
+		return res
+	}
+	res := Result{Status: StatusOK, Bytes: bytesAdded, Snapshot: snap}
+	if out, err := r.exec(ctx, ResticForget(tg, pw, b.Keep, false)); err != nil {
+		res.Status, res.Reason = StatusFailed, "forget: "+lastLine(out, err)
+		res.Reason = truncate(res.Reason)
+	}
+	return res
+}
+
+func skipped(reason string) Result { return Result{Status: StatusSkipped, Reason: reason} }
+func failed(reason string) Result {
+	return Result{Status: StatusFailed, Reason: truncate(safeReason(reason))}
+}
+
+// plan lists the commands of a run without writing the exclude files.
+func (r Runner) plan(tg Target, b config.Backup, pw PasswordSource) Result {
+	res := Result{Status: StatusOK, Reason: "dry run"}
+	add := func(c Cmd) { res.Commands = append(res.Commands, strings.Join(c.Argv, " ")) }
+	if !tg.Snapshot() {
+		add(RsyncMirror(tg, r.Home, "<rsync-exclude-file>"))
+		return res
+	}
+	add(ResticBackup(tg, pw, "<exclude-file>", "<iexclude-file>"))
+	add(ResticForget(tg, pw, b.Keep, false))
+	return res
+}
+
+func (r Runner) keyringGate(ctx context.Context, tg Target) (Result, bool) {
+	if !tg.Snapshot() || tg.Headless {
+		return Result{}, false
+	}
+	locked, err := r.keyringLocked(ctx)
+	switch {
+	case err != nil:
+		return skipped("keyring state unknown: " + truncate(safeReason(err.Error()))), true
+	case locked:
+		return skipped("keyring locked"), true
+	}
+	return Result{}, false
+}
+
+func (r Runner) keyringLocked(ctx context.Context) (bool, error) {
+	if r.KeyringLocked != nil {
+		return r.KeyringLocked(ctx)
+	}
+	if r.Tools.Gdbus == "" {
+		return false, errors.New("gdbus not installed")
+	}
+	ctx, cancel := context.WithTimeout(ctx, httpTimeout)
+	defer cancel()
+	out, err := r.Exec.Run(ctx, "gdbus", gdbusLocked...)
+	if err != nil {
+		return false, errors.New(lastLine(out, err))
+	}
+	switch s := string(out); {
+	case strings.Contains(s, "<true>"):
+		return true, nil
+	case strings.Contains(s, "<false>"):
+		return false, nil
+	}
+	return false, errors.New("unexpected answer from the secret service")
+}
+
+// reachable returns "" when tg's destination answers, else a short reason.
+func (r Runner) reachable(ctx context.Context, tg Target, pw PasswordSource) string {
+	switch tg.Scheme {
+	case SchemePath:
+		check := filepath.Dir(tg.Dest)
+		if strings.HasPrefix(tg.Dest, "/run/media/") || strings.HasPrefix(tg.Dest, "/media/") {
+			check = tg.Dest
+		}
+		fi, err := r.Root.Stat(check)
+		if err != nil {
+			return check + " is not there (disk not mounted?)"
+		}
+		if !fi.IsDir() {
+			return check + " is not a directory"
+		}
+	case SchemeSFTP:
+		host, _, _ := strings.Cut(tg.Dest, ":")
+		ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+		defer cancel()
+		if out, err := r.Exec.Run(ctx, "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "true"); err != nil {
+			return lastLine(out, err)
+		}
+	case SchemeREST:
+		head := r.HTTPHead
+		if head == nil {
+			head = DefaultHTTPHead
+		}
+		ctx, cancel := context.WithTimeout(ctx, httpTimeout)
+		defer cancel()
+		if err := head(ctx, strings.TrimPrefix(tg.Dest, "rest:")); err != nil {
+			return truncate(safeReason(err.Error()))
+		}
+	case SchemeS3, SchemeRclone:
+		if !tg.Snapshot() {
+			return ""
+		}
+		ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+		defer cancel()
+		if out, err := r.exec(ctx, restic(tg, pw, "cat", "config")); err != nil {
+			return lastLine(out, err)
+		}
+	}
+	return ""
+}
+
+// DefaultHTTPHead sends a HEAD request without following redirects. Any
+// HTTP answer counts as reachable. The error never carries the url.
+func DefaultHTTPHead(ctx context.Context, u string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, u, nil)
+	if err != nil {
+		return errors.New("bad url")
+	}
+	c := &http.Client{Timeout: httpTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := c.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			return ue.Err
+		}
+		return err
+	}
+	return resp.Body.Close()
+}
+
+// exec runs c, adding c.Env to the inherited environment of an OSRunner.
+func (r Runner) exec(ctx context.Context, c Cmd) ([]byte, error) {
+	run := r.Exec
+	if o, ok := run.(execx.OSRunner); ok {
+		base := o.Env
+		if base == nil {
+			base = os.Environ()
+		}
+		o.Env = append(append([]string(nil), base...), c.Env...)
+		run = o
+	}
+	return run.Run(ctx, c.Argv[0], c.Argv[1:]...)
+}
+
+type excludes struct{ restic, iexclude, rsync []string }
+
+// excludeLines builds the exclude lists of tg. Paths git ignores are
+// escaped so restic and rsync match them literally.
+func (r Runner) excludeLines(ctx context.Context, tg Target, b config.Backup) (excludes, error) {
+	set, err := Excludes(b, r.Dirs)
+	if err != nil {
+		return excludes{}, err
+	}
+	var resticExtra, rsyncExtra []string
+	if tg.GitIgnore != nil && *tg.GitIgnore {
+		// A repository whose list fails still gets backed up whole.
+		paths, _ := GitIgnoreExcludes(ctx, r.Exec, tg.Roots)
+		for _, p := range paths {
+			resticExtra = append(resticExtra, escapeRestic(p))
+			rsyncExtra = append(rsyncExtra, escapeRsync(p))
+		}
+	}
+	var ex excludes
+	ex.restic, ex.iexclude = set.Restic(resticExtra)
+	ex.rsync = set.Rsync(r.Home, rsyncExtra)
+	return ex, nil
+}
+
+// escapeRestic escapes filepath.Match's special characters. restic expands
+// $VAR in exclude files with no escape, so "$" becomes a one-character
+// wildcard.
+func escapeRestic(p string) string {
+	var b strings.Builder
+	for _, c := range p {
+		switch c {
+		case '\\', '*', '?', '[':
+			b.WriteByte('\\')
+		case '$':
+			b.WriteByte('?')
+			continue
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}
+
+// escapeRsync escapes wildcards. rsync treats a backslash as an escape only
+// in patterns that hold a wildcard, so plain paths stay as they are.
+func escapeRsync(p string) string {
+	if !strings.ContainsAny(p, "*?[") {
+		return p
+	}
+	var b strings.Builder
+	for _, c := range p {
+		if c == '\\' || c == '*' || c == '?' || c == '[' {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}
+
+type excludeFiles struct{ exclude, iexclude, rsync string }
+
+// writeExcludes writes the exclude files (0600) into a new private
+// directory under the runtime dir; the caller removes the directory.
+func (r Runner) writeExcludes(tg Target, ex excludes) (string, excludeFiles, error) {
+	if err := os.MkdirAll(r.Dirs.Runtime, 0o700); err != nil {
+		return "", excludeFiles{}, fmt.Errorf("exclude files: %w", err)
+	}
+	dir, err := os.MkdirTemp(r.Dirs.Runtime, "backup-"+tg.Name+"-")
+	if err != nil {
+		return "", excludeFiles{}, fmt.Errorf("exclude files: %w", err)
+	}
+	write := func(name string, lines []string) (string, error) {
+		p := filepath.Join(dir, name)
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return "", fmt.Errorf("exclude files: %w", err)
+		}
+		_, werr := f.WriteString(strings.Join(lines, "\n") + "\n")
+		if err := errors.Join(werr, f.Close()); err != nil {
+			return "", fmt.Errorf("exclude files: %w", err)
+		}
+		return p, nil
+	}
+	base := "backup-" + tg.Name
+	var files excludeFiles
+	if tg.Snapshot() {
+		if files.exclude, err = write(base+".exclude", ex.restic); err != nil {
+			return dir, files, err
+		}
+		files.iexclude, err = write(base+".iexclude", ex.iexclude)
+		return dir, files, err
+	}
+	files.rsync, err = write(base+".rsync-exclude", ex.rsync)
+	return dir, files, err
+}
+
+// existing drops roots that do not exist.
+func existing(roots []string) []string {
+	var out []string
+	for _, p := range roots {
+		if _, err := os.Stat(p); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// summary returns data_added and snapshot_id of the last restic --json
+// summary line in out.
+func summary(out []byte) (int64, string) {
+	var n int64
+	var id string
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 || line[0] != '{' {
+			continue
+		}
+		var s struct {
+			Type      string `json:"message_type"`
+			DataAdded int64  `json:"data_added"`
+			ID        string `json:"snapshot_id"`
+		}
+		if json.Unmarshal(line, &s) == nil && s.Type == "summary" {
+			n, id = s.DataAdded, s.ID
+		}
+	}
+	return n, id
+}
+
+// lastLine is the last plain (non-JSON) line of out, else the last line,
+// else err, made safe and at most maxReasonBytes long.
+func lastLine(out []byte, err error) string {
+	var last, lastPlain string
+	for l := range strings.SplitSeq(string(out), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		last = l
+		if !strings.HasPrefix(l, "{") {
+			lastPlain = l
+		}
+	}
+	s := lastPlain
+	if s == "" {
+		s = last
+	}
+	if s == "" && err != nil {
+		s = err.Error()
+	}
+	return truncate(safeReason(s))
+}
+
+var userinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^/\s@]*@`)
+
+// safeReason strips terminal controls and url userinfo.
+func safeReason(s string) string {
+	return ui.SafeLine(userinfo.ReplaceAllString(s, "$1"))
+}
+
+func truncate(s string) string {
+	if len(s) <= maxReasonBytes {
+		return s
+	}
+	s = s[:maxReasonBytes]
+	for !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
+// Record appends the backup.run event of res for the target name.
+func (r Runner) Record(name string, res Result) error {
+	now := time.Now
+	if r.Now != nil {
+		now = r.Now
+	}
+	boot, _ := events.CurrentBoot(r.Log.Root)
+	return r.Log.Append(events.Event{TS: now().UTC(), Boot: boot, Source: "backup-run", Kind: events.KindBackupRun,
+		Data: map[string]any{"target": name, "result": res.Status, "reason": res.Reason, "bytes": res.Bytes, "snapshot": res.Snapshot}})
+}

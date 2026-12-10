@@ -1,0 +1,445 @@
+package backup
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mrqwer/cairn/internal/config"
+	"github.com/mrqwer/cairn/internal/events"
+	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/xdg"
+)
+
+// fakeBin puts fake restic, rsync, ssh, secret-tool, gdbus and git binaries
+// alone on PATH. Each one appends its argv (one line, words joined by
+// spaces) to <bin>/calls and restic also its RESTIC_* environment to
+// <bin>/env. FAKE_RESTIC_OUT is printed by restic backup; FAKE_EXIT, when
+// set, is the exit status of every fake after printing FAKE_STDERR.
+func fakeBin(t *testing.T) string {
+	t.Helper()
+	bin := t.TempDir()
+	script := `#!/bin/sh
+echo "$(basename "$0") $*" >> "` + bin + `/calls"
+if [ "$(basename "$0")" = restic ]; then
+  env | grep '^RESTIC_' | sort >> "` + bin + `/env"
+  if [ "$1" = backup ] && [ -n "$FAKE_RESTIC_OUT" ]; then cat "$FAKE_RESTIC_OUT"; fi
+  for a in "$@"; do
+    case "$a" in --exclude-file|--iexclude-file) want=1 ;; *) if [ -n "$want" ]; then stat -c '%a' "$a" >> "` + bin + `/modes"; cat "$a" >> "` + bin + `/excl"; want=; fi ;; esac
+  done
+fi
+if [ "$(basename "$0")" = gdbus ]; then echo "${FAKE_GDBUS:-(<false>,)}"; fi
+if [ -n "$FAKE_STDERR" ]; then echo "$FAKE_STDERR" >&2; fi
+exit ${FAKE_EXIT:-0}
+`
+	for _, n := range []string{"restic", "rsync", "ssh", "secret-tool", "gdbus", "git"} {
+		if err := os.WriteFile(filepath.Join(bin, n), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	return bin
+}
+
+func calls(t *testing.T, bin string) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(bin, "calls"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+func allTools(bin string) Tools {
+	return Tools{Restic: bin + "/restic", Rsync: bin + "/rsync", SSH: bin + "/ssh", SecretTool: bin + "/secret-tool", Gdbus: bin + "/gdbus"}
+}
+
+type runEnv struct {
+	home, bin string
+	d         xdg.Dirs
+	r         Runner
+	log       events.Log
+	b         config.Backup
+}
+
+func newRunEnv(t *testing.T) *runEnv {
+	t.Helper()
+	home, d := testEnv(t)
+	bin := fakeBin(t)
+	if err := os.MkdirAll(filepath.Join(home, "p"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := events.Log{Root: fsx.Root{Dir: "/"}, Path: filepath.Join(d.State, "host", "events.jsonl")}
+	return &runEnv{
+		home: home, bin: bin, d: d, log: log,
+		b: config.Backup{MinBattery: 30, Keep: config.Keep{Hourly: 24, Daily: 7, Weekly: 4, Monthly: 12}},
+		r: Runner{
+			Exec: execx.OSRunner{}, Root: fsx.Root{Dir: t.TempDir()}, Tools: allTools(bin), Dirs: d, Home: home, Log: log,
+			Now:      func() time.Time { return time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) },
+			HTTPHead: func(context.Context, string) error { return nil },
+		},
+	}
+}
+
+func (e *runEnv) target(t *testing.T, bt config.BackupTarget) Target {
+	t.Helper()
+	if bt.Roots == nil {
+		bt.Roots = []string{filepath.Join(e.home, "p")}
+	}
+	tg, err := Resolve(bt, e.b, e.home, "u", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tg
+}
+
+func (e *runEnv) events(t *testing.T) []events.Event {
+	t.Helper()
+	evs, _, err := e.log.ReadFrom(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return evs
+}
+
+func TestReadPower(t *testing.T) {
+	root := t.TempDir()
+	write := func(p, s string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, p), []byte(s+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p := ReadPower(fsx.Root{Dir: root}); !p.OnAC || p.Known {
+		t.Fatalf("no supplies: %+v", p)
+	}
+	write("sys/class/power_supply/BAT0/type", "Battery")
+	write("sys/class/power_supply/BAT0/capacity", "25")
+	write("sys/class/power_supply/AC/type", "Mains")
+	write("sys/class/power_supply/AC/online", "0")
+	if p := ReadPower(fsx.Root{Dir: root}); p.OnAC || !p.Known || p.Percent != 25 {
+		t.Fatalf("battery: %+v", p)
+	}
+	write("sys/class/power_supply/AC/online", "1")
+	if p := ReadPower(fsx.Root{Dir: root}); !p.OnAC || p.Percent != 25 {
+		t.Fatalf("ac: %+v", p)
+	}
+}
+
+func TestRunSkipsUnreachablePathTarget(t *testing.T) {
+	e := newRunEnv(t)
+	tg := e.target(t, config.BackupTarget{Name: "disk", URL: "path:/run/media/u/disk", Headless: true})
+	// The mount point's parent exists, the disk itself is unplugged.
+	if err := os.MkdirAll(e.r.Root.Path("/run/media/u"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.r.Run(context.Background(), tg, e.b, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "skipped" || !strings.HasPrefix(res.Reason, "unreachable: ") {
+		t.Fatalf("%+v", res)
+	}
+	for _, c := range calls(t, e.bin) {
+		if strings.HasPrefix(c, "restic") {
+			t.Fatalf("restic ran: %v", c)
+		}
+	}
+	evs := e.events(t)
+	if len(evs) != 1 || evs[0].Kind != events.KindBackupRun || evs[0].Data["result"] != "skipped" || evs[0].Data["target"] != "disk" {
+		t.Fatalf("events %+v", evs)
+	}
+}
+
+func TestRunSkipsMissingTool(t *testing.T) {
+	e := newRunEnv(t)
+	e.r.Tools.Restic = ""
+	tg := e.target(t, config.BackupTarget{Name: "t", URL: "path:/bk/t", Headless: true})
+	res, err := e.r.Run(context.Background(), tg, e.b, false)
+	if err != nil || res.Status != "skipped" || res.Reason != "restic not installed" {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+func TestRunSkipsLockedKeyringWithoutLookup(t *testing.T) {
+	e := newRunEnv(t)
+	fr := &execx.FakeRunner{Responses: map[string]execx.Response{
+		"gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets/aliases/default --method org.freedesktop.DBus.Properties.Get org.freedesktop.Secret.Collection Locked": {Out: []byte("(<true>,)\n")},
+	}}
+	e.r.Exec = fr
+	if err := os.MkdirAll(e.r.Root.Path("/bk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tg := e.target(t, config.BackupTarget{Name: "t", URL: "path:/bk/t"})
+	res, err := e.r.Run(context.Background(), tg, e.b, false)
+	if err != nil || res.Status != "skipped" || res.Reason != "keyring locked" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	for _, c := range fr.Calls {
+		if c[0] != "gdbus" {
+			t.Fatalf("ran %v", c)
+		}
+	}
+}
+
+func TestRunSkipsOnLowBatteryRunsOnAC(t *testing.T) {
+	e := newRunEnv(t)
+	if err := os.MkdirAll(e.r.Root.Path("/bk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tg := e.target(t, config.BackupTarget{Name: "m", Kind: "mirror", URL: "path:/bk/m"})
+	write := func(p, s string) {
+		t.Helper()
+		full := e.r.Root.Path(p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(s+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No battery: runs.
+	if res, _ := e.r.Run(context.Background(), tg, e.b, false); res.Status != "ok" {
+		t.Fatalf("no battery: %+v", res)
+	}
+	write("/sys/class/power_supply/BAT0/type", "Battery")
+	write("/sys/class/power_supply/BAT0/capacity", "25")
+	write("/sys/class/power_supply/AC/type", "Mains")
+	write("/sys/class/power_supply/AC/online", "0")
+	res, _ := e.r.Run(context.Background(), tg, e.b, false)
+	if res.Status != "skipped" || res.Reason != "on battery at 25% (< 30%)" {
+		t.Fatalf("battery: %+v", res)
+	}
+	write("/sys/class/power_supply/AC/online", "1")
+	if res, _ := e.r.Run(context.Background(), tg, e.b, false); res.Status != "ok" {
+		t.Fatalf("ac: %+v", res)
+	}
+}
+
+const resticOut = `{"message_type":"status","percent_done":0.5}
+{"message_type":"status","percent_done":1}
+{"message_type":"summary","files_new":3,"data_added":12345,"snapshot_id":"abcdef0123456789"}
+`
+
+func TestRunSnapshotParsesSummary(t *testing.T) {
+	e := newRunEnv(t)
+	out := filepath.Join(t.TempDir(), "out")
+	if err := os.WriteFile(out, []byte(resticOut), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_RESTIC_OUT", out)
+	if err := os.MkdirAll(e.r.Root.Path("/bk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tg := e.target(t, config.BackupTarget{Name: "t", URL: "path:/bk/t"})
+	res, err := e.r.Run(context.Background(), tg, e.b, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "ok" || res.Bytes != 12345 || res.Snapshot != "abcdef0123456789" {
+		t.Fatalf("%+v", res)
+	}
+	cs := calls(t, e.bin)
+	if len(cs) != 3 || !strings.HasPrefix(cs[0], "gdbus call --session") || !strings.HasPrefix(cs[1], "restic backup --one-file-system --exclude-file ") {
+		t.Fatalf("calls %q", cs)
+	}
+	if !strings.Contains(cs[1], " --iexclude-file ") {
+		t.Fatalf("no iexclude: %s", cs[1])
+	}
+	if cs[2] != "restic forget --tag cairn --keep-hourly 24 --keep-daily 7 --keep-weekly 4 --keep-monthly 12" {
+		t.Fatalf("forget %q", cs[2])
+	}
+	modes, _ := os.ReadFile(filepath.Join(e.bin, "modes"))
+	if strings.TrimSpace(string(modes)) != "600\n600" {
+		t.Fatalf("exclude modes %q", modes)
+	}
+	excl, _ := os.ReadFile(filepath.Join(e.bin, "excl"))
+	for _, w := range []string{"node_modules", "auth.json"} {
+		if !strings.Contains(string(excl), w) {
+			t.Errorf("excludes lack %s", w)
+		}
+	}
+	// The private dir holding the exclude files is gone.
+	if ents, _ := os.ReadDir(e.d.Runtime); len(ents) != 0 {
+		t.Fatalf("runtime dir left %v", ents)
+	}
+	envs, _ := os.ReadFile(filepath.Join(e.bin, "env"))
+	if !strings.Contains(string(envs), "RESTIC_PASSWORD_COMMAND=secret-tool lookup service cairn-backup target t") {
+		t.Fatalf("env %s", envs)
+	}
+	evs := e.events(t)
+	if len(evs) != 1 || evs[0].Data["result"] != "ok" || evs[0].Data["snapshot"] != "abcdef0123456789" || evs[0].Data["bytes"] != float64(12345) {
+		t.Fatalf("events %+v", evs)
+	}
+}
+
+func TestRunGitIgnorePathsEscaped(t *testing.T) {
+	e := newRunEnv(t)
+	if err := os.MkdirAll(e.r.Root.Path("/bk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(e.home, "p")
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := "git -C " + repo + " ls-files --others --ignored --exclude-standard --directory -z"
+	gdbus := "gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets/aliases/default --method org.freedesktop.DBus.Properties.Get org.freedesktop.Secret.Collection Locked"
+	fr := &execx.FakeRunner{Responses: map[string]execx.Response{
+		git:   {Out: []byte("we*ird[1]/\x00plain/\x00")},
+		gdbus: {Out: []byte("(<false>,)\n")},
+	}}
+	e.r.Exec = fr
+	tg := e.target(t, config.BackupTarget{Name: "t", URL: "path:/bk/t"})
+	on := true
+	tg.GitIgnore = &on
+	ex, err := e.r.excludeLines(context.Background(), tg, e.b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(ex.restic, repo+`/we\*ird\[1]`) || !slices.Contains(ex.restic, repo+"/plain") {
+		t.Fatalf("restic %q", ex.restic)
+	}
+	if !slices.Contains(ex.rsync, `/p/we\*ird\[1]`) || !slices.Contains(ex.rsync, "/p/plain") {
+		t.Fatalf("rsync %q", ex.rsync)
+	}
+}
+
+func TestRunMirrorArgv(t *testing.T) {
+	e := newRunEnv(t)
+	if err := os.MkdirAll(e.r.Root.Path("/bk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tg := e.target(t, config.BackupTarget{Name: "m", Kind: "mirror", URL: "path:/bk/m"})
+	res, err := e.r.Run(context.Background(), tg, e.b, false)
+	if err != nil || res.Status != "ok" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	cs := calls(t, e.bin)
+	if len(cs) != 1 {
+		t.Fatalf("calls %q", cs)
+	}
+	f := strings.Fields(cs[0])
+	if len(f) != 8 || f[0] != "rsync" || f[1] != "-a" || f[2] != "--relative" || f[3] != "--partial" ||
+		!strings.HasPrefix(f[4], "--exclude-from="+e.d.Runtime+"/") || f[5] != "--" || f[6] != e.home+"/./p" || f[7] != "/bk/m/" {
+		t.Fatalf("argv %q", f)
+	}
+}
+
+func TestRunSFTPReachability(t *testing.T) {
+	e := newRunEnv(t)
+	tg := e.target(t, config.BackupTarget{Name: "s", Kind: "mirror", URL: "sftp:bk@nas:/srv/m"})
+	t.Setenv("FAKE_EXIT", "255")
+	t.Setenv("FAKE_STDERR", "ssh: connect to host nas port 22: No route to host")
+	res, _ := e.r.Run(context.Background(), tg, e.b, false)
+	if res.Status != "skipped" || res.Reason != "unreachable: ssh: connect to host nas port 22: No route to host" {
+		t.Fatalf("%+v", res)
+	}
+	if cs := calls(t, e.bin); len(cs) != 1 || cs[0] != "ssh -o BatchMode=yes -o ConnectTimeout=10 bk@nas true" {
+		t.Fatalf("calls %q", cs)
+	}
+}
+
+func TestRunRESTReachability(t *testing.T) {
+	e := newRunEnv(t)
+	var got string
+	e.r.HTTPHead = func(_ context.Context, u string) error { got = u; return errors.New("connection refused") }
+	tg := e.target(t, config.BackupTarget{Name: "r", URL: "rest:https://server:8000/laptop", Headless: true})
+	res, _ := e.r.Run(context.Background(), tg, e.b, false)
+	if res.Status != "skipped" || res.Reason != "unreachable: connection refused" || got != "https://server:8000/laptop" {
+		t.Fatalf("%+v %q", res, got)
+	}
+}
+
+func TestRunFailureRecordsLastLine(t *testing.T) {
+	e := newRunEnv(t)
+	if err := os.MkdirAll(e.r.Root.Path("/bk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_EXIT", "1")
+	t.Setenv("FAKE_STDERR", "Fatal: \x1b[31mrepository\x1b[0m does not exist "+strings.Repeat("x", 300))
+	tg := e.target(t, config.BackupTarget{Name: "m", Kind: "mirror", URL: "path:/bk/m"})
+	res, err := e.r.Run(context.Background(), tg, e.b, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "failed" || !strings.HasPrefix(res.Reason, "Fatal: ") || len(res.Reason) > 200 || strings.Contains(res.Reason, "\x1b") {
+		t.Fatalf("%+v", res)
+	}
+	evs := e.events(t)
+	if len(evs) != 1 || evs[0].Data["result"] != "failed" || evs[0].Data["reason"] != res.Reason {
+		t.Fatalf("events %+v", evs)
+	}
+}
+
+func TestEventsCarryNoSecrets(t *testing.T) {
+	e := newRunEnv(t)
+	const secret = "hunter2-very-secret"
+	p := filepath.Join(e.d.Config, "secrets", "backup-t")
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(secret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(e.r.Root.Path("/bk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_SECRET_ENV", secret)
+	t.Setenv("FAKE_EXIT", "1")
+	// restic echoes a url with userinfo and the password file path.
+	t.Setenv("FAKE_STDERR", "Fatal: open https://joe:"+secret+"@server/x "+p)
+	tg := e.target(t, config.BackupTarget{Name: "t", URL: "path:/bk/t", Headless: true})
+	res, err := e.r.Run(context.Background(), tg, e.b, false)
+	if err != nil || res.Status != "failed" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	b, err := os.ReadFile(e.log.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{secret, "joe:", "RESTIC_"} {
+		if strings.Contains(string(b), bad) {
+			t.Errorf("event log carries %q:\n%s", bad, b)
+		}
+	}
+}
+
+func TestRunDryRunRunsNothing(t *testing.T) {
+	e := newRunEnv(t)
+	if err := os.MkdirAll(e.r.Root.Path("/bk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tg := e.target(t, config.BackupTarget{Name: "t", URL: "path:/bk/t"})
+	res, err := e.r.Run(context.Background(), tg, e.b, true)
+	if err != nil || res.Status != "ok" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if len(res.Commands) != 2 || !strings.HasPrefix(res.Commands[0], "restic backup ") || !strings.HasPrefix(res.Commands[1], "restic forget ") {
+		t.Fatalf("commands %q", res.Commands)
+	}
+	for _, c := range res.Commands {
+		if strings.Contains(c, "RESTIC_") || strings.Contains(c, "secret-tool") {
+			t.Errorf("command shows env: %s", c)
+		}
+	}
+	for _, c := range calls(t, e.bin) {
+		if !strings.HasPrefix(c, "gdbus") {
+			t.Fatalf("dry run ran %s", c)
+		}
+	}
+	if len(e.events(t)) != 0 {
+		t.Fatal("dry run logged")
+	}
+}
