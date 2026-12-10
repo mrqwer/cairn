@@ -29,6 +29,10 @@ type Source interface {
 	// ProjectFile is the path and content of project id's config file.
 	ProjectFile(ctx context.Context, id string) (string, []byte, error)
 	Tasks(ctx context.Context) (TasksData, error)
+	// Agents is the agent part of status: the live conversations counted
+	// per state, from the records and lock files only (no tmux, no tool),
+	// cheap enough to choose the start screen before the first frame.
+	Agents(ctx context.Context) (AgentsStatus, error)
 	// Usage runs ccusage (up to 30 s): only when asked (Params.Fetch).
 	Usage(ctx context.Context, by string) (UsageJSON, error)
 	Transcript(ctx context.Context, convID string, n int) (TailJSON, error)
@@ -191,6 +195,13 @@ func (s realSource) Tasks(ctx context.Context) (TasksData, error) {
 		}
 	}
 	return d, nil
+}
+
+func (s realSource) Agents(ctx context.Context) (AgentsStatus, error) {
+	if err := ctx.Err(); err != nil {
+		return AgentsStatus{}, err
+	}
+	return ReadAgentsStatus(AgentStore(s.e.Dirs, s.e.Root), true)
 }
 
 // convState is c's state word as agents uses it: archived when archived,

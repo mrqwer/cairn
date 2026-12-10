@@ -25,6 +25,8 @@ type Fake struct {
 	Files       map[string][]byte // project id → config file
 	TasksData   view.TasksData
 	TasksErr    error
+	AgentsData  view.AgentsStatus
+	AgentsErr   error
 	UsageData   view.UsageJSON
 	UsageErr    error
 	Tails       map[string]view.TailJSON
@@ -119,6 +121,13 @@ func (f *Fake) Tasks(ctx context.Context) (view.TasksData, error) {
 		return view.TasksData{}, err
 	}
 	return f.TasksData, f.TasksErr
+}
+
+func (f *Fake) Agents(ctx context.Context) (view.AgentsStatus, error) {
+	if err := f.enter(ctx, "Agents"); err != nil {
+		return view.AgentsStatus{}, err
+	}
+	return f.AgentsData, f.AgentsErr
 }
 
 func (f *Fake) Usage(ctx context.Context, _ string) (view.UsageJSON, error) {

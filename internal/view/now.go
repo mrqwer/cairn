@@ -137,16 +137,12 @@ func hubAttention(h HubState) int {
 }
 
 // StartScreen is the screen cairn ui opens on: Tasks when a conversation
-// waits for the user, else Workspaces.
+// waits for the user, else Workspaces. It reads the agent records only
+// (Source.Agents), never tmux, so it costs nothing before the first frame.
 func StartScreen(ctx context.Context, src Source) ScreenID {
-	d, err := src.Tasks(ctx)
-	if err != nil {
-		return ScreenWorkspaces
-	}
-	for _, st := range d.States {
-		if st == conv.StateWaiting {
-			return ScreenTasks
-		}
+	st, err := src.Agents(ctx)
+	if err == nil && st.Counts[conv.StateWaiting] > 0 {
+		return ScreenTasks
 	}
 	return ScreenWorkspaces
 }

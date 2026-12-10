@@ -71,17 +71,38 @@ func TestNowLineOrderAndQuiet(t *testing.T) {
 }
 
 func TestStartScreenTasksWhenWaiting(t *testing.T) {
-	f := &viewtest.Fake{TasksData: view.TasksData{States: map[string]string{"c1": conv.StateWorking}}}
+	f := &viewtest.Fake{AgentsData: view.AgentsStatus{Counts: map[string]int{conv.StateWorking: 1}}}
 	if got := view.StartScreen(context.Background(), f); got != view.ScreenWorkspaces {
 		t.Fatalf("nobody waits: %s", got)
 	}
-	f.TasksData.States["c2"] = conv.StateWaiting
+	f.AgentsData.Counts[conv.StateWaiting] = 1
 	if got := view.StartScreen(context.Background(), f); got != view.ScreenTasks {
 		t.Fatalf("one waits: %s", got)
 	}
-	f.TasksErr = context.DeadlineExceeded
+	f.AgentsErr = context.DeadlineExceeded
 	if got := view.StartScreen(context.Background(), f); got != view.ScreenWorkspaces {
-		t.Fatalf("tasks unreadable: %s", got)
+		t.Fatalf("agents unreadable: %s", got)
+	}
+	// The start screen is chosen before the first frame: from the agent
+	// records only, never the full Tasks load (which reads tmux).
+	if n := f.Calls("Tasks") + f.Calls("Workspace"); n != 0 {
+		t.Fatalf("StartScreen made %d Tasks/Workspace loads", n)
+	}
+}
+
+func TestStartScreenRealSourceReadsNoTmux(t *testing.T) {
+	h := viewtest.NewHome(t)
+	h.Env.NewTmux = func(string) (view.Tmux, error) {
+		t.Error("StartScreen read tmux")
+		return nil, view.ErrTmuxUnavailable
+	}
+	if got := view.StartScreen(context.Background(), h.Source()); got != view.ScreenWorkspaces {
+		t.Fatalf("empty home: %s", got)
+	}
+	h.PutConv(conv.Conversation{ID: "01CW", Tool: "claude", Name: "w", State: conv.StateWaiting})
+	// A waiting record whose tool lock is not held counts as stopped.
+	if got := view.StartScreen(context.Background(), h.Source()); got != view.ScreenWorkspaces {
+		t.Fatalf("stopped conversation: %s", got)
 	}
 }
 

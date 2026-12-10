@@ -2,6 +2,9 @@
 package cli
 
 import (
+	"os"
+	"strings"
+
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/internal/reconcile"
@@ -27,7 +30,17 @@ func NewRootCmd() *cobra.Command {
 			running.Store(cmd)
 			return ctxOf(cmd).Err()
 		},
+		// On a terminal plain cairn is the TUI; otherwise the help.
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if uiTerminal() && os.Getenv("TERM") != "dumb" {
+				return runUI(cmd, "", "")
+			}
+			return cmd.Help()
+		},
 	}
+	// Plain cairn runs (the TUI on a terminal), but its help keeps the usage
+	// it had: "cairn [command]" only. Subcommands render as by default.
+	root.SetUsageTemplate(strings.Replace(root.UsageTemplate(), "Usage:{{if .Runnable}}", "Usage:{{if and .Runnable .HasParent}}", 1))
 	root.AddCommand(&cobra.Command{
 		Use:   "version",
 		Short: "Print the cairn version",
@@ -42,6 +55,6 @@ func NewRootCmd() *cobra.Command {
 	root.AddCommand(newInitCmd())
 	root.PersistentFlags().String("socket", "", "tmux server socket name (tmux -L); default $CAIRN_TMUX_SOCKET, else tmux's default server")
 	root.AddCommand(newProjectCmd(), newWsPlanCmd(), newWsApplyCmd(), newWsUpCmd(), newWsOpenCmd(),
-		newWsStatusCmd(), newHistoryCmd(), newUndoCmd(), newCaptureCmd(), newAdoptCmd(), newTmuxCmd(), newAgentsCmd(), newEventCmd(), newTaskCmd(), newKnowledgeCmd())
+		newWsStatusCmd(), newHistoryCmd(), newUndoCmd(), newCaptureCmd(), newAdoptCmd(), newTmuxCmd(), newAgentsCmd(), newEventCmd(), newTaskCmd(), newKnowledgeCmd(), newUICmd())
 	return root
 }
