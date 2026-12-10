@@ -126,19 +126,24 @@ func (t *Terminal) leaveLocked(to state) error {
 // Restore leaves the alternate screen, shows the cursor, turns bracketed
 // paste off and puts back the saved termios. Input is no longer read, so
 // whatever runs next gets it. It is idempotent and safe from any goroutine.
+// While suspended the terminal is already restored, so it does nothing and
+// Resume still re-enters.
 func (t *Terminal) Restore() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	switch t.state {
-	case stateActive:
-		if t.ev != nil {
-			t.ev.pause(true)
-		}
-		return t.leaveLocked(stateClosed)
-	case stateSuspended:
-		t.state = stateClosed
+	if t.state != stateActive {
+		return nil
 	}
-	return nil
+	if t.ev != nil {
+		t.ev.pause(true)
+	}
+	return t.leaveLocked(stateClosed)
+}
+
+func (t *Terminal) suspended() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.state == stateSuspended
 }
 
 // Suspend restores the terminal for a child that takes it over (handoff)
@@ -208,7 +213,15 @@ func (t *Terminal) Draw(b *Buffer, color bool) error {
 	return t.writeLocked()
 }
 
+// drawLater runs on the timer's goroutine, where the caller's Guard cannot
+// see a panic: it restores the terminal itself before panicking on.
 func (t *Terminal) drawLater() {
+	defer func() {
+		if r := recover(); r != nil {
+			_ = t.Restore()
+			panic(r)
+		}
+	}()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.timer = nil

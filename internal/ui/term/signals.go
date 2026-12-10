@@ -1,10 +1,13 @@
 package term
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -117,11 +120,21 @@ func (t *Terminal) signalLoop(ctx context.Context, e *events, ch chan<- Event) {
 			t.redrawAll()
 			ev.Resize = true
 		case syscall.SIGTSTP:
-			_ = t.Stop()
-			continue // the SIGCONT that woke us is delivered next
+			if stopped, _ := t.stop(); stopped {
+				continue // the SIGCONT that woke us is delivered next
+			}
+			ev.Cont = true // not stopped: redraw all the same
 		case syscall.SIGCONT:
 			t.cont()
 			ev.Cont = true
+		case syscall.SIGINT:
+			if t.suspended() {
+				// A handoff child owns the terminal and shares our
+				// process group: its Ctrl-C is not ours.
+				continue
+			}
+			_ = t.Restore()
+			ev.Signal = s
 		default:
 			_ = t.Restore()
 			ev.Signal = s
@@ -216,14 +229,75 @@ func (t *Terminal) hangup(ctx context.Context, ch chan<- Event) {
 	t.send(ctx, ch, Event{Signal: syscall.SIGHUP})
 }
 
-// Stop is Ctrl-Z: it restores the terminal, stops the process group with
+// Stop is Ctrl-Z: it restores the terminal, stops the process with
 // SIGTSTP and, once continued, re-enters raw mode; the next Draw redraws
-// every row.
+// every row. In an orphaned process group (a tmux popup, whose shell leads
+// its own session) nobody could continue the process, so Stop changes
+// nothing but forcing a full redraw.
 func (t *Terminal) Stop() error {
-	if err := t.Suspend(); err != nil {
-		return err
+	_, err := t.stop()
+	return err
+}
+
+func (t *Terminal) stop() (bool, error) {
+	if !canStop() {
+		t.redrawAll()
+		return false, nil
 	}
-	return errors.Join(stopSelf(), t.Resume())
+	if err := t.Suspend(); err != nil {
+		return false, err
+	}
+	return true, errors.Join(stopSelf(), t.Resume())
+}
+
+// canStop reports whether a stopped process could be continued: its
+// process group must not be orphaned, that is some ancestor outside the
+// group (normally a job-control shell) must be in the same session. The
+// kernel discards SIGTSTP to an orphaned group anyway; this check also
+// keeps the SIGSTOP fallback from stopping a process for good. Only the
+// ancestor chain is walked, which is where a shell is.
+func canStop() bool {
+	pgrp := unix.Getpgrp()
+	sid, err := unix.Getsid(0)
+	if err != nil {
+		return false
+	}
+	pid := os.Getppid()
+	for i := 0; i < 64 && pid > 1; i++ {
+		pg, err := unix.Getpgid(pid)
+		if err != nil {
+			return false
+		}
+		if pg != pgrp {
+			s, err := unix.Getsid(pid)
+			return err == nil && s == sid
+		}
+		if pid = parentOf(pid); pid < 0 {
+			return false
+		}
+	}
+	return false
+}
+
+// parentOf returns the parent pid of pid from /proc, or -1.
+func parentOf(pid int) int {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return -1
+	}
+	i := bytes.LastIndexByte(b, ')') // the command name may contain spaces
+	if i < 0 {
+		return -1
+	}
+	f := strings.Fields(string(b[i+1:])) // state, ppid, …
+	if len(f) < 2 {
+		return -1
+	}
+	ppid, err := strconv.Atoi(f[1])
+	if err != nil {
+		return -1
+	}
+	return ppid
 }
 
 // Guard is deferred first by every caller of Open: on a panic it restores

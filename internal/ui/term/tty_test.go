@@ -46,6 +46,17 @@ func runChild(mode string) int {
 		}
 		panic("boom")
 	}
+	if mode == "drawpanic" {
+		if err := t.Draw(frame, true); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 3
+		}
+		bad := frame.Clone()
+		bad.Cells = bad.Cells[:3] // Diff indexes past the end
+		_ = t.Draw(bad, true)     // within the frame interval: drawn by the timer goroutine
+		time.Sleep(10 * time.Second)
+		return 4
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	events := t.Events(ctx)
@@ -99,13 +110,17 @@ func (s *syncBuffer) String() string {
 // process group (so its kill(0, SIGTSTP) stops only itself) and waits for
 // its first frame.
 func startChild(t *testing.T, mode string) *child {
+	return startChildAttr(t, mode, &syscall.SysProcAttr{Setpgid: true})
+}
+
+func startChildAttr(t *testing.T, mode string, attr *syscall.SysProcAttr) *child {
 	t.Helper()
 	master, slave := openPTY(t)
 	c := &child{log: readMaster(master), slave: slave, saved: getTermios(t, slave), stderr: &syncBuffer{}, done: make(chan struct{})}
 	c.cmd = exec.Command(os.Args[0], "-test.run=^$")
 	c.cmd.Env = append(os.Environ(), "TERM_TEST_CHILD="+mode, "TERM=xterm-256color", "GORACE=atexit_sleep_ms=0")
 	c.cmd.Stdin, c.cmd.Stdout, c.cmd.Stderr = slave, slave, c.stderr
-	c.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.cmd.SysProcAttr = attr
 	if err := c.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -242,6 +257,106 @@ func TestStopContRedraws(t *testing.T) {
 	if err := c.wait(t); err != nil {
 		t.Fatalf("child exit %v, stderr %q", err, c.stderr.String())
 	}
+}
+
+func TestRestoreOnTimerPanic(t *testing.T) {
+	c := startChild(t, "drawpanic")
+	err := c.wait(t)
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 2 {
+		t.Fatalf("child exit %v, stderr %q", err, c.stderr.String())
+	}
+	if !strings.Contains(c.stderr.String(), "panic: runtime error") {
+		t.Errorf("panic not re-raised: %q", c.stderr.String())
+	}
+	c.assertRestored(t, 0)
+}
+
+// An orphaned process group (here: a new session, as in a tmux popup
+// whose shell is the session leader) has no shell to continue it, so
+// SIGTSTP must not stop it: the UI keeps running and redraws.
+func TestStopOrphanedDoesNotStop(t *testing.T) {
+	if _, err := os.Stat("/proc/self/stat"); err != nil {
+		t.Skip("no /proc to observe a stopped process")
+	}
+	c := startChildAttr(t, "stop", &syscall.SysProcAttr{Setsid: true})
+	first := c.log.waitFor(t, "first frame", hasReady)
+	if err := c.cmd.Process.Signal(syscall.SIGTSTP); err != nil {
+		t.Fatal(err)
+	}
+	c.log.waitFor(t, "redraw instead of a stop", func(s string) bool {
+		return strings.Contains(s[len(first):], "READY")
+	})
+	time.Sleep(100 * time.Millisecond)
+	if st := procState(c.cmd.Process.Pid); st == 'T' {
+		t.Fatal("orphaned child stopped")
+	}
+	if strings.Contains(c.log.String()[len(first):], "\x1b[?1049l") {
+		t.Error("left the alt screen without stopping")
+	}
+	if err := c.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.wait(t); err != nil {
+		t.Fatalf("child exit %v, stderr %q", err, c.stderr.String())
+	}
+}
+
+func TestSuspendIgnoresSIGINTAndResumes(t *testing.T) {
+	master, slave := openPTY(t)
+	log := readMaster(master)
+	term, err := Open(slave, slave, func(string) string { return "xterm" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = term.Restore() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events := term.Events(ctx) // watches SIGINT, so the signal below cannot kill the test
+	if err := term.Suspend(); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Kill(os.Getpid(), unix.SIGINT); err != nil { // Ctrl-C in the handoff child
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	select {
+	case ev := <-events:
+		t.Fatalf("SIGINT during a handoff delivered %+v", ev)
+	default:
+	}
+	mark := len(log.String())
+	if err := term.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	log.waitFor(t, "re-entered", func(s string) bool { return strings.Contains(s[mark:], "\x1b[?1049h") })
+	if raw := getTermios(t, slave); raw.Lflag&unix.ICANON != 0 {
+		t.Error("not raw after Resume")
+	}
+	if _, err := master.Write([]byte("k")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-events:
+		if len(ev.Keys) != 1 || ev.Keys[0].Rune != 'k' {
+			t.Errorf("event %+v", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("not reading after Resume")
+	}
+	// Restore while suspended keeps Resume working: the terminal is
+	// already restored and the handoff may still come back.
+	if err := term.Suspend(); err != nil {
+		t.Fatal(err)
+	}
+	if err := term.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	mark = len(log.String())
+	if err := term.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	log.waitFor(t, "re-entered after Restore", func(s string) bool { return strings.Contains(s[mark:], "\x1b[?1049h") })
 }
 
 func TestOpenRefusesDumbAndNonTTY(t *testing.T) {

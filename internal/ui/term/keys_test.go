@@ -98,3 +98,37 @@ func TestDecoderPendingDeadline(t *testing.T) {
 		t.Fatalf("deadline %v %v", dl, ok)
 	}
 }
+
+func TestDecoderUnterminatedPasteTimesOut(t *testing.T) {
+	t0 := time.Unix(0, 0)
+	var d Decoder
+	if got := d.Feed([]byte("\x1b[200~ab\x1b[20"), t0); got != nil {
+		t.Fatalf("keys before the end %+v", got)
+	}
+	if dl, ok := d.Deadline(); !ok || !dl.Equal(t0.Add(PasteTimeout)) {
+		t.Fatalf("paste deadline %v %v", dl, ok)
+	}
+	if got := d.Flush(t0.Add(PasteTimeout / 2)); got != nil {
+		t.Fatalf("paste ended early: %+v", got)
+	}
+	got := d.Flush(t0.Add(PasteTimeout))
+	want := []Key{{Code: KeyPaste, Paste: "ab"}} // the cut-off escape is stripped by SafeLine
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	got = d.Feed([]byte("\x03q"), t0.Add(3*PasteTimeout))
+	want = []Key{{Code: KeyCtrlC}, {Code: KeyRune, Rune: 'q'}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the paste: got %+v, want %+v", got, want)
+	}
+
+	// A late Feed ends the stale paste itself, then decodes normally.
+	var e Decoder
+	e.Feed([]byte("\x1b[200~xy"), t0)
+	e.Feed([]byte("z"), t0.Add(PasteTimeout/2)) // still pasting: the idle clock restarts
+	got = e.Feed([]byte("\x03"), t0.Add(PasteTimeout/2+PasteTimeout))
+	want = []Key{{Code: KeyPaste, Paste: "xyz"}, {Code: KeyCtrlC}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("late feed: got %+v, want %+v", got, want)
+	}
+}

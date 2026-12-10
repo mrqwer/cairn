@@ -18,16 +18,17 @@ type kernelSigaction struct {
 	mask     uint64
 }
 
-// stopSelf stops the process group with SIGTSTP. Once os/signal has
-// watched SIGTSTP the Go runtime keeps its own handler, which would
-// swallow the signal, so the default action is put back for the kill and
-// the runtime's handler restored after it, when the process continues.
+// stopSelf stops the process with SIGTSTP. Once os/signal has watched
+// SIGTSTP the Go runtime keeps its own handler, which would swallow the
+// signal, so the default action is put back for the stop and the runtime's
+// handler restored after it, when the process continues.
 //
-// kill(2) to the group may pick another thread of this process to take the
-// stop and return first, which would re-enter raw mode before the shell
-// gets the terminal; the extra tgkill(2) to the calling thread makes the
-// stop happen before this function returns. The SIGCONT that ends the stop
-// discards whichever of the two is still pending.
+// The signal goes to the calling thread only (tgkill): a stop signal to one
+// thread stops the whole process, and the caller stops before the syscall
+// returns, so raw mode is never re-entered before the shell has the
+// terminal. kill(2) to the group could hand the stop to another thread and
+// return first, and a second signal sent after it would stop the process
+// again once it is continued.
 func stopSelf() error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -35,10 +36,7 @@ func stopSelf() error {
 	if _, _, e := unix.RawSyscall6(unix.SYS_RT_SIGACTION, uintptr(unix.SIGTSTP), uintptr(unsafe.Pointer(&dfl)), uintptr(unsafe.Pointer(&old)), unsafe.Sizeof(dfl.mask), 0, 0); e != 0 {
 		return e
 	}
-	err := unix.Kill(0, unix.SIGTSTP)
-	if err == nil {
-		err = unix.Tgkill(unix.Getpid(), unix.Gettid(), unix.SIGTSTP)
-	}
+	err := unix.Tgkill(unix.Getpid(), unix.Gettid(), unix.SIGTSTP)
 	_, _, _ = unix.RawSyscall6(unix.SYS_RT_SIGACTION, uintptr(unix.SIGTSTP), uintptr(unsafe.Pointer(&old)), 0, unsafe.Sizeof(old.mask), 0, 0)
 	return err
 }

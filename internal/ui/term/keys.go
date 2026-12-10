@@ -48,6 +48,11 @@ type Key struct {
 // before it counts as the Esc key.
 const EscTimeout = 25 * time.Millisecond
 
+// PasteTimeout ends a bracketed paste whose end marker never came: after
+// this long without input, what was collected is delivered as the paste
+// and decoding goes back to keys, so Ctrl-C works again.
+const PasteTimeout = 2 * time.Second
+
 const (
 	maxSeq   = 32      // an unfinished CSI longer than this is dropped
 	maxPaste = 1 << 20 // pasted bytes kept; the rest of a paste is dropped
@@ -71,7 +76,10 @@ type Decoder struct {
 // Feed decodes b, read at now, and returns the keys it completes.
 func (d *Decoder) Feed(b []byte, now time.Time) []Key {
 	var keys []Key
-	if len(d.buf) > 0 && !d.paste && now.Sub(d.since) >= EscTimeout {
+	switch {
+	case d.paste && now.Sub(d.since) >= PasteTimeout:
+		keys = d.endPaste()
+	case len(d.buf) > 0 && !d.paste && now.Sub(d.since) >= EscTimeout:
 		keys = d.expire()
 	}
 	if len(d.buf) == 0 {
@@ -80,7 +88,7 @@ func (d *Decoder) Feed(b []byte, now time.Time) []Key {
 	d.buf = append(d.buf, b...)
 	before := len(d.buf)
 	keys = append(keys, d.parse()...)
-	if len(d.buf) != before {
+	if len(d.buf) != before || d.paste { // a paste times out when idle
 		d.since = now
 	}
 	return keys
@@ -88,20 +96,35 @@ func (d *Decoder) Feed(b []byte, now time.Time) []Key {
 
 // Flush resolves a pending tail once it is EscTimeout old: a lone Esc is
 // the Esc key, Esc + '[' or 'O' is Alt with that rune, and an unfinished
-// rune is U+FFFD. It returns nil before then and inside a paste.
+// rune is U+FFFD. A paste without its end marker ends once it has been
+// idle for PasteTimeout. Before then Flush returns nil.
 func (d *Decoder) Flush(now time.Time) []Key {
-	if len(d.buf) == 0 || d.paste || now.Sub(d.since) < EscTimeout {
+	if dl, ok := d.Deadline(); !ok || now.Before(dl) {
 		return nil
+	}
+	if d.paste {
+		return d.endPaste()
 	}
 	return d.expire()
 }
 
 // Deadline reports when Flush will have something to resolve.
 func (d *Decoder) Deadline() (time.Time, bool) {
-	if len(d.buf) == 0 || d.paste {
-		return time.Time{}, false
+	switch {
+	case d.paste:
+		return d.since.Add(PasteTimeout), true
+	case len(d.buf) > 0:
+		return d.since.Add(EscTimeout), true
 	}
-	return d.since.Add(EscTimeout), true
+	return time.Time{}, false
+}
+
+// endPaste delivers an unterminated paste with what it collected.
+func (d *Decoder) endPaste() []Key {
+	d.addPaste(d.buf)
+	k := Key{Code: KeyPaste, Paste: ui.SafeLine(string(d.pbuf))}
+	d.buf, d.paste, d.pbuf = nil, false, nil
+	return []Key{k}
 }
 
 func (d *Decoder) expire() []Key {
@@ -265,9 +288,10 @@ func csiKey(params string, final byte) (Key, bool) {
 	return k, true
 }
 
+var ss3Codes = map[byte]KeyCode{'A': KeyUp, 'B': KeyDown, 'C': KeyRight, 'D': KeyLeft, 'H': KeyHome, 'F': KeyEnd, 'M': KeyEnter}
+
 func ss3Key(c byte) (Key, bool) {
-	codes := map[byte]KeyCode{'A': KeyUp, 'B': KeyDown, 'C': KeyRight, 'D': KeyLeft, 'H': KeyHome, 'F': KeyEnd, 'M': KeyEnter}
-	code, ok := codes[c]
+	code, ok := ss3Codes[c]
 	return Key{Code: code}, ok
 }
 
