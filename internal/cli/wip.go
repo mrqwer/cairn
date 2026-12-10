@@ -355,6 +355,9 @@ func newWipSnapshotCmd() *cobra.Command {
 					line += " " + o.Ref + " " + o.Commit[:12]
 				}
 				cmd.Println(line)
+				for _, d := range o.Dropped {
+					cmd.Printf("          dropped conflicting %s (tip kept until gc)\n", d)
+				}
 			}
 			return st.Save(wipFS, statePath)
 		},

@@ -255,6 +255,7 @@ type Outcome struct {
 	NewBytes int64    `json:"new_bytes,omitempty"`
 	Repo     string   `json:"repo"`
 	Busy     string   `json:"busy,omitempty"`
+	Dropped  []string `json:"dropped,omitempty"`
 	Error    string   `json:"error,omitempty"`
 }
 
@@ -314,6 +315,10 @@ func (s Snapshotter) Snapshot(ctx context.Context, r Repo, st *RepoState) (Outco
 	}
 	c := s.classify(r, paths)
 	out.Skipped = c.skipped
+	if capBytes > 0 && used+c.upper > capBytes {
+		// Files already held by the last snapshot are not new content.
+		c.upper -= s.alreadyHeld(ctx, r, st.LastTree, c.adds)
+	}
 	// The cap is checked on the file sizes (an upper bound of the new
 	// blobs) before update-index writes any object.
 	if capBytes > 0 && used+c.upper > capBytes {
@@ -342,7 +347,7 @@ func (s Snapshotter) Snapshot(ctx context.Context, r Repo, st *RepoState) (Outco
 		}
 		return out, nil
 	}
-	newBytes, err := s.newBytes(ctx, r, head, tree)
+	newBytes, err := s.newBytes(ctx, r, head, tree, st.LastTree)
 	if err != nil {
 		return out, err
 	}
@@ -363,7 +368,9 @@ func (s Snapshotter) Snapshot(ctx context.Context, r Repo, st *RepoState) (Outco
 		return out, err
 	}
 	out.Commit = strings.TrimSpace(string(cm))
-	if err := s.clearConflicts(ctx, r, out.Ref); err != nil {
+	dropped, err := s.clearConflicts(ctx, r, out.Ref)
+	out.Dropped = dropped
+	if err != nil {
 		return out, err
 	}
 	if _, err := s.Git.Run(ctx, r, nil, nil, "update-ref", "--create-reflog", "-m", "cairn wip", out.Ref, out.Commit); err != nil {
@@ -398,23 +405,28 @@ func (s Snapshotter) pruneLedger(st *RepoState, now time.Time) int64 {
 // from being created: a ref that is a directory prefix of it (a deleted
 // branch foo when foo/bar is snapshotted) or one below it. Nothing outside
 // refs/wip is ever touched.
-func (s Snapshotter) clearConflicts(ctx context.Context, r Repo, ref string) error {
+// It returns each deleted ref as "<ref> <tip>", so the caller can log the
+// tip and it stays findable while unreachable.
+func (s Snapshotter) clearConflicts(ctx context.Context, r Repo, ref string) ([]string, error) {
 	prefix := "refs/wip/" + r.WorktreeID
-	b, err := s.Git.Run(ctx, r, nil, nil, "for-each-ref", "--format=%(refname)", prefix)
+	b, err := s.Git.Run(ctx, r, nil, nil, "for-each-ref", "--format=%(refname) %(objectname)", prefix)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, x := range strings.Fields(string(b)) {
-		if x == ref || !strings.HasPrefix(x, prefix+"/") {
+	var dropped []string
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		x, tip, _ := strings.Cut(line, " ")
+		if x == "" || x == ref || !strings.HasPrefix(x, prefix+"/") {
 			continue
 		}
 		if strings.HasPrefix(ref, x+"/") || strings.HasPrefix(x, ref+"/") {
-			if _, err := s.Git.Run(ctx, r, nil, nil, "update-ref", "-d", x); err != nil {
-				return err
+			if _, err := s.Git.Run(ctx, r, nil, nil, "update-ref", "-d", x, tip); err != nil {
+				return dropped, err
 			}
+			dropped = append(dropped, x+" "+tip)
 		}
 	}
-	return nil
+	return dropped, nil
 }
 
 // message is "cairn wip <RFC3339>", plus the files left out for size.
@@ -508,6 +520,7 @@ type candidates struct {
 	stdin   []byte
 	skipped []string
 	upper   int64
+	adds    map[string]int64 // regular files to add and their sizes
 }
 
 // classify sorts the listed paths from their lstat alone: gone ones are
@@ -530,6 +543,12 @@ func (s Snapshotter) classify(r Repo, paths []string) candidates {
 			continue
 		default:
 			c.upper += fi.Size()
+			if fi.Mode().IsRegular() {
+				if c.adds == nil {
+					c.adds = map[string]int64{}
+				}
+				c.adds[p] = fi.Size()
+			}
 		}
 		c.stdin = append(append(c.stdin, p...), 0)
 	}
@@ -566,6 +585,55 @@ func (s Snapshotter) buildTree(ctx context.Context, r Repo, head HeadInfo, stdin
 	return strings.TrimSpace(string(t)), nil
 }
 
+type blob struct {
+	sha  string
+	size int64
+}
+
+// treeBlobs lists the regular-file blobs of tree by path; "" or an
+// unreadable tree gives none.
+func (s Snapshotter) treeBlobs(ctx context.Context, r Repo, tree string) map[string]blob {
+	if tree == "" {
+		return nil
+	}
+	b, err := s.Git.Run(ctx, r, nil, nil, "ls-tree", "-r", "-l", "-z", tree)
+	if err != nil {
+		return nil
+	}
+	out := map[string]blob{}
+	for _, line := range strings.Split(string(b), "\x00") {
+		meta, p, ok := strings.Cut(line, "\t")
+		f := strings.Fields(meta)
+		if !ok || len(f) != 4 || f[1] != "blob" {
+			continue
+		}
+		n, err := strconv.ParseInt(f[3], 10, 64)
+		if err == nil {
+			out[p] = blob{sha: f[2], size: n}
+		}
+	}
+	return out
+}
+
+// alreadyHeld returns the bytes of adds whose content is the blob at the
+// same path in lastTree: same size first, then `git hash-object` (which
+// writes nothing) on those candidates only.
+func (s Snapshotter) alreadyHeld(ctx context.Context, r Repo, lastTree string, adds map[string]int64) int64 {
+	last := s.treeBlobs(ctx, r, lastTree)
+	var held int64
+	for p, size := range adds {
+		b, ok := last[p]
+		if !ok || b.size != size {
+			continue
+		}
+		h, err := s.Git.Run(ctx, r, nil, nil, "hash-object", "--", p)
+		if err == nil && strings.TrimSpace(string(h)) == b.sha {
+			held += size
+		}
+	}
+	return held
+}
+
 // tempIndex returns a fresh index path in <RuntimeDir>/cairn/wip (0700)
 // and a cleanup removing it and its lock. Without a runtime directory it
 // uses a private temp directory.
@@ -593,8 +661,12 @@ func (s Snapshotter) tempIndex() (string, func(), error) {
 
 // newBytes sums the sizes of the blobs tree adds or changes versus HEAD
 // (every blob when unborn).
-func (s Snapshotter) newBytes(ctx context.Context, r Repo, head HeadInfo, tree string) (int64, error) {
+func (s Snapshotter) newBytes(ctx context.Context, r Repo, head HeadInfo, tree, lastTree string) (int64, error) {
 	seen := map[string]bool{}
+	// Blobs of the last snapshot are stored already: not new.
+	for _, b := range s.treeBlobs(ctx, r, lastTree) {
+		seen[b.sha] = true
+	}
 	var shas []string
 	add := func(mode, sha string) {
 		if (mode == "100644" || mode == "100755") && !seen[sha] {
@@ -802,6 +874,10 @@ func RunAll(ctx context.Context, s Snapshotter, repos []Repo, st *State, log eve
 			if out.Result == ResultCapped && !wasCapped {
 				record(events.KindWIPCap, map[string]any{"repo": r.WorkTree, "new_bytes": out.NewBytes, "size_cap": s.Cfg.SizeCap.Bytes})
 			}
+		}
+		for _, d := range out.Dropped {
+			ref, tip, _ := strings.Cut(d, " ")
+			record(events.KindWIPSnapshot, map[string]any{"repo": r.WorkTree, "result": "dropped-ref", "ref": ref, "tip": tip})
 		}
 		st.Repos[r.WorkTree] = rs
 		counts[out.Result]++

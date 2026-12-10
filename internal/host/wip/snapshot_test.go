@@ -343,9 +343,9 @@ func TestReflogExpireCalledWithSpecValue(t *testing.T) {
 		key("rev-parse", "-q", "--verify", "HEAD^{commit}"):                            {Out: []byte(head + "\n")},
 		key("read-tree", head):                                                         {},
 		key("update-index", "--add", "--remove", "-z", "--stdin"):                      {},
-		key("write-tree"):                                           {Out: []byte("2222222222222222222222222222222222222222\n")},
-		key("rev-parse", head+"^{tree}"):                            {Out: []byte("4444444444444444444444444444444444444444\n")},
-		key("for-each-ref", "--format=%(refname)", "refs/wip/main"): {},
+		key("write-tree"):                {Out: []byte("2222222222222222222222222222222222222222\n")},
+		key("rev-parse", head+"^{tree}"): {Out: []byte("4444444444444444444444444444444444444444\n")},
+		key("for-each-ref", "--format=%(refname) %(objectname)", "refs/wip/main"):                                                           {},
 		key("diff-tree", "-r", "-z", "--no-renames", head, "2222222222222222222222222222222222222222"):                                      {},
 		key("commit-tree", "--no-gpg-sign", "2222222222222222222222222222222222222222", "-p", head, "-m", "cairn wip 2026-12-10T12:01:00Z"): {Out: []byte("3333333333333333333333333333333333333333\n")},
 		key("update-ref", "--create-reflog", "-m", "cairn wip", "refs/wip/main/main", "3333333333333333333333333333333333333333"):           {},
@@ -592,9 +592,26 @@ func TestDFConflictStaleWipRef(t *testing.T) {
 	g("branch", "-D", "foo")
 	g("checkout", "-q", "-b", "foo/bar")
 	heads := g("for-each-ref", "refs/heads")
-	out := snap(t, s, r, &RepoState{})
+	oldTip := strings.TrimSpace(g("rev-parse", "refs/wip/main/foo"))
+	st := &State{}
+	log := events.Log{Root: fsx.Root{Dir: "/"}, Path: filepath.Join(t.TempDir(), "events.jsonl")}
+	outs := RunAll(context.Background(), s, []Repo{r}, st, log, 50, nil)
+	out := outs[0]
 	if out.Result != "snapshot" || out.Ref != "refs/wip/main/foo/bar" {
 		t.Fatalf("%+v", out)
+	}
+	if !slices.Equal(out.Dropped, []string{"refs/wip/main/foo " + oldTip}) {
+		t.Fatalf("dropped %v", out.Dropped)
+	}
+	evs, _, _ := log.ReadFrom(0)
+	found := false
+	for _, e := range evs {
+		if e.Data["result"] == "dropped-ref" && e.Data["ref"] == "refs/wip/main/foo" && e.Data["tip"] == oldTip {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no dropped-ref event: %+v", evs)
 	}
 	if refs := refList(t, g); !slices.Equal(refs, []string{"refs/wip/main/foo/bar"}) {
 		t.Fatalf("refs %v", refs)
@@ -651,5 +668,29 @@ func TestRunDeadlineBelowUnitTimeout(t *testing.T) {
 func TestLiteralPathspecEnv(t *testing.T) {
 	if !slices.Contains(gitEnv, "GIT_LITERAL_PATHSPECS=1") {
 		t.Fatal(gitEnv)
+	}
+}
+
+func TestCapCountsOnlyNewContent(t *testing.T) {
+	r, _ := newRepo(t, repoOpts{})
+	s := testSnapshotter(t)
+	s.Cfg.SizeCap = config.Size{Bytes: 2 << 20}
+	write(t, filepath.Join(r.WorkTree, "big.bin"), strings.Repeat("b", 1536<<10))
+	st := &RepoState{}
+	if out := snap(t, s, r, st); out.Result != "snapshot" {
+		t.Fatalf("first %+v", out)
+	}
+	for i, line := range []string{"edit one\n", "edit two\n", "edit three\n"} {
+		write(t, filepath.Join(r.WorkTree, "a.txt"), line)
+		if out := snap(t, s, r, st); out.Result != "snapshot" {
+			t.Fatalf("edit %d: %+v ledger %+v", i, out, st.Ledger)
+		}
+	}
+	var total int64
+	for _, e := range st.Ledger {
+		total += e.Bytes
+	}
+	if total >= 2<<20 {
+		t.Fatalf("ledger counts big.bin again: %d", total)
 	}
 }
