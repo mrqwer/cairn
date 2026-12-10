@@ -323,7 +323,7 @@ func sudoApplyRoot(ctx context.Context, cmd *cobra.Command, self, mode string, y
 func newHostCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "host", Short: "Manage host settings"}
 	cmd.AddCommand(newHostPlanCmd(), newHostApplyCmd(), newHostUninstallCmd(), newHostRepairCmd(),
-		newHostApplyRootCmd(), newSleepCheckCmd(), newRecordSleepCmd(), newBootCheckCmd(), newNotifyCmd())
+		newHostApplyRootCmd(), newSleepCheckCmd(), newRecordSleepCmd(), newBootCheckCmd(), newNotifyCmd(), newDiskCleanCmd())
 	return cmd
 }
 

@@ -1,0 +1,31 @@
+{
+  "run": false,
+  "steps": [
+    {
+      "rule": "containers.build-cache",
+      "desc": "docker build cache older than 336h",
+      "cmd": [
+        "docker",
+        "builder",
+        "prune",
+        "--force",
+        "--filter",
+        "until=336h"
+      ],
+      "bytes": 0
+    },
+    {
+      "rule": "containers.images-dangling",
+      "desc": "docker dangling images",
+      "cmd": [
+        "docker",
+        "image",
+        "prune",
+        "--force"
+      ],
+      "bytes": 0
+    }
+  ],
+  "skipped": [],
+  "total_bytes": 0
+}

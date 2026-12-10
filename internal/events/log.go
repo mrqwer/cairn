@@ -23,6 +23,15 @@ const (
 	KindSleepFallback       = "sleep.fallback"
 	KindBootLostDuringSleep = "boot.lost-during-sleep"
 	KindRebootRequired      = "kernel.reboot-required"
+
+	// Host hygiene jobs. Data always carries "result" (ok, skipped or
+	// failed), plus "reason", "bytes_freed", "target" and "repo" as relevant.
+	KindDiskClean    = "disk.clean"
+	KindDiskWatch    = "disk.watch"
+	KindBackupRun    = "backup.run"
+	KindBackupVerify = "backup.verify"
+	KindWIPSnapshot  = "wip.snapshot"
+	KindWIPCap       = "wip.cap"
 )
 
 const bootIDPath = "/proc/sys/kernel/random/boot_id"

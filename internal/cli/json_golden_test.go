@@ -300,6 +300,7 @@ func jsonCases() []jsonCase {
 		}},
 		{name: "history_show", args: []string{"history", "show", "000003", "--json"}},
 		{name: "host_plan", args: []string{"host", "plan", "--json"}, setup: jsonHostStubs},
+		{name: "host_disk-clean", args: []string{"host", "disk-clean", "--json"}, setup: jsonDiskStubs},
 		{name: "project_ls", args: []string{"project", "ls", "--all", "--json"}},
 		{name: "capture_list", args: []string{"capture", "--list", "--json"}},
 		{name: "tmux_service_status", args: []string{"tmux", "service", "status", "--json"}, setup: func(t *testing.T, f *jsonFix) {
@@ -399,6 +400,21 @@ func jsonGitTask(t *testing.T, f *jsonFix) {
 			t.Fatal(err)
 		}
 		writeFile(t, task.Path(testDirs(t), tk.ID), string(b))
+	}
+}
+
+// jsonDiskStubs gives disk-clean a working docker through a fake runner,
+// so its dry run plans the container rules and runs only docker info.
+func jsonDiskStubs(t *testing.T, _ *jsonFix) {
+	t.Helper()
+	oldR, oldL := diskRunner, diskLookPath
+	t.Cleanup(func() { diskRunner, diskLookPath = oldR, oldL })
+	diskRunner = &execx.FakeRunner{Responses: map[string]execx.Response{"docker info": {}}}
+	diskLookPath = func(n string) (string, error) {
+		if n == "docker" {
+			return "/usr/bin/docker", nil
+		}
+		return "", errors.New("not found")
 	}
 }
 
