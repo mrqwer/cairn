@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -198,6 +199,27 @@ func TestOpenInsideTmuxSwitchesClient(t *testing.T) {
 	mustRun(t, "", "--socket", "lab", "open", "demo")
 	if fd.called("New") || !fd.called(want) || fd.called("exec") {
 		t.Fatalf("second open: %v", fd.calls)
+	}
+}
+
+// From a pane of a session no client is attached to (a detached session,
+// a cairn ui popup gone headless), switch-client has no current client:
+// the session is there, so the command succeeds and prints how to attach.
+func TestOpenWithoutCurrentClientPrintsAttach(t *testing.T) {
+	dir, fd := wsTestEnv(t)
+	t.Setenv("TMUX", "/tmp/tmux-0/lab,1,0")
+	t.Setenv("TMUX_PANE", "%0")
+	fd.socketPath = "/tmp/tmux-0/lab"
+	fd.switchErr = errors.New("tmux switch-client: exit status 1: no current client")
+	addProject(t, "demo", dir)
+	out, err := runHost(t, "", "--socket", "lab", "open", "demo")
+	if err != nil || !strings.Contains(out, "attach with: tmux -L lab attach -t =demo") {
+		t.Fatalf("open: %v\n%s", err, out)
+	}
+	// Any other switch failure is still an error.
+	fd.switchErr = errors.New("tmux switch-client: exit status 1: can't find session")
+	if _, err := runHost(t, "", "--socket", "lab", "open", "demo"); err == nil {
+		t.Fatal("a failed switch succeeded")
 	}
 }
 

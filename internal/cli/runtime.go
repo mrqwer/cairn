@@ -499,7 +499,13 @@ func switchOrAttach(cmd *cobra.Command, drv wsDriver, socket, session, sid strin
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "you are inside another tmux server (%s); run: %s\n", here, attachLine(socket, session))
 			return &ExitError{Code: 1}
 		}
-		return drv.SwitchClientHere(ctx, sid, os.Getenv("TMUX"), os.Getenv("TMUX_PANE"))
+		err = drv.SwitchClientHere(ctx, sid, os.Getenv("TMUX"), os.Getenv("TMUX_PANE"))
+		if err != nil && strings.Contains(err.Error(), "no current client") {
+			// A pane no client is attached to: the session is ready,
+			// the user attaches by hand.
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "attach with: %s\n", attachLine(socket, session))
+		}
+		return err
 	}
 	if !attachTTY() {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "attach with: %s\n", attachLine(socket, session))
