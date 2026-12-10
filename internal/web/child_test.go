@@ -18,6 +18,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/cli"
 	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/internal/view/viewtest"
 )
 
 // The cairn that web action tests run is this test binary re-run with
@@ -79,6 +80,17 @@ func fakeCairn() int {
 	case "token":
 		fmt.Println("token=" + "gh" + "p_" + strings.Repeat("Ab1", 12))
 		fmt.Println("\x1b[31mred\x1b[0m plain")
+		return 0
+	case "corpus":
+		// A hostile tool's output: the corpus secret, whole and split by
+		// an escape, and the content corpus.
+		sec := viewtest.Secret()
+		fmt.Println("token " + sec)
+		fmt.Println("split " + sec[:2] + "\x1b[1m" + sec[2:])
+		fmt.Println("args --password " + viewtest.ArgSecret)
+		for _, h := range viewtest.HostileStrings() {
+			fmt.Println(h)
+		}
 		return 0
 	case "wait-int":
 		ints := make(chan os.Signal, 1)

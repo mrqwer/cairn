@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,13 +22,20 @@ import (
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
-// Tmux is a fake tmux client: Snap, or Err.
+// Tmux is a fake tmux client: Snap, or Err. It counts its snapshots.
 type Tmux struct {
-	Snap tmux.Snapshot
-	Err  error
+	Snap  tmux.Snapshot
+	Err   error
+	snaps atomic.Int64
 }
 
-func (f *Tmux) Snapshot(context.Context) (tmux.Snapshot, error) { return f.Snap, f.Err }
+func (f *Tmux) Snapshot(context.Context) (tmux.Snapshot, error) {
+	f.snaps.Add(1)
+	return f.Snap, f.Err
+}
+
+// Snapshots is how often Snapshot was called.
+func (f *Tmux) Snapshots() int { return int(f.snaps.Load()) }
 
 // PaneIdle reports every pane idle.
 func (f *Tmux) PaneIdle(int) (bool, error) { return true, nil }
