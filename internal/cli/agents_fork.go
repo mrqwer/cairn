@@ -53,9 +53,6 @@ func newAgentsForkCmd() *cobra.Command {
 			case parent.Project == "":
 				return fmt.Errorf("%s has no project; resume it in one first (cairn agents resume %s --cwd <dir>)", title, parent.ID)
 			}
-			if err := checkConvName(name, true); err != nil {
-				return err
-			}
 			if err := checkProfileFlag(profileName); err != nil {
 				return err
 			}
@@ -92,8 +89,15 @@ func newAgentsForkCmd() *cobra.Command {
 			if a.Capabilities.PreassignID {
 				c.NativeID = agents.NewNativeID()
 			}
-			if c.Name == "" {
+			switch {
+			case c.Name != "":
+			case parent.Name != "":
 				c.Name = parent.Name + "-fork-" + strings.ToLower(c.ID[len(c.ID)-4:])
+			default: // as agents new names an unnamed conversation
+				c.Name = a.Name + "-" + strings.ToLower(c.ID[len(c.ID)-6:])
+			}
+			if err := checkConvName(c.Name, false); err != nil {
+				return err
 			}
 			if err := e.store.Put(c); err != nil {
 				return err
@@ -127,7 +131,7 @@ func newAgentsForkCmd() *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&name, "name", "", "name of the fork (default: <name>-fork-<id suffix>)")
+	f.StringVar(&name, "name", "", "name of the fork (default: <name>-fork-<id suffix>, or <tool>-<id suffix> for an unnamed one)")
 	f.StringVar(&profileName, "profile", "", "profile (default: the forked conversation's)")
 	f.BoolVar(&now, "now", false, "start the fork at once instead of on first attach")
 	return cmd

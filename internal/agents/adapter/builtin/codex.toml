@@ -24,7 +24,7 @@ discovery = "dir-diff"
 [commands]
 start = ["codex", "{profile_args...}"]
 resume = ["codex", "resume", "{native_id}", "{profile_args...}"]
-fork = ["codex", "fork", "{id}", "{profile_args...}"]
+fork = ["codex", "fork", "{profile_args...}", "--", "{id}"]
 
 [profile_flags]
 model = ["--model", "{value}"]

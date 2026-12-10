@@ -373,7 +373,7 @@ func TestBuildForkCodex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(argv, []string{"codex", "fork", parentUUID}) || disc == nil || disc.Mode != "dir-diff" {
+	if !slices.Equal(argv, []string{"codex", "fork", "--", parentUUID}) || disc == nil || disc.Mode != "dir-diff" {
 		t.Fatalf("argv %q disc %+v", argv, disc)
 	}
 }
@@ -388,5 +388,18 @@ func TestBuildForkRefuses(t *testing.T) {
 	c = conv.Conversation{ID: "01JY", Tool: "claude", NativeID: uuid, ForkedFrom: "01JX", ForkedFromNative: "-rf"}
 	if _, _, err := agents.BuildFork(cl, c, nil); err == nil {
 		t.Fatal("an unusable parent id must be refused")
+	}
+}
+
+// Review 2: the original's id is a positional argument after "--".
+func TestBuildForkCodexEndOfOptions(t *testing.T) {
+	a := builtin(t, "codex")
+	c := conv.Conversation{ID: "01JY", Tool: "codex", ForkedFrom: "01JX", ForkedFromNative: parentUUID}
+	argv, _, err := agents.BuildFork(a, c, []string{"--model", "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(argv, []string{"codex", "fork", "--model", "m", "--", parentUUID}) {
+		t.Fatalf("argv %q", argv)
 	}
 }

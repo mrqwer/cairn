@@ -130,3 +130,27 @@ func TestForkRecordsLineage(t *testing.T) {
 		t.Fatalf("second fork: %d records", len(l))
 	}
 }
+
+// Review 2: an unnamed original (an imported one) gives the fork the
+// <tool>-<id suffix> name agents new uses, never one starting with "-".
+func TestForkDefaultNameOfUnnamedParent(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	writeForkAdapter(t, dir)
+	p := forkParent(t, dir, "forky", forkParentNative)
+	if _, err := testStore(dir).Update(p.ID, func(r *conv.Conversation) error { r.Name = ""; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	mustRun(t, "", "agents", "fork", p.ID)
+	l, _ := testStore(dir).List(conv.Filter{})
+	for _, c := range l {
+		if c.ID == p.ID {
+			continue
+		}
+		if want := "forky-" + strings.ToLower(c.ID[len(c.ID)-6:]); c.Name != want {
+			t.Fatalf("fork name %q, want %q", c.Name, want)
+		}
+	}
+	if _, err := runHost(t, "", "agents", "fork", p.ID, "--name", "-x"); err == nil {
+		t.Fatal("a name starting with - accepted")
+	}
+}
