@@ -2,6 +2,7 @@ package web
 
 import (
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -200,5 +201,14 @@ func TestRuntimeLockExcludes(t *testing.T) {
 	fi, err := os.Stat(filepath.Join(d.Runtime, "web.lock"))
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("lock file %v %v", fi, err)
+	}
+}
+
+// The Live probe carries the bearer token, so it must ignore HTTP_PROXY.
+func TestLiveProbeIgnoresProxy(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	tr, ok := probeClient().Transport.(*http.Transport)
+	if !ok || tr.Proxy != nil {
+		t.Fatal("probe client may use a proxy")
 	}
 }

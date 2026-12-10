@@ -128,14 +128,23 @@ func (ri RuntimeInfo) Live() bool {
 		return false
 	}
 	req.Header.Set("Authorization", "Bearer "+ri.Token)
-	client := &http.Client{Timeout: liveProbe, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
+	resp, err := probeClient().Do(req)
 	if err != nil {
 		return false
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBody))
 	_ = resp.Body.Close()
 	return resp.StatusCode == http.StatusOK && resp.Header.Get("Content-Security-Policy") == csp
+}
+
+// probeClient never goes through a proxy: HTTP_PROXY would otherwise get
+// the bearer token for a server on a non-loopback --listen address.
+func probeClient() *http.Client {
+	return &http.Client{
+		Timeout:       liveProbe,
+		Transport:     &http.Transport{Proxy: nil},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 // LockRuntime takes an exclusive lock on <runtime>/web.lock (waiting for
