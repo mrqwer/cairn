@@ -1,0 +1,2 @@
+- Run the tests before saying a change is done.
+- Keep commits small; one change per commit.

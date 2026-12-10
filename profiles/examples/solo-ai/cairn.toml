@@ -1,0 +1,13 @@
+# Solo developer with AI agents: tasks in worktrees, pull requests through gh,
+# at most three agents running at once, hub items rendered for claude and codex.
+# Everything not set here uses the defaults (cairn config explain <key>).
+
+[tasks]
+default_isolation = "worktree"
+pr_tool = "gh"
+
+[agents]
+max_running = 3
+
+[confighub]
+tools = ["claude", "codex"]

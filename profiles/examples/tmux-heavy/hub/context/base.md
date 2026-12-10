@@ -1,0 +1,3 @@
+- Answer in the language of the question; code comments in English.
+- Run the project's tests before saying a change is done.
+- Never commit secrets; never run destructive git commands without asking.

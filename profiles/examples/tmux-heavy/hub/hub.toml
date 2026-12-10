@@ -1,0 +1,9 @@
+# Shared instructions and MCP servers for claude, codex and agy.
+# Start from what the tools already have: `cairn config adopt` copies it here.
+version = 1
+
+[context.base]
+
+[mcp.cairn-knowledge]
+command = "cairn"
+args = ["knowledge", "mcp"]

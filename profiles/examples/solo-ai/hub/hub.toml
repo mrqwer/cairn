@@ -1,0 +1,8 @@
+# One source for the AI tools' settings. Nothing is written until `cairn config apply`.
+version = 1
+
+[context.base]               # context/base.md, one managed block in each tool's context file
+
+[mcp.cairn-knowledge]        # gives the agents your knowledge notes (read-only)
+command = "cairn"
+args = ["knowledge", "mcp"]

@@ -1,0 +1,22 @@
+# deep: long design or refactoring work; quick: small edits and questions.
+[profiles.deep]
+effort = "high"
+
+[profiles.deep.claude]
+model = "opus"
+permission_mode = "default"
+
+[profiles.deep.codex]
+permission_mode = "on-request"
+sandbox = "workspace-write"
+
+[profiles.quick]
+effort = "low"
+
+[profiles.quick.claude]
+model = "sonnet"
+permission_mode = "acceptEdits"
+
+[profiles.quick.codex]
+permission_mode = "on-request"
+sandbox = "workspace-write"

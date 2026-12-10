@@ -1,0 +1,25 @@
+# Lines to add to your own ~/.tmux.conf (cairn never edits it). Each replaces a
+# hand-made popup or script; keys without a cairn equivalent stay as they are.
+# Reload with: tmux source-file ~/.tmux.conf
+
+# Alt-p: pick a project and switch to it (was a fzf project switcher script).
+bind -n M-p display-popup -E -w 85% -h 85% "cairn ui --screen workspaces"
+# Alt-n: the notes of the current project (was an "open project note" script).
+bind -n M-n display-popup -E -w 85% -h 85% -d "#{pane_current_path}" "cairn ui --screen knowledge"
+# Alt-u / Alt-c / Alt-i: a new agent in this project's agents window (was one tmux session per tool).
+bind -n M-u run-shell -b -c "#{pane_current_path}" "cairn agents new claude --now"
+bind -n M-c run-shell -b -c "#{pane_current_path}" "cairn agents new codex --now"
+bind -n M-i run-shell -b -c "#{pane_current_path}" "cairn agents new agy --now"
+# Alt-f: find and resume any conversation (was a cross-tool session picker script).
+bind -n M-f display-popup -E -w 90% -h 85% "cairn ui --screen tasks"
+# Alt-q: token use and estimated cost (was a usage report script).
+bind -n M-q display-popup -E -w 70% -h 60% "cairn agents usage --by project | less -R"
+# Status line: who is waiting or working (was a usage script in status-right).
+set -g status-right "#(cairn status --tmux) "
+# prefix C: the cairn terminal UI (cairn ui --tmux-binding prints this line).
+bind-key C display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui"
+
+# Unchanged, no cairn equivalent: Alt-g lazygit, Alt-t scratch shell, Alt-l pane to lnav,
+# C-g pane history search, C-h/j/k/l vim-tmux-navigator, copy mode, theme.
+# Remove after `cairn tmux service` restores your projects: tmux-resurrect, tmux-continuum
+# and their save/restore scripts (cairn up rebuilds sessions from config).

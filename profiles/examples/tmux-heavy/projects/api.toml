@@ -1,0 +1,37 @@
+# A Go service: code, the server, its logs, and agents.
+id = "api"
+name = "api"
+root = "~/projects/api"
+tags = ["go", "service"]
+
+[agents]
+default_profile = "deep"
+
+[[windows]]
+key = "code"
+name = "code"
+
+  [[windows.panes]]
+  role = "editor"
+  run = ["nvim"]
+
+  [[windows.panes]]
+  split = "h"
+  size = 35
+
+[[windows]]
+key = "server"
+name = "server"
+
+  [[windows.panes]]
+  role = "service"
+  run = ["go", "run", "./cmd/server"]
+
+  [[windows.panes]]
+  split = "v"
+  size = 40
+  title = "logs"
+
+[[windows]]
+key = "agents"
+name = "agents"
