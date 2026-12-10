@@ -206,7 +206,7 @@ func agySteps(r io.Reader) (steps []agyStep, skipped int, err error) {
 	return steps, skipped, nil
 }
 
-// mergeAgySteps is the union of two step lists in time order, each step
+// mergeAgySteps is the union of two step lists in time then step order, each step
 // once, its uncut copy preferred.
 func mergeAgySteps(a, b []agyStep) []agyStep {
 	pos := map[string]int{}
@@ -228,7 +228,12 @@ func mergeAgySteps(a, b []agyStep) []agyStep {
 			out = append(out, s)
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt < out[j].CreatedAt })
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt < out[j].CreatedAt
+		}
+		return *out[i].Index < *out[j].Index // created_at has whole seconds
+	})
 	return out
 }
 

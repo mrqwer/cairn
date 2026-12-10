@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -263,5 +264,27 @@ func TestIndexAgyNoticesFullTranscriptChange(t *testing.T) {
 	}
 	if hits, _ := e.ix.Search("quokka", conv.Filter{}, 10); len(hits) != 1 {
 		t.Fatalf("hits %+v", hits)
+	}
+}
+
+// Steps with one created_at (second resolution) keep their step order
+// whichever file they come from.
+func TestParseAgyTiesOrderedByStep(t *testing.T) {
+	logs := filepath.Join(t.TempDir(), "logs")
+	if err := os.MkdirAll(logs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	step := func(i int, text string) string {
+		return `{"step_index":` + strconv.Itoa(i) + `,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-10-01T09:00:00Z","content":"<USER_REQUEST>` + text + `</USER_REQUEST>"}` + "\n"
+	}
+	if err := os.WriteFile(filepath.Join(logs, "transcript_full.jsonl"), []byte(step(3, "third")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	main := filepath.Join(logs, "transcript.jsonl")
+	if err := os.WriteFile(main, []byte(step(2, "second")+step(1, "first")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := messageLines(parseAgyFile(t, main)); got != "user: first\nuser: second\nuser: third" {
+		t.Fatalf("order:\n%s", got)
 	}
 }
