@@ -53,7 +53,7 @@ func printAgentsStatus(w io.Writer, st view.AgentsStatus) {
 		if name == "" {
 			name = c.ID
 		}
-		_, _ = fmt.Fprintf(w, "  waiting  %s %s %s\n", ui.Pad(name, 24), ui.Pad(c.Project, 12), c.Reason)
+		_, _ = fmt.Fprintf(w, "  waiting  %s %s %s\n", ui.Pad(ui.SafeLine(name), 24), ui.Pad(ui.SafeLine(c.Project), 12), ui.SafeLine(c.Reason))
 	}
 	for _, c := range st.Risky {
 		name := c.Name
