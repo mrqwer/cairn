@@ -25,10 +25,15 @@ type Adapter struct {
 	// sandbox, as "--flag", "--flag value", "-f value" or "-c key=value"
 	// (matched in every spelling); a profile or command using one needs
 	// i_understand_the_risk in the project.
-	RiskyFlags []string   `toml:"risky_flags"`
-	Env        Env        `toml:"env"`
-	History    History    `toml:"history"`
-	Hooks      HookConfig `toml:"hooks"`
+	RiskyFlags []string `toml:"risky_flags"`
+	Env        Env      `toml:"env"`
+	History    History  `toml:"history"`
+	// StateFile ("~/" is the home directory) is a JSON object mapping a
+	// directory to the id of the tool's newest conversation there; with
+	// discovery state-file a launch's id is the entry of its directory
+	// that changed since the launch.
+	StateFile string     `toml:"state_file"`
+	Hooks     HookConfig `toml:"hooks"`
 	// ProbeFlags are help commands (each must contain --help, -h or help)
 	// whose output `cairn agents doctor` searches for the flags and
 	// subcommands the commands use; the first is the top-level help, where

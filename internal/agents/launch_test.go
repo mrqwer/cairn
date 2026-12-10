@@ -241,3 +241,33 @@ func TestBuildResumeAgy(t *testing.T) {
 		t.Fatalf("argv %q", argv)
 	}
 }
+
+// A directory whose cache entry did not change since the snapshot (agy
+// started elsewhere, or not yet) gives no id.
+func TestDiscoverStateFileNeedsNewEntry(t *testing.T) {
+	home := t.TempDir()
+	root := fsx.Root{Dir: "/"}
+	a := builtin(t, "agy")
+	cache := filepath.Join(home, ".gemini/antigravity-cli/cache/last_conversations.json")
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := "11111111-1111-4111-8111-111111111111"
+	if err := os.WriteFile(cache, []byte(`{"/home/u/demo":"`+old+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := agents.TakeSnapshot(context.Background(), root, a, nil, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agents.Discover(context.Background(), root, a, nil, before, time.Now(), "/home/u/demo"); !errors.Is(err, agents.ErrNotDiscovered) {
+		t.Fatalf("unchanged entry: %v", err)
+	}
+	if err := os.WriteFile(cache, []byte(`{"/home/u/demo":"`+uuid+`","/x":"-bad"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id, err := agents.Discover(context.Background(), root, a, nil, before, time.Now(), "/home/u/demo")
+	if err != nil || id != uuid {
+		t.Fatalf("id %q err %v", id, err)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -155,6 +156,9 @@ type Snapshot struct {
 	Pattern string          // dir-diff and state-file: the expanded glob
 	Paths   map[string]bool // dir-diff and state-file
 	IDs     map[string]bool // list
+	// State is the state file's directory -> id map (state-file with
+	// adapter.StateFile).
+	State map[string]string
 }
 
 // Discovery errors.
@@ -180,6 +184,11 @@ func locatorGlob(a adapter.Adapter, home string) (string, error) {
 // launching; run is used by the list mode, home expands "~/" in locators.
 func TakeSnapshot(ctx context.Context, root fsx.Root, a adapter.Adapter, run execx.Runner, home string) (Snapshot, error) {
 	s := Snapshot{Mode: a.Capabilities.Discovery}
+	if s.Mode == "state-file" && a.StateFile != "" {
+		s.Pattern = expandHome(a.StateFile, home)
+		s.State = readStateFile(root.Path(s.Pattern))
+		return s, nil
+	}
 	switch s.Mode {
 	case "dir-diff", "state-file":
 		pat, err := locatorGlob(a, home)
@@ -219,6 +228,17 @@ func Discover(ctx context.Context, root fsx.Root, a adapter.Adapter, run execx.R
 	// Allow for coarse file timestamps.
 	since := started.Add(-time.Second)
 	var cands []string
+	if before.State != nil {
+		cwd = filepath.Clean(cwd)
+		id := readStateFile(root.Path(before.Pattern))[cwd]
+		if cwd == "." || id == "" || id == before.State[cwd] {
+			return "", ErrNotDiscovered
+		}
+		if !ValidNativeID(id) {
+			return "", fmt.Errorf("state file names an unusable id %q", id)
+		}
+		return id, nil
+	}
 	switch before.Mode {
 	case "dir-diff", "state-file":
 		ms, err := filepath.Glob(root.Path(before.Pattern))
@@ -266,6 +286,34 @@ func Discover(ctx context.Context, root fsx.Root, a adapter.Adapter, run execx.R
 		return cands[0], nil
 	}
 	return "", fmt.Errorf("%w: %s", ErrAmbiguous, strings.Join(cands, ", "))
+}
+
+func expandHome(p, home string) string {
+	if strings.HasPrefix(p, "~/") {
+		return filepath.Join(home, p[2:])
+	}
+	return p
+}
+
+// readStateFile reads a directory -> id JSON object; a missing or
+// unreadable file is empty (never nil).
+func readStateFile(p string) map[string]string {
+	m := map[string]string{}
+	f, err := os.Open(p)
+	if err != nil {
+		return m
+	}
+	defer func() { _ = f.Close() }()
+	var raw map[string]any
+	if json.NewDecoder(io.LimitReader(f, 16<<20)).Decode(&raw) != nil {
+		return m
+	}
+	for k, v := range raw {
+		if s, ok := v.(string); ok {
+			m[filepath.Clean(k)] = s
+		}
+	}
+	return m
 }
 
 func dedupe(s []string) []string {

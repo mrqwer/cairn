@@ -661,3 +661,37 @@ func TestPaneObserveRevivesIdleWhenHooksNeverSayWorking(t *testing.T) {
 		})
 	}
 }
+
+// agyTool fakes agy: a brain transcript that names no directory, and the
+// last-conversations cache mapping $PWD to the new conversation.
+func agyTool(t *testing.T, home, sleep string) string {
+	t.Helper()
+	tool := filepath.Join(t.TempDir(), "agy")
+	ag := home + "/.gemini/antigravity-cli"
+	script := "#!/bin/sh\nd=" + ag + "/brain/" + uuid + "/.system_generated/logs\nmkdir -p \"$d\" " + ag + "/cache\n" +
+		"echo '{\"step_index\":0,\"type\":\"USER_INPUT\",\"created_at\":\"2026-10-01T09:00:00Z\"}' > \"$d/transcript.jsonl\"\n" +
+		"printf '{\"/elsewhere\":\"11111111-1111-4111-8111-111111111111\",\"%s\":\"" + uuid + "\"}' \"$PWD\" > " + ag + "/cache/last_conversations.json\n" +
+		"sleep " + sleep + "\n"
+	if err := os.WriteFile(tool, []byte(script), 0o755); err != nil { //nolint:gosec // test tool
+		t.Fatal(err)
+	}
+	return tool
+}
+
+// agy's id is read from its last-conversations cache for the launch's
+// directory, well before the discovery window ends.
+func TestPaneDiscoversAgyFromLastConversations(t *testing.T) {
+	f := newPaneFixture(t, 0, "x")
+	home := t.TempDir()
+	a := builtin(t, "agy")
+	a.Commands["start"] = []string{agyTool(t, home, "0.8")}
+	f.env.Adapter = func(string) (adapter.Adapter, bool) { return a, true }
+	f.env.Root, f.env.Home, f.env.Now = fsx.Root{Dir: "/"}, home, true
+	f.put(t, conv.Conversation{ID: "C1", Tool: "agy", Name: "d", Cwd: t.TempDir(), State: conv.StateStarting})
+	if err := agents.RunPane(context.Background(), f.env, "C1"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, _ := f.store.Get("C1"); c.NativeID != uuid {
+		t.Fatalf("native id %q\n%s", c.NativeID, f.out.String())
+	}
+}

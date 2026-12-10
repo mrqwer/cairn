@@ -5,6 +5,8 @@ binary = "agy"
 version_check = ["agy", "--version"]
 # Help commands `cairn agents doctor` reads to check the flags used exist.
 probe_flags = [["agy", "--help"]]
+# Launch discovery: agy records the newest conversation of each directory.
+state_file = "~/.gemini/antigravity-cli/cache/last_conversations.json"
 
 [capabilities]
 resume_by_id = true
