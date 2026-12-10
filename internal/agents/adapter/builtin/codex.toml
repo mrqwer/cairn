@@ -9,6 +9,10 @@ probe_flags = [["codex", "--help"], ["codex", "resume", "--help"], ["codex", "fo
 # i_understand_the_risk = true.
 risky_flags = ["--dangerously-bypass-approvals-and-sandbox", "--yolo", "--sandbox danger-full-access"]
 
+# agents quota reads the rate limits codex writes into its newest session
+# file (no network).
+quota = "codex-rollout@1"
+
 [capabilities]
 resume_by_id = true
 # codex fork <id> copies the session into a new one; its id is discovered

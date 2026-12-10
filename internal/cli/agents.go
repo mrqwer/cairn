@@ -539,7 +539,7 @@ func newAgentsCmd() *cobra.Command {
 	cmd.AddCommand(newAgentsNewCmd(), newAgentsResumeCmd(), newAgentsLsCmd(), newAgentsNameCmd(), newAgentsShowCmd(),
 		newAgentsTagCmd(), newAgentsArchiveCmd(), newAgentsRmCmd(), newAgentsPaneCmd(), newAgentsDoctorCmd(),
 		newAgentsImportCmd(), newAgentsFindCmd(), newAgentsIndexCmd(), newAgentsProfileCmd(), newAgentsUsageCmd(),
-		newAgentsWatchCmd(), newAgentsJumpCmd(), newAgentsForkCmd())
+		newAgentsWatchCmd(), newAgentsJumpCmd(), newAgentsForkCmd(), newAgentsQuotaCmd())
 	return cmd
 }
 

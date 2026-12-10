@@ -352,6 +352,15 @@ func jsonCases() []jsonCase {
 			t.Helper()
 			mustRun(t, "", "knowledge", "archive", "demo/pool")
 		}},
+		// Last: the codex session it writes would be imported by the
+		// agents cases above.
+		{name: "agents_quota", args: []string{"agents", "quota", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			writeFile(t, filepath.Join(f.dir, ".codex/sessions/2026/11/20/rollout-2026-11-20T09-00-00-"+nativeUUID(5)+".jsonl"),
+				`{"timestamp":"2026-11-20T09:30:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":`+
+					`{"limit_id":"codex","primary":{"used_percent":42.5,"window_minutes":300,"resets_at":4118000000},`+
+					`"secondary":{"used_percent":17,"window_minutes":10080,"resets_at":4118000000},"plan_type":"plus"}}}`+"\n")
+		}},
 	}
 }
 

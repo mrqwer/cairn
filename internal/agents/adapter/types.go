@@ -21,6 +21,10 @@ type Adapter struct {
 	// Usage is the usage source of the tool's conversations: "" (none) or
 	// "ccusage".
 	Usage string `toml:"usage"`
+	// Quota is where the tool's own plan limits are read, locally only:
+	// "" (the tool exposes none) or "codex-rollout@1" (the rate limits
+	// codex writes into its newest session file).
+	Quota string `toml:"quota"`
 	// RiskyFlags are arguments that skip the tool's permission checks or
 	// sandbox, as "--flag", "--flag value", "-f value" or "-c key=value"
 	// (matched in every spelling); a profile or command using one needs
