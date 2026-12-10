@@ -26,6 +26,7 @@ Available Commands:
   undo        Undo a config change (the latest one by default)
   up          Start every active project (non-interactive, never removes anything)
   version     Print the cairn version
+  wip         List, show and restore WIP snapshots of uncommitted work
 
 Flags:
   -h, --help            help for cairn

@@ -302,6 +302,7 @@ func jsonCases() []jsonCase {
 		{name: "host_plan", args: []string{"host", "plan", "--json"}, setup: jsonHostStubs},
 		{name: "host_disk-clean", args: []string{"host", "disk-clean", "--json"}, setup: jsonDiskStubs},
 		{name: "host_backup_run", args: []string{"host", "backup", "run", "--json"}},
+		{name: "wip_list", args: []string{"wip", "list", "--all", "--json"}},
 		{name: "project_ls", args: []string{"project", "ls", "--all", "--json"}},
 		{name: "capture_list", args: []string{"capture", "--list", "--json"}},
 		{name: "tmux_service_status", args: []string{"tmux", "service", "status", "--json"}, setup: func(t *testing.T, f *jsonFix) {
