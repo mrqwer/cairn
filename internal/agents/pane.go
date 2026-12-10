@@ -51,7 +51,7 @@ type PaneEnv struct {
 	Root   fsx.Root
 	Home   string
 	Runner execx.Runner
-	Clock       func() time.Time
+	Clock  func() time.Time
 	// Hooks returns the tool arguments that make the tool report its state
 	// to cairn event (hooks.Inject); nil or an error runs the tool without,
 	// and its state is then only observed.
