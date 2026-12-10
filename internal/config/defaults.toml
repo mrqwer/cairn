@@ -21,7 +21,7 @@ tmp = []
 warn = "85%"
 critical = "95%"
 interval = "15min"
-roots = ["~"]
+roots = []
 
 [host.disk.journal]
 system_max_use = "1G"

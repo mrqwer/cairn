@@ -466,7 +466,7 @@ func TestHostHygieneDefaults(t *testing.T) {
 	h := cfg.Host
 	d := h.Disk
 	if d.Watch.Warn.Value != 85 || d.Watch.Critical.Value != 95 || d.Watch.Interval.Duration != 15*time.Minute ||
-		len(d.Watch.Roots) != 1 || d.Watch.Roots[0] != "~" {
+		len(d.Watch.Roots) != 0 {
 		t.Errorf("watch %+v", d.Watch)
 	}
 	if d.Journal.SystemMaxUse.Bytes != 1<<30 || d.Journal.SystemKeepFree.Bytes != 5<<30 || d.Coredump.MaxUse.Bytes != 2<<30 {

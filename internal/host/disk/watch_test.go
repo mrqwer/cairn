@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,13 +79,14 @@ func fakeStatfs(t *testing.T, used map[string]uint64) {
 }
 
 func TestWatchLevels(t *testing.T) {
-	fakeStatfs(t, map[string]uint64{"/a": 840, "/b": 850, "/c": 950, "/d": 949})
-	us, err := Usages([]Mount{{Dir: "/a"}, {Dir: "/b"}, {Dir: "/c"}, {Dir: "/d"}})
+	fakeStatfs(t, map[string]uint64{"/a": 840, "/b": 850, "/c": 950, "/d": 849, "/e": 941})
+	us, err := Usages([]Mount{{Dir: "/a"}, {Dir: "/b"}, {Dir: "/c"}, {Dir: "/d"}, {Dir: "/e"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.DiskWatch{Warn: config.Percent{Value: 85}, Critical: config.Percent{Value: 95}}
-	want := []string{"ok", "warn", "crit", "warn"}
+	// Pct rounds up like df: 84.9% is 85%, 94.1% is 95%.
+	want := []string{"ok", "warn", "crit", "warn", "crit"}
 	st := &WatchState{}
 	changes, _ := Watch(context.Background(), cfg, us, st, Walker{}, "/h", time.Now())
 	for i, u := range us {
@@ -92,7 +94,7 @@ func TestWatchLevels(t *testing.T) {
 			t.Errorf("%s (%d%%) = %s, want %s", u.Dir, u.Pct, got, want[i])
 		}
 	}
-	if len(changes) != 3 { // ok -> ok is no change
+	if len(changes) != 4 { // ok -> ok is no change
 		t.Fatalf("changes = %+v", changes)
 	}
 }
@@ -190,7 +192,7 @@ func TestGrowthAgainstWeekOldSample(t *testing.T) {
 		t.Fatalf("second sample on one day: %d", len(st.Samples))
 	}
 	_, top := Watch(context.Background(), cfg, us, st, Walker{}, home, day0.Add(8*24*time.Hour))
-	if len(top) == 0 || top[0].Dir != filepath.Join(home, "projects") || top[0].Delta != 4000 {
+	if len(top) == 0 || top[0].Dir != filepath.Join(home, "projects/a") || top[0].Delta != 4000 {
 		t.Fatalf("top = %+v", top)
 	}
 	for _, g := range top {
@@ -200,17 +202,141 @@ func TestGrowthAgainstWeekOldSample(t *testing.T) {
 	}
 }
 
-func TestWatchNeverWalksRootOrWithoutReason(t *testing.T) {
-	cfg := config.DiskWatch{Warn: config.Percent{Value: 85}, Critical: config.Percent{Value: 95}, Roots: []string{"/"}}
+func recordWalks(t *testing.T) *[]string {
+	t.Helper()
+	var walked []string
+	old := dirSizes
+	t.Cleanup(func() { dirSizes = old })
+	dirSizes = func(w Walker, root string, depth int) (map[string]int64, error) {
+		walked = append(walked, root)
+		return old(w, root, depth)
+	}
+	return &walked
+}
+
+func TestWatchNeverWalksRoot(t *testing.T) {
+	home := t.TempDir()
+	walked := recordWalks(t)
+	cfg := config.DiskWatch{Warn: config.Percent{Value: 85}, Critical: config.Percent{Value: 95}, Roots: []string{"/", "//", "/.", home}}
+	fakeStatfs(t, map[string]uint64{"/": 100})
+	us, _ := Usages([]Mount{{Dir: "/"}})
+	Watch(context.Background(), cfg, us, &WatchState{}, Walker{}, home, time.Now())
+	if len(*walked) != 1 || (*walked)[0] != home {
+		t.Fatalf("walked %v, want only %s", *walked, home)
+	}
+}
+
+func TestGrowthListsLeafMostOnly(t *testing.T) {
+	home := t.TempDir()
+	mkfile(t, filepath.Join(home, "p/a/f"), 10)
+	mkfile(t, filepath.Join(home, "p/b/f"), 10)
+	mkfile(t, filepath.Join(home, "q/f"), 10)
+	cfg := config.DiskWatch{Warn: config.Percent{Value: 85}, Critical: config.Percent{Value: 95}, Roots: []string{home}}
 	fakeStatfs(t, map[string]uint64{"/": 100})
 	us, _ := Usages([]Mount{{Dir: "/"}})
 	st := &WatchState{}
-	Watch(context.Background(), cfg, us, st, Walker{MaxEntries: 1}, "/h", time.Now())
-	for _, s := range st.Samples {
-		if _, ok := s.Dirs["/"]; ok {
-			t.Fatalf("walked /: %v", s.Dirs)
+	d0 := time.Date(2026, 3, 1, 3, 0, 0, 0, time.UTC)
+	Watch(context.Background(), cfg, us, st, Walker{}, home, d0)
+	mkfile(t, filepath.Join(home, "p/a/g"), 500)
+	mkfile(t, filepath.Join(home, "p/b/g"), 300)
+	mkfile(t, filepath.Join(home, "q/g"), 100)
+	_, top := Watch(context.Background(), cfg, us, st, Walker{}, home, d0.Add(8*24*time.Hour))
+	want := []Growth{{filepath.Join(home, "p/a"), 500}, {filepath.Join(home, "p/b"), 300}, {filepath.Join(home, "q"), 100}}
+	if !reflect.DeepEqual(top, want) {
+		t.Fatalf("top = %+v, want %+v", top, want)
+	}
+}
+
+func TestNewRootInBaselineIsNotGrowth(t *testing.T) {
+	home := t.TempDir()
+	mkfile(t, filepath.Join(home, "one/x/f"), 10)
+	mkfile(t, filepath.Join(home, "two/y/f"), 9000)
+	one, two := filepath.Join(home, "one"), filepath.Join(home, "two")
+	fakeStatfs(t, map[string]uint64{"/": 100})
+	us, _ := Usages([]Mount{{Dir: "/"}})
+	st := &WatchState{}
+	d0 := time.Date(2026, 3, 1, 3, 0, 0, 0, time.UTC)
+	cfg := config.DiskWatch{Warn: config.Percent{Value: 85}, Critical: config.Percent{Value: 95}, Roots: []string{one}}
+	Watch(context.Background(), cfg, us, st, Walker{}, home, d0)
+	cfg.Roots = []string{one, two}
+	_, top := Watch(context.Background(), cfg, us, st, Walker{}, home, d0.Add(8*24*time.Hour))
+	for _, g := range top {
+		if strings.HasPrefix(g.Dir, two) {
+			t.Fatalf("new root counted as growth: %+v", top)
 		}
 	}
+	// The next week it has a baseline of its own.
+	mkfile(t, filepath.Join(two, "y/g"), 77)
+	_, top = Watch(context.Background(), cfg, us, st, Walker{}, home, d0.Add(16*24*time.Hour))
+	if len(top) == 0 || top[0].Dir != filepath.Join(two, "y") || top[0].Delta != 77 {
+		t.Fatalf("top = %+v", top)
+	}
+}
+
+func TestWalkLimitIsRecordedNotSilent(t *testing.T) {
+	home := t.TempDir()
+	for i := 0; i < 5; i++ {
+		mkfile(t, filepath.Join(home, "big", string(rune('a'+i))), 1)
+	}
+	mkfile(t, filepath.Join(home, "small/f"), 1)
+	big, small := filepath.Join(home, "big"), filepath.Join(home, "small")
+	cfg := config.DiskWatch{Warn: config.Percent{Value: 85}, Critical: config.Percent{Value: 95}, Roots: []string{big, small}}
+	fakeStatfs(t, map[string]uint64{"/": 100})
+	us, _ := Usages([]Mount{{Dir: "/"}})
+	st := &WatchState{}
+	Watch(context.Background(), cfg, us, st, Walker{MaxEntries: 3}, home, time.Now())
+	if !reflect.DeepEqual(st.Limited, []string{big}) {
+		t.Fatalf("limited = %v", st.Limited)
+	}
+	if msgs := GrowthNotes(st); len(msgs) != 1 || msgs[0] != "growth: "+big+" too large to sample" {
+		t.Fatalf("notes = %v", msgs)
+	}
+	if len(st.Samples) != 1 || st.Samples[0].Dirs[small] == 0 {
+		t.Fatalf("sample = %+v", st.Samples)
+	}
+}
+
+func TestWatchRootsDefaultToProjectsAndKnownDirs(t *testing.T) {
+	got := WatchRoots(nil, "/h", []string{"/h/p1", "/h/p2"})
+	want := []string{"/h/p1", "/h/p2", "/h/.cache", "/h/Downloads", "/h/.local/share"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("roots = %v", got)
+	}
+	for _, r := range got {
+		if r == "/h" || r == "~" {
+			t.Fatal("bare home")
+		}
+	}
+	if got := WatchRoots([]string{"~/x"}, "/h", []string{"/h/p"}); !reflect.DeepEqual(got, []string{"~/x"}) {
+		t.Fatalf("explicit roots = %v", got)
+	}
+}
+
+func TestStatfsErrorKeepsLevel(t *testing.T) {
+	cfg := config.DiskWatch{Warn: config.Percent{Value: 85}, Critical: config.Percent{Value: 95}}
+	st := &WatchState{Levels: map[string]string{"/": "warn"}}
+	rec := &notifyRec{}
+	old := statfs
+	t.Cleanup(func() { statfs = old })
+	statfs = func(string, *unix.Statfs_t) error { return unix.EIO }
+	us, err := Usages([]Mount{{Dir: "/"}})
+	if err == nil {
+		t.Fatal("want the statfs error")
+	}
+	ch, top := Watch(context.Background(), cfg, us, st, Walker{}, t.TempDir(), time.Now())
+	if st.Levels["/"] != "warn" {
+		t.Fatalf("levels = %v", st.Levels)
+	}
+	// It recovers at the same level: no second notification.
+	watchStepRaw(t, st, 90, rec)
+	if rec.count() != 0 || len(ch) != 0 || len(top) != 0 {
+		t.Fatalf("renotified: %v %v", rec.calls, ch)
+	}
+}
+
+func watchStepRaw(t *testing.T, st *WatchState, pct uint64, r execx.Runner) {
+	t.Helper()
+	watchStep(t, st, pct, time.Now(), r)
 }
 
 func TestSampleRetention35Days(t *testing.T) {

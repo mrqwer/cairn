@@ -204,7 +204,7 @@
   },
   {
     "key": "host.disk.watch.roots",
-    "value": "~",
+    "value": "",
     "layer": "defaults",
     "file": "embedded",
     "changed": false

@@ -166,13 +166,21 @@ func newDiskWatchCmd() *cobra.Command {
 				st = &cp
 			}
 			ctx := ctxOf(cmd)
-			changes, top := disk.Watch(ctx, cfg.Host.Disk.Watch, usage, st, disk.Walker{}, dirs.Home, time.Now())
+			wcfg := cfg.Host.Disk.Watch
+			wcfg.Roots = disk.WatchRoots(wcfg.Roots, dirs.Home, projectRoots(dirs))
+			changes, top := disk.Watch(ctx, wcfg, usage, st, disk.Walker{}, dirs.Home, time.Now())
 			out := cmd.OutOrStdout()
 			for _, u := range usage {
+				if u.Failed {
+					continue
+				}
 				_, _ = fmt.Fprintf(out, "%-5s %3d%%  %s (%s)\n", st.Levels[u.Dir], u.Pct, u.Dir, u.Dev)
 			}
 			if len(usage) == 0 {
 				_, _ = fmt.Fprintln(out, "no watched filesystems")
+			}
+			for _, n := range disk.GrowthNotes(st) {
+				_, _ = fmt.Fprintln(out, n)
 			}
 			for _, g := range top {
 				_, _ = fmt.Fprintf(out, "grew %d bytes in a week: %s\n", g.Delta, g.Dir)
@@ -189,4 +197,20 @@ func newDiskWatchCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&run, "run", false, "save state, log changes and notify (default: print the table)")
 	return cmd
+}
+
+// projectRoots lists the workspace project roots; an unreadable workspace
+// gives none (the watch still samples its fixed directories).
+func projectRoots(dirs xdg.Dirs) []string {
+	ps, _, err := workspace.Load(fsx.Root{Dir: "/"}, dirs)
+	if err != nil {
+		return nil
+	}
+	var roots []string
+	for _, p := range ps {
+		if p.Root != "" {
+			roots = append(roots, p.Root)
+		}
+	}
+	return roots
 }

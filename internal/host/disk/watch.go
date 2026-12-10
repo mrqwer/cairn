@@ -101,6 +101,9 @@ type Usage struct {
 	Mount
 	Used, Total uint64
 	Pct         int
+	// Failed marks a mount whose space could not be read this time; its
+	// previous level is kept.
+	Failed bool
 }
 
 // Usages reads the space use of each mount. Reserved blocks count as used,
@@ -112,15 +115,17 @@ func Usages(ms []Mount) ([]Usage, error) {
 		var st unix.Statfs_t
 		if err := statfs(m.Dir, &st); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", m.Dir, err))
+			out = append(out, Usage{Mount: m, Failed: true})
 			continue
 		}
 		if st.Blocks == 0 {
+			out = append(out, Usage{Mount: m, Failed: true})
 			continue
 		}
 		bs := uint64(st.Bsize) //nolint:gosec // block size is positive
 		used := (st.Blocks - st.Bavail) * bs
 		out = append(out, Usage{Mount: m, Used: used, Total: st.Blocks * bs,
-			Pct: int((st.Blocks - st.Bavail) * 100 / st.Blocks)})
+			Pct: int(((st.Blocks-st.Bavail)*100 + st.Blocks - 1) / st.Blocks)}) // rounds up, like df
 	}
 	return out, errors.Join(errs...)
 }
@@ -135,6 +140,30 @@ type Sample struct {
 type WatchState struct {
 	Levels  map[string]string `json:"levels"`
 	Samples []Sample          `json:"samples"`
+	// Limited lists the roots the last walk could not finish (too large).
+	Limited []string `json:"limited,omitempty"`
+}
+
+// GrowthNotes describes the roots that are too large to sample.
+func GrowthNotes(st *WatchState) []string {
+	var out []string
+	for _, r := range st.Limited {
+		out = append(out, "growth: "+r+" too large to sample")
+	}
+	return out
+}
+
+// WatchRoots is the set of roots to sample: the configured ones, or by
+// default the project roots and the usual space hogs, never bare home.
+func WatchRoots(configured []string, home string, projects []string) []string {
+	if len(configured) > 0 {
+		return configured
+	}
+	out := append([]string{}, projects...)
+	for _, d := range []string{".cache", "Downloads", ".local/share"} {
+		out = append(out, filepath.Join(home, d))
+	}
+	return out
 }
 
 // WatchStatePath is the state file under the user state directory.
@@ -225,6 +254,9 @@ func Watch(ctx context.Context, cfg config.DiskWatch, mounts []Usage, st *WatchS
 	rose := false
 	for _, u := range mounts {
 		present[u.Dir] = true
+		if u.Failed {
+			continue
+		}
 		from := st.Levels[u.Dir]
 		if from == "" {
 			from = LevelOK
@@ -252,7 +284,8 @@ func Watch(ctx context.Context, cfg config.DiskWatch, mounts []Usage, st *WatchS
 	if ctx.Err() != nil {
 		return changes, nil
 	}
-	sizes := walkRoots(cfg.Roots, home, w)
+	sizes, limited := walkRoots(cfg.Roots, home, w)
+	st.Limited = limited
 	if sizes == nil {
 		return changes, nil
 	}
@@ -263,16 +296,25 @@ func Watch(ctx context.Context, cfg config.DiskWatch, mounts []Usage, st *WatchS
 	return changes, top
 }
 
+// dirSizes is a seam for tests: it records which roots get walked.
+var dirSizes = func(w Walker, root string, depth int) (map[string]int64, error) {
+	return w.DirSizes(root, depth)
+}
+
 // walkRoots sizes the declared roots two levels deep. A root that cannot be
-// read completely is left out, so a partial walk never looks like a shrink.
-func walkRoots(roots []string, home string, w Walker) map[string]int64 {
-	var sizes map[string]int64
+// read completely is left out, so a partial walk never looks like a shrink;
+// one that hit the walk limit is reported in limited.
+func walkRoots(roots []string, home string, w Walker) (sizes map[string]int64, limited []string) {
 	for _, r := range roots {
 		r = filepath.Clean(expandHome(r, home))
 		if r == "/" || r == "." || !filepath.IsAbs(r) {
 			continue
 		}
-		got, err := w.DirSizes(r, walkDepth)
+		got, err := dirSizes(w, r, walkDepth)
+		if errors.Is(err, ErrWalkLimit) {
+			limited = append(limited, r)
+			continue
+		}
 		if err != nil {
 			continue
 		}
@@ -283,7 +325,7 @@ func walkRoots(roots []string, home string, w Walker) map[string]int64 {
 			sizes[k] = v
 		}
 	}
-	return sizes
+	return sizes, limited
 }
 
 func baseline(samples []Sample, now time.Time) *Sample {
@@ -299,17 +341,46 @@ func growth(now map[string]int64, roots []string, home string, base *Sample) []G
 	if base == nil {
 		return nil
 	}
-	isRoot := map[string]bool{}
+	var rs []string
 	for _, r := range roots {
-		isRoot[filepath.Clean(expandHome(r, home))] = true
-	}
-	var out []Growth
-	for dir, size := range now {
-		old := base.Dirs[dir] // a directory new since the baseline counts in full
-		if isRoot[dir] || size <= old {
-			continue
+		r = filepath.Clean(expandHome(r, home))
+		if _, ok := base.Dirs[r]; ok { // a root new to the baseline has none yet
+			rs = append(rs, r)
 		}
-		out = append(out, Growth{Dir: dir, Delta: size - old})
+	}
+	rootOf := func(dir string) bool {
+		for _, r := range rs {
+			if dir == r {
+				return false
+			}
+			if strings.HasPrefix(dir, r+string(filepath.Separator)) {
+				return true
+			}
+		}
+		return false
+	}
+	var cand []Growth
+	for dir, size := range now {
+		if !rootOf(dir) {
+			continue // a root itself, or under a root without a baseline
+		}
+		if old := base.Dirs[dir]; size > old { // new below a known root counts in full
+			cand = append(cand, Growth{Dir: dir, Delta: size - old})
+		}
+	}
+	// Keep the deepest entries: a parent is dropped when a child is listed.
+	var out []Growth
+	for _, g := range cand {
+		parent := false
+		for _, c := range cand {
+			if strings.HasPrefix(c.Dir, g.Dir+string(filepath.Separator)) {
+				parent = true
+				break
+			}
+		}
+		if !parent {
+			out = append(out, g)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Delta != out[j].Delta {
