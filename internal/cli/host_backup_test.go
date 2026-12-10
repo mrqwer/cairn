@@ -57,7 +57,7 @@ url = "path:/run/media/$USER/usb"
 	bin = t.TempDir()
 	script := "#!/bin/sh\necho \"$(basename \"$0\") $*\" >> " + bin + "/calls\n" +
 		"if [ \"$(basename \"$0\")\" = restic ] && [ \"$1\" = backup ] && [ -n \"$FAKE_RESTIC_EXIT\" ]; then echo 'Fatal: repo broken' >&2; exit $FAKE_RESTIC_EXIT; fi\n" +
-		"if [ \"$(basename \"$0\")\" = restic ] && [ \"$1\" = ls ]; then echo '{\"time\":\"2026-01-01T00:00:00Z\",\"struct_type\":\"snapshot\"}'; fi\nexit 0\n"
+		"if [ \"$(basename \"$0\")\" = restic ] && [ \"$1\" = ls ]; then echo '{\"time\":\"2026-01-01T00:00:00Z\",\"id\":\"abc\",\"struct_type\":\"snapshot\"}'; fi\nexit 0\n"
 	for _, n := range []string{"restic", "rsync", "ssh", "secret-tool", "gdbus"} {
 		must(os.WriteFile(filepath.Join(bin, n), []byte(script), 0o755))
 	}
@@ -331,7 +331,7 @@ func TestBackupVerifyCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if c := backupCalls(t, bin); !strings.Contains(c, "restic check") || !strings.Contains(c, "restic ls --json -- latest") {
+	if c := backupCalls(t, bin); !strings.Contains(c, "restic check") || !strings.Contains(c, "restic ls --json --host ") {
 		t.Fatalf("calls %q", c)
 	}
 	sb, err := os.ReadFile(state)

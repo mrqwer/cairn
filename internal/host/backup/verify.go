@@ -104,6 +104,14 @@ func setTime(m *map[string]time.Time, k string, t time.Time) {
 	(*m)[k] = t
 }
 
+func (r Runner) hostname() string {
+	if r.Hostname != "" {
+		return r.Hostname
+	}
+	h, _ := os.Hostname()
+	return h
+}
+
 func (r Runner) now() time.Time {
 	if r.Now != nil {
 		return r.Now()
@@ -210,8 +218,8 @@ func (r Runner) VerifyPlan(tg Target, st *VerifyState, due bool) Result {
 			add(ResticForget(tg, pw, r.Config.Keep, true))
 			add(ResticStats(tg, pw))
 		case tg.Snapshot():
-			add(ResticLs(tg, pw, "latest"))
-			add(ResticRestore(tg, pw, "latest", "<private temp dir>", []string{"<sampled files>"}))
+			add(ResticLsLatest(tg, pw, r.hostname()))
+			add(ResticRestore(tg, pw, "<snapshot id>", "<private temp dir>", []string{"<sampled files>"}))
 		default:
 			add(RsyncCompare(tg, r.Home, "<sample list>"))
 		}
@@ -264,6 +272,7 @@ type lsEntry struct {
 	Type       string    `json:"type"`
 	Path       string    `json:"path"`
 	Size       int64     `json:"size"`
+	ID         string    `json:"id"`
 }
 
 // sampleable reports whether the live file p can be compared with a copy
@@ -293,11 +302,12 @@ func pick(rnd *rand.Rand, in []string, n int) []string {
 // snapshot into a private (0700) directory under the cache dir, which is
 // always removed, and compares each with the live file byte for byte.
 func (r Runner) sampleRestore(ctx context.Context, tg Target, pw PasswordSource, rnd *rand.Rand) Result {
-	out, err := r.exec(ctx, ResticLs(tg, pw, "latest"))
+	out, err := r.exec(ctx, ResticLsLatest(tg, pw, r.hostname()))
 	if err != nil {
 		return failed("restic ls: " + lastLine(out, err))
 	}
 	var snap time.Time
+	var snapID string
 	var cands []string
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
@@ -309,15 +319,15 @@ func (r Runner) sampleRestore(ctx context.Context, tg Target, pw PasswordSource,
 		}
 		switch {
 		case e.StructType == "snapshot" || e.Message == "snapshot":
-			snap = e.Time
+			snap, snapID = e.Time, e.ID
 		case e.Type == "file" && e.Size <= SampleMaxSize && filepath.IsAbs(e.Path) && !snap.IsZero():
 			if sampleable(e.Path, snap) {
 				cands = append(cands, e.Path)
 			}
 		}
 	}
-	if snap.IsZero() {
-		return failed("restic ls: no snapshot listed")
+	if snap.IsZero() || snapID == "" {
+		return failed("restic ls: no snapshot of this host listed")
 	}
 	if len(cands) == 0 {
 		return Result{Status: StatusOK, Reason: "no unchanged files to sample"}
@@ -331,7 +341,7 @@ func (r Runner) sampleRestore(ctx context.Context, tg Target, pw PasswordSource,
 	if err != nil {
 		return failed("restore dir: " + err.Error())
 	}
-	res := r.restoreAndCompare(ctx, tg, pw, dir, files)
+	res := r.restoreAndCompare(ctx, tg, pw, snapID, dir, files)
 	if err := removeTree(dir); err != nil {
 		return failed("restore dir " + dir + " not removed: " + err.Error())
 	}
@@ -340,7 +350,7 @@ func (r Runner) sampleRestore(ctx context.Context, tg Target, pw PasswordSource,
 
 // restoreAndCompare restores files into dir and compares them with the
 // live files; the caller removes dir.
-func (r Runner) restoreAndCompare(ctx context.Context, tg Target, pw PasswordSource, dir string, files []string) Result {
+func (r Runner) restoreAndCompare(ctx context.Context, tg Target, pw PasswordSource, snapID, dir string, files []string) Result {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return failed("restore dir: " + err.Error())
 	}
@@ -348,7 +358,7 @@ func (r Runner) restoreAndCompare(ctx context.Context, tg Target, pw PasswordSou
 	for i, f := range files {
 		includes[i] = escapeRestic(f)
 	}
-	if out, err := r.exec(ctx, ResticRestore(tg, pw, "latest", dir, includes)); err != nil {
+	if out, err := r.exec(ctx, ResticRestore(tg, pw, snapID, dir, includes)); err != nil {
 		return failed("restic restore: " + lastLine(out, err))
 	}
 	var bad []string

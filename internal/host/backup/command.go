@@ -163,6 +163,13 @@ func ResticLs(tg Target, pw PasswordSource, snapshot string) Cmd {
 	return restic(tg, pw, "ls", "--json", "--", snapshot)
 }
 
+// ResticLsLatest lists, as JSON, the files of the latest cairn snapshot
+// made on host, so a repository shared with another machine never
+// answers with that machine's snapshot.
+func ResticLsLatest(tg Target, pw PasswordSource, host string) Cmd {
+	return restic(tg, pw, "ls", "--json", "--host", host, "--tag", "cairn", "--", "latest")
+}
+
 // ResticRestore restores includes (all when empty) of snapshot into target.
 func ResticRestore(tg Target, pw PasswordSource, snapshot, target string, includes []string) Cmd {
 	args := []string{"restore", "--target", target}

@@ -114,6 +114,9 @@ type Runner struct {
 	// as "recent" when the last ok or partial run is younger than the
 	// target's interval.
 	OnMount bool
+	// Hostname filters the snapshot a sample restore reads (restic --host);
+	// empty means os.Hostname.
+	Hostname string
 }
 
 const (

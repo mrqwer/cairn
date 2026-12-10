@@ -60,6 +60,7 @@ exit 0
 	}
 	e.r.KeyringLocked = func(context.Context) (bool, error) { return false, nil }
 	e.r.Config = e.b
+	e.r.Hostname = "h1"
 	return e
 }
 
@@ -492,5 +493,37 @@ func TestSampleSweepsStaleRestoreDirs(t *testing.T) {
 			t.Fatalf("%s removed: %v", p, err)
 		}
 		_ = os.Chmod(filepath.Join(p, "ro"), 0o700)
+	}
+}
+
+func TestSampleUsesHostAndSnapshotID(t *testing.T) {
+	e := verifyEnv(t)
+	tg := e.target(t, config.BackupTarget{Name: "snap", URL: "path:/bk/snap"})
+	a := e.live(t, "p/a.txt", "alpha", snapTime.Add(-time.Hour))
+	e.snapshot(t, map[string]string{a: "alpha"}, nil)
+	st := &VerifyState{LastCheck: map[string]time.Time{"snap": e.r.Now()}}
+	if res, err := e.r.Verify(context.Background(), tg, st, true, rand.New(rand.NewPCG(1, 2))); err != nil || res.Status != StatusOK {
+		t.Fatalf("%+v %v", res, err)
+	}
+	var ls, restore string
+	for _, l := range calls(t, e.bin) {
+		switch {
+		case strings.HasPrefix(l, "restic ls"):
+			ls = l
+		case strings.HasPrefix(l, "restic restore"):
+			restore = l
+		}
+	}
+	if ls != "restic ls --json --host h1 --tag cairn -- latest" || !strings.HasSuffix(restore, " -- abc") {
+		t.Fatalf("ls %q restore %q", ls, restore)
+	}
+	// A listing without a snapshot id is not restored from "latest".
+	b, _ := os.ReadFile(os.Getenv("FAKE_LS"))
+	if err := os.WriteFile(os.Getenv("FAKE_LS"), []byte(strings.Replace(string(b), `"id":"abc",`, "", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st.LastSample = nil
+	if res, _ := e.r.Verify(context.Background(), tg, st, true, rand.New(rand.NewPCG(1, 2))); res.Status != StatusFailed {
+		t.Fatalf("no id: %+v", res)
 	}
 }
