@@ -312,6 +312,30 @@ func TestProbeDiscoveryWithoutLocatorWarns(t *testing.T) {
 	if f := one(t, fs, "hooks"); f.Level != "skip" {
 		t.Fatalf("hooks %+v", f)
 	}
+	if f := one(t, fs, "history"); f.Level != "skip" || !strings.Contains(f.Detail, "not indexed") {
+		t.Fatalf("history %+v", f)
+	}
+}
+
+// A tool whose transcripts cairn can read is reported as indexed; one
+// whose parser cairn does not know is a warning.
+func TestProbeHistoryParser(t *testing.T) {
+	isolate(t)
+	bin, _ := fakeTool(t, testtool.Spec{Help: "  --conversation <id>\n"})
+	a := adapter.Adapter{Name: "fake", Binary: bin, VersionCheck: []string{bin, "--version"},
+		Capabilities: adapter.Capabilities{ResumeByID: true, Hooks: "none", Discovery: "state-file"},
+		Commands:     map[string][]string{"start": {bin}, "resume": {bin, "--conversation", "{native_id}"}},
+		ProbeFlags:   [][]string{{bin, "--help"}},
+		History:      adapter.History{Locator: "~/.x/brain/{native_id}/t.jsonl", Parser: "agy-history@1"}}
+	fs := doctor.Probe(context.Background(), a, execx.OSRunner{}, exec.LookPath)
+	if f := one(t, fs, "history"); f.Level != "ok" || !strings.Contains(f.Detail, "agy-history@1") {
+		t.Fatalf("history %+v", f)
+	}
+	a.History.Parser = "future@9"
+	fs = doctor.Probe(context.Background(), a, execx.OSRunner{}, exec.LookPath)
+	if f := one(t, fs, "history"); f.Level != "warn" || !strings.Contains(f.Detail, "future@9") {
+		t.Fatalf("history %+v", f)
+	}
 }
 
 // What cannot be probed without a conversation is reported, not passed.
