@@ -160,9 +160,9 @@ func toShowItem(it confighub.Item, replacedBy string) showItem {
 	s := showItem{
 		ID: view.Safe(it.Ref.String()), Kind: view.Safe(it.Ref.Kind), Layer: view.Safe(it.LayerKey()), Scope: view.Safe(it.Scope),
 		Source: view.Safe(it.Source()), ReplacedBy: view.Safe(replacedBy), Tools: view.SafeAll(it.Tools), Body: view.Safe(it.Body),
-		Paths: view.SafeAll(it.Paths), Command: view.Safe(it.Command), Args: view.SafeAll(it.Args), URL: view.Safe(it.URL),
+		Paths: view.SafeAll(it.Paths), Command: view.Safe(it.Command), Args: view.SafeArgv(it.Args), URL: view.Safe(it.URL),
 		Env: refMap(it.Env), Headers: refMap(it.Headers), Event: view.Safe(it.Event), Matcher: view.Safe(it.Matcher),
-		Argv: view.SafeAll(it.Argv), Plugin: view.Safe(it.PluginSource), Marketplace: view.Safe(it.Marketplace),
+		Argv: view.SafeArgv(it.Argv), Plugin: view.Safe(it.PluginSource), Marketplace: view.Safe(it.Marketplace),
 	}
 	if it.Setting != nil {
 		s.Setting = view.Safe(fmt.Sprint(it.Setting))

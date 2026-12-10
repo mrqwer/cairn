@@ -83,6 +83,16 @@ func SafeAll(ss []string) []string {
 	return out
 }
 
+// SafeArgv is argv for output: each argument Safe, and the value after
+// a secret flag ("--password", "x") masked (index.RedactArgv).
+func SafeArgv(argv []string) []string {
+	var out []string
+	for _, a := range index.RedactArgv(argv) {
+		out = append(out, Safe(a))
+	}
+	return out
+}
+
 // HubSame reports a state with nothing to change: in sync, or a file
 // released after a whole adoption (left as it is).
 func HubSame(state string) bool {

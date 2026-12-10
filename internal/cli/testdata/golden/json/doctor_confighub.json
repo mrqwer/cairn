@@ -38,7 +38,7 @@
     "id": "confighub.agy.loads",
     "title": "Config hub agy loads items",
     "status": "skip",
-    "evidence": "needs a session: [redacted] inside an agy session",
+    "evidence": "needs a session: check inside an agy session",
     "fix": ""
   },
   {
@@ -66,7 +66,7 @@
     "id": "confighub.claude.loads",
     "title": "Config hub claude loads items",
     "status": "skip",
-    "evidence": "needs a session: [redacted] with /mcp and /skills inside Claude",
+    "evidence": "needs a session: check with /mcp and /skills inside Claude",
     "fix": ""
   },
   {
@@ -101,7 +101,7 @@
     "id": "confighub.codex.loads",
     "title": "Config hub codex loads items",
     "status": "skip",
-    "evidence": "needs a session: [redacted] with codex mcp list",
+    "evidence": "needs a session: check with codex mcp list",
     "fix": ""
   },
   {

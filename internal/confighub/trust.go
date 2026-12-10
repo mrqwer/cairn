@@ -338,6 +338,14 @@ func redactor(redact bool) func(string) string {
 	return func(v string) string { return v }
 }
 
+// redactArgv is argv as index.RedactArgv shows it when redact is set.
+func redactArgv(argv []string, redact bool) []string {
+	if !redact {
+		return argv
+	}
+	return index.RedactArgv(argv)
+}
+
 // trustPrompt is TrustPrompt; with redact, index.Redact is applied to
 // every value shown (an argument, a literal, a url, a block of content
 // before it is split into lines) and a literal env or header value whose
@@ -360,8 +368,12 @@ func trustPrompt(s Step, redact bool) string {
 	}
 	if argv := argvOf(it); len(argv) > 0 {
 		line("  ", "command line (one argument per line):")
-		for _, a := range argv {
-			line("    ", q(red(fmt.Sprint(a))))
+		strs := make([]string, len(argv))
+		for i, a := range argv {
+			strs[i] = fmt.Sprint(a)
+		}
+		for _, a := range redactArgv(strs, redact) {
+			line("    ", q(a))
 		}
 	}
 	for _, kv := range []struct {
@@ -379,8 +391,8 @@ func trustPrompt(s Step, redact bool) string {
 				line("  ", fmt.Sprintf("%s %s = the variable %s%s", kv.name, q(k), q(v.Env), pre))
 			case len(v.SecretCmd) > 0:
 				line("  ", fmt.Sprintf("%s %s = the output of this command%s (one argument per line):", kv.name, q(k), pre))
-				for _, a := range v.SecretCmd {
-					line("    ", q(red(a)))
+				for _, a := range redactArgv(v.SecretCmd, redact) {
+					line("    ", q(a))
 				}
 			default:
 				lit := q(red(v.Literal))
