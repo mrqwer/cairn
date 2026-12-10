@@ -521,3 +521,15 @@ func TestHistoryShowSanitisesNoteBytes(t *testing.T) {
 		t.Fatalf("show lost the text: %q", out)
 	}
 }
+
+func TestKnowledgeShowPath(t *testing.T) {
+	dir, _, _ := taskTestEnv(t)
+	mustRun(t, "body\n", "knowledge", "add", "Pool size", "--project", "api", "--text-file", "-")
+	out := mustRun(t, "", "knowledge", "show", "api/pool-size", "--path")
+	if want := filepath.Join(dir, "data/cairn/knowledge/api/pool-size.md") + "\n"; out != want {
+		t.Fatalf("path %q, want %q", out, want)
+	}
+	if _, err := runHost(t, "", "knowledge", "show", "api/pool-size", "--path", "--json"); err == nil {
+		t.Fatal("--path with --json accepted")
+	}
+}

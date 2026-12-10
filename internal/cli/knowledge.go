@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -147,7 +148,7 @@ func newKnowledgeCmd() *cobra.Command {
 	}
 	lk.add(ls)
 
-	var showJSON bool
+	var showJSON, showPath bool
 	show := &cobra.Command{
 		Use:   "show <note>",
 		Short: "Print a note (id or path) and the state of its anchors",
@@ -162,6 +163,10 @@ func newKnowledgeCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
+			if showPath {
+				_, err := fmt.Fprintln(out, filepath.Join(e.Store.Root.Resolved, filepath.FromSlash(n.Ref)))
+				return err
+			}
 			if showJSON {
 				return writeJSON(out, n)
 			}
@@ -188,6 +193,8 @@ func newKnowledgeCmd() *cobra.Command {
 		},
 	}
 	show.Flags().BoolVar(&showJSON, "json", false, "print the note as JSON (body redacted)")
+	show.Flags().BoolVar(&showPath, "path", false, "print only the absolute path of the note file")
+	show.MarkFlagsMutuallyExclusive("json", "path")
 
 	reindex := &cobra.Command{
 		Use:   "reindex",
