@@ -183,6 +183,7 @@ func historyStoreCtx(ctx context.Context, d xdg.Dirs) history.Store {
 	// take the confighub lock, then the knowledge lock (the fixed order; both
 	// with a bounded wait) and release them in reverse.
 	h := history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots, Confined: kroots,
+		Origin:    view.OriginFromEnv(os.Getenv),
 		KindRoots: map[string]history.RootsFunc{"config.": func() ([]string, error) { return hubBasesFn(d) }},
 		Lock: func() (func(), error) {
 			releaseHub, err := confighub.WriterLockCtx(ctx, d, historyLockWait)()

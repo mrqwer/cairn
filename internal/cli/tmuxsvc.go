@@ -11,6 +11,7 @@ import (
 	"github.com/mrqwer/cairn/internal/host"
 	"github.com/mrqwer/cairn/internal/inventory"
 	"github.com/mrqwer/cairn/internal/plan"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -190,7 +191,8 @@ func newSvcUninstallCmd() *cobra.Command {
 }
 
 func newSvcStatusCmd() *cobra.Command {
-	return &cobra.Command{
+	var asJSON bool
+	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show whether the service units exist, are enabled and active",
 		Args:  cobra.NoArgs,
@@ -200,7 +202,11 @@ func newSvcStatusCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			for _, u := range workspace.QueryUnits(ctxOf(cmd), hostRunner, wsRoot, s.unitDir) {
+			units := workspace.QueryUnits(ctxOf(cmd), hostRunner, wsRoot, s.unitDir)
+			if asJSON {
+				return writeJSON(out, view.Units(units))
+			}
+			for _, u := range units {
 				file := "missing"
 				if u.File {
 					file = "present"
@@ -210,4 +216,6 @@ func newSvcStatusCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the units as JSON")
+	return cmd
 }

@@ -56,6 +56,8 @@ type FileChange struct {
 // are unique and ordered per history file. Ops is a module's own record of
 // what the event changed (config.* events: targets, keys and value hashes,
 // never values); events without it omit the key, as before it existed.
+// Origin is the surface that made the change ("tui" or "web"); events made
+// at the CLI, and every event recorded before it existed, omit the key.
 type Event struct {
 	ID      string          `json:"id"`
 	TS      time.Time       `json:"ts"`
@@ -63,6 +65,7 @@ type Event struct {
 	Summary string          `json:"summary"`
 	Files   []FileChange    `json:"files"`
 	Ops     json.RawMessage `json:"ops,omitempty"`
+	Origin  string          `json:"origin,omitempty"`
 }
 
 // UndoHook computes the undo of event e for one kind of events (keyed by
@@ -172,6 +175,9 @@ type Store struct {
 	// event recorded without ops on a structured or executable target, and
 	// executable content without a current approval.
 	RestoreChecks map[string]func(Event) error
+	// Origin is recorded on every event this store appends, undo and
+	// restore events included ("" records none).
+	Origin string
 
 	kindRoots  []string             // the KindRoots in force (set by scoped)
 	kindGuards []func(string) error // the KindGuards in force (set by scoped)
@@ -288,7 +294,7 @@ func (s Store) appendLocked(f *os.File, kind, summary string, files []FileChange
 	if err != nil {
 		return Event{}, err
 	}
-	e := Event{ID: id, TS: time.Now().UTC().Truncate(time.Second), Kind: kind, Summary: summary, Files: files, Ops: ops}
+	e := Event{ID: id, TS: time.Now().UTC().Truncate(time.Second), Kind: kind, Summary: summary, Files: files, Ops: ops, Origin: s.Origin}
 	b, err := json.Marshal(e)
 	if err != nil {
 		return Event{}, fmt.Errorf("marshal event: %w", err)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -49,28 +50,61 @@ func newConfigCmd() *cobra.Command {
 			return nil
 		},
 	})
-	cmd.AddCommand(&cobra.Command{
-		Use:   "explain <key>",
-		Short: "Show the effective value of a key and the layer that set it",
-		Args:  cobra.ExactArgs(1),
+	cmd.AddCommand(newConfigExplainCmd())
+	cmd.AddCommand(newConfigInitCmd(), newConfigShowCmd(), newConfigStatusCmd(), newConfigDoctorCmd(),
+		newConfigDiffCmd(), newConfigApplyCmd(), newConfigRmCmd(), newConfigReleaseCmd(), newConfigExecCmd(),
+		newConfigTrustCmd(), newConfigUntrustCmd(), newConfigAdoptCmd(), newConfigDriftCmd())
+	return cmd
+}
+
+func newConfigExplainCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "explain [<key>]",
+		Short: "Show the effective value of a key (or of every key) and the layer that set it",
+		Long: "Show the effective value of a key and the layer that set it. Without a key every\n" +
+			"configuration key is listed. hub.<item> keys are explained one at a time, as text.",
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.HasPrefix(args[0], "hub.") {
-				return explainHub(cmd, args[0])
+			key := optionalArg(args)
+			if strings.HasPrefix(key, "hub.") {
+				if asJSON {
+					return errors.New("--json does not apply to hub.* keys; run cairn config explain " + view.Safe(key))
+				}
+				return explainHub(cmd, key)
 			}
 			cfg, prov, err := loadConfig()
 			if err != nil {
 				return err
 			}
-			line, err := config.Explain(cfg, prov, args[0])
-			if err != nil {
-				return err
+			keys := config.Keys()
+			if key != "" {
+				// An unknown key is refused with the known ones.
+				if _, err := config.Explain(cfg, prov, key); err != nil {
+					return err
+				}
+				keys = []string{key}
 			}
-			cmd.Println(line)
+			if asJSON {
+				out := []view.SettingJSON{}
+				for _, k := range keys {
+					out = append(out, view.Setting(cfg, prov, k))
+				}
+				return writeJSON(cmd.OutOrStdout(), out)
+			}
+			for _, k := range keys {
+				line, err := config.Explain(cfg, prov, k)
+				if err != nil {
+					return err
+				}
+				if key == "" {
+					line = k + "  " + line
+				}
+				cmd.Println(line)
+			}
 			return nil
 		},
-	})
-	cmd.AddCommand(newConfigInitCmd(), newConfigShowCmd(), newConfigStatusCmd(), newConfigDoctorCmd(),
-		newConfigDiffCmd(), newConfigApplyCmd(), newConfigRmCmd(), newConfigReleaseCmd(), newConfigExecCmd(),
-		newConfigTrustCmd(), newConfigUntrustCmd(), newConfigAdoptCmd(), newConfigDriftCmd())
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the settings as JSON")
 	return cmd
 }

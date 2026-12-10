@@ -24,6 +24,8 @@ func envFor(dirs xdg.Dirs) view.Env {
 		UsageLookPath: usageLookPath,
 		HubLookPath:   hubLookPath,
 		Now:           time.Now,
+		HostPlan:      envHostPlan,
+		Settings:      envSettings,
 	}
 	return withSocket(e, "")
 }
@@ -62,4 +64,13 @@ func viewEnv(cmd *cobra.Command) (view.Env, error) {
 		return e, err
 	}
 	return withSocket(e, socketName(cmd)), nil
+}
+
+// envSettings is config explain --json of every key.
+func envSettings() ([]view.SettingJSON, error) {
+	cfg, prov, err := loadConfig()
+	if err != nil {
+		return nil, err
+	}
+	return view.Settings(cfg, prov), nil
 }

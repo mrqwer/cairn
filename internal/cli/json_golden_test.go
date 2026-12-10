@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -19,8 +20,12 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/agents/task"
+	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/internal/detect"
 	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/plan"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/workspace"
 )
@@ -215,6 +220,9 @@ var volatile = map[string][]string{
 	// The approval hash covers the rendering's target path, which is under
 	// the fixture's temp root: it differs on every run.
 	"config_trust_ls": {"/*/hash"},
+	// History events are stamped with the time they were recorded.
+	"history":      {"/events/*/ts"},
+	"history_show": {"/ts"},
 }
 
 func jsonCases() []jsonCase {
@@ -282,6 +290,26 @@ func jsonCases() []jsonCase {
 		{name: "doctor_workspace", args: []string{"doctor", "workspace", "--json"}},
 		{name: "doctor_knowledge", args: []string{"doctor", "knowledge", "--json"}},
 		{name: "doctor_confighub", args: []string{"doctor", "confighub", "--json"}},
+		{name: "history", args: []string{"history", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			// An undo made from the terminal UI: the archive of old is
+			// undone and the undo event carries its origin.
+			t.Setenv("CAIRN_ORIGIN", "tui")
+			mustRun(t, "", "undo")
+			_ = os.Unsetenv("CAIRN_ORIGIN")
+		}},
+		{name: "history_show", args: []string{"history", "show", "000003", "--json"}},
+		{name: "host_plan", args: []string{"host", "plan", "--json"}, setup: jsonHostStubs},
+		{name: "project_ls", args: []string{"project", "ls", "--all", "--json"}},
+		{name: "capture_list", args: []string{"capture", "--list", "--json"}},
+		{name: "tmux_service_status", args: []string{"tmux", "service", "status", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			writeFile(t, filepath.Join(f.dir, "config/systemd/user/cairn-tmux.service"), "[Unit]\n")
+		}},
+		{name: "config_explain_all", args: []string{"config", "explain", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			writeFile(t, filepath.Join(f.dir, "config/cairn/cairn.toml"), "[tasks]\nbranch_prefix = \"wip/\"\n")
+		}},
 		// Writes, each in its own fixture.
 		{name: "config_apply_yes", args: []string{"config", "apply", "--yes", "--json"}},
 		{name: "config_rm", args: []string{"config", "rm", "context.base", "--yes", "--json"}, setup: applied},
@@ -322,6 +350,35 @@ func jsonCases() []jsonCase {
 			mustRun(t, "", "knowledge", "archive", "demo/pool")
 		}},
 	}
+}
+
+// jsonHostStubs pins the host seams for host plan: a detected GNOME
+// desktop, one user unit, one root drop-in, an empty system root and the
+// binary below the fixture, and no ownership check.
+func jsonHostStubs(t *testing.T, f *jsonFix) {
+	t.Helper()
+	oldDesired, oldCheck, oldDetect, oldBuilder, oldRoot := hostDesired, checkSelf, detectSystem, plan.RootBuilder, sysRoot
+	t.Cleanup(func() {
+		hostDesired, checkSelf, detectSystem, plan.RootBuilder, sysRoot = oldDesired, oldCheck, oldDetect, oldBuilder, oldRoot
+	})
+	sysRoot = fsx.Root{Dir: filepath.Join(f.dir, "sysroot")}
+	if err := os.MkdirAll(sysRoot.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	detectSystem = func(context.Context) (detect.System, error) { return detect.System{Desktop: "gnome"}, nil }
+	target := filepath.Join(f.dir, "config/systemd/user/cairn-test.service")
+	hostDesired = func(context.Context, *config.Config, detect.System, string) ([]plan.Action, error) {
+		return []plan.Action{{Kind: plan.WriteFile, Path: target, Content: []byte("[Unit]\nDescription=test\n"), Reason: "test unit"}}, nil
+	}
+	plan.RootBuilder = func(string, config.Host, detect.System, string) ([]plan.Action, error) {
+		return []plan.Action{{Kind: plan.WriteFile, Path: "/etc/systemd/sleep.conf.d/50-cairn.conf", Content: []byte("cairn test\n"), NeedsRoot: true}}, nil
+	}
+	checkSelf = func(fsx.Root, string) error { return nil }
+	// host resolves its own binary: a real file below the fixture (the
+	// fixture's exePath is restored by jsonFixture).
+	self := filepath.Join(f.dir, "bin", "cairn")
+	writeFile(t, self, "")
+	exePath = func() (string, error) { return self, nil }
 }
 
 func TestJSONGolden(t *testing.T) {

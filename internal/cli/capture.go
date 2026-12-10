@@ -15,6 +15,7 @@ import (
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -23,7 +24,7 @@ import (
 // idle check); it never changes anything on the server.
 func newCaptureCmd() *cobra.Command {
 	var id, root string
-	var write, list, force bool
+	var write, list, force, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "capture <tmux-session>",
 		Short: "Turn a live, unmanaged tmux session into a project config",
@@ -36,7 +37,10 @@ func newCaptureCmd() *cobra.Command {
 				if len(args) > 0 || write || force || id != "" || root != "" {
 					return errors.New("--list takes no session name and no --write, --id or --root")
 				}
-				return captureList(cmd)
+				return captureList(cmd, asJSON)
+			}
+			if asJSON {
+				return errors.New("--json only applies with --list")
 			}
 			if len(args) != 1 {
 				return errors.New("capture needs a tmux session name (list them with: cairn capture --list)")
@@ -57,6 +61,7 @@ func newCaptureCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&write, "write", false, "save the project config instead of only printing it")
 	cmd.Flags().BoolVar(&force, "force", false, "with --write: save even though tmux listed lines cairn could not parse")
 	cmd.Flags().BoolVar(&list, "list", false, "list the live sessions cairn does not manage")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "with --list: print the sessions as JSON")
 	cmd.Flags().BoolVar(&list, "all-unmanaged", false, "same as --list")
 	_ = cmd.Flags().MarkHidden("all-unmanaged")
 	return cmd
@@ -71,13 +76,16 @@ func captureSnapshot(cmd *cobra.Command) (wsDriver, tmux.Snapshot, error) {
 	return drv, snap, err
 }
 
-func captureList(cmd *cobra.Command) error {
+func captureList(cmd *cobra.Command, asJSON bool) error {
 	_, snap, err := captureSnapshot(cmd)
 	if err != nil {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	sessions := capture.Unmanaged(snap)
+	sessions := view.Unmanaged(snap)
+	if asJSON {
+		return writeJSON(out, sessions)
+	}
 	if len(sessions) == 0 {
 		_, _ = fmt.Fprintln(out, "no unmanaged tmux sessions")
 		return nil
@@ -89,11 +97,7 @@ func captureList(cmd *cobra.Command) error {
 	}
 	_, _ = fmt.Fprintln(out, head)
 	for _, s := range sessions {
-		panes := 0
-		for _, w := range s.Windows {
-			panes += len(w.Panes)
-		}
-		_, _ = fmt.Fprintf(out, "%s %s %d\n", ui.Pad(s.Name, 24), ui.Pad(fmt.Sprint(len(s.Windows)), 8), panes)
+		_, _ = fmt.Fprintf(out, "%s %s %d\n", ui.Pad(s.Session, 24), ui.Pad(fmt.Sprint(s.Windows), 8), s.Panes)
 	}
 	hint := "capture one: cairn capture <session>"
 	if styled {

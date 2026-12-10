@@ -1250,3 +1250,56 @@ func TestRestoreChecksRefuse(t *testing.T) {
 		t.Fatal("written")
 	}
 }
+
+func TestOriginRecordedOnAppendAndUndo(t *testing.T) {
+	s, root := newStore(t)
+	s.Origin = "web"
+	write(t, root, cfgPath, "b\n")
+	e, err := s.Append("edit", "first", []history.FileChange{change("a\n", "b\n")})
+	if err != nil || e.Origin != "web" {
+		t.Fatalf("append: %+v %v", e, err)
+	}
+	s.Origin = "tui"
+	u, err := s.Undo(e.ID)
+	if err != nil || u.Origin != "tui" {
+		t.Fatalf("undo: %+v %v", u, err)
+	}
+	r, err := s.Restore(e.ID)
+	if err != nil || r.Origin != "tui" {
+		t.Fatalf("restore: %+v %v", r, err)
+	}
+	evs, err := s.List(0)
+	if err != nil || len(evs) != 3 {
+		t.Fatalf("list %v %v", evs, err)
+	}
+	if evs[0].Origin != "tui" || evs[1].Origin != "tui" || evs[2].Origin != "web" {
+		t.Fatalf("origins read back: %q %q %q", evs[0].Origin, evs[1].Origin, evs[2].Origin)
+	}
+	s.Origin = ""
+	plain, err := s.Append("edit", "plain", nil)
+	if err != nil || plain.Origin != "" {
+		t.Fatalf("plain: %+v %v", plain, err)
+	}
+	b, _ := json.Marshal(plain)
+	if bytes.Contains(b, []byte(`"origin"`)) {
+		t.Fatalf("an event without origin encodes the key: %s", b)
+	}
+}
+
+func TestOldEventsRoundTripWithoutOrigin(t *testing.T) {
+	old := `{"id":"000001","ts":"2026-11-02T09:30:00Z","kind":"edit","summary":"s","files":[{"path":"/p","before":"YQo=","after":"Ygo=","before_exists":true,"after_exists":true}]}`
+	var e history.Event
+	if err := json.Unmarshal([]byte(old), &e); err != nil {
+		t.Fatal(err)
+	}
+	if e.Origin != "" {
+		t.Fatalf("origin %q", e.Origin)
+	}
+	b, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != old {
+		t.Fatalf("re-encoded differently:\n%s\n%s", b, old)
+	}
+}

@@ -24,6 +24,7 @@ import (
 	"github.com/mrqwer/cairn/internal/inventory"
 	"github.com/mrqwer/cairn/internal/plan"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -74,6 +75,9 @@ type hostState struct {
 	sys  detect.System
 	// stale: the root-side host config snapshot differs from cfg.Host.
 	stale bool
+	// prov is the provenance of cfg's keys (nil when the caller did not
+	// load the config itself).
+	prov config.Provenance
 }
 
 func ctxOf(cmd *cobra.Command) context.Context {
@@ -102,22 +106,28 @@ func selfPath() (string, error) {
 }
 
 func loadValidConfig() (*config.Config, error) {
-	cfg, _, err := loadConfig()
+	cfg, _, err := loadValidConfigProv()
+	return cfg, err
+}
+
+// loadValidConfigProv is loadValidConfig with the provenance of each key.
+func loadValidConfigProv() (*config.Config, config.Provenance, error) {
+	cfg, prov, err := loadConfig()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if errs := cfg.Validate(); len(errs) > 0 {
 		all := make([]error, len(errs))
 		for i, e := range errs {
 			all[i] = e
 		}
-		return nil, fmt.Errorf("configuration is invalid: %w", errors.Join(all...))
+		return nil, nil, fmt.Errorf("configuration is invalid: %w", errors.Join(all...))
 	}
-	return cfg, nil
+	return cfg, prov, nil
 }
 
 func loadHost(ctx context.Context, mode string) (*hostState, error) {
-	cfg, err := loadValidConfig()
+	cfg, prov, err := loadValidConfigProv()
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +135,12 @@ func loadHost(ctx context.Context, mode string) (*hostState, error) {
 	if err != nil {
 		return nil, err
 	}
-	return resolveHost(ctx, cfg, sys, mode)
+	hs, err := resolveHost(ctx, cfg, sys, mode)
+	if err != nil {
+		return nil, err
+	}
+	hs.prov = prov
+	return hs, nil
 }
 
 // resolveHost resolves both sides of mode for a valid cfg and detected sys.
@@ -219,12 +234,7 @@ var blockerTimeout = 10 * time.Second
 // prints each critical one as a reason hibernation will be refused at sleep
 // entry. It never fails the command.
 func (hs *hostState) renderSleepBlockers(ctx context.Context, w io.Writer) {
-	rs, err := bounded(ctx, blockerTimeout, func(ctx context.Context) ([]doctor.Result, error) {
-		return doctor.Run(ctx, userSleepChecks(hs.cfg.Host.Sleep, hs.sys)), nil
-	})
-	if err != nil {
-		return
-	}
+	rs := hs.sleepBlockers(ctx)
 	if st, ok := styleFor(w); ok {
 		for _, r := range rs {
 			if r.Status == doctor.Crit {
@@ -238,6 +248,46 @@ func (hs *hostState) renderSleepBlockers(ctx context.Context, w io.Writer) {
 			_, _ = fmt.Fprintf(w, "hibernation will be refused at sleep entry until: %s — %s\n", r.Title, r.Fix)
 		}
 	}
+}
+
+// sleepBlockers runs the user-side sleep checks (best effort, bounded by
+// blockerTimeout): nil when they did not finish.
+func (hs *hostState) sleepBlockers(ctx context.Context) []doctor.Result {
+	rs, err := bounded(ctx, blockerTimeout, func(ctx context.Context) ([]doctor.Result, error) {
+		return doctor.Run(ctx, userSleepChecks(hs.cfg.Host.Sleep, hs.sys)), nil
+	})
+	if err != nil {
+		return nil
+	}
+	return rs
+}
+
+// hostPlanJSON is host plan --json of hs: the host.sleep settings, both
+// sides' actions (root's as previewed here), the critical sleep checks as
+// "<title> — <fix>" and whether root's snapshot is stale.
+func hostPlanJSON(ctx context.Context, hs *hostState) view.HostPlanJSON {
+	out := view.HostPlanJSON{Sleep: []view.SettingJSON{}, Actions: view.HostActions(hs.user.Actions),
+		Root: view.HostActions(hs.root.Actions), Blockers: []string{}, Stale: hs.stale}
+	for _, k := range config.Keys() {
+		if strings.HasPrefix(k, "host.sleep.") {
+			out.Sleep = append(out.Sleep, view.Setting(hs.cfg, hs.prov, k))
+		}
+	}
+	for _, r := range hs.sleepBlockers(ctx) {
+		if r.Status == doctor.Crit {
+			out.Blockers = append(out.Blockers, view.Safe(r.Title+" — "+r.Fix))
+		}
+	}
+	return out
+}
+
+// envHostPlan is host plan --json as the view environment's HostPlan.
+func envHostPlan(ctx context.Context) (view.HostPlanJSON, error) {
+	hs, err := loadHost(ctx, plan.ModeApply)
+	if err != nil {
+		return view.HostPlanJSON{}, err
+	}
+	return hostPlanJSON(ctx, hs), nil
 }
 
 // confirm asks whether to apply; see ask for the Ctrl-C behaviour.
@@ -278,7 +328,8 @@ func newHostCmd() *cobra.Command {
 }
 
 func newHostPlanCmd() *cobra.Command {
-	return &cobra.Command{
+	var asJSON bool
+	cmd := &cobra.Command{
 		Use:   "plan",
 		Short: "Show what cairn host apply would change",
 		Args:  cobra.NoArgs,
@@ -286,6 +337,9 @@ func newHostPlanCmd() *cobra.Command {
 			hs, err := loadHost(ctxOf(cmd), plan.ModeApply)
 			if err != nil {
 				return err
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), hostPlanJSON(ctxOf(cmd), hs))
 			}
 			if st, ok := styleFor(cmd.OutOrStdout()); ok {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\n %s %s\n", st.Bold("cairn host plan"), st.Dim("· preview only, nothing is changed"))
@@ -299,6 +353,8 @@ func newHostPlanCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the plan as JSON (file bodies redacted)")
+	return cmd
 }
 
 // runHostOp is apply and uninstall: show the user plan, validate the request

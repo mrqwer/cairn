@@ -1,0 +1,16 @@
+[
+  {
+    "id": "demo",
+    "status": "active",
+    "live": "running",
+    "windows": 1,
+    "root": "<TMP>/src/demo"
+  },
+  {
+    "id": "old",
+    "status": "archived",
+    "live": "stopped",
+    "windows": 1,
+    "root": "<TMP>/src/demo"
+  }
+]

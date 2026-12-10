@@ -1,0 +1,78 @@
+{
+  "sleep": [
+    {
+      "key": "host.sleep.critical_battery",
+      "value": "hibernate",
+      "layer": "defaults",
+      "file": "embedded",
+      "changed": false
+    },
+    {
+      "key": "host.sleep.hibernate_after",
+      "value": "15min",
+      "layer": "defaults",
+      "file": "embedded",
+      "changed": false
+    },
+    {
+      "key": "host.sleep.hibernation_swap.path",
+      "value": "",
+      "layer": "defaults",
+      "file": "embedded",
+      "changed": false
+    },
+    {
+      "key": "host.sleep.idle_battery",
+      "value": "hibernate",
+      "layer": "defaults",
+      "file": "embedded",
+      "changed": false
+    },
+    {
+      "key": "host.sleep.lid",
+      "value": "suspend-then-hibernate",
+      "layer": "defaults",
+      "file": "embedded",
+      "changed": false
+    },
+    {
+      "key": "host.sleep.lid_ac",
+      "value": "suspend-then-hibernate",
+      "layer": "defaults",
+      "file": "embedded",
+      "changed": false
+    }
+  ],
+  "actions": [
+    {
+      "kind": "WriteFile",
+      "path": "<TMP>/config/systemd/user/cairn-test.service",
+      "unit": "",
+      "key": "",
+      "value": "",
+      "content": "[Unit]\nDescription=test\n",
+      "reason": "test unit",
+      "needs_root": false,
+      "pending": true
+    }
+  ],
+  "root": [
+    {
+      "kind": "WriteFile",
+      "path": "/etc/systemd/sleep.conf.d/50-cairn.conf",
+      "unit": "",
+      "key": "",
+      "value": "",
+      "content": "cairn test\n",
+      "reason": "",
+      "needs_root": true,
+      "pending": true
+    }
+  ],
+  "blockers": [
+    "Hibernation swap is active — create and enable a swap file or partition at least as large as RAM, then set host.sleep.hibernation_swap.path",
+    "Swap has room for the hibernation image — create and enable a swap file or partition at least as large as RAM, then set host.sleep.hibernation_swap.path",
+    "Running kernel matches installed modules — reboot"
+  ],
+  "stale": true
+}

@@ -37,6 +37,7 @@ func safeField(s string) string { return ui.SafeLine(index.Redact(s)) }
 
 func newHistoryCmd() *cobra.Command {
 	var n int
+	var asJSON, showJSON bool
 	cmd := &cobra.Command{
 		Use:   "history",
 		Short: "List recorded config changes (newest first)",
@@ -49,6 +50,9 @@ func newHistoryCmd() *cobra.Command {
 			all, err := s.List(0)
 			if err != nil {
 				return err
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), view.HistoryOf(all, n))
 			}
 			undone := history.UndoneIDs(all)
 			out := cmd.OutOrStdout()
@@ -76,7 +80,8 @@ func newHistoryCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().IntVarP(&n, "limit", "n", 20, "number of events to show (0 = all)")
-	cmd.AddCommand(&cobra.Command{
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the events as JSON")
+	show := &cobra.Command{
 		Use:   "show <id>",
 		Short: "Show the file changes of an event",
 		Args:  cobra.ExactArgs(1),
@@ -90,6 +95,13 @@ func newHistoryCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
+			if showJSON {
+				all, err := s.List(0)
+				if err != nil {
+					return err
+				}
+				return writeJSON(out, view.HistoryShowOf(e, history.UndoneIDs(all)[e.ID], view.LatestUndoable(all) == e.ID))
+			}
 			_, _ = fmt.Fprintf(out, "%s  %s  %s  %s\n", e.ID, e.TS.Local().Format("2006-01-02 15:04:05"), safeField(e.Kind), safeField(e.Summary))
 			// Snapshots are byte-exact in the 0600 history file and may hold
 			// the user's own tokens (in parts of a tool file cairn does not
@@ -100,7 +112,9 @@ func newHistoryCmd() *cobra.Command {
 			}
 			return nil
 		},
-	}, &cobra.Command{
+	}
+	show.Flags().BoolVar(&showJSON, "json", false, "print the event and its redacted diffs as JSON")
+	cmd.AddCommand(show, &cobra.Command{
 		Use:   "restore <id>",
 		Short: "Put the files of an event back to the state it produced",
 		Args:  cobra.ExactArgs(1),
@@ -194,14 +208,7 @@ func newUndoCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				undone := history.UndoneIDs(all)
-				for _, e := range all {
-					if e.Kind != history.KindUndo && e.Kind != history.KindRestore && !undone[e.ID] {
-						id = e.ID
-						break
-					}
-				}
-				if id == "" {
+				if id = view.LatestUndoable(all); id == "" {
 					_, _ = fmt.Fprintln(out, "nothing to undo")
 					return nil
 				}

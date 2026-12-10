@@ -36,6 +36,13 @@ type Env struct {
 	// workspace, agents, knowledge or confighub) on Socket's tmux server.
 	// The cli owns the checks (they reach the host through its seams).
 	Doctor func(ctx context.Context, scope string) ([]doctor.Result, error)
+	// HostPlan is cairn host plan --json. The cli owns the host loader
+	// (detection, sudo and the root preview reach the host through its
+	// seams).
+	HostPlan func(ctx context.Context) (HostPlanJSON, error)
+	// Settings is cairn config explain --json: every key of the merged
+	// configuration with the layer that set it.
+	Settings func() ([]SettingJSON, error)
 }
 
 // Tmux is the part of a tmux client the read models use.

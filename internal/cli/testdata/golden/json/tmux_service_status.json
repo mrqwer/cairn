@@ -1,0 +1,14 @@
+[
+  {
+    "unit": "cairn-tmux.service",
+    "file": true,
+    "enabled": "disabled",
+    "active": "disabled"
+  },
+  {
+    "unit": "cairn-up.service",
+    "file": false,
+    "enabled": "disabled",
+    "active": "disabled"
+  }
+]
