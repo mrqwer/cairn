@@ -132,6 +132,9 @@ func (c *Config) validateAgents() []FieldError {
 	if c.Agents.MaxRunning < 0 {
 		errs = append(errs, FieldError{"agents.max_running", fmt.Sprintf("%d is negative (0 is no limit)", c.Agents.MaxRunning)})
 	}
+	if c.Agents.Notify.MaxPerMinute < 0 {
+		errs = append(errs, FieldError{"agents.notify.max_per_minute", fmt.Sprintf("%d is negative (0 is no cap)", c.Agents.Notify.MaxPerMinute)})
+	}
 	return errs
 }
 

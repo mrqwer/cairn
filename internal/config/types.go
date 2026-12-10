@@ -82,6 +82,20 @@ type Agents struct {
 	// MaxRunning is the most agents running at once; more starts queue.
 	// 0 is no limit.
 	MaxRunning int `toml:"max_running"`
+	// Notify configures the desktop notifications of cairn agents watch.
+	Notify Notify `toml:"notify"`
+}
+
+// Notify configures desktop notifications on conversation state changes
+// (waiting, done, failed), sent by cairn agents watch.
+type Notify struct {
+	// Enabled turns the notifications on.
+	Enabled bool `toml:"enabled"`
+	// MinInterval is the shortest time between two notifications of the
+	// same state of one conversation.
+	MinInterval Duration `toml:"min_interval"`
+	// MaxPerMinute caps notifications over all conversations; 0 is no cap.
+	MaxPerMinute int `toml:"max_per_minute"`
 }
 
 // Host holds settings for the host module.

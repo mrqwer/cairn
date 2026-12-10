@@ -43,6 +43,9 @@ func TestMain(m *testing.M) {
 		}
 		return exec.LookPath(name)
 	}
+	// No test sends a real desktop notification: notify-send is never
+	// found unless a test points it at a fake.
+	notifyLookPath = func(string) (string, error) { return "", exec.ErrNotFound }
 	// Hub doctor probes only find fake tools named by absolute path.
 	hubLookPath = func(name string) (string, error) {
 		if !filepath.IsAbs(name) {
@@ -234,5 +237,65 @@ func TestUndoRmRealTmuxKeepsIdentity(t *testing.T) {
 	}
 	if out := mustRun(t, "", "--socket", socket, "plan", "demo"); !strings.Contains(out, "nothing to do") {
 		t.Fatalf("plan:\n%s", out)
+	}
+}
+
+// TestJumpRealTmux: agents jump makes the conversation's pane the active
+// pane of the active window, on a private server.
+func TestJumpRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not in PATH")
+	}
+	dir, _ := wsTestEnv(t)
+	t.Setenv("SHELL", "/bin/sh")
+	socket := fmt.Sprintf("cairn-test-agents-%d-%d", os.Getpid(), cliSocketSeq.Add(1))
+	useRealTmux(t, socket)
+	self := selfScript(t)
+	oldExe := exePath
+	t.Cleanup(func() { exePath = oldExe })
+	exePath = func() (string, error) { return self, nil }
+	writeFakeAdapter(t, dir, "")
+	addProject(t, "demo", dir)
+	tm := func(args ...string) (string, error) {
+		out, err := exec.Command("tmux", append([]string{"-L", socket}, args...)...).CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	t.Cleanup(func() {
+		path, err := tm("display-message", "-p", "#{socket_path}")
+		_, _ = tm("kill-server")
+		if err == nil && filepath.Base(path) == socket {
+			_ = os.Remove(path)
+		}
+	})
+	if out, err := tm("-f", "/dev/null", "new-session", "-d", "-s", "cairn-test-holder"); err != nil {
+		t.Fatalf("start test server: %v: %s", err, out)
+	}
+	mustRun(t, "", "--socket", socket, "up")
+	mustRun(t, "", "--socket", socket, "agents", "new", "fake", "--project", "demo", "--name", "one")
+	mustRun(t, "", "--socket", socket, "agents", "new", "fake", "--project", "demo", "--name", "two")
+	// Move away: the first window, and the other agent pane.
+	if out, err := tm("select-window", "-t", "=demo:^"); err != nil {
+		t.Fatalf("select-window: %v: %s", err, out)
+	}
+	// The active pane of the session's active window.
+	active := func() string {
+		out, _ := tm("list-panes", "-s", "-t", "=demo", "-F", "#{window_active}#{pane_active} #{@cairn_p}")
+		for _, l := range strings.Split(out, "\n") {
+			if k, ok := strings.CutPrefix(l, "11 "); ok {
+				return k
+			}
+		}
+		return out
+	}
+	if active() == "demo/agents/1" {
+		t.Fatalf("setup: already on the target pane")
+	}
+	mustRun(t, "", "--socket", socket, "agents", "jump", "one")
+	if got := active(); got != "demo/agents/1" {
+		t.Fatalf("active pane %q after jump, want demo/agents/1", got)
+	}
+	mustRun(t, "", "--socket", socket, "agents", "jump", "two")
+	if got := active(); got != "demo/agents/2" {
+		t.Fatalf("active pane %q after jump, want demo/agents/2", got)
 	}
 }

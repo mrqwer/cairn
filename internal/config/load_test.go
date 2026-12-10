@@ -456,3 +456,25 @@ func TestConfigUIWebPortKey(t *testing.T) {
 		t.Fatalf("65535 refused: %v", errs)
 	}
 }
+
+func TestNotifyConfigDefaultsAndValidation(t *testing.T) {
+	root := fsx.Root{Dir: t.TempDir()}
+	cfg, prov, err := config.Load(root, testDirs, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := cfg.Agents.Notify
+	if !n.Enabled || n.MinInterval.Duration != 30*time.Second || n.MaxPerMinute != 6 {
+		t.Fatalf("defaults %+v", n)
+	}
+	if got, _ := config.Explain(cfg, prov, "agents.notify.min_interval"); got != "30s  defaults  (embedded)" {
+		t.Fatalf("explain %q", got)
+	}
+	cfg = loadUser(t, "[agents.notify]\nenabled = false\nmin_interval = \"2min\"\nmax_per_minute = -1\n")
+	if cfg.Agents.Notify.Enabled || cfg.Agents.Notify.MinInterval.Duration != 2*time.Minute {
+		t.Fatalf("user %+v", cfg.Agents.Notify)
+	}
+	if !keys(cfg.Validate())["agents.notify.max_per_minute"] {
+		t.Fatalf("negative max_per_minute accepted: %v", cfg.Validate())
+	}
+}
