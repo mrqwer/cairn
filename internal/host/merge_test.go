@@ -3,6 +3,7 @@ package host_test
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mrqwer/cairn/internal/config"
@@ -13,6 +14,7 @@ import (
 	"github.com/mrqwer/cairn/internal/host/gpu"
 	"github.com/mrqwer/cairn/internal/host/sleep"
 	"github.com/mrqwer/cairn/internal/plan"
+	"github.com/mrqwer/cairn/internal/xdg"
 )
 
 const mergeSelf = "/usr/local/bin/cairn"
@@ -88,5 +90,41 @@ func TestBuilderProbesPaccacheAndNotes(t *testing.T) {
 	}
 	if n := b.Notes(plan.ModeApply, cfg.Host, sys); slices.Contains(n, "install pacman-contrib for package-cache cleanup") {
 		t.Fatalf("notes = %v", n)
+	}
+}
+
+func TestUserActionsMergeBackup(t *testing.T) {
+	t.Setenv("USER", "u")
+	cfg, err := config.Defaults()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Host.Backup.Targets = []config.BackupTarget{{Name: "usb", Kind: "mirror", URL: "path:/run/media/$USER/usb"}}
+	dirs := xdg.Dirs{Home: "/home/u", Config: "/home/u/.config/cairn", State: "/home/u/.local/state/cairn"}
+	acts, err := host.UserActions(cfg, detect.System{}, mergeSelf, "/home/u/.config/systemd/user", dirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := func(pred func(plan.Action) bool) int { return slices.IndexFunc(acts, pred) }
+	file := idx(func(a plan.Action) bool { return a.Path == "/home/u/.config/systemd/user/cairn-backup-usb.path" })
+	enable := idx(func(a plan.Action) bool { return a.Kind == plan.EnableUnit && a.Unit == "cairn-backup-usb.path" })
+	reload := idx(func(a plan.Action) bool { return a.Kind == plan.RunCommand && slices.Equal(a.Cmd, []string{"systemctl", "--user", "daemon-reload"}) })
+	verify := idx(func(a plan.Action) bool { return a.Kind == plan.EnableUnit && a.Unit == "cairn-backup-verify.timer" })
+	if file < 0 || enable < 0 || verify < 0 {
+		t.Fatalf("backup actions missing: %+v", acts)
+	}
+	if !strings.Contains(string(acts[file].Content), "PathExists=/run/media/u/usb\n") {
+		t.Fatalf("path unit:\n%s", acts[file].Content)
+	}
+	if reload >= 0 && (file > reload || enable < reload) {
+		t.Fatalf("order: file %d reload %d enable %d", file, reload, enable)
+	}
+	cfg.Host.Backup.Targets = nil
+	acts, err = host.UserActions(cfg, detect.System{}, mergeSelf, "/home/u/.config/systemd/user", dirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(acts, func(a plan.Action) bool { return a.Policy == "backup" }) {
+		t.Fatal("backup actions without targets")
 	}
 }

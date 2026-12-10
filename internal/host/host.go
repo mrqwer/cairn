@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/detect"
 	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/host/backup"
 	"github.com/mrqwer/cairn/internal/host/disk"
 	"github.com/mrqwer/cairn/internal/host/gpu"
 	"github.com/mrqwer/cairn/internal/host/repair"
@@ -76,15 +78,25 @@ func DesiredActions(cfg *config.Config, sys detect.System, self string, vendorNv
 }
 
 // UserActions returns the user-level actions of the apply plan: the sleep
-// policy's user actions with the disk unit files inserted before the user
-// daemon-reload, and the disk timer enables after the sleep ones.
+// policy's user actions with the disk and backup unit files inserted before
+// the user daemon-reload, and their enables after the sleep ones. Backup
+// destinations expand $USER from the environment.
 func UserActions(cfg *config.Config, sys detect.System, self, userUnitDir string, dirs xdg.Dirs) ([]plan.Action, error) {
 	diskActs, err := disk.UserActions(cfg.Host.Disk, self, userUnitDir, dirs)
 	if err != nil {
 		return nil, err
 	}
+	b := cfg.Host.Backup
+	var targets []backup.Target
+	for _, t := range b.Targets {
+		tg, err := backup.Resolve(t, b, dirs.Home, os.Getenv("USER"), nil)
+		if err != nil {
+			return nil, err
+		}
+		targets = append(targets, tg)
+	}
 	var files, enables []plan.Action
-	for _, a := range diskActs {
+	for _, a := range append(diskActs, backup.Actions(b, targets, self, userUnitDir)...) {
 		if a.Kind == plan.EnableUnit {
 			enables = append(enables, a)
 		} else {

@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/internal/detect"
+	"github.com/mrqwer/cairn/internal/doctor"
 	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/fsx"
 )
@@ -355,5 +356,44 @@ func TestInitHostHintsBackup(t *testing.T) {
 	out, err := runHost(t, "", "init", "--host")
 	if err != nil || !strings.Contains(out, "no backup target configured; see cairn host backup init") {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestHostDoctorIncludesBackupRows(t *testing.T) {
+	dir, _ := setupBackup(t)
+	oldRoot, oldDet := sysRoot, detectSystem
+	t.Cleanup(func() { sysRoot, detectSystem = oldRoot, oldDet })
+	sysRoot = fsx.Root{Dir: t.TempDir()}
+	detectSystem = func(context.Context) (detect.System, error) { return detect.System{PkgManager: "pacman"}, nil }
+	if err := os.MkdirAll(filepath.Join(dir, "state/cairn/host"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "state/cairn/host/backup-verify.json"),
+		[]byte(`{"repo_size":{"snap":2048},"large":[{"path":"/x/big.iso","size":5368709120}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checks, err := hostChecks(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]doctor.Result{}
+	for _, c := range checks {
+		if strings.HasPrefix(c.ID(), "host.backup.") {
+			got[c.ID()] = c.Run(context.Background())
+		}
+	}
+	for _, id := range []string{"host.backup.tool", "host.backup.snap", "host.backup.mirror", "host.backup.usb", "host.backup.verify", "host.backup.large"} {
+		if _, ok := got[id]; !ok {
+			t.Fatalf("no row %s in %v", id, got)
+		}
+	}
+	if r := got["host.backup.tool"]; r.Status != doctor.OK {
+		t.Fatalf("tool: %+v", r)
+	}
+	if r := got["host.backup.snap"]; r.Status != doctor.Warn || !strings.Contains(r.Evidence, "never") || !strings.Contains(r.Evidence, "2.0 KiB") {
+		t.Fatalf("snap: %+v", r)
+	}
+	if r := got["host.backup.large"]; !strings.Contains(r.Evidence, "/x/big.iso") {
+		t.Fatalf("large: %+v", r)
 	}
 }

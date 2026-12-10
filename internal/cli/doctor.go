@@ -17,6 +17,7 @@ import (
 	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/host"
+	"github.com/mrqwer/cairn/internal/host/backup"
 	"github.com/mrqwer/cairn/internal/host/disk"
 	"github.com/mrqwer/cairn/internal/host/gpu"
 	"github.com/mrqwer/cairn/internal/host/sleep"
@@ -54,6 +55,7 @@ var hostChecks = func(ctx context.Context) ([]doctor.Check, error) {
 	checks = append(checks, disk.ContainersCheck(cfg.Host.Disk.Containers, diskLookPath))
 	if dirs, err := userDirs(); err == nil {
 		checks = append(checks, diskChecks(ctx, cfg.Host.Disk, sys, dirs)...)
+		checks = append(checks, backupChecks(cfg.Host.Backup, sys, dirs)...)
 		checks = append(checks, sleep.FindingsCheck(sysRoot, filepath.Join(dirs.State, "host", "findings.jsonl"), time.Now))
 	}
 	if !cfg.Host.GPU.Nvidia.Manage || sys.GPU != "nvidia" {
@@ -97,6 +99,30 @@ func diskChecks(ctx context.Context, d config.Disk, sys detect.System, dirs xdg.
 			}
 			return fi.ModTime(), true
 		},
+	})
+}
+
+// backupChecks builds the backup rows from the event log and the verify
+// state, read once here; an unreadable one reads as empty. A target that
+// does not resolve still gets its row, from its config alone.
+func backupChecks(b config.Backup, sys detect.System, dirs xdg.Dirs) []doctor.Check {
+	user := fsx.Root{Dir: "/"}
+	evs, _, _ := events.Log{Root: user, Path: units.UserEventsPath(dirs)}.ReadFrom(0)
+	st, err := backup.LoadVerifyState(user, backup.VerifyStatePath(dirs.State))
+	if err != nil || st == nil {
+		st = &backup.VerifyState{}
+	}
+	var targets []backup.Target
+	for _, t := range b.Targets {
+		tg, err := backup.Resolve(t, b, dirs.Home, os.Getenv("USER"), projectRoots(dirs))
+		if err != nil {
+			tg = backup.Target{BackupTarget: t.Normalized(b)}
+		}
+		targets = append(targets, tg)
+	}
+	return backup.Checks(b, targets, backup.CheckEnv{
+		Tools: backup.DetectTools(backupLookPath), PkgManager: sys.PkgManager,
+		Events: evs, State: *st, Now: time.Now,
 	})
 }
 
