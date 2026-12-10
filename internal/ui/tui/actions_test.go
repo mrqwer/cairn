@@ -447,8 +447,9 @@ func TestHandoffSuspendsAndResumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), view.PressAnyKey) {
-		t.Fatalf("tty got %q", b)
+	// The child starts on a fresh line, the prompt after its output.
+	if want := "\r\n\r\n" + view.PressAnyKey + " "; string(b) != want {
+		t.Fatalf("tty got %q, want %q", b, want)
 	}
 	h.t.press("q")
 	if err := h.wait(t); err != nil {
