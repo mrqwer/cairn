@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/internal/agents/adapter"
 	"github.com/mrqwer/cairn/internal/agents/conv"
@@ -155,6 +158,9 @@ type Snapshot struct {
 	Pattern string          // dir-diff and state-file: the expanded glob
 	Paths   map[string]bool // dir-diff and state-file
 	IDs     map[string]bool // list
+	// State is the state file's directory -> id map (state-file with
+	// adapter.StateFile).
+	State map[string]string
 }
 
 // Discovery errors.
@@ -180,6 +186,11 @@ func locatorGlob(a adapter.Adapter, home string) (string, error) {
 // launching; run is used by the list mode, home expands "~/" in locators.
 func TakeSnapshot(ctx context.Context, root fsx.Root, a adapter.Adapter, run execx.Runner, home string) (Snapshot, error) {
 	s := Snapshot{Mode: a.Capabilities.Discovery}
+	if s.Mode == "state-file" && a.StateFile != "" {
+		s.Pattern = expandHome(a.StateFile, home)
+		s.State = readStateFile(root.Path(s.Pattern))
+		return s, nil
+	}
 	switch s.Mode {
 	case "dir-diff", "state-file":
 		pat, err := locatorGlob(a, home)
@@ -219,6 +230,17 @@ func Discover(ctx context.Context, root fsx.Root, a adapter.Adapter, run execx.R
 	// Allow for coarse file timestamps.
 	since := started.Add(-time.Second)
 	var cands []string
+	if before.State != nil {
+		cwd = resolvePath(cwd)
+		id := readStateFile(root.Path(before.Pattern))[cwd]
+		if cwd == "." || id == "" || id == before.State[cwd] {
+			return "", ErrNotDiscovered
+		}
+		if !ValidNativeID(id) {
+			return "", fmt.Errorf("state file names an unusable id %q", id)
+		}
+		return id, nil
+	}
 	switch before.Mode {
 	case "dir-diff", "state-file":
 		ms, err := filepath.Glob(root.Path(before.Pattern))
@@ -268,6 +290,50 @@ func Discover(ctx context.Context, root fsx.Root, a adapter.Adapter, run execx.R
 	return "", fmt.Errorf("%w: %s", ErrAmbiguous, strings.Join(cands, ", "))
 }
 
+func expandHome(p, home string) string {
+	if strings.HasPrefix(p, "~/") {
+		return filepath.Join(home, p[2:])
+	}
+	return p
+}
+
+// readStateFile reads a directory -> id JSON object (keys resolved); a
+// missing or unreadable file, a symlink or anything but a regular file
+// (never blocking on a FIFO) is empty (never nil).
+func readStateFile(p string) map[string]string {
+	m := map[string]string{}
+	f, err := os.OpenFile(p, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return m
+	}
+	defer func() { _ = f.Close() }()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return m
+	}
+	var raw map[string]any
+	if json.NewDecoder(io.LimitReader(f, 16<<20)).Decode(&raw) != nil {
+		return m
+	}
+	for k, v := range raw {
+		if s, ok := v.(string); ok {
+			m[resolvePath(k)] = s
+		}
+	}
+	return m
+}
+
+// resolvePath is p cleaned with its symlinks resolved (just cleaned when
+// it cannot be resolved), so two spellings of one directory compare equal.
+func resolvePath(p string) string {
+	if p == "" {
+		return "."
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
+}
+
 func dedupe(s []string) []string {
 	out := s[:0]
 	for i, v := range s {
@@ -297,15 +363,26 @@ func mentions(p, cwd string) bool {
 const uuidRe = `[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`
 
 // idFromPath extracts {native_id} from a path matched by the locator. The
-// base name is matched with the id as a UUID first (tools commonly use them,
-// and a '*' next to the id makes the split ambiguous otherwise), then as any
-// non-empty text.
+// path component holding it (the file name or a directory) is matched with
+// the id as a UUID first (tools commonly use them, and a '*' next to the id
+// makes the split ambiguous otherwise), then as any non-empty text.
 func idFromPath(a adapter.Adapter, p string) string {
-	base := filepath.Base(a.History.Locator)
-	if !strings.Contains(base, "{native_id}") {
+	// The path component holding {native_id}, counted from the end: the
+	// file name (0) or a directory above it.
+	locParts := strings.Split(a.History.Locator, "/")
+	k := -1
+	for i := len(locParts) - 1; i >= 0; i-- {
+		if strings.Contains(locParts[i], "{native_id}") {
+			k = len(locParts) - 1 - i
+			break
+		}
+	}
+	pParts := strings.Split(p, "/")
+	if k < 0 || k >= len(pParts) {
 		return ""
 	}
-	pre, post, _ := strings.Cut(base, "{native_id}")
+	comp := pParts[len(pParts)-1-k]
+	pre, post, _ := strings.Cut(locParts[len(locParts)-1-k], "{native_id}")
 	glob := func(s string) string {
 		return strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(s), `\*`, `.*?`), `\?`, `.`)
 	}
@@ -314,7 +391,7 @@ func idFromPath(a adapter.Adapter, p string) string {
 		if err != nil {
 			return ""
 		}
-		if m := re.FindStringSubmatch(filepath.Base(p)); m != nil {
+		if m := re.FindStringSubmatch(comp); m != nil {
 			return m[1]
 		}
 	}
@@ -410,6 +487,7 @@ func epoch(n int64) time.Time {
 func LocatorGlob(a adapter.Adapter, home string) (string, error) { return locatorGlob(a, home) }
 
 // NativeIDFromPath extracts {native_id} from a path matched by the
-// adapter's locator; "" when the locator's base name has no {native_id}.
+// adapter's locator, from the path component (file name or directory) that
+// holds it in the locator; "" when the locator has no {native_id}.
 // The result is not validated: check it with ValidNativeID.
 func NativeIDFromPath(a adapter.Adapter, p string) string { return idFromPath(a, p) }

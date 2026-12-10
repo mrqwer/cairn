@@ -98,6 +98,9 @@ type Entry struct {
 	LastActivity time.Time  `json:"lastActivity"`
 	// Redaction is the redactionKey the text was written under.
 	Redaction string `json:"redaction,omitempty"`
+	// Siblings is the size and time of the files a SiblingParser reads
+	// beside the transcript, so a change to one of them is noticed.
+	Siblings string `json:"siblings,omitempty"`
 }
 
 // Skip is a transcript (or a whole tool, Path "tool <name>") that was not
@@ -365,8 +368,9 @@ func (ix Index) indexOne(c conv.Conversation, path string, p Parser, fields []st
 		return fail(e, err.Error())
 	}
 	rkey := redactionKey(fields)
+	sibs := siblingsKey(p, path)
 	if old.Path == path && old.Size == fi.Size() && old.MTime.Equal(fi.ModTime()) && old.Parser == p.Name() &&
-		old.Redaction == rkey && (old.Error != "" || ix.Root.Exists(ix.file(c.ID+textExt))) {
+		old.Redaction == rkey && old.Siblings == sibs && (old.Error != "" || ix.Root.Exists(ix.file(c.ID+textExt))) {
 		e = old
 		setMeta(&e, c)
 		if old.Error != "" {
@@ -374,7 +378,7 @@ func (ix Index) indexOne(c conv.Conversation, path string, p Parser, fields []st
 		}
 		return e, false, nil, nil
 	}
-	e = Entry{Path: path, Size: fi.Size(), MTime: fi.ModTime(), Parser: p.Name(), Redaction: rkey}
+	e = Entry{Path: path, Size: fi.Size(), MTime: fi.ModTime(), Parser: p.Name(), Redaction: rkey, Siblings: sibs}
 	setMeta(&e, c)
 	if !fi.Mode().IsRegular() {
 		return fail(e, "not a regular file")
@@ -382,7 +386,12 @@ func (ix Index) indexOne(c conv.Conversation, path string, p Parser, fields []st
 	if fi.Size() > ix.maxFile() {
 		return fail(e, fmt.Sprintf("too large (%d bytes, limit %d)", fi.Size(), ix.maxFile()))
 	}
-	tr, err := p.Parse(io.LimitReader(f, ix.maxFile()))
+	var tr Transcript
+	if fp, ok := p.(FileParser); ok {
+		tr, err = fp.ParseFile(f, path, ix.maxFile())
+	} else {
+		tr, err = p.Parse(io.LimitReader(f, ix.maxFile()))
+	}
 	if err != nil {
 		return fail(e, p.Name()+": "+err.Error())
 	}
@@ -395,6 +404,25 @@ func (ix Index) indexOne(c conv.Conversation, path string, p Parser, fields []st
 		warn = &Skip{Path: path, Reason: fmt.Sprintf("%d unreadable lines left out", tr.Skipped)}
 	}
 	return e, true, nil, warn
+}
+
+// siblingsKey is the size and time of each file p reads beside path ("-"
+// for a missing one); "" for a parser that reads none.
+func siblingsKey(p Parser, path string) string {
+	sp, ok := p.(SiblingParser)
+	if !ok {
+		return ""
+	}
+	var parts []string
+	for _, s := range sp.Siblings(path) {
+		fi, err := os.Lstat(s)
+		if err != nil {
+			parts = append(parts, "-")
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%d:%d", fi.Size(), fi.ModTime().UnixNano()))
+	}
+	return strings.Join(parts, ",")
 }
 
 // plainText is the redacted text of tr, at most MaxText bytes, one

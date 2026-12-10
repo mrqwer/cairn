@@ -41,6 +41,9 @@ type PaneEnv struct {
 	Poll time.Duration
 	// Now starts the tool without waiting for a client.
 	Now bool
+	// Dir, when set, is where the tool runs this time instead of the
+	// conversation's recorded directory (which is not changed).
+	Dir string
 	// Close and Archive remove the pane binding (one history event each);
 	// Archive also archives the conversation.
 	Close, Archive func(conv.Conversation) error
@@ -48,10 +51,7 @@ type PaneEnv struct {
 	Root   fsx.Root
 	Home   string
 	Runner execx.Runner
-	// DiscoverFor is how long a launch holds the per-cwd discovery lock
-	// (default 15 s); discovery itself goes on while the tool runs.
-	DiscoverFor time.Duration
-	Clock       func() time.Time
+	Clock  func() time.Time
 	// Hooks returns the tool arguments that make the tool report its state
 	// to cairn event (hooks.Inject); nil or an error runs the tool without,
 	// and its state is then only observed.
@@ -259,6 +259,9 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 	argv = withHooks(env, a, c, argv)
 
 	var d *discovery
+	if env.Dir != "" {
+		c.Cwd = env.Dir
+	}
 	if disc != nil {
 		if d, err = startDiscovery(ctx, env, a, c); err != nil {
 			return c // ctx done while waiting: the tool is not started
@@ -281,6 +284,9 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 			d.stop()
 		}
 		return conv.Conversation{ID: id}
+	}
+	if env.Dir != "" {
+		c.Cwd = env.Dir
 	}
 	if c.Cwd != "" {
 		if fi, err := os.Stat(c.Cwd); err != nil || !fi.IsDir() {
@@ -463,15 +469,15 @@ type discovery struct {
 	finished   chan struct{}
 }
 
-// startDiscovery serialises launches in one cwd with a short lock (waiting
-// for another launch is ctx-aware and announced), snapshots, and polls
-// Discover for as long as the tool runs. The cwd lock is released once the
-// id is found or after DiscoverFor (default 15 s); polling continues, and
-// the ambiguity rule keeps a later overlap from guessing. A found id is
-// recorded at once and its native lock taken. An error means ctx ended
-// while waiting.
+// startDiscovery serialises launches in one cwd (symlinks resolved) with
+// a lock held until the id is found or the tool exits (waiting for another
+// launch is ctx-aware and announced; after 10 s the tool starts without
+// discovery, its id unknown rather than guessed), snapshots, and polls
+// Discover for as long as the tool runs. A found id is recorded at once and
+// its native lock taken; an id another record already has is never taken.
+// An error means ctx ended while waiting.
 func startDiscovery(ctx context.Context, env PaneEnv, a adapter.Adapter, c conv.Conversation) (*discovery, error) {
-	sum := sha256.Sum256([]byte(c.Cwd))
+	sum := sha256.Sum256([]byte(resolvePath(c.Cwd)))
 	key := hex.EncodeToString(sum[:8])
 	d := &discovery{env: env, a: a, c: c, done: make(chan struct{}), finished: make(chan struct{})}
 	announced := false
@@ -486,8 +492,10 @@ func startDiscovery(ctx context.Context, env PaneEnv, a adapter.Adapter, c conv.
 			announced = true
 		}
 		if time.Now().After(deadline) {
-			env.printf("still busy; %s starts now and its id may stay unknown\n", title(c))
-			break
+			env.printf("still busy; %s starts now without discovery: its id stays unknown\n", title(c))
+			close(d.finished)
+			d.found = true // not guessed while another launch is unidentified
+			return d, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -504,22 +512,14 @@ func startDiscovery(ctx context.Context, env PaneEnv, a adapter.Adapter, c conv.
 		return d, nil
 	}
 	d.before, d.started = before, env.now()
-	window := env.DiscoverFor
-	if window <= 0 {
-		window = 15 * time.Second
-	}
 	go func() {
 		defer close(d.finished)
 		t := time.NewTicker(500 * time.Millisecond)
 		defer t.Stop()
-		cwdWindow := time.After(window)
 		for {
 			select {
 			case <-d.done:
 				return
-			case <-cwdWindow:
-				d.releaseCwdLock()
-				continue
 			case <-t.C:
 			}
 			if d.try(ctx) {
@@ -535,6 +535,9 @@ func (d *discovery) try(ctx context.Context) bool {
 	id, err := Discover(ctx, d.env.Root, d.a, d.env.Runner, d.before, d.started, d.c.Cwd)
 	switch {
 	case err == nil:
+		if ids, lerr := d.env.Store.NativeIDs(d.a.Name); lerr == nil && ids[id] {
+			return false // another record's conversation, not this launch's
+		}
 		d.record(id)
 		return true
 	case errors.Is(err, ErrNotDiscovered):

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -207,5 +208,141 @@ func TestDiscoverRejectsUnsafeIDs(t *testing.T) {
 	}
 	if agents.ValidNativeID("../x") || !agents.ValidNativeID(uuid) {
 		t.Fatal("ValidNativeID")
+	}
+}
+
+// The id may name a directory of the locator rather than its file (agy
+// keeps one directory per conversation).
+func TestNativeIDFromPathInDirectory(t *testing.T) {
+	a := adapter.Adapter{Name: "agy", History: adapter.History{
+		Locator: "~/.gemini/antigravity-cli/brain/{native_id}/.system_generated/logs/transcript.jsonl", Parser: "agy-history@1"}}
+	p := "/home/u/.gemini/antigravity-cli/brain/" + uuid + "/.system_generated/logs/transcript.jsonl"
+	if got := agents.NativeIDFromPath(a, p); got != uuid {
+		t.Fatalf("id %q", got)
+	}
+	if got := agents.NativeIDFromPath(a, "/home/u/x/"+uuid+"/a/logs/transcript.jsonl"); got != uuid {
+		t.Fatalf("component count: %q", got)
+	}
+	if got := agents.NativeIDFromPath(a, "transcript.jsonl"); got != "" {
+		t.Fatalf("short path: %q", got)
+	}
+	// A builtin agy adapter declares this locator.
+	if b := builtin(t, "agy"); b.History.Parser != "agy-history@1" || agents.NativeIDFromPath(b, p) != uuid {
+		t.Fatalf("builtin agy history %+v", b.History)
+	}
+}
+
+// An imported agy conversation resumes with --conversation <id>.
+func TestBuildResumeAgy(t *testing.T) {
+	argv, err := agents.BuildResume(builtin(t, "agy"), conv.Conversation{ID: "01AGY", Tool: "agy", NativeID: uuid}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(argv, []string{"agy", "--conversation", uuid}) {
+		t.Fatalf("argv %q", argv)
+	}
+}
+
+// A directory whose cache entry did not change since the snapshot (agy
+// started elsewhere, or not yet) gives no id.
+func TestDiscoverStateFileNeedsNewEntry(t *testing.T) {
+	home := t.TempDir()
+	root := fsx.Root{Dir: "/"}
+	a := builtin(t, "agy")
+	cache := filepath.Join(home, ".gemini/antigravity-cli/cache/last_conversations.json")
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := "11111111-1111-4111-8111-111111111111"
+	if err := os.WriteFile(cache, []byte(`{"/home/u/demo":"`+old+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := agents.TakeSnapshot(context.Background(), root, a, nil, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agents.Discover(context.Background(), root, a, nil, before, time.Now(), "/home/u/demo"); !errors.Is(err, agents.ErrNotDiscovered) {
+		t.Fatalf("unchanged entry: %v", err)
+	}
+	if err := os.WriteFile(cache, []byte(`{"/home/u/demo":"`+uuid+`","/x":"-bad"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id, err := agents.Discover(context.Background(), root, a, nil, before, time.Now(), "/home/u/demo")
+	if err != nil || id != uuid {
+		t.Fatalf("id %q err %v", id, err)
+	}
+}
+
+// Paths are compared after resolving symlinks on both sides.
+func TestDiscoverStateFileResolvesSymlinks(t *testing.T) {
+	home := t.TempDir()
+	root := fsx.Root{Dir: "/"}
+	a := builtin(t, "agy")
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(home, ".gemini/antigravity-cli/cache/last_conversations.json")
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ key, cwd string }{{real, link}, {link, real}} {
+		if err := os.WriteFile(cache, []byte(`{}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		before, err := agents.TakeSnapshot(context.Background(), root, a, nil, home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cache, []byte(`{"`+c.key+`":"`+uuid+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if id, err := agents.Discover(context.Background(), root, a, nil, before, time.Now(), c.cwd); err != nil || id != uuid {
+			t.Fatalf("key %s cwd %s: %q %v", c.key, c.cwd, id, err)
+		}
+	}
+}
+
+// The state file is read only when it is a regular file: a symlink is
+// ignored and a FIFO does not block.
+func TestDiscoverStateFileOnlyRegular(t *testing.T) {
+	home := t.TempDir()
+	root := fsx.Root{Dir: "/"}
+	a := builtin(t, "agy")
+	cache := filepath.Join(home, ".gemini/antigravity-cli/cache/last_conversations.json")
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before, err := agents.TakeSnapshot(context.Background(), root, a, nil, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "real.json")
+	if err := os.WriteFile(target, []byte(`{"/home/u/demo":"`+uuid+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, cache); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agents.Discover(context.Background(), root, a, nil, before, time.Now(), "/home/u/demo"); !errors.Is(err, agents.ErrNotDiscovered) {
+		t.Fatalf("symlink followed: %v", err)
+	}
+	_ = os.Remove(cache)
+	if err := syscall.Mkfifo(cache, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := agents.Discover(context.Background(), root, a, nil, before, time.Now(), "/home/u/demo")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, agents.ErrNotDiscovered) {
+			t.Fatalf("fifo: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocked on a FIFO")
 	}
 }

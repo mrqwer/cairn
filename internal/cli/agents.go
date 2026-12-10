@@ -704,10 +704,15 @@ func hasControlChars(s string) bool {
 }
 
 func newAgentsResumeCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "resume <id|name>",
+	var cwdFlag string
+	cmd := &cobra.Command{
+		Use:   "resume <id|name> [--cwd DIR]",
 		Short: "Jump to a conversation's pane, opening one (and unarchiving) if needed",
-		Args:  cobra.ExactArgs(1),
+		Long: "Jump to a conversation's pane, opening one (and unarchiving) if needed.\n\n" +
+			"A conversation without a project (an imported one whose directory is in no project) is\n" +
+			"resumed in this terminal, in --cwd, else its known directory, else HOME. A --cwd (or\n" +
+			"known directory) inside a project's root attaches it to that project.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, err := loadAgents()
 			if err != nil {
@@ -721,6 +726,24 @@ func newAgentsResumeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			here := ""
+			if c.Project == "" || cwdFlag != "" {
+				dir, err := resumeDir(cwdFlag, c.Cwd, e.dirs.Home)
+				if err != nil {
+					return err
+				}
+				if p, ok := projectOfDir(ws, dir); ok && c.Project == "" {
+					// Attach: the conversation now belongs to the project.
+					if c, err = e.store.Update(c.ID, func(r *conv.Conversation) error {
+						r.Project, r.Cwd = p.ID, dir
+						return nil
+					}); err != nil {
+						return err
+					}
+				} else {
+					here = dir // this resume only; the record keeps its directory
+				}
+			}
 			var extra []fileEdit
 			if c.ArchivedAt != nil {
 				ce, err := e.curatedEdit(c.ID, func(cu *conv.Curated) { cu.ArchivedAt = nil })
@@ -729,16 +752,32 @@ func newAgentsResumeCmd() *cobra.Command {
 				}
 				extra = append(extra, ce)
 			}
-			p, key, bound := view.BindingOf(ws, c.ID)
 			summary := "resume agent " + convTitle(c)
+			if here != "" {
+				if err := commitEdits(e.dirs, "agents.resume", summary, extra); err != nil {
+					return err
+				}
+				out := cmd.OutOrStdout()
+				where := "here"
+				if os.Getenv("TMUX") != "" {
+					where = "in a new tmux window"
+				}
+				if c.Project == "" {
+					_, _ = fmt.Fprintf(out, "%s has no project: resuming it %s in %s.\n"+
+						"To give it one: cairn project add <id> --root <dir> (a root holding %s), then cairn agents resume %s --cwd <dir in it>\n",
+						convTitle(c), where, ui.SafeLine(here), ui.SafeLine(here), c.ID)
+				} else {
+					_, _ = fmt.Fprintf(out, "resuming %s %s in %s (its directory stays %s)\n",
+						convTitle(c), where, ui.SafeLine(here), ui.SafeLine(c.Cwd))
+				}
+				return resumeHere(cmd, e, c, here)
+			}
+			p, key, bound := view.BindingOf(ws, c.ID)
 			if bound {
 				if err := commitEdits(e.dirs, "agents.resume", summary, extra); err != nil {
 					return err
 				}
 			} else {
-				if c.Project == "" {
-					return fmt.Errorf("%s has no project to open it in", convTitle(c))
-				}
 				if p, err = ws.RequireProject(c.Project); err != nil {
 					return err
 				}
@@ -760,6 +799,62 @@ func newAgentsResumeCmd() *cobra.Command {
 			return jumpToPane(cmd, p.ID, key)
 		},
 	}
+	cmd.Flags().StringVar(&cwdFlag, "cwd", "", "directory to resume in (a conversation without a project; inside a project's root it attaches it)")
+	return cmd
+}
+
+// resumeDir is where a conversation is resumed: flag (made absolute; it
+// must be a directory), else its known directory if it still is one, else
+// home.
+func resumeDir(flag, known, home string) (string, error) {
+	isDir := func(d string) bool { fi, err := os.Stat(d); return err == nil && fi.IsDir() }
+	if flag != "" {
+		d, err := filepath.Abs(flag)
+		if err != nil {
+			return "", err
+		}
+		if !isDir(d) {
+			return "", fmt.Errorf("--cwd %s is not a directory", ui.SafeLine(d))
+		}
+		return d, nil
+	}
+	if known != "" && filepath.IsAbs(known) && isDir(known) {
+		return known, nil
+	}
+	return home, nil
+}
+
+// resumeHere resumes c in dir outside its project's panes: inside tmux
+// ($TMUX set) in a new window of the current session running the pane
+// wrapper, otherwise the wrapper runs in this terminal. Either way the tool
+// keeps cairn's locks, state and hooks.
+func resumeHere(cmd *cobra.Command, e *agentsEnv, c conv.Conversation, dir string) error {
+	if err := agents.RequestStart(e.store, c.ID); err != nil {
+		return err
+	}
+	if os.Getenv("TMUX") != "" {
+		// -c is expanded as a format; the command's argv only needs a
+		// trailing ';' escaped (as internal/tmux does for panes).
+		argv := []string{"new-window", "-c", tmux.EscFormat(dir), "--"}
+		for _, a := range []string{agentSelf(), "agents", "pane", c.ID, "--now", "--dir", dir} {
+			argv = append(argv, tmux.EscSemi(a))
+		}
+		if out, err := exec.CommandContext(cmd.Context(), "tmux", argv...).CombinedOutput(); err != nil {
+			return fmt.Errorf("tmux new-window: %v: %s", err, ui.SafeLine(strings.TrimSpace(string(out))))
+		}
+		return nil
+	}
+	pc := newAgentsPaneCmd()
+	pc.SetIn(cmd.InOrStdin())
+	pc.SetOut(cmd.OutOrStdout())
+	pc.SetErr(cmd.ErrOrStderr())
+	pc.SetContext(cmd.Context())
+	for k, v := range map[string]string{"now": "true", "dir": dir} {
+		if err := pc.Flags().Set(k, v); err != nil {
+			return err
+		}
+	}
+	return pc.RunE(pc, []string{c.ID})
 }
 
 func newAgentsLsCmd() *cobra.Command {
@@ -1157,6 +1252,7 @@ func rawKeys(in io.Reader) func() (restore func()) {
 
 func newAgentsPaneCmd() *cobra.Command {
 	var now bool
+	var dir string
 	cmd := &cobra.Command{
 		Use:    "pane <id>",
 		Short:  "Run inside an agent pane: show the conversation and start its tool lazily",
@@ -1199,6 +1295,7 @@ func newAgentsPaneCmd() *cobra.Command {
 				RawKeys: rawKeys(cmd.InOrStdin()),
 				Out:     cmd.OutOrStdout(),
 				Now:     now,
+				Dir:     dir,
 				Root:    wsRoot,
 				Home:    e.dirs.Home,
 				Runner:  agentRunner,
@@ -1229,6 +1326,7 @@ func newAgentsPaneCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&now, "now", false, "start the tool without waiting for a client")
+	cmd.Flags().StringVar(&dir, "dir", "", "run the tool in this directory this time (the record keeps its own)")
 	return cmd
 }
 

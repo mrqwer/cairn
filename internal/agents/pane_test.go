@@ -661,3 +661,85 @@ func TestPaneObserveRevivesIdleWhenHooksNeverSayWorking(t *testing.T) {
 		})
 	}
 }
+
+// agyTool fakes agy: a brain transcript that names no directory, and the
+// last-conversations cache mapping $PWD to the new conversation.
+func agyTool(t *testing.T, home, sleep string) string {
+	t.Helper()
+	tool := filepath.Join(t.TempDir(), "agy")
+	ag := home + "/.gemini/antigravity-cli"
+	script := "#!/bin/sh\nd=" + ag + "/brain/" + uuid + "/.system_generated/logs\nmkdir -p \"$d\" " + ag + "/cache\n" +
+		"echo '{\"step_index\":0,\"type\":\"USER_INPUT\",\"created_at\":\"2026-10-01T09:00:00Z\"}' > \"$d/transcript.jsonl\"\n" +
+		"printf '{\"/elsewhere\":\"11111111-1111-4111-8111-111111111111\",\"%s\":\"" + uuid + "\"}' \"$PWD\" > " + ag + "/cache/last_conversations.json\n" +
+		"sleep " + sleep + "\n"
+	if err := os.WriteFile(tool, []byte(script), 0o755); err != nil { //nolint:gosec // test tool
+		t.Fatal(err)
+	}
+	return tool
+}
+
+// agy's id is read from its last-conversations cache for the launch's
+// directory, well before the discovery window ends.
+func TestPaneDiscoversAgyFromLastConversations(t *testing.T) {
+	f := newPaneFixture(t, 0, "x")
+	home := t.TempDir()
+	a := builtin(t, "agy")
+	a.Commands["start"] = []string{agyTool(t, home, "0.8")}
+	f.env.Adapter = func(string) (adapter.Adapter, bool) { return a, true }
+	f.env.Root, f.env.Home, f.env.Now = fsx.Root{Dir: "/"}, home, true
+	f.put(t, conv.Conversation{ID: "C1", Tool: "agy", Name: "d", Cwd: t.TempDir(), State: conv.StateStarting})
+	if err := agents.RunPane(context.Background(), f.env, "C1"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, _ := f.store.Get("C1"); c.NativeID != uuid {
+		t.Fatalf("native id %q\n%s", c.NativeID, f.out.String())
+	}
+}
+
+// Two launches in one directory (one through a symlink) with an agy that
+// writes its cache late: the second waits for the first to be identified
+// (the lock is on the resolved directory), and each gets its own id.
+func TestPaneConcurrentAgyLaunchesOneDir(t *testing.T) {
+	f := newPaneFixture(t, 0, "x")
+	home := t.TempDir()
+	cwd := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(cwd, link); err != nil {
+		t.Fatal(err)
+	}
+	const other = "22222222-2222-4222-8222-222222222222"
+	cache := home + "/.gemini/antigravity-cli/cache"
+	tool := filepath.Join(t.TempDir(), "agy")
+	script := "#!/bin/sh\nmkdir -p " + cache + "\ncase \"$CAIRN_CONVERSATION\" in C1) id=" + uuid + ";; *) id=" + other + ";; esac\n" +
+		"sleep 0.6\nprintf '{\"" + cwd + "\":\"%s\"}' \"$id\" > " + cache + "/last_conversations.json\nsleep 0.4\n"
+	if err := os.WriteFile(tool, []byte(script), 0o755); err != nil { //nolint:gosec // test tool
+		t.Fatal(err)
+	}
+	a := builtin(t, "agy")
+	a.Commands["start"] = []string{tool}
+	f.env.Adapter = func(string) (adapter.Adapter, bool) { return a, true }
+	f.env.Root, f.env.Home, f.env.Now = fsx.Root{Dir: "/"}, home, true
+	f.put(t, conv.Conversation{ID: "C1", Tool: "agy", Name: "a", Cwd: cwd, State: conv.StateStarting})
+	f.put(t, conv.Conversation{ID: "C2", Tool: "agy", Name: "b", Cwd: link, State: conv.StateStarting})
+	var wg sync.WaitGroup
+	for i, id := range []string{"C1", "C2"} {
+		if i == 1 {
+			time.Sleep(150 * time.Millisecond)
+		}
+		env := f.env
+		env.Keys = strings.NewReader("x")
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := agents.RunPane(context.Background(), env, id); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	c1, _, _ := f.store.Get("C1")
+	c2, _, _ := f.store.Get("C2")
+	if c1.NativeID != uuid || c2.NativeID != other {
+		t.Fatalf("ids %q %q\n%s", c1.NativeID, c2.NativeID, f.out.String())
+	}
+}

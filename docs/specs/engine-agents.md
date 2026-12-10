@@ -424,6 +424,19 @@ of the tool's files, covered by conformance tests:
 - **agy:** id discovered from its conversation store / last-conversations cache after
   launch; resume with `--conversation <id>`; if discovery fails, resume falls back to
   `--continue` in that directory and is marked best-effort.
+  Names kept by cairn (agy has none). Past conversations are imported/indexed from
+  `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` (the id is
+  the directory; parser `agy-history@1`), read together with `transcript_full.jsonl` beside
+  it (the two hold overlapping windows of the steps; each step is kept once). Only the
+  user's `<USER_REQUEST>` text and the model's response text are indexed. The working
+  directory, which the transcript lacks, comes from the prompt history `history.jsonl`
+  (`workspace` of the conversation's rows), else `cache/last_conversations.json`.
+  `conversation_summaries.db` and `conversations/*.db` (SQLite/protobuf) are not read. Launch
+  discovery reads the adapter's `state_file` (`cache/last_conversations.json`, directory -> newest
+  conversation): the id is the entry of the launch's directory that changed since the launch
+  (paths compared with symlinks resolved).
+  `show --tail` and the index read both transcript files; the index re-reads a conversation when
+  either changes.
 
 ## 15. Builder's calls
 

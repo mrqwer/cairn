@@ -1,0 +1,8 @@
+{"step_index": 5, "source": "SYSTEM", "type": "EPHEMERAL_MESSAGE", "status": "DONE", "created_at": "2026-10-01T09:01:00Z", "content": "ephemeral zebra reminder"}
+{"step_index": 6, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-10-01T09:01:01Z", "content": "<USER_SETTINGS_CHANGE>\nmode zebra\n</USER_SETTINGS_CHANGE>\n<USER_REQUEST>\nuse a fake clock\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-10-01T14:00:00+05:00.\n</ADDITIONAL_METADATA>"}
+{"step_index": 7, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-10-01T09:01:02Z", "content": "Switched the test", "truncated_fields": ["content"]}
+{"step_index":12,"type":"PLANNER_RE
+{"step_index": 8, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-10-01T09:02:00Z", "content": "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\nsubagent zebra\n</SYSTEM_MESSAGE>"}
+{"step_index": 9, "source": "MODEL", "type": "RUN_COMMAND", "status": "RUNNING", "created_at": "2026-10-01T09:02:01Z", "content": "go test ./... zebra output"}
+{"step_index": 10, "source": "SYSTEM", "type": "FUTURE_STEP", "status": "DONE", "created_at": "2026-10-01T09:02:02Z", "content": "unknown zebra"}
+{"step_index": 11, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-10-01T09:02:03Z", "content": "<USER_REQUEST>\nthanks, commit it\n</USER_REQUEST>"}

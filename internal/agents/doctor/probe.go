@@ -86,6 +86,7 @@ func Probe(ctx context.Context, a adapter.Adapter, run execx.Runner, lookPath fu
 	p.checkVersion()
 	p.checkCapabilities()
 	p.checkDiscovery()
+	p.checkHistory()
 	p.checkHooks()
 	top := p.checkHelp()
 	p.checkList(top)
@@ -208,6 +209,21 @@ func (p *prober) checkDiscovery() {
 		return
 	}
 	p.add("discovery", LevelOK, "discovery %s is configured", c.Discovery)
+}
+
+// checkHistory reports whether the tool's past conversations can be
+// imported and searched: its history.locator and a parser cairn ships.
+func (p *prober) checkHistory() {
+	h := p.a.History
+	if h.Locator == "" {
+		p.add("history", LevelSkip, "conversations are not indexed (no history.locator)")
+		return
+	}
+	if _, err := index.ParserFor(index.Parsers(), h.Parser); err != nil {
+		p.add("history", LevelWarn, "history.parser %s is not one cairn reads: agents import and find skip this tool", h.Parser)
+		return
+	}
+	p.add("history", LevelOK, "agents import and find read %s (%s)", h.Locator, h.Parser)
 }
 
 func (p *prober) checkHooks() {

@@ -388,3 +388,69 @@ func TestTranscriptTailCodex(t *testing.T) {
 		t.Fatalf("lines %q", texts)
 	}
 }
+
+func agyStep(i int, typ string, at time.Time, extra map[string]any) string {
+	m := map[string]any{"step_index": i, "source": "MODEL", "type": typ, "status": "DONE", "created_at": at.UTC().Format(time.RFC3339)}
+	for k, v := range extra {
+		m[k] = v
+	}
+	b, _ := json.Marshal(m)
+	return string(b) + "\n"
+}
+
+// agents show --tail (and the conversations screen's preview) reads an agy
+// transcript found through the locator's directory: only the user's
+// request and the responses, redacted, even past the first read window.
+func TestTranscriptTailAgy(t *testing.T) {
+	e := testEnv(t)
+	tok := "gh" + "p_" + strings.Repeat("Ab1", 12)
+	const id = "a9a9a9a9-0000-4000-8000-000000000001"
+	var b strings.Builder
+	b.WriteString(agyStep(0, "USER_INPUT", tailT0, map[string]any{"content": "<USER_REQUEST>\nearly question\n</USER_REQUEST>"}))
+	for i := 1; i < 400; i++ {
+		b.WriteString(agyStep(i, "VIEW_FILE", tailT0, map[string]any{"content": strings.Repeat("tool output ", 85)}))
+	}
+	b.WriteString(agyStep(400, "PLANNER_RESPONSE", tailT0, map[string]any{"thinking": "thinking", "tool_calls": []any{}}))
+	b.WriteString(agyStep(401, "USER_INPUT", tailT0.Add(time.Minute), map[string]any{"content": "<USER_REQUEST>\nuse " + tok + " please\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>"}))
+	b.WriteString(agyStep(402, "PLANNER_RESPONSE", tailT0.Add(2*time.Minute), map[string]any{"content": "done \x1b[31mred\x1b[0m"}))
+	writeTestFile(t, filepath.Join(e.Dirs.Home, ".gemini/antigravity-cli/brain", id, ".system_generated/logs/transcript.jsonl"), b.String())
+	a := adapter.Adapter{Name: "agy", History: adapter.History{Locator: "~/.gemini/antigravity-cli/brain/{native_id}/.system_generated/logs/transcript.jsonl", Parser: "agy-history@1"}}
+	c := conv.Conversation{ID: "01AGY", Tool: "agy", NativeID: id, State: conv.StateStopped}
+	got, err := TranscriptTail(e, a, c, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, l := range got.Lines {
+		texts = append(texts, l.Role+": "+l.Text)
+	}
+	if strings.Join(texts, "|") != "user: early question|user: use [redacted] please|assistant: done red" {
+		t.Fatalf("lines %q", texts)
+	}
+}
+
+// The tail merges transcript_full.jsonl as the index does: steps only in
+// it are shown, a step in both files once (its uncut copy).
+func TestTranscriptTailAgyMergesFull(t *testing.T) {
+	e := testEnv(t)
+	const id = "a9a9a9a9-0000-4000-8000-000000000002"
+	logs := filepath.Join(e.Dirs.Home, ".gemini/antigravity-cli/brain", id, ".system_generated/logs")
+	u0 := agyStep(0, "USER_INPUT", tailT0, map[string]any{"content": "<USER_REQUEST>\nonly in full\n</USER_REQUEST>"})
+	r1 := agyStep(1, "PLANNER_RESPONSE", tailT0.Add(time.Second), map[string]any{"content": "answer in both, uncut"})
+	r1cut := agyStep(1, "PLANNER_RESPONSE", tailT0.Add(time.Second), map[string]any{"content": "answer in", "truncated_fields": []string{"content"}})
+	u2 := agyStep(2, "USER_INPUT", tailT0.Add(2*time.Second), map[string]any{"content": "<USER_REQUEST>\nonly in main\n</USER_REQUEST>"})
+	writeTestFile(t, filepath.Join(logs, "transcript_full.jsonl"), u0+r1)
+	writeTestFile(t, filepath.Join(logs, "transcript.jsonl"), r1cut+u2)
+	a := adapter.Adapter{Name: "agy", History: adapter.History{Locator: "~/.gemini/antigravity-cli/brain/{native_id}/.system_generated/logs/transcript.jsonl", Parser: "agy-history@1"}}
+	got, err := TranscriptTail(e, a, conv.Conversation{ID: "01AGY2", Tool: "agy", NativeID: id}, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, l := range got.Lines {
+		texts = append(texts, l.Role+": "+l.Text)
+	}
+	if strings.Join(texts, "|") != "user: only in full|assistant: answer in both, uncut|user: only in main" {
+		t.Fatalf("lines %q", texts)
+	}
+}

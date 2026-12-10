@@ -5,6 +5,8 @@ binary = "agy"
 version_check = ["agy", "--version"]
 # Help commands `cairn agents doctor` reads to check the flags used exist.
 probe_flags = [["agy", "--help"]]
+# Launch discovery: agy records the newest conversation of each directory.
+state_file = "~/.gemini/antigravity-cli/cache/last_conversations.json"
 
 [capabilities]
 resume_by_id = true
@@ -17,3 +19,10 @@ resume = ["agy", "--conversation", "{native_id}", "{profile_args...}"]
 
 [profile_flags]
 model = ["--model", "{value}"]
+
+# One directory per conversation under brain/; the prompt history beside it
+# (history.jsonl, cache/last_conversations.json) gives the working
+# directory. transcript_full.jsonl next to the file is read with it.
+[history]
+locator = "~/.gemini/antigravity-cli/brain/{native_id}/.system_generated/logs/transcript.jsonl"
+parser = "agy-history@1"
