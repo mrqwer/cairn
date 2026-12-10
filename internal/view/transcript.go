@@ -96,7 +96,8 @@ const (
 // lines of c's transcript, read with a's history parser from the end of
 // the file. Messages are taken newest first, and only those that give the
 // lines shown are redacted: each (a long one in pieces of at least
-// tailChunk cut at line starts, newest first) is made safe text and
+// tailChunk cut at line starts and never inside a key block, newest
+// first) is made safe text and
 // redacted whole (a secret spanning lines is masked before the split),
 // then split on
 // newlines, each line redacted again (with a's secret fields) and made one
@@ -222,11 +223,15 @@ func tailLines(ms []index.Message, n int, fields []string) (lines []TailLine, fu
 		m := ms[i]
 		role := ui.SafeLine(m.Role)
 		for end := len(m.Text); end > 0; {
-			start := lastPiece(m.Text, end)
+			start, masked := lastPiece(m.Text, end)
+			raw := m.Text[start:end]
+			if masked {
+				raw = maskBlockHead(raw)
+			}
 			// The piece is made safe text and redacted whole (a secret
 			// spanning lines inside it is masked before the split), then
 			// each line again on its own.
-			piece := index.RedactFields(ui.SafeText(m.Text[start:end]), fields)
+			piece := index.RedactFields(ui.SafeText(raw), fields)
 			ls := strings.Split(piece, "\n")
 			for j := len(ls) - 1; j >= 0; j-- {
 				l := ui.SafeLine(index.RedactFields(ls[j], fields))
@@ -253,17 +258,52 @@ func tailLines(ms []index.Message, n int, fields []string) (lines []TailLine, fu
 	return reverse(rev), false, false
 }
 
+// Key block markers, and the largest block a piece is extended to hold.
+const (
+	pemBegin    = "-----BEGIN "
+	pemEnd      = "-----END "
+	maxKeyBlock = 1 << 20
+)
+
 // lastPiece is the start of the last piece of text[:end]: at least
 // tailChunk bytes back, at the start of a line (0 for the whole text).
-func lastPiece(text string, end int) int {
+// A piece never starts inside a key block (-----BEGIN … -----END): it is
+// extended to the line of the block's start when that keeps it within
+// maxKeyBlock, so the block is redacted whole; otherwise masked says that
+// the piece's part of the block (to its END line, or all of the piece) is
+// to be masked.
+func lastPiece(text string, end int) (start int, masked bool) {
 	if end <= tailChunk {
-		return 0
+		return 0, false
 	}
-	start := end - tailChunk
+	start = end - tailChunk
 	if i := strings.LastIndexByte(text[:start], '\n'); i >= 0 {
-		return i + 1
+		start = i + 1
+	} else {
+		start = 0
 	}
-	return 0
+	if b := strings.LastIndex(text[:start], pemBegin); b >= 0 && !strings.Contains(text[b:start], pemEnd) {
+		ls := strings.LastIndexByte(text[:b], '\n') + 1
+		if end-ls <= maxKeyBlock {
+			return ls, false
+		}
+		return start, true
+	}
+	return start, false
+}
+
+// maskBlockHead replaces the part of a key block that piece starts with
+// (to the end of its END line, or all of the piece) by one masked line.
+func maskBlockHead(piece string) string {
+	i := strings.Index(piece, pemEnd)
+	if i < 0 {
+		return index.Mask
+	}
+	j := strings.IndexByte(piece[i:], '\n')
+	if j < 0 {
+		return index.Mask
+	}
+	return index.Mask + "\n" + piece[i+j+1:]
 }
 
 func reverse(ls []TailLine) []TailLine {

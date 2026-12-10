@@ -278,3 +278,55 @@ func TestTranscriptTailLongMessagePieces(t *testing.T) {
 		}
 	}
 }
+
+// keyBlock is a private key block of lines body lines of 24 base64
+// characters (short enough that no line alone looks random to Redact).
+func keyBlock(lines int) (block string, body []string) {
+	const b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	x := uint32(7)
+	for range lines {
+		var l []byte
+		for range 24 {
+			x = x*1103515245 + 12345
+			l = append(l, b64[(x>>16)%64])
+		}
+		body = append(body, string(l))
+	}
+	kind := "OPENSSH " + "PRIVATE KEY"
+	return "-----BEGIN " + kind + "-----\n" + strings.Join(body, "\n") + "\n-----END " + kind + "-----\n", body
+}
+
+// A key block that straddles a piece boundary of a long message is never
+// shown, small (the piece is extended to the block's start) or large (the
+// part of it in the piece is masked).
+func TestTranscriptTailKeyBlockAcrossPieces(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		lines int
+	}{{"small", 200}, {"large", 50000}} {
+		t.Run(c.name, func(t *testing.T) {
+			e := testEnv(t)
+			block, body := keyBlock(c.lines)
+			// The newest 31 KiB: ten long lines, so the 32 KiB cut falls
+			// about 1 KiB inside the key block.
+			tail := strings.Repeat("tail "+strings.Repeat("word ", 634)+"\n", 10)
+			writeTail(t, e, "key", bigMessage("old", 100<<10)+block+tail)
+			got, err := TranscriptTail(e, tailAdapter(), tailConv("key"), MaxTailLines)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen := map[string]bool{}
+			for _, l := range got.Lines {
+				seen[l.Text] = true
+			}
+			for _, b := range body {
+				if seen[b] {
+					t.Fatalf("key body line %q shown", b)
+				}
+			}
+			if !seen["[redacted]"] || !strings.HasPrefix(got.Lines[len(got.Lines)-1].Text, "tail ") {
+				t.Fatalf("%d lines, last %q", len(got.Lines), got.Lines[len(got.Lines)-1].Text)
+			}
+		})
+	}
+}
