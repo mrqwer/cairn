@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/execx"
@@ -35,18 +36,88 @@ var regenerableExcludes = []string{"node_modules", "target", ".venv", "dist", "b
 // Excludes is the exclude list of every target: credentials first, then the
 // regenerable directories, then b.Excludes. User patterns starting with "!"
 // are dropped, so no negation can re-include a credential.
-func Excludes(b config.Backup, d xdg.Dirs) []string {
-	out := append([]string(nil), credentialExcludes...)
-	out = append(out, filepath.Join(d.Config, "secrets")+"/")
-	out = append(out, moreCredentialExcludes...)
-	out = append(out, regenerableExcludes...)
+// ExcludeSet is the exclude list of every target. Credentials are matched
+// case-insensitively and always come first; Other holds the regenerable
+// directories and then the user's excludes.
+type ExcludeSet struct{ Credentials, Other []string }
+
+// Excludes builds the set from b. A user exclude is trimmed; one that would
+// re-include files (restic "!", rsync "+ " or "!") or spans lines is an error.
+func Excludes(b config.Backup, d xdg.Dirs) (ExcludeSet, error) {
+	creds := append([]string(nil), credentialExcludes...)
+	creds = append(creds, filepath.Join(d.Config, "secrets")+"/")
+	creds = append(creds, moreCredentialExcludes...)
+	other := append([]string(nil), regenerableExcludes...)
 	for _, e := range b.Excludes {
-		if e == "" || strings.HasPrefix(e, "!") {
+		t := strings.TrimSpace(e)
+		switch {
+		case t == "":
 			continue
+		case strings.ContainsAny(t, "\r\n"):
+			return ExcludeSet{}, fmt.Errorf("backup exclude %q spans lines", e)
+		case strings.HasPrefix(t, "!") || strings.HasPrefix(t, "+"):
+			return ExcludeSet{}, fmt.Errorf("backup exclude %q would re-include files; excludes can only exclude", e)
 		}
-		out = append(out, e)
+		out := strings.TrimSpace(strings.TrimPrefix(t, "- "))
+		other = append(other, out)
+	}
+	return ExcludeSet{Credentials: creds, Other: other}, nil
+}
+
+// clean drops entries that would span lines in an exclude file.
+func clean(in []string) []string {
+	var out []string
+	for _, p := range in {
+		if p != "" && !strings.ContainsAny(p, "\r\n") {
+			out = append(out, p)
+		}
 	}
 	return out
+}
+
+// Restic returns the --exclude-file lines (Other plus extra, e.g. the
+// gitignore paths, all absolute as restic matches them) and the
+// --iexclude-file lines (the credentials, matched case-insensitively).
+func (s ExcludeSet) Restic(extra []string) (exclude, iexclude []string) {
+	exclude = append(clean(s.Other), clean(extra)...)
+	return exclude, append([]string(nil), s.Credentials...)
+}
+
+// Rsync returns the --exclude-from lines for a mirror sent with --relative
+// from <home>/./: absolute paths under home become patterns anchored at the
+// transfer root ("/<rel>"); paths elsewhere are already anchored (sent as
+// /./<abs>). rsync has no case-insensitive match, so every letter of a
+// credential pattern becomes a [xX] class.
+func (s ExcludeSet) Rsync(home string, extra []string) []string {
+	var out []string
+	for _, p := range s.Credentials {
+		out = append(out, foldCase(rsyncAnchor(home, p)))
+	}
+	for _, p := range append(clean(s.Other), clean(extra)...) {
+		out = append(out, rsyncAnchor(home, p))
+	}
+	return out
+}
+
+func rsyncAnchor(home, p string) string {
+	home = filepath.Clean(home)
+	if rel, ok := strings.CutPrefix(p, home+"/"); ok && rel != "" {
+		return "/" + rel
+	}
+	return p
+}
+
+func foldCase(p string) string {
+	var b strings.Builder
+	for _, r := range p {
+		lo, up := unicode.ToLower(r), unicode.ToUpper(r)
+		if lo != up {
+			b.WriteString("[" + string(lo) + string(up) + "]")
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func restic(tg Target, pw PasswordSource, args ...string) Cmd {
@@ -60,8 +131,12 @@ func restic(tg Target, pw PasswordSource, args ...string) Cmd {
 func ResticInit(tg Target, pw PasswordSource) Cmd { return restic(tg, pw, "init") }
 
 // ResticBackup backs up tg.Roots; the caller drops roots that do not exist.
-func ResticBackup(tg Target, pw PasswordSource, excludeFile string) Cmd {
-	args := []string{"backup", "--one-file-system", "--exclude-file", excludeFile, "--tag", "cairn", "--json", "--"}
+func ResticBackup(tg Target, pw PasswordSource, excludeFile, iexcludeFile string) Cmd {
+	args := []string{"backup", "--one-file-system", "--exclude-file", excludeFile}
+	if iexcludeFile != "" {
+		args = append(args, "--iexclude-file", iexcludeFile)
+	}
+	args = append(args, "--tag", "cairn", "--json", "--")
 	return restic(tg, pw, append(args, tg.Roots...)...)
 }
 

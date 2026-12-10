@@ -130,6 +130,8 @@ func TestValidateHygiene(t *testing.T) {
 		{"sftp url password", "[[host.backup.target]]\nname=\"a\"\nurl=\"sftp://u:p@h/x\"\n", "host.backup.target", "u:p"},
 		{"s3 password", "[[host.backup.target]]\nname=\"a\"\nurl=\"s3://k:sec@h/b\"\n", "host.backup.target", "sec"},
 		{"rclone password", "[[host.backup.target]]\nname=\"a\"\nurl=\"rclone:u:p@h\"\n", "host.backup.target", "u:p"},
+		{"rest token", "[[host.backup.target]]\nname=\"a\"\nurl=\"rest:https://TOKEN@h/\"\n", "host.backup.target", "TOKEN"},
+		{"s3 user", "[[host.backup.target]]\nname=\"a\"\nurl=\"s3://k@h/b\"\n", "host.backup.target", ""},
 		{"ftp scheme", "[[host.backup.target]]\nname=\"a\"\nurl=\"ftp:h/x\"\n", "host.backup.target", ""},
 		{"control char", "[[host.backup.target]]\nname=\"a\"\nurl=\"path:/x\\ny\"\n", "host.backup.target", ""},
 		{"target interval", "[[host.backup.target]]\nname=\"a\"\nurl=\"path:/x\"\ninterval=\"5h\"\n", "host.backup.target", ""},

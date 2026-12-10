@@ -160,6 +160,9 @@ func (t Tools) Missing(tg Target) []string {
 		if t.Restic == "" {
 			out = append(out, "restic")
 		}
+		if tg.Scheme == SchemeSFTP && t.SSH == "" {
+			out = append(out, "ssh")
+		}
 		if !tg.Headless && t.SecretTool == "" {
 			out = append(out, "secret-tool")
 		}

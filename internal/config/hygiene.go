@@ -207,6 +207,9 @@ func checkURL(name, kind, url string) string {
 		if i := strings.IndexAny(after, "/?#"); i >= 0 {
 			after = after[:i]
 		}
+		if scheme != "sftp" && strings.Contains(after, "@") {
+			return "url carries credentials; keep them in the keyring, a 0600 password file or the tool's own config"
+		}
 		if at := strings.LastIndex(after, "@"); at >= 0 && strings.Contains(after[:at], ":") {
 			return "url carries a password; keep credentials in the keyring or a 0600 password file"
 		}

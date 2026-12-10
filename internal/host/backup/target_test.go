@@ -68,7 +68,8 @@ func TestResolveSchemesAndDest(t *testing.T) {
 
 func TestURLWithPasswordRefused(t *testing.T) {
 	home, _ := testEnv(t)
-	for _, u := range []string{"rest:https://user:hunter2@server/repo", "sftp:user:hunter2@server:/r"} {
+	for _, u := range []string{"rest:https://user:hunter2@server/repo", "sftp:user:hunter2@server:/r",
+		"rest:https://hunter2@server/repo", "s3:https://hunter2@s3.example.com/b", "rclone:hunter2@remote:p"} {
 		_, err := Resolve(config.BackupTarget{Name: "t", URL: u}, config.Backup{}, home, "u", nil)
 		if err == nil {
 			t.Fatalf("%s accepted", u)
@@ -126,6 +127,10 @@ func TestToolsMissingPerKind(t *testing.T) {
 	}
 	if got := DetectTools(look("restic")).Missing(headless); len(got) != 0 {
 		t.Errorf("headless: %v", got)
+	}
+	resticSFTP := Target{BackupTarget: config.BackupTarget{Kind: "snapshot", Headless: true}, Scheme: SchemeSFTP}
+	if got := DetectTools(look("restic")).Missing(resticSFTP); !slices.Equal(got, []string{"ssh"}) {
+		t.Errorf("restic sftp: %v", got)
 	}
 	if got := DetectTools(look("restic")).Missing(snap); !slices.Equal(got, []string{"secret-tool"}) {
 		t.Errorf("keyring snapshot: %v", got)

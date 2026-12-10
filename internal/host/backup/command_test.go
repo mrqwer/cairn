@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,7 +24,7 @@ func TestResticCommandNeverCarriesPassword(t *testing.T) {
 	if err := os.WriteFile(p, []byte(secret), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	const url = "rest:https://backup@server:8000/laptop"
+	const url = "rest:https://server:8000/laptop"
 	k := config.Keep{Hourly: 24, Daily: 7, Weekly: 4, Monthly: 12}
 	for _, headless := range []bool{true, false} {
 		tg, err := Resolve(config.BackupTarget{Name: "nas", URL: url, Headless: headless}, config.Backup{}, home, "u", nil)
@@ -35,7 +36,7 @@ func TestResticCommandNeverCarriesPassword(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmds := []Cmd{
-			ResticInit(tg, pw), ResticBackup(tg, pw, "/x/ex"), ResticForget(tg, pw, k, true),
+			ResticInit(tg, pw), ResticBackup(tg, pw, "/x/ex", "/x/iex"), ResticForget(tg, pw, k, true),
 			ResticCheck(tg, pw), ResticLs(tg, pw, "abc"), ResticRestore(tg, pw, "abc", "/tmp/r", []string{"/a"}),
 			ResticStats(tg, pw),
 		}
@@ -72,8 +73,8 @@ func TestResticCommandNeverCarriesPassword(t *testing.T) {
 
 func TestResticBackupArgv(t *testing.T) {
 	tg := Target{BackupTarget: config.BackupTarget{Name: "t"}, Scheme: SchemePath, Dest: "/mnt/bk", Roots: []string{"/h/a", "/h/b"}}
-	c := ResticBackup(tg, PasswordSource{File: "/f"}, "/x/ex")
-	want := []string{"restic", "backup", "--one-file-system", "--exclude-file", "/x/ex", "--tag", "cairn", "--json", "--", "/h/a", "/h/b"}
+	c := ResticBackup(tg, PasswordSource{File: "/f"}, "/x/ex", "/x/iex")
+	want := []string{"restic", "backup", "--one-file-system", "--exclude-file", "/x/ex", "--iexclude-file", "/x/iex", "--tag", "cairn", "--json", "--", "/h/a", "/h/b"}
 	if !slices.Equal(c.Argv, want) {
 		t.Errorf("got %v", c.Argv)
 	}
@@ -103,16 +104,80 @@ func TestCredentialExcludesAlwaysFirst(t *testing.T) {
 		"id_rsa", "id_ecdsa", "id_ed25519", ".netrc", ".git-credentials", ".pgpass", d.Config + "/secrets/",
 		".ssh", ".gnupg", "keyrings", ".env", ".env.*"}
 	regen := []string{"node_modules", "target", ".venv", "dist", "build", "__pycache__", ".cache"}
-	got := Excludes(config.Backup{Excludes: []string{}}, d)
-	if !slices.Equal(got, append(append([]string{}, creds...), regen...)) {
-		t.Errorf("empty user excludes:\n%v", got)
+	set, err := Excludes(config.Backup{Excludes: []string{}}, d)
+	if err != nil || !slices.Equal(set.Credentials, creds) || !slices.Equal(set.Other, regen) {
+		t.Fatalf("empty user excludes: %+v %v", set, err)
 	}
-	got = Excludes(config.Backup{Excludes: []string{"*.iso", "!auth.json"}}, d)
-	if len(got) < len(creds)+2 || !slices.Equal(got[:len(creds)], creds) || got[len(got)-1] != "*.iso" {
-		t.Errorf("user excludes: %v", got)
+	set, err = Excludes(config.Backup{Excludes: []string{" *.iso "}}, d)
+	if err != nil || set.Other[len(set.Other)-1] != "*.iso" {
+		t.Errorf("user excludes: %+v %v", set, err)
 	}
-	if slices.Contains(got, "!auth.json") {
-		t.Error("a negation can re-include a credential")
+	ex, iex := set.Restic([]string{"/g/out"})
+	if !slices.Equal(iex, creds) || ex[len(ex)-1] != "/g/out" || slices.Contains(ex, "auth.json") {
+		t.Errorf("restic split: %v | %v", ex, iex)
+	}
+}
+
+func TestUserExcludeCannotReinclude(t *testing.T) {
+	_, d := testEnv(t)
+	for _, bad := range []string{"!auth.json", " !auth.json", "\t!x", "+ auth.json", "\t+ x", "a\nb"} {
+		if _, err := Excludes(config.Backup{Excludes: []string{bad}}, d); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestRsyncExcludesRelativeAndCaseFolded(t *testing.T) {
+	home, d := testEnv(t)
+	set, err := Excludes(config.Backup{Excludes: []string{home + "/big"}}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pats := set.Rsync(home, []string{home + "/projects/a/out", "/srv/x/tmp"})
+	// Transfer paths of a mirror of $XDG_CONFIG_HOME, ~ and /srv/x as rsync
+	// --relative sees them (RsyncMirror sends <home>/./<rel> and /./<abs>).
+	tg := Target{Roots: []string{filepath.Join(home, ".config"), home, "/srv/x"}}
+	c := RsyncMirror(tg, home, "/x/ex")
+	if !slices.Contains(c.Argv, home+"/./.config") {
+		t.Fatalf("layout %v", c.Argv)
+	}
+	matches := func(transfer string, dir bool) bool {
+		for _, p := range pats {
+			pd := strings.HasSuffix(p, "/")
+			if pd && !dir {
+				continue
+			}
+			p = strings.TrimSuffix(p, "/")
+			if strings.HasPrefix(p, "/") {
+				if ok, _ := path.Match(p, "/"+transfer); ok {
+					return true
+				}
+				continue
+			}
+			if ok, _ := path.Match(p, path.Base(transfer)); ok {
+				return true
+			}
+		}
+		return false
+	}
+	for _, c := range []struct {
+		p   string
+		dir bool
+	}{
+		{".config/cairn/secrets", true}, {".config/app/Auth.JSON", false}, {"projects/ID_RSA", false},
+		{"x/Server.KEY", false}, {"projects/a/out", true}, {"big", true}, {"srv/x/tmp", true}, {".SSH", true},
+	} {
+		if !matches(c.p, c.dir) {
+			t.Errorf("%s not excluded by %v", c.p, pats)
+		}
+	}
+	if matches(".config/app/settings.json", false) {
+		t.Error("over-broad exclude")
+	}
+	for _, p := range pats {
+		if strings.HasPrefix(p, home) {
+			t.Errorf("absolute home pattern %q never matches under --relative", p)
+		}
 	}
 }
 
