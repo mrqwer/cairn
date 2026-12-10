@@ -103,6 +103,11 @@ prototype order of the rest is kept. **Ruling:** the prototype's "Try it" box, d
 Russian explainer rail and `built/mock` tags are demo-only and dropped; the rail's purpose
 (which command does this) is served by the footer and the command log.
 
+- **Web digests of actions without a preview** (new task, resume, archive, knowledge confirm
+  and archive, untrust) cover only their argv: the page shows the command, and a change of
+  state between the page and the confirmation cannot be detected for them. The confirmation
+  still needs a page shown by this server, once.
+
 ### 5.1 Frame (every screen)
 
 ```

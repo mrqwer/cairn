@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mrqwer/cairn/internal/plan"
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/view/viewtest"
 )
@@ -105,5 +106,16 @@ func TestHostBlockersAreProblems(t *testing.T) {
 	if !strings.Contains(got, "hibernation will be refused at sleep entry until: Swap file present — cairn host swap") ||
 		!strings.Contains(got, "cairn host apply") {
 		t.Fatalf("problems\n%s", got)
+	}
+}
+
+// TestHostActionsSanitiseBeforeRedact: an escape inside a token in a
+// file body must not hide it from Redact and rebuild it once removed.
+func TestHostActionsSanitiseBeforeRedact(t *testing.T) {
+	tok := "gh" + "p_" + strings.Repeat("Ab1", 12)
+	split := tok[:2] + "\x1b[0m" + tok[2:]
+	got := view.HostActions([]plan.Action{{Kind: plan.WriteFile, Path: "/etc/x", Content: []byte("see " + split + " here\n")}})
+	if strings.Contains(got[0].Content, tok) || strings.Contains(got[0].Content, "\x1b") {
+		t.Fatalf("content %q", got[0].Content)
 	}
 }

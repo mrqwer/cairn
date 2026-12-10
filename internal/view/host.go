@@ -40,7 +40,7 @@ func HostActions(acts []plan.Action) []HostActionJSON {
 	for _, a := range acts {
 		out = append(out, HostActionJSON{
 			Kind: ui.SafeLine(string(a.Kind)), Path: ui.SafeLine(a.Path), Unit: ui.SafeLine(a.Unit), Key: ui.SafeLine(a.Key), Value: Safe(a.Value),
-			Content: ui.SafeText(index.Redact(string(a.Content))), Reason: Safe(a.Reason),
+			Content: index.Redact(ui.SafeText(string(a.Content))), Reason: Safe(a.Reason),
 			NeedsRoot: a.NeedsRoot, Pending: a.State != plan.Unchanged,
 		})
 	}

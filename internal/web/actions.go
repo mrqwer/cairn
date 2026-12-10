@@ -343,6 +343,11 @@ func (s *Server) actionRun(w http.ResponseWriter, r *http.Request) {
 		s.errorPage(w, http.StatusConflict, line(why))
 		return
 	}
+	// Busy first: the preview stays usable and no child runs for nothing.
+	if err := s.d.Runner.Busy(); err != nil {
+		s.errorPage(w, http.StatusConflict, line(err.Error()))
+		return
+	}
 	if len(digest) != 1 || !s.shown(previewKey(spec.ID, p, digest[0]), false) {
 		s.errorPage(w, http.StatusConflict, view.WebPlanChanged)
 		return

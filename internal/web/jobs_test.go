@@ -116,8 +116,7 @@ func TestTwoActionsBusy(t *testing.T) {
 		t.Fatalf("cancel: %d", resp.StatusCode)
 	}
 	l.waitJob(t, job)
-	// Once it ended, the next one runs (after a new preview).
-	form, _ = l.preview(t, "ws.apply", "project=api")
+	// The busy refusal left that preview usable: it runs now.
 	f.write(t, "run", "ok")
 	l.waitJob(t, l.confirm(t, "ws.apply", form))
 }

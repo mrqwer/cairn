@@ -138,6 +138,14 @@ func (r *Runner) cmd(argv []string, env []string) *exec.Cmd {
 	return &exec.Cmd{Path: r.bin.Path, Args: append([]string{"cairn"}, argv...), Env: env}
 }
 
+// Busy is ErrBusy naming the job or handoff in progress, nil when none:
+// a caller can refuse before doing work for a run that cannot start.
+func (r *Runner) Busy() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.busyErr()
+}
+
 // busyErr is ErrBusy naming the command in progress; r.mu is held.
 func (r *Runner) busyErr() error {
 	if r.busy == nil {
