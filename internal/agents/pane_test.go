@@ -695,3 +695,51 @@ func TestPaneDiscoversAgyFromLastConversations(t *testing.T) {
 		t.Fatalf("native id %q\n%s", c.NativeID, f.out.String())
 	}
 }
+
+// Two launches in one directory (one through a symlink) with an agy that
+// writes its cache late: the second waits for the first to be identified
+// (the lock is on the resolved directory), and each gets its own id.
+func TestPaneConcurrentAgyLaunchesOneDir(t *testing.T) {
+	f := newPaneFixture(t, 0, "x")
+	home := t.TempDir()
+	cwd := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(cwd, link); err != nil {
+		t.Fatal(err)
+	}
+	const other = "22222222-2222-4222-8222-222222222222"
+	cache := home + "/.gemini/antigravity-cli/cache"
+	tool := filepath.Join(t.TempDir(), "agy")
+	script := "#!/bin/sh\nmkdir -p " + cache + "\ncase \"$CAIRN_CONVERSATION\" in C1) id=" + uuid + ";; *) id=" + other + ";; esac\n" +
+		"sleep 0.6\nprintf '{\"" + cwd + "\":\"%s\"}' \"$id\" > " + cache + "/last_conversations.json\nsleep 0.4\n"
+	if err := os.WriteFile(tool, []byte(script), 0o755); err != nil { //nolint:gosec // test tool
+		t.Fatal(err)
+	}
+	a := builtin(t, "agy")
+	a.Commands["start"] = []string{tool}
+	f.env.Adapter = func(string) (adapter.Adapter, bool) { return a, true }
+	f.env.Root, f.env.Home, f.env.Now = fsx.Root{Dir: "/"}, home, true
+	f.put(t, conv.Conversation{ID: "C1", Tool: "agy", Name: "a", Cwd: cwd, State: conv.StateStarting})
+	f.put(t, conv.Conversation{ID: "C2", Tool: "agy", Name: "b", Cwd: link, State: conv.StateStarting})
+	var wg sync.WaitGroup
+	for i, id := range []string{"C1", "C2"} {
+		if i == 1 {
+			time.Sleep(150 * time.Millisecond)
+		}
+		env := f.env
+		env.Keys = strings.NewReader("x")
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := agents.RunPane(context.Background(), env, id); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	c1, _, _ := f.store.Get("C1")
+	c2, _, _ := f.store.Get("C2")
+	if c1.NativeID != uuid || c2.NativeID != other {
+		t.Fatalf("ids %q %q\n%s", c1.NativeID, c2.NativeID, f.out.String())
+	}
+}
