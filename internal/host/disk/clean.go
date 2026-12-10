@@ -259,7 +259,7 @@ func (c Cleaner) planCache(cc config.Cache) (*CleanStep, string) {
 			break
 		}
 		s.Remove = append(s.Remove, f.Path)
-		s.Bytes += f.Size
+		s.Bytes += f.Freed()
 		total -= f.Size
 	}
 	return s, ""
@@ -332,14 +332,14 @@ func (c Cleaner) planTrash() (*CleanStep, string) {
 			}
 			for _, e := range es {
 				s.Remove = append(s.Remove, e.path)
-				if e.info.Mode().IsRegular() {
+				if e.info.Mode().IsRegular() && nlinkOf(e.info) <= 1 {
 					s.Bytes += e.info.Size()
 				}
 			}
 			s.Remove = append(s.Remove, f)
 		default:
 			s.Remove = append(s.Remove, f)
-			if fi.Mode().IsRegular() {
+			if fi.Mode().IsRegular() && nlinkOf(fi) <= 1 {
 				s.Bytes += fi.Size()
 			}
 		}

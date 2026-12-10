@@ -407,15 +407,7 @@ func jsonGitTask(t *testing.T, f *jsonFix) {
 // so its dry run plans the container rules and runs only docker info.
 func jsonDiskStubs(t *testing.T, _ *jsonFix) {
 	t.Helper()
-	oldR, oldL := diskRunner, diskLookPath
-	t.Cleanup(func() { diskRunner, diskLookPath = oldR, oldL })
-	diskRunner = &execx.FakeRunner{Responses: map[string]execx.Response{"docker info": {}}}
-	diskLookPath = func(n string) (string, error) {
-		if n == "docker" {
-			return "/usr/bin/docker", nil
-		}
-		return "", errors.New("not found")
-	}
+	fakeContainerTools(t, &execx.FakeRunner{Responses: map[string]execx.Response{"docker info": {}}}, "docker")
 }
 
 // jsonHostStubs pins the host seams for host plan: a detected GNOME

@@ -87,3 +87,47 @@ func TestValidateCacheThroughSymlinkRefused(t *testing.T) {
 		t.Fatal("cache through a symlink to home accepted")
 	}
 }
+
+func TestCacheHomeMustBeInsideHome(t *testing.T) {
+	base := t.TempDir()
+	home := filepath.Join(base, "home/u")
+	mk(t, home)
+	outside := filepath.Join(base, "outside")
+	mk(t, outside)
+	for _, ch := range []string{"/", filepath.Dir(base), "relative/cache", home, filepath.Join(home, ".ssh")} {
+		r := config.CacheRoots{Home: home, CacheHome: ch}
+		if got, err := r.Check(outside); err == nil {
+			t.Errorf("XDG_CACHE_HOME=%s: %s accepted as %s", ch, outside, got)
+		}
+	}
+	ok := filepath.Join(home, "c")
+	mk(t, ok)
+	if _, err := (config.CacheRoots{Home: home, CacheHome: ok}).Check(filepath.Join(ok, "x")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProtectedNamesCaseInsensitive(t *testing.T) {
+	home := t.TempDir()
+	r := config.CacheRoots{Home: home}
+	for _, p := range []string{"~/.SSH/x", "~/.GnuPG", "~/.Config/foo", "~/.local/SHARE/Keyrings"} {
+		if _, err := r.Check(p); err == nil {
+			t.Errorf("%s accepted", p)
+		}
+	}
+	r.Projects = []string{"~/Work/App"}
+	if _, err := r.Check("~/work/app/x"); err == nil {
+		t.Error("project root differing in case accepted")
+	}
+}
+
+func TestSymlinkRefusalSuggestsCacheHome(t *testing.T) {
+	home := t.TempDir()
+	real := filepath.Join(home, "data/cache")
+	mk(t, real)
+	ln(t, real, filepath.Join(home, ".cache"))
+	_, err := config.CacheRoots{Home: home}.Check("~/.cache/go-build")
+	if err == nil || !strings.Contains(err.Error(), "XDG_CACHE_HOME="+real) {
+		t.Fatalf("err = %v", err)
+	}
+}

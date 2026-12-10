@@ -61,6 +61,24 @@ type FileInfo struct {
 	Path  string
 	Size  int64
 	MTime time.Time
+	// Nlink is the hard link count; removing a file with others frees
+	// nothing.
+	Nlink uint64
+}
+
+func nlinkOf(fi fs.FileInfo) uint64 {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return uint64(st.Nlink) //nolint:unconvert // Nlink is not uint64 on every platform
+	}
+	return 1
+}
+
+// Freed is what removing f frees: 0 when other hard links remain.
+func (f FileInfo) Freed() int64 {
+	if f.Nlink > 1 {
+		return 0
+	}
+	return f.Size
 }
 
 // entry is anything a walk saw below the root (not the root itself).
@@ -156,7 +174,7 @@ func (w Walker) Files(root string) ([]FileInfo, error) {
 	var out []FileInfo
 	for _, e := range es {
 		if e.info.Mode().IsRegular() {
-			out = append(out, FileInfo{Path: e.path, Size: e.info.Size(), MTime: e.info.ModTime()})
+			out = append(out, FileInfo{Path: e.path, Size: e.info.Size(), MTime: e.info.ModTime(), Nlink: nlinkOf(e.info)})
 		}
 	}
 	return out, err

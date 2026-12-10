@@ -3,10 +3,10 @@ package cli
 import (
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -69,15 +69,7 @@ max = "1K"
 		"docker image prune --force":                           {},
 		"docker image prune --all --force --filter until=720h": {},
 	}}
-	oldR, oldL := diskRunner, diskLookPath
-	t.Cleanup(func() { diskRunner, diskLookPath = oldR, oldL })
-	diskRunner = fr
-	diskLookPath = func(n string) (string, error) {
-		if n == "docker" {
-			return "/usr/bin/docker", nil
-		}
-		return "", errors.New("not found")
-	}
+	fakeContainerTools(t, fr, "docker")
 	return dir, fr
 }
 
@@ -160,5 +152,30 @@ func TestDiskCleanProtectsProjectRoots(t *testing.T) {
 	}
 	if !strings.Contains(out, "skipped cache.x") {
 		t.Fatalf("output:\n%s", out)
+	}
+}
+
+// fakeContainerTools makes disk-clean see only fake container tools: a
+// temp dir alone on PATH holding the named fake binaries, lookups through
+// exec.LookPath guarded to that dir, and commands through fr. The real
+// docker or podman can never be reached.
+func fakeContainerTools(t *testing.T, fr *execx.FakeRunner, names ...string) {
+	t.Helper()
+	bin := t.TempDir()
+	for _, n := range names {
+		if err := os.WriteFile(filepath.Join(bin, n), []byte("#!/bin/sh\nexit 99\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+	oldR, oldL := diskRunner, diskLookPath
+	t.Cleanup(func() { diskRunner, diskLookPath = oldR, oldL })
+	diskRunner = fr
+	diskLookPath = func(n string) (string, error) {
+		p, err := exec.LookPath(n)
+		if err == nil && !strings.HasPrefix(p, bin+"/") {
+			t.Fatalf("%s resolves to %s, outside the test bin dir", n, p)
+		}
+		return p, err
 	}
 }

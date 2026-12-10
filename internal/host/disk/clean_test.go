@@ -21,14 +21,32 @@ var now0 = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 func day(n int) time.Duration { return time.Duration(n) * 24 * time.Hour }
 
+// fakeBinDir is a temp dir standing in for the location of docker and
+// podman; lookOnly never resolves a binary outside it.
+var fakeBinDir = filepath.Join(os.TempDir(), "cairn-disk-test-no-such-bin")
+
 func lookOnly(names ...string) func(string) (string, error) {
 	return func(n string) (string, error) {
 		for _, x := range names {
 			if x == n {
-				return "/usr/bin/" + n, nil
+				return filepath.Join(fakeBinDir, n), nil
 			}
 		}
 		return "", errors.New("not found")
+	}
+}
+
+// guardedCleaner fails the test if a container binary resolves outside
+// the fake bin dir, or the runner is not a FakeRunner.
+func guardCleaner(t *testing.T, c Cleaner) {
+	t.Helper()
+	if _, ok := c.Runner.(*execx.FakeRunner); !ok {
+		t.Fatalf("runner %T is not a FakeRunner", c.Runner)
+	}
+	for _, n := range []string{"docker", "podman"} {
+		if p, err := c.LookPath(n); err == nil && !strings.HasPrefix(p, fakeBinDir+"/") {
+			t.Fatalf("%s resolves to %s, outside the test bin dir", n, p)
+		}
 	}
 }
 
@@ -83,7 +101,7 @@ func TestTrimNeverFollowsSymlinkOrCrossesDevice(t *testing.T) {
 		return real(fi)
 	})
 	c.Cfg.Caches = []config.Cache{{Name: "go-build", Path: "~/.cache/go-build", Max: config.Size{Bytes: 1000}}}
-	steps, _ := c.Plan(context.Background())
+	steps, _ := guardedPlan(t, c)
 	l, _ := testLog(t)
 	if err := c.Run(context.Background(), steps, l); err != nil {
 		t.Fatal(err)
@@ -116,7 +134,7 @@ func TestCachePathSymlinkOrHomeRefused(t *testing.T) {
 		{Name: "dots", Path: "~/projects/../projects", Max: config.Size{Bytes: 10}},
 		{Name: "rel", Path: "projects", Max: config.Size{Bytes: 10}},
 	}
-	steps, skipped := c.Plan(context.Background())
+	steps, skipped := guardedPlan(t, c)
 	if len(steps) != 0 {
 		t.Fatalf("steps = %+v", steps)
 	}
@@ -138,7 +156,7 @@ func TestTrimOldestUntilNinetyPercent(t *testing.T) {
 		all = append(all, p)
 	}
 	c.Cfg.Caches = []config.Cache{{Name: "x", Path: "~/cache", Max: config.Size{Bytes: 1000}}}
-	steps, _ := c.Plan(context.Background())
+	steps, _ := guardedPlan(t, c)
 	if len(steps) != 1 || steps[0].Rule != "cache.x" {
 		t.Fatalf("steps = %+v", steps)
 	}
@@ -159,7 +177,7 @@ func TestTrimOldestUntilNinetyPercent(t *testing.T) {
 		t.Fatalf("events = %+v", e)
 	}
 	// Under the cap: nothing planned.
-	steps, _ = c.Plan(context.Background())
+	steps, _ = guardedPlan(t, c)
 	if len(steps) != 0 {
 		t.Fatalf("second plan = %+v", steps)
 	}
@@ -180,7 +198,7 @@ func TestCleanPlanContainersDockerThenPodman(t *testing.T) {
 	c.Cfg.Containers.Manage = true
 	fr := &execx.FakeRunner{Responses: map[string]execx.Response{"docker info": {}}}
 	c.Runner, c.LookPath = fr, lookOnly("docker", "podman")
-	steps, _ := c.Plan(context.Background())
+	steps, _ := guardedPlan(t, c)
 	want := map[string][]string{
 		"containers.build-cache":     {"docker", "builder", "prune", "--force", "--filter", "until=336h"},
 		"containers.images-dangling": {"docker", "image", "prune", "--force"},
@@ -191,19 +209,19 @@ func TestCleanPlanContainersDockerThenPodman(t *testing.T) {
 
 	// docker installed but not working -> podman.
 	c.Runner = &execx.FakeRunner{Responses: map[string]execx.Response{"docker info": {Err: errors.New("no daemon")}}}
-	steps, _ = c.Plan(context.Background())
+	steps, _ = guardedPlan(t, c)
 	if got := cmds(steps)["containers.build-cache"]; !reflect.DeepEqual(got, []string{"podman", "system", "prune", "--force", "--filter", "until=336h"}) {
 		t.Fatalf("podman cmd = %v", got)
 	}
 
 	c.Runner, c.LookPath = &execx.FakeRunner{}, lookOnly("podman")
-	steps, _ = c.Plan(context.Background())
+	steps, _ = guardedPlan(t, c)
 	if got := cmds(steps)["containers.build-cache"]; got[0] != "podman" {
 		t.Fatalf("podman-only cmd = %v", got)
 	}
 
 	c.LookPath = lookOnly()
-	steps, skipped := c.Plan(context.Background())
+	steps, skipped := guardedPlan(t, c)
 	if len(steps) != 0 || len(skipped) != 1 || !strings.Contains(skipped[0], "docker or podman not installed") {
 		t.Fatalf("steps %v skipped %q", steps, skipped)
 	}
@@ -213,17 +231,17 @@ func TestUnusedImagesOnlyWhenOptedIn(t *testing.T) {
 	c, _ := cleaner(t)
 	c.Cfg.Containers.Manage = true
 	c.Runner, c.LookPath = &execx.FakeRunner{Responses: map[string]execx.Response{"docker info": {}}}, lookOnly("docker")
-	steps, _ := c.Plan(context.Background())
+	steps, _ := guardedPlan(t, c)
 	if _, ok := cmds(steps)["containers.images-unused"]; ok {
 		t.Fatal("unused images pruned without opt-in")
 	}
 	c.Cfg.Containers.PruneUnusedImages = true
-	steps, _ = c.Plan(context.Background())
+	steps, _ = guardedPlan(t, c)
 	if got := cmds(steps)["containers.images-unused"]; !reflect.DeepEqual(got, []string{"docker", "image", "prune", "--all", "--force", "--filter", "until=720h"}) {
 		t.Fatalf("unused = %v", got)
 	}
 	c.Cfg.Containers.Manage = false
-	if steps, _ = c.Plan(context.Background()); len(steps) != 0 {
+	if steps, _ = guardedPlan(t, c); len(steps) != 0 {
 		t.Fatalf("manage=false steps %v", steps)
 	}
 }
@@ -234,7 +252,7 @@ func TestVolumesNeverPruned(t *testing.T) {
 		c.Cfg.Containers = config.Containers{Manage: true, PruneDangling: true, PruneUnusedImages: true,
 			BuildCacheAge: config.Duration{Duration: day(14)}, UnusedImageAge: config.Duration{Duration: day(30)}}
 		c.Runner, c.LookPath = &execx.FakeRunner{Responses: map[string]execx.Response{"docker info": {}}}, lookOnly(tool)
-		steps, _ := c.Plan(context.Background())
+		steps, _ := guardedPlan(t, c)
 		if len(steps) == 0 {
 			t.Fatalf("%s: no steps", tool)
 		}
@@ -281,12 +299,12 @@ func TestTrashOptInAndPairs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	steps, _ := c.Plan(context.Background())
+	steps, _ := guardedPlan(t, c)
 	if len(steps) != 0 {
 		t.Fatalf("trash planned without opt-in: %+v", steps)
 	}
 	c.Cfg.Trash.Empty = true
-	steps, _ = c.Plan(context.Background())
+	steps, _ = guardedPlan(t, c)
 	l, _ := testLog(t)
 	if err := c.Run(context.Background(), steps, l); err != nil {
 		t.Fatal(err)
@@ -312,7 +330,7 @@ func TestRunRechecksBeforeRemove(t *testing.T) {
 	victim := filepath.Join(home, "projects/v")
 	writeSized(t, victim, 10, time.Time{})
 	c.Cfg.Caches = []config.Cache{{Name: "x", Path: "~/cache", Max: config.Size{Bytes: 1000}}}
-	steps, _ := c.Plan(context.Background())
+	steps, _ := guardedPlan(t, c)
 	if len(steps) != 1 || len(steps[0].Remove) != 2 {
 		t.Fatalf("steps = %+v", steps)
 	}
@@ -345,7 +363,7 @@ func TestRunFailingRuleDoesNotStopOthers(t *testing.T) {
 	c.Runner, c.LookPath = fr, lookOnly("docker")
 	writeSized(t, filepath.Join(home, "cache/a"), 2000, now0)
 	c.Cfg.Caches = []config.Cache{{Name: "x", Path: "~/cache", Max: config.Size{Bytes: 1000}}}
-	steps, _ := c.Plan(context.Background())
+	steps, _ := guardedPlan(t, c)
 	l, evs := testLog(t)
 	if err := c.Run(context.Background(), steps, l); err == nil {
 		t.Fatal("no error for a failing rule")
@@ -386,7 +404,7 @@ func TestCacheRootAttacksRefused(t *testing.T) {
 		{Name: "slash", Path: "~/.cacheroot/usr", Max: config.Size{Bytes: 10}},
 		{Name: "parent", Path: filepath.Dir(home), Max: config.Size{Bytes: 10}},
 	}
-	steps, skipped := c.Plan(context.Background())
+	steps, skipped := guardedPlan(t, c)
 	if len(steps) != 0 || len(skipped) != 3 {
 		t.Fatalf("steps %+v skipped %q", steps, skipped)
 	}
@@ -412,7 +430,7 @@ func TestRunRefusesSwappedRoot(t *testing.T) {
 			cache := filepath.Join(home, "cache")
 			writeSized(t, filepath.Join(cache, "a"), 2000, now0.Add(-day(9)))
 			c.Cfg.Caches = []config.Cache{{Name: "x", Path: "~/cache", Max: config.Size{Bytes: 1000}}}
-			steps, _ := c.Plan(context.Background())
+			steps, _ := guardedPlan(t, c)
 			if len(steps) != 1 {
 				t.Fatalf("steps = %+v", steps)
 			}
@@ -444,7 +462,7 @@ func TestTrashDotNamesRefused(t *testing.T) {
 		body := "[Trash Info]\nDeletionDate=2000-01-01T00:00:00\n"
 		must(t, os.WriteFile(p, []byte(body), 0o644))
 	}
-	steps, _ := c.Plan(context.Background())
+	steps, _ := guardedPlan(t, c)
 	l, _ := testLog(t)
 	_ = c.Run(context.Background(), steps, l)
 	for _, p := range []string{freshF, freshI, filepath.Dir(freshF)} {
@@ -468,7 +486,7 @@ func TestBindMountNotEnteredOrRemoved(t *testing.T) {
 	}
 	t.Cleanup(func() { mntID = real })
 	c.Cfg.Caches = []config.Cache{{Name: "x", Path: "~/cache", Max: config.Size{Bytes: 1000}}}
-	steps, _ := c.Plan(context.Background())
+	steps, _ := guardedPlan(t, c)
 	if len(steps) != 1 || !reflect.DeepEqual(steps[0].Remove, []string{filepath.Join(cache, "a")}) {
 		t.Fatalf("steps = %+v", steps)
 	}
@@ -490,7 +508,7 @@ func TestHardLinkCountsZeroFreed(t *testing.T) {
 	writeSized(t, filepath.Join(cache, "a"), 2000, now0.Add(-day(9)))
 	must(t, os.Link(filepath.Join(cache, "a"), filepath.Join(home, "elsewhere")))
 	c.Cfg.Caches = []config.Cache{{Name: "x", Path: "~/cache", Max: config.Size{Bytes: 1000}}}
-	steps, _ := c.Plan(context.Background())
+	steps, _ := guardedPlan(t, c)
 	l, evs := testLog(t)
 	must(t, c.Run(context.Background(), steps, l))
 	if e := evs(); len(e) != 1 || e[0].Data["bytes_freed"] != float64(0) {
@@ -505,8 +523,26 @@ func TestWalkLimitSkipsTrim(t *testing.T) {
 	}
 	c.Walker = Walker{MaxEntries: 2}
 	c.Cfg.Caches = []config.Cache{{Name: "x", Path: "~/cache", Max: config.Size{Bytes: 100}}}
-	steps, skipped := c.Plan(context.Background())
+	steps, skipped := guardedPlan(t, c)
 	if len(steps) != 0 || len(skipped) != 1 || !strings.Contains(skipped[0], "walk limit reached, not trimmed") {
 		t.Fatalf("steps %+v skipped %q", steps, skipped)
 	}
+}
+
+func TestPlanCountsHardLinksZero(t *testing.T) {
+	c, home := cleaner(t)
+	cache := filepath.Join(home, "cache")
+	writeSized(t, filepath.Join(cache, "a"), 2000, now0.Add(-day(9)))
+	must(t, os.Link(filepath.Join(cache, "a"), filepath.Join(home, "elsewhere")))
+	c.Cfg.Caches = []config.Cache{{Name: "x", Path: "~/cache", Max: config.Size{Bytes: 1000}}}
+	steps, _ := guardedPlan(t, c)
+	if len(steps) != 1 || steps[0].Bytes != 0 || len(steps[0].Remove) != 1 {
+		t.Fatalf("steps = %+v", steps)
+	}
+}
+
+func guardedPlan(t *testing.T, c Cleaner) ([]CleanStep, []string) {
+	t.Helper()
+	guardCleaner(t, c)
+	return c.Plan(context.Background())
 }

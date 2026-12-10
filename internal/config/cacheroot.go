@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -57,6 +58,59 @@ func ResolvePath(p string) (string, error) {
 
 func inside(p, dir string) bool { return strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/") }
 
+// foldOverlap reports whether a equals, contains or sits inside b,
+// comparing path elements case-insensitively (casefold filesystems).
+func foldOverlap(a, b string) bool {
+	ea := strings.Split(strings.Trim(a, "/"), "/")
+	eb := strings.Split(strings.Trim(b, "/"), "/")
+	n := min(len(ea), len(eb))
+	for i := 0; i < n; i++ {
+		if !strings.EqualFold(ea[i], eb[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// protected lists the directories (written and resolved) that no cache
+// may equal, contain or sit inside.
+func (r CacheRoots) protected(home string) []string {
+	var prot []string
+	for _, d := range protectedUnderHome {
+		prot = append(prot, filepath.Join(home, d), filepath.Join(filepath.Clean(r.Home), d))
+	}
+	for _, pr := range r.Projects {
+		if p := filepath.Clean(r.expand(pr)); filepath.IsAbs(p) {
+			prot = append(prot, p)
+			if rp, err := ResolvePath(p); err == nil {
+				prot = append(prot, rp)
+			}
+		}
+	}
+	return prot
+}
+
+// cacheHome returns the written and resolved XDG cache directory when it
+// is usable as a base: absolute, clean, resolving strictly inside home
+// and clear of protected directories. Otherwise ok is false and only home
+// is a base.
+func (r CacheRoots) cacheHome(home string) (written, resolved string, ok bool) {
+	c := r.CacheHome
+	if c == "" || !filepath.IsAbs(c) || filepath.Clean(c) != c {
+		return "", "", false
+	}
+	rc, err := ResolvePath(c)
+	if err != nil || !inside(rc, home) {
+		return "", "", false
+	}
+	for _, pr := range r.protected(home) {
+		if foldOverlap(rc, pr) {
+			return "", "", false
+		}
+	}
+	return c, rc, true
+}
+
 // Check returns the resolved cache root for p or why it is refused.
 func (r CacheRoots) Check(p string) (string, error) {
 	if r.Home == "" || !filepath.IsAbs(r.Home) {
@@ -70,49 +124,41 @@ func (r CacheRoots) Check(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	allowed := []string{home}
-	if r.CacheHome != "" && filepath.IsAbs(r.CacheHome) {
-		if c, err := ResolvePath(filepath.Clean(r.CacheHome)); err == nil {
-			allowed = append(allowed, c)
-		}
+	type base struct{ written, resolved string }
+	bases := []base{{filepath.Clean(r.Home), home}}
+	if w, rc, ok := r.cacheHome(home); ok {
+		bases = append(bases, base{w, rc})
 	}
-	// No symlink below home or the cache directory: the resolved path must
-	// be the written one with only that base resolved.
+	// No symlink below a base: the resolved path must be the written one
+	// with only the base resolved.
 	lex := filepath.Clean(r.expand(p))
 	ok := false
-	for i, a := range allowed {
-		base := filepath.Clean(r.Home)
-		if i == 1 {
-			base = filepath.Clean(r.CacheHome)
-		}
-		if inside(res, a) && (inside(lex, base) && res == a+lex[len(base):] || inside(lex, a) && res == lex) {
+	for _, b := range bases {
+		if inside(res, b.resolved) && (inside(lex, b.written) && res == b.resolved+lex[len(b.written):] || inside(lex, b.resolved) && res == lex) {
 			ok = true
 		}
 	}
 	if !ok {
-		return "", fmt.Errorf("%s resolves to %s, which is not inside the home or cache directory, or is reached through a symlink", p, res)
+		if inside(res, home) {
+			// Reached through a symlink below home: say how to allow it.
+			dir := res
+			for d := filepath.Dir(lex); inside(d, filepath.Clean(r.Home)); d = filepath.Dir(d) {
+				if fi, err := os.Lstat(d); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+					if rd, err := ResolvePath(d); err == nil {
+						dir = rd
+					}
+				}
+			}
+			return "", fmt.Errorf("%s is reached through a symlink (resolves to %s); set XDG_CACHE_HOME=%s or use the real path", p, res, dir)
+		}
+		return "", fmt.Errorf("%s resolves to %s, which is not inside the home or cache directory", p, res)
 	}
 	if res == home || inside(home, res) {
 		return "", fmt.Errorf("%s resolves to home or one of its parents", p)
 	}
-	var prot []string
-	for _, d := range protectedUnderHome {
-		prot = append(prot, filepath.Join(home, d))
-		prot = append(prot, filepath.Join(r.Home, d))
-	}
-	for _, pr := range r.Projects {
-		prot = append(prot, filepath.Clean(r.expand(pr)))
-	}
-	for _, pr := range prot {
-		if !filepath.IsAbs(pr) {
-			continue
-		}
-		rp, err := ResolvePath(pr)
-		if err != nil {
-			continue
-		}
-		if res == rp || inside(res, rp) || inside(rp, res) {
-			return "", fmt.Errorf("%s resolves to %s, which overlaps protected %s", p, res, rp)
+	for _, pr := range r.protected(home) {
+		if foldOverlap(res, pr) {
+			return "", fmt.Errorf("%s resolves to %s, which overlaps protected %s", p, res, pr)
 		}
 	}
 	return res, nil
