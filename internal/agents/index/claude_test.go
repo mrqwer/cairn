@@ -141,7 +141,7 @@ func TestParseAllGarbageFails(t *testing.T) {
 }
 
 func TestParserVersionUnknown(t *testing.T) {
-	for _, name := range []string{"claude-jsonl@2", "codex-jsonl@1", "", "claude-jsonl"} {
+	for _, name := range []string{"claude-jsonl@2", "codex-jsonl@2", "", "claude-jsonl", "codex-jsonl"} {
 		if _, err := index.ParserFor(index.Parsers(), name); !errors.Is(err, index.ErrUnsupportedParser) {
 			t.Errorf("%q: err %v", name, err)
 		}

@@ -15,10 +15,5 @@
     }
   ],
   "existing": 2,
-  "skipped": [
-    {
-      "path": "tool codex",
-      "reason": "unsupported transcript parser \"codex-jsonl@1\""
-    }
-  ]
+  "skipped": []
 }

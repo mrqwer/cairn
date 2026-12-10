@@ -330,3 +330,61 @@ func TestTranscriptTailKeyBlockAcrossPieces(t *testing.T) {
 		})
 	}
 }
+
+func codexTailAdapter() adapter.Adapter {
+	return adapter.Adapter{Name: "codex", History: adapter.History{Locator: "~/.codex/sessions/*/*/*/*-{native_id}.jsonl", Parser: "codex-jsonl@1"}}
+}
+
+func codexLine(typ string, at time.Time, payload map[string]any) string {
+	b, _ := json.Marshal(map[string]any{"timestamp": at.Format(time.RFC3339Nano), "type": typ, "payload": payload})
+	return string(b) + "\n"
+}
+
+func codexMsg(role string, at time.Time, text string) string {
+	part := "input_text"
+	if role == "assistant" {
+		part = "output_text"
+	}
+	return codexLine("response_item", at, map[string]any{"type": "message", "role": role,
+		"content": []any{map[string]any{"type": part, "text": text}}})
+}
+
+// agents show --tail reads a Codex rollout found through the locator: only
+// user and assistant text, redacted, even when the read window starts
+// after the session metadata.
+func TestTranscriptTailCodex(t *testing.T) {
+	e := testEnv(t)
+	tok := "gh" + "p_" + strings.Repeat("Ab1", 12)
+	var b strings.Builder
+	b.WriteString(codexLine("session_meta", tailT0, map[string]any{"id": "c0dec0de-0000-4000-8000-000000000001", "cwd": "/w"}))
+	b.WriteString(codexMsg("user", tailT0, "<environment_context>\n<cwd>/w</cwd>\n</environment_context>"))
+	b.WriteString(codexMsg("user", tailT0, "early question"))
+	for i := 0; i < 400; i++ { // ~400 KiB of tool output: past the first read window
+		b.WriteString(codexLine("response_item", tailT0, map[string]any{"type": "function_call_output", "output": strings.Repeat("tool output ", 85)}))
+	}
+	b.WriteString(codexLine("response_item", tailT0, map[string]any{"type": "reasoning", "summary": []any{map[string]any{"type": "summary_text", "text": "thinking"}}}))
+	b.WriteString(codexMsg("user", tailT0.Add(time.Minute), "use "+tok+" please"))
+	b.WriteString(codexLine("event_msg", tailT0.Add(time.Minute), map[string]any{"type": "user_message", "message": "use " + tok + " please"}))
+	b.WriteString(codexMsg("assistant", tailT0.Add(2*time.Minute), "done \x1b[31mred\x1b[0m"))
+	writeTestFile(t, filepath.Join(e.Dirs.Home, ".codex/sessions/2026/11/02/rollout-2026-11-02T09-30-00-c0dec0de-0000-4000-8000-000000000001.jsonl"), b.String())
+	c := conv.Conversation{ID: "01CODEX", Tool: "codex", NativeID: "c0dec0de-0000-4000-8000-000000000001", State: conv.StateStopped}
+	got, err := TranscriptTail(e, codexTailAdapter(), c, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Lines) != 2 || got.Lines[0].Role != "user" || got.Lines[0].Text != "use [redacted] please" ||
+		got.Lines[1].Role != "assistant" || got.Lines[1].Text != "done red" || !got.Lines[1].At.Equal(tailT0.Add(2*time.Minute)) {
+		t.Fatalf("lines %+v", got.Lines)
+	}
+	got, err = TranscriptTail(e, codexTailAdapter(), c, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, l := range got.Lines {
+		texts = append(texts, l.Role+": "+l.Text)
+	}
+	if strings.Join(texts, "|") != "user: early question|user: use [redacted] please|assistant: done red" {
+		t.Fatalf("lines %q", texts)
+	}
+}
