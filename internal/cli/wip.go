@@ -163,7 +163,7 @@ func newWipShowCmd() *cobra.Command {
 
 func newWipRestoreCmd() *cobra.Command {
 	var repo, branch string
-	var worktree, yes bool
+	var worktree, yes, forceUnsaved bool
 	cmd := &cobra.Command{
 		Use:   "restore <snapshot> [path...]",
 		Short: "Restore a WIP snapshot into a new branch, or paths into the working tree with --worktree",
@@ -208,6 +208,9 @@ func newWipRestoreCmd() *cobra.Command {
 				cmd.Printf("  %s\n", p)
 			}
 			cmd.Print(stat)
+			if aff, err := wip.Affected(ctx, wipGitOf(), r, s, rel); err == nil && len(aff) > 0 {
+				cmd.Printf("will overwrite or delete in the working tree: %s\n", strings.Join(aff, ", "))
+			}
 			if !yes {
 				if !wipStdinTTY(cmd) {
 					return errors.New("refusing to overwrite the working tree without a terminal to confirm; pass --yes")
@@ -230,7 +233,9 @@ func newWipRestoreCmd() *cobra.Command {
 				return err
 			}
 			rs := st.Repos[r.WorkTree]
-			pre, err := wipSnapshotter(cfg.Host.WIP, dirs).RestorePaths(ctx, r, s, rel, &rs)
+			res, err := wipSnapshotter(cfg.Host.WIP, dirs).RestorePaths(ctx, r, s, rel, &rs,
+				wip.RestoreOpts{ForceUnsaved: forceUnsaved, DisplacedDir: filepath.Join(dirs.State, "wip", "displaced")})
+			pre := res.Pre
 			if pre.Result == wip.ResultSnapshot {
 				st.Repos[r.WorkTree] = rs
 				err = errors.Join(err, st.Save(wipFS, statePath))
@@ -241,6 +246,9 @@ func newWipRestoreCmd() *cobra.Command {
 			if pre.Commit != "" {
 				cmd.Printf("the state before the restore is snapshot %s\n", pre.Commit[:12])
 			}
+			if res.Displaced != "" {
+				cmd.Printf("files the snapshot could not hold were copied to %s\n", res.Displaced)
+			}
 			cmd.Printf("restored %d path(s); the index was not touched\n", len(rel))
 			return nil
 		},
@@ -249,6 +257,8 @@ func newWipRestoreCmd() *cobra.Command {
 	cmd.Flags().StringVar(&branch, "branch", "", "name of the new branch (default wip/restore-<id>)")
 	cmd.Flags().BoolVar(&worktree, "worktree", false, "restore the given paths into the working tree (snapshots the current state first)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	cmd.Flags().BoolVar(&forceUnsaved, "force-unsaved", false,
+		"overwrite files the pre-restore snapshot cannot hold, after copying them under $XDG_STATE_HOME/cairn/wip/displaced")
 	return cmd
 }
 
@@ -332,7 +342,8 @@ func newWipSnapshotCmd() *cobra.Command {
 				return nil
 			}
 			log := events.Log{Root: wipFS, Path: units.UserEventsPath(dirs)}
-			outs := wip.RunAll(ctxOf(cmd), wipSnapshotter(c, dirs), repos, st, log, c.MaxRepos)
+			save := func() error { return st.Save(wipFS, statePath) }
+			outs := wip.RunAll(ctxOf(cmd), wipSnapshotter(c, dirs), repos, st, log, c.MaxRepos, save)
 			for _, o := range outs {
 				line := fmt.Sprintf("%-9s %s", o.Result, o.Repo)
 				switch {

@@ -63,6 +63,11 @@ func Discover(roots []string, maxDepth int) ([]Repo, error) {
 	}
 	for _, root := range roots {
 		root = filepath.Clean(root)
+		// Only the root itself is resolved, so paths and worktree ids match
+		// RepoOf's; symlinks below it are still never followed.
+		if e, err := filepath.EvalSymlinks(root); err == nil {
+			root = e
+		}
 		if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
 			continue
 		}

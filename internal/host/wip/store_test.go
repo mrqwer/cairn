@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mrqwer/cairn/internal/config"
 )
 
 func testGit() Git { return Git{} }
@@ -145,7 +147,8 @@ func TestRestorePathsTakesSnapshotFirstKeepsIndex(t *testing.T) {
 	write(t, filepath.Join(r.WorkTree, "a.txt"), "current work\n")
 	write(t, filepath.Join(r.WorkTree, "b.txt"), "keep me\n")
 	idx, _ := os.ReadFile(filepath.Join(r.GitDir, "index"))
-	pre, err := s.RestorePaths(context.Background(), r, old, []string{"a.txt"}, st)
+	res, err := s.RestorePaths(context.Background(), r, old, []string{"a.txt"}, st, RestoreOpts{})
+	pre := res.Pre
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +164,7 @@ func TestRestorePathsTakesSnapshotFirstKeepsIndex(t *testing.T) {
 	if pre.Result != "snapshot" || g("show", pre.Commit+":a.txt") != "current work\n" {
 		t.Fatalf("pre-restore snapshot %+v", pre)
 	}
-	if _, err := s.RestorePaths(context.Background(), r, old, nil, st); err == nil {
+	if _, err := s.RestorePaths(context.Background(), r, old, nil, st, RestoreOpts{}); err == nil {
 		t.Fatal("empty paths accepted")
 	}
 }
@@ -178,5 +181,91 @@ func TestRepoOf(t *testing.T) {
 	}
 	if _, err := RepoOf(t.TempDir()); err == nil {
 		t.Fatal("no repo accepted")
+	}
+}
+
+func TestRestoreRefusesUnsavedPaths(t *testing.T) {
+	r, g := newRepo(t, repoOpts{})
+	write(t, filepath.Join(r.WorkTree, "credentials.json"), "{}\n")
+	g("add", "credentials.json")
+	g("commit", "-q", "-m", "creds")
+	s := testSnapshotter(t)
+	s.Cfg.MaxFileSize = config.Size{Bytes: 1 << 10}
+	st := &RepoState{}
+	write(t, filepath.Join(r.WorkTree, "notes.txt"), "old notes\n")
+	write(t, filepath.Join(r.WorkTree, "a.txt"), "snap a\n")
+	o := snap(t, s, r, st)
+	old, err := Find(context.Background(), testGit(), r, o.Commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := strings.Repeat("n", 4<<10)
+	write(t, filepath.Join(r.WorkTree, "notes.txt"), big)
+	write(t, filepath.Join(r.WorkTree, "credentials.json"), "{\"token\": \"secret\"}\n")
+	write(t, filepath.Join(r.WorkTree, "a.txt"), "current a\n")
+	paths := []string{"notes.txt", "credentials.json", "a.txt"}
+	before := snapshotChecksums(t, r)
+	res, err := s.RestorePaths(context.Background(), r, old, paths, st, RestoreOpts{})
+	if err == nil || !strings.Contains(err.Error(), "--force-unsaved") || !strings.Contains(err.Error(), "back them up first") {
+		t.Fatalf("err %v", err)
+	}
+	if !slices.Equal(res.Unsaved, []string{"credentials.json", "notes.txt"}) {
+		t.Fatalf("unsaved %v", res.Unsaved)
+	}
+	after := snapshotChecksums(t, r)
+	if before["wt/notes.txt"] != after["wt/notes.txt"] || before["wt/a.txt"] != after["wt/a.txt"] || before["wt/credentials.json"] != after["wt/credentials.json"] {
+		t.Fatal("refused restore wrote the working tree")
+	}
+
+	disp := filepath.Join(t.TempDir(), "displaced")
+	res, err = s.RestorePaths(context.Background(), r, old, paths, st, RestoreOpts{ForceUnsaved: true, DisplacedDir: disp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.WorkTree, "notes.txt")); string(b) != "old notes\n" {
+		t.Fatalf("notes %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(res.Displaced, "notes.txt")); string(b) != big {
+		t.Fatal("notes.txt not displaced")
+	}
+	if b, _ := os.ReadFile(filepath.Join(res.Displaced, "credentials.json")); !strings.Contains(string(b), "secret") {
+		t.Fatal("credentials.json not displaced")
+	}
+	if _, err := os.Stat(filepath.Join(res.Displaced, "a.txt")); err == nil {
+		t.Fatal("a saved file was displaced too")
+	}
+	if !strings.HasPrefix(res.Displaced, disp+string(filepath.Separator)) {
+		t.Fatalf("displaced %s", res.Displaced)
+	}
+	for _, d := range []string{disp, res.Displaced} {
+		if fi, err := os.Stat(d); err != nil || fi.Mode().Perm() != 0o700 {
+			t.Fatalf("%s mode %v %v", d, fi, err)
+		}
+	}
+}
+
+func TestAffectedListsOverwrittenUntracked(t *testing.T) {
+	r, _ := newRepo(t, repoOpts{})
+	write(t, filepath.Join(r.WorkTree, "n.txt"), "snap\n")
+	o := snap(t, testSnapshotter(t), r, &RepoState{})
+	s, _ := Find(context.Background(), testGit(), r, o.Commit)
+	got, err := Affected(context.Background(), testGit(), r, s, []string{"n.txt", "a.txt", "missing.txt"})
+	if err != nil || !slices.Equal(got, []string{"a.txt", "n.txt"}) {
+		t.Fatalf("%v %v", got, err)
+	}
+}
+
+func TestRestorePathsAreLiteral(t *testing.T) {
+	r, _ := newRepo(t, repoOpts{})
+	s := testSnapshotter(t)
+	write(t, filepath.Join(r.WorkTree, "a.txt"), "snap\n")
+	o := snap(t, s, r, &RepoState{})
+	old, _ := Find(context.Background(), testGit(), r, o.Commit)
+	write(t, filepath.Join(r.WorkTree, "a.txt"), "now\n")
+	if _, err := s.RestorePaths(context.Background(), r, old, []string{"*.txt"}, &RepoState{}, RestoreOpts{}); err == nil {
+		t.Fatal("glob path matched")
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.WorkTree, "a.txt")); string(b) != "now\n" {
+		t.Fatalf("a.txt %q", b)
 	}
 }

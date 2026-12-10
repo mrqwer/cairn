@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -91,5 +92,28 @@ func TestWorktreeIDIsHashOfPath(t *testing.T) {
 	}
 	if got := worktreeID("/a", "/a/.git", "/a/.git"); got != "main" {
 		t.Fatal(got)
+	}
+}
+
+func TestDiscoverCanonicalThroughSymlinkRoot(t *testing.T) {
+	r, g := newRepo(t, repoOpts{})
+	wt := filepath.Join(filepath.Dir(r.WorkTree), "wt2")
+	g("worktree", "add", "-q", "-b", "side", wt)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Dir(r.WorkTree), link); err != nil {
+		t.Fatal(err)
+	}
+	repos, err := Discover([]string{link}, 4)
+	if err != nil || len(repos) != 2 {
+		t.Fatalf("%+v %v", repos, err)
+	}
+	for _, x := range repos {
+		via, err := RepoOf(x.WorkTree)
+		if err != nil || via != x {
+			t.Fatalf("discover %+v vs RepoOf %+v", x, via)
+		}
+		if !strings.HasPrefix(x.WorkTree, filepath.Dir(r.WorkTree)) {
+			t.Fatalf("not canonical: %s", x.WorkTree)
+		}
 	}
 }

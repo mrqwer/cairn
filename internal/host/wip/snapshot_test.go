@@ -2,6 +2,7 @@ package wip
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -342,7 +343,9 @@ func TestReflogExpireCalledWithSpecValue(t *testing.T) {
 		key("rev-parse", "-q", "--verify", "HEAD^{commit}"):                            {Out: []byte(head + "\n")},
 		key("read-tree", head):                                                         {},
 		key("update-index", "--add", "--remove", "-z", "--stdin"):                      {},
-		key("write-tree"): {Out: []byte("2222222222222222222222222222222222222222\n")},
+		key("write-tree"):                                           {Out: []byte("2222222222222222222222222222222222222222\n")},
+		key("rev-parse", head+"^{tree}"):                            {Out: []byte("4444444444444444444444444444444444444444\n")},
+		key("for-each-ref", "--format=%(refname)", "refs/wip/main"): {},
 		key("diff-tree", "-r", "-z", "--no-renames", head, "2222222222222222222222222222222222222222"):                                      {},
 		key("commit-tree", "--no-gpg-sign", "2222222222222222222222222222222222222222", "-p", head, "-m", "cairn wip 2026-12-10T12:01:00Z"): {Out: []byte("3333333333333333333333333333333333333333\n")},
 		key("update-ref", "--create-reflog", "-m", "cairn wip", "refs/wip/main/main", "3333333333333333333333333333333333333333"):           {},
@@ -429,7 +432,7 @@ func TestRunAllOldestFirstAndCap(t *testing.T) {
 	}}
 	log := events.Log{Root: fsx.Root{Dir: "/"}, Path: filepath.Join(t.TempDir(), "events.jsonl")}
 	s := testSnapshotter(t)
-	outs := RunAll(context.Background(), s, repos, st, log, 2)
+	outs := RunAll(context.Background(), s, repos, st, log, 2, nil)
 	if len(outs) != 2 || outs[0].Repo != repos[2].WorkTree || outs[1].Repo != repos[1].WorkTree {
 		t.Fatalf("outcomes %+v", outs)
 	}
@@ -460,7 +463,7 @@ func TestRunAllRecordsFailureAndContinues(t *testing.T) {
 	write(t, filepath.Join(r.WorkTree, "a.txt"), "x\n")
 	st := &State{Repos: map[string]RepoState{bad.WorkTree: {Failures: 2}}}
 	log := events.Log{Root: fsx.Root{Dir: "/"}, Path: filepath.Join(t.TempDir(), "events.jsonl")}
-	outs := RunAll(context.Background(), testSnapshotter(t), []Repo{bad, r}, st, log, 50)
+	outs := RunAll(context.Background(), testSnapshotter(t), []Repo{bad, r}, st, log, 50, nil)
 	if len(outs) != 2 || outs[0].Result != "failed" || outs[1].Result != "snapshot" {
 		t.Fatalf("outcomes %+v", outs)
 	}
@@ -480,8 +483,8 @@ func TestRunAllCapEventOnTransitionOnly(t *testing.T) {
 	write(t, filepath.Join(r.WorkTree, "x.bin"), strings.Repeat("x", 100))
 	st := &State{}
 	log := events.Log{Root: fsx.Root{Dir: "/"}, Path: filepath.Join(t.TempDir(), "events.jsonl")}
-	RunAll(context.Background(), s, []Repo{r}, st, log, 50)
-	RunAll(context.Background(), s, []Repo{r}, st, log, 50)
+	RunAll(context.Background(), s, []Repo{r}, st, log, 50, nil)
+	RunAll(context.Background(), s, []Repo{r}, st, log, 50, nil)
 	evs, _, _ := log.ReadFrom(0)
 	caps := 0
 	for _, e := range evs {
@@ -521,8 +524,132 @@ func TestRunAllStoresRefspecFindings(t *testing.T) {
 	g("config", "remote.m.mirror", "true")
 	st := &State{}
 	log := events.Log{Root: fsx.Root{Dir: "/"}, Path: filepath.Join(t.TempDir(), "events.jsonl")}
-	RunAll(context.Background(), testSnapshotter(t), []Repo{r}, st, log, 50)
+	RunAll(context.Background(), testSnapshotter(t), []Repo{r}, st, log, 50, nil)
 	if got := st.Repos[r.WorkTree].Refspecs; !slices.Equal(got, []string{"remote.m.mirror true"}) {
 		t.Fatalf("refspecs %q", got)
+	}
+}
+
+func objectCount(t *testing.T, g func(...string) string) string {
+	t.Helper()
+	var keep []string
+	for _, l := range strings.Split(g("count-objects", "-v"), "\n") {
+		if strings.HasPrefix(l, "count:") || strings.HasPrefix(l, "in-pack:") {
+			keep = append(keep, l)
+		}
+	}
+	return strings.Join(keep, " ")
+}
+
+func TestCapCheckedBeforeBlobsWritten(t *testing.T) {
+	r, g := newRepo(t, repoOpts{})
+	s := testSnapshotter(t)
+	s.Cfg.SizeCap = config.Size{Bytes: 2 << 20}
+	for i := range 4 {
+		write(t, filepath.Join(r.WorkTree, fmt.Sprintf("f%d.bin", i)), strings.Repeat(fmt.Sprint(i), 2<<20))
+	}
+	before := objectCount(t, g)
+	st := &RepoState{}
+	if out := snap(t, s, r, st); out.Result != "capped" || !st.Capped {
+		t.Fatalf("outcome %+v", out)
+	}
+	if after := objectCount(t, g); after != before {
+		t.Fatalf("objects written while capped: %s -> %s", before, after)
+	}
+	// Unchanged and still over the cap: capped again, nothing hashed.
+	if out := snap(t, s, r, st); out.Result != "capped" || st.ChangeHash == "" {
+		t.Fatalf("second %+v %+v", out, st)
+	}
+	// Raising the cap lets the same change through without any edit.
+	s.Cfg.SizeCap = config.Size{Bytes: 100 << 20}
+	if out := snap(t, s, r, st); out.Result != "snapshot" || st.Capped {
+		t.Fatalf("after raise %+v", out)
+	}
+}
+
+func TestOnlyUnsavableChangesIsClean(t *testing.T) {
+	r, g := newRepo(t, repoOpts{})
+	write(t, filepath.Join(r.WorkTree, ".env"), "TOKEN=x\n")
+	write(t, filepath.Join(r.WorkTree, "big.bin"), strings.Repeat("x", 21<<20))
+	out := snap(t, testSnapshotter(t), r, &RepoState{})
+	if out.Result != "clean" || !slices.Equal(out.Skipped, []string{"big.bin"}) {
+		t.Fatalf("outcome %+v", out)
+	}
+	if refs := refList(t, g); len(refs) != 0 {
+		t.Fatalf("refs %v", refs)
+	}
+}
+
+func TestDFConflictStaleWipRef(t *testing.T) {
+	r, g := newRepo(t, repoOpts{})
+	s := testSnapshotter(t)
+	g("checkout", "-q", "-b", "foo")
+	write(t, filepath.Join(r.WorkTree, "a.txt"), "on foo\n")
+	if out := snap(t, s, r, &RepoState{}); out.Ref != "refs/wip/main/foo" {
+		t.Fatalf("%+v", out)
+	}
+	g("checkout", "-q", "main")
+	g("branch", "-D", "foo")
+	g("checkout", "-q", "-b", "foo/bar")
+	heads := g("for-each-ref", "refs/heads")
+	out := snap(t, s, r, &RepoState{})
+	if out.Result != "snapshot" || out.Ref != "refs/wip/main/foo/bar" {
+		t.Fatalf("%+v", out)
+	}
+	if refs := refList(t, g); !slices.Equal(refs, []string{"refs/wip/main/foo/bar"}) {
+		t.Fatalf("refs %v", refs)
+	}
+	if g("for-each-ref", "refs/heads") != heads {
+		t.Fatal("branches changed")
+	}
+	// And back: foo/bar is stale when foo returns.
+	g("checkout", "-q", "main")
+	g("branch", "-D", "foo/bar")
+	g("checkout", "-q", "-b", "foo")
+	write(t, filepath.Join(r.WorkTree, "a.txt"), "foo again\n")
+	if out := snap(t, s, r, &RepoState{}); out.Result != "snapshot" || out.Ref != "refs/wip/main/foo" {
+		t.Fatalf("%+v", out)
+	}
+}
+
+func TestRunAllStopsOnCancel(t *testing.T) {
+	isolate(t)
+	r1, _ := newRepo(t, repoOpts{})
+	write(t, filepath.Join(r1.WorkTree, "a.txt"), "x\n")
+	r2, _ := newRepo(t, repoOpts{})
+	write(t, filepath.Join(r2.WorkTree, "a.txt"), "y\n")
+	st := &State{}
+	log := events.Log{Root: fsx.Root{Dir: "/"}, Path: filepath.Join(t.TempDir(), "events.jsonl")}
+	saves := 0
+	ctx, cancel := context.WithCancel(context.Background())
+	s := testSnapshotter(t)
+	// Cancel right after the first repository is saved.
+	outs := RunAll(ctx, s, []Repo{r1, r2}, st, log, 50, func() error { saves++; cancel(); return nil })
+	if len(outs) != 2 || outs[0].Result != "snapshot" || outs[1].Result != "not attempted" {
+		t.Fatalf("outcomes %+v", outs)
+	}
+	if saves != 1 {
+		t.Fatalf("saves %d", saves)
+	}
+	for _, rs := range st.Repos {
+		if rs.Failures != 0 {
+			t.Fatalf("failure counted: %+v", st.Repos)
+		}
+	}
+	evs, _, _ := log.ReadFrom(0)
+	if last := evs[len(evs)-1].Data; last["failed"] != float64(0) || last["not_attempted"] != float64(1) {
+		t.Fatalf("summary %v", last)
+	}
+}
+
+func TestRunDeadlineBelowUnitTimeout(t *testing.T) {
+	if RunDeadline <= 0 || RunDeadline >= 10*time.Minute {
+		t.Fatal(RunDeadline)
+	}
+}
+
+func TestLiteralPathspecEnv(t *testing.T) {
+	if !slices.Contains(gitEnv, "GIT_LITERAL_PATHSPECS=1") {
+		t.Fatal(gitEnv)
 	}
 }

@@ -34,6 +34,9 @@ const (
 	ResultCapped    = "capped"
 	ResultClean     = "clean"
 	ResultFailed    = "failed"
+	// ResultNotAttempted marks repos left when the run was cancelled or hit
+	// RunDeadline; it is not a failure.
+	ResultNotAttempted = "not attempted"
 )
 
 // RepoTimeout bounds the work on one repository in RunAll.
@@ -55,7 +58,8 @@ type Git struct {
 
 // gitEnv is added to every git call: no optional locks (git status must
 // not refresh the real index), never a prompt, stable output.
-var gitEnv = []string{"GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}
+// Paths are always literal: a file named "*.txt" or ":(top)x" is that file.
+var gitEnv = []string{"GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_LITERAL_PATHSPECS=1"}
 
 // gitStrip are inherited variables that would point git at another
 // repository or index.
@@ -76,6 +80,10 @@ func (g Git) Run(ctx context.Context, r Repo, env []string, stdin []byte, args .
 	case *execx.OSRunner:
 		out, err = runOS(ctx, *rn, add, stdin, argv)
 	case execx.EnvRunner:
+		// Only test fakes take this path: EnvRunner has no stdin and the
+		// inherited GIT_* variables are not stripped. Production always
+		// passes an OSRunner; stdin is not added to EnvRunner because no
+		// real runner other than OSRunner exists.
 		out, err = rn.RunEnv(ctx, add, "git", argv...)
 	default:
 		return nil, errors.New("wip: the git runner cannot set the environment")
@@ -182,6 +190,9 @@ type RepoState struct {
 	Failures   int           `json:"failures,omitempty"`
 	LastError  string        `json:"last_error,omitempty"`
 	Capped     bool          `json:"capped,omitempty"`
+	// CapNeed is the upper bound of new bytes that hit the cap; a capped,
+	// unchanged repo is retried once the ledger has that much room.
+	CapNeed int64 `json:"cap_need,omitempty"`
 	// Refspecs are the remote settings that would fetch or push refs/wip
 	// (CheckRefspecs), refreshed on each run for doctor.
 	Refspecs []string `json:"refspecs,omitempty"`
@@ -284,22 +295,51 @@ func (s Snapshotter) Snapshot(ctx context.Context, r Repo, st *RepoState) (Outco
 	paths := parseStatus(status)
 	hash := changeHash(r, head, status, paths)
 	if len(paths) == 0 {
-		st.ChangeHash = hash
+		st.ChangeHash, st.Capped = hash, false
 		out.Result = ResultClean
 		return out, nil
 	}
+	used := s.pruneLedger(st, now)
+	capBytes := s.Cfg.SizeCap.Bytes
 	if hash == st.ChangeHash {
-		out.Result = ResultUnchanged
+		if !st.Capped {
+			out.Result = ResultUnchanged
+			return out, nil
+		}
+		// Capped and unchanged: retry only once the ledger frees room.
+		if capBytes > 0 && used+st.CapNeed > capBytes {
+			out.Result, out.NewBytes = ResultCapped, st.CapNeed
+			return out, nil
+		}
+	}
+	c := s.classify(r, paths)
+	out.Skipped = c.skipped
+	// The cap is checked on the file sizes (an upper bound of the new
+	// blobs) before update-index writes any object.
+	if capBytes > 0 && used+c.upper > capBytes {
+		st.ChangeHash, st.Capped, st.CapNeed = hash, true, c.upper
+		out.Result, out.NewBytes = ResultCapped, c.upper
 		return out, nil
 	}
-	tree, skipped, err := s.buildTree(ctx, r, head, paths)
+	tree, err := s.buildTree(ctx, r, head, c.stdin)
 	if err != nil {
 		return out, err
 	}
-	out.Skipped = skipped
-	if tree == st.LastTree {
-		st.ChangeHash = hash
+	clean := head.Unborn && len(c.stdin) == 0
+	if !head.Unborn {
+		ht, err := s.Git.Run(ctx, r, nil, nil, "rev-parse", head.Commit+"^{tree}")
+		if err != nil {
+			return out, err
+		}
+		clean = strings.TrimSpace(string(ht)) == tree
+	}
+	if clean || tree == st.LastTree {
+		// Nothing a snapshot could hold beyond HEAD or the last snapshot.
+		st.ChangeHash, st.Capped = hash, false
 		out.Result = ResultUnchanged
+		if clean {
+			out.Result = ResultClean
+		}
 		return out, nil
 	}
 	newBytes, err := s.newBytes(ctx, r, head, tree)
@@ -307,20 +347,6 @@ func (s Snapshotter) Snapshot(ctx context.Context, r Repo, st *RepoState) (Outco
 		return out, err
 	}
 	out.NewBytes = newBytes
-	var ledger []LedgerEntry
-	var used int64
-	for _, e := range st.Ledger {
-		if now.Sub(e.TS) < s.window() {
-			ledger = append(ledger, e)
-			used += e.Bytes
-		}
-	}
-	st.Ledger = ledger
-	if c := s.Cfg.SizeCap.Bytes; c > 0 && used+newBytes > c {
-		st.Capped = true
-		out.Result = ResultCapped
-		return out, nil
-	}
 	ident := []string{
 		"GIT_AUTHOR_NAME=" + IdentityName, "GIT_AUTHOR_EMAIL=" + IdentityEmail,
 		"GIT_COMMITTER_NAME=" + IdentityName, "GIT_COMMITTER_EMAIL=" + IdentityEmail,
@@ -331,16 +357,19 @@ func (s Snapshotter) Snapshot(ctx context.Context, r Repo, st *RepoState) (Outco
 	if !head.Unborn {
 		args = append(args, "-p", head.Commit)
 	}
-	args = append(args, "-m", s.message(now, skipped))
-	c, err := s.Git.Run(ctx, r, ident, nil, args...)
+	args = append(args, "-m", s.message(now, c.skipped))
+	cm, err := s.Git.Run(ctx, r, ident, nil, args...)
 	if err != nil {
 		return out, err
 	}
-	out.Commit = strings.TrimSpace(string(c))
+	out.Commit = strings.TrimSpace(string(cm))
+	if err := s.clearConflicts(ctx, r, out.Ref); err != nil {
+		return out, err
+	}
 	if _, err := s.Git.Run(ctx, r, nil, nil, "update-ref", "--create-reflog", "-m", "cairn wip", out.Ref, out.Commit); err != nil {
 		return out, err
 	}
-	st.ChangeHash, st.LastTree, st.LastSnap, st.Capped = hash, tree, now, false
+	st.ChangeHash, st.LastTree, st.LastSnap, st.Capped, st.CapNeed = hash, tree, now, false, 0
 	st.Ledger = append(st.Ledger, LedgerEntry{TS: now, Bytes: newBytes})
 	out.Result = ResultSnapshot
 	span := expireSpan(s.Cfg.Expire.Duration)
@@ -348,6 +377,44 @@ func (s Snapshotter) Snapshot(ctx context.Context, r Repo, st *RepoState) (Outco
 		return out, err
 	}
 	return out, nil
+}
+
+// pruneLedger drops ledger entries older than the window and returns the
+// bytes of the ones left.
+func (s Snapshotter) pruneLedger(st *RepoState, now time.Time) int64 {
+	var ledger []LedgerEntry
+	var used int64
+	for _, e := range st.Ledger {
+		if now.Sub(e.TS) < s.window() {
+			ledger = append(ledger, e)
+			used += e.Bytes
+		}
+	}
+	st.Ledger = ledger
+	return used
+}
+
+// clearConflicts deletes the refs under refs/wip/<id> that would stop ref
+// from being created: a ref that is a directory prefix of it (a deleted
+// branch foo when foo/bar is snapshotted) or one below it. Nothing outside
+// refs/wip is ever touched.
+func (s Snapshotter) clearConflicts(ctx context.Context, r Repo, ref string) error {
+	prefix := "refs/wip/" + r.WorktreeID
+	b, err := s.Git.Run(ctx, r, nil, nil, "for-each-ref", "--format=%(refname)", prefix)
+	if err != nil {
+		return err
+	}
+	for _, x := range strings.Fields(string(b)) {
+		if x == ref || !strings.HasPrefix(x, prefix+"/") {
+			continue
+		}
+		if strings.HasPrefix(ref, x+"/") || strings.HasPrefix(x, ref+"/") {
+			if _, err := s.Git.Run(ctx, r, nil, nil, "update-ref", "-d", x); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // message is "cairn wip <RFC3339>", plus the files left out for size.
@@ -434,26 +501,21 @@ func changeHash(r Repo, head HeadInfo, status []byte, paths []string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// buildTree writes the tree of HEAD plus the listed paths into a temporary
-// index and returns it with the paths left out for size. Listed paths that
-// no longer exist are removed; credentials are never added.
-func (s Snapshotter) buildTree(ctx context.Context, r Repo, head HeadInfo, paths []string) (tree string, skipped []string, err error) {
-	idx, cleanup, err := s.tempIndex()
-	if err != nil {
-		return "", nil, err
-	}
-	defer cleanup()
-	env := []string{"GIT_INDEX_FILE=" + idx}
-	readArgs := []string{"read-tree", head.Commit}
-	if head.Unborn {
-		readArgs = []string{"read-tree", "--empty"}
-	}
-	if _, err := s.Git.Run(ctx, r, env, nil, readArgs...); err != nil {
-		return "", nil, err
-	}
-	_ = os.Chmod(idx, 0o600)
+// candidates is what classify decided for the listed paths: the
+// update-index input, the files left out for size and the sum of the sizes
+// of the files to add (an upper bound of the new blob bytes).
+type candidates struct {
+	stdin   []byte
+	skipped []string
+	upper   int64
+}
+
+// classify sorts the listed paths from their lstat alone: gone ones are
+// removed, credentials and directories (nested repositories) left out,
+// files over max_file_size skipped, the rest added.
+func (s Snapshotter) classify(r Repo, paths []string) candidates {
 	creds := credentialMatcher()
-	var stdin []byte
+	var c candidates
 	for _, p := range paths {
 		fi, err := os.Lstat(filepath.Join(r.WorkTree, p))
 		switch {
@@ -464,22 +526,44 @@ func (s Snapshotter) buildTree(ctx context.Context, r Repo, head HeadInfo, paths
 		case fi.IsDir():
 			continue
 		case fi.Mode().IsRegular() && s.Cfg.MaxFileSize.Bytes > 0 && fi.Size() > s.Cfg.MaxFileSize.Bytes:
-			skipped = append(skipped, p)
+			c.skipped = append(c.skipped, p)
 			continue
+		default:
+			c.upper += fi.Size()
 		}
-		stdin = append(append(stdin, p...), 0)
+		c.stdin = append(append(c.stdin, p...), 0)
 	}
+	return c
+}
+
+// buildTree writes the tree of HEAD plus the update-index input stdin into
+// a temporary index and returns it.
+func (s Snapshotter) buildTree(ctx context.Context, r Repo, head HeadInfo, stdin []byte) (string, error) {
+	idx, cleanup, err := s.tempIndex()
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+	env := []string{"GIT_INDEX_FILE=" + idx}
+	readArgs := []string{"read-tree", head.Commit}
+	if head.Unborn {
+		readArgs = []string{"read-tree", "--empty"}
+	}
+	if _, err := s.Git.Run(ctx, r, env, nil, readArgs...); err != nil {
+		return "", err
+	}
+	_ = os.Chmod(idx, 0o600)
 	if len(stdin) > 0 {
 		if _, err := s.Git.Run(ctx, r, env, stdin, "update-index", "--add", "--remove", "-z", "--stdin"); err != nil {
-			return "", nil, err
+			return "", err
 		}
 		_ = os.Chmod(idx, 0o600)
 	}
 	t, err := s.Git.Run(ctx, r, env, nil, "write-tree")
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
-	return strings.TrimSpace(string(t)), skipped, nil
+	return strings.TrimSpace(string(t)), nil
 }
 
 // tempIndex returns a fresh index path in <RuntimeDir>/cairn/wip (0700)
@@ -664,14 +748,22 @@ func refspecMatchesWIP(spec string) bool {
 	return strings.HasPrefix(src, "refs/wip/")
 }
 
+// RunDeadline bounds a whole run, below the service's TimeoutStartSec
+// (10min), so the job ends on its own and saves what it did.
+const RunDeadline = 9 * time.Minute
+
 // RunAll snapshots at most max repos, those run longest ago first, each
-// within RepoTimeout. A failure is recorded in st and the log, and the run
-// goes on. It appends one wip.snapshot summary event, one per failure, and
-// a wip.cap event when a repository becomes capped.
-func RunAll(ctx context.Context, s Snapshotter, repos []Repo, st *State, log events.Log, max int) []Outcome {
+// within RepoTimeout and all within RunDeadline. A failure is recorded in
+// st and the log, and the run goes on. Once ctx is done the remaining repos
+// are "not attempted", which is not a failure. save, when set, is called
+// after each attempted repo. It appends one wip.snapshot summary event, one
+// per failure, and a wip.cap event when a repository becomes capped.
+func RunAll(ctx context.Context, s Snapshotter, repos []Repo, st *State, log events.Log, max int, save func() error) []Outcome {
 	if st.Repos == nil {
 		st.Repos = map[string]RepoState{}
 	}
+	ctx, cancelRun := context.WithTimeout(ctx, RunDeadline)
+	defer cancelRun()
 	order := Order(repos, st, max)
 	boot, _ := events.CurrentBoot(log.Root)
 	record := func(kind string, data map[string]any) {
@@ -680,6 +772,11 @@ func RunAll(ctx context.Context, s Snapshotter, repos []Repo, st *State, log eve
 	var outs []Outcome
 	counts := map[string]int{}
 	for _, r := range order {
+		if ctx.Err() != nil {
+			outs = append(outs, Outcome{Result: ResultNotAttempted, Repo: r.WorkTree})
+			counts[ResultNotAttempted]++
+			continue
+		}
 		rs := st.Repos[r.WorkTree]
 		wasCapped := rs.Capped
 		cctx, cancel := context.WithTimeout(ctx, RepoTimeout)
@@ -688,6 +785,12 @@ func RunAll(ctx context.Context, s Snapshotter, repos []Repo, st *State, log eve
 			rs.Refspecs = CheckRefspecs(cctx, s.Git, r)
 		}
 		cancel()
+		if err != nil && ctx.Err() != nil {
+			// Cut short by the run ending, not by the repository.
+			outs = append(outs, Outcome{Result: ResultNotAttempted, Repo: r.WorkTree})
+			counts[ResultNotAttempted]++
+			continue
+		}
 		rs.LastRun = s.now()
 		if err != nil {
 			out = Outcome{Result: ResultFailed, Repo: r.WorkTree, Ref: out.Ref, Error: err.Error()}
@@ -703,12 +806,16 @@ func RunAll(ctx context.Context, s Snapshotter, repos []Repo, st *State, log eve
 		st.Repos[r.WorkTree] = rs
 		counts[out.Result]++
 		outs = append(outs, out)
+		if save != nil {
+			_ = save()
+		}
 	}
 	record(events.KindWIPSnapshot, map[string]any{
 		"repos": len(order), "snapshots": counts[ResultSnapshot],
-		"skipped":   counts[ResultBusy] + counts[ResultCapped],
-		"unchanged": counts[ResultUnchanged] + counts[ResultClean],
-		"failed":    counts[ResultFailed],
+		"skipped":       counts[ResultBusy] + counts[ResultCapped],
+		"unchanged":     counts[ResultUnchanged] + counts[ResultClean],
+		"failed":        counts[ResultFailed],
+		"not_attempted": counts[ResultNotAttempted],
 	})
 	return outs
 }

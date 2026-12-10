@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -184,38 +185,206 @@ func RestoreBranch(ctx context.Context, g Git, r Repo, s Snap, name string) (str
 	return name, nil
 }
 
-// RestorePaths writes paths from s into the working tree. It first takes a
-// snapshot of the current state (always, ignoring the size cap) so the
-// restore can itself be undone; it never touches the index. A busy
-// repository or an empty path list is refused. st is updated with the
-// pre-restore snapshot.
-func (sn Snapshotter) RestorePaths(ctx context.Context, r Repo, s Snap, paths []string, st *RepoState) (Outcome, error) {
+// RestoreOpts controls RestorePaths. ForceUnsaved overwrites files the
+// pre-restore snapshot cannot hold after copying them under DisplacedDir.
+type RestoreOpts struct {
+	ForceUnsaved bool
+	DisplacedDir string
+}
+
+// RestoreResult is what RestorePaths did: the pre-restore snapshot, the
+// files it could not hold and, when they were copied aside, where.
+type RestoreResult struct {
+	Pre       Outcome
+	Unsaved   []string
+	Displaced string
+}
+
+// Affected lists the existing working-tree files a restore of paths from s
+// would overwrite or delete: those in s and those tracked in the index.
+func Affected(ctx context.Context, g Git, r Repo, s Snap, paths []string) ([]string, error) {
+	inSnap, err := g.Run(ctx, r, nil, nil, append([]string{"ls-tree", "-r", "-z", "--name-only", s.Commit, "--"}, paths...)...)
+	if err != nil {
+		return nil, err
+	}
+	inIndex, err := g.Run(ctx, r, nil, nil, append([]string{"ls-files", "-z", "--"}, paths...)...)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range strings.Split(string(inSnap)+string(inIndex), "\x00") {
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		if _, err := os.Lstat(filepath.Join(r.WorkTree, p)); err == nil {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// RestorePaths writes paths from s into the working tree; it never touches
+// the index. It first takes a snapshot of the current state (always,
+// ignoring the size cap) so the restore can itself be undone. Files that
+// snapshot cannot hold (over max_file_size, credentials, ignored) are
+// refused unless opts.ForceUnsaved, which copies them to a new 0700
+// directory under opts.DisplacedDir first. A busy repository or an empty
+// path list is refused. st is updated with the pre-restore snapshot.
+func (sn Snapshotter) RestorePaths(ctx context.Context, r Repo, s Snap, paths []string, st *RepoState, opts RestoreOpts) (RestoreResult, error) {
+	var res RestoreResult
 	if len(paths) == 0 {
-		return Outcome{}, errors.New("restore into the working tree needs at least one path")
+		return res, errors.New("restore into the working tree needs at least one path")
 	}
 	if b := Busy(r); b != "" {
-		return Outcome{}, fmt.Errorf("a git operation is in progress in %s (%s); finish it first", r.WorkTree, b)
+		return res, fmt.Errorf("a git operation is in progress in %s (%s); finish it first", r.WorkTree, b)
 	}
 	if st == nil {
 		st = &RepoState{}
 	}
 	pre := *st
-	pre.ChangeHash, pre.LastTree = "", ""
+	pre.ChangeHash, pre.LastTree, pre.Capped = "", "", false
 	uncapped := sn
 	uncapped.Cfg.SizeCap.Bytes = 0
 	out, err := uncapped.Snapshot(ctx, r, &pre)
+	res.Pre = out
 	if err != nil {
-		return out, fmt.Errorf("snapshot before restore: %w", err)
+		return res, fmt.Errorf("snapshot before restore: %w", err)
 	}
 	if out.Result != ResultSnapshot && out.Result != ResultClean {
-		return out, fmt.Errorf("snapshot before restore: %s", out.Result)
+		return res, fmt.Errorf("snapshot before restore: %s", out.Result)
 	}
 	*st = pre
+	holder := out.Commit
+	if out.Result == ResultClean {
+		head, err := sn.Git.Head(ctx, r)
+		if err != nil {
+			return res, err
+		}
+		holder = head.Commit
+	}
+	affected, err := Affected(ctx, sn.Git, r, s, paths)
+	if err != nil {
+		return res, err
+	}
+	res.Unsaved, err = sn.unsaved(ctx, r, holder, affected)
+	if err != nil {
+		return res, err
+	}
+	if len(res.Unsaved) > 0 {
+		if !opts.ForceUnsaved {
+			return res, fmt.Errorf("the pre-restore snapshot cannot hold %s (over max_file_size, a credential or ignored); back them up first or pass --force-unsaved",
+				strings.Join(res.Unsaved, ", "))
+		}
+		if res.Displaced, err = displace(r, res.Unsaved, opts.DisplacedDir, sn.now()); err != nil {
+			return res, err
+		}
+	}
 	args := append([]string{"restore", "--source=" + s.Commit, "--worktree", "--"}, paths...)
 	if _, err := sn.Git.Run(ctx, r, nil, nil, args...); err != nil {
-		return out, err
+		return res, err
+	}
+	return res, nil
+}
+
+// unsaved returns the files whose current content is not the blob at the
+// same path in holder ("" holds nothing).
+func (sn Snapshotter) unsaved(ctx context.Context, r Repo, holder string, files []string) ([]string, error) {
+	if len(files) == 0 {
+		return nil, nil
+	}
+	held := map[string]string{}
+	if holder != "" {
+		b, err := sn.Git.Run(ctx, r, nil, nil, append([]string{"ls-tree", "-r", "-z", holder, "--"}, files...)...)
+		if err != nil {
+			return nil, err
+		}
+		for _, line := range strings.Split(string(b), "\x00") {
+			meta, p, ok := strings.Cut(line, "\t")
+			if f := strings.Fields(meta); ok && len(f) == 3 {
+				held[p] = f[2]
+			}
+		}
+	}
+	var out []string
+	for _, p := range files {
+		want, ok := held[p]
+		if !ok {
+			out = append(out, p)
+			continue
+		}
+		fi, err := os.Lstat(filepath.Join(r.WorkTree, p))
+		if err != nil {
+			continue
+		}
+		var got []byte
+		if fi.Mode()&os.ModeSymlink != 0 {
+			target, err := os.Readlink(filepath.Join(r.WorkTree, p))
+			if err != nil {
+				return nil, err
+			}
+			got, err = sn.Git.Run(ctx, r, nil, []byte(target), "hash-object", "--stdin")
+			if err != nil {
+				return nil, err
+			}
+		} else if got, err = sn.Git.Run(ctx, r, nil, nil, "hash-object", "--", p); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(string(got)) != want {
+			out = append(out, p)
+		}
 	}
 	return out, nil
+}
+
+// displace copies files (relative to the worktree) into a new 0700
+// directory <base>/<timestamp>, keeping their relative paths.
+func displace(r Repo, files []string, base string, now time.Time) (string, error) {
+	if base == "" {
+		return "", errors.New("no directory to copy unsaved files to")
+	}
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(base, 0o700); err != nil {
+		return "", err
+	}
+	dir := filepath.Join(base, now.UTC().Format("20060102T150405Z"))
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		if dir, err = os.MkdirTemp(base, now.UTC().Format("20060102T150405Z")+"-"); err != nil {
+			return "", err
+		}
+	}
+	for _, p := range files {
+		src, dst := filepath.Join(r.WorkTree, p), filepath.Join(dir, p)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return "", err
+		}
+		fi, err := os.Lstat(src)
+		if err != nil {
+			return "", err
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			t, err := os.Readlink(src)
+			if err != nil {
+				return "", err
+			}
+			if err := os.Symlink(t, dst); err != nil {
+				return "", err
+			}
+			continue
+		}
+		b, err := os.ReadFile(src)
+		if err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(dst, b, 0o600); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
 }
 
 // RepoOf returns the working tree containing dir.

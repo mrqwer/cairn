@@ -193,3 +193,50 @@ func TestRestoreWorktreeNeedsPathsAndConfirm(t *testing.T) {
 		t.Fatalf("reflog entries %d", n)
 	}
 }
+
+func TestRestoreWorktreeRefusesUnsavedThenDisplaces(t *testing.T) {
+	repo := wipEnv(t)
+	env := filepath.Join(repo, ".env")
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("saved\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runHost(t, "", "host", "wip-snapshot", "--run"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	out, _ := runHost(t, "", "wip", "list", repo, "--json")
+	var js []struct {
+		Snapshots []struct{ ID string } `json:"snapshots"`
+	}
+	if err := json.Unmarshal([]byte(out), &js); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	id := js[0].Snapshots[0].ID
+	// .env is tracked in HEAD so the snapshot holds it; the current one
+	// is a credential the pre-restore snapshot will not take.
+	if err := os.WriteFile(env, []byte("OLD=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wipGit(t, repo, "add", ".env")
+	wipGit(t, repo, "commit", "-q", "-m", "env")
+	if err := os.WriteFile(env, []byte("TOKEN=current\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runHost(t, "", "wip", "restore", id, ".env", "--worktree", "--yes", "--repo", repo)
+	if err == nil || !strings.Contains(err.Error(), "--force-unsaved") || !strings.Contains(err.Error(), ".env") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if b, _ := os.ReadFile(env); string(b) != "TOKEN=current\n" {
+		t.Fatalf(".env %q", b)
+	}
+	out, err = runHost(t, "", "wip", "restore", id, ".env", "--worktree", "--yes", "--force-unsaved", "--repo", repo)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	matches, _ := filepath.Glob(filepath.Join(os.Getenv("XDG_STATE_HOME"), "cairn", "wip", "displaced", "*", ".env"))
+	if len(matches) != 1 {
+		t.Fatalf("displaced %v\n%s", matches, out)
+	}
+	if b, _ := os.ReadFile(matches[0]); string(b) != "TOKEN=current\n" {
+		t.Fatalf("displaced copy %q", b)
+	}
+}
