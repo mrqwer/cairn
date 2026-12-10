@@ -822,3 +822,26 @@ func TestPanicKeepsStackOffScreen(t *testing.T) {
 	contains(t, b, "boom")
 	lacks(t, b, "goroutine")
 }
+
+// A typed or pasted space stays in the filter: /de m filters on "de m".
+func TestFilterKeepsSpaces(t *testing.T) {
+	f := dataFake()
+	f.WS.WS.Projects = append(f.WS.WS.Projects, project("dem"))
+	f.WS.WS.Projects[0].Root = "/src/de m"
+	m, c := open(t, f, view.ScreenWorkspaces, false)
+	press(t, m, c, typed("/de m")...)
+	if last := lines(frame(m, 120, 40))[39]; !strings.Contains(last, "/de m") {
+		t.Fatalf("filter line %q", last)
+	}
+	press(t, m, c, key(term.KeyEnter))
+	b := frame(m, 120, 40)
+	contains(t, b, "api")
+	lacks(t, b, "dem ")
+	press(t, m, c, typed("/")...)
+	press(t, m, c, key(term.KeyEsc))
+	m.Key(typed("/")[0])
+	m.Key(term.Key{Code: term.KeyPaste, Paste: " x "})
+	if last := lines(frame(m, 120, 40))[39]; !strings.Contains(last, "/de m x ") {
+		t.Fatalf("pasted filter line %q", last)
+	}
+}

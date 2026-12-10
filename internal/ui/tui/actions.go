@@ -225,7 +225,7 @@ func NewTaskProjects(ctx context.Context, src view.Source) ([]string, error) {
 	return view.NewTaskProjects(d), nil
 }
 
-// safeTitle is typed or pasted text as a title piece: escapes and controls
+// safeTitle is typed or pasted text as a title or filter piece: escapes and controls
 // dropped, a space kept.
 func safeTitle(s string) string {
 	if s == " " {

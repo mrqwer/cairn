@@ -147,10 +147,10 @@ func (m *Model) filterKey(k term.Key) Effect {
 			m.input = string(rs[:len(rs)-1])
 		}
 	case term.KeyPaste:
-		m.input += ui.SafeLine(k.Paste)
+		m.input += safeTitle(k.Paste)
 	case term.KeyRune:
 		if !k.Alt {
-			m.input += ui.SafeLine(string(k.Rune))
+			m.input += safeTitle(string(k.Rune))
 		}
 	}
 	return Effect{}
