@@ -225,3 +225,47 @@ func WebAlreadyRunning(addr, listen string, port int, readOnly bool) string {
 	return "cairn web already runs at " + addr + " (listen " + listen + ", port " + itoa(port) + ", read-only: " + ro +
 		"); stop it to start one with other flags, or run cairn web --url"
 }
+
+// Wording of the web dashboard's pages (spec §5.1, §5.7, §8.3): its frame,
+// command blocks and links. The templates hold layout only.
+const (
+	Brand          = "cairn"
+	FixPrefix      = "fix: "
+	WebNavLabel    = "Sections"
+	WebNowLabel    = "What needs you"
+	WebActions     = "Commands"
+	WebCopy        = "Copy"
+	WebCopied      = "Copied"
+	WebShowOnly    = "Run it in a terminal"
+	WebLogHide     = "hide"
+	WebLogShow     = "show"
+	WebLogEmpty    = "Commands you copy are listed here. Nothing runs from this page yet."
+	WebTheme       = "Theme"
+	WebBack        = "← Back"
+	WebFilter      = "Filter"
+	WebSearch      = "Search notes and anchors"
+	WebMore        = "Show more"
+	WebWait        = "Wait for it"
+	WebServerError = "cairn web could not build this page"
+	WebLayoutTitle = "Layout"
+	// WebAPINotFound and WebAPIFix answer an API request that names no
+	// document or passes a parameter it does not take.
+	WebAPINotFound = "No such API document"
+	WebAPIFix      = "GET /api/v1/ one of: status, plan?project=, tasks, conversations?archived=1, usage?by=, " +
+		"knowledge?q=, config/status, config/diff, history?limit=, doctor?scope=, host/plan, settings"
+)
+
+// WebPageTitle is the browser title of a page: "Workspaces · cairn".
+func WebPageTitle(title string) string { return title + " · " + Brand }
+
+// WebFetchLabel is the link that runs screen id's on-demand load (tab: its
+// tab), or "" when it has none: the doctor and host probes and ccusage.
+func WebFetchLabel(id ScreenID, tab string) string {
+	switch {
+	case id == ScreenDoctor, id == ScreenHost:
+		return "Run the checks"
+	case id == ScreenTasks && tab == TabUsage:
+		return "Load usage"
+	}
+	return ""
+}

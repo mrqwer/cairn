@@ -1,0 +1,3 @@
+{{define "loading"}}<p class="empty" aria-live="polite">{{.Loading}} <a href="{{.WaitHref}}" data-wait>{{.W.Wait}}</a></p>{{end}}
+
+{{define "problems"}}{{if .}}<div class="panel"><ul class="checks">{{range .}}<li><span class="pill {{if .Crit}}crit{{else}}warn{{end}}">{{.Word}}</span><div>{{.Msg}}</div>{{if .Fix}}<span class="fix">{{.Fix}}</span>{{end}}</li>{{end}}</ul></div>{{end}}{{end}}

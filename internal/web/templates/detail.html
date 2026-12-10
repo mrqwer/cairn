@@ -1,0 +1,7 @@
+{{define "detail"}}<div class="panel" id="detail"><header>{{.Title}}</header><div class="pad stack tight">
+{{if .Tabs}}<div class="tabs" role="tablist">{{range .Tabs}}<a class="tab" role="tab" href="{{.Href}}" aria-selected="{{if .Current}}true{{else}}false{{end}}">{{.Text}}</a>{{end}}</div>{{end}}
+{{if .Fields}}<dl class="kv">{{range .Fields}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>{{end}}
+{{range .Sections}}<section class="stack tight">{{with .Banner}}<div class="pill banner {{.Tone}}">{{.Text}}</div>{{end}}{{if .Title}}<h3>{{.Title}}</h3>{{end}}{{if .Pills}}<div class="pills">{{range .Pills}}<span class="pill {{.Tone}}">{{.Text}}</span>{{end}}</div>{{end}}{{if .Layout}}<div class="layout">{{template "node" .Layout}}</div>{{else if .Code}}<pre class="code wrap"><code>{{.Code}}</code></pre>{{else if .Lines}}<div class="lines">{{range .Lines}}<p>{{.}}</p>{{end}}</div>{{end}}</section>{{end}}
+</div></div>{{end}}
+
+{{define "node"}}{{if .Pane}}<div class="pane {{.Pane.Class}}"><span class="t"><span class="dot"></span>{{.Pane.Title}}</span><span class="r">{{.Pane.Run}}</span><span class="s">{{.Pane.Status}}</span></div>{{else}}<div class="split {{.Split}}">{{template "node" .A}}{{template "node" .B}}</div>{{end}}{{end}}

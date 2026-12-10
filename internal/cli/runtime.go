@@ -55,17 +55,7 @@ func (r *wsRun) plan(only string, prune bool) []reconcile.Op {
 // checkOnly validates a <project> argument. A project that exists but is
 // not active gives a note (and nothing to plan); a missing one an error.
 func (r *wsRun) checkOnly(only string) (note string, err error) {
-	if only == "" {
-		return "", nil
-	}
-	p, err := r.ws.RequireProject(only)
-	if err != nil {
-		return "", err
-	}
-	if p.Status != workspace.StatusActive {
-		return fmt.Sprintf("project %s is %s", only, p.Status), nil
-	}
-	return "", nil
+	return r.ws.PlanNote(only)
 }
 
 func nonDestructive(ops []reconcile.Op) []reconcile.Op {

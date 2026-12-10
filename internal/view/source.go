@@ -33,6 +33,14 @@ type Source interface {
 	// per state, from the records and lock files only (no tmux, no tool),
 	// cheap enough to choose the start screen before the first frame.
 	Agents(ctx context.Context) (AgentsStatus, error)
+	// AllAgents is the agent part of status --json: every conversation
+	// that is not archived counted per state (not only the live ones).
+	AllAgents(ctx context.Context) (AgentsStatus, error)
+	// TaskList is task ls --json: every task with its number of
+	// conversations (archived ones left out).
+	TaskList(ctx context.Context) ([]TaskRow, error)
+	// ConversationList is agents ls [--archived] --json.
+	ConversationList(ctx context.Context, archived bool) ([]ConvJSON, error)
 	// Usage runs ccusage (up to 30 s): only when asked (Params.Fetch).
 	Usage(ctx context.Context, by string) (UsageJSON, error)
 	Transcript(ctx context.Context, convID string, n int) (TailJSON, error)
@@ -202,6 +210,32 @@ func (s realSource) Agents(ctx context.Context) (AgentsStatus, error) {
 		return AgentsStatus{}, err
 	}
 	return ReadAgentsStatus(AgentStore(s.e.Dirs, s.e.Root), true)
+}
+
+func (s realSource) AllAgents(ctx context.Context) (AgentsStatus, error) {
+	if err := ctx.Err(); err != nil {
+		return AgentsStatus{}, err
+	}
+	return ReadAgentsStatus(AgentStore(s.e.Dirs, s.e.Root), false)
+}
+
+func (s realSource) TaskList(ctx context.Context) ([]TaskRow, error) {
+	ts, err := LoadTasks(s.e, io.Discard)
+	if err != nil {
+		return nil, err
+	}
+	cs, err := AgentStore(s.e.Dirs, s.e.Root).List(conv.Filter{})
+	if err != nil {
+		return nil, err
+	}
+	return TaskRows(s.e, ts, cs, "", ""), ctx.Err()
+}
+
+func (s realSource) ConversationList(ctx context.Context, archived bool) ([]ConvJSON, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return Conversations(s.e, conv.Filter{Archived: archived})
 }
 
 // convState is c's state word as agents uses it: archived when archived,

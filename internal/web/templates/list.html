@@ -1,0 +1,12 @@
+{{define "list"}}<div class="panel"><div class="pad stack tight">
+<form class="filter" method="get" action="{{.Filter.Action}}" role="search"><div class="field"><label for="q">{{.Filter.Label}}</label><input type="search" id="q" name="q" value="{{.Filter.Value}}" autocomplete="off"></div>{{if .Filter.Tab}}<input type="hidden" name="tab" value="{{.Filter.Tab}}">{{end}}<button type="submit" class="btn">{{.Filter.Submit}}</button></form>
+{{if .Tabs}}{{if .Chips}}<div class="chips">{{range .Tabs}}<a class="chip" href="{{.Href}}" aria-pressed="{{if .Current}}true{{else}}false{{end}}">{{.Text}}</a>{{end}}</div>{{else}}<div class="tabs" role="tablist">{{range .Tabs}}<a class="tab" role="tab" href="{{.Href}}" aria-selected="{{if .Current}}true{{else}}false{{end}}">{{.Text}}</a>{{end}}</div>{{end}}{{end}}
+</div></div>
+{{template "problems" .Problems}}
+{{if .Detail}}<div class="cols">{{template "table" .}}{{template "detail" .Detail}}</div>{{else}}{{template "table" .}}{{end}}
+{{range .Panels}}<div class="panel"><header>{{.Title}}</header><div class="scroll"><table class="table"><tbody>{{range .Rows}}{{template "row" .}}{{end}}</tbody></table></div></div>{{end}}
+{{end}}
+
+{{define "table"}}<div class="panel"><div class="scroll"><table class="table">{{if .Columns}}<thead><tr>{{range .Columns}}<th scope="col">{{.}}</th>{{end}}</tr></thead>{{end}}<tbody>{{range .Rows}}{{template "row" .}}{{end}}</tbody></table></div>{{if not .Rows}}{{if .Empty}}<div class="empty">{{.Empty}}</div>{{end}}{{end}}{{if .MoreHref}}<div class="pad"><a class="btn small" href="{{.MoreHref}}">{{.MoreLabel}}</a></div>{{end}}</div>{{end}}
+
+{{define "row"}}{{$r := .}}<tr class="row"{{if .Current}} aria-current="true"{{end}}>{{range $i, $c := .Cells}}<td>{{if $c.Href}}<a class="rowlink" href="{{$c.Href}}"{{if $r.Current}} aria-current="true"{{end}}>{{$c.Text}}</a>{{else if $c.Pills}}<span class="pills">{{range $c.Pills}}<span class="pill {{.Tone}}">{{.Text}}</span>{{end}}</span>{{else}}{{$c.Text}}{{end}}{{if eq $i 0}}{{if $r.Sub}}<div class="sub">{{$r.Sub}}</div>{{end}}{{end}}</td>{{end}}{{if or .Extra .Cmds}}<td>{{if .Extra}}<span class="pills">{{range .Extra}}<span class="pill {{.Tone}}">{{.Text}}</span>{{end}}</span>{{end}}{{if .Cmds}}<details><summary>{{.CmdsLabel}}</summary>{{template "cmds" .Cmds}}</details>{{end}}</td>{{end}}</tr>{{end}}

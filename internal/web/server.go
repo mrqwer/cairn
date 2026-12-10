@@ -6,10 +6,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
 	"io"
 	"log"
 	"net"
@@ -76,6 +74,13 @@ type Server struct {
 
 	mu    sync.Mutex
 	codes map[string]time.Time // unused launch codes → expiry
+	// What the Now line keeps from screens loaded through this server:
+	// the last doctor run's verdict and the knowledge root's stale count.
+	doctor *view.DoctorVerdict
+	stale  *int
+
+	fetching chan struct{} // the one on-demand load (doctor, usage, host) in flight
+	loadWait time.Duration // how long a page waits before it is sent loading
 }
 
 // New checks o and makes the launch token from d.Rand. A non-loopback
@@ -106,7 +111,8 @@ func New(o Options, d Deps) (*Server, error) {
 		return nil, fmt.Errorf("cairn web cannot make its token: %w", err)
 	}
 	s := &Server{o: o, d: d, bind: bind, remote: remote, token: base64.RawURLEncoding.EncodeToString(b[:]),
-		slots: make(chan struct{}, maxInFlight), bodyTimeout: bodyTimeout, codes: map[string]time.Time{}}
+		slots: make(chan struct{}, maxInFlight), bodyTimeout: bodyTimeout, codes: map[string]time.Time{},
+		fetching: make(chan struct{}, 1), loadWait: loadingAfter}
 	s.csrf = CSRF(s.token)
 	s.errLog = log.New(&scrubWriter{w: d.Stderr, secrets: []string{s.token, s.csrf}}, "cairn web: ", 0)
 	if remote {
@@ -277,40 +283,16 @@ func (s *Server) chain(inner http.Handler) http.Handler {
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.root)
-	mux.HandleFunc("GET /api/v1/status", s.apiStatus)
+	mux.HandleFunc("GET /api/v1/{name...}", s.api)
+	mux.HandleFunc("GET /static/{name}", s.static)
 	mux.HandleFunc("GET /{screen}", s.page)
+	mux.HandleFunc("GET /{screen}/{id...}", s.page)
 	return mux
 }
 
 // root sends the browser to the start screen.
 func (s *Server) root(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/"+string(view.StartScreen(r.Context(), s.d.Source)), http.StatusSeeOther)
-}
-
-// pageTmpl is the minimal page of a screen; the full pages replace it.
-var pageTmpl = template.Must(template.New("page").Parse(`<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>{{.Title}} · cairn</title></head>
-<body><nav>{{range .Nav}}<a href="/{{.ID}}">{{.Title}}</a> {{end}}</nav><h1>{{.Title}}</h1></body></html>
-`))
-
-type navItem struct{ ID, Title string }
-
-// page is a screen's page.
-func (s *Server) page(w http.ResponseWriter, r *http.Request) {
-	id, ok := screenOf(r.PathValue("screen"))
-	if !ok {
-		notFound(w)
-		return
-	}
-	nav := make([]navItem, len(view.Screens))
-	for i, sc := range view.Screens {
-		nav[i] = navItem{string(sc), sc.Title()}
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = pageTmpl.Execute(w, struct {
-		Title string
-		Nav   []navItem
-	}{id.Title(), nav})
 }
 
 // screenOf is the screen whose id is exactly name.
@@ -321,47 +303,6 @@ func screenOf(name string) (view.ScreenID, bool) {
 		}
 	}
 	return "", false
-}
-
-// apiStatus is status --json.
-func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request) {
-	wd, err := s.d.Source.Workspace(r.Context())
-	if err != nil {
-		jsonError(w, http.StatusInternalServerError, view.Safe(err.Error()), view.FixWorkspace)
-		return
-	}
-	if wd.SnapErr != nil {
-		jsonError(w, http.StatusInternalServerError, "cannot read tmux: "+view.Safe(wd.SnapErr.Error()), view.FixWorkspace)
-		return
-	}
-	ws := wd.WS
-	if ws == nil {
-		ws = &view.Workspace{}
-	}
-	// The workspace status does not depend on the agents store (as in the
-	// CLI, whose read error goes to stderr).
-	ast, _ := s.d.Source.Agents(r.Context())
-	if ast.Counts == nil {
-		ast = view.AgentsStatus{Counts: map[string]int{}, Waiting: []view.WaitingConv{}, Risky: []view.RiskyConv{}}
-	}
-	writeJSON(w, http.StatusOK, view.StatusJSON{Projects: view.StatusRows(ws, wd.Snap, wd.Ops), LoadErrors: view.LoadErrorsJSON(ws), Agents: ast})
-}
-
-// writeJSON writes v as the CLI's --json does (two-space indent).
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	_ = enc.Encode(v)
-}
-
-// jsonError is {"error": ..., "fix": ...} with code.
-func jsonError(w http.ResponseWriter, code int, msg, fix string) {
-	writeJSON(w, code, struct {
-		Error string `json:"error"`
-		Fix   string `json:"fix"`
-	}{msg, fix})
 }
 
 // notFound answers an unknown page.

@@ -86,6 +86,9 @@ func newServer(t *testing.T, o Options, src view.Source) (*Server, *syncBuf) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Pages wait for their data: a slow test machine (-race) must not
+	// turn a page into its loading state; the loading tests shorten it.
+	s.loadWait = time.Minute
 	return s, errb
 }
 
@@ -945,7 +948,8 @@ func TestScreenPagesAndStatusAPI(t *testing.T) {
 	for _, id := range view.Screens {
 		resp, body := l.do(t, http.MethodGet, "/"+string(id), "", l.cookie(), nil)
 		if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/html; charset=utf-8" ||
-			!strings.Contains(body, "<title>"+id.Title()+" · cairn</title>") || strings.Contains(body, "<script") {
+			!strings.Contains(body, "<title>"+id.Title()+" · cairn</title>") || strings.Contains(body, "<script>") ||
+			strings.Count(body, "<script") != 1 || !strings.Contains(body, `<script src="`+StaticPath("cairn.js")+`" defer></script>`) {
 			t.Errorf("%s: %d %v %s", id, resp.StatusCode, resp.Header, body)
 		}
 	}

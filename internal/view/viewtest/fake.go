@@ -27,6 +27,12 @@ type Fake struct {
 	TasksErr    error
 	AgentsData  view.AgentsStatus
 	AgentsErr   error
+	AllData     view.AgentsStatus // AllAgents (status --json's agents)
+	AllErr      error
+	TaskRowList []view.TaskRow
+	TaskRowErr  error
+	ConvList    []view.ConvJSON
+	ConvErr     error
 	UsageData   view.UsageJSON
 	UsageErr    error
 	Tails       map[string]view.TailJSON
@@ -128,6 +134,27 @@ func (f *Fake) Agents(ctx context.Context) (view.AgentsStatus, error) {
 		return view.AgentsStatus{}, err
 	}
 	return f.AgentsData, f.AgentsErr
+}
+
+func (f *Fake) AllAgents(ctx context.Context) (view.AgentsStatus, error) {
+	if err := f.enter(ctx, "AllAgents"); err != nil {
+		return view.AgentsStatus{}, err
+	}
+	return f.AllData, f.AllErr
+}
+
+func (f *Fake) TaskList(ctx context.Context) ([]view.TaskRow, error) {
+	if err := f.enter(ctx, "TaskList"); err != nil {
+		return nil, err
+	}
+	return f.TaskRowList, f.TaskRowErr
+}
+
+func (f *Fake) ConversationList(ctx context.Context, _ bool) ([]view.ConvJSON, error) {
+	if err := f.enter(ctx, "ConversationList"); err != nil {
+		return nil, err
+	}
+	return f.ConvList, f.ConvErr
 }
 
 func (f *Fake) Usage(ctx context.Context, _ string) (view.UsageJSON, error) {
