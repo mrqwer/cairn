@@ -618,7 +618,7 @@ var (
 		"src": true, "defer": true, "class": true, "aria-label": true, "data-key": true, "aria-current": true, "id": true, "hidden": true,
 		"data-hide": true, "data-show": true, "role": true, "data-show-prefix": true, "data-placeholder": true, "data-screen": true,
 		"aria-busy": true, "aria-live": true, "data-back": true, "data-refresh": true, "data-copy": true, "data-copied": true,
-		"data-wait": true, "method": true, "action": true, "for": true, "value": true, "autocomplete": true, "scope": true,
+		"data-wait": true, "data-action-key": true, "method": true, "action": true, "for": true, "value": true, "autocomplete": true, "scope": true,
 		"aria-pressed": true, "aria-selected": true, "xmlns": true, "viewbox": true, "fill": true, "aria-hidden": true,
 		"focusable": true, "cx": true, "cy": true, "rx": true, "ry": true, "opacity": true}
 )
@@ -650,7 +650,7 @@ func TestContentCorpusHTML(t *testing.T) {
 				if !allowedAttrs[name] {
 					t.Errorf("%s: attribute %s in %s", p, name, m[0])
 				}
-				if (name == "href" || name == "src" || name == "action") && !strings.HasPrefix(strings.Trim(a[2], `"'`), "/") {
+				if (name == "href" || name == "src" || name == "action") && !sameOrigin(strings.Trim(a[2], `"'`)) {
 					t.Errorf("%s: %s=%s does not stay on this origin", p, name, a[2])
 				}
 			}
@@ -683,3 +683,109 @@ func TestPagesSurviveAPanickingSource(t *testing.T) {
 type panicSource struct{ *viewtest.Fake }
 
 func (p *panicSource) Settings(context.Context) ([]view.SettingJSON, error) { panic("settings bug") }
+
+// sameOrigin reports whether a URL of a page stays on this origin: a path
+// from the root, never a scheme or a network path (//host, /\host).
+func sameOrigin(u string) bool {
+	return strings.HasPrefix(u, "/") && !strings.HasPrefix(u, "//") && !strings.HasPrefix(u, `/\`)
+}
+
+func TestSameOrigin(t *testing.T) {
+	for u, want := range map[string]bool{"/tasks": true, "/static/x.css": true, "//evil.example/x": false, `/\evil`: false,
+		"https://x": false, "javascript:x": false, "tasks": false} {
+		if sameOrigin(u) != want {
+			t.Errorf("%q: %v", u, !want)
+		}
+	}
+}
+
+// TestPageModelSanitisesItself: the page model makes every string safe on
+// its own (defence in depth): a screen built outside view, with raw
+// terminal escapes in each field, renders none of them.
+func TestPageModelSanitisesItself(t *testing.T) {
+	h := "x\x1b[31m\x1b]52;c;ZQ==\x07\u009b1m\u202e\x00y"
+	sc := view.Screen{ID: view.ScreenHistory, Title: h, Subtitle: h, Empty: h, Columns: []string{h},
+		Header:   &view.Pill{Label: h, State: view.State{Word: h, Tone: view.ToneWarn}},
+		Problems: []view.Problem{{Msg: h, Fix: h, Crit: true}},
+		Rows:     []view.Row{{ID: "1", Cells: []string{h, h}, Sub: h, State: view.State{Word: h}, Pills: []view.Pill{{Label: h}}}},
+		Panels:   []view.Panel{{Title: h, Rows: []view.Row{{Cells: []string{h}}}}},
+		Actions:  []view.Action{{Label: h, Key: h, Argv: []string{h}, Disabled: h}},
+		Detail: &view.Detail{Title: h, Fields: []view.Field{{Label: h, Value: h}}, Actions: []view.Action{{Label: h, Argv: []string{"x", h}}},
+			Sections: []view.Section{{Title: h, Lines: []string{h}}, {Title: h, Code: true, Lines: []string{h, h}}}}}
+	md := mainData{W: frameWords, Screen: "history", S: screenModel(view.ScreenHistory, view.Params{ID: "1"}, sc)}
+	md.S.Actions = barOf(sc)
+	md.Help = helpData{Global: view.WebKeys, Screen: md.S.Actions}
+	var b strings.Builder
+	if err := pageTmpl.ExecuteTemplate(&b, "main", md); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"\x1b", "\x07", "\u009b", "\u202e", "\x00"} {
+		if strings.Contains(b.String(), bad) {
+			t.Errorf("%q reached the page", bad)
+		}
+	}
+}
+
+// TestDoctorKeepsItsResult: after a run, plain /doctor shows the kept
+// result with its age (spec §5.6); "has not run" only before any run.
+func TestDoctorKeepsItsResult(t *testing.T) {
+	src := dataFake()
+	l := start(t, Options{}, src)
+	if _, body := l.get(t, "/doctor"); !strings.Contains(body, esc(view.DoctorNotRun)) {
+		t.Fatalf("before a run:\n%s", body)
+	}
+	l.get(t, "/doctor?fetch=1")
+	_, body := l.get(t, "/doctor")
+	if strings.Contains(body, esc(view.DoctorNotRun)) || !strings.Contains(body, esc(src.DoctorRes[0].Title)) ||
+		!strings.Contains(body, esc(view.WebRanAgo(src.Now(), src.Now()))) {
+		t.Fatalf("kept result missing:\n%s", body)
+	}
+	if _, body := l.get(t, "/doctor/knowledge.root"); !strings.Contains(body, `id="detail"`) {
+		t.Errorf("kept result has no detail")
+	}
+	if src.Calls("Doctor") != 1 {
+		t.Errorf("the kept result ran the checks again: %d", src.Calls("Doctor"))
+	}
+}
+
+// TestFailedRefreshKeepsData: a refresh that fails keeps the data it had,
+// with the error above it and "as of HH:MM:SS" (spec §5.7); the page
+// also carries that marker, hidden, for a refresh script that fails.
+func TestFailedRefreshKeepsData(t *testing.T) {
+	src := dataFake()
+	l := start(t, Options{}, src)
+	_, body := l.get(t, "/history")
+	asOf := esc(view.AsOf(src.Now()))
+	if !strings.Contains(body, `<span class="pill warn" id="asof" hidden>`+asOf+`</span>`) {
+		t.Errorf("no hidden as-of marker for script:\n%s", body)
+	}
+	src.HistErr = errDenied
+	_, body = l.get(t, "/history")
+	if !strings.Contains(body, esc(src.Hist.Events[0].Summary)) || !strings.Contains(body, esc(errDenied.Error())) ||
+		!strings.Contains(body, `<span class="pill warn" id="asof">`+asOf+`</span>`) {
+		t.Fatalf("failed refresh lost the data or the marker:\n%s", body)
+	}
+	// Other params are other data: nothing kept for them.
+	if _, body = l.get(t, "/history?q=nomatch"); strings.Contains(body, `id="asof">`) {
+		t.Errorf("a different filter showed kept data")
+	}
+	src.HistErr = nil
+	if _, body = l.get(t, "/history"); strings.Contains(body, `id="asof">`) || strings.Contains(body, esc(errDenied.Error())) {
+		t.Errorf("a good refresh kept the marker")
+	}
+}
+
+// TestUnknownDetailIs404: a refused or missing note ref, or any id the
+// loaded list does not have, answers 404 with the screen's problem.
+func TestUnknownDetailIs404(t *testing.T) {
+	l := start(t, Options{}, dataFake())
+	for _, p := range []string{"/knowledge/..%2F..%2Fetc%2Fpasswd", "/knowledge/nope.md", "/workspaces/nope", "/history/999999"} {
+		resp, body := l.get(t, p)
+		if resp.StatusCode != http.StatusNotFound || !strings.Contains(body, `<main`) {
+			t.Errorf("%s: %d", p, resp.StatusCode)
+		}
+	}
+	if resp, _ := l.get(t, "/knowledge/api%2Fpool.md"); resp.StatusCode != http.StatusOK {
+		t.Errorf("a known note: %d", resp.StatusCode)
+	}
+}

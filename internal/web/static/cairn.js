@@ -49,6 +49,8 @@
     var text = code.textContent;
     var out = doc.getElementById('termout');
     log('c', (out && out.dataset.showPrefix || '') + text);
+    var term = doc.getElementById('term');
+    if (term && term.classList.contains('closed')) { toggleLog(); }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(function () {
         var was = btn.textContent;
@@ -103,7 +105,12 @@
         if (h && helpOpen) { h.open = true; }
         window.scrollTo(0, y);
       })
-      .catch(function () { /* the next tick tries again */ })
+      .catch(function () {
+        // The data stays, marked as of when it was loaded (spec §5.7);
+        // the next tick tries again.
+        var a = doc.getElementById('asof');
+        if (a) { a.hidden = false; }
+      })
       .then(function () { inflight = false; });
   }
 
@@ -173,31 +180,92 @@
     return false;
   }
 
+  function nav() { return all('.navlist a[data-key]'); }
+
+  function screenStep(delta) {
+    var links = nav();
+    var i = links.findIndex(function (a) { return a.getAttribute('aria-current') === 'page'; });
+    if (!links.length) { return; }
+    location.href = links[(i + delta + links.length) % links.length].href;
+  }
+
+  function helpOpen() { var h = doc.getElementById('help'); return h && h.open ? h : null; }
+
+  // Back: help closes first, then the detail.
+  function back() {
+    var h = helpOpen();
+    if (h) { h.open = false; return; }
+    follow('#main [data-back]');
+  }
+
+  function scrollDetail(delta) {
+    var d = doc.getElementById('detail');
+    if (!d) { return; }
+    d.scrollIntoView({ block: 'nearest' });
+    window.scrollBy(0, delta * 80);
+  }
+
+  // The key table: each row is a row of view.WebKeys (TestJSKeysMatchView
+  // reads the help labels) with the KeyboardEvent.key values it binds; run
+  // null leaves the key to the browser. Each run returns false to let the
+  // browser have the key after all.
+  var keyTable = [
+    { help: '1–8', keys: ['1', '2', '3', '4', '5', '6', '7', '8'], run: function (k) {
+      var links = nav();
+      if (!links[+k - 1]) { return false; }
+      location.href = links[+k - 1].href;
+    } },
+    // Tab moves between screens while nothing on the page has focus;
+    // once a link or field has it, Tab moves the focus as usual.
+    { help: 'Tab / Shift-Tab', keys: ['Tab'], run: function (k, e) {
+      if (doc.activeElement && doc.activeElement !== doc.body) { return false; }
+      screenStep(e.shiftKey ? -1 : 1);
+    } },
+    { help: 'j k ↑ ↓', keys: ['j', 'k', 'ArrowDown', 'ArrowUp'], run: function (k) {
+      moveRow(k === 'j' || k === 'ArrowDown' ? 1 : -1);
+    } },
+    { help: 'g G', keys: ['g', 'G'], run: function (k) {
+      var links = rowLinks();
+      if (links.length) { links[k === 'g' ? 0 : links.length - 1].focus(); }
+    } },
+    { help: 'PgUp PgDn', keys: ['PageUp', 'PageDown'], run: null },
+    { help: 'Enter', keys: ['Enter'], run: null },
+    { help: 'Esc h', keys: ['Escape', 'h'], run: back },
+    { help: 'J K', keys: ['J', 'K'], run: function (k) { scrollDetail(k === 'J' ? 1 : -1); } },
+    { help: '[ ]', keys: ['[', ']'], run: function (k) { tabStep(k === '[' ? -1 : 1); } },
+    { help: '/', keys: ['/'], run: function () {
+      var q = doc.getElementById('q');
+      if (q) { q.focus(); q.select(); }
+    } },
+    { help: 'r', keys: ['r'], run: function () { if (!follow('#main [data-refresh]')) { swap(false); } } },
+    { help: 'L', keys: ['L'], run: function () { toggleLog(); } },
+    { help: '?', keys: ['?'], run: function () {
+      var help = doc.getElementById('help');
+      if (help) { help.open = !help.open; }
+    } },
+    { help: 'q', keys: ['q'], run: back }
+  ];
+  var keyRun = {};
+  keyTable.forEach(function (row) { row.keys.forEach(function (k) { keyRun[k] = row; }); });
+
+  // A screen action's key shows its command as a click on Copy does (in
+  // U3 nothing runs from a page).
+  function actionKey(k) {
+    var items = all('#main [data-action-key]').filter(function (li) { return li.dataset.actionKey === k; });
+    var btn = items.length && items[0].querySelector('[data-copy]');
+    if (!btn) { return false; }
+    btn.focus();
+    copy(btn);
+    return true;
+  }
+
   function onKey(e) {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || busyTyping()) { return; }
-    var k = e.key;
-    var nav = all('.navlist a[data-key]');
-    if (/^[1-8]$/.test(k) && nav[+k - 1]) { location.href = nav[+k - 1].href; e.preventDefault(); return; }
-    var links;
-    switch (k) {
-      case 'j': case 'ArrowDown': moveRow(1); break;
-      case 'k': case 'ArrowUp': moveRow(-1); break;
-      case 'g': links = rowLinks(); if (links.length) { links[0].focus(); } break;
-      case 'G': links = rowLinks(); if (links.length) { links[links.length - 1].focus(); } break;
-      case 'h': case 'Escape': follow('#main [data-back]'); break;
-      case '[': tabStep(-1); break;
-      case ']': tabStep(1); break;
-      case '/':
-        var q = doc.getElementById('q');
-        if (q) { q.focus(); q.select(); }
-        break;
-      case 'r': if (!follow('#main [data-refresh]')) { swap(false); } break;
-      case 'L': toggleLog(); break;
-      case '?':
-        var help = doc.getElementById('help');
-        if (help) { help.open = !help.open; }
-        break;
-      default: return;
+    var row = keyRun[e.key];
+    if (row) {
+      if (!row.run || row.run(e.key, e) === false) { return; }
+    } else if (!actionKey(e.key)) {
+      return;
     }
     e.preventDefault();
   }

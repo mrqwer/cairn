@@ -78,6 +78,11 @@ type Server struct {
 	// the last doctor run's verdict and the knowledge root's stale count.
 	doctor *view.DoctorVerdict
 	stale  *int
+	// The last doctor run's results (plain /doctor shows them, spec
+	// §5.6) and each screen's last good data (a failed refresh keeps it,
+	// §5.7).
+	doctorRun *doctorRun
+	kept      map[view.ScreenID]keptScreen
 
 	fetching chan struct{} // the one on-demand load (doctor, usage, host) in flight
 	loadWait time.Duration // how long a page waits before it is sent loading

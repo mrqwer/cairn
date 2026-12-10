@@ -77,6 +77,11 @@ func TestContrast(t *testing.T) {
 				pairs[[2]string{fg, bg}] = true
 			}
 		}
+		// --faint is text too (table heads, tags, pane status, hints):
+		// on the page, the surfaces and the current nav item.
+		for _, bg := range []string{"bg", "surface", "surface2", "accent-soft"} {
+			pairs[[2]string{"faint", bg}] = true
+		}
 		for fg, own := range soft {
 			pairs[[2]string{fg, "surface"}] = true
 			pairs[[2]string{fg, "surface2"}] = true
@@ -101,5 +106,32 @@ func TestContrastFormula(t *testing.T) {
 	}
 	if r := contrast("777777", "ffffff"); r > 4.5 || r < 4.4 {
 		t.Fatalf("#777 on white %.2f", r)
+	}
+}
+
+// declRE is one CSS rule: its selector and its declarations.
+var declRE = regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`)
+
+// TestNoStatusTextOnAnotherSoft guards the pairs TestContrast leaves out
+// (spec §7 keeps the prototype's values): no rule puts a status colour's
+// text on another status's -soft background.
+func TestNoStatusTextOnAnotherSoft(t *testing.T) {
+	colourRE := regexp.MustCompile(`(?:^|;)\s*color:\s*var\(--(ok|warn|crit|accent)\)`)
+	bgRE := regexp.MustCompile(`background(?:-color)?:\s*var\(--(ok|warn|crit|accent)-soft\)`)
+	check := func(css string) []string {
+		var bad []string
+		for _, m := range declRE.FindAllStringSubmatch(css, -1) {
+			c, b := colourRE.FindStringSubmatch(m[2]), bgRE.FindStringSubmatch(m[2])
+			if c != nil && b != nil && c[1] != b[1] {
+				bad = append(bad, strings.TrimSpace(m[1]))
+			}
+		}
+		return bad
+	}
+	if bad := check(string(mustStatic("cairn.css"))); len(bad) > 0 {
+		t.Errorf("status text on another status's background: %v", bad)
+	}
+	if bad := check(".x{color:var(--ok);background:var(--crit-soft)}"); len(bad) != 1 {
+		t.Errorf("the guard misses a crossed pair")
 	}
 }

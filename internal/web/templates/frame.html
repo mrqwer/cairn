@@ -2,7 +2,7 @@
 {{template "now" .Now}}
 {{if .Busy}}{{template "loading" .}}{{else}}{{with .S}}
 {{if .Back}}<a class="back" href="{{.Back}}" data-back>{{$.W.Back}}</a>{{end}}
-<div class="head"><div><h1>{{.Title}}{{with .Header}} <span class="pill {{.Tone}}">{{.Text}}</span>{{end}}</h1><p>{{.Subtitle}}</p></div>
+<div class="head"><div><h1>{{.Title}}{{with .Header}} <span class="pill {{.Tone}}">{{.Text}}</span>{{end}}{{with .Ran}} <span class="pill idle">{{.}}</span>{{end}}{{if .AsOf}} <span class="pill warn" id="asof"{{if not .Stale}} hidden{{end}}>{{.AsOf}}</span>{{end}}</h1><p>{{.Subtitle}}</p></div>
 <div class="actions">{{if .FetchHref}}<a class="btn" href="{{.FetchHref}}" data-refresh>{{.FetchLabel}}</a>{{end}}</div></div>
 {{template "help" $}}
 <div class="stack">
@@ -14,4 +14,4 @@
 
 {{define "now"}}<p class="now" aria-label="{{.Label}}">{{range .Parts}}<a class="pill {{.Tone}}" href="{{.Href}}">{{.Text}}</a>{{else}}<span class="quiet"{{if .Pending}} aria-busy="true"{{end}}>{{.Quiet}}</span>{{end}}</p>{{end}}
 
-{{define "cmds"}}<ul class="cmds">{{range .}}<li><div class="lbl">{{.Label}}{{if .Key}} <span class="key">{{.Key}}</span>{{end}}</div>{{if .Why}}<div class="why">{{.Why}}</div>{{end}}<div class="cmd"><pre class="code"><code>{{.Command}}</code></pre><button type="button" class="btn small" data-copy data-copied="{{.Copied}}" hidden>{{.Copy}}</button></div></li>{{end}}</ul>{{end}}
+{{define "cmds"}}<ul class="cmds">{{range .}}<li{{if .Hook}} data-action-key="{{.Key}}"{{end}}><div class="lbl">{{.Label}}{{if .Key}} <span class="key">{{.Key}}</span>{{end}}</div>{{if .Why}}<div class="why">{{.Why}}</div>{{end}}<div class="cmd"><pre class="code"><code>{{.Command}}</code></pre><button type="button" class="btn small" data-copy data-copied="{{.Copied}}" hidden>{{.Copy}}</button></div></li>{{end}}</ul>{{end}}

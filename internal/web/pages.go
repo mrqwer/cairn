@@ -121,6 +121,7 @@ type panelView struct {
 type actionView struct {
 	Label, Key, Command, Why string
 	Copy, Copied             string
+	Hook                     bool // the bar binds Key to this action (cairn.js)
 }
 
 type fieldView struct{ Label, Value string }
@@ -175,6 +176,9 @@ type screenView struct {
 	Panels     []panelView
 	Detail     *detailView
 	Actions    []actionView
+	AsOf       string // "as of HH:MM:SS": shown when Stale, else for cairn.js
+	Stale      bool   // a refresh failed: the data is AsOf
+	Ran        string // Doctor: the age of the kept run shown
 }
 
 type helpData struct {
@@ -286,6 +290,11 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// An id the loaded list does not have (a refused or missing note
+	// ref, a gone project) is not found; the page says why.
+	if md.S != nil && p.ID != "" && md.S.Detail == nil && len(md.S.Rows) > 0 {
+		w.WriteHeader(http.StatusNotFound)
+	}
 	_, _ = w.Write(buf.Bytes())
 }
 
@@ -333,6 +342,7 @@ var errPanic = errors.New("the screen could not be built")
 // An error is the request's end or a load that panicked.
 func (s *Server) mainOf(ctx context.Context, id view.ScreenID, p view.Params, wait bool) (mainData, error) {
 	md := mainData{W: frameWords, Screen: string(id)}
+	lp := p // the params loaded: a kept doctor run loads as a run
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	sc := make(chan loaded, 1)
@@ -349,7 +359,7 @@ func (s *Server) mainOf(ctx context.Context, id view.ScreenID, p view.Params, wa
 			return
 		}
 		defer release()
-		scr, err := view.Load(ctx, s.d.Source, id, p)
+		scr, err := view.Load(ctx, s.doctorSource(id, &lp), id, lp)
 		sc <- loaded{scr, err}
 	}()
 	nc := make(chan view.NowInputs, 1)
@@ -382,10 +392,111 @@ func (s *Server) mainOf(ctx context.Context, id view.ScreenID, p view.Params, wa
 		return md, ctx.Err()
 	}
 	md.Now = s.nowOf(&in, true)
-	md.S = screenModel(id, p, got.s)
-	md.S.Actions = barOf(got.s)
-	md.Help = helpData{Global: view.GlobalKeys, Screen: md.S.Actions}
+	scr, at, stale := s.keepOrKept(id, p, got.s)
+	md.S = screenModel(id, p, scr)
+	if !at.IsZero() {
+		md.S.AsOf, md.S.Stale = view.AsOf(at), stale
+	}
+	if id == view.ScreenDoctor && !p.Fetch && lp.Fetch {
+		md.S.Ran = view.WebRanAgo(s.d.Source.Now(), at)
+	}
+	md.S.Actions = barOf(scr)
+	md.Help = helpData{Global: view.WebKeys, Screen: md.S.Actions}
 	return md, nil
+}
+
+// doctorRun is the result of the last doctor run through this server.
+type doctorRun struct {
+	res []view.DoctorResult
+	at  time.Time
+}
+
+// keptScreen is a screen's last good data, for the params it loaded with.
+type keptScreen struct {
+	p  view.Params
+	s  view.Screen
+	at time.Time
+}
+
+// doctorSource is the source screen id loads from with *p. A doctor run
+// is kept as it returns; plain /doctor after one replays it (as a run at
+// its time) instead of saying the checks have not run.
+func (s *Server) doctorSource(id view.ScreenID, p *view.Params) view.Source {
+	if id != view.ScreenDoctor {
+		return s.d.Source
+	}
+	if p.Fetch {
+		return doctorKeep{s.d.Source, s}
+	}
+	s.mu.Lock()
+	run := s.doctorRun
+	s.mu.Unlock()
+	if run == nil {
+		return s.d.Source
+	}
+	p.Fetch = true
+	return doctorKept{s.d.Source, run}
+}
+
+// doctorKeep keeps the results of an unscoped run.
+type doctorKeep struct {
+	view.Source
+	s *Server
+}
+
+func (d doctorKeep) Doctor(ctx context.Context, scope string) ([]view.DoctorResult, error) {
+	res, err := d.Source.Doctor(ctx, scope)
+	if err == nil && scope == "" {
+		d.s.mu.Lock()
+		d.s.doctorRun = &doctorRun{res: res, at: d.Now()}
+		d.s.mu.Unlock()
+	}
+	return res, err
+}
+
+// doctorKept answers with a kept run, at its time.
+type doctorKept struct {
+	view.Source
+	run *doctorRun
+}
+
+func (d doctorKept) Doctor(context.Context, string) ([]view.DoctorResult, error) {
+	return d.run.res, nil
+}
+func (d doctorKept) Now() time.Time { return d.run.at }
+
+// failedLoad reports whether sc only says it could not load: no data, a
+// crit problem (as the TUI's model judges a refresh).
+func failedLoad(sc view.Screen) bool {
+	if len(sc.Rows) > 0 || sc.Detail != nil || len(sc.Panels) > 0 {
+		return false
+	}
+	return slices.ContainsFunc(sc.Problems, func(pr view.Problem) bool { return pr.Crit })
+}
+
+// keepOrKept keeps sc as screen id's last good data for p, or, when sc
+// failed and data for the same params is kept, is that data with sc's
+// problems above it (stale). at is when the data shown was loaded.
+func (s *Server) keepOrKept(id view.ScreenID, p view.Params, sc view.Screen) (view.Screen, time.Time, bool) {
+	p.Fetch, p.More = false, 0
+	at := sc.LoadedAt
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if failedLoad(sc) {
+		if k, ok := s.kept[id]; ok && k.p == p {
+			old := k.s
+			old.Problems = sc.Problems
+			return old, k.at, true
+		}
+		return sc, time.Time{}, false
+	}
+	if !at.IsZero() {
+		if s.kept == nil {
+			s.kept = map[view.ScreenID]keptScreen{}
+		}
+		s.kept[id] = keptScreen{p: p, s: sc, at: at}
+	}
+	return sc, at, false
 }
 
 // fetchSlot holds the one on-demand load (doctor, usage, host probes) that
@@ -732,7 +843,15 @@ func barOf(sc view.Screen) []actionView {
 			once = append(once, a)
 		}
 	}
-	return actionViews(once)
+	// The bar's keys work on the page: the first action of a key shows
+	// its command (cairn.js).
+	out, keys := actionViews(once), map[string]bool{}
+	for i, a := range out {
+		if a.Key != "" && !keys[a.Key] {
+			keys[a.Key], out[i].Hook = true, true
+		}
+	}
+	return out
 }
 
 // notFoundPage answers an unknown page.

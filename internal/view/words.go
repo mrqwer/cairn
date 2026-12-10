@@ -269,3 +269,6 @@ func WebFetchLabel(id ScreenID, tab string) string {
 	}
 	return ""
 }
+
+// WebRanAgo is the age of the doctor result kept from this session's run.
+func WebRanAgo(now, at time.Time) string { return "checks ran " + Ago(now, at) }
