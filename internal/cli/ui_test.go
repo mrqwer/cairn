@@ -2,7 +2,10 @@ package cli
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/mrqwer/cairn/internal/ui/tui"
@@ -35,12 +38,20 @@ func TestRootNoArgsHelpWhenNotTTY(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cairn: %v\n%s", err, errOut)
 	}
-	help, _, err := runSplit(t, "--help")
+	// The help as it was before cairn ui existed (captured from that
+	// binary), with only the new command's line added.
+	golden, err := os.ReadFile(filepath.Join("testdata", "root_help_before_ui.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out != help {
-		t.Fatalf("cairn without a terminal is not the help\n got:\n%s\nwant:\n%s", out, help)
+	var kept []string
+	for _, l := range strings.SplitAfter(out, "\n") {
+		if !strings.HasPrefix(l, "  ui  ") {
+			kept = append(kept, l)
+		}
+	}
+	if got := strings.Join(kept, ""); got != string(golden) {
+		t.Fatalf("cairn without a terminal is not today's help\n got:\n%s\nwant:\n%s", got, golden)
 	}
 	for _, want := range []string{"Usage:\n", "  cairn [command]\n", "Available Commands:", "  ui          ", "Flags:"} {
 		if !strings.Contains(out, want) {
@@ -157,5 +168,39 @@ func TestUINeedsTerminal(t *testing.T) {
 	out, errOut, err = runSplit(t)
 	if err != nil || errOut != "" || !strings.Contains(out, "Available Commands:") {
 		t.Fatalf("TERM=dumb root: %v %q\n%s", err, errOut, out)
+	}
+}
+
+func TestUIProjectWithOtherScreenRefused(t *testing.T) {
+	dir, _ := wsTestEnv(t)
+	t.Setenv("TERM", "xterm")
+	runs := fakeUI(t, true)
+	addProject(t, "api", dir)
+	_, _, err := runSplit(t, "ui", "--project", "api", "--screen", "tasks")
+	if err == nil || !strings.Contains(err.Error(), "--project") || !strings.Contains(err.Error(), "--screen tasks") {
+		t.Fatalf("--project with --screen tasks: %v", err)
+	}
+	if len(*runs) != 0 {
+		t.Fatal("TUI ran")
+	}
+	if _, _, err := runSplit(t, "ui", "--project", "api", "--screen", "workspaces"); err != nil {
+		t.Fatalf("--screen workspaces with --project: %v", err)
+	}
+}
+
+func TestUISignalExitCodes(t *testing.T) {
+	wsTestEnv(t)
+	t.Setenv("TERM", "xterm")
+	fakeUI(t, true)
+	for sig, want := range map[syscall.Signal]int{syscall.SIGTERM: 143, syscall.SIGHUP: 129, syscall.SIGINT: 130} {
+		uiRun = func(context.Context, view.Env, tui.Options) error { return &tui.SignalError{Signal: sig} }
+		out, errOut, err := runSplit(t, "ui")
+		if got := hubExit(err); got != want || out != "" || errOut != "" {
+			t.Errorf("%v: exit %d (want %d) out %q err %q", sig, got, want, out, errOut)
+		}
+	}
+	uiRun = func(context.Context, view.Env, tui.Options) error { return nil }
+	if _, _, err := runSplit(t, "ui"); err != nil {
+		t.Fatalf("q: %v", err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -193,3 +194,39 @@ func convWith(id, state string) conv.Conversation {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// The poll's ticker is not exact: a tick may come a little early or late.
+// The 1 s watches still run on every tick, the snapshot on every second
+// one and the knowledge root on every fifth.
+func TestWatcherIntervalsUnderJitter(t *testing.T) {
+	for _, step := range []time.Duration{999 * time.Millisecond, 1050 * time.Millisecond} {
+		t.Run(step.String(), func(t *testing.T) {
+			h, ct, w, clk := watchHome(t)
+			ctx := context.Background()
+			w.Tick(ctx, view.ScreenWorkspaces, false)
+			knowledgeAt := 0
+			for i := 1; i <= 10; i++ {
+				*clk = clk.Add(step)
+				p := activeProject("api")
+				p.Name = strings.Repeat("x", i) // a new size every tick
+				h.AddProject(p)
+				if i == 3 {
+					h.WriteFile(filepath.Join(h.Env.Dirs.Data, "knowledge", "d"+itoa(i), "a.md"), "# A\n")
+				}
+				got := w.Tick(ctx, view.ScreenWorkspaces, false)
+				if !slices.Contains(got, view.ScreenWorkspaces) {
+					t.Fatalf("tick %d: project change not seen (%v)", i, got)
+				}
+				if slices.Contains(got, view.ScreenKnowledge) && knowledgeAt == 0 {
+					knowledgeAt = i
+				}
+			}
+			if n := ct.count(); n != 6 {
+				t.Fatalf("snapshots in 11 ticks: %d, want 6 (every second tick)", n)
+			}
+			if knowledgeAt != 5 {
+				t.Fatalf("knowledge change seen at tick %d, want 5 (every fifth)", knowledgeAt)
+			}
+		})
+	}
+}

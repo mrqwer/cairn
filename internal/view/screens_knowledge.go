@@ -174,6 +174,8 @@ func WithStaleness(s Screen, st KnowledgeStatusJSON) Screen {
 		rows[i] = r
 	}
 	s.Rows = rows
+	n := st.Stale
+	s.StaleCount = &n
 	return s
 }
 

@@ -136,3 +136,14 @@ func TestKnowledgeStaleBanner(t *testing.T) {
 		t.Fatalf("unknown note %+v", s.Problems)
 	}
 }
+
+func TestWithStalenessCarriesCount(t *testing.T) {
+	s := view.Screen{ID: view.ScreenKnowledge, Rows: []view.Row{{ID: "a.md"}, {ID: "b.md"}}}
+	if s.StaleCount != nil {
+		t.Fatal("count before any check")
+	}
+	got := view.WithStaleness(s, view.KnowledgeStatusJSON{Notes: 2, Stale: 1, Items: []knowledge.Summary{{Ref: "b.md"}}})
+	if got.StaleCount == nil || *got.StaleCount != 1 {
+		t.Fatalf("stale count %v, want 1", got.StaleCount)
+	}
+}

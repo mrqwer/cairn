@@ -3,16 +3,19 @@ package tui_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/ui/tui"
 	"github.com/mrqwer/cairn/internal/view"
@@ -225,6 +228,79 @@ func TestAppQuitsOnHangup(t *testing.T) {
 	out, master, done := startApp(t, f, tui.Options{}, nil)
 	out.waitFor(t, "the first frame", "Workspaces")
 	_ = master.Close() // the popup closed: the terminal is gone
+	select {
+	case err := <-done:
+		var se *tui.SignalError
+		if !errors.As(err, &se) || se.Signal != syscall.SIGHUP {
+			t.Fatalf("Run after hangup: %v, want a SIGHUP SignalError", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return")
+	}
+}
+
+// slowTmux is a fake tmux client whose snapshots take a while and are
+// counted.
+type slowTmux struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (s *slowTmux) Snapshot(ctx context.Context) (tmux.Snapshot, error) {
+	s.mu.Lock()
+	s.n++
+	s.mu.Unlock()
+	time.Sleep(50 * time.Millisecond)
+	return tmux.Snapshot{}, ctx.Err()
+}
+
+func (s *slowTmux) PaneIdle(int) (bool, error) { return true, nil }
+
+func (s *slowTmux) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.n
+}
+
+func TestAppStartupReadsTmuxOnce(t *testing.T) {
+	h := viewtest.NewHome(t)
+	h.AddProject(workspace.Project{ID: "alpha", Session: "alpha", Root: h.Dir, Status: workspace.StatusActive,
+		Windows: []workspace.Window{{Key: "main", Panes: []workspace.Pane{{Title: "shell", Restart: "never"}}}}})
+	st := &slowTmux{}
+	h.Env.NewTmux = func(string) (view.Tmux, error) { return st, nil }
+	atFirst := make(chan int, 1)
+	restore := tui.SetFirstFrameHook(func() { atFirst <- st.count() })
+	t.Cleanup(restore) // runs after Run ended (cleanups run last-in first-out)
+	out, master, done := startApp(t, h.Source(), tui.Options{}, view.NewWatcher(h.Env, time.Now))
+	select {
+	case n := <-atFirst:
+		if n != 1 {
+			t.Fatalf("%d tmux snapshots before the first frame, want 1 (the start screen's)", n)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no first frame")
+	}
+	// The Now line's tmux parts follow: an active project without its
+	// session is a project to apply.
+	out.waitFor(t, "the deferred Now parts", "alpha", "1 project to apply")
+	_, _ = master.Write([]byte("q"))
+	waitDone(t, done)
+}
+
+func TestAppStaleOnlyOnKnowledge(t *testing.T) {
+	f := dataFake() // one stale note of three
+	out, master, done := startApp(t, f, tui.Options{Start: view.ScreenWorkspaces}, nil)
+	out.waitFor(t, "the first frame", "Workspaces", "api")
+	time.Sleep(200 * time.Millisecond)
+	if n := f.Calls("Staleness"); n != 0 {
+		t.Fatalf("staleness ran %d times off Knowledge", n)
+	}
+	_, _ = master.Write([]byte("3"))
+	out.waitFor(t, "the stale part of the Now line", "Pool sizing", "1 stale note")
+	if n := f.Calls("Staleness"); n != 1 {
+		t.Fatalf("staleness ran %d times, want 1 (entering Knowledge)", n)
+	}
+	_, _ = master.Write([]byte("q"))
 	waitDone(t, done)
 }
 

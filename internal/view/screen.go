@@ -275,6 +275,10 @@ type Screen struct {
 	More     bool
 	Actions  []Action
 	LoadedAt time.Time
+	// StaleCount is, on Knowledge, how many notes of the tab the staleness
+	// check found stale; nil when the check did not run. The Now line
+	// takes it from here, so staleness runs only when Knowledge loads.
+	StaleCount *int
 }
 
 // Load builds screen id from src. A source error becomes a screen with a

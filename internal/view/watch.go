@@ -24,6 +24,11 @@ const (
 	// watchMaxEntries bounds the entries one signature stats, so a huge
 	// directory costs a bounded walk (a change beyond it is seen on entry).
 	watchMaxEntries = 4096
+	// watchSlack is half the poll period: Tick is called once a second by a
+	// ticker that may fire a little early or late, so a watch is due when
+	// its interval has passed less this (a 1 s watch runs every tick, a
+	// 2 s one every second tick).
+	watchSlack = 500 * time.Millisecond
 )
 
 // Watcher is the poller of a surface (spec §9): it keeps stat signatures
@@ -112,10 +117,10 @@ func (w *Watcher) Tick(ctx context.Context, active ScreenID, detailOpen bool) []
 	return changed
 }
 
-// due reports whether watch name is to be checked at now, and if so
-// records the check.
+// due reports whether watch name is to be checked at now (its interval
+// passed, within watchSlack), and if so records the check.
 func (w *Watcher) due(name string, every time.Duration, now time.Time) bool {
-	if last, ok := w.last[name]; ok && now.Sub(last) < every {
+	if last, ok := w.last[name]; ok && now.Sub(last) < every-watchSlack {
 		return false
 	}
 	w.last[name] = now

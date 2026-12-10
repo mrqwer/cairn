@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -66,6 +67,9 @@ func runUI(cmd *cobra.Command, start view.ScreenID, project string) error {
 		return err
 	}
 	if project != "" {
+		if start != "" && start != view.ScreenWorkspaces {
+			return fmt.Errorf("--project opens the Workspaces detail of a project; drop --screen %s or use --screen %s", start, view.ScreenWorkspaces)
+		}
 		if err := view.CheckID(project); err != nil {
 			return err
 		}
@@ -85,6 +89,15 @@ func runUI(cmd *cobra.Command, start view.ScreenID, project string) error {
 	err = uiRun(ctxOf(cmd), e, o)
 	if errors.Is(err, term.ErrNotTerminal) {
 		return needsTerminal(cmd)
+	}
+	// A terminating signal ended it (the terminal is restored): exit
+	// 128 + its number, as a shell reports it.
+	var se *tui.SignalError
+	if errors.As(err, &se) {
+		if sig, ok := se.Signal.(syscall.Signal); ok {
+			return &ExitError{Code: 128 + int(sig)}
+		}
+		return &ExitError{Code: 1}
 	}
 	return err
 }

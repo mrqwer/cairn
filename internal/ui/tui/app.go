@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/knowledge"
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/view"
 )
@@ -18,7 +18,6 @@ const (
 	nowAgents nowKind = iota
 	nowWorkspace
 	nowTasks
-	nowStale
 	nowHub
 	nowKinds
 )
@@ -38,6 +37,17 @@ type nowMsg struct {
 	kind nowKind
 	set  func(*view.NowInputs)
 }
+
+// SignalError is Run's result when a terminating signal (or the terminal
+// going away, as SIGHUP) ended it; the terminal is already restored. The
+// cli exits 128 + the signal number.
+type SignalError struct{ Signal os.Signal }
+
+func (e *SignalError) Error() string { return "cairn ui: " + e.Signal.String() }
+
+// firstFrameHook, when set (tests), is called on the loop right after the
+// first frame is drawn, before the work deferred until then starts.
+var firstFrameHook func()
 
 // tickMsg is a poll's result: the screens whose data changed.
 type tickMsg struct{ changed []view.ScreenID }
@@ -63,6 +73,7 @@ type app struct {
 
 	ticking  bool
 	ready    bool // the first frame may be drawn
+	framed   bool // the first frame was drawn
 	start    view.ScreenID
 	loadingC <-chan time.Time
 }
@@ -76,7 +87,12 @@ type app struct {
 // screen's data is in or its 150 ms loading state is due; the Now line's
 // parts fill in as they arrive. When m opens on no screen in particular,
 // the start screen is chosen first from the agent records alone
-// (view.StartScreen), which reads no tmux.
+// (view.StartScreen), which reads no tmux. Before the first frame only the
+// start screen's load reads tmux: the Now inputs that read it (projects
+// to apply, sessions lost) and the poll's baseline start after it. The
+// Now line's stale count comes from Knowledge loads only (staleness runs
+// on entering Knowledge and on r, spec §9). A terminating signal ends Run
+// with a *SignalError; q, Ctrl-C and ctx ending with nil.
 func Run(ctx context.Context, t *term.Terminal, m *Model, src view.Source, w *view.Watcher) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // loaders still out stop
@@ -87,11 +103,9 @@ func Run(ctx context.Context, t *term.Terminal, m *Model, src view.Source, w *vi
 		m.cur = screenIndex(view.StartScreen(ctx, src))
 	}
 	a.start = m.id()
-	a.tick() // the poll's baseline, taken as the first loads read
 	a.apply(m.Init())
-	for k := range nowKinds {
-		a.loadNow(k)
-	}
+	a.loadNow(nowAgents) // no tmux: records and lock files
+	a.loadNow(nowHub)
 	first := time.NewTimer(loadingAfter)
 	defer first.Stop()
 	ticker := time.NewTicker(time.Second)
@@ -101,8 +115,11 @@ func Run(ctx context.Context, t *term.Terminal, m *Model, src view.Source, w *vi
 		case <-ctx.Done():
 			return nil
 		case ev, ok := <-events:
-			if !ok || ev.Signal != nil {
-				return nil // a terminating signal or a lost terminal: quit
+			if !ok {
+				return nil
+			}
+			if ev.Signal != nil { // a terminating signal or a lost terminal
+				return &SignalError{Signal: ev.Signal}
 			}
 			for _, k := range ev.Keys {
 				a.ready = true
@@ -139,7 +156,20 @@ func (a *app) draw() error {
 	}
 	b := term.NewBuffer(w, h)
 	a.m.Draw(b)
-	return a.t.Draw(b, a.m.o.Color)
+	if err := a.t.Draw(b, a.m.o.Color); err != nil {
+		return err
+	}
+	if !a.framed {
+		a.framed = true
+		if firstFrameHook != nil {
+			firstFrameHook()
+		}
+		// What reads tmux besides the start screen waits for its frame.
+		a.loadNow(nowWorkspace)
+		a.loadNow(nowTasks)
+		a.tick() // the poll's baseline
+	}
+	return nil
 }
 
 // apply runs what a key or a poll asks: its loads. Actions only show their
@@ -218,6 +248,12 @@ func (a *app) loaded(msg loadMsg) {
 	if id == view.ScreenDoctor && msg.req.Params.Fetch && msg.err == nil {
 		a.doctorRan(msg.s)
 	}
+	if id == view.ScreenKnowledge && msg.err == nil && msg.s.StaleCount != nil &&
+		msg.s.Tab == view.TabAll && msg.req.Params.Query == "" && msg.req.Params.ID == "" {
+		n := *msg.s.StaleCount // the whole root's count, from this load's check
+		a.in.Stale = &n
+		a.setNow()
+	}
 	if q := a.queued[id]; q != nil {
 		delete(a.queued, id)
 		a.load(*q)
@@ -276,11 +312,6 @@ func nowLoad(ctx context.Context, src view.Source, k nowKind) func(*view.NowInpu
 		if d, err := src.Tasks(ctx); err == nil {
 			return func(in *view.NowInputs) { in.Tasks = &d }
 		}
-	case nowStale:
-		if st, err := src.Staleness(ctx, knowledge.Filter{}); err == nil {
-			n := st.Stale
-			return func(in *view.NowInputs) { in.Stale = &n }
-		}
 	case nowHub:
 		if h, err := src.Hub(ctx, false); err == nil {
 			return func(in *view.NowInputs) { in.Hub = &h }
@@ -304,9 +335,10 @@ func (a *app) setNow() {
 	}
 }
 
-// tick polls w in a goroutine (one at a time) with the screen on display.
+// tick polls w in a goroutine (one at a time) with the screen on display,
+// from the first frame on.
 func (a *app) tick() {
-	if a.w == nil || a.ticking {
+	if a.w == nil || a.ticking || !a.framed {
 		return
 	}
 	a.ticking = true
@@ -336,8 +368,6 @@ func (a *app) changed(ids []view.ScreenID) {
 			a.loadNow(nowWorkspace)
 		case view.ScreenConfig:
 			a.loadNow(nowHub)
-		case view.ScreenKnowledge:
-			a.loadNow(nowStale)
 		}
 	}
 }
