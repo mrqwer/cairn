@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/mrqwer/cairn/internal/agents/adapter"
 	"github.com/mrqwer/cairn/internal/fsx"
 )
@@ -117,10 +119,13 @@ func newestHistory(root fsx.Root, home string, a adapter.Adapter) (string, error
 	return strings.TrimPrefix(best, strings.TrimSuffix(root.Path("/"), "/")), nil
 }
 
-// readTail reads at most max bytes from the end of p, without the first
+// readTail reads at most max bytes from the end of the regular file p
+// (not a symlink), without the first
 // (partial) line when it starts mid-file.
 func readTail(p string, max int64) ([]byte, error) {
-	f, err := os.Open(p) //nolint:gosec // a tool's own session file, found through its adapter
+	// No symlink, and no blocking open (a FIFO swapped in after the scan);
+	// the open file itself must be a regular file.
+	f, err := os.OpenFile(p, os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0) //nolint:gosec // a tool's own session file, found through its adapter
 	if err != nil {
 		return nil, err
 	}
@@ -128,6 +133,9 @@ func readTail(p string, max int64) ([]byte, error) {
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", p)
 	}
 	off := max64(fi.Size()-max, 0)
 	b := make([]byte, fi.Size()-off)
