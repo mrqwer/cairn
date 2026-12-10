@@ -229,7 +229,7 @@ func Discover(ctx context.Context, root fsx.Root, a adapter.Adapter, run execx.R
 	since := started.Add(-time.Second)
 	var cands []string
 	if before.State != nil {
-		cwd = filepath.Clean(cwd)
+		cwd = resolvePath(cwd)
 		id := readStateFile(root.Path(before.Pattern))[cwd]
 		if cwd == "." || id == "" || id == before.State[cwd] {
 			return "", ErrNotDiscovered
@@ -295,7 +295,7 @@ func expandHome(p, home string) string {
 	return p
 }
 
-// readStateFile reads a directory -> id JSON object; a missing or
+// readStateFile reads a directory -> id JSON object (keys resolved); a missing or
 // unreadable file is empty (never nil).
 func readStateFile(p string) map[string]string {
 	m := map[string]string{}
@@ -310,10 +310,22 @@ func readStateFile(p string) map[string]string {
 	}
 	for k, v := range raw {
 		if s, ok := v.(string); ok {
-			m[filepath.Clean(k)] = s
+			m[resolvePath(k)] = s
 		}
 	}
 	return m
+}
+
+// resolvePath is p cleaned with its symlinks resolved (just cleaned when
+// it cannot be resolved), so two spellings of one directory compare equal.
+func resolvePath(p string) string {
+	if p == "" {
+		return "."
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
 }
 
 func dedupe(s []string) []string {

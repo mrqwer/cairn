@@ -271,3 +271,34 @@ func TestDiscoverStateFileNeedsNewEntry(t *testing.T) {
 		t.Fatalf("id %q err %v", id, err)
 	}
 }
+
+// Paths are compared after resolving symlinks on both sides.
+func TestDiscoverStateFileResolvesSymlinks(t *testing.T) {
+	home := t.TempDir()
+	root := fsx.Root{Dir: "/"}
+	a := builtin(t, "agy")
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(home, ".gemini/antigravity-cli/cache/last_conversations.json")
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ key, cwd string }{{real, link}, {link, real}} {
+		if err := os.WriteFile(cache, []byte(`{}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		before, err := agents.TakeSnapshot(context.Background(), root, a, nil, home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cache, []byte(`{"`+c.key+`":"`+uuid+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if id, err := agents.Discover(context.Background(), root, a, nil, before, time.Now(), c.cwd); err != nil || id != uuid {
+			t.Fatalf("key %s cwd %s: %q %v", c.key, c.cwd, id, err)
+		}
+	}
+}
