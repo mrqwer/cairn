@@ -86,6 +86,12 @@ const (
 	WordUnknown = LiveUnknown
 )
 
+// Live words of a pane (spec §5.2).
+const (
+	WordRunning    = "running"
+	WordNotCreated = "not created"
+)
+
 // State words of a task (spec §5.3).
 const (
 	WordWaitingForYou = "waiting for you"

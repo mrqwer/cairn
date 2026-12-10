@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/workspace/layout"
 )
 
 // Tone is the colour class of a state: the prototype's pill classes.
@@ -200,13 +201,38 @@ type Row struct {
 type Field struct{ Label, Value string }
 
 // Section is a block of a detail: lines of text (Code: shown as a code
-// block), pills, and an optional banner state above it.
+// block), pills, and an optional banner state above it. Layout, when set,
+// is a window's split tree that a surface may draw as boxes in place of
+// the lines.
 type Section struct {
 	Title  string
 	Lines  []string
 	Code   bool
 	Pills  []Pill
 	Banner *State
+	Layout *PaneLayout
+}
+
+// PaneBox is one pane of a window: its title, command, live state and
+// restart policy.
+type PaneBox struct {
+	Title, Run string
+	State      State
+	Restart    string
+}
+
+// Line is the pane as one line of text.
+func (b PaneBox) Line() string {
+	return b.Title + "  " + b.Run + "  " + b.State.Word + " · " + b.RestartText()
+}
+
+// RestartText is the pane's restart policy as a box shows it.
+func (b PaneBox) RestartText() string { return "restart " + b.Restart }
+
+// PaneLayout is a window's split tree (leaf n is Panes[n-1]).
+type PaneLayout struct {
+	Tree  *layout.Node
+	Panes []PaneBox
 }
 
 // Detail is the selected item of a screen.

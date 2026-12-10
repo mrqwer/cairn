@@ -35,9 +35,14 @@ func checkRow(r DoctorResult) Row {
 // reload); without it the sleep policy comes from the settings.
 func hostScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 	s := Screen{ID: ScreenHost, Title: ScreenHost.Title(), Subtitle: HostSubtitle, Columns: []string{"CHECK", "STATE"},
-		LoadedAt: src.Now(), Actions: []Action{hostApplyAction()}}
-	det := &Detail{Title: SleepPolicyTitle, Actions: []Action{hostApplyAction()}}
+		LoadedAt: src.Now()}
+	det := &Detail{Title: SleepPolicyTitle}
 	s.Detail = det
+	// Apply is offered once the screen loaded and, with the plan known,
+	// only when it has something to write or root's copy is stale.
+	offer := func() {
+		s.Actions, det.Actions = []Action{hostApplyAction()}, []Action{hostApplyAction()}
+	}
 	if !p.Fetch {
 		ss, err := src.Settings(ctx)
 		if err != nil {
@@ -49,6 +54,7 @@ func hostScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 			}
 		}
 		det.Sections = append(det.Sections, Section{Title: HostFilesTitle, Lines: []string{HostFilesNotLoaded}})
+		offer()
 		s.Empty = HostChecksNotRun
 		return s, nil
 	}
@@ -61,6 +67,13 @@ func hostScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 	}
 	if hp.Stale {
 		s.Problems = append(s.Problems, Problem{Msg: HostStale, Fix: FixHostApply})
+	}
+	pending := hp.Stale
+	for _, a := range append(append([]HostActionJSON(nil), hp.Actions...), hp.Root...) {
+		pending = pending || a.Pending
+	}
+	if pending {
+		offer()
 	}
 	for _, st := range hp.Sleep {
 		det.Fields = append(det.Fields, Field{ui.SafeLine(st.Key), Safe(st.Value)})

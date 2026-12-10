@@ -77,8 +77,10 @@ func doctorScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 	if err != nil {
 		return failed(s, err, FixDoctor)
 	}
-	word := DoctorWord(rs)
-	s.Header = &Pill{Label: word, State: State{word, VerdictTone(word)}}
+	if len(rs) > 0 { // no verdict beside "No checks ran."
+		word := DoctorWord(rs)
+		s.Header = &Pill{Label: word, State: State{word, VerdictTone(word)}}
+	}
 	var sel *DoctorResult
 	for i, r := range rs {
 		s.Rows = append(s.Rows, checkRow(r))

@@ -5,11 +5,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/agents/index"
 	"github.com/mrqwer/cairn/internal/reconcile"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/workspace"
+	"github.com/mrqwer/cairn/internal/workspace/layout"
 )
 
 // changesOf counts the ops of project id that apply would run: not notes,
@@ -204,7 +204,7 @@ func projectDetail(ctx context.Context, src Source, d WorkspaceData, pr workspac
 	if sel >= 0 {
 		w := pr.Windows[sel]
 		cur = ui.SafeLine(w.Key)
-		det.Sections = append(det.Sections, Section{Title: "Window " + cur, Lines: paneLines(pr, w, d)})
+		det.Sections = append(det.Sections, windowSection(pr, w, d))
 	}
 	det.Sections = append(det.Sections, Section{Title: PlanTitle, Lines: planLines(pr.ID, d)})
 	path, body, err := src.ProjectFile(ctx, pr.ID)
@@ -219,15 +219,15 @@ func projectDetail(ctx context.Context, src Source, d WorkspaceData, pr workspac
 		file.Code = false
 		file.Lines = []string{"cannot read the config file: " + Safe(err.Error())}
 	} else {
-		file.Lines = strings.Split(strings.TrimRight(ui.SafeText(index.Redact(ui.SafeText(string(body)))), "\n"), "\n")
+		file.Lines = projectFileLines(string(body))
 	}
 	det.Sections = append(det.Sections, file)
 	return det, tabs, cur, nil
 }
 
-// paneLines is one line per pane of window w: title, command, live state
-// (running, exited N, not created) and restart policy.
-func paneLines(pr workspace.Project, w workspace.Window, d WorkspaceData) []string {
+// paneBoxes are the panes of window w, in config order: title, command,
+// live state (running, exited N, not created) and restart policy.
+func paneBoxes(pr workspace.Project, w workspace.Window, d WorkspaceData) []PaneBox {
 	live := map[string]tmux.Pane{}
 	for _, ses := range d.Snap.Sessions {
 		if ses.Key != pr.ID {
@@ -239,7 +239,7 @@ func paneLines(pr workspace.Project, w workspace.Window, d WorkspaceData) []stri
 			}
 		}
 	}
-	var out []string
+	var out []PaneBox
 	for i, pn := range w.Panes {
 		title := pn.Title
 		if title == "" {
@@ -249,18 +249,33 @@ func paneLines(pr workspace.Project, w workspace.Window, d WorkspaceData) []stri
 		if len(pn.Run) > 0 {
 			run = QuoteArgv(pn.Run)
 		}
-		state := "not created"
+		state := State{WordNotCreated, ToneIdle}
 		switch tp, ok := live[pr.ID+"/"+w.Key+"/"+itoa(i+1)]; {
 		case d.SnapErr != nil:
-			state = WordUnknown
+			state = State{WordUnknown, ToneIdle}
 		case ok && tp.Dead:
-			state = "exited " + itoa(tp.DeadStatus)
+			state = State{"exited " + itoa(tp.DeadStatus), ToneWarn}
 		case ok:
-			state = "running"
+			state = State{WordRunning, ToneOK}
 		}
-		out = append(out, Safe(title)+"  "+Safe(run)+"  "+state+" · restart "+ui.SafeLine(pn.Restart))
+		out = append(out, PaneBox{Title: Safe(title), Run: Safe(run), State: state, Restart: ui.SafeLine(pn.Restart)})
 	}
 	return out
+}
+
+// windowSection is window w of project pr: its panes one per line, and
+// its split tree for a surface that draws it as boxes (nil when the panes
+// do not form one; the lines still show them).
+func windowSection(pr workspace.Project, w workspace.Window, d WorkspaceData) Section {
+	boxes := paneBoxes(pr, w, d)
+	sec := Section{Title: "Window " + ui.SafeLine(w.Key)}
+	for _, b := range boxes {
+		sec.Lines = append(sec.Lines, b.Line())
+	}
+	if tree, err := layout.Build(w.Panes); err == nil {
+		sec.Layout = &PaneLayout{Tree: tree, Panes: boxes}
+	}
+	return sec
 }
 
 // opSymbol marks an op as the CLI's plan does.
