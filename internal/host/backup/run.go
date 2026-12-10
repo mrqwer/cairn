@@ -110,6 +110,10 @@ type Runner struct {
 	KeyringLocked func(ctx context.Context) (bool, error)
 	// Config gives Verify the retention and the battery threshold.
 	Config config.Backup
+	// OnMount marks a run started by the disk's mount unit: it is skipped
+	// as "recent" when the last ok or partial run is younger than the
+	// target's interval.
+	OnMount bool
 }
 
 const (
@@ -183,6 +187,11 @@ func (r Runner) gates(ctx context.Context, tg Target, minBattery int) (pw Passwo
 }
 
 func (r Runner) run(ctx context.Context, tg Target, b config.Backup, dryRun bool) Result {
+	if r.OnMount {
+		if last := r.lastSuccess(tg.Name); !last.IsZero() && r.now().Sub(last) < tg.Interval.Duration {
+			return skipped("recent")
+		}
+	}
 	pw, gated, stop := r.gates(ctx, tg, b.MinBattery)
 	if stop {
 		return gated

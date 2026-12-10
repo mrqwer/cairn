@@ -1,13 +1,12 @@
 package backup
 
 import (
+	"fmt"
 	"path"
 	"strings"
 
 	"github.com/mrqwer/cairn/internal/config"
-	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/host/units"
-	"github.com/mrqwer/cairn/internal/inventory"
 	"github.com/mrqwer/cairn/internal/plan"
 )
 
@@ -34,10 +33,11 @@ func Removable(tg Target) bool {
 
 // Actions returns the user units of the backup policy. Per target: a
 // low-priority oneshot service running `<self> host backup run <name>
-// --run`, a calendar timer at the target's interval, and for a removable
-// disk a .path unit that starts the service when the destination appears.
+// --run` and a calendar timer at the target's interval; for a removable
+// disk also a `run --on-mount` service wanted by the disk's mount unit (a
+// .path unit with PathExists= would restart it in a loop while mounted).
 // With any target, one daily verify service and timer (`verify --due
-// --run`). No targets, no actions. Every timer and path unit is enabled.
+// --run`). No targets, no actions. Every timer and mount service is enabled.
 func Actions(b config.Backup, targets []Target, self, userUnitDir string) []plan.Action {
 	_ = b // the schedule is per target; b is kept for the policy signature
 	if len(targets) == 0 {
@@ -61,15 +61,20 @@ func Actions(b config.Backup, targets []Target, self, userUnitDir string) []plan
 			units.UserTimer(Policy, unit(n+".timer"), "cairn: scheduled backup to "+tg.Name, cal, true, timerExtra),
 		)
 		enables = append(enables, units.EnableUserUnit(Policy, n+".timer"))
-		if Removable(tg) {
-			body := fsx.Header(Policy) + "[Unit]\nDescription=cairn: back up to " + tg.Name +
-				" when its disk is mounted\n\n[Path]\nPathExists=" + strings.ReplaceAll(tg.Dest, "%", "%%") +
-				"\nUnit=" + n + ".service\n\n[Install]\nWantedBy=default.target\n"
-			files = append(files, plan.Action{
-				Kind: plan.WriteFile, Path: unit(n + ".path"), Content: []byte(body), Mode: 0o644,
-				Class: inventory.DropIn, Policy: Policy,
-			})
-			enables = append(enables, units.EnableUserUnit(Policy, n+".path"))
+		if Removable(tg) && len(MountPoints(tg.Dest)) > 0 {
+			// Started once when the disk's mount unit starts; --on-mount
+			// skips when the last success is younger than the interval.
+			var mounts []string
+			for _, m := range MountPoints(tg.Dest) {
+				mounts = append(mounts, EscapePath(m)+".mount")
+			}
+			list := strings.Join(mounts, " ")
+			a := service(n+"-mount", "cairn: back up to "+tg.Name+" when its disk is mounted",
+				[]string{self, "host", "backup", "run", tg.Name, "--run", "--on-mount"})
+			body := strings.Replace(string(a.Content), "\n\n[Service]\n", "\nAfter="+list+"\n\n[Service]\n", 1)
+			a.Content = []byte(body + "\n[Install]\nWantedBy=" + list + "\n")
+			files = append(files, a)
+			enables = append(enables, units.EnableUserUnit(Policy, n+"-mount.service"))
 		}
 	}
 	files = append(files,
@@ -78,4 +83,43 @@ func Actions(b config.Backup, targets []Target, self, userUnitDir string) []plan
 	)
 	enables = append(enables, units.EnableUserUnit(Policy, verifyUnit+".timer"))
 	return append(files, enables...)
+}
+
+// EscapePath escapes p as `systemd-escape --path` does: the path is
+// simplified, its outer slashes dropped and the inner ones become "-";
+// bytes outside [A-Za-z0-9:_.], and a leading ".", become \xHH. The root is "-".
+func EscapePath(p string) string {
+	p = strings.Trim(path.Clean("/"+p), "/")
+	if p == "" {
+		return "-"
+	}
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		switch {
+		case c == '/':
+			b.WriteByte('-')
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == ':', c == '_', c == '.' && i > 0:
+			b.WriteByte(c)
+		default:
+			fmt.Fprintf(&b, `\x%02x`, c)
+		}
+	}
+	return b.String()
+}
+
+// MountPoints are the possible mount points of a removable destination:
+// udisks mounts at /run/media/<user>/<label>; under /media both
+// /media/<label> and /media/<user>/<label> are in use, so both count.
+func MountPoints(dest string) []string {
+	parts := strings.Split(strings.Trim(path.Clean(dest), "/"), "/")
+	switch {
+	case len(parts) >= 4 && parts[0] == "run" && parts[1] == "media":
+		return []string{"/" + strings.Join(parts[:4], "/")}
+	case len(parts) >= 3 && parts[0] == "media":
+		return []string{"/" + strings.Join(parts[:2], "/"), "/" + strings.Join(parts[:3], "/")}
+	case len(parts) == 2 && parts[0] == "media":
+		return []string{"/" + strings.Join(parts, "/")}
+	}
+	return nil
 }

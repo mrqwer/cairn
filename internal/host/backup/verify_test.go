@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/config"
+	"github.com/mrqwer/cairn/internal/events"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/host/disk"
-	"github.com/mrqwer/cairn/internal/events"
 )
 
 // verifyEnv is a runEnv whose fake restic answers ls from $FAKE_LS and

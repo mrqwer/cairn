@@ -56,7 +56,7 @@ func newHostBackupCmd() *cobra.Command {
 }
 
 func newBackupRunCmd() *cobra.Command {
-	var run, asJSON bool
+	var run, asJSON, onMount bool
 	cmd := &cobra.Command{
 		Use:   "run [<name>...]",
 		Short: "Back up every target, or the named ones (dry run unless --run); exits 1 only when a target failed (partial and skipped are not failures)",
@@ -75,6 +75,7 @@ func newBackupRunCmd() *cobra.Command {
 				return err
 			}
 			r := newBackupRunner(dirs, b)
+			r.OnMount = onMount
 			user := os.Getenv("USER")
 			roots := projectRoots(dirs)
 			ctx := ctxOf(cmd)
@@ -138,6 +139,7 @@ func newBackupRunCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&run, "run", false, "back up for real and log the results (default: print the commands)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the results as JSON")
+	cmd.Flags().BoolVar(&onMount, "on-mount", false, "started by the disk's mount unit: skip a target whose last success is younger than its interval")
 	return cmd
 }
 

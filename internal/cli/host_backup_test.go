@@ -397,3 +397,15 @@ func TestHostDoctorIncludesBackupRows(t *testing.T) {
 		t.Fatalf("large: %+v", r)
 	}
 }
+
+func TestBackupRunOnMountFlag(t *testing.T) {
+	_, bin := setupBackup(t)
+	if out, err := runHost(t, "", "host", "backup", "run", "mirror", "--run"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	before := backupCalls(t, bin)
+	out, err := runHost(t, "", "host", "backup", "run", "mirror", "--run", "--on-mount")
+	if err != nil || !strings.Contains(out, "mirror: skipped (recent)") || backupCalls(t, bin) != before {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

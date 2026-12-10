@@ -603,3 +603,32 @@ func TestRunRemovesExcludeDirOnFailure(t *testing.T) {
 		t.Fatalf("runtime dir left %v", ents)
 	}
 }
+
+func TestRunOnMountSkipsRecent(t *testing.T) {
+	e := newRunEnv(t)
+	if err := os.MkdirAll(filepath.Join(e.r.Root.Dir, "bk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tg := e.target(t, config.BackupTarget{Name: "m", Kind: "mirror", URL: "path:/bk/m"})
+	last := e.r.Now()
+	if err := e.r.Record("m", Result{Status: StatusPartial}); err != nil {
+		t.Fatal(err)
+	}
+	e.r.OnMount = true
+	e.r.Now = func() time.Time { return last.Add(30 * time.Minute) }
+	res, err := e.r.Run(context.Background(), tg, e.b, false)
+	if err != nil || res.Status != StatusSkipped || res.Reason != "recent" || len(calls(t, e.bin)) != 0 {
+		t.Fatalf("younger than the interval: %+v %v %q", res, err, calls(t, e.bin))
+	}
+	e.r.Now = func() time.Time { return last.Add(61 * time.Minute) }
+	res, err = e.r.Run(context.Background(), tg, e.b, false)
+	if err != nil || res.Status != StatusOK || !slices.ContainsFunc(calls(t, e.bin), func(c string) bool { return strings.HasPrefix(c, "rsync -a") }) {
+		t.Fatalf("older than the interval: %+v %v %q", res, err, calls(t, e.bin))
+	}
+	// Without --on-mount a recent run does not stop the timer's run.
+	e.r.OnMount = false
+	e.r.Now = func() time.Time { return last.Add(time.Minute) }
+	if res, _ := e.r.Run(context.Background(), tg, e.b, false); res.Status != StatusOK {
+		t.Fatalf("timer run: %+v", res)
+	}
+}

@@ -106,15 +106,21 @@ func TestUserActionsMergeBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	idx := func(pred func(plan.Action) bool) int { return slices.IndexFunc(acts, pred) }
-	file := idx(func(a plan.Action) bool { return a.Path == "/home/u/.config/systemd/user/cairn-backup-usb.path" })
-	enable := idx(func(a plan.Action) bool { return a.Kind == plan.EnableUnit && a.Unit == "cairn-backup-usb.path" })
-	reload := idx(func(a plan.Action) bool { return a.Kind == plan.RunCommand && slices.Equal(a.Cmd, []string{"systemctl", "--user", "daemon-reload"}) })
+	file := idx(func(a plan.Action) bool {
+		return a.Path == "/home/u/.config/systemd/user/cairn-backup-usb-mount.service"
+	})
+	enable := idx(func(a plan.Action) bool {
+		return a.Kind == plan.EnableUnit && a.Unit == "cairn-backup-usb-mount.service"
+	})
+	reload := idx(func(a plan.Action) bool {
+		return a.Kind == plan.RunCommand && slices.Equal(a.Cmd, []string{"systemctl", "--user", "daemon-reload"})
+	})
 	verify := idx(func(a plan.Action) bool { return a.Kind == plan.EnableUnit && a.Unit == "cairn-backup-verify.timer" })
 	if file < 0 || enable < 0 || verify < 0 {
 		t.Fatalf("backup actions missing: %+v", acts)
 	}
-	if !strings.Contains(string(acts[file].Content), "PathExists=/run/media/u/usb\n") {
-		t.Fatalf("path unit:\n%s", acts[file].Content)
+	if !strings.Contains(string(acts[file].Content), "WantedBy=run-media-u-usb.mount\n") {
+		t.Fatalf("mount service:\n%s", acts[file].Content)
 	}
 	if reload >= 0 && (file > reload || enable < reload) {
 		t.Fatalf("order: file %d reload %d enable %d", file, reload, enable)
