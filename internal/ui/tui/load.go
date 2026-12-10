@@ -31,6 +31,9 @@ func (m *Model) Fetch(ctx context.Context, req LoadReq, partial func(view.Screen
 				ui.SafeLine(fmt.Sprint(r)), ui.SafeText(string(debug.Stack())))
 		}
 	}()
+	if req.Screen == view.ScreenKnowledge && req.ListOnly {
+		return view.Load(ctx, noStaleness{m.src}, req.Screen, req.Params)
+	}
 	if req.Screen == view.ScreenKnowledge && req.Params.ID == "" {
 		return fetchKnowledge(ctx, m.src, req.Params, partial)
 	}

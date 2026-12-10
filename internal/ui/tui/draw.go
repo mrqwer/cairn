@@ -188,6 +188,12 @@ func (m *Model) drawTitle(b *term.Buffer) {
 		if s.Header != nil {
 			right = append(right, seg{dot + clean(s.Header.Label), m.tone(s.Header.State.Tone)})
 		}
+		if !p.staleAt.IsZero() && m.id() == view.ScreenKnowledge {
+			if len(right) > 0 {
+				right = append(right, seg{"  ", term.Style{}})
+			}
+			right = append(right, seg{view.StaleAsOf(p.staleAt), m.dim()})
+		}
 		if p.asOf {
 			if len(right) > 0 {
 				right = append(right, seg{"  ", term.Style{}})

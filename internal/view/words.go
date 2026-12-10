@@ -124,6 +124,10 @@ const (
 // LoadingText is shown while screen id loads for more than 150 ms.
 func LoadingText(id ScreenID) string { return "Loading " + id.Title() + "…" }
 
+// StaleAsOf marks Knowledge's check pills kept from the staleness check
+// at t while a poll reloaded the list only.
+func StaleAsOf(t time.Time) string { return "checks as of " + t.Format("15:04:05") }
+
 // AsOf marks data kept after a failed refresh.
 func AsOf(t time.Time) string { return "as of " + t.Format("15:04:05") }
 

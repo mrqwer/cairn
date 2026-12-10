@@ -248,7 +248,7 @@ func (a *app) loaded(msg loadMsg) {
 	if id == view.ScreenDoctor && msg.req.Params.Fetch && msg.err == nil {
 		a.doctorRan(msg.s)
 	}
-	if id == view.ScreenKnowledge && msg.err == nil && msg.s.StaleCount != nil &&
+	if id == view.ScreenKnowledge && !msg.req.ListOnly && msg.err == nil && msg.s.StaleCount != nil &&
 		msg.s.Tab == view.TabAll && msg.req.Params.Query == "" && msg.req.Params.ID == "" {
 		n := *msg.s.StaleCount // the whole root's count, from this load's check
 		a.in.Stale = &n

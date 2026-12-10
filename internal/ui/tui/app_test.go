@@ -317,3 +317,39 @@ func TestAppPollsProjectFiles(t *testing.T) {
 	_, _ = master.Write([]byte("q"))
 	waitDone(t, done)
 }
+
+// A poll's refresh of the Knowledge screen reloads the list only: the
+// staleness check (git) runs on entry and r, and the pills it set stay,
+// marked with when they were checked.
+func TestKnowledgePollKeepsStalePills(t *testing.T) {
+	f := dataFake()
+	m, c := open(t, f, view.ScreenKnowledge, false)
+	if n := f.Calls("Staleness"); n != 1 {
+		t.Fatalf("entry: %d staleness checks, want 1", n)
+	}
+	before := frame(m, 120, 40).Text()
+	if !strings.Contains(before, "Pool sizing") || !strings.Contains(before, view.StaleMark) {
+		t.Fatalf("entry frame lacks the stale pill:\n%s", before)
+	}
+	checked := c.now()
+	c.add(time.Minute)
+	f.NoteList = append(f.NoteList, note("api/new.md", "New note", "how-to", "api"))
+	run(t, m, c, m.Refresh(view.ScreenKnowledge))
+	if n := f.Calls("Staleness"); n != 1 {
+		t.Fatalf("poll refresh ran the staleness check (%d in all)", n)
+	}
+	after := frame(m, 120, 40).Text()
+	for _, want := range []string{"New note", "Pool sizing", view.StaleMark, view.StaleAsOf(checked)} {
+		if !strings.Contains(after, want) {
+			t.Errorf("after the poll the frame lacks %q:\n%s", want, after)
+		}
+	}
+	// r checks again: fresh pills, no marker.
+	press(t, m, c, typed("r")...)
+	if n := f.Calls("Staleness"); n != 2 {
+		t.Fatalf("r: %d staleness checks in all, want 2", n)
+	}
+	if s := frame(m, 120, 40).Text(); strings.Contains(s, view.StaleAsOf(checked)) {
+		t.Fatalf("marker kept after r:\n%s", s)
+	}
+}

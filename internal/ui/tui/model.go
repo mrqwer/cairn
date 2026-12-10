@@ -27,9 +27,14 @@ type Options struct {
 
 // LoadReq is one screen load the event loop runs: view.Load of Screen
 // with Params (see Fetch).
+//
+// ListOnly is a poll's reload of Knowledge: the notes list without the
+// staleness check, which runs only on entry and r; Loaded keeps the check
+// pills of the last check.
 type LoadReq struct {
-	Screen view.ScreenID
-	Params view.Params
+	Screen   view.ScreenID
+	Params   view.Params
+	ListOnly bool
 }
 
 // Effect is what a key asks of the event loop: quit, run loads, or (from
@@ -92,8 +97,9 @@ type pane struct {
 	filter  string
 	detail  bool
 	dtop    int
-	tabs    []string // the screen's tabs as last loaded
-	toml    bool     // a project detail shows its TOML, not its layout
+	tabs    []string  // the screen's tabs as last loaded
+	toml    bool      // a project detail shows its TOML, not its layout
+	staleAt time.Time // Knowledge: pills kept from the check at this time (zero: fresh)
 }
 
 // inputMode is what keys go to: the screen, the filter line or help.
@@ -200,7 +206,11 @@ func (m *Model) Refresh(id view.ScreenID) Effect {
 	if !ok || p.pending || p.p.Fetch || (p.s == nil && p.since.IsZero()) {
 		return Effect{}
 	}
-	return m.reload(id)
+	eff := m.reload(id)
+	if id == view.ScreenKnowledge && p.s != nil {
+		eff.Loads[0].ListOnly = true
+	}
+	return eff
 }
 
 // reload asks for screen id with its current params.
@@ -243,6 +253,11 @@ func (m *Model) Loaded(req LoadReq, s view.Screen, err error, at time.Time) {
 		p.s, p.asOf = &old, true
 		return
 	}
+	if req.ListOnly {
+		s = m.keepStale(p, s)
+	} else if req.Screen == view.ScreenKnowledge {
+		p.staleAt = time.Time{}
+	}
 	selID := ""
 	if items := m.items(p); p.sel < len(items) {
 		selID = items[p.sel].ID
@@ -272,4 +287,29 @@ func failedLoad(s view.Screen) bool {
 		}
 	}
 	return false
+}
+
+// keepStale is s, a list-only Knowledge load, with the check pills, keys
+// and count of the last check (the previous data's rows, by note); the
+// pane remembers when that check ran.
+func (m *Model) keepStale(p *pane, s view.Screen) view.Screen {
+	if p.s == nil {
+		return s
+	}
+	if p.staleAt.IsZero() {
+		p.staleAt = p.at
+	}
+	prev := map[string]view.Row{}
+	for _, r := range p.s.Rows {
+		prev[r.ID] = r
+	}
+	rows := make([]view.Row, len(s.Rows))
+	for i, r := range s.Rows {
+		if old, ok := prev[r.ID]; ok {
+			r.Pills, r.Actions = old.Pills, old.Actions
+		}
+		rows[i] = r
+	}
+	s.Rows, s.StaleCount = rows, p.s.StaleCount
+	return s
 }
