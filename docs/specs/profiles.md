@@ -76,7 +76,10 @@ unset and `CAIRN_TMUX_SOCKET` a private name:
    active project (skipped only when tmux is not installed);
 4. the private server is killed in cleanup.
 
-A second test scans `examples/` for home paths, e-mail addresses and token prefixes.
+For `tmux-heavy`, `agents.max_running` must be 2 and come from the `profile` layer (laptop).
+A second test scans `examples/` for home paths, e-mail addresses and token prefixes. A third
+parses every `cairn …` command in each `tmux.conf.example` and checks it against the real
+command tree: subcommand, flags, argument count and `--screen` values.
 
 ## 7. Gaps the guide documents instead of hiding
 

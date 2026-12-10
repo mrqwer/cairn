@@ -123,9 +123,15 @@ func TestExampleProfilesLoadAndPlan(t *testing.T) {
 			_, dirs := isolate(t, ex)
 			nProjects := makeRoots(t, dirs)
 
-			cfg, _, err := config.Load(fsx.Root{Dir: "/"}, dirs, os.Getenv)
+			cfg, prov, err := config.Load(fsx.Root{Dir: "/"}, dirs, os.Getenv)
 			if err != nil {
 				t.Fatalf("config.Load: %v", err)
+			}
+			if ex == "tmux-heavy" {
+				// cairn.toml picks profile laptop; its layer must win.
+				if o := prov["agents.max_running"]; cfg.Agents.MaxRunning != 2 || o.Layer != "profile" {
+					t.Fatalf("agents.max_running = %d from %+v, want 2 from the laptop profile layer", cfg.Agents.MaxRunning, o)
+				}
 			}
 			if errs := cfg.Validate(); len(errs) > 0 {
 				t.Fatalf("config.Validate: %v", errs)
@@ -217,4 +223,60 @@ func TestExampleProfilesHoldNothingPersonal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// cairnCmdRe finds the cairn command lines in tmux.conf.example: inside
+// double quotes or a #( ) status format, up to a pipe.
+var cairnCmdRe = regexp.MustCompile(`(?:"|#\()(cairn [^"|)]*)`)
+
+// Every cairn command a tmux.conf.example binds must exist in the real CLI:
+// subcommand, flags, argument count and --screen values.
+func TestTmuxConfExamplesUseRealCommands(t *testing.T) {
+	files, _ := filepath.Glob(filepath.Join("examples", "*", "tmux.conf.example"))
+	if len(files) == 0 {
+		t.Fatal("no tmux.conf.example found")
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "#") {
+				continue
+			}
+			for _, m := range cairnCmdRe.FindAllStringSubmatch(line, -1) {
+				n++
+				if err := checkCairnCommand(strings.Fields(m[1])[1:]); err != nil {
+					t.Errorf("%s: %q: %v", f, m[1], err)
+				}
+			}
+		}
+		if n == 0 {
+			t.Errorf("%s: no cairn command found", f)
+		}
+	}
+}
+
+func checkCairnCommand(args []string) error {
+	root := cli.NewRootCmd()
+	cmd, rest, err := root.Find(args)
+	if err != nil {
+		return err
+	}
+	if cmd == root || !cmd.Runnable() {
+		return fmt.Errorf("not a runnable cairn command")
+	}
+	if err := cmd.ParseFlags(rest); err != nil {
+		return err
+	}
+	if err := cmd.ValidateArgs(cmd.Flags().Args()); err != nil {
+		return err
+	}
+	if fl := cmd.Flags().Lookup("screen"); fl != nil && fl.Changed {
+		_, err := view.ParseScreen(fl.Value.String())
+		return err
+	}
+	return nil
 }
