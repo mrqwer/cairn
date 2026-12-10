@@ -58,7 +58,7 @@ func TestDoctorWarnsOnlyAfterMaxAge(t *testing.T) {
 		for h := c.lastOK - time.Hour; h > 0; h -= time.Hour {
 			evs = append(evs, runEvent("usb", StatusSkipped, "unreachable: /run/media/u/usb is not there (disk not mounted?)", docNow.Add(-h)))
 		}
-		r := rows(t, config.Backup{}, []Target{tg}, CheckEnv{Tools: haveAll, Events: evs})["host.backup.usb"]
+		r := rows(t, config.Backup{}, []Target{tg}, CheckEnv{Tools: haveAll, Events: evs})["host.backup.target.usb"]
 		if r.Status != c.want || !strings.Contains(r.Evidence, "skipped: unreachable") {
 			t.Errorf("last ok %s ago: %+v", c.lastOK, r)
 		}
@@ -66,7 +66,7 @@ func TestDoctorWarnsOnlyAfterMaxAge(t *testing.T) {
 			t.Errorf("warn without fix or max_age: %+v", r)
 		}
 	}
-	r := rows(t, config.Backup{}, []Target{tg}, CheckEnv{Tools: haveAll})["host.backup.usb"]
+	r := rows(t, config.Backup{}, []Target{tg}, CheckEnv{Tools: haveAll})["host.backup.target.usb"]
 	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, "never") {
 		t.Errorf("never backed up: %+v", r)
 	}
@@ -76,7 +76,7 @@ func TestDoctorTargetShowsSizeAndPartial(t *testing.T) {
 	tg := docTarget(t, "server", "", "sftp:backup@server:/srv/r")
 	evs := []events.Event{runEvent("server", StatusPartial, "some files could not be read", docNow.Add(-time.Hour))}
 	st := VerifyState{RepoSize: map[string]int64{"server": 3 << 30}}
-	r := rows(t, config.Backup{}, []Target{tg}, CheckEnv{Tools: haveAll, Events: evs, State: st})["host.backup.server"]
+	r := rows(t, config.Backup{}, []Target{tg}, CheckEnv{Tools: haveAll, Events: evs, State: st})["host.backup.target.server"]
 	if r.Status != doctor.OK || !strings.Contains(r.Evidence, "partial") || !strings.Contains(r.Evidence, "3.0 GiB") {
 		t.Fatalf("%+v", r)
 	}

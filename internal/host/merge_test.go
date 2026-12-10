@@ -107,10 +107,10 @@ func TestUserActionsMergeBackup(t *testing.T) {
 	}
 	idx := func(pred func(plan.Action) bool) int { return slices.IndexFunc(acts, pred) }
 	file := idx(func(a plan.Action) bool {
-		return a.Path == "/home/u/.config/systemd/user/cairn-backup-usb-mount.service"
+		return a.Path == "/home/u/.config/systemd/user/cairn-backup-m-usb.service"
 	})
 	enable := idx(func(a plan.Action) bool {
-		return a.Kind == plan.EnableUnit && a.Unit == "cairn-backup-usb-mount.service"
+		return a.Kind == plan.EnableUnit && a.Unit == "cairn-backup-m-usb.service"
 	})
 	reload := idx(func(a plan.Action) bool {
 		return a.Kind == plan.RunCommand && slices.Equal(a.Cmd, []string{"systemctl", "--user", "daemon-reload"})

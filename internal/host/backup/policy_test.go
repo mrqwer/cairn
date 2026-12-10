@@ -53,11 +53,11 @@ func TestBackupUnitsPerTarget(t *testing.T) {
 	}
 	hdr := "# Managed by cairn host (backup). Do not edit; run \"cairn host ...\"\n"
 	want := map[string]string{
-		"cairn-backup-server.service":         hdr + "[Unit]\nDescription=cairn: back up to server\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/cairn host backup run server --run\nNice=19\nIOSchedulingClass=idle\nCPUSchedulingPolicy=idle\nTimeoutStartSec=6h\n",
-		"cairn-backup-server.timer":           hdr + "[Unit]\nDescription=cairn: scheduled backup to server\n\n[Timer]\nOnCalendar=hourly\nPersistent=true\nRandomizedDelaySec=5min\nOnStartupSec=5min\n\n[Install]\nWantedBy=timers.target\n",
-		"cairn-backup-usb-disk.service":       hdr + "[Unit]\nDescription=cairn: back up to usb-disk\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/cairn host backup run usb-disk --run\nNice=19\nIOSchedulingClass=idle\nCPUSchedulingPolicy=idle\nTimeoutStartSec=6h\n",
-		"cairn-backup-usb-disk.timer":         hdr + "[Unit]\nDescription=cairn: scheduled backup to usb-disk\n\n[Timer]\nOnCalendar=0/6:00\nPersistent=true\nRandomizedDelaySec=5min\nOnStartupSec=5min\n\n[Install]\nWantedBy=timers.target\n",
-		"cairn-backup-usb-disk-mount.service": hdr + "[Unit]\nDescription=cairn: back up to usb-disk when its disk is mounted\nAfter=run-media-u-backup.mount\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/cairn host backup run usb-disk --run --on-mount\nNice=19\nIOSchedulingClass=idle\nCPUSchedulingPolicy=idle\nTimeoutStartSec=6h\n\n[Install]\nWantedBy=run-media-u-backup.mount\n",
+		"cairn-backup-t-server.service":         hdr + "[Unit]\nDescription=cairn: back up to server\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/cairn host backup run server --run\nNice=19\nIOSchedulingClass=idle\nCPUSchedulingPolicy=idle\nTimeoutStartSec=6h\n",
+		"cairn-backup-t-server.timer":           hdr + "[Unit]\nDescription=cairn: scheduled backup to server\n\n[Timer]\nOnCalendar=hourly\nPersistent=true\nRandomizedDelaySec=5min\nOnStartupSec=5min\n\n[Install]\nWantedBy=timers.target\n",
+		"cairn-backup-t-usb-disk.service":       hdr + "[Unit]\nDescription=cairn: back up to usb-disk\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/cairn host backup run usb-disk --run\nNice=19\nIOSchedulingClass=idle\nCPUSchedulingPolicy=idle\nTimeoutStartSec=6h\n",
+		"cairn-backup-t-usb-disk.timer":         hdr + "[Unit]\nDescription=cairn: scheduled backup to usb-disk\n\n[Timer]\nOnCalendar=0/6:00\nPersistent=true\nRandomizedDelaySec=5min\nOnStartupSec=5min\n\n[Install]\nWantedBy=timers.target\n",
+		"cairn-backup-m-usb-disk.service": hdr + "[Unit]\nDescription=cairn: back up to usb-disk when its disk is mounted\nAfter=run-media-u-backup.mount\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/cairn host backup run usb-disk --run --on-mount\nNice=19\nIOSchedulingClass=idle\nCPUSchedulingPolicy=idle\nTimeoutStartSec=6h\n\n[Install]\nWantedBy=run-media-u-backup.mount\n",
 		"cairn-backup-verify.service":         hdr + "[Unit]\nDescription=cairn: verify backups (weekly check, monthly sample)\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/cairn host backup verify --due --run\nNice=19\nIOSchedulingClass=idle\nCPUSchedulingPolicy=idle\nTimeoutStartSec=6h\n",
 		"cairn-backup-verify.timer":           hdr + "[Unit]\nDescription=cairn: daily backup verification check\n\n[Timer]\nOnCalendar=daily\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n",
 	}
@@ -69,7 +69,7 @@ func TestBackupUnitsPerTarget(t *testing.T) {
 			t.Errorf("%s:\n got %q\nwant %q", name, files[name], body)
 		}
 	}
-	wantEnables := "cairn-backup-server.timer cairn-backup-usb-disk.timer cairn-backup-usb-disk-mount.service cairn-backup-verify.timer"
+	wantEnables := "cairn-backup-t-server.timer cairn-backup-t-usb-disk.timer cairn-backup-m-usb-disk.service cairn-backup-verify.timer"
 	if got := strings.Join(enables, " "); got != wantEnables {
 		t.Errorf("enables %q", got)
 	}
@@ -107,7 +107,7 @@ func TestMountTriggerOnlyForRemovableDisks(t *testing.T) {
 		}
 		got := false
 		for _, a := range Actions(config.Backup{}, []Target{tg}, "/usr/bin/cairn", unitDir) {
-			if strings.HasSuffix(a.Path, "-mount.service") || strings.HasSuffix(a.Unit, "-mount.service") || strings.HasSuffix(a.Unit, ".path") {
+			if strings.Contains(a.Path, "cairn-backup-m-") || strings.HasPrefix(a.Unit, "cairn-backup-m-") || strings.HasSuffix(a.Unit, ".path") {
 				got = true
 			}
 		}
@@ -131,7 +131,7 @@ func TestBackupUnitNamesPassAllowlist(t *testing.T) {
 		if a.Kind == plan.EnableUnit {
 			n++
 		}
-		if strings.HasSuffix(a.Path, "cairn-backup-a_b-9-mount.service") && !strings.Contains(string(a.Content), `WantedBy=media-x\x20\x25n.mount media-x\x20\x25n-bk.mount`+"\n") {
+		if strings.HasSuffix(a.Path, "cairn-backup-m-a_b-9.service") && !strings.Contains(string(a.Content), `WantedBy=media-x\x20\x25n.mount media-x\x20\x25n-bk.mount`+"\n") {
 			t.Errorf("mount units not escaped:\n%s", a.Content)
 		}
 	}
@@ -169,5 +169,40 @@ func TestMountPoints(t *testing.T) {
 		if got := strings.Join(MountPoints(dest), " "); got != want {
 			t.Errorf("%s: %q, want %q", dest, got, want)
 		}
+	}
+}
+
+func TestUnitNamesNeverCollide(t *testing.T) {
+	var tgs []Target
+	for name, url := range map[string]string{
+		"verify": "path:/srv/v", "tool": "path:/srv/t", "large": "path:/srv/l",
+		"x": "path:/run/media/u/x", "x-mount": "path:/run/media/u/y", "m-x": "path:/run/media/u/z", "t-x": "path:/srv/tx",
+	} {
+		tg, err := Resolve(config.BackupTarget{Name: name, URL: url}, config.Backup{}, "/home/u", "u", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tgs = append(tgs, tg)
+	}
+	seen := map[string]bool{}
+	for _, a := range Actions(config.Backup{}, tgs, "/usr/bin/cairn", unitDir) {
+		k := a.Path + a.Unit
+		if seen[k] {
+			t.Errorf("%s emitted twice", k)
+		}
+		seen[k] = true
+		if strings.HasSuffix(a.Path, "/cairn-backup-verify.service") && !strings.Contains(string(a.Content), "host backup verify --due --run") {
+			t.Errorf("verify unit overwritten:\n%s", a.Content)
+		}
+	}
+	ids := map[string]bool{}
+	for _, c := range Checks(config.Backup{}, tgs, CheckEnv{}) {
+		if ids[c.ID()] {
+			t.Errorf("doctor row %s twice", c.ID())
+		}
+		ids[c.ID()] = true
+	}
+	if !ids["host.backup.target.verify"] || !ids["host.backup.verify"] {
+		t.Errorf("ids %v", ids)
 	}
 }

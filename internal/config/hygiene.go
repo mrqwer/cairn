@@ -21,6 +21,9 @@ var (
 
 var targetNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
+// reservedTargetNames name cairn's own backup units and doctor rows.
+var reservedTargetNames = map[string]bool{"verify": true, "tool": true, "large": true}
+
 func hasControl(s string) bool {
 	return strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
 }
@@ -242,7 +245,9 @@ func (c *Config) validateBackup() []FieldError {
 	seen := map[string]bool{}
 	for i, t := range b.Targets {
 		label := t.Name
-		if !targetNameRe.MatchString(t.Name) {
+		if reservedTargetNames[t.Name] {
+			errs = append(errs, FieldError{"host.backup.target", fmt.Sprintf("target %s: the name is reserved (verify, tool and large name cairn's own backup units and rows)", label)})
+		} else if !targetNameRe.MatchString(t.Name) {
 			label = "#" + strconv.Itoa(i+1)
 			errs = append(errs, FieldError{"host.backup.target", fmt.Sprintf("target %s: name must match [a-z0-9][a-z0-9_-]{0,31}", label)})
 		} else if seen[t.Name] {

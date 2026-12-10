@@ -13,10 +13,11 @@ import (
 	"github.com/mrqwer/cairn/internal/ui"
 )
 
-// Doctor row ids; each target has its own row, IDTargetPrefix + name.
+// Doctor row ids; each target has its own row, IDTargetPrefix + name, in
+// a namespace of its own so no target name can take a fixed row's id.
 const (
 	IDTool         = "host.backup.tool"
-	IDTargetPrefix = "host.backup."
+	IDTargetPrefix = "host.backup.target."
 	IDVerify       = "host.backup.verify"
 	IDLarge        = "host.backup.large"
 

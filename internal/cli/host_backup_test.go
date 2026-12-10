@@ -382,7 +382,7 @@ func TestHostDoctorIncludesBackupRows(t *testing.T) {
 			got[c.ID()] = c.Run(context.Background())
 		}
 	}
-	for _, id := range []string{"host.backup.tool", "host.backup.snap", "host.backup.mirror", "host.backup.usb", "host.backup.verify", "host.backup.large"} {
+	for _, id := range []string{"host.backup.tool", "host.backup.target.snap", "host.backup.target.mirror", "host.backup.target.usb", "host.backup.verify", "host.backup.large"} {
 		if _, ok := got[id]; !ok {
 			t.Fatalf("no row %s in %v", id, got)
 		}
@@ -390,7 +390,7 @@ func TestHostDoctorIncludesBackupRows(t *testing.T) {
 	if r := got["host.backup.tool"]; r.Status != doctor.OK {
 		t.Fatalf("tool: %+v", r)
 	}
-	if r := got["host.backup.snap"]; r.Status != doctor.Warn || !strings.Contains(r.Evidence, "never") || !strings.Contains(r.Evidence, "2.0 KiB") {
+	if r := got["host.backup.target.snap"]; r.Status != doctor.Warn || !strings.Contains(r.Evidence, "never") || !strings.Contains(r.Evidence, "2.0 KiB") {
 		t.Fatalf("snap: %+v", r)
 	}
 	if r := got["host.backup.large"]; !strings.Contains(r.Evidence, "/x/big.iso") {

@@ -23,8 +23,14 @@ const (
 	timerExtra = "RandomizedDelaySec=5min\nOnStartupSec=5min\n"
 )
 
-// UnitName is the base name of target name's units.
-func UnitName(name string) string { return "cairn-backup-" + name }
+// UnitName is the base name of target name's scheduled units and
+// MountUnitName that of its mount-triggered service. The t-/m- namespaces
+// keep every target's units apart from each other and from the fixed
+// cairn-backup-verify units, whatever the target is called.
+func UnitName(name string) string { return "cairn-backup-t-" + name }
+
+// MountUnitName is the base name of target name's mount-triggered service.
+func MountUnitName(name string) string { return "cairn-backup-m-" + name }
 
 // Removable reports a path: target on a mount point for removable disks.
 func Removable(tg Target) bool {
@@ -69,12 +75,12 @@ func Actions(b config.Backup, targets []Target, self, userUnitDir string) []plan
 				mounts = append(mounts, EscapePath(m)+".mount")
 			}
 			list := strings.Join(mounts, " ")
-			a := service(n+"-mount", "cairn: back up to "+tg.Name+" when its disk is mounted",
+			a := service(MountUnitName(tg.Name), "cairn: back up to "+tg.Name+" when its disk is mounted",
 				[]string{self, "host", "backup", "run", tg.Name, "--run", "--on-mount"})
 			body := strings.Replace(string(a.Content), "\n\n[Service]\n", "\nAfter="+list+"\n\n[Service]\n", 1)
 			a.Content = []byte(body + "\n[Install]\nWantedBy=" + list + "\n")
 			files = append(files, a)
-			enables = append(enables, units.EnableUserUnit(Policy, n+"-mount.service"))
+			enables = append(enables, units.EnableUserUnit(Policy, MountUnitName(tg.Name)+".service"))
 		}
 	}
 	files = append(files,
