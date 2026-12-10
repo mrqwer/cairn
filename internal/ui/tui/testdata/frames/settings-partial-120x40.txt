@@ -2,7 +2,7 @@
  1 waiting for you · 1 working · 1 project to apply                                                                     
  Settings  Every location has a default and can be changed. Nothing is hardcoded.                                       
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
- 2 checks could not run  fix: cairn doctor                                                                              
+ ● warn  2 checks could not run  fix: cairn doctor                                                                      
  KEY                  VALUE    LAYER      FILE                                                                          
 ▌knowledge.root       ~/notes  ● changed  /h/.config/cairn/cairn.toml                                                   
 ▌  Where notes are written. Point it at an existing vault if you have one.                                              
@@ -43,7 +43,7 @@
 .yyyyyyyyyyyyyyyyydddBBBBBBBBBdddyyyyyyyyyyyyyyyyyy.....................................................................
 .bbbbbbbb..dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.......................................
 .dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.
-.yyyyyyyyyyyyyyyyyyyyyy..ddddddddddddddddd..............................................................................
+.yyyyyyyy........................ddddddddddddddddd......................................................................
 .ddd..................ddddd....ddddd......dddd..........................................................................
 brrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr.
 brrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr.

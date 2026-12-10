@@ -156,6 +156,10 @@ func (m *Model) drawNav(b *term.Buffer) {
 
 // drawNow is row 1: the Now line, each part in its tone.
 func (m *Model) drawNow(b *term.Buffer) {
+	if !m.nowSet { // not "all quiet" before anything was checked
+		put(b, 1, 1, b.W-1, view.NowLoading, m.dim())
+		return
+	}
 	if len(m.now.Parts) == 0 {
 		put(b, 1, 1, b.W-1, m.now.String(), m.tone(view.ToneOK))
 		return
@@ -221,8 +225,12 @@ func (m *Model) drawLog(b *term.Buffer, y int) {
 // aligned, the default action's command.
 func (m *Model) drawFooter(b *term.Buffer, y int) {
 	switch {
-	case m.mode == modeFilter:
-		x := put(b, 1, y, b.W-2, "/"+m.input, bold)
+	case m.mode == modeFilter: // the end of a long input, where the cursor is
+		text, room := "/"+m.input, b.W-3
+		if ui.Width(text) > room {
+			text = "…" + tail(text, room-1)
+		}
+		x := put(b, 1, y, b.W-2, text, bold)
 		b.Put(x, y, " ", term.Style{Reverse: true})
 		return
 	case m.footer != "":
@@ -250,11 +258,14 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 	}
 	var entries []line
 	for _, a := range append(own, rest...) {
-		st := term.Style{}
-		if a.Disabled != "" {
-			st = m.dim()
+		e := line{{clean(a.Key), bold}, {" " + clean(a.Label), term.Style{}}}
+		if a.Disabled != "" { // a word, not only a colour (§7)
+			e = line{{clean(a.Key), m.dim()}, {" " + clean(a.Label) + " " + view.NotAvailable, m.dim()}}
 		}
-		entries = append(entries, line{{clean(a.Key), bold}, {" " + clean(a.Label), st}})
+		entries = append(entries, e)
+	}
+	for _, k := range m.viewKeys() {
+		entries = append(entries, line{{k.Key, bold}, {" " + k.Label, term.Style{}}})
 	}
 	hints := []string{view.FooterFilter, view.FooterHelp}
 	if m.id() == view.ScreenKnowledge {
@@ -327,6 +338,7 @@ func (m *Model) drawBody(b *term.Buffer, y0, y1 int) {
 		return
 	}
 	detail := m.hasDetail(p)
+	m.split = b.W >= splitAt && detail
 	switch {
 	case b.W >= splitAt && detail:
 		split := (b.W - 1) * 55 / 100
@@ -485,10 +497,9 @@ func scrollTo(ls []listLine, sel, top, h int) int {
 // error pill, a warning in its tone, and the fix after the message (on a
 // line of its own when it does not fit). At most three lines of message.
 func (m *Model) problemLines(pr view.Problem, w int) []line {
-	var lead seg
-	st := m.tone(view.ToneWarn)
+	lead, st := seg{dot + view.WordWarn + "  ", m.tone(view.ToneWarn)}, term.Style{}
 	if pr.Crit {
-		lead, st = seg{dot + view.WordError + "  ", m.tone(view.ToneCrit)}, term.Style{}
+		lead = seg{dot + view.WordError + "  ", m.tone(view.ToneCrit)}
 	}
 	indent := ui.Width(lead.text)
 	msg := ui.Wrap(clean(pr.Msg), max(w-indent, 10))
@@ -733,7 +744,11 @@ func (m *Model) detailLines(d *view.Detail, s *view.Screen, w int) []line {
 			out = append(out, line{{label, m.dim()}, {v, term.Style{}}})
 		}
 	}
+	project := s.ID == view.ScreenWorkspaces && s.Detail == d
 	for _, sec := range d.Sections {
+		if project && (sec.Title == view.ConfigFileTitle) != m.pane().toml {
+			continue // t: the TOML, or the layout and plan
+		}
 		out = append(out, line{})
 		if sec.Banner != nil {
 			out = append(out, line{{dot + clean(sec.Banner.Word), m.tone(sec.Banner.Tone)}})
@@ -751,15 +766,37 @@ func (m *Model) detailLines(d *view.Detail, s *view.Screen, w int) []line {
 			}
 			out = append(out, l)
 		}
+		if sec.Layout != nil {
+			if box := m.boxes(sec.Layout, w); box != nil {
+				out = append(out, box...)
+				continue
+			}
+		}
 		for _, t := range sec.Lines {
 			if sec.Code {
 				out = append(out, line{{"  " + cleanCode(t), m.dim()}})
 				continue
 			}
-			for _, wl := range ui.Wrap(clean(t), w) {
+			t = clean(t)
+			if ui.Width(t) <= w { // as view spaced it
+				out = append(out, line{{t, term.Style{}}})
+				continue
+			}
+			for _, wl := range ui.Wrap(t, w) {
 				out = append(out, line{{wl, term.Style{}}})
 			}
 		}
 	}
 	return out
+}
+
+// tail is the end of s at most n columns wide.
+func tail(s string, n int) string {
+	rs := []rune(s)
+	for i := range rs {
+		if t := string(rs[i:]); ui.Width(t) <= n {
+			return t
+		}
+	}
+	return ""
 }

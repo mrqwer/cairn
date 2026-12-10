@@ -16,6 +16,7 @@ var GlobalKeys = []KeyHelp{
 	{"PgUp PgDn", "page"},
 	{"Enter", "open detail"},
 	{"Esc h", "back"},
+	{ScrollKeys, ScrollLabel},
 	{"[ ]", "previous / next tab"},
 	{"/", "filter"},
 	{"r", "refresh"},
@@ -38,6 +39,14 @@ const (
 	FooterMore      = "n more"
 	ServerLabel     = "server"
 	MoreKey         = "n"
+	NowLoading      = "loading…"
+	WordWarn        = "warn"
+	NotAvailable    = "(n/a)"
+	ScrollKeys      = "J K"
+	ScrollLabel     = "scroll the detail"
+	TOMLKey         = "t"
+	TOMLShowLabel   = "Show the TOML"
+	TOMLHideLabel   = "Show the layout"
 )
 
 // RefreshCommand is the read command behind screen id (tab: its tab), the

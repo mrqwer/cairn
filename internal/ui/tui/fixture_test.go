@@ -43,7 +43,8 @@ func session(id string, panes ...tmux.Pane) tmux.Session {
 func workspaceData() view.WorkspaceData {
 	api := project("api",
 		workspace.Window{Key: "editor", Panes: []workspace.Pane{{Title: "nvim", Run: []string{"nvim"}, Restart: "never"},
-			{Title: "server", Run: []string{"go", "run", "./cmd/api"}, Restart: "on-failure"}}},
+			{Title: "server", Run: []string{"go", "run", "./cmd/api"}, Restart: "on-failure", Split: "h", Size: 40},
+			{Title: "test", Run: []string{"go", "test", "./..."}, Restart: "never", Split: "v", From: 2}}},
 		workspace.Window{Key: "logs", Panes: []workspace.Pane{{Title: "tail", Run: []string{"tail", "-f", "app.log"}, Restart: "always"}}})
 	web := project("web")
 	snap := tmux.Snapshot{Sessions: []tmux.Session{

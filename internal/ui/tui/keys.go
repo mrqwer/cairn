@@ -27,17 +27,17 @@ func (m *Model) Key(k term.Key) Effect {
 	case term.KeyBacktab:
 		return m.enter((m.cur + len(view.Screens) - 1) % len(view.Screens))
 	case term.KeyDown:
-		m.move(1)
+		return m.move(1)
 	case term.KeyUp:
-		m.move(-1)
+		return m.move(-1)
 	case term.KeyHome:
-		m.move(-1 << 30)
+		return m.move(-1 << 30)
 	case term.KeyEnd:
-		m.move(1 << 30)
+		return m.move(1 << 30)
 	case term.KeyPgDn:
-		m.move(m.page())
+		return m.pageBy(1)
 	case term.KeyPgUp:
-		m.move(-m.page())
+		return m.pageBy(-1)
 	case term.KeyEnter:
 		return m.openDetail()
 	case term.KeyEsc:
@@ -60,13 +60,17 @@ func (m *Model) runeKey(r rune) Effect {
 	case 'q':
 		return Effect{Quit: true}
 	case 'j':
-		m.move(1)
+		return m.move(1)
 	case 'k':
-		m.move(-1)
+		return m.move(-1)
 	case 'g':
-		m.move(-1 << 30)
+		return m.move(-1 << 30)
 	case 'G':
-		m.move(1 << 30)
+		return m.move(1 << 30)
+	case 'J':
+		m.scroll(1)
+	case 'K':
+		m.scroll(-1)
 	case 'h':
 		return m.back()
 	case '/':
@@ -88,9 +92,33 @@ func (m *Model) runeKey(r rune) Effect {
 	case ']':
 		return m.tab(1)
 	default:
+		if string(r) == view.TOMLKey && m.projectDetail() {
+			m.pane().toml = !m.pane().toml
+			m.pane().dtop = 0
+			return Effect{}
+		}
 		return m.action(string(r))
 	}
 	return Effect{}
+}
+
+// viewKeys are the keys that change what the screen shows, not actions:
+// t on a project's detail.
+func (m *Model) viewKeys() []view.KeyHelp {
+	if !m.projectDetail() {
+		return nil
+	}
+	if m.pane().toml {
+		return []view.KeyHelp{{Key: view.TOMLKey, Label: view.TOMLHideLabel}}
+	}
+	return []view.KeyHelp{{Key: view.TOMLKey, Label: view.TOMLShowLabel}}
+}
+
+// projectDetail reports whether a project's detail is open (t toggles its
+// TOML there).
+func (m *Model) projectDetail() bool {
+	p := m.pane()
+	return m.id() == view.ScreenWorkspaces && p.detail && p.p.ID != ""
 }
 
 // filterKey edits the filter line: Enter sets it (on Knowledge it runs
@@ -146,24 +174,43 @@ func (m *Model) detailOpen() bool {
 	return p.detail && p.s != nil
 }
 
-// move moves the selection by d rows, or scrolls an open detail.
-func (m *Model) move(d int) {
+// move moves the selection by d rows; with the detail beside the list it
+// follows the new row. A detail that replaces the list scrolls instead.
+func (m *Model) move(d int) Effect {
 	p := m.pane()
-	if m.detailOpen() {
-		p.dtop = max(p.dtop+d, 0)
-		return
+	if m.detailOpen() && !m.split {
+		m.scroll(d)
+		return Effect{}
 	}
 	n := len(m.items(p))
+	old := p.sel
 	p.sel = min(max(p.sel+d, 0), max(n-1, 0))
+	if p.sel == old || !p.detail || !m.split || p.s == nil || p.p.ID == "" || p.sel >= len(m.rows(p)) {
+		return Effect{}
+	}
+	if !hasRowDetail(m.id(), p.s.Tab) || m.id() == view.ScreenDoctor {
+		return Effect{}
+	}
+	p.p.ID, p.dtop = m.rows(p)[p.sel].ID, 0
+	if m.id() == view.ScreenWorkspaces {
+		p.p.Tab = ""
+	}
+	return m.reload(m.id())
 }
 
-// page is how far PgUp/PgDn move: the list (or detail) height of the last
-// frame.
-func (m *Model) page() int {
-	if m.detailOpen() {
-		return max(m.detH-1, 1)
+// scroll scrolls the detail by d lines.
+func (m *Model) scroll(d int) {
+	p := m.pane()
+	p.dtop = max(p.dtop+d, 0)
+}
+
+// pageBy pages the detail when one is drawn, else the list.
+func (m *Model) pageBy(dir int) Effect {
+	if m.split || m.detailOpen() {
+		m.scroll(dir * max(m.detH-1, 1))
+		return Effect{}
 	}
-	return max(m.listH-1, 1)
+	return m.move(dir * max(m.listH-1, 1))
 }
 
 // detailScreens have a detail per row; Host shows its detail always.

@@ -2,7 +2,7 @@
  1 waiting for you · 1 working · 1 project to apply                                                                     
  Doctor  Read-only health check. It never changes anything; each warning names the command that fix…  ● needs attention 
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
- 2 checks could not run  fix: cairn doctor                                                                              
+ ● warn  2 checks could not run  fix: cairn doctor                                                                      
  CHECK                STATE                                                                                             
 ▌tmux found           ● ok                                                                                              
 ▌  tmux 3.5a                                                                                                            
@@ -43,7 +43,7 @@
 .yyyyyyyyyyyyyyyyydddBBBBBBBBBdddyyyyyyyyyyyyyyyyyy.....................................................................
 .bbbbbb..ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd..yyyyyyyyyyyyyyyyy.
 .dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.
-.yyyyyyyyyyyyyyyyyyyyyy..ddddddddddddddddd..............................................................................
+.yyyyyyyy........................ddddddddddddddddd......................................................................
 .ddddd................ddddd.............................................................................................
 brrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr.
 brrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr.

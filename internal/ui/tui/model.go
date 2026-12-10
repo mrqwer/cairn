@@ -7,6 +7,7 @@
 package tui
 
 import (
+	"strings"
 	"time"
 
 	"github.com/mrqwer/cairn/internal/view"
@@ -92,6 +93,7 @@ type pane struct {
 	detail  bool
 	dtop    int
 	tabs    []string // the screen's tabs as last loaded
+	toml    bool     // a project detail shows its TOML, not its layout
 }
 
 // inputMode is what keys go to: the screen, the filter line or help.
@@ -121,6 +123,8 @@ type Model struct {
 	listH   int    // rows of the list in the last frame (for paging)
 	detH    int    // rows of the detail in the last frame
 	htop    int    // help scroll
+	nowSet  bool   // SetNow was called: before, the Now line is loading
+	split   bool   // the last frame drew the detail beside the list
 }
 
 // New is a model over src opening as o says.
@@ -183,7 +187,7 @@ func (m *Model) StartAt(id view.ScreenID) Effect {
 }
 
 // SetNow sets the Now line.
-func (m *Model) SetNow(n view.Now) { m.now = n }
+func (m *Model) SetNow(n view.Now) { m.now, m.nowSet = n, true }
 
 // LogLines are the command log's lines, oldest first.
 func (m *Model) LogLines() []string { return m.log.Lines() }
@@ -228,9 +232,10 @@ func (m *Model) Loaded(req LoadReq, s view.Screen, err error, at time.Time) {
 	if !s.LoadedAt.IsZero() {
 		at = s.LoadedAt
 	}
-	if err != nil {
+	if err != nil { // the first line: a panic's stack stays off the frame
+		msg, _, _ := strings.Cut(err.Error(), "\n")
 		s = view.Screen{ID: req.Screen, Title: req.Screen.Title(),
-			Problems: []view.Problem{{Msg: err.Error(), Crit: true}}}
+			Problems: []view.Problem{{Msg: msg, Crit: true}}}
 	}
 	if p.s != nil && failedLoad(s) && p.dataP.Tab == req.Params.Tab && p.dataP.Query == req.Params.Query {
 		old := *p.s

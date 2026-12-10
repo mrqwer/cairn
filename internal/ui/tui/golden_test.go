@@ -41,7 +41,7 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 	t.Helper()
 	var src *viewtest.Fake
 	switch g.state {
-	case "data", "detail", "loading":
+	case "data", "detail", "loading", "help", "log", "asof", "toml":
 		src = dataFake()
 	case "empty":
 		src = emptyFake()
@@ -68,14 +68,43 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 		return m
 	}
 	m, c := open(t, src, g.screen, g.color)
-	if g.state == "detail" {
+	switch g.state {
+	case "detail":
 		press(t, m, c, key(term.KeyEnter))
+	case "toml":
+		press(t, m, c, key(term.KeyEnter))
+		press(t, m, c, typed("t")...)
+	case "help":
+		press(t, m, c, typed("?")...)
+	case "log":
+		press(t, m, c, typed("pujap")...)
+	case "asof":
+		c.add(10 * time.Second)
+		src.WSErr = errDenied
+		press(t, m, c, typed("r")...)
 	}
 	return m
 }
 
+// extraStates are frames of one screen only: help, a filled command log
+// with the show: footer, as of after a failed refresh, the project's TOML
+// and the stacked detail.
+var extraStates = []goldenFrame{
+	{view.ScreenWorkspaces, "help", size{120, 40}, true},
+	{view.ScreenWorkspaces, "log", size{120, 40}, true},
+	{view.ScreenWorkspaces, "asof", size{120, 40}, true},
+	{view.ScreenWorkspaces, "toml", size{120, 40}, true},
+	{view.ScreenWorkspaces, "detail", size{80, 24}, true},
+	{view.ScreenWorkspaces, "detail", size{200, 50}, true},
+}
+
 func goldenFrames() []goldenFrame {
 	var out []goldenFrame
+	for _, g := range extraStates {
+		out = append(out, g)
+		g.color = false
+		out = append(out, g)
+	}
 	for _, id := range view.Screens {
 		for _, color := range []bool{true, false} {
 			for _, st := range []string{"data", "empty", "error", "partial", "loading", "detail"} {

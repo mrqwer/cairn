@@ -694,3 +694,131 @@ func TestProjectOptionOpensDetail(t *testing.T) {
 	press(t, m, c, typed("]")...)
 	contains(t, frame(m, 80, 24), "Window logs")
 }
+
+func TestProjectDetailDrawsBoxes(t *testing.T) {
+	m, c := open(t, dataFake(), view.ScreenWorkspaces, true)
+	press(t, m, c, key(term.KeyEnter))
+	for _, sz := range []size{{80, 24}, {120, 40}, {200, 50}} {
+		b := frame(m, sz.w, sz.h)
+		if sz.h > 24 {
+			contains(t, b, "┌", "┬", "┤", "┘", "nvim", "server", "test", "running", "exited 1")
+		} else {
+			contains(t, b, "┌", "┬", "nvim", "server")
+		}
+		lacks(t, b, `id = "api"`)
+		for i, l := range lines(b) {
+			if ui.Width(l) != sz.w {
+				t.Errorf("%dx%d line %d width %d", sz.w, sz.h, i, ui.Width(l))
+			}
+		}
+	}
+	// t shows the TOML instead, and back; help and the footer name it.
+	press(t, m, c, typed("?")...)
+	contains(t, frame(m, 120, 40), view.TOMLKey+"  ", view.TOMLShowLabel)
+	press(t, m, c, key(term.KeyEsc))
+	press(t, m, c, typed("t")...)
+	b := frame(m, 120, 40)
+	contains(t, b, `id = "api"`, `key = "editor"`)
+	lacks(t, b, "┌")
+	press(t, m, c, typed("t")...)
+	contains(t, frame(m, 120, 40), "┌")
+	lacks(t, frame(m, 120, 40), `id = "api"`)
+}
+
+func TestProjectBoxesFallBackWhenNarrow(t *testing.T) {
+	f := dataFake()
+	w := workspace.Window{Key: "wide"}
+	for i := range 9 {
+		p := workspace.Pane{Title: "pane" + string(rune('a'+i)), Run: []string{"sh"}, Restart: "never"}
+		if i > 0 {
+			p.Split, p.Size = "h", 50
+		}
+		w.Panes = append(w.Panes, p)
+	}
+	f.WS.WS.Projects[0].Windows = []workspace.Window{w}
+	m, c := open(t, f, view.ScreenWorkspaces, true)
+	press(t, m, c, key(term.KeyEnter))
+	b := frame(m, 80, 24)
+	lacks(t, b, "┌")
+	contains(t, b, "panea  sh  not created · restart never")
+}
+
+func TestSplitListKeysMoveSelection(t *testing.T) {
+	m, c := open(t, dataFake(), view.ScreenWorkspaces, true)
+	press(t, m, c, key(term.KeyEnter))
+	frame(m, 120, 40)
+	e := m.Key(typed("j")[0])
+	if len(e.Loads) != 1 || e.Loads[0].Params.ID != "web" {
+		t.Fatalf("j beside the detail: %+v", e.Loads)
+	}
+	run(t, m, c, e)
+	b := frame(m, 120, 40)
+	if !strings.Contains(selected(t, b), "web") || !strings.Contains(lines(b)[4], "│ web") {
+		t.Fatalf("detail did not follow:\n%s", b.Text())
+	}
+	// J and K scroll the detail; the selection stays.
+	press(t, m, c, typed("k")...)
+	frame(m, 120, 24) // a detail longer than its pane
+	press(t, m, c, typed("JJJ")...)
+	b = frame(m, 120, 24)
+	if !strings.Contains(selected(t, b), "api") || strings.Contains(lines(b)[4], "│ api") {
+		t.Fatalf("J did not scroll the detail:\n%s", b.Text())
+	}
+	// Stacked, j scrolls the detail.
+	frame(m, 80, 24)
+	if e := m.Key(typed("j")[0]); len(e.Loads) != 0 {
+		t.Fatalf("stacked j loaded %+v", e.Loads)
+	}
+}
+
+func TestNowLineLoadingBeforeSet(t *testing.T) {
+	c := &clock{t: t0}
+	m := tui.New(dataFake(), tui.Options{Start: view.ScreenSettings, Color: true, Now: c.now})
+	b := frame(m, 120, 40)
+	if l := lines(b)[1]; strings.TrimSpace(l) != view.NowLoading {
+		t.Fatalf("now %q", l)
+	}
+	if st := strings.Split(b.StyleLayer(), "\n")[1]; strings.ContainsAny(st, "gyRB") {
+		t.Fatalf("now style %q", st)
+	}
+	m.SetNow(view.Now{})
+	contains(t, frame(m, 120, 40), "all quiet")
+}
+
+func TestNoColourMeaningIsWords(t *testing.T) {
+	m, c := open(t, dataFake(), view.ScreenWorkspaces, false)
+	press(t, m, c, typed("j")...)
+	if l := lines(frame(m, 120, 40))[39]; !strings.Contains(l, "a Apply "+view.NotAvailable) {
+		t.Fatalf("disabled key without a mark: %q", l)
+	}
+	p, _ := open(t, partialFake(), view.ScreenWorkspaces, false)
+	contains(t, frame(p, 120, 40), "● warn  tmux not found")
+}
+
+func TestFilterLineShowsCursorEnd(t *testing.T) {
+	m, c := open(t, dataFake(), view.ScreenWorkspaces, true)
+	long := strings.Repeat("abcdefghij", 15) + "XYZ"
+	press(t, m, c, typed("/"+long)...)
+	b := frame(m, 80, 24)
+	last := lines(b)[23]
+	if !strings.Contains(last, "XYZ") || ui.Width(last) != 80 {
+		t.Fatalf("filter line %q", last)
+	}
+	if st := strings.Split(b.StyleLayer(), "\n")[23]; !strings.Contains(st, "r") {
+		t.Fatalf("no cursor: %q", st)
+	}
+}
+
+func TestPanicKeepsStackOffScreen(t *testing.T) {
+	c := &clock{t: t0}
+	m := newModel(panicSource{dataFake()}, c, view.ScreenWorkspaces, true)
+	req := m.Init().Loads[0]
+	_, err := m.Fetch(context.Background(), req, nil)
+	if err == nil || !strings.Contains(err.Error(), "goroutine") {
+		t.Fatalf("no stack in %v", err)
+	}
+	m.Loaded(req, view.Screen{}, err, c.now())
+	b := frame(m, 120, 40)
+	contains(t, b, "boom")
+	lacks(t, b, "goroutine")
+}

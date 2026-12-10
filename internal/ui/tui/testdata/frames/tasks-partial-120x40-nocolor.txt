@@ -3,7 +3,7 @@
  Tasks  Every AI agent session is a task with its own window, branch and history. After a reboot you resume it, you do… 
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
  Tasks · Conversations · Usage                                                                                          
- tmux not found  fix: install tmux, then: cairn doctor workspace                                                        
+ ● warn  tmux not found  fix: install tmux, then: cairn doctor workspace                                                
  TASK          STATE                                                                                                    
 ▌Fix login     ● waiting for you                                                                                        
 ▌  claude · api · worktree · 2 min ago                                                                                  

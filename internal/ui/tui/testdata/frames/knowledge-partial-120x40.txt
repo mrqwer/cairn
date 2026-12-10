@@ -3,7 +3,7 @@
  Knowledge  Plain Markdown notes written when work finishes. Each note points at the code it describes and is flagged … 
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
  all · decision · runbook · how-to · record · incident · note                                                           
- cannot check which notes are stale: git not found  fix: cairn doctor knowledge                                         
+ ● warn  cannot check which notes are stale: git not found  fix: cairn doctor knowledge                                 
  NOTE                                                                                                                   
 ▌Pool sizing                                                                                                            
 ▌  decision · api                                                                                                       
@@ -44,7 +44,7 @@
 .bbbbbbbbb..ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.
 .dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.
 .bbbddd........ddd.......ddd......ddd......ddd........ddd...............................................................
-.yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy..ddddddddddddddddddddddddddd.........................................
+.yyyyyyyy...................................................ddddddddddddddddddddddddddd.................................
 .dddd...................................................................................................................
 brrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr.
 brrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr.

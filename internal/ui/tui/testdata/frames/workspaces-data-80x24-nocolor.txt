@@ -3,7 +3,7 @@
  Workspaces  One project is one tmux session, described in one small file.      
  ────────────────────────────────────────────────────────────────────────────── 
  PROJECT  SESSION  LAYOUT              STATE                                    
-▌api      api      2 windows, 3 panes  ● 2 to apply                             
+▌api      api      2 windows, 4 panes  ● 2 to apply                             
 ▌  /src/api                                                                     
  web      web      1 window, 1 pane    ● in sync                                
    /src/web                                                                     

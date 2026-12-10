@@ -2,7 +2,7 @@
  1 waiting for you · 1 working · 1 project to apply                                                                     
  History  Every config change is recorded. Undo restores the file as it was. Undo changes config only; run apply after… 
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
- cannot tell which undo gives approvals back: history.jsonl: line 3 unreadable  fix: cairn history                      
+ ● warn  cannot tell which undo gives approvals back: history.jsonl: line 3 unreadable  fix: cairn history              
  TIME       CHANGE                                                                                                      
 ▌4 min ago  config untrust mcp.srv  ● latest                                                                            
 ▌  config untrust                                                                                                       
@@ -43,7 +43,7 @@
 .yyyyyyyyyyyyyyyyydddBBBBBBBBBdddyyyyyyyyyyyyyyyyyy.....................................................................
 .bbbbbbb..ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.
 .dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.
-.yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy..dddddddddddddddddd......................
+.yyyyyyyy...............................................................................dddddddddddddddddd..............
 .dddd.......dddddd......................................................................................................
 brrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr.
 brrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr.

@@ -36,8 +36,11 @@ func (m *Model) helpLines() []line {
 		}
 		out = append(out, row(k.Key, k.Label, cmd))
 	}
-	if len(acts) > 0 {
+	if len(acts) > 0 || len(m.viewKeys()) > 0 {
 		out = append(out, line{}, line{{view.HelpScreenKeys, bold}})
+		for _, k := range m.viewKeys() {
+			out = append(out, row(k.Key, k.Label, ""))
+		}
 		for _, a := range acts {
 			cmd := clean(a.Command())
 			if a.Disabled != "" {
