@@ -460,8 +460,9 @@ func TestHandoffSuspendsAndResumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The child starts on a fresh line, the prompt after its output.
-	if want := "\r\n\r\n" + view.PressAnyKey + " "; string(b) != want {
+	// The child starts on a cleared screen (an earlier handoff's output
+	// is gone), the prompt after its output.
+	if want := "\x1b[H\x1b[2J\r\n" + view.PressAnyKey + " "; string(b) != want {
 		t.Fatalf("tty got %q, want %q", b, want)
 	}
 	h.t.press("q")

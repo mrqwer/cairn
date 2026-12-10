@@ -559,7 +559,9 @@ func (a *app) handoff(argv []string) error {
 		}()
 		tty := a.t.TTY()
 		if tty != nil {
-			_, _ = tty.WriteString("\r\n") // after whatever the main screen last held
+			// Home and clear: the child starts on an empty screen, not
+			// below what an earlier handoff left on the main screen.
+			_, _ = tty.WriteString("\x1b[H\x1b[2J")
 		}
 		res.code, res.err = a.r.Handoff(argv, tty)
 		ended = true
