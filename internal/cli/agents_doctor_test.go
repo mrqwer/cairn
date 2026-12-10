@@ -11,6 +11,7 @@ import (
 	agentsdoctor "github.com/mrqwer/cairn/internal/agents/doctor"
 	"github.com/mrqwer/cairn/internal/agents/testtool"
 	"github.com/mrqwer/cairn/internal/doctor"
+	"github.com/mrqwer/cairn/internal/view"
 )
 
 const doctorHelp = `Usage: probe [options]
@@ -156,11 +157,11 @@ func TestDoctorAgentsScope(t *testing.T) {
 	if exitCode(err) != 2 {
 		t.Fatalf("a failing probe is critical in cairn doctor: %v\n%s", err, out)
 	}
-	var rs []jsonResult
+	var rs []view.DoctorResult
 	if err := json.Unmarshal([]byte(out), &rs); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	got := map[string]jsonResult{}
+	got := map[string]view.DoctorResult{}
 	for _, r := range rs {
 		got[r.ID] = r
 	}

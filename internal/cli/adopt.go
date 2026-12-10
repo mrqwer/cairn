@@ -242,14 +242,14 @@ func adoptPlan(ctx context.Context, w io.Writer, drv wsDriver, id string) error 
 	if err != nil {
 		return err
 	}
-	if _, err := ws.requireProject(id); err != nil {
+	if _, err := ws.RequireProject(id); err != nil {
 		return err
 	}
 	snap, err := drv.Snapshot(ctx)
 	if err != nil {
 		return err
 	}
-	renderPlan(w, reconcile.Plan(ws.projects, snap, reconcile.Options{Only: id, PaneIdle: drv.PaneIdle}))
+	renderPlan(w, reconcile.Plan(ws.Projects, snap, reconcile.Options{Only: id, PaneIdle: drv.PaneIdle}))
 	return nil
 }
 
@@ -281,11 +281,11 @@ func adoptRelease(cmd *cobra.Command, id string) error {
 	if err != nil {
 		return err
 	}
-	p, ok := ws.project(id)
+	p, ok := ws.Project(id)
 	if !ok {
 		return nil
 	}
-	path := projectFile(ws.dirs, id)
+	path := projectFile(ws.Dirs, id)
 	for _, s := range live {
 		if s.Name == p.Session {
 			_, _ = fmt.Fprintf(out, "the project config stays (%s); while the live session keeps the name %q, cairn plan reports a name clash\n",

@@ -25,6 +25,7 @@ import (
 	"github.com/mrqwer/cairn/internal/knowledge"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -75,6 +76,9 @@ var (
 		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 		return c.Run()
 	}
+	// attachTTY reports whether tmux attach can take over this process's
+	// terminal: stdin is one.
+	attachTTY = func() bool { return isTerminal(os.Stdin) }
 	// interactive reports whether answers can be read from in (a terminal).
 	interactive = func(in io.Reader) bool {
 		f, ok := in.(*os.File)
@@ -103,50 +107,17 @@ func socketName(cmd *cobra.Command) string {
 	return os.Getenv("CAIRN_TMUX_SOCKET")
 }
 
-// wsState is the loaded workspace configuration. Projects holds every file
-// that loaded and validated (defaulted); LoadErrs the files that did not.
-type wsState struct {
-	dirs     xdg.Dirs
-	projects []workspace.Project
-	loadErrs []workspace.LoadError
-}
+// wsState is the loaded workspace configuration (view.Workspace).
+type wsState = view.Workspace
 
 // loadWorkspace resolves the XDG dirs and loads every project file. A broken
-// file is reported in loadErrs; the other projects stay usable.
+// file is reported in LoadErrs; the other projects stay usable.
 func loadWorkspace() (*wsState, error) {
-	dirs, err := xdg.Resolve(os.Getenv)
+	e, err := baseEnv()
 	if err != nil {
 		return nil, err
 	}
-	ps, lerrs, err := workspace.Load(wsRoot, dirs)
-	if err != nil {
-		return nil, err
-	}
-	return &wsState{dirs: dirs, projects: ps, loadErrs: lerrs}, nil
-}
-
-// project returns the loaded project id.
-func (ws *wsState) project(id string) (workspace.Project, bool) {
-	for _, p := range ws.projects {
-		if p.ID == id {
-			return p, true
-		}
-	}
-	return workspace.Project{}, false
-}
-
-// requireProject returns project id or an error explaining why it is not
-// usable (a broken file, or no such project).
-func (ws *wsState) requireProject(id string) (workspace.Project, error) {
-	if p, ok := ws.project(id); ok {
-		return p, nil
-	}
-	for _, le := range ws.loadErrs {
-		if filepath.Base(le.File) == id+".toml" {
-			return workspace.Project{}, fmt.Errorf("project %s cannot be loaded: %w", id, le)
-		}
-	}
-	return workspace.Project{}, fmt.Errorf("project %q is not in the config; create it with: cairn project add %s --root <dir>", id, id)
+	return view.LoadWorkspace(e)
 }
 
 // printLoadErrors warns about project files that could not be loaded.
@@ -168,14 +139,7 @@ func projectsDir(d xdg.Dirs) string { return filepath.Join(d.Config, "projects")
 func projectFile(d xdg.Dirs, id string) string { return filepath.Join(projectsDir(d), id+".toml") }
 
 // checkID applies the project id slug rule before any path is built from id.
-func checkID(id string) error {
-	for _, fe := range (workspace.Project{ID: id}).Validate() {
-		if fe.Key == "id" {
-			return fmt.Errorf("invalid project id: %s", fe.Msg)
-		}
-	}
-	return nil
-}
+func checkID(id string) error { return view.CheckID(id) }
 
 // historyLockWait bounds how long undo and restore wait for each writer
 // lock (a seam for tests).
@@ -215,6 +179,7 @@ func historyStoreCtx(ctx context.Context, d xdg.Dirs) history.Store {
 	// take the confighub lock, then the knowledge lock (the fixed order; both
 	// with a bounded wait) and release them in reverse.
 	h := history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots, Confined: kroots,
+		Origin:    view.OriginFromEnv(os.Getenv),
 		KindRoots: map[string]history.RootsFunc{"config.": func() ([]string, error) { return hubBasesFn(d) }},
 		Lock: func() (func(), error) {
 			releaseHub, err := confighub.WriterLockCtx(ctx, d, historyLockWait)()
@@ -263,7 +228,7 @@ func hubHistoryEnv(d xdg.Dirs) (confighub.Env, []confighub.Descriptor, error) {
 	var hints []string
 	e := confighub.Env{XDG: d, Getenv: os.Getenv, LookPath: hubLookPath, Now: time.Now}
 	if cfg, _, err := config.Load(wsRoot, d, os.Getenv); err == nil {
-		e.Profile, e.Tools, e.FollowRoots = cfg.Profile, cfg.Confighub.Tools, hubFollowRoots(cfg, d)
+		e.Profile, e.Tools, e.FollowRoots = cfg.Profile, cfg.Confighub.Tools, view.HubFollowRoots(cfg, d)
 	}
 	ps, lerrs, err := workspace.Load(wsRoot, d)
 	if err != nil {

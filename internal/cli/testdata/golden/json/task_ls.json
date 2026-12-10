@@ -1,0 +1,28 @@
+[
+  {
+    "id": "01JT0000000000000000000FIX",
+    "title": "Fix login",
+    "slug": "fix-login",
+    "project": "demo",
+    "status": "open",
+    "isolation": "worktree",
+    "repo": "<TMP>/src/demo",
+    "branch": "task/fix-login",
+    "worktree": "<TMP>/worktrees/demo/fix-login",
+    "conversations": 1,
+    "created_at": "2026-11-02T08:30:00Z"
+  },
+  {
+    "id": "01JT000000000000000000DOCS",
+    "title": "Docs",
+    "slug": "docs",
+    "project": "demo",
+    "status": "review",
+    "isolation": "here",
+    "repo": "<TMP>/src/demo",
+    "branch": "task/docs",
+    "worktree": "",
+    "conversations": 0,
+    "created_at": "2026-11-02T07:30:00Z"
+  }
+]

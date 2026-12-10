@@ -1,0 +1,657 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/agents/task"
+	"github.com/mrqwer/cairn/internal/config"
+	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/internal/detect"
+	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/plan"
+	"github.com/mrqwer/cairn/internal/tmux"
+	"github.com/mrqwer/cairn/internal/workspace"
+)
+
+// The JSON golden corpus (U0 gate): every --json output of the CLI, captured
+// before the read models move to internal/view. A golden file is never
+// edited by hand; later tasks only add cases.
+
+var update = flag.Bool("update", false, "rewrite golden files")
+
+const goldenJSONDir = "testdata/golden/json"
+
+// jsonT0 is the fixed time of every record the fixture writes.
+var jsonT0 = time.Date(2026, 11, 2, 9, 30, 0, 0, time.UTC)
+
+// jsonFix is the reference home of the golden corpus.
+type jsonFix struct {
+	dir  string // HOME and the root of every fixture path
+	fd   *fakeDriver
+	kb   string // knowledge root
+	demo string // project demo's root
+}
+
+// Conversation ids of the fixture.
+const (
+	jsonConvWaiting  = "01JW00000000000000000000W1"
+	jsonConvWorking  = "01JW00000000000000000000R1"
+	jsonConvArchived = "01JW00000000000000000000A1"
+	jsonConvImported = "01JW00000000000000000000I1"
+)
+
+// Note ids of the fixture.
+const (
+	jsonNoteDecision = "01JDQ8ABCDEFGHJKMNPQRSTV01"
+	jsonNoteUnknown  = "01JDQ8ABCDEFGHJKMNPQRSTV02"
+)
+
+const jsonHub = `version = 1
+
+[context.base]
+tools = ["claude"]
+
+[mcp.srv]
+command = "srv-mcp"
+args = ["stdio"]
+env = { SRV_TOKEN = { env = "SRV_TOKEN" } }
+tools = ["codex"]
+`
+
+// jsonFixture builds the reference home: a live session demo (one dead
+// pane, one extra pane) beside an unmanaged session scratch; projects demo
+// (active), old (archived) and broken.toml (a load error); conversations
+// waiting, working with risk and archived; tasks fix-login (open, worktree)
+// and docs (review); a knowledge root with three notes, one with an
+// unknown anchor; a hub with context.base and an untrusted mcp.srv; a faked
+// ccusage.
+func jsonFixture(t *testing.T) *jsonFix {
+	t.Helper()
+	dir, fd := wsTestEnv(t)
+	f := &jsonFix{dir: dir, fd: fd, kb: filepath.Join(dir, "data/cairn/knowledge"), demo: filepath.Join(dir, "src/demo")}
+	for _, k := range []string{"CAIRN_ORIGIN", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "EDITOR", "VISUAL", "NO_COLOR"} {
+		t.Setenv(k, "")
+		_ = os.Unsetenv(k)
+	}
+	setTTY(t, false)
+	// File times (a foreign note's created/updated) print in local time.
+	// Swapping the global time.Local is safe only because no test in
+	// internal/cli calls t.Parallel; one that did would race with this.
+	oldLocal := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = oldLocal })
+
+	// Seams: no real tool, tmux server, systemctl or ccusage is reached.
+	oldExe, oldHubLook, oldUsageLook, oldUsageRun := exePath, hubLookPath, usageLookPath, usageRunner
+	oldClient, oldRunner, oldInteractive := newTmuxClient, hostRunner, interactive
+	t.Cleanup(func() {
+		exePath, hubLookPath, usageLookPath, usageRunner = oldExe, oldHubLook, oldUsageLook, oldUsageRun
+		newTmuxClient, hostRunner, interactive = oldClient, oldRunner, oldInteractive
+	})
+	exePath = func() (string, error) { return testSelf, nil }
+	t.Cleanup(confighub.SetCairnPathForTest(func() (string, error) { return testSelf, nil }))
+	hubLookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+	usageLookPath = func(string) (string, error) { return "/usr/bin/ccusage", nil }
+	usageRunner = &execx.FakeRunner{Responses: map[string]execx.Response{
+		"/usr/bin/ccusage session --id " + nativeUUID(1) + " --json --offline": {
+			Out: []byte(`{"sessionId":"` + nativeUUID(1) + `","totalTokens":1200,"totalCost":0.75}`)},
+		"/usr/bin/ccusage session --id " + nativeUUID(2) + " --json --offline": {
+			Out: []byte(`{"sessionId":"` + nativeUUID(2) + `","totalTokens":300,"totalCost":0.25}`)},
+	}}
+	ro := &roRunner{version: "3.4"}
+	newTmuxClient = func(socket string) tmux.Client { return tmux.Client{R: ro, Socket: socket} }
+	hostRunner = ro
+	interactive = func(io.Reader) bool { return false }
+
+	// Tool directories the hub renders into.
+	for _, d := range []string{".claude", ".codex", ".gemini/config", ".gemini/antigravity-cli"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Projects.
+	if err := os.MkdirAll(f.demo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	addProject(t, "demo", f.demo)
+	addProject(t, "old", f.demo)
+	mustRun(t, "", "project", "archive", "old")
+	writeFile(t, filepath.Join(dir, "config/cairn/projects/broken.toml"), "id = \"broken\"\nroot = [\n")
+
+	// tmux: session demo with its pane dead and an extra pane, and an
+	// unmanaged session scratch.
+	fd.sessions = []*fSession{
+		{id: "$1", name: "demo", key: "demo", windows: []*fWindow{{id: "@1", key: "demo/main", name: "main", panes: []*fPane{
+			{id: "%1", key: "demo/main/1", pid: 101, dead: true, cmd: "sh"},
+			{id: "%2", key: "demo/main/9", pid: 102, cmd: "sh"},
+		}}}},
+		{id: "$2", name: "scratch", windows: []*fWindow{{id: "@2", name: "zsh", panes: []*fPane{
+			{id: "%3", pid: 103, cmd: "zsh"},
+		}}}},
+	}
+
+	// Conversations, with fixed timestamps.
+	s := testStore(dir)
+	arch := jsonT0.Add(-24 * time.Hour)
+	putLive(t, s, conv.Conversation{ID: jsonConvWaiting, Tool: "claude", NativeID: nativeUUID(1), Name: "fix login",
+		Project: "demo", Task: "01JT0000000000000000000FIX", Cwd: f.demo, State: conv.StateWaiting,
+		StateSource: "hook", WaitingReason: "permission: Bash", LastActivityAt: jsonT0, CreatedAt: jsonT0.Add(-time.Hour)}, true)
+	putLive(t, s, conv.Conversation{ID: jsonConvWorking, Tool: "claude", NativeID: nativeUUID(2), Name: "docs pass",
+		Project: "demo", Tags: []string{"docs"}, Cwd: f.demo, Risk: true, Profile: "yolo", State: conv.StateWorking,
+		StateSource: "hook", LastActivityAt: jsonT0.Add(-time.Minute), CreatedAt: jsonT0.Add(-2 * time.Hour)}, true)
+	putLive(t, s, conv.Conversation{ID: jsonConvArchived, Tool: "codex", NativeID: nativeUUID(3), Name: "spike",
+		Project: "demo", Cwd: f.demo, State: conv.StateStopped, LastActivityAt: arch, CreatedAt: arch.Add(-time.Hour),
+		ArchivedAt: &arch}, false)
+	writeClaudeTranscript(t, dir, nativeUUID(1), f.demo, jsonT0.Add(-time.Hour), "fix the login flow", "the session cookie expires early")
+	writeClaudeTranscript(t, dir, nativeUUID(2), f.demo, jsonT0.Add(-2*time.Hour), "write the docs", "docs written")
+	writeClaudeTranscript(t, dir, nativeUUID(4), filepath.Join(f.demo, "sub"), jsonT0.Add(-3*time.Hour), "an old login question", "answered")
+
+	writeFile(t, filepath.Join(dir, "config/cairn/agents/profiles.toml"),
+		"[profiles.careful]\nmodel = \"opus\"\neffort = \"high\"\n\n[profiles.yolo]\npermission_mode = \"bypassPermissions\"\n")
+
+	// Tasks.
+	for _, tk := range []task.Task{
+		{ID: "01JT0000000000000000000FIX", Title: "Fix login", Slug: "fix-login", Project: "demo", Isolation: task.IsolationWorktree,
+			Status: task.StatusOpen, CreatedAt: jsonT0.Add(-time.Hour), Repos: []task.Repo{{Repo: f.demo, Base: "main",
+				BaseCommit: strings.Repeat("a", 40), Branch: "task/fix-login", Worktree: filepath.Join(dir, "worktrees/demo/fix-login")}}},
+		{ID: "01JT000000000000000000DOCS", Title: "Docs", Slug: "docs", Project: "demo", Isolation: task.IsolationHere,
+			Status: task.StatusReview, CreatedAt: jsonT0.Add(-2 * time.Hour), Repos: []task.Repo{{Repo: f.demo, Base: "main",
+				BaseCommit: strings.Repeat("b", 40), Branch: "task/docs"}}},
+	} {
+		b, err := tk.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, task.Path(testDirs(t), tk.ID), string(b))
+	}
+
+	// Knowledge: a managed decision, a foreign note, and a managed note
+	// whose anchor cannot be checked (demo is not a git repository).
+	kbPut(t, f.kb, "demo/pool.md", "---\ncairn: 1\nid: "+jsonNoteDecision+"\ntitle: Pool size\ntype: decision\nproject: demo\n"+
+		"tags: [db]\ncreated: 2026-11-01T09:00:00Z\nupdated: 2026-11-01T09:00:00Z\n---\nKeep the login pool at eight.\n")
+	kbPut(t, f.kb, "foreign.md", "# Foreign note\nlogin needle text\n")
+	if err := os.Chtimes(filepath.Join(f.kb, "foreign.md"), jsonT0, jsonT0); err != nil {
+		t.Fatal(err)
+	}
+	kbPut(t, f.kb, "demo/anchored.md", "---\ncairn: 1\nid: "+jsonNoteUnknown+"\ntitle: Anchored\ntype: fact\nproject: demo\n"+
+		"anchors:\n  - demo:main.go at="+strings.Repeat("c", 40)+" obj="+strings.Repeat("d", 40)+"\n"+
+		"created: 2026-11-01T10:00:00Z\nupdated: 2026-11-01T10:00:00Z\n---\nmain.go starts the login server.\n")
+
+	// Config hub.
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), jsonHub)
+	hubPut(t, filepath.Join(hubDir(dir), "context", "base.md"), "Base\n")
+	hubPut(t, filepath.Join(dir, ".claude", "CLAUDE.md"), "mine\n")
+	hubPut(t, filepath.Join(dir, ".codex", "config.toml"), "[mcp_servers.fs]\ncommand = \"fs-mcp\"\n")
+	return f
+}
+
+type jsonCase struct {
+	name  string
+	args  []string
+	setup func(t *testing.T, f *jsonFix)
+	stdin string
+	tty   bool
+}
+
+// volatile lists, per case, the JSON pointers of run-time values (a "*"
+// segment matches any key or index). Reviewed with the corpus: only
+// timestamps and ids made at run time, nothing else.
+var volatile = map[string][]string{
+	// The id of a record import would create is new on every run.
+	"agents_import": {"/created/*/id"},
+	// The approval hash covers the rendering's target path, which is under
+	// the fixture's temp root: it differs on every run.
+	"config_trust_ls": {"/*/hash"},
+	// History events are stamped with the time they were recorded.
+	"history":      {"/events/*/ts"},
+	"history_show": {"/ts"},
+}
+
+func jsonCases() []jsonCase {
+	trusted := func(t *testing.T, f *jsonFix) {
+		t.Helper()
+		trustViaCLI(t, "mcp.srv")
+	}
+	applied := func(t *testing.T, f *jsonFix) {
+		t.Helper()
+		trusted(t, f)
+		mustRun(t, "", "config", "apply", "--yes")
+	}
+	return []jsonCase{
+		// Reads.
+		{name: "status", args: []string{"status", "--json"}},
+		{name: "plan", args: []string{"plan", "--json"}},
+		{name: "plan_demo", args: []string{"plan", "demo", "--json"}},
+		{name: "agents_ls", args: []string{"agents", "ls", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			// The working conversation is bound to an agent pane of demo,
+			// so its pane is not empty.
+			file := filepath.Join(f.dir, "config/cairn/projects/demo.toml")
+			p, err := workspace.Decode([]byte(readFile(t, file)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.AddAgentPane(jsonConvWorking)
+			b, err := workspace.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, file, string(b))
+		}},
+		{name: "agents_ls_archived", args: []string{"agents", "ls", "--archived", "--json"}},
+		{name: "agents_find", args: []string{"agents", "find", "login", "--archived", "--json"}},
+		{name: "agents_import", args: []string{"agents", "import", "--dry-run", "--json"}},
+		{name: "agents_doctor", args: []string{"agents", "doctor", "--json"}},
+		{name: "agents_profile_ls", args: []string{"agents", "profile", "ls", "--json"}},
+		{name: "agents_usage_by_project", args: []string{"agents", "usage", "--by", "project", "--json"}},
+		{name: "task_ls", args: []string{"task", "ls", "--json"}},
+		{name: "knowledge_find", args: []string{"knowledge", "find", "login", "--json"}},
+		{name: "knowledge_ls", args: []string{"knowledge", "ls", "--json"}},
+		{name: "knowledge_show", args: []string{"knowledge", "show", "demo/pool", "--json"}},
+		{name: "knowledge_status", args: []string{"knowledge", "status", "--json"}},
+		{name: "config_show", args: []string{"config", "show", "--json"}},
+		{name: "config_status", args: []string{"config", "status", "--json"}},
+		{name: "config_diff", args: []string{"config", "diff", "--json"}},
+		{name: "config_apply_dry_run", args: []string{"config", "apply", "--dry-run", "--json"}},
+		{name: "config_trust_ls", args: []string{"config", "trust", "ls", "--json"}, setup: trusted},
+		{name: "config_adopt_scan", args: []string{"config", "adopt", "--json"}},
+		{name: "config_drift", args: []string{"config", "drift", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			// Codex's user AGENTS.md is off by default: enable it so
+			// context.base is shared by two tools, then change one by hand.
+			desc := readFile(t, filepath.Join("..", "confighub", "targets", "codex.toml"))
+			hubPut(t, filepath.Join(hubDir(f.dir), "targets", "codex.toml"), strings.Replace(desc,
+				"context_max_bytes = 32768\nenabled = false", "context_max_bytes = 32768\nenabled = true", 1))
+			hubPut(t, filepath.Join(hubDir(f.dir), "hub.toml"), strings.Replace(jsonHub,
+				"[context.base]\ntools = [\"claude\"]", "[context.base]\ntools = [\"claude\", \"codex\"]", 1))
+			applied(t, f)
+			md := filepath.Join(f.dir, ".claude", "CLAUDE.md")
+			hubPut(t, md, strings.Replace(readFile(t, md), "Base", "Base by hand", 1))
+		}},
+		{name: "config_doctor", args: []string{"config", "doctor", "--json"}},
+		{name: "doctor_workspace", args: []string{"doctor", "workspace", "--json"}},
+		{name: "doctor_knowledge", args: []string{"doctor", "knowledge", "--json"}},
+		{name: "doctor_confighub", args: []string{"doctor", "confighub", "--json"}},
+		{name: "history", args: []string{"history", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			// An undo made from the terminal UI: the archive of old is
+			// undone and the undo event carries its origin.
+			t.Setenv("CAIRN_ORIGIN", "tui")
+			mustRun(t, "", "undo")
+			_ = os.Unsetenv("CAIRN_ORIGIN")
+		}},
+		{name: "history_show", args: []string{"history", "show", "000003", "--json"}},
+		{name: "host_plan", args: []string{"host", "plan", "--json"}, setup: jsonHostStubs},
+		{name: "project_ls", args: []string{"project", "ls", "--all", "--json"}},
+		{name: "capture_list", args: []string{"capture", "--list", "--json"}},
+		{name: "tmux_service_status", args: []string{"tmux", "service", "status", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			writeFile(t, filepath.Join(f.dir, "config/systemd/user/cairn-tmux.service"), "[Unit]\n")
+		}},
+		{name: "agents_show", args: []string{"agents", "show", "fix login", "--json"}},
+		{name: "config_trust_preview", args: []string{"config", "trust", "mcp.srv", "--preview", "--json"}},
+		{name: "task_finish_dry_run_merge", args: []string{"task", "finish", "fix-login", "--merge", "--dry-run", "--json"}, setup: jsonGitTask},
+		{name: "config_explain_all", args: []string{"config", "explain", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			writeFile(t, filepath.Join(f.dir, "config/cairn/cairn.toml"), "[tasks]\nbranch_prefix = \"wip/\"\n")
+		}},
+		// Writes, each in its own fixture.
+		{name: "config_apply_yes", args: []string{"config", "apply", "--yes", "--json"}},
+		{name: "config_rm", args: []string{"config", "rm", "context.base", "--yes", "--json"}, setup: applied},
+		{name: "config_release", args: []string{"config", "release", "context.base", "--yes", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			// A second context item shares CLAUDE.md with context.base, so
+			// the release warns. Release never writes or skips a file: its
+			// written and skipped are always empty (apply_yes covers them).
+			hubPut(t, filepath.Join(hubDir(f.dir), "hub.toml"), jsonHub+"\n[context.extra]\ntools = [\"claude\"]\n")
+			hubPut(t, filepath.Join(hubDir(f.dir), "context", "extra.md"), "Extra\n")
+			applied(t, f)
+		}},
+		{name: "config_untrust", args: []string{"config", "untrust", "mcp.srv", "--json"}, setup: trusted},
+		{name: "config_trust", args: []string{"config", "trust", "mcp.srv", "--json"}, stdin: "y\n", tty: true, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			// mcp.srv renders for agy too; codex's rendering is approved
+			// first, so the run approves agy's and lists codex's as already.
+			hubPut(t, filepath.Join(hubDir(f.dir), "hub.toml"), strings.Replace(jsonHub,
+				"tools = [\"codex\"]", "tools = [\"agy\", \"codex\"]", 1))
+			setTTY(t, true)
+			if out, err := runHost(t, "y\n", "config", "trust", "mcp.srv", "--tool", "codex"); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+		}},
+		{name: "config_adopt_items_yes", args: []string{"config", "adopt", "--item", "codex:mcp.fs", "--yes", "--json"}},
+		{name: "knowledge_add", args: []string{"knowledge", "add", "Retry budget", "--project", "demo", "--type", "decision",
+			"--text-file", "-", "--json"}, stdin: "Three retries, then fail.\n"},
+		{name: "knowledge_edit", args: []string{"knowledge", "edit", "foreign", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			fakeEditor(t, func(p string) error { return os.WriteFile(p, []byte("# Foreign note\nedited\n"), 0o644) })
+		}},
+		{name: "knowledge_rm_yes", args: []string{"knowledge", "rm", "foreign", "--yes", "--json"}},
+		{name: "knowledge_adopt_yes", args: []string{"knowledge", "adopt", "foreign", "--yes", "--json"}},
+		{name: "knowledge_confirm", args: []string{"knowledge", "confirm", "demo/anchored", "--json"}},
+		{name: "knowledge_archive", args: []string{"knowledge", "archive", "demo/pool", "--json"}},
+		{name: "knowledge_unarchive", args: []string{"knowledge", "unarchive", "demo/pool", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			mustRun(t, "", "knowledge", "archive", "demo/pool")
+		}},
+	}
+}
+
+// jsonGitTask makes demo a git repository (fixed author, dates and
+// default branch, so commit ids are stable) with task fix-login's branch
+// and worktree: one commit on the branch, one uncommitted file.
+func jsonGitTask(t *testing.T, f *jsonFix) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	gc := filepath.Join(f.dir, "gitconfig")
+	writeFile(t, gc, "[init]\n\tdefaultBranch = main\n")
+	when := jsonT0.Format(time.RFC3339)
+	for k, v := range map[string]string{
+		"GIT_CONFIG_GLOBAL": gc, "GIT_CONFIG_NOSYSTEM": "1",
+		"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_AUTHOR_DATE": when,
+		"GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_COMMITTER_DATE": when,
+	} {
+		t.Setenv(k, v)
+	}
+	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
+		t.Setenv(k, "")
+		_ = os.Unsetenv(k)
+	}
+	git(t, f.demo, "init", "-q", "-b", "main")
+	writeFile(t, filepath.Join(f.demo, "README"), "demo\n")
+	git(t, f.demo, "add", "README")
+	git(t, f.demo, "commit", "-q", "-m", "init")
+	base := git(t, f.demo, "rev-parse", "HEAD")
+	wt := filepath.Join(f.dir, "worktrees/demo/fix-login")
+	git(t, f.demo, "worktree", "add", "-q", "-b", "task/fix-login", wt)
+	writeFile(t, filepath.Join(wt, "login.go"), "package login\n")
+	git(t, wt, "add", "login.go")
+	git(t, wt, "commit", "-q", "-m", "fix the login flow")
+	writeFile(t, filepath.Join(wt, "notes.md"), "draft\n")
+	ts := loadTaskFiles(t)
+	for _, tk := range ts {
+		if tk.Slug != "fix-login" {
+			continue
+		}
+		tk.Repos[0].BaseCommit = base
+		b, err := tk.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, task.Path(testDirs(t), tk.ID), string(b))
+	}
+}
+
+// jsonHostStubs pins the host seams for host plan: a detected GNOME
+// desktop, one user unit, one root drop-in, an empty system root and the
+// binary below the fixture, and no ownership check.
+func jsonHostStubs(t *testing.T, f *jsonFix) {
+	t.Helper()
+	oldDesired, oldCheck, oldDetect, oldBuilder, oldRoot := hostDesired, checkSelf, detectSystem, plan.RootBuilder, sysRoot
+	t.Cleanup(func() {
+		hostDesired, checkSelf, detectSystem, plan.RootBuilder, sysRoot = oldDesired, oldCheck, oldDetect, oldBuilder, oldRoot
+	})
+	sysRoot = fsx.Root{Dir: filepath.Join(f.dir, "sysroot")}
+	if err := os.MkdirAll(sysRoot.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	detectSystem = func(context.Context) (detect.System, error) { return detect.System{Desktop: "gnome"}, nil }
+	target := filepath.Join(f.dir, "config/systemd/user/cairn-test.service")
+	hostDesired = func(context.Context, *config.Config, detect.System, string) ([]plan.Action, error) {
+		return []plan.Action{{Kind: plan.WriteFile, Path: target, Content: []byte("[Unit]\nDescription=test\n"), Reason: "test unit"}}, nil
+	}
+	plan.RootBuilder = func(string, config.Host, detect.System, string) ([]plan.Action, error) {
+		return []plan.Action{{Kind: plan.WriteFile, Path: "/etc/systemd/sleep.conf.d/50-cairn.conf", Content: []byte("cairn test\n"), NeedsRoot: true}}, nil
+	}
+	checkSelf = func(fsx.Root, string) error { return nil }
+	// host resolves its own binary: a real file below the fixture (the
+	// fixture's exePath is restored by jsonFixture).
+	self := filepath.Join(f.dir, "bin", "cairn")
+	writeFile(t, self, "")
+	exePath = func() (string, error) { return self, nil }
+}
+
+func TestJSONGolden(t *testing.T) {
+	for _, c := range jsonCases() {
+		t.Run(c.name, func(t *testing.T) {
+			f := jsonFixture(t)
+			if c.setup != nil {
+				c.setup(t, f)
+			}
+			setTTY(t, c.tty)
+			cmd := NewRootCmd()
+			var o, e bytes.Buffer
+			cmd.SetOut(&o)
+			cmd.SetErr(&e)
+			cmd.SetIn(strings.NewReader(c.stdin))
+			cmd.SetArgs(c.args)
+			err := cmd.Execute()
+			code := 0
+			if err != nil {
+				var ee *ExitError
+				if !errors.As(err, &ee) {
+					t.Fatalf("cairn %s: %v\nstdout:\n%s\nstderr:\n%s", strings.Join(c.args, " "), err, o.String(), e.String())
+				}
+				code = ee.Code
+			}
+			out := o.Bytes()
+			assertOneJSON(t, out, e.String())
+			got := normalizeJSON(t, f, out)
+			checkGolden(t, c.name+".json", got)
+			exit := []byte(nil)
+			if code != 0 {
+				exit = []byte(strconv.Itoa(code) + "\n")
+			}
+			checkGolden(t, c.name+".exit", exit)
+		})
+	}
+}
+
+// assertOneJSON fails unless out is exactly one valid JSON document.
+func assertOneJSON(t *testing.T, out []byte, stderr string) {
+	t.Helper()
+	if !json.Valid(out) {
+		t.Fatalf("stdout is not one valid JSON document:\n%s\nstderr:\n%s", out, stderr)
+	}
+	dec := json.NewDecoder(bytes.NewReader(out))
+	var v json.RawMessage
+	if err := dec.Decode(&v); err != nil {
+		t.Fatal(err)
+	}
+	if err := dec.Decode(&v); err != io.EOF {
+		t.Fatalf("stdout holds a second JSON value (%v):\n%s", err, out)
+	}
+}
+
+// checkGolden compares got with testdata/golden/json/name; nil means the
+// file must not exist. -update rewrites (or removes) it.
+func checkGolden(t *testing.T, name string, got []byte) {
+	t.Helper()
+	p := filepath.Join(goldenJSONDir, name)
+	if *update {
+		if got == nil {
+			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+			return
+		}
+		if err := os.MkdirAll(goldenJSONDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(p)
+	if errors.Is(err, os.ErrNotExist) {
+		if got == nil {
+			return
+		}
+		t.Fatalf("golden file missing: %s (run go test ./internal/cli/ -run TestJSONGolden -update)", p)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil {
+		t.Fatalf("%s exists but the command exited 0", p)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("%s differs\n--- got\n%s\n--- want\n%s", p, got, want)
+	}
+}
+
+// normalizeJSON replaces the fixture's temp root with <TMP> and the values
+// at the case's volatile pointers with "<VOLATILE>". Every other byte is
+// kept as the command printed it.
+func normalizeJSON(t *testing.T, f *jsonFix, out []byte) []byte {
+	t.Helper()
+	out = bytes.ReplaceAll(out, []byte(f.dir), []byte("<TMP>"))
+	name := t.Name()
+	if i := strings.Index(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	ptrs := volatile[name]
+	if len(ptrs) == 0 {
+		return out
+	}
+	var spans [][2]int
+	dec := json.NewDecoder(bytes.NewReader(out))
+	if err := volatileSpans(dec, "", ptrs, &spans); err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	if len(spans) == 0 {
+		t.Fatalf("no volatile pointer of %v matched:\n%s", ptrs, out)
+	}
+	res := slices.Clone(out)
+	for i := len(spans) - 1; i >= 0; i-- {
+		s := spans[i]
+		res = slices.Concat(res[:s[0]], []byte(`"<VOLATILE>"`), res[s[1]:])
+	}
+	return res
+}
+
+// volatileSpans walks one JSON value at path and records the byte span of
+// every value whose pointer matches one of ptrs.
+func volatileSpans(dec *json.Decoder, path string, ptrs []string, spans *[][2]int) error {
+	if slices.ContainsFunc(ptrs, func(p string) bool { return pointerMatch(p, path) }) {
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return err
+		}
+		end := int(dec.InputOffset())
+		*spans = append(*spans, [2]int{end - len(raw), end})
+		return nil
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	switch tok {
+	case json.Delim('{'):
+		for dec.More() {
+			k, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			key := strings.NewReplacer("~", "~0", "/", "~1").Replace(k.(string))
+			if err := volatileSpans(dec, path+"/"+key, ptrs, spans); err != nil {
+				return err
+			}
+		}
+		_, err = dec.Token()
+	case json.Delim('['):
+		for i := 0; dec.More(); i++ {
+			if err := volatileSpans(dec, path+"/"+strconv.Itoa(i), ptrs, spans); err != nil {
+				return err
+			}
+		}
+		_, err = dec.Token()
+	}
+	return err
+}
+
+func pointerMatch(ptr, path string) bool {
+	a, b := strings.Split(ptr, "/"), strings.Split(path, "/")
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != "*" && a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestNormalizeJSONVolatile(t *testing.T) {
+	f := &jsonFix{dir: "/tmp/fix"}
+	volatile["normalize_probe"] = []string{"/a/*/ts", "/b"}
+	t.Cleanup(func() { delete(volatile, "normalize_probe") })
+	in := []byte("{\n  \"a\": [\n    {\n      \"ts\": \"2026\",\n      \"p\": \"/tmp/fix/x\"\n    },\n    {\n      \"ts\": 7\n    }\n  ],\n  \"b\": {\n    \"c\": 1\n  }\n}\n")
+	want := "{\n  \"a\": [\n    {\n      \"ts\": \"<VOLATILE>\",\n      \"p\": \"<TMP>/x\"\n    },\n    {\n      \"ts\": \"<VOLATILE>\"\n    }\n  ],\n  \"b\": \"<VOLATILE>\"\n}\n"
+	var got []byte
+	t.Run("normalize_probe", func(t *testing.T) { got = normalizeJSON(t, f, in) })
+	if string(got) != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestJSONGoldenCoversEveryFlag fails when a command with a --json flag has
+// no golden case, or a case is not named after the command it runs.
+func TestJSONGoldenCoversEveryFlag(t *testing.T) {
+	root := NewRootCmd()
+	covered := map[string]bool{}
+	for _, c := range jsonCases() {
+		cmd, _, err := root.Find(c.args)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		base := strings.ReplaceAll(strings.TrimPrefix(cmd.CommandPath(), root.Name()+" "), " ", "_")
+		if c.name != base && !strings.HasPrefix(c.name, base+"_") {
+			t.Errorf("case %s runs %q: name it after the command", c.name, cmd.CommandPath())
+		}
+		covered[cmd.CommandPath()] = true
+	}
+	var missing []string
+	n := 0
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		if c.Flags().Lookup("json") != nil {
+			n++
+			if !covered[c.CommandPath()] {
+				missing = append(missing, c.CommandPath())
+			}
+		}
+		for _, s := range c.Commands() {
+			walk(s)
+		}
+	}
+	walk(root)
+	if len(missing) > 0 {
+		t.Fatalf("commands with --json but no golden case: %v", missing)
+	}
+	if n == 0 {
+		t.Fatal("no --json flag found")
+	}
+}

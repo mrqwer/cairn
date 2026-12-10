@@ -1,0 +1,23 @@
+[
+  {
+    "id": "knowledge.root",
+    "title": "Knowledge root",
+    "status": "ok",
+    "evidence": "<TMP>/data/cairn/knowledge",
+    "fix": ""
+  },
+  {
+    "id": "knowledge.index",
+    "title": "Knowledge index",
+    "status": "ok",
+    "evidence": "3 notes",
+    "fix": ""
+  },
+  {
+    "id": "knowledge.stale",
+    "title": "Knowledge staleness",
+    "status": "warn",
+    "evidence": "0 stale, 1 unknown",
+    "fix": "cairn knowledge status"
+  }
+]

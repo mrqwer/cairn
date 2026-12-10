@@ -1,0 +1,20 @@
+[
+  {
+    "tool": "agy",
+    "check": "binary",
+    "level": "skip",
+    "detail": "not installed"
+  },
+  {
+    "tool": "claude",
+    "check": "binary",
+    "level": "skip",
+    "detail": "not installed"
+  },
+  {
+    "tool": "codex",
+    "check": "binary",
+    "level": "skip",
+    "detail": "not installed"
+  }
+]

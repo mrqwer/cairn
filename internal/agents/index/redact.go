@@ -14,7 +14,7 @@ const Mask = "[redacted]"
 
 // RedactorVersion changes whenever the rules below change, so index
 // entries written under older rules are redacted again.
-const RedactorVersion = "3"
+const RedactorVersion = "4"
 
 // Secret patterns. Order matters: whole blocks first, then credentials in
 // URLs and command lines, prefixed tokens, assignments, and last anything
@@ -56,8 +56,12 @@ var (
 	secretKV = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_.\\-])(-{0,2}[A-Za-z0-9_.-]*?(?:secret|passw|pwd|pass|key|token|auth|credential|cookie|session|private)[A-Za-z0-9_.-]*)` + kvTail)
 	// A YAML key naming a secret whose value is on the next, deeper line.
 	yamlNext = regexp.MustCompile(`(?im)^([ \t]*)(-?[ \t]*["']?[A-Za-z0-9_.-]*(?:secret|passw|pwd|token|api_?key|credential|private_?key)[A-Za-z0-9_.-]*["']?[ \t]*:[ \t]*\n)([ \t]+)([^\s][^\n]*)`)
-	opaque   = regexp.MustCompile(`[A-Za-z0-9+/_-]{32,}={0,2}`)
-	hexOrID  = regexp.MustCompile(`^(?:[0-9a-fA-F]{32,}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
+	// argFlag is a secret flag and its value as two quoted elements of an
+	// argv array: on one line (TOML, JSON) or one element per line, as a
+	// rendered diff shows it ("+ " or "- " before the value's line).
+	argFlag = regexp.MustCompile(`(?i)(["'])(--?[A-Za-z0-9_.-]*(?:secret|passw|pwd|pass|key|token|auth|credential|cookie|session|private)[A-Za-z0-9_.-]*)(["'])([ \t]*,[ \t]*(?:\n[+ -]?[ \t]*)?)("[^"\n]*"|'[^'\n]*')`)
+	opaque  = regexp.MustCompile(`[A-Za-z0-9+/_-]{32,}={0,2}`)
+	hexOrID = regexp.MustCompile(`^(?:[0-9a-fA-F]{32,}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
 )
 
 // kvTail is the closing quote of a (possibly escaped) JSON key, the
@@ -85,43 +89,118 @@ func Redact(s string) string { return RedactFields(s, nil) }
 // RedactFields is Redact that also masks the values of the given field
 // names (an adapter's history.secret_fields, validated as [A-Za-z0-9_.-]).
 func RedactFields(s string, fields []string) string {
-	s = privateKey.ReplaceAllString(s, Mask)
-	s = urlUser.ReplaceAllString(s, "${1}"+Mask+"@")
-	s = authScheme.ReplaceAllStringFunc(s, func(m string) string {
-		sub := authScheme.FindStringSubmatch(m)
-		scheme, cred := sub[1], sub[2]
-		if !credentialLike(cred) && (!strings.EqualFold(scheme, "bearer") || len(cred) < 6) {
-			return m // "basic stuff", "token budget": prose
+	// Each pattern runs only when the text holds a literal it needs: most
+	// text (diffs, prose, file bodies) holds none, and the regexps cost
+	// about half a second per MiB. Masking only removes text and adds
+	// "[redacted]", so what the original lacks the masked text lacks too.
+	// The (?i) patterns fold U+017F (ſ) to s; ToLower already maps the
+	// Kelvin sign to k.
+	lower := strings.ReplaceAll(strings.ToLower(s), "ſ", "s")
+	has := func(t string, subs ...string) bool {
+		for _, sub := range subs {
+			if strings.Contains(t, sub) {
+				return true
+			}
 		}
-		return scheme + " " + Mask
-	})
-	s = curlUser.ReplaceAllString(s, "${1}${2}${3}${4}:"+Mask)
-	s = shortPass.ReplaceAllStringFunc(s, func(m string) string {
-		sub := shortPass.FindStringSubmatch(m)
-		if v := sub[2]; v != Mask && hasLetter(v) && (hasDigit(v) || hasSymbol(v)) {
-			return sub[1] + "-p" + Mask
-		}
-		return m
-	})
-	s = prefixed.ReplaceAllString(s, Mask)
-	s = yamlNext.ReplaceAllStringFunc(s, func(m string) string {
-		sub := yamlNext.FindStringSubmatch(m)
-		indent, next, val := sub[1], sub[3], sub[4]
-		if len(next) <= len(indent) || strings.Contains(val, ": ") || val == Mask {
+		return false
+	}
+	if strings.Contains(s, "PRIVATE KEY") {
+		s = privateKey.ReplaceAllString(s, Mask)
+	}
+	if strings.Contains(s, "://") {
+		s = urlUser.ReplaceAllString(s, "${1}"+Mask+"@")
+	}
+	if has(lower, "bearer", "basic", "token") {
+		s = authScheme.ReplaceAllStringFunc(s, func(m string) string {
+			sub := authScheme.FindStringSubmatch(m)
+			scheme, cred := sub[1], sub[2]
+			if !credentialLike(cred) && (!strings.EqualFold(scheme, "bearer") || len(cred) < 6) {
+				return m // "basic stuff", "token budget": prose
+			}
+			return scheme + " " + Mask
+		})
+	}
+	if strings.Contains(s, "-u") {
+		s = curlUser.ReplaceAllString(s, "${1}${2}${3}${4}:"+Mask)
+	}
+	if strings.Contains(s, "-p") {
+		s = shortPass.ReplaceAllStringFunc(s, func(m string) string {
+			sub := shortPass.FindStringSubmatch(m)
+			if v := sub[2]; v != Mask && hasLetter(v) && (hasDigit(v) || hasSymbol(v)) {
+				return sub[1] + "-p" + Mask
+			}
 			return m
-		}
-		return indent + sub[2] + next + Mask
-	})
-	s = replaceKV(secretKV, s, maskKV)
+		})
+	}
+	if has(s, prefixedLiterals...) {
+		s = prefixed.ReplaceAllString(s, Mask)
+	}
+	if has(lower, secretWords...) {
+		s = yamlNext.ReplaceAllStringFunc(s, func(m string) string {
+			sub := yamlNext.FindStringSubmatch(m)
+			indent, next, val := sub[1], sub[3], sub[4]
+			if len(next) <= len(indent) || strings.Contains(val, ": ") || val == Mask {
+				return m
+			}
+			return indent + sub[2] + next + Mask
+		})
+		s = replaceKVTail(secretKV, s, maskKVTail)
+		s = replaceKV(argFlag, s, func(key, _, v, _ string) bool {
+			v = unquote(v)
+			return v != "" && v != Mask && classify(key) != keyWeak
+		})
+	}
 	if re := fieldsPattern(fields); re != nil {
-		s = replaceKV(re, s, func(_, _, v string) bool { return unquote(v) != Mask })
+		s = replaceKV(re, s, func(_, _, v, _ string) bool { return unquote(v) != Mask })
+	}
+	if !hasTokenRun(s, 32) {
+		return s
 	}
 	return opaque.ReplaceAllStringFunc(s, maskRandom)
 }
 
+// prefixedLiterals are the literals one of which every match of prefixed
+// holds (case as written there).
+var prefixedLiterals = []string{"_live_", "_test_", "gh", "github_pat_", "glpat-", "xox", "xapp-", "hf_", "npm_", "shp",
+	"dop_v1_", "ya29.", "AKIA", "ASIA", "AIza", "sk-", "pk-", "rk-", "SK"}
+
+// secretWords are the lowercase words one of which every key matched by
+// secretKV, yamlNext and argFlag holds.
+var secretWords = []string{"secret", "pwd", "pass", "key", "token", "auth", "credential", "cookie", "session", "private"}
+
+// hasTokenRun reports whether s holds n characters of opaque's class in
+// a row.
+func hasTokenRun(s string, n int) bool {
+	run := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '/' || c == '_' || c == '-' {
+			if run++; run >= n {
+				return true
+			}
+			continue
+		}
+		run = 0
+	}
+	return false
+}
+
 // replaceKV replaces the value of each match of re (groups: prefix, key,
-// quote, separator, value) for which mask(key, separator, value) holds.
-func replaceKV(re *regexp.Regexp, s string, mask func(key, sep, val string) bool) string {
+// quote, separator, value) for which mask(key, separator, value, rest)
+// holds; rest is the text after the value.
+func replaceKV(re *regexp.Regexp, s string, mask func(key, sep, val, rest string) bool) string {
+	return replaceKVTail(re, s, func(key, sep, val, rest string) int {
+		if mask(key, sep, val, rest) {
+			return 0
+		}
+		return -1
+	})
+}
+
+// replaceKVTail is replaceKV where mask also says how much of rest to
+// mask with the value: -1 keeps the value, 0 masks the value only, n > 0
+// masks the value and the first n bytes of rest.
+func replaceKVTail(re *regexp.Regexp, s string, mask func(key, sep, val, rest string) int) string {
 	idx := re.FindAllStringSubmatchIndex(s, -1)
 	if idx == nil {
 		return s
@@ -130,12 +209,16 @@ func replaceKV(re *regexp.Regexp, s string, mask func(key, sep, val string) bool
 	last := 0
 	for _, m := range idx {
 		g := func(i int) string { return s[m[2*i]:m[2*i+1]] }
-		if !mask(g(2), g(4), g(5)) {
+		if m[10] < last {
+			continue // inside a tail already masked
+		}
+		n := mask(g(2), g(4), g(5), s[m[11]:])
+		if n < 0 {
 			continue
 		}
 		b.WriteString(s[last:m[10]])
 		b.WriteString(Mask)
-		last = m[11]
+		last = m[11] + n
 	}
 	b.WriteString(s[last:])
 	return b.String()
@@ -179,8 +262,47 @@ func classify(key string) keyClass {
 	return keyWeak
 }
 
-// maskKV decides whether the value of a secret-sounding key is masked.
-func maskKV(key, sep, val string) bool {
+// maskKVTail is maskKV, except that error prose after a key ("token: not
+// set") is kept only when nothing credential-like follows it on the line
+// and the key is not one that only ever names a credential (api_key,
+// auth); otherwise the value and the rest of its line are masked, since
+// a secret may follow the prose word ("api_key: failed: hunter2").
+func maskKVTail(key, sep, val, rest string) int {
+	v := unquote(val)
+	if strings.Trim(sep, " \t") != ":" || v == "" || v == Mask || !errorChain(v, rest) {
+		if maskKV(key, sep, val, rest) {
+			return 0
+		}
+		return -1
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	k := strings.ToLower(key)
+	strict := strings.Contains(k, "api") || strings.Contains(k, "auth") || classify(key) == keyMedium
+	if !strict && !credentialLikeIn(line) {
+		if maskKV(key, sep, val, rest) {
+			return 0
+		}
+		return -1
+	}
+	return len(line)
+}
+
+// credentialLikeIn reports whether any word of line looks like a credential.
+func credentialLikeIn(line string) bool {
+	for _, w := range strings.Fields(line) {
+		if strings.HasPrefix(w, "/") || strings.HasPrefix(w, "~/") || strings.HasPrefix(w, "./") {
+			continue // a path in an error message
+		}
+		if credentialLike(strings.Trim(w, ":,;.()\"'")) {
+			return true
+		}
+	}
+	return false
+}
+
+// maskKV decides whether the value of a secret-sounding key is masked;
+// rest is the text after the value.
+func maskKV(key, sep, val, rest string) bool {
 	v := unquote(val)
 	if v == "" || v == Mask {
 		return false
@@ -203,9 +325,35 @@ func maskKV(key, sep, val string) bool {
 	case strings.Contains(sep, "="):
 		return class != keyWeak || credentialLike(v)
 	default: // ':'
+		if !alwaysSecret && errorChain(v, rest) {
+			return false // "tmux list-sessions: signal: interrupt"
+		}
 		return class == keyStrong || credentialLike(v)
 	}
 }
+
+// errorChain reports whether a value after ':' is a word of error prose
+// rather than a credential, from a fixed list only (any other word, prose
+// after it or not, may be a password): an error-prose word ("needs a
+// session: check inside ...", "token: not set"), or an error verb that
+// Go's error wrapping follows with ':' ("tmux list-sessions: signal:
+// interrupt", "read session: context canceled").
+func errorChain(v, rest string) bool {
+	w, colon := strings.CutSuffix(v, ":")
+	if proseWords[w] {
+		return colon || rest == "" || rest[0] == ' ' || rest[0] == '\n'
+	}
+	return errorVerbs[w] && colon
+}
+
+// proseWords are words an error or hint puts after "key:".
+var proseWords = map[string]bool{"check": true, "not": true, "no": true, "none": true, "failed": true, "is": true,
+	"missing": true, "unknown": true, "invalid": true, "empty": true, "unset": true, "required": true, "expired": true,
+	"denied": true, "refused": true, "unavailable": true, "context": true, "exit": true, "see": true, "run": true}
+
+// errorVerbs are the operations Go errors name before ':'.
+var errorVerbs = map[string]bool{"signal": true, "exit": true, "read": true, "write": true, "open": true, "dial": true,
+	"exec": true, "fork": true, "wait": true, "kill": true, "stat": true, "context": true}
 
 func unquote(v string) string {
 	if len(v) >= 4 && strings.HasPrefix(v, `\"`) && strings.HasSuffix(v, `\"`) {
@@ -380,3 +528,27 @@ func entropy(s string) float64 {
 // by the same rules Redact applies to keys. A name that only contains such a
 // word (KEYBOARD, author) is not one.
 func SecretName(name string) bool { return classify(name) >= keyMedium }
+
+// RedactArgv is argv with every argument redacted (Redact) and the
+// argument after a secret flag ("--password", "x" as two elements)
+// masked whole, as Redact masks "--password x". nil stays nil.
+func RedactArgv(argv []string) []string {
+	if argv == nil {
+		return nil
+	}
+	out := make([]string, len(argv))
+	for i, a := range argv {
+		out[i] = Redact(a)
+		if i > 0 && a != "" && secretFlag(argv[i-1]) {
+			out[i] = Mask
+		}
+	}
+	return out
+}
+
+// secretFlag reports whether a is a flag whose value Redact masks: it
+// would mask a credential after it.
+func secretFlag(a string) bool {
+	return strings.HasPrefix(a, "-") && !strings.ContainsAny(a, " \t\n=") &&
+		strings.HasSuffix(Redact(a+" Zx9Qw7Er5"), " "+Mask)
+}

@@ -62,6 +62,8 @@ func (c *Config) Value(key string) (string, bool) {
 		return strings.Join(c.Confighub.FollowRoots, ", "), true
 	case "agents.max_running":
 		return strconv.Itoa(c.Agents.MaxRunning), true
+	case "ui.web.port":
+		return strconv.Itoa(c.UI.Web.Port), true
 	}
 	return "", false
 }

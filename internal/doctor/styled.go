@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/mrqwer/cairn/internal/ui"
 )
@@ -46,7 +45,7 @@ func symbol(st ui.Style, s Status) string {
 func RenderStyled(w io.Writer, rs []Result, st ui.Style, heading string) {
 	titleW := 0
 	for _, r := range rs {
-		titleW = max(titleW, utf8.RuneCountInString(r.Title))
+		titleW = max(titleW, ui.Width(r.Title))
 	}
 	titleW = min(titleW, 56, st.Width/2)
 	evidenceW := st.Width - titleW - 9

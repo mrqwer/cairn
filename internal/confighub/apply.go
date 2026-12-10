@@ -112,6 +112,15 @@ type Result struct {
 	Removed, Released []Rendering
 }
 
+// SetApplyLockWaitForTest is a test seam: only _test.go files may call
+// it (a test binary re-run as cairn included). It shortens how long apply
+// waits for the confighub lock; it returns a restore func.
+func SetApplyLockWaitForTest(d time.Duration) (restore func()) {
+	old := applyLockWait
+	applyLockWait = d
+	return func() { applyLockWait = old }
+}
+
 // Test seams.
 var (
 	applyLockWait = 30 * time.Second

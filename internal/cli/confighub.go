@@ -11,30 +11,21 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/internal/agents/index"
-	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/confighub"
 	"github.com/mrqwer/cairn/internal/doctor"
 	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
 // hubLookPath finds a tool's binary for the hub doctor (a seam for tests).
 var hubLookPath = exec.LookPath
 
-// hubEnv is everything the read-side hub commands work on.
-type hubEnv struct {
-	dirs     xdg.Dirs
-	env      confighub.Env
-	hub      confighub.Hub
-	problems []confighub.Problem
-	descs    []confighub.Descriptor
-}
+// hubEnv is everything the read-side hub commands work on (view.Hub).
+type hubEnv = view.Hub
 
 // loadHub reads cairn.toml, the registered projects, the descriptors and
 // the hub. It writes nothing and starts no process.
@@ -43,54 +34,12 @@ func loadHub(_ *cobra.Command) (*hubEnv, error) {
 	if err != nil {
 		return nil, err
 	}
-	dirs, err := xdg.Resolve(os.Getenv)
+	e, err := baseEnv()
 	if err != nil {
 		return nil, err
 	}
-	e := confighub.Env{
-		XDG: dirs, Getenv: os.Getenv, LookPath: hubLookPath,
-		Profile: cfg.Profile, Tools: cfg.Confighub.Tools, Now: time.Now,
-	}
-	e.FollowRoots = hubFollowRoots(cfg, dirs)
-	// A broken project registry does not stop the user-scope commands.
-	if ws, err := loadWorkspace(); err == nil {
-		for _, p := range ws.projects {
-			e.Projects = append(e.Projects, confighub.Project{ID: p.ID, Root: p.Root})
-		}
-	}
-	e = e.WithMemo()
-	ds, dps := confighub.LoadDescriptors(e)
-	e.KnownTool = confighub.KnownTools(ds)
-	h, ps := confighub.Load(e)
-	return &hubEnv{dirs: dirs, env: e, hub: h, problems: append(dps, ps...), descs: ds}, nil
+	return view.LoadHub(e, cfg)
 }
-
-// hubFollowRoots is confighub.follow_roots with "~/" expanded.
-func hubFollowRoots(cfg *config.Config, dirs xdg.Dirs) []string {
-	var out []string
-	for _, r := range cfg.Confighub.FollowRoots {
-		if rest, ok := strings.CutPrefix(r, "~/"); ok {
-			r = filepath.Join(dirs.Home, rest)
-		}
-		out = append(out, r)
-	}
-	return out
-}
-
-func (he *hubEnv) requireProject(id string) error {
-	if id == "" {
-		return nil
-	}
-	for _, p := range he.env.Projects {
-		if p.ID == id {
-			return nil
-		}
-	}
-	return fmt.Errorf("no registered project %s", ui.SafeLine(id))
-}
-
-// safe is a one-line string fit for the terminal and free of secrets.
-func safe(s string) string { return ui.SafeLine(index.Redact(ui.SafeLine(s))) }
 
 const hubTemplate = `version = 1
 
@@ -144,13 +93,13 @@ func newConfigInitCmd() *cobra.Command {
 			}
 			err = fsx.Root{Dir: "/"}.CreateExclusive(file, []byte(hubTemplate), 0o600)
 			if errors.Is(err, fs.ErrExist) {
-				cmd.Printf("hub already exists: %s\n", safe(file))
+				cmd.Printf("hub already exists: %s\n", view.Safe(file))
 				return nil
 			}
 			if err != nil {
 				return safeErr(err)
 			}
-			cmd.Printf("created %s\n", safe(file))
+			cmd.Printf("created %s\n", view.Safe(file))
 			cmd.Println("next: edit hub.toml, then cairn config status")
 			return nil
 		},
@@ -181,14 +130,6 @@ type showItem struct {
 	Marketplace string            `json:"marketplace,omitempty"`
 }
 
-func safeAll(ss []string) []string {
-	var out []string
-	for _, s := range ss {
-		out = append(out, safe(s))
-	}
-	return out
-}
-
 // refText shows a value: a reference as itself, a literal never.
 func refText(v confighub.Value) string {
 	switch {
@@ -210,21 +151,21 @@ func refMap(m map[string]confighub.Value) map[string]string {
 	}
 	out := map[string]string{}
 	for k, v := range m {
-		out[safe(k)] = safe(refText(v))
+		out[view.Safe(k)] = view.Safe(refText(v))
 	}
 	return out
 }
 
 func toShowItem(it confighub.Item, replacedBy string) showItem {
 	s := showItem{
-		ID: safe(it.Ref.String()), Kind: safe(it.Ref.Kind), Layer: safe(it.LayerKey()), Scope: safe(it.Scope),
-		Source: safe(it.Source()), ReplacedBy: safe(replacedBy), Tools: safeAll(it.Tools), Body: safe(it.Body),
-		Paths: safeAll(it.Paths), Command: safe(it.Command), Args: safeAll(it.Args), URL: safe(it.URL),
-		Env: refMap(it.Env), Headers: refMap(it.Headers), Event: safe(it.Event), Matcher: safe(it.Matcher),
-		Argv: safeAll(it.Argv), Plugin: safe(it.PluginSource), Marketplace: safe(it.Marketplace),
+		ID: view.Safe(it.Ref.String()), Kind: view.Safe(it.Ref.Kind), Layer: view.Safe(it.LayerKey()), Scope: view.Safe(it.Scope),
+		Source: view.Safe(it.Source()), ReplacedBy: view.Safe(replacedBy), Tools: view.SafeAll(it.Tools), Body: view.Safe(it.Body),
+		Paths: view.SafeAll(it.Paths), Command: view.Safe(it.Command), Args: view.SafeArgv(it.Args), URL: view.Safe(it.URL),
+		Env: refMap(it.Env), Headers: refMap(it.Headers), Event: view.Safe(it.Event), Matcher: view.Safe(it.Matcher),
+		Argv: view.SafeArgv(it.Argv), Plugin: view.Safe(it.PluginSource), Marketplace: view.Safe(it.Marketplace),
 	}
 	if it.Setting != nil {
-		s.Setting = safe(fmt.Sprint(it.Setting))
+		s.Setting = view.Safe(fmt.Sprint(it.Setting))
 	}
 	return s
 }
@@ -279,14 +220,14 @@ func newConfigShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := he.requireProject(project); err != nil {
+			if err := he.RequireProject(project); err != nil {
 				return err
 			}
 			var want *confighub.Ref
 			if len(args) == 1 {
 				r, err := confighub.ParseRef(args[0])
 				if err != nil {
-					return errors.New(safe(err.Error()))
+					return errors.New(view.Safe(err.Error()))
 				}
 				want = &r
 			}
@@ -297,13 +238,13 @@ func newConfigShowCmd() *cobra.Command {
 				return project == "" || it.Scope == "" || it.Scope == "user" || it.Scope == "project:"+project
 			}
 			layerOrder := map[string]int{}
-			for i, l := range he.hub.Layers {
+			for i, l := range he.Hub.Layers {
 				layerOrder[l.Key()] = i
 			}
 			// Replacement is per scope: a project's items replace each
 			// other, never the user's.
 			current := map[string]string{}
-			for _, it := range he.hub.Items {
+			for _, it := range he.Hub.Items {
 				k := it.Ref.String() + "\x00" + it.Scope
 				if old, ok := current[k]; !ok || layerOrder[it.LayerKey()] > layerOrder[old] {
 					current[k] = it.LayerKey()
@@ -311,7 +252,7 @@ func newConfigShowCmd() *cobra.Command {
 			}
 			var out []showItem
 			if !effective {
-				for _, it := range he.hub.Replaced {
+				for _, it := range he.Hub.Replaced {
 					if !keep(it) {
 						continue
 					}
@@ -319,14 +260,14 @@ func newConfigShowCmd() *cobra.Command {
 					// layer disabled it, the first layer after this one.
 					by := current[it.Ref.String()+"\x00"+it.Scope]
 					if by == "" {
-						if i := layerOrder[it.LayerKey()] + 1; i < len(he.hub.Layers) {
-							by = he.hub.Layers[i].Key()
+						if i := layerOrder[it.LayerKey()] + 1; i < len(he.Hub.Layers) {
+							by = he.Hub.Layers[i].Key()
 						}
 					}
 					out = append(out, toShowItem(it, by))
 				}
 			}
-			for _, it := range he.hub.Items {
+			for _, it := range he.Hub.Items {
 				if keep(it) {
 					out = append(out, toShowItem(it, ""))
 				}
@@ -342,9 +283,9 @@ func newConfigShowCmd() *cobra.Command {
 				if out == nil {
 					out = []showItem{}
 				}
-				return writeJSON(cmd.OutOrStdout(), showJSON{Items: out, Problems: problemsJSON(he.problems)})
+				return writeJSON(cmd.OutOrStdout(), showJSON{Items: out, Problems: view.ProblemsJSON(he.Problems)})
 			}
-			for _, p := range he.problems {
+			for _, p := range he.Problems {
 				cmd.PrintErrln(problemText(p))
 			}
 			if len(out) == 0 {
@@ -363,7 +304,7 @@ func newConfigShowCmd() *cobra.Command {
 }
 
 func problemText(p confighub.Problem) string {
-	s := safe(p.String())
+	s := view.Safe(p.String())
 	if p.Warn {
 		return "warning: " + s
 	}
@@ -371,28 +312,8 @@ func problemText(p confighub.Problem) string {
 }
 
 type showJSON struct {
-	Items    []showItem    `json:"items"`
-	Problems []problemJSON `json:"problems"`
-}
-
-func problemsJSON(ps []confighub.Problem) []problemJSON {
-	out := []problemJSON{}
-	for _, pr := range ps {
-		out = append(out, problemJSON{File: safe(pr.File), Line: pr.Line, Msg: safe(pr.Msg), Warn: pr.Warn})
-	}
-	return out
-}
-
-type hubStatusJSON struct {
-	confighub.Report
-	Problems []problemJSON `json:"problems"`
-}
-
-type problemJSON struct {
-	File string `json:"file"`
-	Line int    `json:"line"`
-	Msg  string `json:"msg"`
-	Warn bool   `json:"warn"`
+	Items    []showItem         `json:"items"`
+	Problems []view.ProblemJSON `json:"problems"`
 }
 
 func newConfigStatusCmd() *cobra.Command {
@@ -407,37 +328,20 @@ func newConfigStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := he.requireProject(project); err != nil {
+			if err := he.RequireProject(project); err != nil {
 				return err
 			}
-			p, err := confighub.BuildPlan(ctxOf(cmd), he.hub, confighub.Filter{Project: project})
-			if err != nil && !errors.Is(err, confighub.ErrInventoryCorrupt) {
+			st, err := view.HubStatusOf(ctxOf(cmd), he, project, false)
+			if err != nil {
 				return safeErr(err)
 			}
-			probs := append(slices.Clone(he.problems), p.Problems...)
-			sort.SliceStable(probs, func(i, j int) bool { return probs[i].String() < probs[j].String() })
-			probs = slices.Compact(probs)
-			rep := p.Report(false)
-			hasErr := false
-			pj := []problemJSON{}
-			for _, pr := range probs {
-				hasErr = hasErr || !pr.Warn
-				pj = append(pj, problemJSON{File: safe(pr.File), Line: pr.Line, Msg: safe(pr.Msg), Warn: pr.Warn})
-			}
-			diff := false
-			counts := map[string]int{}
-			for _, it := range rep.Items {
-				for _, r := range it.Renderings {
-					counts[r.State]++
-					diff = diff || !hubSame(r.State)
-				}
-			}
+			rep := st.Report
 			if asJSON {
-				if err := writeJSON(cmd.OutOrStdout(), hubStatusJSON{Report: rep, Problems: pj}); err != nil {
+				if err := writeJSON(cmd.OutOrStdout(), st.JSON); err != nil {
 					return err
 				}
 			} else {
-				for _, pr := range probs {
+				for _, pr := range st.Problems {
 					cmd.PrintErrln(problemText(pr))
 				}
 				for _, it := range rep.Items {
@@ -458,12 +362,12 @@ func newConfigStatusCmd() *cobra.Command {
 						cmd.Printf("  fix: %s\n", sk.Fix)
 					}
 				}
-				cmd.Println(confighub.CountsLine(counts))
+				cmd.Println(confighub.CountsLine(st.Counts))
 			}
-			if hasErr {
+			if st.HasErr {
 				return errors.New("the hub has problems")
 			}
-			if exitCode && diff {
+			if exitCode && st.Differs {
 				return &ExitError{Code: 3}
 			}
 			return nil
@@ -482,13 +386,13 @@ func explainHub(cmd *cobra.Command, key string) error {
 	if err != nil {
 		return err
 	}
-	line, err := confighub.Explain(he.hub, key)
+	line, err := confighub.Explain(he.Hub, key)
 	if err != nil {
 		return err
 	}
 	cmd.Println(line)
 	ref, _ := confighub.ParseRef(strings.TrimPrefix(key, "hub."))
-	p, err := confighub.BuildPlan(ctxOf(cmd), he.hub, confighub.Filter{Items: []confighub.Ref{ref}})
+	p, err := confighub.BuildPlan(ctxOf(cmd), he.Hub, confighub.Filter{Items: []confighub.Ref{ref}})
 	if err != nil && !errors.Is(err, confighub.ErrInventoryCorrupt) {
 		return safeErr(err)
 	}
@@ -514,7 +418,7 @@ func validateHub(cmd *cobra.Command) (bool, error) {
 		return false, err
 	}
 	bad := false
-	for _, p := range he.problems {
+	for _, p := range he.Problems {
 		cmd.PrintErrln(problemText(p))
 		bad = bad || !p.Warn
 	}
@@ -530,18 +434,18 @@ func hubChecks(ctx context.Context, full bool, tool string) ([]doctor.Check, err
 		return nil, err
 	}
 	if !full {
-		if _, err := os.Stat(filepath.Join(he.dirs.Config, "hub", "hub.toml")); err != nil {
+		if _, err := os.Stat(filepath.Join(he.Dirs.Config, "hub", "hub.toml")); err != nil {
 			return []doctor.Check{hubCheck{"confighub.hub", "Config hub", func(context.Context) doctor.Result {
 				return doctor.Result{Status: doctor.Skip, Evidence: "no hub yet (cairn config init creates one)"}
 			}}}, nil
 		}
 	}
-	checks := confighub.Checks(ctx, he.env, he.hub, he.problems, he.descs)
+	checks := confighub.Checks(ctx, he.Env, he.Hub, he.Problems, he.Descs)
 	if tool == "" {
 		return checks, nil
 	}
-	if !slices.ContainsFunc(he.descs, func(d confighub.Descriptor) bool { return d.Tool == tool }) {
-		return nil, fmt.Errorf("unknown tool %s", safe(tool))
+	if !slices.ContainsFunc(he.Descs, func(d confighub.Descriptor) bool { return d.Tool == tool }) {
+		return nil, fmt.Errorf("unknown tool %s", view.Safe(tool))
 	}
 	var kept []doctor.Check
 	for _, c := range checks {
@@ -591,11 +495,7 @@ func newConfigDoctorCmd() *cobra.Command {
 
 func renderDoctor(cmd *cobra.Command, rs []doctor.Result, asJSON bool, title string) error {
 	if asJSON {
-		out := make([]jsonResult, 0, len(rs))
-		for _, r := range rs {
-			out = append(out, jsonResult{r.ID, r.Title, r.Status.String(), r.Evidence, r.Fix})
-		}
-		if err := writeJSON(cmd.OutOrStdout(), out); err != nil {
+		if err := writeJSON(cmd.OutOrStdout(), view.DoctorJSON(rs)); err != nil {
 			return err
 		}
 	} else if len(rs) == 0 {

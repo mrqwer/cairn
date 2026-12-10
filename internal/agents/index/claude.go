@@ -55,7 +55,7 @@ type Parser interface {
 
 // Parsers returns every parser cairn ships, by name.
 func Parsers() map[string]Parser {
-	return map[string]Parser{claudeJSONL1: claudeParser{}}
+	return map[string]Parser{claudeJSONL1: claudeParser{}, codexJSONL1: codexParser{}}
 }
 
 // ParserFor returns the parser called name, or ErrUnsupportedParser.
@@ -327,21 +327,34 @@ const imageMinRun = 256
 
 // imageDropper passes a JSONL stream through, emptying long base64 values
 // of "data" members (pasted images). A literal "data": inside a JSON
-// string is always escaped (\"data\":), so only real members match.
+// string is always escaped (\"data\":), so only real members match. With
+// dataURL it also empties a long base64 run after ";base64," (the payload
+// of a data: URL, where Codex keeps images).
 type imageDropper struct {
-	r     *bufio.Reader
-	out   []byte
-	pend  []byte
-	k     int  // bytes of `"data":` matched
-	state int  // 0 scanning, 1 after `"data":`, 2 inside the value
-	drop  bool // the current value is being dropped
-	err   error
+	r       *bufio.Reader
+	out     []byte
+	pend    []byte
+	k       int  // bytes of `"data":` matched
+	u       int  // bytes of `;base64,` matched
+	dataURL bool // also drop data: URL payloads
+	state   int  // 0 scanning, 1 after `"data":`, 2 inside the value
+	drop    bool // the current value is being dropped
+	err     error
 }
 
-const dataKey = `"data":`
+const (
+	dataKey    = `"data":`
+	dataURLKey = `;base64,`
+)
 
 func newImageDropper(r io.Reader) *imageDropper {
 	return &imageDropper{r: bufio.NewReaderSize(r, 64<<10)}
+}
+
+func newDataURLDropper(r io.Reader) *imageDropper {
+	d := newImageDropper(r)
+	d.dataURL = true
+	return d
 }
 
 func (d *imageDropper) Read(p []byte) (int, error) {
@@ -397,6 +410,20 @@ func (d *imageDropper) feed(b byte) {
 		return
 	}
 	d.out = append(d.out, b)
+	if d.dataURL {
+		switch b {
+		case dataURLKey[d.u]:
+			d.u++
+			if d.u == len(dataURLKey) {
+				d.u, d.k, d.state = 0, 0, 2
+				return
+			}
+		case ';':
+			d.u = 1
+		default:
+			d.u = 0
+		}
+	}
 	switch b {
 	case dataKey[d.k]:
 		d.k++

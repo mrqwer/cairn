@@ -1,0 +1,31 @@
+{
+  "ops": [
+    {
+      "project": "demo",
+      "kind": "report-extra",
+      "target": "%2",
+      "window": "main",
+      "pane": "demo/main/9",
+      "detail": "pane demo/main/9 (%2) is not in the config",
+      "destructive": false,
+      "note": true
+    },
+    {
+      "project": "demo",
+      "kind": "report-dead",
+      "target": "%1",
+      "window": "main",
+      "pane": "demo/main/1",
+      "detail": "pane demo/main/1 exited (status 0) and has no command to restart",
+      "destructive": false,
+      "note": true
+    }
+  ],
+  "load_errors": [
+    {
+      "file": "<TMP>/config/cairn/projects/broken.toml",
+      "error": "toml: array is incomplete"
+    }
+  ],
+  "notes": []
+}

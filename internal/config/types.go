@@ -17,6 +17,18 @@ type Config struct {
 	Agents    Agents    `toml:"agents"`
 	Knowledge Knowledge `toml:"knowledge"`
 	Confighub Confighub `toml:"confighub"`
+	UI        UI        `toml:"ui"`
+}
+
+// UI configures the terminal UI and the web dashboard.
+type UI struct {
+	Web UIWeb `toml:"web"`
+}
+
+// UIWeb configures cairn web.
+type UIWeb struct {
+	// Port is the loopback port cairn web listens on; 0 picks a free one.
+	Port int `toml:"port"`
 }
 
 // Confighub configures the config hub (cairn config).

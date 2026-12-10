@@ -1,0 +1,163 @@
+[
+  {
+    "id": "confighub.hub",
+    "title": "Config hub",
+    "status": "ok",
+    "evidence": "2 items in 5 layers",
+    "fix": ""
+  },
+  {
+    "id": "confighub.targets",
+    "title": "Config hub disabled targets",
+    "status": "skip",
+    "evidence": "agy: context/user, mcp/project, hook/user, plugin/user; claude: rule/user, mcp/user, mcp/project, command/user, agent/user, plugin/user; codex: context/user, context/project, command/user, plugin/user; tmux: snippet/user - unsupported: not verified on this install, run cairn config doctor",
+    "fix": ""
+  },
+  {
+    "id": "confighub.agy.version",
+    "title": "Config hub agy version",
+    "status": "skip",
+    "evidence": "agy is not installed",
+    "fix": ""
+  },
+  {
+    "id": "confighub.agy.bases",
+    "title": "Config hub agy bases",
+    "status": "ok",
+    "evidence": "2 bases exist and are inside the allowed roots",
+    "fix": ""
+  },
+  {
+    "id": "confighub.agy.probe",
+    "title": "Config hub agy probes",
+    "status": "skip",
+    "evidence": "agy is not installed",
+    "fix": ""
+  },
+  {
+    "id": "confighub.agy.loads",
+    "title": "Config hub agy loads items",
+    "status": "skip",
+    "evidence": "needs a session: check inside an agy session",
+    "fix": ""
+  },
+  {
+    "id": "confighub.claude.version",
+    "title": "Config hub claude version",
+    "status": "skip",
+    "evidence": "claude is not installed",
+    "fix": ""
+  },
+  {
+    "id": "confighub.claude.bases",
+    "title": "Config hub claude bases",
+    "status": "ok",
+    "evidence": "2 bases exist and are inside the allowed roots",
+    "fix": ""
+  },
+  {
+    "id": "confighub.claude.probe",
+    "title": "Config hub claude probes",
+    "status": "skip",
+    "evidence": "claude is not installed",
+    "fix": ""
+  },
+  {
+    "id": "confighub.claude.loads",
+    "title": "Config hub claude loads items",
+    "status": "skip",
+    "evidence": "needs a session: check with /mcp and /skills inside Claude",
+    "fix": ""
+  },
+  {
+    "id": "confighub.codex.version",
+    "title": "Config hub codex version",
+    "status": "skip",
+    "evidence": "codex is not installed",
+    "fix": ""
+  },
+  {
+    "id": "confighub.codex.bases",
+    "title": "Config hub codex bases",
+    "status": "ok",
+    "evidence": "1 bases exist and are inside the allowed roots",
+    "fix": ""
+  },
+  {
+    "id": "confighub.codex.probe",
+    "title": "Config hub codex probes",
+    "status": "skip",
+    "evidence": "codex is not installed",
+    "fix": ""
+  },
+  {
+    "id": "confighub.codex.mcp-list",
+    "title": "Config hub codex mcp list",
+    "status": "skip",
+    "evidence": "codex mcp list --json not run: not verified not to start servers",
+    "fix": ""
+  },
+  {
+    "id": "confighub.codex.loads",
+    "title": "Config hub codex loads items",
+    "status": "skip",
+    "evidence": "needs a session: check with codex mcp list",
+    "fix": ""
+  },
+  {
+    "id": "confighub.nvim.version",
+    "title": "Config hub nvim version",
+    "status": "skip",
+    "evidence": "nvim is not installed",
+    "fix": ""
+  },
+  {
+    "id": "confighub.nvim.bases",
+    "title": "Config hub nvim bases",
+    "status": "skip",
+    "evidence": "nvim is not installed; missing: nvim <TMP>/config/cairn/nvim",
+    "fix": ""
+  },
+  {
+    "id": "confighub.nvim.probe",
+    "title": "Config hub nvim probes",
+    "status": "skip",
+    "evidence": "nvim is not installed",
+    "fix": ""
+  },
+  {
+    "id": "confighub.tmux.version",
+    "title": "Config hub tmux version",
+    "status": "skip",
+    "evidence": "tmux is not installed",
+    "fix": ""
+  },
+  {
+    "id": "confighub.tmux.bases",
+    "title": "Config hub tmux bases",
+    "status": "skip",
+    "evidence": "tmux is not installed; missing: tmux <TMP>/config/cairn/tmux",
+    "fix": ""
+  },
+  {
+    "id": "confighub.tmux.probe",
+    "title": "Config hub tmux probes",
+    "status": "skip",
+    "evidence": "tmux is not installed",
+    "fix": ""
+  },
+  {
+    "id": "confighub.states",
+    "title": "Config hub states",
+    "status": "warn",
+    "evidence": "in-sync 0 · pending 1 · untrusted 1",
+    "fix": "cairn config status"
+  },
+  {
+    "id": "confighub.agy.extra",
+    "title": "Config hub agy extra files",
+    "status": "ok",
+    "evidence": "no other agy MCP files",
+    "fix": ""
+  }
+]

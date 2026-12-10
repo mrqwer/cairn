@@ -1,0 +1,44 @@
+{
+  "projects": [
+    {
+      "id": "demo",
+      "session": "demo",
+      "running": true,
+      "windows": 1,
+      "missing_windows": 0,
+      "missing_panes": 0,
+      "dead_panes": 1,
+      "extra": 1,
+      "problem": ""
+    }
+  ],
+  "load_errors": [
+    {
+      "file": "<TMP>/config/cairn/projects/broken.toml",
+      "error": "toml: array is incomplete"
+    }
+  ],
+  "agents": {
+    "counts": {
+      "waiting": 1,
+      "working": 1
+    },
+    "waiting": [
+      {
+        "id": "01JW00000000000000000000W1",
+        "name": "fix login",
+        "project": "demo",
+        "task": "01JT0000000000000000000FIX",
+        "reason": "permission: Bash"
+      }
+    ],
+    "risky": [
+      {
+        "id": "01JW00000000000000000000R1",
+        "name": "docs pass",
+        "project": "demo",
+        "state": "working"
+      }
+    ]
+  }
+}

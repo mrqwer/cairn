@@ -1,0 +1,40 @@
+{
+  "events": [
+    {
+      "id": "000004",
+      "ts": "<VOLATILE>",
+      "kind": "undo",
+      "summary": "undo 000003: archive project old",
+      "origin": "tui",
+      "undone": false,
+      "latest": false
+    },
+    {
+      "id": "000003",
+      "ts": "<VOLATILE>",
+      "kind": "project.archive",
+      "summary": "archive project old",
+      "origin": "",
+      "undone": true,
+      "latest": false
+    },
+    {
+      "id": "000002",
+      "ts": "<VOLATILE>",
+      "kind": "project.add",
+      "summary": "add project old",
+      "origin": "",
+      "undone": false,
+      "latest": true
+    },
+    {
+      "id": "000001",
+      "ts": "<VOLATILE>",
+      "kind": "project.add",
+      "summary": "add project demo",
+      "origin": "",
+      "undone": false,
+      "latest": false
+    }
+  ]
+}

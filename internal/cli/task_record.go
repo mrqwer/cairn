@@ -285,15 +285,15 @@ func saveRecord(cmd *cobra.Command, e *agentsEnv, k *knowledgeEnv, st taskSettin
 	} else {
 		_, _ = fmt.Fprintf(out, "baseline: %s (%s)\n", commit[:7], source)
 	}
-	ed, err := knowledge.PrepareRecord(ctx, k.store, t, ids, text, commit, st.gateBanned...)
+	ed, err := knowledge.PrepareRecord(ctx, k.Store, t, ids, text, commit, st.gateBanned...)
 	if err != nil {
 		return safeErr(err)
 	}
 	for _, m := range ed.Messages {
 		_, _ = fmt.Fprintln(out, ui.SafeLine(m))
 	}
-	p := filepath.Join(k.store.Root.Path, filepath.FromSlash(ed.Ref))
-	_, err = k.store.Apply(ctx, ed, k.hist)
+	p := filepath.Join(k.Store.Root.Path, filepath.FromSlash(ed.Ref))
+	_, err = k.Store.Apply(ctx, ed, k.hist)
 	switch {
 	case errors.Is(err, knowledge.ErrUnchanged):
 		_, _ = fmt.Fprintf(out, "record unchanged: %s\n", ui.SafeLine(p))

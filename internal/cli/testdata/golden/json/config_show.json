@@ -1,0 +1,33 @@
+{
+  "items": [
+    {
+      "id": "context.base",
+      "kind": "context",
+      "layer": "user",
+      "scope": "user",
+      "source": "hub.toml:3",
+      "tools": [
+        "claude"
+      ],
+      "body": "context/base.md"
+    },
+    {
+      "id": "mcp.srv",
+      "kind": "mcp",
+      "layer": "user",
+      "scope": "user",
+      "source": "hub.toml:6",
+      "tools": [
+        "codex"
+      ],
+      "command": "srv-mcp",
+      "args": [
+        "stdio"
+      ],
+      "env": {
+        "SRV_TOKEN": "{ env = \"SRV_TOKEN\" }"
+      }
+    }
+  ],
+  "problems": []
+}

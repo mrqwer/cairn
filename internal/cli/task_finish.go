@@ -21,6 +21,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -41,7 +42,7 @@ func taskStatusEdit(d xdg.Dirs, t task.Task) (fileEdit, error) {
 
 // findTask loads the tasks and resolves ref.
 func findTask(e *agentsEnv, w io.Writer, ref string) (task.Task, error) {
-	ts, err := loadTasks(e.dirs, w)
+	ts, err := view.LoadTasks(envFor(e.dirs), w)
 	if err != nil {
 		return task.Task{}, err
 	}
@@ -165,7 +166,7 @@ func showTaskDiff(cmd *cobra.Command, t task.Task, argv []string) error {
 }
 
 func newTaskFinishCmd() *cobra.Command {
-	var merge, pr, abandon, force, yes bool
+	var merge, pr, abandon, force, yes, dryRun, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "finish <id|slug> --merge | --pr | --abandon",
 		Short: "Finish a task: merge it, open a pull request, or abandon it",
@@ -180,7 +181,11 @@ func newTaskFinishCmd() *cobra.Command {
 			"or commits that exist nowhere else, make finish refuse and list them. --force --yes lets\n" +
 			"exactly the listed work go. A main checkout (--here task) is never cleaned: its uncommitted\n" +
 			"changes block the finish even with --force. Steps marked \"not undoable\" need --yes or a\n" +
-			"yes on a terminal.",
+			"yes on a terminal.\n\n" +
+			"--dry-run prints the steps, what would be lost and why the finish would be refused (a running\n" +
+			"conversation, a missing pull request tool), then stops: it takes no lock, writes nothing and\n" +
+			"runs no git command that writes. It exits 0 even when the finish would be refused; --json\n" +
+			"prints the same as JSON with the files the task changed.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			mode, n := "", 0
@@ -196,6 +201,9 @@ func newTaskFinishCmd() *cobra.Command {
 			if n != 1 {
 				return errors.New("choose one of --merge, --pr or --abandon: finishing a task is never automatic")
 			}
+			if asJSON && !dryRun {
+				return errors.New("--json needs --dry-run")
+			}
 			e, err := loadAgents()
 			if err != nil {
 				return err
@@ -203,6 +211,13 @@ func newTaskFinishCmd() *cobra.Command {
 			st, err := loadTaskSettings(e.dirs)
 			if err != nil {
 				return err
+			}
+			if dryRun {
+				t, err := findTask(e, cmd.ErrOrStderr(), args[0])
+				if err != nil {
+					return err
+				}
+				return finishDryRun(cmd, e, st, t, mode, asJSON)
 			}
 			ctx := ctxOf(cmd)
 			unlock, err := lockTasks(ctx, e.dirs, taskLockWait)
@@ -223,7 +238,85 @@ func newTaskFinishCmd() *cobra.Command {
 	f.BoolVar(&abandon, "abandon", false, "drop the task: remove its worktree, and its branch if it has no new commits")
 	f.BoolVar(&force, "force", false, "let the listed work go (needs --yes)")
 	f.BoolVar(&yes, "yes", false, "confirm the steps that are not undoable (and --force)")
+	f.BoolVar(&dryRun, "dry-run", false, "show the steps and what blocks them; change nothing")
+	f.BoolVar(&asJSON, "json", false, "with --dry-run: machine-readable output")
 	return cmd
+}
+
+// noPRToolError is finish --pr's refusal without tasks.pr_tool.
+func noPRToolError(t task.Task, st taskSettings) error {
+	r := t.Repos[0]
+	return fmt.Errorf("no pull request tool is configured (set tasks.pr_tool to gh or glab); nothing was changed. To do it yourself:\n"+
+		"  git -C %s push --set-upstream %s %s\n  then open a pull request of %s into %s,\n"+
+		"  then: cairn task finish %s --abandon (a branch whose commits are pushed is kept)",
+		r.Repo, st.prRemote, r.Branch, r.Branch, r.Base, t.Slug)
+}
+
+// noPRRemoteError is finish --pr's refusal when tasks.pr_remote is not a
+// remote of the repository.
+func noPRRemoteError(t task.Task, st taskSettings) error {
+	return fmt.Errorf("%s has no remote %q (tasks.pr_remote); nothing was changed", t.Repos[0].Repo, st.prRemote)
+}
+
+// finishDryRun is task finish --dry-run: the plan and every refusal the
+// finish would meet, without the task lock or a conversation lock, and
+// without writing anything (the finish intent is only read).
+func finishDryRun(cmd *cobra.Command, e *agentsEnv, st taskSettings, t task.Task, mode string, asJSON bool) error {
+	out := cmd.OutOrStdout()
+	r := t.Repos[0]
+	cs, err := e.store.List(conv.Filter{Task: t.ID, Archived: true})
+	if err != nil {
+		return err
+	}
+	blocked := view.RunningBlocks(e.store, cs)
+	g := readGit(ctxOf(cmd), r.Repo)
+	finished := t.Status == task.StatusDone || t.Status == task.StatusAbandoned
+	var p task.FinishPlan
+	if finished {
+		if p, err = task.Plan(g, t, task.ModeCleanup); err != nil {
+			return err
+		}
+		if len(p.Steps) == 0 {
+			blocked = append(blocked, fmt.Sprintf("task %s is already %s and nothing of it remains", t.Slug, t.Status))
+		}
+	} else {
+		if mode == task.ModePR {
+			if st.prTool == "" {
+				blocked = append(blocked, noPRToolError(t, st).Error())
+			} else if ok, err := g.HasRemote(st.prRemote); err != nil {
+				return err
+			} else if !ok {
+				blocked = append(blocked, noPRRemoteError(t, st).Error())
+			}
+		}
+		intent, _ := readFinishIntent(e.dirs, t.ID)
+		if p, err = task.PlanWith(g, t, mode, task.PlanOptions{FinishedTip: intent.Tip}); err != nil {
+			return err
+		}
+	}
+	pj := view.FinishPreview(g, t, p, blocked)
+	if asJSON {
+		return writeJSON(out, pj)
+	}
+	if finished {
+		_, _ = fmt.Fprintf(out, "task %s is already %s; what remains:\n", t.Slug, t.Status)
+		for i, s := range p.Steps {
+			_, _ = fmt.Fprintf(out, "  %d. %s\n", i+1, s.Text)
+		}
+	} else {
+		printFinishPlan(out, t, p, st)
+	}
+	for _, b := range pj.Blocked {
+		_, _ = fmt.Fprintf(out, "cannot finish: %s\n", b)
+	}
+	if len(pj.Loss) > 0 {
+		_, _ = fmt.Fprintln(out, "would be lost (only with --force --yes):")
+		for _, l := range pj.Loss {
+			_, _ = fmt.Fprintf(out, "  %s\n", l)
+		}
+	}
+	_, _ = fmt.Fprintln(out, "dry run: nothing was changed")
+	return nil
 }
 
 func finishTask(cmd *cobra.Command, e *agentsEnv, st taskSettings, t task.Task, mode string, force, yes bool) error {
@@ -259,17 +352,14 @@ func finishTask(cmd *cobra.Command, e *agentsEnv, st taskSettings, t task.Task, 
 	intent, _ := readFinishIntent(e.dirs, t.ID)
 	if mode == task.ModePR {
 		if st.prTool == "" {
-			return fmt.Errorf("no pull request tool is configured (set tasks.pr_tool to gh or glab); nothing was changed. To do it yourself:\n"+
-				"  git -C %s push --set-upstream %s %s\n  then open a pull request of %s into %s,\n"+
-				"  then: cairn task finish %s --abandon (a branch whose commits are pushed is kept)",
-				r.Repo, st.prRemote, r.Branch, r.Branch, r.Base, t.Slug)
+			return noPRToolError(t, st)
 		}
 		ok, err := g.HasRemote(st.prRemote)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("%s has no remote %q (tasks.pr_remote); nothing was changed", r.Repo, st.prRemote)
+			return noPRRemoteError(t, st)
 		}
 	}
 	p, err := task.PlanWith(g, t, mode, task.PlanOptions{FinishedTip: intent.Tip})
@@ -413,6 +503,16 @@ func finishGit(ctx context.Context, dir string) (task.Git, func()) {
 	run.Interrupt = syscall.SIGTERM
 	g := task.Git{R: timedRunner{run, finishGitTimeout}, Dir: dir, Ctx: context.WithoutCancel(ctx)}
 	return g, func() {}
+}
+
+// readGit is finishGit for reading only (task finish --dry-run): git is
+// told not to take optional locks, so git status never refreshes the
+// index of the repository or a worktree.
+func readGit(ctx context.Context, dir string) task.Git {
+	run := taskRunner()
+	run.Interrupt = syscall.SIGTERM
+	run.Env = append(run.Env, "GIT_OPTIONAL_LOCKS=0")
+	return task.Git{R: timedRunner{run, finishGitTimeout}, Dir: dir, Ctx: context.WithoutCancel(ctx)}
 }
 
 // timedRunner gives every command its own timeout.

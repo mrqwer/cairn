@@ -1,0 +1,37 @@
+[
+  {
+    "id": "workspace.tmux",
+    "title": "tmux available",
+    "status": "ok",
+    "evidence": "tmux 3.4",
+    "fix": ""
+  },
+  {
+    "id": "workspace.config",
+    "title": "Workspace config",
+    "status": "CRIT",
+    "evidence": "<TMP>/config/cairn/projects/broken.toml: toml: array is incomplete",
+    "fix": "fix the listed files, or cairn undo the last change"
+  },
+  {
+    "id": "workspace.roots",
+    "title": "Project roots",
+    "status": "ok",
+    "evidence": "all roots exist",
+    "fix": ""
+  },
+  {
+    "id": "workspace.drift",
+    "title": "Workspace in sync",
+    "status": "warn",
+    "evidence": "1 project needs `cairn apply`",
+    "fix": "cairn plan, then cairn apply"
+  },
+  {
+    "id": "workspace.service",
+    "title": "tmux user service",
+    "status": "warn",
+    "evidence": "optional: cairn tmux service install keeps tmux alive across logouts and restores on login",
+    "fix": "cairn tmux service install --socket \u003cname\u003e"
+  }
+]

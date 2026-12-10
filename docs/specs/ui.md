@@ -50,7 +50,7 @@ writes *as the CLI*. Nothing exists only in a UI (D5); both share one design sys
 | See what needs you | `cairn` (or `prefix C` in tmux) | popup opens on Tasks if an agent waits, else Workspaces |
 | Act on it | select, press the key shown in the footer | footer shows `cairn task open fix-login`; it runs |
 | Something risky | `f` on a task | popup hands the terminal to `cairn task finish …`; its own prompt asks |
-| Look around in a browser | `cairn web` | prints and opens `http://127.0.0.1:<port>/?t=…`; same screens |
+| Look around in a browser | `cairn web` | prints `http://127.0.0.1:<port>/?t=…`, opens `/?c=<one-time code>`; same screens |
 | Go back | `cairn undo` (`u` on History) | the last change is reverted, as in the CLI |
 
 No new noun: the UIs are "the same commands, with a screen".
@@ -102,6 +102,11 @@ Nav order follows the prototype; Agent config is added. Numbers are the TUI keys
 prototype order of the rest is kept. **Ruling:** the prototype's "Try it" box, demo banner,
 Russian explainer rail and `built/mock` tags are demo-only and dropped; the rail's purpose
 (which command does this) is served by the footer and the command log.
+
+- **Web digests of actions without a preview** (new task, resume, archive, knowledge confirm
+  and archive, untrust) cover only their argv: the page shows the command, and a change of
+  state between the page and the confirmation cannot be detected for them. The confirmation
+  still needs a page shown by this server, once.
 
 ### 5.1 Frame (every screen)
 
@@ -378,12 +383,22 @@ manages the user's secrets-adjacent config; the effort is bounded and goldens pi
   random). `[::1]` allowed. Any other address needs `--insecure-remote`, prints a warning to
   stderr, and forces `--read-only`. **Ruling:** remote means read-only, because there is no
   TLS and the token would cross the network in clear.
-- **Single instance:** `$XDG_RUNTIME_DIR/cairn/web.json` (0600: pid, port, token, started);
-  a second `cairn web` with a live pid prints that URL and exits 0.
+- **Single instance:** `$XDG_RUNTIME_DIR/cairn/web.json` (0600: pid, port, token, started,
+  listen, read-only), checked and written under a lock on `web.lock` beside it. A server is
+  live when its pid exists and a Bearer `GET /api/v1/status` with its token answers 200 with
+  cairn's CSP (a reused pid and port are not mistaken for it); anything else is a stale file
+  and is replaced. A second `cairn web` against a live server prints that URL and exits 0 when
+  its `--read-only`, `--listen` and `--port` (those given) match; otherwise it refuses, naming
+  how the running server runs.
 - **Token:** 32 random bytes, base64url, per launch. `/?t=<token>` sets cookie `cairn_<port>`
   (HttpOnly, SameSite=Strict, Path=/) and redirects 303 to strip it from the URL; API clients
   may send `Authorization: Bearer <token>`. Compared in constant time. Missing or wrong: 401
   with a page saying "Open the URL printed by cairn web", nothing else.
+- **Launch code. Ruling:** the token URL is only printed to the terminal (and by `--url`).
+  The browser launcher gets `/?c=<code>` instead: 32 random bytes, single use, valid 60 s;
+  redeeming it sets the same cookie and redirects 303 to `/`. A launcher's argv is readable by
+  every local user (`/proc/<pid>/cmdline`, kept for the whole session by a browser it starts)
+  and lands in browser history, so it must never hold the token.
 - **Host check:** `Host` must be exactly `127.0.0.1:<port>`, `localhost:<port>` or
   `[::1]:<port>`, else 421 (DNS rebinding).
 - **Origin + CSRF:** every POST needs `Origin` equal to the server's own origin (missing → 403),
@@ -392,8 +407,13 @@ manages the user's secrets-adjacent config; the effort is bounded and goldens pi
 - **Headers on every response:** `Content-Security-Policy: default-src 'none'; script-src
   'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self';
   frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options: nosniff`,
-  `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`,
+  `Referrer-Policy: same-origin` (header and page meta tag), `Cross-Origin-Opener-Policy: same-origin`,
   `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: no-store` (hashed static: 1 year).
+  **Ruling (amended):** `same-origin`, not `no-referrer`: under `no-referrer` a browser's form
+  POST sends `Origin: null` (Fetch spec), which the Origin check must refuse, so no action
+  could ever run. `same-origin` still sends no Referer to any other site, and token URLs
+  are redirected away before a page loads. `Origin: null` stays refused whatever
+  `Sec-Fetch-Site` says: an opaque origin is never this server's.
 - **Limits:** request body ≤ 64 KiB, headers ≤ 16 KiB, `ReadHeaderTimeout` 5 s, idle 60 s,
   ≤ 32 concurrent requests.
 - **Rendering. Ruling:** server-rendered `html/template` pages, with one embedded vanilla
@@ -455,8 +475,8 @@ works on synced and network directories, and costs a few `stat` calls a second.
 - **Bounded** (principle 10): lists render only visible rows; history loads 200 events, `n`
   more; knowledge lists page by 500; command log 200 entries; job output 1 MiB; at most one
   doctor or usage run in flight.
-- **Offline:** no network access in either surface; opening the browser uses `xdg-open` when
-  present (`--no-open` skips), else the URL is only printed.
+- **Offline:** no network access in either surface; opening the browser uses `xdg-open` with
+  the one-time launch URL when present (`--no-open` skips), else the URL is only printed.
 
 ## 10. Safety
 
@@ -464,6 +484,15 @@ works on synced and network directories, and costs a few `stat` calls a second.
   rebinding, framing), other local users (token, 0600 runtime file, loopback bind), hostile
   content in transcripts, file names, repo files, notes and tool output (escaping, SafeText).
   Not protected against: code running as the same user, which can run cairn itself.
+- **Cookies across ports.** Browsers share cookies between the ports of one host, so any HTTP
+  service on this machine (or script injected into one) can set `cairn_<port>`. A planted
+  value never authenticates (it is not the token, and every sent value is checked, so it cannot
+  shadow the real one). It can log the user out by overwriting the cookie (he opens the printed
+  URL again), and a cookie bomb over the header limit makes every request 431 until he clears
+  the host's cookies. Plain http has no fix (`__Host-` needs `Secure`); accepted.
+- **Slow clients:** every refusal closes the connection without reading the body, and a body
+  must arrive within 10 s (408), so stalled uploads hold neither a connection nor one of the
+  32 request slots.
 - **Secrets:** DTOs carry references, never values (`env GITHUB_TOKEN`, `secret_cmd pass show
   docs`); free text from transcripts, diffs, history and job output passes `index.Redact`
   before it leaves `internal/view`. History snapshots are never rendered unredacted
@@ -510,7 +539,9 @@ New config key: `ui.web.port` (int, default 0) in `defaults.toml`, so `config ex
   with `capture-pane -p`: navigate, filter, run `plan`, handoff to a fake prompting command and
   return, `exec` open. `cairn web --no-open --port 0` against a temp home, driven by `net/http`.
 - **Web security:** wrong Host → 421; no/wrong token → 401 on pages, API and SSE; `?t=` → 303 +
-  cookie and token gone from `Location`; POST without Origin, foreign Origin, cross-site
+  cookie and token gone from `Location`; a launch code works once and not after 60 s, and the
+  launcher's argv never holds the token; a stalled body is answered or closed within its
+  deadline and frees its slot; POST without Origin, foreign Origin, cross-site
   `Sec-Fetch-Site` or bad CSRF → 403; CSP and the other headers on every route including
   errors; unknown action, extra parameter, id with leading `-` or `/` → 400; digest mismatch →
   409; `--insecure-remote` → every POST 403; non-loopback without the flag → refuses to start.

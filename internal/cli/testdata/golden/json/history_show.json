@@ -1,0 +1,15 @@
+{
+  "id": "000003",
+  "ts": "<VOLATILE>",
+  "kind": "project.archive",
+  "summary": "archive project old",
+  "origin": "",
+  "undone": false,
+  "latest": true,
+  "files": [
+    {
+      "path": "<TMP>/config/cairn/projects/old.toml",
+      "diff": "--- <TMP>/config/cairn/projects/old.toml\n+++ <TMP>/config/cairn/projects/old.toml\n+ status = \"archived\"\n"
+    }
+  ]
+}

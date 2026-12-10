@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/reconcile"
+	"github.com/mrqwer/cairn/internal/view"
 )
 
 // mustRun runs cairn and fails the test on an error.
@@ -49,7 +51,7 @@ func TestPlanEmptySnapshotListsCreates(t *testing.T) {
 	}
 
 	js := mustRun(t, "", "plan", "--json")
-	var got planJSON
+	var got view.PlanJSON
 	if err := json.Unmarshal([]byte(js), &got); err != nil {
 		t.Fatalf("plan --json: %v\n%s", err, js)
 	}
@@ -197,6 +199,27 @@ func TestOpenInsideTmuxSwitchesClient(t *testing.T) {
 	mustRun(t, "", "--socket", "lab", "open", "demo")
 	if fd.called("New") || !fd.called(want) || fd.called("exec") {
 		t.Fatalf("second open: %v", fd.calls)
+	}
+}
+
+// From a pane of a session no client is attached to (a detached session,
+// a cairn ui popup gone headless), switch-client has no current client:
+// the session is there, so the command succeeds and prints how to attach.
+func TestOpenWithoutCurrentClientPrintsAttach(t *testing.T) {
+	dir, fd := wsTestEnv(t)
+	t.Setenv("TMUX", "/tmp/tmux-0/lab,1,0")
+	t.Setenv("TMUX_PANE", "%0")
+	fd.socketPath = "/tmp/tmux-0/lab"
+	fd.switchErr = errors.New("tmux switch-client: exit status 1: no current client")
+	addProject(t, "demo", dir)
+	out, err := runHost(t, "", "--socket", "lab", "open", "demo")
+	if err != nil || !strings.Contains(out, "attach with: tmux -L lab attach -t =demo") {
+		t.Fatalf("open: %v\n%s", err, out)
+	}
+	// Any other switch failure is still an error.
+	fd.switchErr = errors.New("tmux switch-client: exit status 1: can't find session")
+	if _, err := runHost(t, "", "--socket", "lab", "open", "demo"); err == nil {
+		t.Fatal("a failed switch succeeded")
 	}
 }
 
@@ -432,4 +455,40 @@ func TestPlanShowsMissingCwdNote(t *testing.T) {
 	if out := b.String(); !strings.Contains(out, "note-missing-cwd") || !strings.Contains(out, "/home/u/gone") {
 		t.Fatalf("plan output:\n%s", out)
 	}
+}
+
+// TestResumeWithoutTerminalPrintsAttach: outside tmux with stdin not a
+// terminal (a script, a web job), resume and open print the attach
+// command and exit 0 instead of exec-ing tmux attach, which would fail
+// without a terminal.
+func TestResumeWithoutTerminalPrintsAttach(t *testing.T) {
+	dir, fd, _ := agentsTestEnv(t)
+	setAttachTTY(t, false)
+	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "arch")
+	mustRun(t, "", "up")
+	out := mustRun(t, "", "--socket", "lab", "agents", "resume", "arch")
+	if fd.called("exec") || !strings.Contains(out, "attach with: tmux -L lab attach -t =demo\n") {
+		t.Fatalf("resume: %v\n%s", fd.calls, out)
+	}
+	if c := onlyConv(t, dir); c.Pane == "" {
+		t.Fatalf("resume did not bind: %+v", c)
+	}
+	fd.calls = nil
+	out = mustRun(t, "", "open", "demo")
+	if fd.called("exec") || !strings.Contains(out, "attach with: tmux attach -t =demo\n") {
+		t.Fatalf("open: %v\n%s", fd.calls, out)
+	}
+	// On a terminal it attaches as before.
+	setAttachTTY(t, true)
+	mustRun(t, "", "open", "demo")
+	if !fd.called("exec tmux attach-session") {
+		t.Fatalf("open on a terminal: %v", fd.calls)
+	}
+}
+
+func setAttachTTY(t *testing.T, v bool) {
+	t.Helper()
+	old := attachTTY
+	attachTTY = func() bool { return v }
+	t.Cleanup(func() { attachTTY = old })
 }

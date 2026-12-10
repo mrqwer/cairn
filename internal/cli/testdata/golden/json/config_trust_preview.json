@@ -1,0 +1,14 @@
+{
+  "item": "mcp.srv",
+  "renderings": [
+    {
+      "tool": "codex",
+      "target": "<TMP>/.codex/config.toml#mcp_servers.srv",
+      "prompt": "mcp.srv for codex (user layer, hub.toml:6)\n  target: <TMP>/.codex/config.toml#mcp_servers.srv\n  command line (one argument per line):\n    \"srv-mcp\"\n    \"stdio\"\n  env \"SRV_TOKEN\" = the variable \"SRV_TOKEN\"\n",
+      "trusted": false,
+      "hidden": false
+    }
+  ],
+  "unrendered": [],
+  "command": "cairn config trust mcp.srv"
+}

@@ -1,0 +1,29 @@
+{
+  "found": [
+    {
+      "name": "claude:context.claude-user",
+      "tool": "claude",
+      "kind": "context",
+      "id": "claude-user",
+      "ref": "context.claude-user",
+      "path": "<TMP>/.claude/CLAUDE.md",
+      "key": "",
+      "verdict": "can adopt",
+      "detail": "",
+      "executable": false
+    },
+    {
+      "name": "codex:mcp.fs",
+      "tool": "codex",
+      "kind": "mcp",
+      "id": "fs",
+      "ref": "mcp.fs",
+      "path": "<TMP>/.codex/config.toml",
+      "key": "mcp_servers.fs",
+      "verdict": "executable",
+      "detail": "runs code: accepting it on a terminal shows it in full and approves it; with --yes it is adopted untrusted",
+      "executable": true
+    }
+  ],
+  "skipped": []
+}

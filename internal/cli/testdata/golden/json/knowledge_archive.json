@@ -1,0 +1,8 @@
+{
+  "verb": "archive",
+  "ref": "demo/pool.md",
+  "changed": true,
+  "messages": [],
+  "undoable": true,
+  "event_kind": "knowledge.archive"
+}

@@ -1,0 +1,163 @@
+[
+  {
+    "key": "agents.max_running",
+    "value": "4",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "confighub.follow_roots",
+    "value": "",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "confighub.tools",
+    "value": "",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.gpu.nvidia.manage",
+    "value": "true",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.gpu.nvidia.temporary_file_path",
+    "value": "/var/tmp",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.sleep.critical_battery",
+    "value": "hibernate",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.sleep.hibernate_after",
+    "value": "15min",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.sleep.hibernation_swap.path",
+    "value": "",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.sleep.idle_battery",
+    "value": "hibernate",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.sleep.lid",
+    "value": "suspend-then-hibernate",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "host.sleep.lid_ac",
+    "value": "suspend-then-hibernate",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "knowledge.ignore",
+    "value": "",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "knowledge.root",
+    "value": "",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "knowledge.stale_lines",
+    "value": "10",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "profile",
+    "value": "",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "tasks.branch_prefix",
+    "value": "wip/",
+    "layer": "user",
+    "file": "<TMP>/config/cairn/cairn.toml",
+    "changed": true
+  },
+  {
+    "key": "tasks.default_isolation",
+    "value": "ask",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "tasks.diff_viewer",
+    "value": "git diff",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "tasks.gate_banned",
+    "value": "",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "tasks.pr_remote",
+    "value": "origin",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "tasks.pr_tool",
+    "value": "",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "tasks.worktree_root",
+    "value": "",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "ui.web.port",
+    "value": "0",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  }
+]

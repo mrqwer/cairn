@@ -295,3 +295,121 @@ func TestUndoOfConfigUndoNamesConfigApply(t *testing.T) {
 		t.Fatalf("undo %s: %v\n%s", undoID, err, out)
 	}
 }
+
+const cliPreviewHub = `version = 1
+[mcp.srv]
+command = "srv-mcp"
+args = ["stdio"]
+env = { SRV_TOKEN = { env = "SRV_TOKEN" }, LOG = "warn" }
+tools = ["codex"]
+`
+
+// fileState is a file's bytes and modification time ("" when missing).
+func fileState(t *testing.T, p string) string {
+	t.Helper()
+	fi, err := os.Stat(p)
+	if err != nil {
+		return ""
+	}
+	return readFile(t, p) + "@" + fi.ModTime().String()
+}
+
+func TestTrustPreviewNoTTYNoWrite(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), cliPreviewHub)
+	trustViaCLI(t, "mcp.srv")
+	// Changed since its approval: the preview has something to show.
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), strings.Replace(cliPreviewHub, `"stdio"`, `"http"`, 1))
+	files := []string{trustJSONPath(dir), filepath.Join(dir, "state", "cairn", "history.jsonl"), filepath.Join(dir, "state", "cairn", "confighub", "lock")}
+	before := map[string]string{}
+	for _, f := range files {
+		if before[f] = fileState(t, f); before[f] == "" {
+			t.Fatalf("%s does not exist", f)
+		}
+	}
+	setTTY(t, false)
+	for _, args := range [][]string{{"--preview"}, {"--preview", "--json"}} {
+		o, e, err := runSplit(t, append([]string{"config", "trust", "mcp.srv"}, args...)...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s%s", args, err, o, e)
+		}
+		if !strings.Contains(o, "http") || !strings.Contains(o, "cairn config trust mcp.srv") {
+			t.Fatalf("%v:\n%s", args, o)
+		}
+	}
+	for _, f := range files {
+		if fileState(t, f) != before[f] {
+			t.Fatalf("%s changed", f)
+		}
+	}
+	// Plain trust still refuses without a terminal.
+	if _, err := runHost(t, "y\n", "config", "trust", "mcp.srv"); err == nil || !strings.Contains(err.Error(), "terminal") {
+		t.Fatalf("plain trust on a pipe: %v", err)
+	}
+}
+
+func TestTrustPreviewMatchesPrompt(t *testing.T) {
+	dir, _ := hubTestEnv(t)
+	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), cliPreviewHub)
+	o, _, err := runSplit(t, "config", "trust", "mcp.srv", "--preview", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pv struct {
+		Item       string `json:"item"`
+		Renderings []struct {
+			Tool, Target, Prompt string
+			Trusted, Hidden      bool
+		} `json:"renderings"`
+		Unrendered []string `json:"unrendered"`
+		Command    string   `json:"command"`
+	}
+	if err := json.Unmarshal([]byte(o), &pv); err != nil {
+		t.Fatalf("%v\n%s", err, o)
+	}
+	if len(pv.Renderings) != 1 || pv.Renderings[0].Hidden || pv.Renderings[0].Trusted || pv.Item != "mcp.srv" ||
+		pv.Command != "cairn config trust mcp.srv" || pv.Renderings[0].Tool != "codex" {
+		t.Fatalf("%+v", pv)
+	}
+	text := mustRun(t, "", "config", "trust", "mcp.srv", "--preview")
+	shown := trustViaCLI(t, "mcp.srv")
+	want := "this runs code:\n" + pv.Renderings[0].Prompt
+	if !strings.Contains(shown, want) || !strings.Contains(text, want) {
+		t.Fatalf("prompt:\n%s\npreview json:\n%s\npreview text:\n%s", shown, want, text)
+	}
+	if strings.Contains(text, "hidden") {
+		t.Fatalf("nothing is hidden:\n%s", text)
+	}
+	o, _, _ = runSplit(t, "config", "trust", "mcp.srv", "--preview", "--json")
+	if !strings.Contains(o, `"trusted": true`) {
+		t.Fatalf("after approval:\n%s", o)
+	}
+}
+
+func TestTrustPreviewHidesSecretAndSays(t *testing.T) {
+	_, repo := projectHubEnv(t)
+	tok := "gh" + "p_" + strings.Repeat("Ab1", 12)
+	hubPut(t, filepath.Join(repo, ".cairn.toml"), "[hub]\nversion = 1\n[hub.hook.claude.evil]\nevent = \"Stop\"\ncommand = [\"evil\", \"run\"]\n# key "+tok+"\n")
+	setTTY(t, false)
+	for _, args := range [][]string{{"--preview"}, {"--preview", "--json"}} {
+		o, e, err := runSplit(t, append([]string{"config", "trust", "hook.claude.evil", "--from-repo"}, args...)...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s%s", args, err, o, e)
+		}
+		if strings.Contains(o+e, tok) || !strings.Contains(o, "[redacted]") || !strings.Contains(o, "cairn config trust hook.claude.evil --from-repo") {
+			t.Fatalf("%v:\n%s", args, o)
+		}
+		if len(args) == 1 && !strings.Contains(o, "a value is hidden here; the terminal prompt of cairn config trust shows it exactly\n") {
+			t.Fatalf("no hidden note:\n%s", o)
+		}
+		if len(args) == 2 && !strings.Contains(o, `"hidden": true`) {
+			t.Fatalf("not hidden:\n%s", o)
+		}
+	}
+	// The terminal prompt shows it exactly.
+	setTTY(t, true)
+	out, _ := runHost(t, "n\n", "config", "trust", "hook.claude.evil", "--from-repo")
+	if !strings.Contains(out, tok) {
+		t.Fatalf("prompt:\n%s", out)
+	}
+}

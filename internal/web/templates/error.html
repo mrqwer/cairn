@@ -1,0 +1,21 @@
+{{define "error"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>{{.Title}}</title>
+<link rel="icon" href="{{.Icon}}" type="image/svg+xml">
+<link rel="stylesheet" href="{{.CSS}}">
+</head>
+<body>
+<div class="app">
+<nav class="nav" aria-label="{{.W.NavLabel}}">
+<div class="brand">{{.Mark}}{{.W.Brand}}</div>
+<div class="navlist">{{range .Nav}}<a class="navbtn" href="{{.Href}}">{{.Title}}<span class="tag">{{.Key}}</span></a>{{end}}</div>
+</nav>
+<div class="main"><main class="content" id="main"><div class="head"><h1>{{.Main.Loading}}</h1></div></main></div>
+</div>
+</body>
+</html>
+{{end}}

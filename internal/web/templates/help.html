@@ -1,0 +1,4 @@
+{{define "help"}}<details class="help" id="help"><summary>{{.W.Help}} <span class="mono">?</span></summary>
+<dl class="kv">{{range .Help.Global}}<dt class="mono">{{.Key}}</dt><dd>{{.Label}}</dd>{{end}}</dl>
+{{if .Help.Screen}}<h3>{{.W.HelpScreen}}</h3><dl class="kv">{{range .Help.Screen}}<dt class="mono">{{.Key}}</dt><dd>{{.Label}} <code class="mono">{{.Command}}</code></dd>{{end}}</dl>{{end}}
+</details>{{end}}

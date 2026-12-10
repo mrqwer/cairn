@@ -1,6 +1,6 @@
 # ui — surfaces
 
-**Status: design.** Design: `docs/specs/ui.md`.
+**Status: building (U0–U4 implemented).** Design: `docs/specs/ui.md`. Guide: [docs/guide/ui.md](../docs/guide/ui.md).
 
 Two front ends on the same engine API; neither has features the CLI lacks.
 

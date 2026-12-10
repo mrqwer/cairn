@@ -11,6 +11,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/confighub"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 )
 
 type trustJSON struct {
@@ -22,8 +23,8 @@ type trustJSON struct {
 }
 
 func newTrustJSON(res confighub.TrustResult, unchanged bool) trustJSON {
-	out := trustJSON{Changed: safeAll(res.Changed), Already: safeAll(res.Already), Unrendered: safeAll(res.Unrendered),
-		Event: safe(res.Event.ID), Unchanged: unchanged}
+	out := trustJSON{Changed: view.SafeAll(res.Changed), Already: view.SafeAll(res.Already), Unrendered: view.SafeAll(res.Unrendered),
+		Event: view.Safe(res.Event.ID), Unchanged: unchanged}
 	for _, p := range []*[]string{&out.Changed, &out.Already, &out.Unrendered} {
 		if *p == nil {
 			*p = []string{}
@@ -34,10 +35,10 @@ func newTrustJSON(res confighub.TrustResult, unchanged bool) trustJSON {
 
 func newConfigTrustCmd() *cobra.Command {
 	var tools []string
-	var asJSON, fromRepo bool
+	var asJSON, fromRepo, preview bool
 	var project string
 	cmd := &cobra.Command{
-		Use:   "trust <item> [--from-repo [--project P]]",
+		Use:   "trust <item> [--from-repo [--project P]] [--preview]",
 		Short: "Approve an executable item (MCP server command, hook, plugin, snippet, command setting)",
 		Long: "Approve what an executable hub item runs, per tool: for each of its tools the exact command\n" +
 			"line (one argument per line), the env and header names with what each refers to (never a\n" +
@@ -55,6 +56,9 @@ func newConfigTrustCmd() *cobra.Command {
 			"repositories propose the item. The approval of the file is shared with `cairn task`: approving\n" +
 			"its setup command when a task is created also lets the repo's non-executable [hub] items render,\n" +
 			"and confighub has no untrust for it (edit the file, or the task trust store, to take it back).\n" +
+			"--preview prints what the prompt would show for each rendering and approves nothing: it\n" +
+			"needs no terminal, takes no lock and writes nothing. Values that look like secrets are\n" +
+			"hidden there (the prompt itself shows them exactly).\n" +
 			"Exit codes: 0 approved, already approved or nothing to approve; 1 answered no, not a\n" +
 			"terminal, or an error.",
 		Args: cobra.ExactArgs(1),
@@ -64,14 +68,23 @@ func newConfigTrustCmd() *cobra.Command {
 			if err != nil {
 				return hubFail(err)
 			}
-			ref, err := he.parseItem(args[0])
+			ref, err := parseItem(he, args[0])
 			if err != nil {
 				return err
 			}
 			for _, t := range tools {
-				if he.env.KnownTool != nil && !he.env.KnownTool(t) {
-					return fmt.Errorf("unknown tool %s", safe(t))
+				if he.Env.KnownTool != nil && !he.Env.KnownTool(t) {
+					return fmt.Errorf("unknown tool %s", view.Safe(t))
 				}
+			}
+			if project != "" && !fromRepo {
+				return errors.New("--project needs --from-repo")
+			}
+			if err := he.RequireProject(project); err != nil {
+				return err
+			}
+			if preview {
+				return trustPreview(cmd, he, ref, tools, fromRepo, project, asJSON)
 			}
 			if !hubStdinTTY(cmd) {
 				return errors.New("approving needs a terminal: standard input is not one (approval is never given by a script)")
@@ -87,12 +100,6 @@ func newConfigTrustCmd() *cobra.Command {
 				_, _ = io.WriteString(qout, "this runs code:\n"+ui.SafeText(shown))
 				return ask(ctx, cmd.InOrStdin(), qout, "Trust it at exactly this content?")
 			}
-			if project != "" && !fromRepo {
-				return errors.New("--project needs --from-repo")
-			}
-			if err := he.requireProject(project); err != nil {
-				return err
-			}
 			var res confighub.TrustResult
 			if fromRepo {
 				approve = func(s confighub.Step, shown string) (bool, error) {
@@ -101,7 +108,7 @@ func newConfigTrustCmd() *cobra.Command {
 					q := "Trust it at exactly this content?"
 					if !s.Rendering.Executable {
 						q = "Trust this repository file at exactly this content?"
-						if argv := confighub.RepoSetup(he.hub, s); len(argv) > 0 {
+						if argv := confighub.RepoSetup(he.Hub, s); len(argv) > 0 {
 							q = "Trust this repository file at exactly this content? This also approves running the repo's setup command: " +
 								// Exactly as the block above shows it: each argument
 								// Go-quoted (no newline or control character survives
@@ -111,9 +118,9 @@ func newConfigTrustCmd() *cobra.Command {
 					}
 					return ask(ctx, cmd.InOrStdin(), qout, q)
 				}
-				res, err = confighub.TrustFromRepo(ctx, he.hub, ref, project, tools, historyStoreCtx(ctx, he.dirs), approve)
+				res, err = confighub.TrustFromRepo(ctx, he.Hub, ref, project, tools, historyStoreCtx(ctx, he.Dirs), approve)
 			} else {
-				res, err = confighub.TrustItem(ctx, he.hub, ref, tools, historyStoreCtx(ctx, he.dirs), approve)
+				res, err = confighub.TrustItem(ctx, he.Hub, ref, tools, historyStoreCtx(ctx, he.Dirs), approve)
 			}
 			unchanged := errors.Is(err, confighub.ErrUnchanged)
 			if err != nil && !unchanged {
@@ -129,21 +136,21 @@ func newConfigTrustCmd() *cobra.Command {
 				return nil
 			}
 			for _, k := range res.Already {
-				cmd.Printf("already trusted: %s\n", safe(k))
+				cmd.Printf("already trusted: %s\n", view.Safe(k))
 			}
 			for _, t := range res.Unrendered {
-				cmd.Printf("not rendered now, nothing to approve: %s\n", safe(t))
+				cmd.Printf("not rendered now, nothing to approve: %s\n", view.Safe(t))
 			}
 			switch {
 			case res.Event.ID != "":
 				for _, k := range res.Changed {
-					cmd.Printf("trusted %s\n", safe(k))
+					cmd.Printf("trusted %s\n", view.Safe(k))
 				}
-				cmd.Printf("recorded as %s; to go back: cairn undo\n", safe(res.Event.ID))
+				cmd.Printf("recorded as %s; to go back: cairn undo\n", view.Safe(res.Event.ID))
 			case len(res.Changed) > 0:
 				// The repo file itself, in the task trust store (no history).
 				for _, k := range res.Changed {
-					cmd.Printf("trusted %s\n", safe(k))
+					cmd.Printf("trusted %s\n", view.Safe(k))
 				}
 			case unchanged && asked > 0:
 				return errors.New("not approved: nothing was recorded")
@@ -156,9 +163,42 @@ func newConfigTrustCmd() *cobra.Command {
 	cmd.Flags().StringArrayVar(&tools, "tool", nil, "only this tool's rendering (e.g. claude); repeatable")
 	cmd.Flags().BoolVar(&fromRepo, "from-repo", false, "approve the item a repository's .cairn.toml proposes (the whole file is shown)")
 	cmd.Flags().StringVar(&project, "project", "", "with --from-repo: the project whose repository proposes the item")
+	cmd.Flags().BoolVar(&preview, "preview", false, "print what the prompt would show; approve nothing")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output (the questions go to stderr)")
 	cmd.AddCommand(newConfigTrustLsCmd())
 	return cmd
+}
+
+// trustPreview is config trust --preview: what the prompt would show, with
+// secret-looking values hidden; no terminal, no lock, nothing written.
+func trustPreview(cmd *cobra.Command, he *hubEnv, ref confighub.Ref, tools []string, fromRepo bool, project string, asJSON bool) error {
+	res, err := confighub.TrustPreview(ctxOf(cmd), he.Hub, ref, tools, fromRepo, project)
+	if err != nil {
+		return hubFail(err)
+	}
+	pj := view.TrustPreviewJSONOf(res)
+	if asJSON {
+		return writeJSON(cmd.OutOrStdout(), pj)
+	}
+	out := cmd.OutOrStdout()
+	head := "this runs code:"
+	if fromRepo {
+		head = "a repository proposes this:"
+	}
+	for _, r := range pj.Renderings {
+		_, _ = io.WriteString(out, head+"\n"+ui.SafeText(r.Prompt))
+		if r.Hidden {
+			_, _ = fmt.Fprintln(out, view.TrustHiddenNote)
+		}
+		if r.Trusted {
+			_, _ = fmt.Fprintln(out, "already trusted at exactly this content")
+		}
+	}
+	for _, t := range pj.Unrendered {
+		_, _ = fmt.Fprintf(out, "not rendered now, nothing to approve: %s\n", t)
+	}
+	_, _ = fmt.Fprintf(out, "approve on a terminal with: %s\n", pj.Command)
+	return nil
 }
 
 func newConfigTrustLsCmd() *cobra.Command {
@@ -176,7 +216,7 @@ func newConfigTrustLsCmd() *cobra.Command {
 			if err != nil {
 				return hubFail(err)
 			}
-			p, err := confighub.BuildPlan(ctxOf(cmd), he.hub, confighub.Filter{NoOrphans: true})
+			p, err := confighub.BuildPlan(ctxOf(cmd), he.Hub, confighub.Filter{NoOrphans: true})
 			if err != nil && !errors.Is(err, confighub.ErrInventoryCorrupt) {
 				return hubFail(err)
 			}
@@ -199,7 +239,7 @@ func newConfigTrustLsCmd() *cobra.Command {
 				if len(h) > 12 {
 					h = h[:12]
 				}
-				cmd.Printf("%s  %s  %s\n", safe(r.Key), safe(h), safe(r.State))
+				cmd.Printf("%s  %s  %s\n", view.Safe(r.Key), view.Safe(h), view.Safe(r.State))
 			}
 			return nil
 		},
@@ -226,9 +266,9 @@ func newConfigUntrustCmd() *cobra.Command {
 			}
 			ref, err := confighub.ParseRef(args[0])
 			if err != nil {
-				return errors.New(safe(err.Error()))
+				return errors.New(view.Safe(err.Error()))
 			}
-			res, err := confighub.UntrustItem(ctx, he.env, ref, historyStoreCtx(ctx, he.dirs))
+			res, err := confighub.UntrustItem(ctx, he.Env, ref, historyStoreCtx(ctx, he.Dirs))
 			unchanged := errors.Is(err, confighub.ErrUnchanged)
 			if err != nil && !unchanged {
 				return hubFail(err)
@@ -241,9 +281,9 @@ func newConfigUntrustCmd() *cobra.Command {
 				return nil
 			}
 			for _, k := range res.Changed {
-				cmd.Printf("revoked %s\n", safe(k))
+				cmd.Printf("revoked %s\n", view.Safe(k))
 			}
-			cmd.Printf("recorded as %s; to go back: cairn undo\n", safe(res.Event.ID))
+			cmd.Printf("recorded as %s; to go back: cairn undo\n", view.Safe(res.Event.ID))
 			return nil
 		},
 	}

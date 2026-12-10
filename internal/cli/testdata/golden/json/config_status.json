@@ -1,0 +1,48 @@
+{
+  "items": [
+    {
+      "id": "context.base",
+      "kind": "context",
+      "layer": "user",
+      "source": "hub.toml:3",
+      "renderings": [
+        {
+          "tool": "claude",
+          "scope": "user",
+          "path": "<TMP>/.claude/CLAUDE.md",
+          "key": "",
+          "ownership": "block",
+          "state": "pending",
+          "executable": false,
+          "trusted": true,
+          "tracked_by_git": false,
+          "diff": "",
+          "fix": ""
+        }
+      ]
+    },
+    {
+      "id": "mcp.srv",
+      "kind": "mcp",
+      "layer": "user",
+      "source": "hub.toml:6",
+      "renderings": [
+        {
+          "tool": "codex",
+          "scope": "user",
+          "path": "<TMP>/.codex/config.toml",
+          "key": "mcp_servers.srv",
+          "ownership": "entry",
+          "state": "untrusted",
+          "executable": true,
+          "trusted": false,
+          "tracked_by_git": false,
+          "diff": "",
+          "fix": "cairn config trust mcp.srv"
+        }
+      ]
+    }
+  ],
+  "skipped": [],
+  "problems": []
+}

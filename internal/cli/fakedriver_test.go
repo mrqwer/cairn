@@ -19,6 +19,7 @@ var _ wsDriver = tmux.Client{}
 type fakeDriver struct {
 	socket     string
 	socketPath string // SocketPath answer
+	switchErr  error  // SwitchClientHere fails with it
 	calls      []string
 	sessions   []*fSession
 	seq        int
@@ -304,7 +305,7 @@ func (f *fakeDriver) SocketPath(context.Context) (string, error) {
 
 func (f *fakeDriver) SwitchClientHere(_ context.Context, session, tmuxEnv, tmuxPane string) error {
 	f.rec("SwitchClientHere %s TMUX=%s TMUX_PANE=%s", session, tmuxEnv, tmuxPane)
-	return nil
+	return f.switchErr
 }
 
 // session returns the fake session marked key.
@@ -328,8 +329,12 @@ func wsTestEnv(t *testing.T) (string, *fakeDriver) {
 	t.Setenv("TMUX_PANE", "")
 	t.Setenv("CAIRN_TMUX_SOCKET", "")
 	fd := &fakeDriver{}
-	oldDriver, oldExec, oldEditor, oldInteractive := newDriver, execProcess, runEditor, interactive
-	t.Cleanup(func() { newDriver, execProcess, runEditor, interactive = oldDriver, oldExec, oldEditor, oldInteractive })
+	oldDriver, oldExec, oldEditor, oldInteractive, oldAttach := newDriver, execProcess, runEditor, interactive, attachTTY
+	t.Cleanup(func() {
+		newDriver, execProcess, runEditor, interactive, attachTTY = oldDriver, oldExec, oldEditor, oldInteractive, oldAttach
+	})
+	// The recorded exec stands in for tmux attach on a terminal.
+	attachTTY = func() bool { return true }
 	newDriver = func(socket string) (wsDriver, error) {
 		fd.socket = socket
 		return fd, nil

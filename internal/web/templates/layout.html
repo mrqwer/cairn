@@ -1,0 +1,29 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>{{.Title}}</title>
+<link rel="icon" href="{{.Icon}}" type="image/svg+xml">
+<link rel="stylesheet" href="{{.CSS}}">
+<script src="{{.JS}}" defer></script>
+</head>
+<body>
+<div class="app">
+<nav class="nav" aria-label="{{.W.NavLabel}}">
+<div class="brand">{{.Mark}}{{.W.Brand}}</div>
+<div class="navlist">{{range .Nav}}<a class="navbtn" href="{{.Href}}" data-key="{{.Key}}"{{if .Current}} aria-current="page"{{end}}>{{.Title}}<span class="tag">{{.Key}}</span></a>{{end}}</div>
+<div class="navfoot"><button type="button" class="btn small" id="theme" hidden>{{.W.Theme}}</button></div>
+</nav>
+<div class="main">
+{{template "main" .Main}}
+<section class="term" id="term" aria-label="{{.W.LogTitle}}">
+<header><span>{{.W.LogTitle}}</span><button type="button" id="termbtn" data-hide="{{.W.LogHide}}" data-show="{{.W.LogShow}}" hidden>{{.W.LogHide}}</button></header>
+<div class="out" id="termout" role="log" data-show-prefix="{{.W.ShowPrefix}}"><div class="i" data-placeholder>{{.W.LogEmpty}}</div></div>
+</section>
+</div>
+</div>
+</body>
+</html>
+{{end}}

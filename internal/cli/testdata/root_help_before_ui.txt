@@ -1,0 +1,34 @@
+cairn: declarative host and tooling management
+
+Usage:
+  cairn [command]
+
+Available Commands:
+  adopt       Manage a live tmux session as a project without restarting it
+  agents      AI agent conversations: start, resume, list, find, import, name, tag, archive, remove, profiles, usage
+  apply       Make tmux match the project configs
+  capture     Turn a live, unmanaged tmux session into a project config
+  completion  Generate the autocompletion script for the specified shell
+  config      Inspect cairn configuration
+  doctor      Run health checks (host, workspace, agents, knowledge, confighub, or all)
+  event       Record a state event of an agent conversation (run by tool hooks)
+  help        Help about any command
+  history     List recorded config changes (newest first)
+  host        Manage host settings
+  init        Create a user configuration from detected values (never overwrites)
+  knowledge   Search and read notes (knowledge base)
+  open        Start a project if needed and switch to (or attach) its session
+  plan        Show what cairn apply would change in tmux
+  project     Add, list, edit, archive and remove workspace projects
+  status      Show the live state of every active project and agent conversation
+  task        Tasks: a branch (and worktree) with its agent window
+  tmux        Manage the tmux server integration
+  undo        Undo a config change (the latest one by default)
+  up          Start every active project (non-interactive, never removes anything)
+  version     Print the cairn version
+
+Flags:
+  -h, --help            help for cairn
+      --socket string   tmux server socket name (tmux -L); default $CAIRN_TMUX_SOCKET, else tmux's default server
+
+Use "cairn [command] --help" for more information about a command.

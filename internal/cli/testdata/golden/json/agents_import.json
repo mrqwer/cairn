@@ -1,0 +1,19 @@
+{
+  "created": [
+    {
+      "id": "<VOLATILE>",
+      "tool": "claude",
+      "native_id": "00000000-0000-4000-8000-000000000004",
+      "project": "demo",
+      "cwd": "<TMP>/src/demo/sub",
+      "state": "stopped",
+      "state_source": "native",
+      "last_activity_at": "2026-11-02T06:30:01Z",
+      "transcript_ref": "<TMP>/.claude/projects/-w/00000000-0000-4000-8000-000000000004.jsonl",
+      "transcript_parser": "claude-jsonl@1",
+      "created_at": "2026-11-02T06:30:00Z"
+    }
+  ],
+  "existing": 2,
+  "skipped": []
+}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -113,7 +114,7 @@ func newProjectAddCmd() *cobra.Command {
 }
 
 func newProjectLsCmd() *cobra.Command {
-	var all bool
+	var all, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "ls",
 		Short: "List projects with their live tmux state",
@@ -123,37 +124,29 @@ func newProjectLsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			printLoadErrors(cmd.ErrOrStderr(), ws.loadErrs)
-			// Live state is best effort: without tmux (or with a broken
-			// server) it shows "?".
-			live, known := map[string]bool{}, false
-			if drv, err := newDriver(socketName(cmd)); err == nil {
-				if snap, err := drv.Snapshot(ctxOf(cmd)); err == nil {
-					known = true
-					for _, s := range snap.Sessions {
-						if s.Key != "" {
-							live[s.Key] = true
-						}
-					}
-				}
+			printLoadErrors(cmd.ErrOrStderr(), ws.LoadErrs)
+			e, err := viewEnv(cmd)
+			if err != nil {
+				return err
 			}
+			// Live state is best effort: without tmux (or with a broken
+			// server) it is unknown, shown as "?".
+			live, known := view.LiveSessions(ctxOf(cmd), e)
+			rows := view.Projects(ws, live, known, all)
 			out := cmd.OutOrStdout()
+			if asJSON {
+				return writeJSON(out, rows)
+			}
+			if len(rows) == 0 {
+				_, _ = fmt.Fprintln(out, "no projects; add one: cairn project add <id> --root <dir>")
+				return nil
+			}
 			st, styled := styleFor(out)
-			n := 0
-			for _, p := range ws.projects {
-				if p.Status == workspace.StatusArchived && !all {
-					continue
-				}
-				if n == 0 {
-					_, _ = fmt.Fprintf(out, "%s %s %s %s %s\n", ui.Pad("ID", 16), ui.Pad("STATUS", 9), ui.Pad("LIVE", 8), ui.Pad("WINDOWS", 8), "ROOT")
-				}
-				n++
-				state := "?"
-				if known {
-					state = "stopped"
-					if live[p.ID] {
-						state = "running"
-					}
+			_, _ = fmt.Fprintf(out, "%s %s %s %s %s\n", ui.Pad("ID", 16), ui.Pad("STATUS", 9), ui.Pad("LIVE", 8), ui.Pad("WINDOWS", 8), "ROOT")
+			for _, p := range rows {
+				state := p.Live
+				if state == view.LiveUnknown {
+					state = "?"
 				}
 				status := ui.Pad(p.Status, 9)
 				stateCol := ui.Pad(state, 8)
@@ -161,21 +154,19 @@ func newProjectLsCmd() *cobra.Command {
 					if p.Status != workspace.StatusActive {
 						status = st.Dim(status)
 					}
-					if state == "running" {
+					if state == view.LiveRunning {
 						stateCol = st.Green(stateCol)
 					} else {
 						stateCol = st.Dim(stateCol)
 					}
 				}
-				_, _ = fmt.Fprintf(out, "%s %s %s %s %s\n", ui.Pad(p.ID, 16), status, stateCol, ui.Pad(fmt.Sprint(len(p.Windows)), 8), p.Root)
-			}
-			if n == 0 {
-				_, _ = fmt.Fprintln(out, "no projects; add one: cairn project add <id> --root <dir>")
+				_, _ = fmt.Fprintf(out, "%s %s %s %s %s\n", ui.Pad(p.ID, 16), status, stateCol, ui.Pad(fmt.Sprint(p.Windows), 8), p.Root)
 			}
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "include archived projects")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the projects as JSON")
 	return cmd
 }
 

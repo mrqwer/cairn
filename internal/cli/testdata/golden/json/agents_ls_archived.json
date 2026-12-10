@@ -1,0 +1,55 @@
+[
+  {
+    "id": "01JW00000000000000000000A1",
+    "name": "spike",
+    "purpose": "",
+    "tool": "codex",
+    "native_id": "00000000-0000-4000-8000-000000000003",
+    "project": "demo",
+    "task": "",
+    "state": "stopped",
+    "tags": [],
+    "pane": "",
+    "profile": "",
+    "risk": false,
+    "archived": true,
+    "created_at": "2026-11-01T08:30:00Z",
+    "last_activity_at": "2026-11-01T09:30:00Z"
+  },
+  {
+    "id": "01JW00000000000000000000R1",
+    "name": "docs pass",
+    "purpose": "",
+    "tool": "claude",
+    "native_id": "00000000-0000-4000-8000-000000000002",
+    "project": "demo",
+    "task": "",
+    "state": "working",
+    "tags": [
+      "docs"
+    ],
+    "pane": "",
+    "profile": "yolo",
+    "risk": true,
+    "archived": false,
+    "created_at": "2026-11-02T07:30:00Z",
+    "last_activity_at": "2026-11-02T09:29:00Z"
+  },
+  {
+    "id": "01JW00000000000000000000W1",
+    "name": "fix login",
+    "purpose": "",
+    "tool": "claude",
+    "native_id": "00000000-0000-4000-8000-000000000001",
+    "project": "demo",
+    "task": "01JT0000000000000000000FIX",
+    "state": "waiting",
+    "tags": [],
+    "pane": "",
+    "profile": "",
+    "risk": false,
+    "archived": false,
+    "created_at": "2026-11-02T08:30:00Z",
+    "last_activity_at": "2026-11-02T09:30:00Z"
+  }
+]
