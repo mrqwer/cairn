@@ -127,7 +127,7 @@ uses the current directory. Errors leave "" (no notify from a statusline).
 | never loaded (no `loaded.json`, or its dir is gone) | warn | add the line of §4 |
 | Neovim could not find `cairn` | warn | `setup({cmd = "/path/to/cairn"})` |
 | `cairn` not on this PATH | warn | add its directory to PATH |
-| otherwise | ok: `nvim 0.13.0 · plugin <dir> (loaded 2h ago) · cairn <path>` | |
+| otherwise | ok: `nvim 0.13.0 · plugin <dir> (loaded 2 h ago) · cairn <path>` | |
 
 **Ruling:** doctor never runs the user's Neovim config (that may install plugins or prompt);
 "on the runtimepath" means "the plugin's `setup()` ran and recorded where it lives".
