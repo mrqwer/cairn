@@ -77,7 +77,7 @@ vim.keymap.set({ "n", "x" }, "<leader>cn", ":Cairn note<cr>", { desc = "cairn no
 
 `cairn doctor nvim` (also part of `cairn doctor`) prints one row: the Neovim version, the plugin
 directory and when it was last loaded, and the `cairn` binary Neovim found. `setup()` records
-those in `~/.local/state/cairn/nvim/loaded.json`; doctor never starts your Neovim config.
+those in `~/.local/state/cairn/nvim/loaded.json` (rewritten only when they change; otherwise only its time moves, which is the "loaded" time); doctor never starts your Neovim config.
 
 ## Remove
 

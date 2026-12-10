@@ -309,7 +309,8 @@ local function state_home()
   return s
 end
 
---- Record for cairn doctor that the plugin is loaded (only when it changed).
+--- Record for cairn doctor that the plugin is loaded: the content is written
+--- only when it changed, otherwise only the file time moves.
 local function write_marker()
   local v = vim.version()
   local want = {
@@ -324,6 +325,9 @@ local function write_marker()
     local ok, have = pcall(vim.json.decode, f:read("*a") or "")
     f:close()
     if ok and type(have) == "table" and have.nvim == want.nvim and have.plugin == want.plugin and have.cairn == want.cairn then
+      -- Same content: only move its time, so doctor's "loaded N ago" is true.
+      local now = os.time()
+      vim.uv.fs_utime(path, now, now)
       return
     end
   end

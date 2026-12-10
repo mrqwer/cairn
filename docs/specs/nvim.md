@@ -118,7 +118,8 @@ uses the current directory. Errors leave "" (no notify from a statusline).
 ### 5.4 Doctor row
 
 `setup()` writes `<State>/cairn/nvim/loaded.json` = `{"nvim": "0.13.0", "plugin": "<dir>",
-"cairn": "<path or ''>"}` when it differs from what is there (atomic: temp file + rename).
+"cairn": "<path or ''>"}` when it differs from what is there (atomic: temp file + rename);
+otherwise it only sets the file time to now, so the time is the last load.
 `cairn doctor nvim` (and plain `cairn doctor`) shows one row, `nvim`, "Neovim":
 
 | Condition | Status | Fix |
