@@ -36,7 +36,16 @@ import (
 
 var update = flag.Bool("update", false, "rewrite golden files")
 
-const goldenJSONDir = "testdata/golden/json"
+// goldenJSONDir is absolute (resolved when the test binary starts in the
+// package directory), so a case that changes the working directory still
+// reads and writes the corpus.
+var goldenJSONDir = func() string {
+	d, err := filepath.Abs("testdata/golden/json")
+	if err != nil {
+		panic(err)
+	}
+	return d
+}()
 
 // jsonT0 is the fixed time of every record the fixture writes.
 var jsonT0 = time.Date(2026, 11, 2, 9, 30, 0, 0, time.UTC)
@@ -290,6 +299,14 @@ func jsonCases() []jsonCase {
 		{name: "doctor_workspace", args: []string{"doctor", "workspace", "--json"}},
 		{name: "doctor_knowledge", args: []string{"doctor", "knowledge", "--json"}},
 		{name: "doctor_confighub", args: []string{"doctor", "confighub", "--json"}},
+		{name: "doctor_nvim", args: []string{"doctor", "nvim", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			// nvim 0.13.0 is installed; the plugin is not (an optional skip).
+			oldLook, oldVer := nvimLookPath, nvimVersion
+			t.Cleanup(func() { nvimLookPath, nvimVersion = oldLook, oldVer })
+			nvimLookPath = func(name string) (string, error) { return "/usr/bin/" + name, nil }
+			nvimVersion = func(context.Context, string) (string, error) { return "NVIM v0.13.0\n", nil }
+		}},
 		{name: "history", args: []string{"history", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
 			// An undo made from the terminal UI: the archive of old is
@@ -304,6 +321,16 @@ func jsonCases() []jsonCase {
 		{name: "host_backup_run", args: []string{"host", "backup", "run", "--json"}},
 		{name: "wip_list", args: []string{"wip", "list", "--all", "--json"}},
 		{name: "project_ls", args: []string{"project", "ls", "--all", "--json"}},
+		{name: "project_which", args: []string{"project", "which", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			// The current directory is the fixture's task worktree: the
+			// task fix-login of demo (not a git checkout, so no branch).
+			wt := filepath.Join(f.dir, "worktrees/demo/fix-login")
+			if err := os.MkdirAll(wt, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(wt)
+		}},
 		{name: "capture_list", args: []string{"capture", "--list", "--json"}},
 		{name: "tmux_service_status", args: []string{"tmux", "service", "status", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
@@ -354,6 +381,15 @@ func jsonCases() []jsonCase {
 		{name: "knowledge_unarchive", args: []string{"knowledge", "unarchive", "demo/pool", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
 			mustRun(t, "", "knowledge", "archive", "demo/pool")
+		}},
+		// Last: the codex session it writes would be imported by the
+		// agents cases above.
+		{name: "agents_quota", args: []string{"agents", "quota", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			writeFile(t, filepath.Join(f.dir, ".codex/sessions/2026/11/20/rollout-2026-11-20T09-00-00-"+nativeUUID(5)+".jsonl"),
+				`{"timestamp":"2026-11-20T09:30:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":`+
+					`{"limit_id":"codex","primary":{"used_percent":42.5,"window_minutes":300,"resets_at":4118000000},`+
+					`"secondary":{"used_percent":17,"window_minutes":10080,"resets_at":4118000000},"plan_type":"plus"}}}`+"\n")
 		}},
 	}
 }

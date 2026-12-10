@@ -1,0 +1,23 @@
+# A Python project with a long-running notebook server; paused until needed
+# (cairn up skips it; cairn project resume ml brings it back).
+id = "ml"
+name = "ml"
+root = "~/projects/ml"
+status = "paused"
+tags = ["python"]
+
+[[windows]]
+key = "code"
+name = "code"
+
+  [[windows.panes]]
+  role = "editor"
+  run = ["nvim"]
+
+[[windows]]
+key = "lab"
+name = "lab"
+
+  [[windows.panes]]
+  role = "service"
+  run = ["jupyter", "lab", "--no-browser"]

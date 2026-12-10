@@ -22,7 +22,7 @@ hooks = "settings-file"
 [commands]
 start = ["claude", "--session-id", "{id}", "--name", "{name}", "{profile_args...}"]
 resume = ["claude", "--resume", "{id}", "{profile_args...}"]
-fork = ["claude", "--resume", "{id}", "--fork-session", "--session-id", "{new_id}"]
+fork = ["claude", "--resume", "{id}", "--fork-session", "--session-id", "{new_id}", "--name", "{name}", "{profile_args...}"]
 list = ["claude", "agents", "--json", "--all"]
 
 [profile_flags]

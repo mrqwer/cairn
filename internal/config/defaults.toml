@@ -116,6 +116,11 @@ stale_lines = 10
 [agents]
 max_running = 4
 
+[agents.notify]
+enabled = true
+min_interval = "30s"
+max_per_minute = 6
+
 [confighub]
 tools = []
 follow_roots = []

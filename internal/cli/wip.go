@@ -268,7 +268,7 @@ func newWipRestoreCmd() *cobra.Command {
 func repoPaths(r wip.Repo, paths []string) ([]string, error) {
 	base := r.WorkTree
 	if wd, err := os.Getwd(); err == nil {
-		if wd, err = filepath.EvalSymlinks(wd); err == nil && within(r.WorkTree, wd) {
+		if wd, err = filepath.EvalSymlinks(wd); err == nil && wipWithin(r.WorkTree, wd) {
 			base = wd
 		}
 	}
@@ -279,7 +279,7 @@ func repoPaths(r wip.Repo, paths []string) ([]string, error) {
 			abs = filepath.Join(base, p)
 		}
 		abs = filepath.Clean(abs)
-		if !within(r.WorkTree, abs) || abs == r.WorkTree {
+		if !wipWithin(r.WorkTree, abs) || abs == r.WorkTree {
 			return nil, fmt.Errorf("%s is not a path inside %s", p, r.WorkTree)
 		}
 		rel, _ := filepath.Rel(r.WorkTree, abs)
@@ -288,7 +288,7 @@ func repoPaths(r wip.Repo, paths []string) ([]string, error) {
 	return out, nil
 }
 
-func within(root, p string) bool {
+func wipWithin(root, p string) bool {
 	return p == root || strings.HasPrefix(p, root+string(filepath.Separator))
 }
 

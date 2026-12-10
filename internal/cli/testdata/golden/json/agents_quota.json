@@ -1,0 +1,40 @@
+[
+  {
+    "tool": "agy",
+    "status": "unknown",
+    "reason": "agy keeps no limit data on disk that cairn can read",
+    "limits": []
+  },
+  {
+    "tool": "claude",
+    "status": "unknown",
+    "reason": "claude keeps no limit data on disk that cairn can read",
+    "limits": []
+  },
+  {
+    "tool": "codex",
+    "status": "known",
+    "source": "codex-rollout@1",
+    "file": "<TMP>/.codex/sessions/2026/11/20/rollout-2026-11-20T09-00-00-00000000-0000-4000-8000-000000000005.jsonl",
+    "as_of": "2026-11-20T09:30:00Z",
+    "plan": "plus",
+    "limits": [
+      {
+        "id": "codex",
+        "window": "primary",
+        "used_percent": 42.5,
+        "window_minutes": 300,
+        "resets_at": "2100-06-30T00:53:20Z",
+        "reset": false
+      },
+      {
+        "id": "codex",
+        "window": "secondary",
+        "used_percent": 17,
+        "window_minutes": 10080,
+        "resets_at": "2100-06-30T00:53:20Z",
+        "reset": false
+      }
+    ]
+  }
+]

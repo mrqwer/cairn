@@ -1,0 +1,33 @@
+# A service: editor + shell, the server in its own window (restarted on failure),
+# and an empty agents window that `cairn agents new` fills.
+id = "api"
+name = "api"
+root = "~/projects/api"
+tags = ["go"]
+
+[agents]
+default_profile = "careful"
+
+[[windows]]
+key = "code"
+name = "code"
+
+  [[windows.panes]]
+  role = "editor"
+  run = ["nvim"]
+
+  [[windows.panes]]
+  split = "h"
+  size = 35
+
+[[windows]]
+key = "run"
+name = "run"
+
+  [[windows.panes]]
+  role = "service"
+  run = ["make", "run"]
+
+[[windows]]
+key = "agents"
+name = "agents"

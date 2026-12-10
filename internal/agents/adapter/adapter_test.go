@@ -233,7 +233,7 @@ func TestBuiltinsValidate(t *testing.T) {
 	}
 	for n, want := range map[string][][]string{
 		"claude": {{"claude", "--help"}, {"claude", "agents", "--help"}},
-		"codex":  {{"codex", "--help"}, {"codex", "resume", "--help"}},
+		"codex":  {{"codex", "--help"}, {"codex", "resume", "--help"}, {"codex", "fork", "--help"}},
 		"agy":    {{"agy", "--help"}},
 	} {
 		if !reflect.DeepEqual(m[n].ProbeFlags, want) {

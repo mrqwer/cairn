@@ -62,6 +62,12 @@ func (c *Config) Value(key string) (string, bool) {
 		return strings.Join(c.Confighub.FollowRoots, ", "), true
 	case "agents.max_running":
 		return strconv.Itoa(c.Agents.MaxRunning), true
+	case "agents.notify.enabled":
+		return strconv.FormatBool(c.Agents.Notify.Enabled), true
+	case "agents.notify.min_interval":
+		return c.Agents.Notify.MinInterval.SystemdSpan(), true
+	case "agents.notify.max_per_minute":
+		return strconv.Itoa(c.Agents.Notify.MaxPerMinute), true
 	case "ui.web.port":
 		return strconv.Itoa(c.UI.Web.Port), true
 	}

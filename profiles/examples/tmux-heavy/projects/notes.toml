@@ -1,0 +1,24 @@
+# The notes vault: an editor and a shell. Agents work here too (agents window).
+id = "notes"
+name = "notes"
+root = "~/projects/notes"
+tags = ["notes"]
+
+[agents]
+default_profile = "quick"
+
+[[windows]]
+key = "edit"
+name = "edit"
+
+  [[windows.panes]]
+  role = "editor"
+  run = ["nvim"]
+
+  [[windows.panes]]
+  split = "h"
+  size = 30
+
+[[windows]]
+key = "agents"
+name = "agents"

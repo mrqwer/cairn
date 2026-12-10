@@ -12,7 +12,10 @@
 7. Finish it: `cairn task finish fix-login --merge` (or `--pr`, `--abandon`), then
    `cairn task record fix-login --edit` (the record is a note, see the [knowledge guide](knowledge.md)).
 8. Find old work: `cairn agents import`, then `cairn agents find login retry`.
-9. See what it cost: `cairn agents usage --by project` (estimates; needs the optional `ccusage`).
+9. See what it cost: `cairn agents usage --by project` (estimates; needs the optional `ccusage`), and
+   how much of your plan is left: `cairn agents quota`.
+10. Get told when an agent needs you: `cairn agents watch` (or `cairn agents watch install` once), then
+    `cairn agents jump` to go to it.
 
 Tools are described by adapters (`claude`, `codex`, `agy` built in; your own or overrides in
 `~/.config/cairn/tools/<name>.toml`). Records are an append-only file,
@@ -68,8 +71,84 @@ set -g status-right '#(cairn status --tmux)'
 
 A conversation whose tool is not running (after a crash or reboot) is counted as stopped.
 
-Not in this release: desktop notifications, a badge pushed on transitions, "jump to next waiting
-agent". Use `cairn status --tmux` for now.
+## Notifications and jump
+
+```
+cairn agents watch                 # runs until stopped; Ctrl-C ends it
+cairn agents watch --once          # check once (from a timer or a script)
+cairn agents jump                  # go to the conversation waiting for you longest
+cairn agents jump "fix login"      # go to this conversation's pane
+```
+
+`watch` reads the conversation records every 2 seconds (`--interval`) and runs `notify-send` when a
+conversation's state changes to `waiting` (it needs your input or permission), `done` or `failed`. It
+never calls tmux or a tool. The notification names the conversation, its project, why it waits, and the
+`cairn agents jump <id>` that takes you there; `failed` is sent as critical.
+
+- **Transitions only.** The first run only records the current states, so starting `watch` after a reboot
+  does not repeat old news. What it has seen is kept in `~/.local/state/cairn/agents/notify.json`.
+- **De-duplicated and rate-limited.** The same state of one conversation notifies again only after
+  `agents.notify.min_interval` (default `30s`), so a prompt that flaps between waiting and working
+  notifies once. At most `agents.notify.max_per_minute` (default 6, at least 1) are sent per minute; the
+  rest are dropped and `watch` prints how many.
+- A conversation whose tool is not running (its pane crashed, or after a reboot) counts as `stopped`,
+  as in `cairn status`: a stale `waiting` record never notifies.
+- `agents.notify.enabled = false` keeps it quiet; the setting is read again on every check, so no restart
+  is needed. A config that does not load, or an invalid `agents.notify` value (`min_interval` below 0,
+  `max_per_minute` below 1), never turns notifications on: `watch` says so and keeps the last good
+  settings, or stays quiet when it has none yet. Without `notify-send` (package `libnotify`) it says so once and goes on.
+- One watcher runs at a time (a lock in `~/.local/state/cairn/agents/watch.lock`).
+
+```toml
+# ~/.config/cairn/cairn.toml
+[agents.notify]
+enabled = true
+min_interval = "30s"
+max_per_minute = 6
+```
+
+To run it in the background, install the opt-in user unit:
+
+```
+cairn agents watch install         # writes and enables cairn-agents-watch.service (nothing is started)
+systemctl --user start cairn-agents-watch.service
+cairn agents watch uninstall       # disables it and removes exactly the file cairn wrote
+```
+
+The unit runs `cairn agents watch` and restarts it if it fails. Its file is recorded in its own inventory
+(`~/.local/state/cairn/agents/managed.json`), so `cairn tmux service uninstall` does not touch it.
+
+`jump` selects the conversation's pane and switches your tmux client to its session (outside tmux it
+attaches, or prints the attach command when there is no terminal). Without an argument it picks the
+waiting conversation (tool running) that has waited longest. A conversation without a pane is refused
+with the `cairn agents resume` that opens one. Run it from a shell in tmux; a ready-made key binding is not
+provided yet (one through `run-shell` or `display-popup` is not verified).
+
+Not built: quiet hours and a per-project mute.
+
+## Forking a conversation
+
+```
+cairn agents fork "fix login" --name "fix login, plan b" [--now] [--profile p]
+```
+
+`fork` starts a new conversation from the history of an existing one, with the tool's own fork, in a new
+agent pane of the same project (and task, directory and branch). The new record keeps its lineage:
+`forked_from` (cairn's id of the original, shown by `agents ls --json`) and the tool's id it was forked
+from. The first launch runs the adapter's `fork` command; later launches resume the fork's own id.
+
+- claude: `claude --resume <id> --fork-session --session-id <new id> --name <name>`; the new id is
+  assigned by cairn.
+- codex: `codex fork -- <id>`; the new id is discovered after launch, as for a start. **Not yet verified
+  against a real codex fork.** When the new id is not found, the fork is marked pending
+  (`fork_pending_since`): the next launch looks for it again instead of forking a second time, and if it
+  is still not found it says `fork created but id unknown; run cairn agents import`.
+- agy, and any tool whose adapter does not set `capabilities.fork`: refused (`agy has no native fork`).
+  cairn never copies a conversation itself.
+
+A conversation the tool has not saved yet (no transcript, or never started) and one without a project are
+refused too. The profile is the original's unless `--profile` says otherwise. `cairn undo` removes the
+fork's pane binding; its record stays listed.
 
 ## Tasks
 
@@ -349,5 +428,22 @@ conversation: `ccusage session --id <id> --json --offline`, no shell, 10 s each 
 at most 1 MiB of output. **These ccusage flags are not verified against a real install.** Only a
 session reported with exactly the conversation's id counts; anything else is `unavailable` with a
 one-line reason, and a failed or unreadable run is also a warning. Without `ccusage` it says
-`unavailable` and exits 0. Every dollar figure is an estimate, not a bill. Quota and limit status is
-not shown yet.
+`unavailable` and exits 0. Every dollar figure is an estimate, not a bill.
+
+## Quota
+
+```
+cairn agents quota [--tool codex] [--json]
+```
+
+`quota` shows each tool's plan limits as the tool itself last wrote them on this machine. Nothing is asked
+over the network, and no tool is run.
+
+- **codex** writes its rate limits (a 5-hour and a weekly window, the percentage used, when each resets,
+  the plan) into its session files. The newest file under `~/.codex/sessions/` is read (its last 4 MiB),
+  and the last snapshot with a window is shown with its time. A window whose reset time has passed is
+  marked `reset at …`: the figure is from before it started again. The adapter key is
+  `quota = "codex-rollout@1"`.
+- **claude** and **agy** keep nothing on disk that says how much of the plan is used: they are shown as
+  `unknown` with the reason. So is a tool whose adapter sets no `quota`, and codex before its first session.
+

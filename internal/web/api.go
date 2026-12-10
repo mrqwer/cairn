@@ -269,12 +269,12 @@ func (s *Server) apiHistory(ctx context.Context, q url.Values) (any, *apiError) 
 }
 
 // doctorScopes are the scopes of cairn doctor ("" = every check).
-var doctorScopes = []string{"", "host", "workspace", "agents", "knowledge", "confighub"}
+var doctorScopes = []string{"", "host", "workspace", "agents", "knowledge", "confighub", "nvim"}
 
 func (s *Server) apiDoctor(ctx context.Context, q url.Values) (any, *apiError) {
 	scope := q.Get("scope")
 	if !contains(doctorScopes, scope) {
-		return nil, badParam("scope", "want host, workspace, agents, knowledge or confighub")
+		return nil, badParam("scope", "want host, workspace, agents, knowledge, confighub or nvim")
 	}
 	rs, err := s.d.Source.Doctor(ctx, scope)
 	if err != nil {

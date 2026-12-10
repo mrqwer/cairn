@@ -11,12 +11,12 @@ The workspace is the product, so it comes first; `host` is an optional add-on.
 | # | Project | Dir | Depends on | Status |
 |---|---|---|---|---|
 | 1 | Workspace engine (M1) | `engine/` | foundation | implemented, e2e verified |
-| 2 | AI agent sessions (M2–M5) | `agents/` | 1 | building: M2 implemented (conversations, tasks, finish records, doctor, find/import, profiles, usage); notifications, daemon, fork and quota status not yet |
+| 2 | AI agent sessions (M2–M5) | `agents/` | 1 | building: M2 implemented (conversations, tasks, finish records, doctor, find/import, profiles, usage); M3 implemented (desktop notifications from `agents watch` with an opt-in user unit, `agents jump`, native fork with lineage, local quota status); not yet: quiet hours/per-project mute, codex fork verified on a real install; the cairnd daemon of the spec is not planned |
 | 3 | Knowledge & playbooks | `knowledge/` | 2 (task records) | done: K1-K4 implemented (notes, anchors, staleness, search, MCP); playbooks not yet |
 | 4 | Config hub | `confighub/` | 1 | done: C1–C6 implemented (hub, files and blocks, JSON/TOML entries, trust and native targets, adopt and drift, projects); unverified (U) targets ship disabled until checked on a real install |
 | 5 | Surfaces (TUI + web) | `ui/` | 1, 2, 3, 4 | building: U0–U4 implemented (read models in internal/view, terminal UI, web dashboard with confirmed actions); U5 editing not yet |
-| 6 | Editor (IDE-grade Neovim, remote work) | `nvim/` | 4 for config integration | idea |
-| 7 | Example profiles and migration guide | `profiles/` | 1–6 | idea |
+| 6 | Editor (Neovim) | `nvim/` | 1, 2, 3 | done (minimal scope): plugin for your own Neovim (pickers, statusline, anchored notes, plan/apply), `cairn nvim install`, `cairn doctor nvim`; the IDE distribution and remote work stay ideas |
+| 7 | Example profiles and migration guide | `profiles/` | 1–6 | done: minimal, solo-ai and tmux-heavy examples (loaded by the real loaders and planned in a test), migration guide (`docs/guide/migration.md`) |
 | — | Foundation (config, safe changes, doctor, events, terminal UI helpers) | `internal/` | — | done |
 | — | `host` sleep module (optional) | `host/` | foundation | done, verification pending |
 | — | `host` disk hygiene, backups, WIP snapshots (optional) | `host/` | foundation | design |

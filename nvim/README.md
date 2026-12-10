@@ -1,6 +1,13 @@
-# nvim — IDE-grade editor
+# nvim — cairn in Neovim
 
-**Status: idea.** Design: `docs/specs/nvim.md` (not written yet).
+**Status: minimal scope done.** `lua/cairn/` is a plugin for your own Neovim config:
+pickers for projects, tasks and conversations, a statusline component, notes anchored to
+code, `plan`/`apply`. Spec: `docs/specs/nvim.md`. Guide: `docs/guide/nvim.md`. The files
+are embedded in the binary; `cairn nvim install` writes them to `~/.local/share/cairn/nvim`.
+
+The rest of this page is the longer-term idea, not built yet.
+
+## IDE-grade editor (idea)
 
 A Neovim distribution with the capabilities people expect from JetBrains IDEs and
 VS Code, built with a clean, layered architecture and driven by configuration files

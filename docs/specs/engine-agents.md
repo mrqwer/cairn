@@ -216,6 +216,13 @@ parser = "claude-jsonl@1"
   (`--session-id`), or name the conversation, or discover the id after launch (adapter
   declares how: directory diff, `list` command, or a tool state file), recorded at once.
   Tools without names (e.g. `agy`) get their names from cairn.
+- **Fork (M3):** `cairn agents fork <id|name>` records a new conversation with `forked_from`
+  (cairn id) and `forked_from_native` (the tool's id at the fork); its first launch renders the
+  adapter's `fork` command (`{id}` the original, `{new_id}` the fork's pre-assigned id), later
+  launches resume. claude: `--resume {id} --fork-session --session-id {new_id}`; codex:
+  `codex fork -- {id}`, new id discovered (unverified against a real fork); an
+  unidentified fork is marked `fork_pending_since` and a relaunch retries discovery, never re-forks. A tool without
+  `capabilities.fork` is refused.
 - **Gaps are filled by cairn:** no names → cairn names; no list → cairn's own record; no
   hooks → state from pane observation (fallback, marked as lower confidence); no fork →
   feature hidden for that tool.
@@ -262,6 +269,17 @@ events; Codex hooks/notify), from the tool's own status listing, or from observa
 - Notifications on transitions only (debounced): desktop notification + tmux status badge
   (`2 waiting · 3 working`). Key binding "jump to next waiting agent". Quiet hours and
   per-project mute in config.
+- *Built (M3):* `cairn agents watch` is a poll loop over the records (2 s, no tmux, no tool
+  calls) that runs `notify-send` on a change into `waiting`, `done` or `failed`. The first run only
+  seeds a ledger (`<State>/agents/notify.json`), so a restart never replays old states; a live
+  state whose tool lock is dead counts as stopped. De-duplication: the same state of one
+  conversation again within `agents.notify.min_interval` (30s) does not notify; rate limit:
+  `agents.notify.max_per_minute` (6), the rest dropped and counted; `agents.notify.enabled`
+  switches it off. One watcher at a time (flock). An opt-in `systemd --user` unit
+  (`cairn agents watch install`, own inventory `<State>/agents/managed.json`) hosts it; there is
+  no other daemon (the cairnd of §6 is not built). `cairn agents jump [<id|name>]` selects the
+  pane (no argument: the conversation waiting longest). Quiet hours, per-project mute and a
+  shipped key binding are not built.
 
 ### 9.5 Reboot behaviour
 
@@ -300,6 +318,11 @@ resumed in two panes.
 Per tool/project/task usage from native sources when available and from `ccusage`
 (optional dependency) otherwise; dollar figures labelled as estimates. Quota/limit status
 shown where the tool exposes it.
+
+*Built (M3):* `cairn agents quota [--tool t] [--json]` reads only local files, through the
+adapter key `quota`: `codex-rollout@1` takes the last `token_count` rate-limit snapshot with a
+window from the newest codex session file (last 4 MiB; used %, window, reset time, plan, as-of
+time; a passed reset is marked). claude and agy expose nothing readable: `unknown` with the reason.
 
 ### 9.9 Removal
 

@@ -1,0 +1,4 @@
+# Profile layer: overrides cairn.toml on this machine only.
+# A laptop runs fewer agents at once than a desktop.
+[agents]
+max_running = 2

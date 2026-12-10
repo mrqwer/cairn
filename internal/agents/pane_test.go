@@ -743,3 +743,89 @@ func TestPaneConcurrentAgyLaunchesOneDir(t *testing.T) {
 		t.Fatalf("ids %q %q\n%s", c1.NativeID, c2.NativeID, f.out.String())
 	}
 }
+
+// A forked conversation runs the tool's fork command on its first launch
+// and resumes its own id afterwards.
+func TestPaneFirstLaunchOfForkRunsFork(t *testing.T) {
+	f := newPaneFixture(t, 0, "rx")
+	base, _ := f.env.Adapter("fake")
+	base.Capabilities.Fork = true
+	base.Commands["fork"] = []string{f.tool, "fork", "{id}", "--to", "{new_id}"}
+	f.env.Adapter = func(name string) (adapter.Adapter, bool) { return base, name == "fake" }
+	f.put(t, conv.Conversation{ID: "C2", NativeID: uuid, Name: "fork", State: conv.StateStarting,
+		ForkedFrom: "C1", ForkedFromNative: parentUUID})
+	f.env.Now = true
+	if err := agents.RunPane(context.Background(), f.env, "C2"); err != nil {
+		t.Fatal(err)
+	}
+	got := f.argvs(t)
+	if len(got) != 2 || strings.Join(got[0], " ") != "fork "+parentUUID+" --to "+uuid || strings.Join(got[1], " ") != "resume "+uuid {
+		t.Fatalf("argv %q", got)
+	}
+}
+
+// forkDiscoveryFixture: a tool that assigns its own ids (found by dir-diff
+// under <root>/sessions) and forks natively, like codex.
+func forkDiscoveryFixture(t *testing.T, keys string) (*paneFixture, string, string) {
+	t.Helper()
+	f := newPaneFixture(t, 0, keys)
+	a, _ := f.env.Adapter("fake")
+	a.Capabilities = adapter.Capabilities{ResumeByID: true, Fork: true, Hooks: "none", Discovery: "dir-diff"}
+	a.Commands["fork"] = []string{f.tool, "fork", "{id}"}
+	a.History = adapter.History{Locator: "/sessions/rollout-{native_id}.jsonl"}
+	f.env.Adapter = func(name string) (adapter.Adapter, bool) { return a, name == "fake" }
+	f.env.Root = f.store.Root
+	f.env.Now = true
+	cwd := t.TempDir()
+	return f, cwd, f.store.Root.Path("/sessions")
+}
+
+const forkUUID = "5e2a7c9d-1b3f-4e6a-8c0d-9f1e2b3a4c5d"
+
+// Review 5: a fork whose new id was not found is marked pending; it is
+// never forked a second time.
+func TestPaneForkUndiscoveredIsPending(t *testing.T) {
+	f, cwd, _ := forkDiscoveryFixture(t, "rx")
+	f.put(t, conv.Conversation{ID: "C2", Name: "fork", Cwd: cwd, State: conv.StateStarting,
+		ForkedFrom: "C1", ForkedFromNative: parentUUID})
+	if err := agents.RunPane(context.Background(), f.env, "C2"); err != nil {
+		t.Fatal(err)
+	}
+	got := f.argvs(t)
+	if len(got) != 1 || got[0][0] != "fork" {
+		t.Fatalf("argv %q: the fork must run exactly once", got)
+	}
+	c, _, _ := f.store.Get("C2")
+	if c.ForkPendingSince == nil || c.NativeID != "" {
+		t.Fatalf("record %+v", c)
+	}
+	if out := f.out.String(); !strings.Contains(out, "fork created but id unknown") || !strings.Contains(out, "cairn agents import") {
+		t.Fatalf("out:\n%s", out)
+	}
+}
+
+// Review 5: on relaunch a pending fork retries discovery and resumes the
+// id it finds.
+func TestPaneForkPendingRetriesDiscovery(t *testing.T) {
+	f, cwd, sessions := forkDiscoveryFixture(t, "x")
+	since := time.Now().Add(-time.Minute)
+	f.put(t, conv.Conversation{ID: "C2", Name: "fork", Cwd: cwd, State: conv.StateStopped,
+		ForkedFrom: "C1", ForkedFromNative: parentUUID, ForkPendingSince: &since, LaunchArgv: []string{"fork"}})
+	if err := os.MkdirAll(sessions, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sessions, "rollout-"+forkUUID+".jsonl"), []byte(`{"cwd":"`+cwd+`"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := agents.RunPane(context.Background(), f.env, "C2"); err != nil {
+		t.Fatal(err)
+	}
+	got := f.argvs(t)
+	if len(got) != 1 || strings.Join(got[0], " ") != "resume "+forkUUID {
+		t.Fatalf("argv %q", got)
+	}
+	c, _, _ := f.store.Get("C2")
+	if c.NativeID != forkUUID || c.ForkPendingSince != nil {
+		t.Fatalf("record %+v", c)
+	}
+}

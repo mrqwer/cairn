@@ -7,6 +7,27 @@
     "changed": false
   },
   {
+    "key": "agents.notify.enabled",
+    "value": "true",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "agents.notify.max_per_minute",
+    "value": "6",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "agents.notify.min_interval",
+    "value": "30s",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
     "key": "confighub.follow_roots",
     "value": "",
     "layer": "defaults",

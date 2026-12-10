@@ -1,0 +1,24 @@
+id = "web"
+name = "web"
+root = "~/projects/web"
+tags = ["ts"]
+
+[[windows]]
+key = "code"
+name = "code"
+
+  [[windows.panes]]
+  role = "editor"
+  run = ["nvim"]
+
+[[windows]]
+key = "dev"
+name = "dev"
+
+  [[windows.panes]]
+  role = "service"
+  run = ["npm", "run", "dev"]
+
+[[windows]]
+key = "agents"
+name = "agents"

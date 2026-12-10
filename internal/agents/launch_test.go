@@ -346,3 +346,60 @@ func TestDiscoverStateFileOnlyRegular(t *testing.T) {
 		t.Fatal("blocked on a FIFO")
 	}
 }
+
+const parentUUID = "0b9d6f1e-6c1a-4f3e-9d2b-7a5c3e1f2d40"
+
+func TestBuildForkClaude(t *testing.T) {
+	a := builtin(t, "claude")
+	c := conv.Conversation{ID: "01JY", Tool: "claude", NativeID: uuid, Name: "try b", ForkedFrom: "01JX", ForkedFromNative: parentUUID}
+	argv, disc, err := agents.BuildFork(a, c, []string{"--model", "opus"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"claude", "--resume", parentUUID, "--fork-session", "--session-id", uuid, "--name", "try b", "--model", "opus"}
+	if !slices.Equal(argv, want) || disc != nil {
+		t.Fatalf("argv %q disc %+v, want %q", argv, disc, want)
+	}
+	c.NativeID = ""
+	if _, _, err := agents.BuildFork(a, c, nil); err == nil {
+		t.Fatal("a pre-assigning tool needs the fork's own id")
+	}
+}
+
+func TestBuildForkCodex(t *testing.T) {
+	a := builtin(t, "codex")
+	c := conv.Conversation{ID: "01JY", Tool: "codex", Name: "try b", ForkedFrom: "01JX", ForkedFromNative: parentUUID}
+	argv, disc, err := agents.BuildFork(a, c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(argv, []string{"codex", "fork", "--", parentUUID}) || disc == nil || disc.Mode != "dir-diff" {
+		t.Fatalf("argv %q disc %+v", argv, disc)
+	}
+}
+
+func TestBuildForkRefuses(t *testing.T) {
+	agy := builtin(t, "agy")
+	c := conv.Conversation{ID: "01JY", Tool: "agy", ForkedFrom: "01JX", ForkedFromNative: parentUUID}
+	if _, _, err := agents.BuildFork(agy, c, nil); err == nil || !strings.Contains(err.Error(), "no native fork") {
+		t.Fatalf("agy fork: %v", err)
+	}
+	cl := builtin(t, "claude")
+	c = conv.Conversation{ID: "01JY", Tool: "claude", NativeID: uuid, ForkedFrom: "01JX", ForkedFromNative: "-rf"}
+	if _, _, err := agents.BuildFork(cl, c, nil); err == nil {
+		t.Fatal("an unusable parent id must be refused")
+	}
+}
+
+// Review 2: the original's id is a positional argument after "--".
+func TestBuildForkCodexEndOfOptions(t *testing.T) {
+	a := builtin(t, "codex")
+	c := conv.Conversation{ID: "01JY", Tool: "codex", ForkedFrom: "01JX", ForkedFromNative: parentUUID}
+	argv, _, err := agents.BuildFork(a, c, []string{"--model", "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(argv, []string{"codex", "fork", "--model", "m", "--", parentUUID}) {
+		t.Fatalf("argv %q", argv)
+	}
+}

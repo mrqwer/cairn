@@ -1,0 +1,18 @@
+# Many projects in one long-lived tmux server, three AI tools, a notes vault.
+# Modelled on a hand-made tmux setup (popups on Alt keys, vim-tmux-navigator,
+# one session per project plus one per AI tool) after moving it to cairn.
+# The machine layer (profiles/laptop.toml) is picked here; switch it per machine
+# with CAIRN_PROFILE=desktop or by editing this line.
+profile = "laptop"
+
+[tasks]
+default_isolation = "ask"
+branch_prefix = "task"
+pr_tool = "gh"
+diff_viewer = "git diff --stat"
+
+[knowledge]
+root = "~/projects/notes/knowledge"
+
+[confighub]
+tools = ["claude", "codex", "agy"]

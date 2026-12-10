@@ -99,13 +99,21 @@ func Conformance(t testing.TB, a adapter.Adapter, fake string) {
 		cf.drive("resume by name", argv)
 	}
 	if a.Capabilities.Fork {
-		argv, err := a.Render("fork", adapter.Vars{ID: confNativeID, NativeID: confNativeID, NewID: confNewID, Name: confName})
+		fork := conv.Conversation{ID: confConvID + "f", Name: confName, Cwd: cf.dir, Tool: a.Name,
+			ForkedFrom: confConvID, ForkedFromNative: confNativeID}
+		if a.Capabilities.PreassignID {
+			fork.NativeID = confNewID
+		}
+		argv, _, err := agents.BuildFork(a, fork, pargs)
 		if err != nil {
 			t.Fatalf("%s: fork: %v", a.Name, err)
 		}
-		cf.expect("fork", argv, nil, nil)
+		argv = agents.WithHookArgs(argv, hookArgs)
+		cf.expect("fork", argv, hookArgs, pargs)
 		cf.contains("fork", argv, confNativeID)
-		cf.contains("fork", argv, confNewID)
+		if a.Capabilities.PreassignID {
+			cf.contains("fork", argv, confNewID)
+		}
 		cf.drive("fork", argv)
 	}
 	if a.Capabilities.ListJSON {

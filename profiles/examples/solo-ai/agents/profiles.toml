@@ -1,0 +1,19 @@
+# Agent profiles: cairn agents new <tool> --profile <name>, or a project's default_profile.
+# Keys: model, effort, permission_mode, sandbox, mcp_set. Values per tool go in [profiles.<name>.<tool>].
+
+[profiles.careful]
+effort = "high"
+sandbox = "read-only"
+
+[profiles.careful.claude]
+permission_mode = "plan"
+
+[profiles.careful.codex]
+permission_mode = "on-request"
+
+[profiles.fast]
+effort = "low"
+
+[profiles.fast.codex]
+sandbox = "workspace-write"
+permission_mode = "on-request"

@@ -1,0 +1,8 @@
+# Practice problems: one shell, nothing else.
+id = "algo"
+name = "algo"
+root = "~/projects/algo"
+
+[[windows]]
+key = "main"
+name = "main"

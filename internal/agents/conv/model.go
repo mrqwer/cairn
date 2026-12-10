@@ -43,15 +43,23 @@ type Conversation struct {
 	// Risk is set when the conversation was launched (or created) with
 	// flags that skip the tool's permission checks or sandbox, allowed by
 	// the project's i_understand_the_risk; it is shown as a "!" badge.
-	Risk             bool       `json:"risk,omitempty"`
-	LaunchArgv       []string   `json:"launch_argv,omitempty"`
-	State            string     `json:"state,omitempty"`
-	StateSource      string     `json:"state_source,omitempty"`
-	WaitingReason    string     `json:"waiting_reason,omitempty"`
-	LastActivityAt   time.Time  `json:"last_activity_at"`
-	Pane             string     `json:"pane,omitempty"`
-	ParentID         string     `json:"parent_id,omitempty"`
-	ForkedFrom       string     `json:"forked_from,omitempty"`
+	Risk           bool      `json:"risk,omitempty"`
+	LaunchArgv     []string  `json:"launch_argv,omitempty"`
+	State          string    `json:"state,omitempty"`
+	StateSource    string    `json:"state_source,omitempty"`
+	WaitingReason  string    `json:"waiting_reason,omitempty"`
+	LastActivityAt time.Time `json:"last_activity_at"`
+	Pane           string    `json:"pane,omitempty"`
+	ParentID       string    `json:"parent_id,omitempty"`
+	// ForkedFrom is the id of the conversation this one was forked from,
+	// and ForkedFromNative the tool's id of it at the fork: the first
+	// launch runs the tool's fork command on it.
+	ForkedFrom       string `json:"forked_from,omitempty"`
+	ForkedFromNative string `json:"forked_from_native,omitempty"`
+	// ForkPendingSince is set when a fork ran but the tool's id of the new
+	// conversation was not found: a relaunch retries the discovery (from
+	// this time) instead of forking again.
+	ForkPendingSince *time.Time `json:"fork_pending_since,omitempty"`
 	HandoffFrom      string     `json:"handoff_from,omitempty"`
 	TranscriptRef    string     `json:"transcript_ref,omitempty"`
 	TranscriptParser string     `json:"transcript_parser,omitempty"`

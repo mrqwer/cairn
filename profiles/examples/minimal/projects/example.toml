@@ -1,0 +1,9 @@
+# The smallest useful cairn setup: one project, one window, one shell.
+# Copy to ~/.config/cairn/projects/example.toml, change root, then: cairn plan && cairn up
+id = "example"
+name = "example"
+root = "~/projects/example"
+
+[[windows]]
+key = "main"
+name = "main"

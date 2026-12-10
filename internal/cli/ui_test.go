@@ -41,14 +41,14 @@ func TestRootNoArgsHelpWhenNotTTY(t *testing.T) {
 		t.Fatalf("cairn: %v\n%s", err, errOut)
 	}
 	// The help as it was before cairn ui existed (captured from that
-	// binary), with only the new commands' lines (ui, web) added.
+	// binary), with only the new commands' lines (ui, web, nvim) added.
 	golden, err := os.ReadFile(filepath.Join("testdata", "root_help_before_ui.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var kept []string
 	for _, l := range strings.SplitAfter(out, "\n") {
-		if !strings.HasPrefix(l, "  ui  ") && !strings.HasPrefix(l, "  web  ") {
+		if !strings.HasPrefix(l, "  ui  ") && !strings.HasPrefix(l, "  web  ") && !strings.HasPrefix(l, "  nvim  ") {
 			kept = append(kept, l)
 		}
 	}
