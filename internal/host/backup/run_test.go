@@ -34,6 +34,8 @@ if [ "$(basename "$0")" = restic ]; then
     case "$a" in --exclude-file|--iexclude-file) want=1 ;; *) if [ -n "$want" ]; then stat -c '%a' "$a" >> "` + bin + `/modes"; cat "$a" >> "` + bin + `/excl"; want=; fi ;; esac
   done
 fi
+if [ "$(basename "$0")" = git ] && [ -n "$FAKE_GIT_OUT" ]; then printf '%s\0' "$FAKE_GIT_OUT"; fi
+if [ "$(basename "$0")" = restic ] && [ "$1" = backup ] && [ -n "$FAKE_EXIT_BACKUP" ]; then echo "$FAKE_STDERR" >&2; exit $FAKE_EXIT_BACKUP; fi
 if [ "$(basename "$0")" = gdbus ]; then echo "${FAKE_GDBUS:-(<false>,)}"; fi
 if [ -n "$FAKE_STDERR" ]; then echo "$FAKE_STDERR" >&2; fi
 exit ${FAKE_EXIT:-0}
@@ -441,5 +443,163 @@ func TestRunDryRunRunsNothing(t *testing.T) {
 	}
 	if len(e.events(t)) != 0 {
 		t.Fatal("dry run logged")
+	}
+}
+
+// envRunner wraps OSRunner, as a nice/ionice or logging wrapper would, and
+// records the environment additions each command got.
+type envRunner struct {
+	inner execx.OSRunner
+	envs  map[string][][]string
+}
+
+func (w *envRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return w.RunEnv(ctx, nil, name, args...)
+}
+
+func (w *envRunner) RunEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
+	if w.envs == nil {
+		w.envs = map[string][][]string{}
+	}
+	w.envs[name] = append(w.envs[name], env)
+	return w.inner.RunEnv(ctx, env, name, args...)
+}
+
+func TestRunEnvThroughWrappedRunner(t *testing.T) {
+	e := newRunEnv(t)
+	w := &envRunner{}
+	e.r.Exec = w
+	if err := os.MkdirAll(e.r.Root.Path("/bk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if res, _ := e.r.Run(ctx, e.target(t, config.BackupTarget{Name: "t", URL: "path:/bk/t"}), e.b, false); res.Status != "ok" {
+		t.Fatalf("%+v", res)
+	}
+	if res, _ := e.r.Run(ctx, e.target(t, config.BackupTarget{Name: "m", Kind: "mirror", URL: "sftp:bk@nas:/srv/m"}), e.b, false); res.Status != "ok" {
+		t.Fatalf("%+v", res)
+	}
+	if len(w.envs["restic"]) != 2 {
+		t.Fatalf("restic calls %v", w.envs)
+	}
+	for _, env := range w.envs["restic"] {
+		if len(env) != 2 || !strings.HasPrefix(env[0], "RESTIC_REPOSITORY=") || !strings.HasPrefix(env[1], "RESTIC_PASSWORD_COMMAND=") {
+			t.Fatalf("restic env %q", env)
+		}
+	}
+	for _, n := range []string{"ssh", "gdbus", "rsync"} {
+		if len(w.envs[n]) == 0 {
+			t.Fatalf("%s not run", n)
+		}
+		for _, env := range w.envs[n] {
+			if len(env) != 0 {
+				t.Errorf("%s got env %q", n, env)
+			}
+		}
+	}
+}
+
+func TestRunPartialOnExit3(t *testing.T) {
+	e := newRunEnv(t)
+	out := filepath.Join(t.TempDir(), "out")
+	if err := os.WriteFile(out, []byte(resticOut), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_RESTIC_OUT", out)
+	t.Setenv("FAKE_EXIT_BACKUP", "3")
+	t.Setenv("FAKE_STDERR", "error: open /h/p/locked: permission denied")
+	if err := os.MkdirAll(e.r.Root.Path("/bk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.r.Run(context.Background(), e.target(t, config.BackupTarget{Name: "t", URL: "path:/bk/t"}), e.b, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "partial" || res.Snapshot != "abcdef0123456789" || res.Bytes != 12345 || !strings.Contains(res.Reason, "permission denied") {
+		t.Fatalf("%+v", res)
+	}
+	cs := calls(t, e.bin)
+	if !strings.HasPrefix(cs[len(cs)-1], "restic forget ") {
+		t.Fatalf("no forget: %q", cs)
+	}
+	evs := e.events(t)
+	if len(evs) != 1 || evs[0].Data["result"] != "partial" || evs[0].Data["level"] != "warn" || evs[0].Data["snapshot"] != "abcdef0123456789" {
+		t.Fatalf("events %+v", evs)
+	}
+}
+
+func TestRunGitIgnoreUnexpressibleKept(t *testing.T) {
+	e := newRunEnv(t)
+	repo := filepath.Join(e.home, "p")
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := "git -C " + repo + " ls-files --others --ignored --exclude-standard --directory -z"
+	list := "x\n/home/u\x00cr\rx\x00 lead\x00trail \x00do$llar\x00"
+	e.r.Exec = &execx.FakeRunner{Responses: map[string]execx.Response{git: {Out: []byte(list)}}}
+	on := true
+	base := e.target(t, config.BackupTarget{Name: "t", URL: "path:/bk/t"})
+	none, err := e.r.excludeLines(context.Background(), base, e.b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg := base
+	tg.GitIgnore = &on
+	ex, err := e.r.excludeLines(context.Background(), tg, e.b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Absolute paths never start with whitespace, so " lead" is exact.
+	if got := ex.restic[len(none.restic):]; !slices.Equal(got, []string{repo + "/ lead"}) {
+		t.Fatalf("restic extra %q", got)
+	}
+	if ex.keptRestic != 4 || ex.keptRsync != 2 {
+		t.Fatalf("kept %d %d", ex.keptRestic, ex.keptRsync)
+	}
+	want := []string{"/p/ lead", "/p/trail ", "/p/do$llar"}
+	if got := ex.rsync[len(none.rsync):]; !slices.Equal(got, want) {
+		t.Fatalf("rsync extra %q", got)
+	}
+	for _, l := range append(ex.restic, ex.rsync...) {
+		if l == "/home/u" || strings.ContainsAny(l, "\r\n") {
+			t.Fatalf("bad line %q", l)
+		}
+	}
+}
+
+func TestRunGitIgnoreKeptCountInResult(t *testing.T) {
+	e := newRunEnv(t)
+	if err := os.MkdirAll(e.r.Root.Path("/bk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(e.home, "p")
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The fake git prints FAKE_GIT_OUT.
+	t.Setenv("FAKE_GIT_OUT", "a\nb")
+	on := true
+	tg := e.target(t, config.BackupTarget{Name: "m", Kind: "mirror", URL: "path:/bk/m", GitIgnore: &on})
+	res, _ := e.r.Run(context.Background(), tg, e.b, false)
+	if res.Status != "ok" || res.Reason != "1 gitignored paths kept (unexpressible)" {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestRunRemovesExcludeDirOnFailure(t *testing.T) {
+	e := newRunEnv(t)
+	if err := os.MkdirAll(e.r.Root.Path("/bk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_EXIT_BACKUP", "1")
+	res, _ := e.r.Run(context.Background(), e.target(t, config.BackupTarget{Name: "t", URL: "path:/bk/t"}), e.b, false)
+	if res.Status != "failed" {
+		t.Fatalf("%+v", res)
+	}
+	if !strings.Contains(strings.Join(calls(t, e.bin), "\n"), "--exclude-file") {
+		t.Fatal("restic backup not run")
+	}
+	if ents, _ := os.ReadDir(e.d.Runtime); len(ents) != 0 {
+		t.Fatalf("runtime dir left %v", ents)
 	}
 }

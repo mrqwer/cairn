@@ -23,10 +23,10 @@ import (
 // Seams for tests: the backup job's commands, tool lookups, the root its
 // /sys and path: destinations are read under, and the rest: probe.
 var (
-	backupRunner   execx.Runner = execx.OSRunner{}
-	backupLookPath              = exec.LookPath
-	backupSysRoot               = sysRoot
-	backupHTTPHead              = backup.DefaultHTTPHead
+	backupRunner   execx.EnvRunner = execx.OSRunner{}
+	backupLookPath                 = exec.LookPath
+	backupSysRoot                  = sysRoot
+	backupHTTPHead                 = backup.DefaultHTTPHead
 )
 
 type backupRunJSON struct {
@@ -44,7 +44,7 @@ func newBackupRunCmd() *cobra.Command {
 	var run, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "run [<name>...]",
-		Short: "Back up every target, or the named ones (dry run unless --run)",
+		Short: "Back up every target, or the named ones (dry run unless --run); exits 1 only when a target failed (partial and skipped are not failures)",
 		RunE: func(cmd *cobra.Command, names []string) error {
 			cfg, err := loadValidConfig()
 			if err != nil {

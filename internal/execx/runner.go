@@ -16,6 +16,14 @@ type Runner interface {
 	Run(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
+// EnvRunner is a Runner that can also add environment variables
+// ("KEY=value") to the inherited environment of one command. Wrappers must
+// implement RunEnv themselves, so no environment is ever dropped silently.
+type EnvRunner interface {
+	Runner
+	RunEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, error)
+}
+
 // OSRunner runs real commands. Env, when non-nil, is the complete
 // environment of the child ("KEY=value" pairs); nil inherits the caller's.
 // Dir, when set, is the child's working directory. Stdin, when set, is the
@@ -56,6 +64,17 @@ func (r OSRunner) Run(ctx context.Context, name string, args ...string) ([]byte,
 	return cmd.CombinedOutput()
 }
 
+// RunEnv runs the command with env added to r.Env (or to the caller's
+// environment when r.Env is nil).
+func (r OSRunner) RunEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
+	base := r.Env
+	if base == nil {
+		base = os.Environ()
+	}
+	r.Env = append(append([]string(nil), base...), env...)
+	return r.Run(ctx, name, args...)
+}
+
 // Response is a canned result for FakeRunner.
 type Response struct {
 	Out []byte
@@ -67,11 +86,22 @@ type Response struct {
 type FakeRunner struct {
 	Responses map[string]Response
 	Calls     [][]string
+	// Envs holds the environment additions of each call, aligned with
+	// Calls (nil for Run).
+	Envs [][]string
+}
+
+// RunEnv records env and answers like Run.
+func (f *FakeRunner) RunEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
+	out, err := f.Run(ctx, name, args...)
+	f.Envs[len(f.Envs)-1] = append([]string(nil), env...)
+	return out, err
 }
 
 func (f *FakeRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
 	call := append([]string{name}, args...)
 	f.Calls = append(f.Calls, call)
+	f.Envs = append(f.Envs, nil)
 	key := strings.Join(call, " ")
 	resp, ok := f.Responses[key]
 	if !ok {

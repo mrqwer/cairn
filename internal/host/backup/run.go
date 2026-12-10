@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -30,7 +31,13 @@ const (
 	StatusOK      = "ok"
 	StatusSkipped = "skipped"
 	StatusFailed  = "failed"
+	// StatusPartial: restic exit 3, the snapshot was made but some files
+	// could not be read.
+	StatusPartial = "partial"
 )
+
+// resticPartialExit is restic's exit status for an incomplete snapshot.
+const resticPartialExit = 3
 
 // Power is the machine's power state. Known reports that a battery was
 // found; without one OnAC is true.
@@ -87,13 +94,12 @@ type Result struct {
 	Commands []string `json:"commands,omitempty"`
 }
 
-// Runner runs backup targets. Exec runs every external command; when it is
-// an execx.OSRunner the restic environment is added to the inherited one,
-// other runners (fakes) get the argv only. Root is where /sys and the
+// Runner runs backup targets. Exec runs every external command; restic
+// gets its environment through RunEnv, other commands get none. Root is where /sys and the
 // destination of path: targets are looked up. HTTPHead and KeyringLocked
 // default to DefaultHTTPHead and a gdbus query through Exec.
 type Runner struct {
-	Exec          execx.Runner
+	Exec          execx.EnvRunner
 	Root          fsx.Root
 	Tools         Tools
 	Dirs          xdg.Dirs
@@ -190,21 +196,34 @@ func (r Runner) run(ctx context.Context, tg Target, b config.Backup, dryRun bool
 		if out, err := r.exec(ctx, RsyncMirror(tg, r.Home, files.rsync)); err != nil {
 			return failed(lastLine(out, err))
 		}
-		return Result{Status: StatusOK}
+		return Result{Status: StatusOK, Reason: keptNote(ex.keptRsync)}
 	}
 	out, err := r.exec(ctx, ResticBackup(tg, pw, files.exclude, files.iexclude))
 	bytesAdded, snap := summary(out)
-	if err != nil {
+	res := Result{Status: StatusOK, Bytes: bytesAdded, Snapshot: snap, Reason: keptNote(ex.keptRestic)}
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+	case errors.As(err, &ee) && ee.ExitCode() == resticPartialExit:
+		res.Status = StatusPartial
+		res.Reason = truncate(strings.TrimPrefix(strings.Join([]string{res.Reason, "some files could not be read: " + lastLine(out, err)}, "; "), "; "))
+	default:
 		res := failed(lastLine(out, err))
 		res.Bytes, res.Snapshot = bytesAdded, snap
 		return res
 	}
-	res := Result{Status: StatusOK, Bytes: bytesAdded, Snapshot: snap}
 	if out, err := r.exec(ctx, ResticForget(tg, pw, b.Keep, false)); err != nil {
 		res.Status, res.Reason = StatusFailed, "forget: "+lastLine(out, err)
 		res.Reason = truncate(res.Reason)
 	}
 	return res
+}
+
+func keptNote(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d gitignored paths kept (unexpressible)", n)
 }
 
 func skipped(reason string) Result { return Result{Status: StatusSkipped, Reason: reason} }
@@ -325,21 +344,18 @@ func DefaultHTTPHead(ctx context.Context, u string) error {
 	return resp.Body.Close()
 }
 
-// exec runs c, adding c.Env to the inherited environment of an OSRunner.
+// exec runs c with c.Env added to the inherited environment.
 func (r Runner) exec(ctx context.Context, c Cmd) ([]byte, error) {
-	run := r.Exec
-	if o, ok := run.(execx.OSRunner); ok {
-		base := o.Env
-		if base == nil {
-			base = os.Environ()
-		}
-		o.Env = append(append([]string(nil), base...), c.Env...)
-		run = o
-	}
-	return run.Run(ctx, c.Argv[0], c.Argv[1:]...)
+	return r.Exec.RunEnv(ctx, c.Env, c.Argv[0], c.Argv[1:]...)
 }
 
-type excludes struct{ restic, iexclude, rsync []string }
+// excludes are the exclude file lines. keptRestic and keptRsync count the
+// gitignored paths left out because the tool cannot match them exactly:
+// they are backed up rather than risk excluding more than they name.
+type excludes struct {
+	restic, iexclude, rsync []string
+	keptRestic, keptRsync   int
+}
 
 // excludeLines builds the exclude lists of tg. Paths git ignores are
 // escaped so restic and rsync match them literally.
@@ -349,32 +365,43 @@ func (r Runner) excludeLines(ctx context.Context, tg Target, b config.Backup) (e
 		return excludes{}, err
 	}
 	var resticExtra, rsyncExtra []string
+	var keptRestic, keptRsync int
 	if tg.GitIgnore != nil && *tg.GitIgnore {
 		// A repository whose list fails still gets backed up whole.
 		paths, _ := GitIgnoreExcludes(ctx, r.Exec, tg.Roots)
 		for _, p := range paths {
-			resticExtra = append(resticExtra, escapeRestic(p))
-			rsyncExtra = append(rsyncExtra, escapeRsync(p))
+			if resticExpressible(p) {
+				resticExtra = append(resticExtra, escapeRestic(p))
+			} else {
+				keptRestic++
+			}
+			if !strings.ContainsAny(p, "\r\n") {
+				rsyncExtra = append(rsyncExtra, escapeRsync(p))
+			} else {
+				keptRsync++
+			}
 		}
 	}
-	var ex excludes
+	ex := excludes{keptRestic: keptRestic, keptRsync: keptRsync}
 	ex.restic, ex.iexclude = set.Restic(resticExtra)
 	ex.rsync = set.Rsync(r.Home, rsyncExtra)
 	return ex, nil
 }
 
-// escapeRestic escapes filepath.Match's special characters. restic expands
-// $VAR in exclude files with no escape, so "$" becomes a one-character
-// wildcard.
+// resticExpressible reports whether restic can match p literally: one
+// line, no surrounding whitespace (restic trims it) and no "$" (restic
+// expands $VAR in exclude files and has no escape for it).
+func resticExpressible(p string) bool {
+	return !strings.ContainsAny(p, "\r\n$") && strings.TrimSpace(p) == p
+}
+
+// escapeRestic escapes filepath.Match's special characters.
 func escapeRestic(p string) string {
 	var b strings.Builder
 	for _, c := range p {
 		switch c {
 		case '\\', '*', '?', '[':
 			b.WriteByte('\\')
-		case '$':
-			b.WriteByte('?')
-			continue
 		}
 		b.WriteRune(c)
 	}
@@ -518,6 +545,9 @@ func (r Runner) Record(name string, res Result) error {
 		now = r.Now
 	}
 	boot, _ := events.CurrentBoot(r.Log.Root)
-	return r.Log.Append(events.Event{TS: now().UTC(), Boot: boot, Source: "backup-run", Kind: events.KindBackupRun,
-		Data: map[string]any{"target": name, "result": res.Status, "reason": res.Reason, "bytes": res.Bytes, "snapshot": res.Snapshot}})
+	data := map[string]any{"target": name, "result": res.Status, "reason": res.Reason, "bytes": res.Bytes, "snapshot": res.Snapshot}
+	if res.Status == StatusPartial {
+		data["level"] = "warn"
+	}
+	return r.Log.Append(events.Event{TS: now().UTC(), Boot: boot, Source: "backup-run", Kind: events.KindBackupRun, Data: data})
 }

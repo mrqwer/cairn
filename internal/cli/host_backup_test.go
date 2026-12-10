@@ -50,7 +50,7 @@ url = "path:/run/media/$USER/usb"
 
 	bin = t.TempDir()
 	script := "#!/bin/sh\necho \"$(basename \"$0\") $*\" >> " + bin + "/calls\n" +
-		"if [ \"$(basename \"$0\")\" = restic ] && [ -n \"$FAKE_RESTIC_EXIT\" ]; then echo 'Fatal: repo broken' >&2; exit 1; fi\nexit 0\n"
+		"if [ \"$(basename \"$0\")\" = restic ] && [ \"$1\" = backup ] && [ -n \"$FAKE_RESTIC_EXIT\" ]; then echo 'Fatal: repo broken' >&2; exit $FAKE_RESTIC_EXIT; fi\nexit 0\n"
 	for _, n := range []string{"restic", "rsync", "ssh", "secret-tool", "gdbus"} {
 		must(os.WriteFile(filepath.Join(bin, n), []byte(script), 0o755))
 	}
@@ -130,6 +130,13 @@ func TestBackupRunExitCodes(t *testing.T) {
 	}
 	if !strings.Contains(string(b), `"result":"skipped"`) {
 		t.Fatalf("usb not skipped:\n%s", b)
+	}
+
+	// restic exit 3 (partial snapshot) is a warning, not a failure.
+	t.Setenv("FAKE_RESTIC_EXIT", "3")
+	out, err = runHost(t, "", "host", "backup", "run", "--run", "snap")
+	if err != nil || !strings.Contains(out, "snap: partial") {
+		t.Fatalf("partial: %v\n%s", err, out)
 	}
 
 	t.Setenv("FAKE_RESTIC_EXIT", "1")
