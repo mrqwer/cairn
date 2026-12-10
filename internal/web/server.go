@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mrqwer/cairn/internal/ui"
@@ -68,9 +69,13 @@ type Server struct {
 	csrf   string
 	errLog *log.Logger
 
-	port  int
-	hosts map[string]bool // allowed Host values
-	slots chan struct{}   // the concurrency cap
+	port        int
+	hosts       map[string]bool // allowed Host values
+	slots       chan struct{}   // the concurrency cap
+	bodyTimeout time.Duration   // how long a request body may take to arrive
+
+	mu    sync.Mutex
+	codes map[string]time.Time // unused launch codes → expiry
 }
 
 // New checks o and makes the launch token from d.Rand. A non-loopback
@@ -101,7 +106,7 @@ func New(o Options, d Deps) (*Server, error) {
 		return nil, fmt.Errorf("cairn web cannot make its token: %w", err)
 	}
 	s := &Server{o: o, d: d, bind: bind, remote: remote, token: base64.RawURLEncoding.EncodeToString(b[:]),
-		slots: make(chan struct{}, maxInFlight)}
+		slots: make(chan struct{}, maxInFlight), bodyTimeout: bodyTimeout, codes: map[string]time.Time{}}
 	s.csrf = CSRF(s.token)
 	s.errLog = log.New(&scrubWriter{w: d.Stderr, secrets: []string{s.token, s.csrf}}, "cairn web: ", 0)
 	if remote {
@@ -166,16 +171,62 @@ func (s *Server) bound(port int) {
 	}
 }
 
-// URL is the address to open, with the token: http://127.0.0.1:<port>/?t=.
-func (s *Server) URL() string { return launchURL(s.bind, s.port, s.token) }
+// URL is the address printed to the terminal, with the token:
+// http://127.0.0.1:<port>/?t=<token>.
+func (s *Server) URL() string { return baseURL(s.bind, s.port) + "/?t=" + s.token }
 
-// launchURL is the URL of a server bound to bind on port with token.
-func launchURL(bind string, port int, token string) string {
+// LaunchURL is the address handed to the browser launcher:
+// http://127.0.0.1:<port>/?c=<code>, with a new single-use code that
+// expires launchCodeTTL from now. A launcher's argv is readable by every
+// local user (/proc/<pid>/cmdline, and a browser it starts keeps it for
+// its whole session), so it never carries the token.
+func (s *Server) LaunchURL() (string, error) {
+	var b [32]byte
+	if _, err := io.ReadFull(s.d.Rand, b[:]); err != nil {
+		return "", fmt.Errorf("cairn web cannot make a launch code: %w", err)
+	}
+	code := base64.RawURLEncoding.EncodeToString(b[:])
+	s.mu.Lock()
+	s.codes[code] = s.d.Now().Add(launchCodeTTL)
+	s.mu.Unlock()
+	return baseURL(s.bind, s.port) + "/?c=" + code, nil
+}
+
+// redeem spends a launch code: true once for an unexpired code. Expired
+// codes are dropped; each is compared in constant time.
+func (s *Server) redeem(got string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.d.Now()
+	ok := false
+	for code, exp := range s.codes {
+		if now.After(exp) {
+			delete(s.codes, code)
+			continue
+		}
+		if tokenEqual(got, code) {
+			delete(s.codes, code)
+			ok = true
+		}
+	}
+	return ok
+}
+
+// baseURL is http://<host>:<port> of a server bound to bind (an
+// unspecified or empty bind is reached on 127.0.0.1).
+func baseURL(bind string, port int) string {
 	host := bind
 	if ip := net.ParseIP(bind); bind == "" || ip == nil || ip.IsUnspecified() {
 		host = "127.0.0.1"
 	}
-	return "http://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/?t=" + token
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(port))
+}
+
+// CanonicalListen is the address cairn web binds for a --listen value
+// (127.0.0.1 for ""), as the runtime file records it.
+func CanonicalListen(addr string) (string, error) {
+	bind, _, err := parseListen(addr)
+	return bind, err
 }
 
 // HTTPServer is the http.Server for Handler with the limits of spec §8.3;
@@ -219,7 +270,7 @@ func (s *Server) Handler() http.Handler { return s.chain(s.routes()) }
 
 // chain wraps inner in the middleware of Handler.
 func (s *Server) chain(inner http.Handler) http.Handler {
-	return withHeaders(s.capConcurrency(capBody(s.checkHost(s.checkToken(s.checkWrite(inner))))))
+	return withHeaders(s.capConcurrency(s.capBody(s.checkHost(s.checkToken(s.checkWrite(inner))))))
 }
 
 // routes are the pages and the API.

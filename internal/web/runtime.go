@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,13 +26,20 @@ type RuntimeInfo struct {
 	Token   string    `json:"token"`
 	Started time.Time `json:"started"`
 	Listen  string    `json:"listen"`
+	// ReadOnly is whether the server refuses every write (--read-only or
+	// a remote listen).
+	ReadOnly bool `json:"read_only"`
 }
 
 // maxRuntimeFile bounds what ReadRuntime reads.
 const maxRuntimeFile = 4 << 10
 
-// liveDial is how long Live waits for the port to accept.
-const liveDial = 200 * time.Millisecond
+// liveDial is how long Live waits for the port to accept; liveProbe how
+// long for the server's answer.
+const (
+	liveDial  = 200 * time.Millisecond
+	liveProbe = 3 * time.Second
+)
 
 // RuntimePath is $XDG_RUNTIME_DIR/cairn/web.json (d.Runtime is already
 // the cairn directory under XDG_RUNTIME_DIR).
@@ -96,25 +104,72 @@ func RemoveRuntime(d xdg.Dirs, ri RuntimeInfo) error {
 }
 
 // Live reports whether the server ri describes still runs: its pid exists
-// (kill 0) and its port accepts a connection within 200 ms. Anything else
-// is a file left by a crash.
+// (kill 0), its port accepts a connection within 200 ms, and a GET of
+// /api/v1/status with ri's token as the bearer answers 200 with cairn
+// web's own CSP. Only this launch's server accepts the token, and an
+// unrelated server that answers 200 to anything lacks the header, so a pid
+// and a port both reused by something else are not mistaken for it. Anything else is a file left by
+// a crash.
 func (ri RuntimeInfo) Live() bool {
-	if ri.PID <= 0 || ri.Port <= 0 || ri.Port > 65535 {
+	if ri.PID <= 0 || ri.Port <= 0 || ri.Port > 65535 || ri.Token == "" {
 		return false
 	}
 	if unix.Kill(ri.PID, 0) != nil {
 		return false
 	}
-	c, err := net.DialTimeout("tcp", net.JoinHostPort(dialHost(ri.Listen), strconv.Itoa(ri.Port)), liveDial)
+	addr := net.JoinHostPort(dialHost(ri.Listen), strconv.Itoa(ri.Port))
+	c, err := net.DialTimeout("tcp", addr, liveDial)
 	if err != nil {
 		return false
 	}
 	_ = c.Close()
-	return true
+	req, err := http.NewRequest(http.MethodGet, "http://"+addr+"/api/v1/status", nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+ri.Token)
+	client := &http.Client{Timeout: liveProbe, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBody))
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK && resp.Header.Get("Content-Security-Policy") == csp
+}
+
+// LockRuntime takes an exclusive lock on <runtime>/web.lock (waiting for
+// it), so that two launches cannot both find no live server and both
+// serve. unlock releases it.
+func LockRuntime(d xdg.Dirs) (unlock func(), err error) {
+	if err := os.MkdirAll(d.Runtime, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(d.Runtime, "web.lock"), os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = unix.Flock(int(f.Fd()), unix.LOCK_EX)
+		if !errors.Is(err, unix.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+		_ = f.Close()
+	}, nil
 }
 
 // URL is the address the running server prints.
-func (ri RuntimeInfo) URL() string { return launchURL(ri.Listen, ri.Port, ri.Token) }
+func (ri RuntimeInfo) URL() string { return baseURL(ri.Listen, ri.Port) + "/?t=" + ri.Token }
+
+// Addr is the running server's address without the token.
+func (ri RuntimeInfo) Addr() string { return baseURL(ri.Listen, ri.Port) }
 
 // dialHost is where a local client reaches a server bound to listen.
 func dialHost(listen string) string {

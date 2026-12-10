@@ -8,10 +8,12 @@ import (
 	"errors"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/view"
 )
@@ -50,7 +52,7 @@ func (s *Server) cookieName() string { return "cairn_" + strconv.Itoa(s.port) }
 func (s *Server) checkHost(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.hosts[r.Host] {
-			http.Error(w, view.WebWrongHost, http.StatusMisdirectedRequest)
+			refuse(w, view.WebWrongHost, http.StatusMisdirectedRequest)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -58,14 +60,36 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 }
 
 // checkToken lets a request through with the launch token as the
-// Authorization bearer or the port's cookie. ?t=<token> sets the cookie
-// and answers 303 to the same path and query without t, so the token
-// leaves the address bar (and every later Referer). Anything else: 401.
+// Authorization bearer or the port's cookie. ?t=<token> (the URL printed
+// to the terminal) sets the cookie and answers 303 to the same path and
+// query without t, so the token leaves the address bar (and every later
+// Referer). ?c=<code> alone (the URL given to the browser launcher) spends
+// a single-use launch code, sets the cookie and answers 303 to /.
+// Anything else: 401.
+//
+// Cookies are not separated by port: any HTTP service on this host (or
+// script injected into one) can set cairn_<port>. A planted value never
+// authenticates (it is not the token, and every value sent is checked, so
+// a planted one cannot shadow the real one), but it can overwrite the
+// real cookie (same name and path: the user is logged out until he opens
+// the printed URL again), and a cookie bomb over the header limit makes
+// every request 431 until the user clears the host's cookies. Plain http
+// has no fix (__Host- needs Secure); spec §10 lists it.
 func (s *Server) checkToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {
 			unauthorized(w)
+			return
+		}
+		if cs, ok := q["c"]; ok {
+			if len(cs) != 1 || len(q) != 1 || !s.redeem(cs[0]) {
+				unauthorized(w)
+				return
+			}
+			s.setCookie(w)
+			w.Header().Set("Location", "/")
+			w.WriteHeader(http.StatusSeeOther)
 			return
 		}
 		if ts, ok := q["t"]; ok {
@@ -78,7 +102,7 @@ func (s *Server) checkToken(next http.Handler) http.Handler {
 			if enc := q.Encode(); enc != "" {
 				loc += "?" + enc
 			}
-			http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: s.token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+			s.setCookie(w)
 			w.Header().Set("Location", loc)
 			w.WriteHeader(http.StatusSeeOther)
 			return
@@ -89,6 +113,11 @@ func (s *Server) checkToken(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// setCookie sets the session cookie: the token, HttpOnly, SameSite=Strict.
+func (s *Server) setCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: s.token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 }
 
 // authorized reports whether r carries the token: an Authorization header,
@@ -121,6 +150,7 @@ func sameOriginPath(p string) string {
 
 // unauthorized answers 401 with unauthorizedPage.
 func unauthorized(w http.ResponseWriter) {
+	closeAfter(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusUnauthorized)
 	_, _ = io.WriteString(w, unauthorizedPage)
@@ -138,7 +168,7 @@ func (s *Server) checkWrite(next http.Handler) http.Handler {
 			return
 		}
 		if s.o.ReadOnly {
-			http.Error(w, view.WebReadOnly, http.StatusForbidden)
+			refuse(w, view.WebReadOnly, http.StatusForbidden)
 			return
 		}
 		if o := r.Header.Values("Origin"); len(o) != 1 || o[0] != "http://"+r.Host {
@@ -155,13 +185,19 @@ func (s *Server) checkWrite(next http.Handler) http.Handler {
 		}
 		if err := r.ParseForm(); err != nil {
 			var mbe *http.MaxBytesError
-			if errors.As(err, &mbe) {
-				http.Error(w, view.WebTooLarge, http.StatusRequestEntityTooLarge)
-				return
+			var ne net.Error
+			switch {
+			case errors.As(err, &mbe):
+				refuse(w, view.WebTooLarge, http.StatusRequestEntityTooLarge)
+			case errors.As(err, &ne) && ne.Timeout():
+				refuse(w, view.WebSlowBody, http.StatusRequestTimeout)
+			default:
+				forbidden(w)
 			}
-			forbidden(w)
 			return
 		}
+		// The whole body is in: the handler is not bound by its deadline.
+		_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 		if v := r.PostForm[csrfField]; len(v) != 1 || !tokenEqual(v[0], s.csrf) {
 			forbidden(w)
 			return
@@ -172,5 +208,5 @@ func (s *Server) checkWrite(next http.Handler) http.Handler {
 
 // forbidden answers a write that did not come from this server's page.
 func forbidden(w http.ResponseWriter) {
-	http.Error(w, view.WebForbidden, http.StatusForbidden)
+	refuse(w, view.WebForbidden, http.StatusForbidden)
 }

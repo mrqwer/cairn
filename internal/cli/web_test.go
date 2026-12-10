@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -69,6 +70,7 @@ func recordBrowser(t *testing.T) func() []string {
 type served struct {
 	out, err *webBuf
 	stop     func() error
+	stopWait func(time.Duration) error // waits for the command to end on its own
 	ri       web.RuntimeInfo
 }
 
@@ -96,6 +98,15 @@ func serveWeb(t *testing.T, args ...string) *served {
 			}
 		})
 		return stopErr
+	}
+	s.stopWait = func(d time.Duration) error {
+		select {
+		case err := <-done:
+			once.Do(func() { stopErr = err })
+			return err
+		case <-time.After(d):
+			return errors.New("cairn web did not end")
+		}
 	}
 	t.Cleanup(func() { _ = s.stop() })
 	d := webDirs(t)
@@ -158,7 +169,7 @@ func TestRuntimeFile0600AndSecondInstancePrintsURL(t *testing.T) {
 	}
 	// A second launch prints the running URL and exits 0 without serving
 	// or opening anything; so does --url.
-	for _, args := range [][]string{{"web"}, {"web", "--no-open"}, {"web", "--port", "1"}, {"web", "--url"}} {
+	for _, args := range [][]string{{"web"}, {"web", "--no-open"}, {"web", "--port", strconv.Itoa(s.ri.Port)}, {"web", "--url"}} {
 		out, errOut, err := runSplit(t, args...)
 		if err != nil || out != s.ri.URL()+"\n" || errOut != "" {
 			t.Fatalf("%v: %v %q %q", args, err, out, errOut)
@@ -257,8 +268,8 @@ func TestNoBrowserLaunchedInTests(t *testing.T) {
 	for deadline := time.Now().Add(5 * time.Second); len(urls()) == 0 && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(urls()) != 1 || urls()[0] != s.ri.URL() {
-		t.Fatalf("opened %v, want %q", urls(), s.ri.URL())
+	if len(urls()) != 1 || !strings.HasPrefix(urls()[0], "http://127.0.0.1:"+strconv.Itoa(s.ri.Port)+"/?c=") || strings.Contains(urls()[0], s.ri.Token) {
+		t.Fatalf("opened %v (token %q)", urls(), s.ri.Token)
 	}
 	_ = s.stop()
 	// The real launcher: skipped without xdg-open, and otherwise it runs
@@ -381,5 +392,157 @@ func TestConfigExplainUIWebPort(t *testing.T) {
 	_, errOut, err := runSplit(t, "config", "validate")
 	if err == nil || !strings.Contains(errOut, "ui.web.port") {
 		t.Fatalf("validate: %v %q", err, errOut)
+	}
+}
+
+// fakeXdgOpen points browserLookPath at a script that writes its argv to
+// the returned file, and makes openBrowser the real launcher.
+func fakeXdgOpen(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "args")
+	fake := filepath.Join(dir, "xdg-open")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf '%s\\n' \"$0\" \"$@\" > "+marker+".tmp && mv "+marker+".tmp "+marker+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	oldLook, oldOpen := browserLookPath, openBrowser
+	t.Cleanup(func() { browserLookPath, openBrowser = oldLook, oldOpen })
+	browserLookPath = func(string) (string, error) { return fake, nil }
+	openBrowser = launchBrowser
+	return marker
+}
+
+func TestLauncherArgvHasNoToken(t *testing.T) {
+	wsTestEnv(t)
+	marker := fakeXdgOpen(t)
+	s := serveWeb(t)
+	var argv string
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if b, err := os.ReadFile(marker); err == nil {
+			argv = string(b)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("launcher did not run")
+		}
+	}
+	lines := strings.Split(strings.TrimSuffix(argv, "\n"), "\n")
+	if len(lines) != 2 || strings.Contains(argv, s.ri.Token) || strings.Contains(argv, "t=") {
+		t.Fatalf("launcher argv %q (token %q)", argv, s.ri.Token)
+	}
+	base := "http://127.0.0.1:" + strconv.Itoa(s.ri.Port) + "/?c="
+	if !strings.HasPrefix(lines[1], base) || len(lines[1]) <= len(base) {
+		t.Fatalf("launch URL %q", lines[1])
+	}
+	// The terminal still gets the token URL.
+	if s.out.String() != s.ri.URL()+"\n" {
+		t.Fatalf("printed %q", s.out)
+	}
+	// The code opens a session once.
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for i, want := range []int{http.StatusSeeOther, http.StatusUnauthorized} {
+		resp, err := client.Get(lines[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("use %d: %d", i+1, resp.StatusCode)
+		}
+		if i == 0 && (resp.Header.Get("Location") != "/" || len(resp.Cookies()) != 1 || resp.Cookies()[0].Value != s.ri.Token) {
+			t.Fatalf("redeem %v", resp.Header)
+		}
+	}
+}
+
+func TestSecondLaunchWithOtherFlagsRefused(t *testing.T) {
+	wsTestEnv(t)
+	recordBrowser(t)
+	s := serveWeb(t, "--no-open")
+	p := strconv.Itoa(s.ri.Port)
+	addr := "http://127.0.0.1:" + p
+	for _, args := range [][]string{{"--read-only"}, {"--listen", "::1"}, {"--port", strconv.Itoa(s.ri.Port%60000 + 1)}} {
+		out, errOut, err := runSplit(t, append([]string{"web", "--no-open"}, args...)...)
+		want := view.WebAlreadyRunning(addr, "127.0.0.1", s.ri.Port, false)
+		if err == nil || err.Error() != want || out != "" || strings.Contains(errOut+err.Error(), s.ri.Token) {
+			t.Errorf("%v: %v %q %q", args, err, out, errOut)
+		}
+	}
+	if !strings.Contains(view.WebAlreadyRunning(addr, "127.0.0.1", s.ri.Port, false), "read-only: no") {
+		t.Fatal("mode not named")
+	}
+	for _, args := range [][]string{{"--listen", "127.0.0.1"}, {"--port", p}, {"--port", p, "--listen", "127.0.0.1"}} {
+		out, _, err := runSplit(t, append([]string{"web", "--no-open"}, args...)...)
+		if err != nil || out != s.ri.URL()+"\n" {
+			t.Errorf("%v: %v %q", args, err, out)
+		}
+	}
+	_ = s.stop()
+	ro := serveWeb(t, "--no-open", "--read-only")
+	if !ro.ri.ReadOnly {
+		t.Fatalf("runtime file %+v", ro.ri)
+	}
+	if out, _, err := runSplit(t, "web", "--read-only"); err != nil || out != ro.ri.URL()+"\n" {
+		t.Fatalf("same flags: %v %q", err, out)
+	}
+	if _, _, err := runSplit(t, "web", "--read-only=false"); err == nil || !strings.Contains(err.Error(), "read-only: yes") {
+		t.Fatalf("writable over read-only: %v", err)
+	}
+}
+
+func TestConcurrentLaunchesServeOnce(t *testing.T) {
+	wsTestEnv(t)
+	recordBrowser(t)
+	type res struct {
+		out *webBuf
+		err error
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan res, 2)
+	for range 2 {
+		cmd := NewRootCmd()
+		out := &webBuf{}
+		cmd.SetOut(out)
+		cmd.SetErr(&webBuf{})
+		cmd.SetIn(strings.NewReader(""))
+		cmd.SetArgs([]string{"web", "--no-open"})
+		go func() { done <- res{out, cmd.ExecuteContext(ctx)} }()
+	}
+	var first res
+	select {
+	case first = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("both launches serve")
+	}
+	ri, ok, _ := web.ReadRuntime(webDirs(t))
+	if first.err != nil || !ok || first.out.String() != ri.URL()+"\n" {
+		t.Fatalf("second launch: %v %q %+v", first.err, first.out, ri)
+	}
+	select {
+	case r := <-done:
+		t.Fatalf("the serving launch ended: %v", r.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	cancel()
+	if r := <-done; r.err != nil {
+		t.Fatal(r.err)
+	}
+}
+
+func TestSIGHUPRemovesRuntimeFile(t *testing.T) {
+	wsTestEnv(t)
+	recordBrowser(t)
+	s := serveWeb(t, "--no-open")
+	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	ch := make(chan error, 1)
+	go func() { ch <- s.stopWait(10 * time.Second) }()
+	if err := <-ch; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(web.RuntimePath(webDirs(t))); !os.IsNotExist(err) {
+		t.Fatalf("runtime file left after SIGHUP: %v", err)
 	}
 }

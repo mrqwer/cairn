@@ -17,7 +17,7 @@ func TestRuntimeFileRoundTrip0600(t *testing.T) {
 	if _, ok, err := ReadRuntime(d); ok || err != nil {
 		t.Fatalf("missing file: %v %v", ok, err)
 	}
-	ri := RuntimeInfo{PID: 4242, Port: 8123, Token: "tok", Started: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC), Listen: "127.0.0.1"}
+	ri := RuntimeInfo{PID: 4242, Port: 8123, Token: "tok", Started: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC), Listen: "127.0.0.1", ReadOnly: true}
 	if err := WriteRuntime(d, ri); err != nil {
 		t.Fatal(err)
 	}
@@ -106,36 +106,59 @@ func TestRuntimeFileUntrustedIsStale(t *testing.T) {
 }
 
 func TestRuntimeLive(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	l := start(t, Options{}, nil)
+	if !(RuntimeInfo{PID: os.Getpid(), Port: l.port, Token: l.s.token, Listen: "127.0.0.1"}).Live() {
+		t.Fatal("a running server with its token is not live")
+	}
+	// The pid and the port reused by something else: a listener that is
+	// not this server, or this server under another token.
+	other, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = ln.Close() }()
-	port := ln.Addr().(*net.TCPAddr).Port
-	if !(RuntimeInfo{PID: os.Getpid(), Port: port}).Live() {
-		t.Fatal("own pid and an open port are not live")
+	defer func() { _ = other.Close() }()
+	go func() {
+		for {
+			c, err := other.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = c.Close() }()
+				_, _ = c.Read(make([]byte, 4096))
+				_, _ = c.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"))
+			}()
+		}
+	}()
+	otherPort := other.Addr().(*net.TCPAddr).Port
+	for name, ri := range map[string]RuntimeInfo{
+		"foreign 200": {PID: os.Getpid(), Port: otherPort, Token: l.s.token},
+		"other token": {PID: os.Getpid(), Port: l.port, Token: "stale"},
+	} {
+		if ri.Live() {
+			t.Errorf("%s: live", name)
+		}
 	}
-	// A dead pid (a child that exited) is stale even with the port open.
+	port := l.port
+	// A dead pid (a child that exited) is stale even with the server up.
 	c := exec.Command("true")
 	if err := c.Run(); err != nil {
 		t.Skip(err)
 	}
-	if (RuntimeInfo{PID: c.Process.Pid, Port: port}).Live() {
+	if (RuntimeInfo{PID: c.Process.Pid, Port: port, Token: l.s.token}).Live() {
 		t.Fatal("dead pid is live")
 	}
 	// pid 0 and negative pids would signal process groups: never live.
 	for _, pid := range []int{0, -1, -os.Getpid()} {
-		if (RuntimeInfo{PID: pid, Port: port}).Live() {
+		if (RuntimeInfo{PID: pid, Port: port, Token: l.s.token}).Live() {
 			t.Fatalf("pid %d live", pid)
 		}
 	}
-	// A live pid with nothing on the port (a crash, the port reused by
-	// nobody) is stale.
 	free, _ := net.Listen("tcp", "127.0.0.1:0")
 	closed := free.Addr().(*net.TCPAddr).Port
 	_ = free.Close()
 	start := time.Now()
-	if (RuntimeInfo{PID: os.Getpid(), Port: closed}).Live() {
+	if (RuntimeInfo{PID: os.Getpid(), Port: closed, Token: l.s.token}).Live() {
 		t.Fatal("closed port is live")
 	}
 	if (RuntimeInfo{PID: os.Getpid(), Port: 0}).Live() || (RuntimeInfo{PID: os.Getpid(), Port: 70000}).Live() {
@@ -143,5 +166,39 @@ func TestRuntimeLive(t *testing.T) {
 	}
 	if time.Since(start) > 2*time.Second {
 		t.Fatalf("Live took %v", time.Since(start))
+	}
+}
+
+func TestRuntimeLockExcludes(t *testing.T) {
+	d := testDirs(t)
+	unlock, err := LockRuntime(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan struct{})
+	go func() {
+		u2, err := LockRuntime(d)
+		if err != nil {
+			t.Error(err)
+			close(got)
+			return
+		}
+		close(got)
+		u2()
+	}()
+	select {
+	case <-got:
+		t.Fatal("second lock taken while the first is held")
+	case <-time.After(200 * time.Millisecond):
+	}
+	unlock()
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second lock never taken")
+	}
+	fi, err := os.Stat(filepath.Join(d.Runtime, "web.lock"))
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("lock file %v %v", fi, err)
 	}
 }

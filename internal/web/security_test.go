@@ -93,7 +93,16 @@ func newServer(t *testing.T, o Options, src view.Source) (*Server, *syncBuf) {
 // server's stderr must not hold the token.
 func start(t *testing.T, o Options, src view.Source) *live {
 	t.Helper()
+	return startWith(t, o, src, nil)
+}
+
+// startWith is start with set applied to the server before it serves.
+func startWith(t *testing.T, o Options, src view.Source, set func(*Server)) *live {
+	t.Helper()
 	s, errb := newServer(t, o, src)
+	if set != nil {
+		set(s)
+	}
 	ln, err := s.Listen()
 	if err != nil {
 		t.Fatal(err)

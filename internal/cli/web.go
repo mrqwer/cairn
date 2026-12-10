@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -55,8 +57,7 @@ func newWebCmd() *cobra.Command {
 			if urlOut && cmd.Flags().NFlag() > 1 {
 				return errors.New("--url takes no other flag")
 			}
-			portSet := cmd.Flags().Changed("port")
-			return runWeb(cmd, o, portSet, noOpen, urlOut)
+			return runWeb(cmd, o, noOpen, urlOut)
 		},
 	}
 	f := cmd.Flags()
@@ -70,18 +71,36 @@ func newWebCmd() *cobra.Command {
 }
 
 // runWeb prints the URL of a running server, or serves until the command's
-// context ends (Ctrl-C), with the runtime file written while it runs.
-func runWeb(cmd *cobra.Command, o web.Options, portSet, noOpen, urlOut bool) error {
+// context ends (Ctrl-C, SIGTERM or SIGHUP), with the runtime file written
+// while it runs. The check for a running server and the runtime file's
+// write happen under the runtime lock, so two launches never both serve.
+func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
 	dirs, err := xdg.Resolve(os.Getenv)
 	if err != nil {
 		return err
 	}
+	// A closed terminal ends the server like Ctrl-C: the file is removed.
+	ctx, stopSignals := signal.NotifyContext(ctxOf(cmd), syscall.SIGHUP)
+	defer stopSignals()
+	unlock, err := web.LockRuntime(dirs)
+	if err != nil {
+		return fmt.Errorf("cairn web cannot lock %s: %w", dirs.Runtime, err)
+	}
+	locked := true
+	defer func() {
+		if locked {
+			unlock()
+		}
+	}()
 	ri, ok, err := web.ReadRuntime(dirs)
 	if err != nil {
 		return err
 	}
 	if ok && ri.Live() {
+		if err := sameFlags(cmd, o, ri); err != nil {
+			return err
+		}
 		_, err := fmt.Fprintln(out, ri.URL())
 		return err
 	}
@@ -89,7 +108,7 @@ func runWeb(cmd *cobra.Command, o web.Options, portSet, noOpen, urlOut bool) err
 		_, _ = fmt.Fprintln(errOut, view.WebNotRunning)
 		return &ExitError{Code: 1}
 	}
-	if !portSet {
+	if !cmd.Flags().Changed("port") {
 		if o.Port, err = configWebPort(dirs); err != nil {
 			return err
 		}
@@ -112,22 +131,49 @@ func runWeb(cmd *cobra.Command, o web.Options, portSet, noOpen, urlOut bool) err
 	if err != nil {
 		return fmt.Errorf("cairn web cannot listen: %w", err)
 	}
-	mine := web.RuntimeInfo{PID: os.Getpid(), Port: s.Port(), Token: s.Token(), Started: time.Now().UTC(), Listen: s.Bind()}
+	mine := web.RuntimeInfo{PID: os.Getpid(), Port: s.Port(), Token: s.Token(), Started: time.Now().UTC(), Listen: s.Bind(), ReadOnly: s.ReadOnly()}
 	if err := web.WriteRuntime(dirs, mine); err != nil {
 		_ = ln.Close()
 		return fmt.Errorf("cairn web cannot write %s: %w", web.RuntimePath(dirs), err)
 	}
 	defer func() { _ = web.RemoveRuntime(dirs, mine) }()
+	unlock()
+	locked = false
+	// The terminal gets the token URL; the browser launcher, whose argv
+	// every local user can read, gets a single-use code that expires.
 	if _, err := fmt.Fprintln(out, s.URL()); err != nil {
 		_ = ln.Close()
 		return err
 	}
 	if !noOpen {
-		if err := openBrowser(s.URL()); err != nil {
+		u, err := s.LaunchURL()
+		if err == nil {
+			err = openBrowser(u)
+		}
+		if err != nil {
 			_, _ = fmt.Fprintf(errOut, "cannot open a browser (%v); open the URL above\n", err)
 		}
 	}
-	return s.Serve(ctxOf(cmd), ln)
+	return s.Serve(ctx, ln)
+}
+
+// sameFlags refuses a second launch whose --read-only, --listen or --port,
+// when given, differ from the running server ri's.
+func sameFlags(cmd *cobra.Command, o web.Options, ri web.RuntimeInfo) error {
+	f := cmd.Flags()
+	differs := f.Changed("read-only") && o.ReadOnly != ri.ReadOnly ||
+		f.Changed("port") && o.Port != 0 && o.Port != ri.Port
+	if f.Changed("listen") {
+		bind, err := web.CanonicalListen(o.Listen)
+		if err != nil {
+			return err
+		}
+		differs = differs || bind != ri.Listen
+	}
+	if differs {
+		return errors.New(view.WebAlreadyRunning(ri.Addr(), ri.Listen, ri.Port, ri.ReadOnly))
+	}
+	return nil
 }
 
 // configWebPort is ui.web.port, refused when out of range.

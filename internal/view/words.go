@@ -198,6 +198,8 @@ const (
 	WebBusy = "cairn web is busy; try again in a moment"
 	// WebTooLarge answers a request body over the limit.
 	WebTooLarge = "The request is too large"
+	// WebSlowBody answers a request body that did not arrive in time.
+	WebSlowBody = "The request took too long to arrive"
 	// WebForbidden answers a write that did not come from this server's own
 	// page (wrong Origin, cross-site, missing or wrong form token).
 	WebForbidden = "This request did not come from cairn web's own page; reload it and try again"
@@ -212,3 +214,14 @@ const (
 	// WebRemoteRefused refuses a non-loopback address without the flag.
 	WebRemoteRefused = "refusing to listen on %s: pass --insecure-remote (read-only, no TLS)"
 )
+
+// WebAlreadyRunning refuses a second cairn web whose flags differ from the
+// running server's, naming how that one runs.
+func WebAlreadyRunning(addr, listen string, port int, readOnly bool) string {
+	ro := "no"
+	if readOnly {
+		ro = "yes"
+	}
+	return "cairn web already runs at " + addr + " (listen " + listen + ", port " + itoa(port) + ", read-only: " + ro +
+		"); stop it to start one with other flags, or run cairn web --url"
+}
