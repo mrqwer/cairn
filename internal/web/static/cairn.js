@@ -86,12 +86,33 @@
   // result that only an explicit run replaces: it is never refreshed.
   function onDemand() { return new URL(location.href).searchParams.get('fetch') === '1'; }
 
+  // The focus inside <main> survives a swap: the element with the same
+  // id, else the same action key, data key or link in the new <main>.
+  function focusKey(el) {
+    var m = main();
+    if (!el || !m || el === m || !m.contains(el)) { return null; }
+    if (el.id) { return '#' + CSS.escape(el.id); }
+    var act = el.closest('[data-action-key]');
+    if (act && el.matches('[data-copy]')) { return '[data-action-key="' + CSS.escape(act.dataset.actionKey) + '"] [data-copy]'; }
+    if (el.dataset.key) { return '[data-key="' + CSS.escape(el.dataset.key) + '"]'; }
+    var href = el.getAttribute('href');
+    if (href) { return el.tagName.toLowerCase() + '[href="' + CSS.escape(href) + '"]'; }
+    return null;
+  }
+
+  function refocus(next, key) {
+    var el = key && next.querySelector(key);
+    if (el) { el.focus({ preventScroll: true }); }
+  }
+
   var inflight = false;
   function swap(keepFetch, live) {
     if (inflight || (!keepFetch && (busyTyping() || onDemand()))) { return; }
     inflight = true;
     fetch(fragURL(keepFetch, live), { credentials: 'same-origin', headers: { 'Accept': 'text/html' } })
-      .then(function (r) { if (!r.ok) { throw new Error(String(r.status)); } return r.text(); })
+      // A 404 with a <main> (an id that is gone, after a slow load) is
+      // shown: it says why.
+      .then(function (r) { if (!(r.ok || r.status === 404)) { throw new Error(String(r.status)); } return r.text(); })
       .then(function (text) {
         var cur = main();
         if (!cur || (busyTyping() && !keepFetch)) { return; }
@@ -99,12 +120,14 @@
         if (!next) { return; }
         var help = cur.querySelector('#help');
         var helpOpen = !!help && help.open;
+        var key = focusKey(doc.activeElement);
         var y = window.scrollY;
         next = doc.adoptNode(next);
         cur.replaceWith(next);
         reveal(next);
         var h = next.querySelector('#help');
         if (h && helpOpen) { h.open = true; }
+        refocus(next, key);
         window.scrollTo(0, y);
       })
       .catch(function () {
@@ -199,13 +222,6 @@
 
   function nav() { return all('.navlist a[data-key]'); }
 
-  function screenStep(delta) {
-    var links = nav();
-    var i = links.findIndex(function (a) { return a.getAttribute('aria-current') === 'page'; });
-    if (!links.length) { return; }
-    location.href = links[(i + delta + links.length) % links.length].href;
-  }
-
   function helpOpen() { var h = doc.getElementById('help'); return h && h.open ? h : null; }
 
   // Back: help closes first, then the detail.
@@ -231,12 +247,6 @@
       var links = nav();
       if (!links[+k - 1]) { return false; }
       location.href = links[+k - 1].href;
-    } },
-    // Tab moves between screens while nothing on the page has focus;
-    // once a link or field has it, Tab moves the focus as usual.
-    { help: 'Tab / Shift-Tab', keys: ['Tab'], run: function (k, e) {
-      if (doc.activeElement && doc.activeElement !== doc.body) { return false; }
-      screenStep(e.shiftKey ? -1 : 1);
     } },
     { help: 'j k ↑ ↓', keys: ['j', 'k', 'ArrowDown', 'ArrowUp'], run: function (k) {
       moveRow(k === 'j' || k === 'ArrowDown' ? 1 : -1);

@@ -137,16 +137,21 @@ func TitleTooLong() string { return "The title is longer than " + itoa(MaxTitle)
 var Isolations = []string{"--worktree", "--here"}
 
 // WebKeys are the keys of the web pages: GlobalKeys, but q closes the
-// detail or help (a page has nothing to quit; Ctrl-C copies).
+// detail or help (a page has nothing to quit; Ctrl-C copies), and Tab /
+// Shift-Tab are left to the browser, which moves the focus with them
+// (screens switch with 1–8 and [ ]).
 var WebKeys = webKeys()
 
 func webKeys() []KeyHelp {
-	out := make([]KeyHelp, len(GlobalKeys))
-	for i, k := range GlobalKeys {
-		if k.Key == "q Ctrl-C" {
+	out := make([]KeyHelp, 0, len(GlobalKeys))
+	for _, k := range GlobalKeys {
+		switch k.Key {
+		case "Tab / Shift-Tab":
+			continue
+		case "q Ctrl-C":
 			k = KeyHelp{"q", "close the detail or help"}
 		}
-		out[i] = k
+		out = append(out, k)
 	}
 	return out
 }

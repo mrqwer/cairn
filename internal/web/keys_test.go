@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/http"
 	"regexp"
 	"strings"
 	"testing"
@@ -32,11 +33,22 @@ func TestJSKeysMatchView(t *testing.T) {
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("cairn.js keys:\n %q\nview.WebKeys:\n %q", got, want)
 	}
-	// The web keeps every TUI key but quit: q closes the detail or help.
-	if len(view.WebKeys) != len(view.GlobalKeys) {
-		t.Errorf("web has %d keys, TUI %d", len(view.WebKeys), len(view.GlobalKeys))
+	// The web keeps every TUI key but two (Rulings): q closes the detail
+	// or help instead of quitting, and Tab / Shift-Tab are the browser's
+	// focus keys (screens switch with 1–8 and [ ]).
+	var tui []view.KeyHelp
+	for _, k := range view.GlobalKeys {
+		if k.Key != "Tab / Shift-Tab" {
+			tui = append(tui, k)
+		}
 	}
-	for i, k := range view.GlobalKeys {
+	if len(tui) != len(view.GlobalKeys)-1 {
+		t.Fatalf("GlobalKeys has no Tab / Shift-Tab row: %v", view.GlobalKeys)
+	}
+	if len(view.WebKeys) != len(tui) {
+		t.Fatalf("web has %d keys, want %d", len(view.WebKeys), len(tui))
+	}
+	for i, k := range tui {
 		w := view.WebKeys[i]
 		if strings.HasPrefix(k.Key, "q") {
 			if w.Key != "q" || strings.Contains(w.Label, "quit") {
@@ -48,10 +60,38 @@ func TestJSKeysMatchView(t *testing.T) {
 			t.Errorf("web key %+v differs from TUI %+v", w, k)
 		}
 	}
-	for _, need := range []string{"'Tab'", "'J'", "'K'", "'q'", "data-action-key"} {
+	for _, need := range []string{"'J'", "'K'", "'q'", "'['", "data-action-key"} {
 		if !strings.Contains(js, need) {
 			t.Errorf("cairn.js lacks %s", need)
 		}
+	}
+	if strings.Contains(js, "'Tab'") {
+		t.Error("cairn.js binds Tab: it is the browser's focus key")
+	}
+}
+
+// TestJSSwapKeepsFocusAndShowsNotFound: a swap puts the focus back on
+// the element that had it (by id, else by its data key or href), and a
+// 404 that carries a <main> (an unknown id after a slow load) is shown
+// instead of leaving the page loading.
+func TestJSSwapKeepsFocusAndShowsNotFound(t *testing.T) {
+	js := string(mustStatic("cairn.js"))
+	for _, need := range []string{
+		"function focusKey(el)",
+		"function refocus(next, key)",
+		"var key = focusKey(doc.activeElement);",
+		"refocus(next, key);",
+		"r.ok || r.status === 404",
+	} {
+		if !strings.Contains(js, need) {
+			t.Errorf("cairn.js lacks %q", need)
+		}
+	}
+	// The fragment of an unknown id is such a 404.
+	l := start(t, Options{}, dataFake())
+	resp, body := l.get(t, "/knowledge/gone.md?frag=main")
+	if resp.StatusCode != http.StatusNotFound || !strings.Contains(body, `id="main"`) {
+		t.Fatalf("unknown id fragment: %d\n%s", resp.StatusCode, body)
 	}
 }
 
@@ -69,6 +109,9 @@ func TestHelpListsWebKeysAndActionKeys(t *testing.T) {
 	}
 	if strings.Contains(help, "Ctrl-C") || strings.Contains(help, ">quit<") {
 		t.Errorf("help offers quit:\n%s", help)
+	}
+	if strings.Contains(help, "Tab") {
+		t.Errorf("help offers Tab, the browser's focus key:\n%s", help)
 	}
 	for _, key := range []string{"u", "R"} {
 		if !strings.Contains(body, `<li data-action-key="`+key+`">`) {
