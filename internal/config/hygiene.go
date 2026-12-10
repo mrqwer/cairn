@@ -214,6 +214,10 @@ func checkURL(name, kind, url string) string {
 	return ""
 }
 
+// CheckBackupURL validates a target url for kind ("" means snapshot). It
+// returns "" when the url is valid, else a message that never quotes it.
+func CheckBackupURL(kind, url string) string { return checkURL("", kind, url) }
+
 func (c *Config) validateBackup() []FieldError {
 	var errs []FieldError
 	b := c.Host.Backup

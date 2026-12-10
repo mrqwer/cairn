@@ -1,0 +1,187 @@
+package backup
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/mrqwer/cairn/internal/config"
+	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/xdg"
+)
+
+// Cmd is one external command. Env holds additions to the inherited
+// environment only, as KEY=value.
+type Cmd struct{ Argv, Env []string }
+
+// credentialExcludes are never backed up and cannot be removed.
+var credentialExcludes = []string{
+	"auth.json", ".credentials.json", "oauth_creds.json", "credentials.json",
+	"*.key", "*.pem", "*.p12", "id_rsa", "id_ecdsa", "id_ed25519",
+	".netrc", ".git-credentials", ".pgpass",
+}
+
+// moreCredentialExcludes follow <Config>/secrets/: key stores and env files.
+var moreCredentialExcludes = []string{".ssh", ".gnupg", "keyrings", ".env", ".env.*"}
+
+// regenerableExcludes are the §7 default excludes.
+var regenerableExcludes = []string{"node_modules", "target", ".venv", "dist", "build", "__pycache__", ".cache"}
+
+// Excludes is the exclude list of every target: credentials first, then the
+// regenerable directories, then b.Excludes. User patterns starting with "!"
+// are dropped, so no negation can re-include a credential.
+func Excludes(b config.Backup, d xdg.Dirs) []string {
+	out := append([]string(nil), credentialExcludes...)
+	out = append(out, filepath.Join(d.Config, "secrets")+"/")
+	out = append(out, moreCredentialExcludes...)
+	out = append(out, regenerableExcludes...)
+	for _, e := range b.Excludes {
+		if e == "" || strings.HasPrefix(e, "!") {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func restic(tg Target, pw PasswordSource, args ...string) Cmd {
+	return Cmd{
+		Argv: append([]string{"restic"}, args...),
+		Env:  []string{"RESTIC_REPOSITORY=" + tg.Repository(), pw.env()},
+	}
+}
+
+// ResticInit creates the repository.
+func ResticInit(tg Target, pw PasswordSource) Cmd { return restic(tg, pw, "init") }
+
+// ResticBackup backs up tg.Roots; the caller drops roots that do not exist.
+func ResticBackup(tg Target, pw PasswordSource, excludeFile string) Cmd {
+	args := []string{"backup", "--one-file-system", "--exclude-file", excludeFile, "--tag", "cairn", "--json", "--"}
+	return restic(tg, pw, append(args, tg.Roots...)...)
+}
+
+// ResticForget applies the retention k to cairn's snapshots.
+func ResticForget(tg Target, pw PasswordSource, k config.Keep, prune bool) Cmd {
+	args := []string{"forget", "--tag", "cairn",
+		"--keep-hourly", strconv.Itoa(k.Hourly),
+		"--keep-daily", strconv.Itoa(k.Daily),
+		"--keep-weekly", strconv.Itoa(k.Weekly),
+		"--keep-monthly", strconv.Itoa(k.Monthly)}
+	if prune {
+		args = append(args, "--prune")
+	}
+	return restic(tg, pw, args...)
+}
+
+// ResticCheck reads a 5% sample of the pack data.
+func ResticCheck(tg Target, pw PasswordSource) Cmd {
+	return restic(tg, pw, "check", "--read-data-subset=5%")
+}
+
+// ResticLs lists the files of snapshot as JSON.
+func ResticLs(tg Target, pw PasswordSource, snapshot string) Cmd {
+	return restic(tg, pw, "ls", "--json", "--", snapshot)
+}
+
+// ResticRestore restores includes (all when empty) of snapshot into target.
+func ResticRestore(tg Target, pw PasswordSource, snapshot, target string, includes []string) Cmd {
+	args := []string{"restore", "--target", target}
+	for _, in := range includes {
+		args = append(args, "--include", in)
+	}
+	return restic(tg, pw, append(args, "--", snapshot)...)
+}
+
+// ResticStats reports the repository's raw data size.
+func ResticStats(tg Target, pw PasswordSource) Cmd {
+	return restic(tg, pw, "stats", "--mode", "raw-data", "--json")
+}
+
+const sshCommand = "ssh -o BatchMode=yes -o ConnectTimeout=10"
+
+func rsyncDest(tg Target) string { return strings.TrimSuffix(tg.Dest, "/") + "/" }
+
+// relSource spells root for rsync --relative: under home as <home>/./<rel>,
+// elsewhere as /./<abs>, so the destination keeps paths relative to home.
+func relSource(home, root string) string {
+	home = filepath.Clean(home)
+	if root == home {
+		return home + "/./"
+	}
+	if rel, ok := strings.CutPrefix(root, home+"/"); ok {
+		return home + "/./" + rel
+	}
+	return "/." + root
+}
+
+// RsyncMirror copies tg.Roots to the mirror, relative to home.
+func RsyncMirror(tg Target, home, excludeFile string) Cmd {
+	argv := []string{"rsync", "-a", "--relative", "--partial", "--exclude-from=" + excludeFile}
+	if tg.Delete {
+		argv = append(argv, "--delete")
+	}
+	if tg.Scheme == SchemeSFTP {
+		argv = append(argv, "-e", sshCommand)
+	}
+	argv = append(argv, "--")
+	for _, r := range tg.Roots {
+		argv = append(argv, relSource(home, r))
+	}
+	return Cmd{Argv: append(argv, rsyncDest(tg))}
+}
+
+// RsyncCompare lists, without copying, the files of listFile (relative to
+// home) whose checksum differs on the mirror.
+func RsyncCompare(tg Target, home, listFile string) Cmd {
+	argv := []string{"rsync", "-a", "--dry-run", "--checksum", "--itemize-changes", "--files-from=" + listFile}
+	if tg.Scheme == SchemeSFTP {
+		argv = append(argv, "-e", sshCommand)
+	}
+	return Cmd{Argv: append(argv, "--", strings.TrimSuffix(filepath.Clean(home), "/")+"/", rsyncDest(tg))}
+}
+
+// GitIgnoreExcludes returns the absolute paths git ignores in every
+// repository that is a root or directly under one. Missing roots are
+// skipped; a failing repository is reported and the others still count.
+func GitIgnoreExcludes(ctx context.Context, r execx.Runner, roots []string) ([]string, error) {
+	var out []string
+	var errs []error
+	isRepo := func(dir string) bool {
+		_, err := os.Lstat(filepath.Join(dir, ".git"))
+		return err == nil
+	}
+	for _, root := range roots {
+		ents, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		repos := []string{}
+		if isRepo(root) {
+			repos = append(repos, root)
+		}
+		for _, e := range ents {
+			if e.IsDir() && isRepo(filepath.Join(root, e.Name())) {
+				repos = append(repos, filepath.Join(root, e.Name()))
+			}
+		}
+		for _, repo := range repos {
+			b, err := r.Run(ctx, "git", "-C", repo, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+			if err != nil {
+				errs = append(errs, fmt.Errorf("git ignore list of %s: %w", repo, err))
+				continue
+			}
+			for p := range bytes.SplitSeq(b, []byte{0}) {
+				if len(p) == 0 {
+					continue
+				}
+				out = append(out, filepath.Join(repo, strings.TrimSuffix(string(p), "/")))
+			}
+		}
+	}
+	return out, errors.Join(errs...)
+}
