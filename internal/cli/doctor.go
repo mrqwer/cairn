@@ -14,6 +14,7 @@ import (
 	"github.com/mrqwer/cairn/internal/doctor"
 	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/host"
+	"github.com/mrqwer/cairn/internal/host/disk"
 	"github.com/mrqwer/cairn/internal/host/gpu"
 	"github.com/mrqwer/cairn/internal/host/sleep"
 	"github.com/mrqwer/cairn/internal/inventory"
@@ -45,6 +46,7 @@ var hostChecks = func(ctx context.Context) ([]doctor.Check, error) {
 	checks := []doctor.Check{policyCheck(cfg, sys)}
 	checks = append(checks, userSleepChecks(cfg.Host.Sleep, sys)...)
 	checks = append(checks, sleep.RecentEvents(sysRoot, sleep.EventsPath))
+	checks = append(checks, disk.ContainersCheck(cfg.Host.Disk.Containers, diskLookPath))
 	if dirs, err := userDirs(); err == nil {
 		checks = append(checks, sleep.FindingsCheck(sysRoot, filepath.Join(dirs.State, "host", "findings.jsonl"), time.Now))
 	}

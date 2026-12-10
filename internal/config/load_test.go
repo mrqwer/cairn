@@ -476,7 +476,7 @@ func TestHostHygieneDefaults(t *testing.T) {
 		t.Errorf("package cache %+v", d.PackageCache)
 	}
 	c := d.Containers
-	if !c.Manage || c.BuildCacheAge.Duration != 14*24*time.Hour || !c.PruneDangling || c.PruneUnusedImages ||
+	if c.Manage || c.BuildCacheAge.Duration != 14*24*time.Hour || !c.PruneDangling || c.PruneUnusedImages ||
 		c.UnusedImageAge.Duration != 30*24*time.Hour {
 		t.Errorf("containers %+v", c)
 	}

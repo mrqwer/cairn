@@ -106,7 +106,7 @@
   },
   {
     "key": "host.disk.containers.manage",
-    "value": "true",
+    "value": "false",
     "layer": "defaults",
     "file": "embedded",
     "changed": false

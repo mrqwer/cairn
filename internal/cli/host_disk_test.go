@@ -40,6 +40,7 @@ func setupDiskClean(t *testing.T) (string, *execx.FakeRunner) {
 	t.Helper()
 	dir := hostTestEnv(t)
 	cfg := `[host.disk.containers]
+manage = true
 prune_unused_images = true
 [host.disk.trash]
 empty = true

@@ -35,7 +35,8 @@ manage = true
 keep = 2
 
 [host.disk.containers]
-manage = true
+# Off by default: container prunes touch shared state outside cairn.
+manage = false
 build_cache_age = "14d"
 prune_dangling = true
 prune_unused_images = false
