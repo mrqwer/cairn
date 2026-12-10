@@ -232,3 +232,50 @@ func TestProjectDetailPanesAndFile(t *testing.T) {
 		t.Fatalf("unknown project %+v", s.Problems)
 	}
 }
+
+func TestUnmanagedDashSessionNeverAFlag(t *testing.T) {
+	ws := view.WorkspaceData{WS: &view.Workspace{}, Snap: running(),
+		Unmanaged: []tmux.Session{{Name: "-rf"}, {Name: "--write"}, {Name: "ok"}}}
+	s := load(t, &viewtest.Fake{WS: ws}, view.ScreenWorkspaces, view.Params{})
+	rows := s.Panels[0].Rows
+	want := map[string][2]string{
+		"-rf":     {"cairn adopt -- -rf", "cairn capture -- -rf"},
+		"--write": {"cairn adopt -- --write", "cairn capture -- --write"},
+		"ok":      {"cairn adopt ok", "cairn capture ok"},
+	}
+	for _, r := range rows {
+		a, _ := actionByID(r.Actions, "ws.adopt")
+		c, _ := actionByID(r.Actions, "ws.capture")
+		if w := want[r.ID]; a.Command() != w[0] || c.Command() != w[1] {
+			t.Errorf("%s: %q %q", r.ID, a.Command(), c.Command())
+		}
+		// No argument before the "--" ever starts with "-".
+		for _, act := range []view.Action{a, c} {
+			for _, arg := range act.Argv {
+				if arg == "--" {
+					break
+				}
+				if strings.HasPrefix(arg, "-") {
+					t.Errorf("%s: %v reads as a flag", r.ID, act.Argv)
+				}
+			}
+		}
+	}
+}
+
+func TestApplyDisabledWhenTmuxUnreadable(t *testing.T) {
+	ws := view.WorkspaceData{WS: &view.Workspace{Projects: []workspace.Project{activeProject("api")}},
+		SnapErr: errors.New("tmux: server exited unexpectedly")}
+	s := load(t, &viewtest.Fake{WS: ws}, view.ScreenWorkspaces, view.Params{ID: "api"})
+	a, _ := actionByID(s.Rows[0].Actions, "ws.apply")
+	if a.Disabled != "tmux could not be read, so what apply would change is unknown. Check: cairn doctor workspace" {
+		t.Fatalf("apply disabled %q", a.Disabled)
+	}
+	for _, sec := range s.Detail.Sections {
+		for _, l := range sec.Lines {
+			if strings.Contains(l, "tmux matches") {
+				t.Fatalf("plan claims tmux matches: %q", sec.Lines)
+			}
+		}
+	}
+}

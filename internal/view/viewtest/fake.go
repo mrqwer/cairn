@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/knowledge"
 	"github.com/mrqwer/cairn/internal/view"
 )
@@ -28,6 +29,10 @@ type Fake struct {
 	UsageErr    error
 	Tails       map[string]view.TailJSON
 	TailErr     error
+	Changed     map[string][]string // task id → changed files
+	ChangedErr  error
+	Root        string // knowledge root
+	RootErr     error
 	NoteList    []knowledge.Summary
 	NoteSkips   []knowledge.Skip
 	NotesErr    error
@@ -193,11 +198,31 @@ func (f *Fake) HistoryShow(ctx context.Context, id string) (view.HistoryShowJSON
 	return s, nil
 }
 
-func (f *Fake) Regrants(ctx context.Context, id string) ([]string, error) {
+func (f *Fake) Regrants(ctx context.Context, ids []string) (map[string][]string, error) {
 	if err := f.enter(ctx, "Regrants"); err != nil {
 		return nil, err
 	}
-	return f.Regrant[id], nil
+	out := map[string][]string{}
+	for _, id := range ids {
+		if r := f.Regrant[id]; len(r) > 0 {
+			out[id] = r
+		}
+	}
+	return out, nil
+}
+
+func (f *Fake) ChangedFiles(ctx context.Context, t task.Task) ([]string, error) {
+	if err := f.enter(ctx, "ChangedFiles"); err != nil {
+		return nil, err
+	}
+	return f.Changed[t.ID], f.ChangedErr
+}
+
+func (f *Fake) NotesRoot(ctx context.Context) (string, error) {
+	if err := f.enter(ctx, "NotesRoot"); err != nil {
+		return "", err
+	}
+	return f.Root, f.RootErr
 }
 
 func (f *Fake) Doctor(ctx context.Context, _ string) ([]view.DoctorResult, error) {

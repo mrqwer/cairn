@@ -2,6 +2,9 @@ package view_test
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -76,8 +79,8 @@ func TestSourceReadsStartNoProcess(t *testing.T) {
 	if _, err := src.HistoryShow(ctx, "000001"); err == nil {
 		t.Fatal("history show of no event")
 	}
-	if _, err := src.Regrants(ctx, "000001"); err == nil {
-		t.Fatal("regrants of no event")
+	if m, err := src.Regrants(ctx, []string{"000001"}); err != nil || len(m) != 0 {
+		t.Fatalf("regrants of no event: %v %v", m, err)
 	}
 	if ss, err := src.Settings(ctx); err != nil || len(ss) == 0 {
 		t.Fatalf("settings %d %v", len(ss), err)
@@ -86,12 +89,112 @@ func TestSourceReadsStartNoProcess(t *testing.T) {
 		t.Fatalf("now %v", src.Now())
 	}
 
+	if root, err := src.NotesRoot(ctx); err != nil || root != h.Env.Dirs.Data+"/knowledge" {
+		t.Fatalf("notes root %q %v", root, err)
+	}
+
 	// And through the screens.
-	for _, id := range []view.ScreenID{view.ScreenWorkspaces, view.ScreenTasks} {
+	for _, id := range []view.ScreenID{view.ScreenWorkspaces, view.ScreenTasks, view.ScreenKnowledge, view.ScreenSettings} {
 		s, err := view.Load(ctx, src, id, view.Params{})
 		if err != nil || len(s.Rows) == 0 {
 			t.Fatalf("%s: %+v %v", id, s, err)
 		}
+	}
+	for _, id := range []view.ScreenID{view.ScreenConfig, view.ScreenHost, view.ScreenHistory, view.ScreenDoctor} {
+		s, err := view.Load(ctx, src, id, view.Params{})
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		for _, pr := range s.Problems {
+			if pr.Crit {
+				t.Fatalf("%s: %+v", id, pr)
+			}
+		}
+	}
+	if s, err := view.Load(ctx, src, view.ScreenKnowledge, view.Params{ID: "first.md"}); err != nil || s.Detail == nil {
+		t.Fatalf("note detail %+v %v", s, err)
+	}
+}
+
+// TestSourceChangedFilesReadOnlyGit: a task detail's changed files are the
+// branch's changes since its base and what is uncommitted, read by git that
+// never refreshes the index.
+func TestSourceChangedFilesReadOnlyGit(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	h := viewtest.NewHome(t)
+	repo := filepath.Join(h.Dir, "repo")
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-C", repo}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	h.WriteFile(filepath.Join(repo, "a.txt"), "a\n")
+	git("init", "-q", "-b", "main")
+	git("add", "a.txt")
+	git("commit", "-q", "-m", "a")
+	base := git("rev-parse", "HEAD")
+	git("checkout", "-q", "-b", "task/fix")
+	h.WriteFile(filepath.Join(repo, "b.txt"), "b\n")
+	git("add", "b.txt")
+	git("commit", "-q", "-m", "b")
+	h.WriteFile(filepath.Join(repo, "c.txt"), "c\n")
+	// A tracked file with a new mtime: git status would refresh the index
+	// if it took its optional lock.
+	future := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(repo, "a.txt"), future, future); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(repo, ".git", "index")
+	before, err := os.Stat(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Env.GitRunner = view.ReadGitRunner()
+	tk := task.Task{ID: "01T1", Repos: []task.Repo{{Repo: repo, Base: "main", BaseCommit: base, Branch: "task/fix"}}}
+	files, err := h.Source().ChangedFiles(context.Background(), tk)
+	if err != nil || strings.Join(files, ",") != "b.txt,c.txt" {
+		t.Fatalf("changed files %v %v", files, err)
+	}
+	after, err := os.Stat(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ModTime().Equal(before.ModTime()) || after.Size() != before.Size() {
+		t.Fatalf("the index was rewritten: %v -> %v", before.ModTime(), after.ModTime())
+	}
+	if _, err := os.Stat(index + ".lock"); !os.IsNotExist(err) {
+		t.Fatalf("index lock left: %v", err)
+	}
+	// No repo, no git.
+	if fs, err := h.Source().ChangedFiles(context.Background(), task.Task{ID: "x"}); err != nil || len(fs) != 0 {
+		t.Fatalf("no repo %v %v", fs, err)
+	}
+}
+
+func TestReadGitRunnerEnv(t *testing.T) {
+	t.Setenv("GIT_DIR", "/elsewhere/.git")
+	t.Setenv("GIT_INDEX_FILE", "/elsewhere/index")
+	t.Setenv("GIT_OPTIONAL_LOCKS", "1")
+	g := view.ReadGitRunner()
+	env := strings.Join(g.OS.Env, "\n")
+	for _, bad := range []string{"GIT_DIR=", "GIT_INDEX_FILE=", "GIT_OPTIONAL_LOCKS=1"} {
+		if strings.Contains(env, bad) {
+			t.Errorf("env keeps %s", bad)
+		}
+	}
+	for _, want := range []string{"GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"} {
+		if !strings.Contains(env, want) {
+			t.Errorf("env lacks %s", want)
+		}
+	}
+	if g.Timeout != view.GitReadTimeout || g.OS.Interrupt == nil {
+		t.Fatalf("runner %+v", g)
 	}
 }
 

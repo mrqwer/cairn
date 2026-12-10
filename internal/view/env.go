@@ -29,6 +29,9 @@ type Env struct {
 	// usage from ccusage; a nil one then panics, so set both for Usage.
 	UsageRunner   execx.Runner
 	UsageLookPath func(string) (string, error)
+	// GitRunner runs the read-only git of a task detail's changed files;
+	// nil is ReadGitRunner.
+	GitRunner execx.Runner
 	// HubLookPath finds the AI tools the config hub renders for.
 	HubLookPath func(string) (string, error)
 	Now         func() time.Time

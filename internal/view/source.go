@@ -32,16 +32,23 @@ type Source interface {
 	// Usage runs ccusage (up to 30 s): only when asked (Params.Fetch).
 	Usage(ctx context.Context, by string) (UsageJSON, error)
 	Transcript(ctx context.Context, convID string, n int) (TailJSON, error)
+	// ChangedFiles are the files task t changed (task finish --dry-run's
+	// changed_files), read with git that takes no optional lock.
+	ChangedFiles(ctx context.Context, t task.Task) ([]string, error)
 	Notes(ctx context.Context, f knowledge.Filter) ([]knowledge.Summary, []knowledge.Skip, error)
 	Staleness(ctx context.Context, f knowledge.Filter) (KnowledgeStatusJSON, error)
 	FindNotes(ctx context.Context, words string) (KnowledgeJSON, error)
 	Note(ctx context.Context, ref string) (knowledge.Note, error)
+	// NotesRoot is the knowledge root as configured (or the default).
+	NotesRoot(ctx context.Context) (string, error)
 	Hub(ctx context.Context, withDiff bool) (HubState, error)
 	HostPlan(ctx context.Context) (HostPlanJSON, error)
 	History(ctx context.Context, limit int) (HistoryJSON, error)
 	HistoryShow(ctx context.Context, id string) (HistoryShowJSON, error)
-	// Regrants are the items whose approval undoing event id gives back.
-	Regrants(ctx context.Context, id string) ([]string, error)
+	// Regrants are, per event of ids, the items whose approval undoing it
+	// gives back (events that give none, or are not recorded, are left
+	// out). One call reads the history once.
+	Regrants(ctx context.Context, ids []string) (map[string][]string, error)
 	// Doctor runs the probes of scope: only when asked (Params.Fetch).
 	Doctor(ctx context.Context, scope string) ([]DoctorResult, error)
 	Settings(ctx context.Context) ([]SettingJSON, error)
@@ -96,7 +103,8 @@ func CheckID(id string) error {
 const maxProjectFile = 1 << 20
 
 // NewSource is the real Source over e. Reads never start a tool: only
-// Usage (ccusage) and Doctor (the probes) do, and only when called.
+// Usage (ccusage), Doctor (the probes) and ChangedFiles (read-only git) do,
+// and only when called.
 func NewSource(e Env) Source { return realSource{e: e} }
 
 type realSource struct{ e Env }
@@ -223,6 +231,18 @@ func (s realSource) Transcript(_ context.Context, convID string, n int) (TailJSO
 	return TranscriptTail(s.e, a, c, n)
 }
 
+func (s realSource) ChangedFiles(ctx context.Context, t task.Task) ([]string, error) {
+	if len(t.Repos) == 0 {
+		return nil, nil
+	}
+	r := s.e.GitRunner
+	if r == nil {
+		r = ReadGitRunner()
+	}
+	files := ChangedFiles(task.Git{R: r, Dir: t.Repos[0].Repo, Ctx: ctx}, t)
+	return files, ctx.Err()
+}
+
 // config is the merged configuration, as the CLI loads it.
 func (s realSource) config() (*config.Config, error) {
 	cfg, _, err := config.Load(fsx.Root{Dir: "/"}, s.e.Dirs, s.e.Getenv)
@@ -275,6 +295,14 @@ func (s realSource) FindNotes(ctx context.Context, words string) (KnowledgeJSON,
 		return KnowledgeJSON{}, err
 	}
 	return KnowledgeJSONOf(hits, rep.Skipped), nil
+}
+
+func (s realSource) NotesRoot(_ context.Context) (string, error) {
+	k, err := s.knowledge()
+	if err != nil {
+		return "", err
+	}
+	return k.Store.Root.Path, nil
 }
 
 // Note is the note with its body redacted, as knowledge show --json.
@@ -333,12 +361,28 @@ func (s realSource) HistoryShow(_ context.Context, id string) (HistoryShowJSON, 
 	return HistoryShowOf(e, history.UndoneIDs(all)[e.ID], LatestUndoable(all) == e.ID), nil
 }
 
-func (s realSource) Regrants(_ context.Context, id string) ([]string, error) {
-	e, err := s.history().Get(id)
+func (s realSource) Regrants(_ context.Context, ids []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	all, err := s.history().List(0)
 	if err != nil {
 		return nil, err
 	}
-	return SafeAll(confighub.RegrantedByUndo(e)), nil
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	for _, e := range all {
+		if !want[e.ID] {
+			continue
+		}
+		if keys := confighub.RegrantedByUndo(e); len(keys) > 0 {
+			out[e.ID] = SafeAll(keys)
+		}
+	}
+	return out, nil
 }
 
 func (s realSource) Doctor(ctx context.Context, scope string) ([]DoctorResult, error) {

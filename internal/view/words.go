@@ -2,6 +2,7 @@ package view
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mrqwer/cairn/internal/ui"
@@ -15,6 +16,7 @@ const (
 	WorkspacesEmpty    = "No projects yet. Add one: cairn project add <id> --root <dir>"
 	UnmanagedTitle     = "Not managed by cairn"
 	PlanEmpty          = "Nothing to do. tmux matches the config."
+	PlanUnknown        = "tmux could not be read, so what apply would change is unknown. Check: cairn doctor workspace"
 	PlanTitle          = "Plan"
 	ConfigFileTitle    = "Config file"
 
@@ -25,6 +27,41 @@ const (
 	UsageEmpty         = "No usage recorded yet."
 	SessionGone        = "Session is gone. Run cairn up first, then resume."
 	NoTranscript       = "No conversation yet."
+	ChangedFilesTitle  = "Changed files"
+	NoChangedFiles     = "No changed files."
+
+	KnowledgeSubtitle = "Plain Markdown notes written when work finishes. Each note points at the code it describes and is flagged when that code changes."
+	NothingMatches    = "Nothing matches."
+	StaleMark         = "check"
+	AnchoredTitle     = "Anchored to"
+	NoteTitle         = "Note"
+
+	ConfigSubtitle = "Agent settings written once in the hub and rendered into each AI tool's own files. Approvals happen in a terminal."
+	ConfigEmpty    = "No config items. Add one to the hub, or import what your tools have: cairn config adopt"
+	DiffTitle      = "Diff"
+
+	HostSubtitle     = "Optional. Makes a Linux laptop survive closing the lid and an empty battery: suspend first, hibernate later, refuse when hibernation cannot work."
+	SleepPolicyTitle = "Sleep policy"
+	HostFilesTitle   = "Files cairn would write"
+	HostFilesNote    = "needs root, run in a terminal"
+	HostNoFiles      = "Nothing to write. The files are in place."
+	HostChecksNotRun = "Checks have not run in this session. Run them: cairn doctor host"
+	HostStale        = "root's saved copy of your settings is out of date"
+	HostRefused      = "hibernation will be refused at sleep entry until: "
+
+	HistorySubtitle = "Every config change is recorded. Undo restores the file as it was. Undo changes config only; run apply afterwards."
+	HistoryEmpty    = "No config changes recorded yet."
+	WordUndone      = "undone"
+	WordLatest      = "latest"
+
+	DoctorSubtitle = "Read-only health check. It never changes anything; each warning names the command that fixes it."
+	DoctorNotRun   = "Doctor has not run in this session. Run it: cairn doctor"
+	DoctorEmpty    = "No checks ran."
+
+	SettingsSubtitle = "Every location has a default and can be changed. Nothing is hardcoded."
+	SettingsEmpty    = "No settings found. See them: cairn config explain"
+	TagDefault       = "default"
+	TagChanged       = "changed"
 
 	RiskyMark    = "permission checks off"
 	UsageLabel   = "estimate"
@@ -63,6 +100,13 @@ const (
 	FixAgents    = "cairn doctor agents"
 	FixTmux      = "install tmux, then: cairn doctor workspace"
 	FixUsage     = "cairn agents usage --by project"
+	FixKnowledge = "cairn doctor knowledge"
+	FixConfig    = "cairn config doctor"
+	FixHost      = "cairn doctor host"
+	FixHostApply = "cairn host apply"
+	FixHistory   = "cairn history"
+	FixDoctor    = "cairn doctor"
+	FixSettings  = "cairn config explain"
 )
 
 // Problem sentences.
@@ -113,4 +157,14 @@ func tmuxProblem(err error) Problem {
 		return Problem{Msg: TmuxNotFound, Fix: FixTmux}
 	}
 	return Problem{Msg: "cannot read tmux: " + Safe(err.Error()), Fix: FixWorkspace}
+}
+
+// knowledgeEmpty is the Knowledge screen's empty sentence for root.
+func knowledgeEmpty(root string) string {
+	return "No notes in " + ui.SafeLine(root) + ". Finished tasks leave records here."
+}
+
+// undoRegrants is why the web refuses an undo that gives approvals back.
+func undoRegrants(id string, items []string) string {
+	return "Undoing this gives approvals back (" + strings.Join(items, ", ") + "); run cairn undo " + QuoteArgv([]string{id}) + " in a terminal"
 }

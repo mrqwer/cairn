@@ -1,6 +1,7 @@
 package view_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -193,4 +194,47 @@ func TestUsageNotLoadedOnEntry(t *testing.T) {
 	if len(s.Rows[0].Pills) != 1 || s.Rows[0].Pills[0].Label != "estimate" {
 		t.Fatalf("pills %+v", s.Rows[0].Pills)
 	}
+}
+
+func TestTaskDetailChangedFiles(t *testing.T) {
+	f := &viewtest.Fake{TasksData: tasksFixture(), Changed: map[string][]string{"01T1": {"internal/db/pool.go", "README.md"}}}
+	s := load(t, f, view.ScreenTasks, view.Params{ID: "fix-login"})
+	var got *view.Section
+	for i, sec := range s.Detail.Sections {
+		if sec.Title == "Changed files" {
+			got = &s.Detail.Sections[i]
+		}
+	}
+	if got == nil || strings.Join(got.Lines, ",") != "internal/db/pool.go,README.md" || f.Calls("ChangedFiles") != 1 {
+		t.Fatalf("changed files %+v (calls %d)", got, f.Calls("ChangedFiles"))
+	}
+	// The list view never reads git.
+	load(t, f, view.ScreenTasks, view.Params{})
+	if f.Calls("ChangedFiles") != 1 {
+		t.Fatalf("list read git: %d", f.Calls("ChangedFiles"))
+	}
+	// None, and an error, are said.
+	f.Changed = nil
+	s = load(t, f, view.ScreenTasks, view.Params{ID: "fix-login"})
+	if !hasLine(s.Detail, "Changed files", "No changed files.") {
+		t.Fatalf("no changes %+v", s.Detail.Sections)
+	}
+	f.ChangedErr = errors.New("git: not a repository")
+	s = load(t, f, view.ScreenTasks, view.Params{ID: "fix-login"})
+	if !hasLine(s.Detail, "Changed files", "cannot read the changed files: git: not a repository") {
+		t.Fatalf("error %+v", s.Detail.Sections)
+	}
+}
+
+func hasLine(d *view.Detail, title, line string) bool {
+	for _, sec := range d.Sections {
+		if sec.Title == title {
+			for _, l := range sec.Lines {
+				if l == line {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

@@ -58,12 +58,17 @@ func planAction(id string) Action {
 	return Action{ID: "ws.plan", Label: "Plan", Key: "p", Argv: []string{"plan", id}, Mode: ModeRead, Web: ModeRead}
 }
 
-func applyAction(id string, n int) Action {
+// applyAction applies project id's n changes; with tmux unreadable
+// (known false) what apply would change is unknown, and it says so.
+func applyAction(id string, n int, known bool) Action {
 	a := Action{ID: "ws.apply", Label: "Apply", Key: "a", Argv: []string{"apply", id}, Mode: ModeRun, Web: ModeConfirm,
-		Preview: []string{"plan", id, "--json"}}
-	if n > 0 {
+		Preview: []string{"plan", id, "--json"}, Yes: true}
+	switch {
+	case !known:
+		a.Disabled = PlanUnknown
+	case n > 0:
 		a.Label = "Apply " + ui.Plural(n, "change", "changes")
-	} else {
+	default:
 		a.Disabled = PlanEmpty
 	}
 	return a
@@ -78,16 +83,17 @@ func editAction(id string) Action {
 }
 
 func adoptAction(session string) Action {
-	return Action{ID: "ws.adopt", Label: "Adopt", Key: "A", Argv: []string{"adopt", session}, Mode: ModeHandoff, Web: ModeShow}
+	return Action{ID: "ws.adopt", Label: "Adopt", Key: "A", Argv: withArg([]string{"adopt"}, session), Mode: ModeHandoff, Web: ModeShow}
 }
 
 func captureAction(session string) Action {
-	return Action{ID: "ws.capture", Label: "Capture config", Key: "C", Argv: []string{"capture", session}, Mode: ModeRun, Web: ModeRead}
+	return Action{ID: "ws.capture", Label: "Capture config", Key: "C", Argv: withArg([]string{"capture"}, session), Mode: ModeRun, Web: ModeRead}
 }
 
-// projectActions are the keys of a project row.
-func projectActions(id string, ops []reconcile.Op) []Action {
-	return []Action{planAction(id), applyAction(id, changesOf(id, ops)), openAction(id), editAction(id)}
+// projectActions are the keys of a project row; known is false when tmux
+// could not be read (the plan is then unknown).
+func projectActions(id string, ops []reconcile.Op, known bool) []Action {
+	return []Action{planAction(id), applyAction(id, changesOf(id, ops), known), openAction(id), editAction(id)}
 }
 
 func paneCount(p workspace.Project) int {
@@ -137,7 +143,7 @@ func workspacesScreen(ctx context.Context, src Source, p Params) (Screen, error)
 		}
 		s.Rows = append(s.Rows, Row{ID: pr.ID,
 			Cells: []string{ui.SafeLine(pr.ID), ui.SafeLine(pr.Session), layoutWords(len(pr.Windows), paneCount(pr)), st.Word},
-			State: st, Sub: ui.SafeLine(pr.Root), Actions: projectActions(pr.ID, d.Ops)})
+			State: st, Sub: ui.SafeLine(pr.Root), Actions: projectActions(pr.ID, d.Ops, d.SnapErr == nil)})
 	}
 	for _, le := range ws.LoadErrs {
 		id := strings.TrimSuffix(filepath.Base(le.File), ".toml")
@@ -179,7 +185,7 @@ func projectDetail(ctx context.Context, src Source, d WorkspaceData, pr workspac
 	if d.SnapErr != nil {
 		st = State{WordUnknown, ToneIdle}
 	}
-	det := &Detail{Title: ui.SafeLine(pr.ID), Actions: projectActions(pr.ID, d.Ops)}
+	det := &Detail{Title: ui.SafeLine(pr.ID), Actions: projectActions(pr.ID, d.Ops, d.SnapErr == nil)}
 	det.Fields = []Field{{"State", st.Word}, {"Root", ui.SafeLine(pr.Root)}, {"Session", ui.SafeLine(pr.Session)}}
 	var tabs []string
 	for _, w := range pr.Windows {
@@ -274,8 +280,12 @@ func opSymbol(op reconcile.Op) string {
 
 // planLines is the plan of project id, one line per op, the empty
 // sentence when there is none, and the --prune command (never a key) when
-// idle extras exist.
+// idle extras exist. With tmux unreadable the plan is unknown, and it says
+// so instead of claiming tmux matches.
 func planLines(id string, d WorkspaceData) []string {
+	if d.SnapErr != nil {
+		return []string{PlanUnknown}
+	}
 	var out []string
 	for _, op := range d.Ops {
 		if op.Project != id {

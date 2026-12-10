@@ -95,7 +95,7 @@ var FinishModes = []string{"--merge", "--pr", "--abandon"}
 
 func finishAction(slug string) Action {
 	return Action{ID: "task.finish", Label: "Finish", Key: "f", Argv: []string{"task", "finish", slug}, Mode: ModeHandoff, Web: ModeConfirm,
-		Preview: []string{"task", "finish", slug, "--dry-run", "--json"}, NotUndoable: true}
+		Preview: []string{"task", "finish", slug, "--dry-run", "--json"}, NotUndoable: true, Yes: true}
 }
 
 func recordAction(slug string) Action {
@@ -242,7 +242,8 @@ func taskSub(t task.Task, cs []conv.Conversation, now time.Time) string {
 }
 
 // taskDetail is the detail of task t: agent, project, checkout,
-// conversations and the last lines of the newest conversation.
+// conversations, the files it changed (read-only git) and the last lines of
+// the newest conversation.
 func taskDetail(ctx context.Context, src Source, d TasksData, t task.Task) (*Detail, error) {
 	st := TaskPillOf(d, t)
 	cs := taskConvs(d, t)
@@ -260,6 +261,20 @@ func taskDetail(ctx context.Context, src Source, d TasksData, t task.Task) (*Det
 	if st.Word == WordSessionLost {
 		det.Sections = append(det.Sections, Section{Banner: &st, Lines: []string{SessionGone}})
 	}
+	files, err := src.ChangedFiles(ctx, t)
+	if cancelled(err) {
+		return nil, err
+	}
+	changed := Section{Title: ChangedFilesTitle}
+	switch {
+	case err != nil:
+		changed.Lines = []string{"cannot read the changed files: " + Safe(err.Error())}
+	case len(files) == 0:
+		changed.Lines = []string{NoChangedFiles}
+	default:
+		changed.Lines = SafeAll(files)
+	}
+	det.Sections = append(det.Sections, changed)
 	if len(cs) == 0 {
 		det.Sections = append(det.Sections, Section{Title: "Conversation", Lines: []string{NoTranscript}})
 		return det, nil

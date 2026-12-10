@@ -51,7 +51,9 @@ const (
 // (["apply","api"]); Mode is how the TUI runs it and Web how the web does;
 // Preview is the argv of the read command whose JSON a web confirmation
 // shows (nil = none); Disabled, when set, is the reason shown instead of
-// running.
+// running (on every surface), WebDisabled the same on the web only (what
+// the CLI reserves for a terminal). Yes marks a command that takes --yes,
+// which a web confirmation adds (WebArgv).
 type Action struct {
 	ID, Label, Key string
 	Argv           []string
@@ -60,17 +62,54 @@ type Action struct {
 	Preview        []string
 	NotUndoable    bool
 	Disabled       string
+	WebDisabled    string
+	Yes            bool
 }
 
 // Command is the exact command line the action runs, as every surface
 // shows it.
 func (a Action) Command() string { return "cairn " + QuoteArgv(a.Argv) }
 
+// WebArgv is the argv the web runs after its confirmation: Argv, with
+// --yes when the command takes it (before a "--" that ends the flags). It
+// is nil when the web does not run the action (its mode is not confirm, or
+// it is disabled).
+func (a Action) WebArgv() []string {
+	if a.Web != ModeConfirm || a.Disabled != "" || a.WebDisabled != "" {
+		return nil
+	}
+	if !a.Yes {
+		return append([]string(nil), a.Argv...)
+	}
+	return beforeDashes(a.Argv, "--yes")
+}
+
+// beforeDashes is argv with flag added at the end, or before a "--" that
+// ends the flags.
+func beforeDashes(argv []string, flag string) []string {
+	for i, arg := range argv {
+		if arg == "--" {
+			return append(append(append([]string(nil), argv[:i]...), flag), argv[i:]...)
+		}
+	}
+	return append(append([]string(nil), argv...), flag)
+}
+
+// withArg is words followed by arg, which can never be read as a flag: an
+// arg starting with "-" comes after "--" (cobra ends the flags there).
+func withArg(words []string, arg string) []string {
+	out := append([]string(nil), words...)
+	if strings.HasPrefix(arg, "-") {
+		out = append(out, "--")
+	}
+	return append(out, arg)
+}
+
 // WithFlag is a with flag (a choice made in a form, such as the finish
 // mode --merge) added to its argv and, before the preview's own flags, to
 // its preview.
 func (a Action) WithFlag(flag string) Action {
-	a.Argv = append(append([]string(nil), a.Argv...), flag)
+	a.Argv = beforeDashes(a.Argv, flag)
 	if a.Preview != nil {
 		n := len(a.Preview)
 		for n > 0 && strings.HasPrefix(a.Preview[n-1], "--") {
@@ -228,6 +267,18 @@ func Load(ctx context.Context, src Source, id ScreenID, p Params) (Screen, error
 		s, err = workspacesScreen(ctx, src, p)
 	case ScreenTasks:
 		s, err = tasksScreen(ctx, src, p)
+	case ScreenKnowledge:
+		s, err = knowledgeScreen(ctx, src, p)
+	case ScreenConfig:
+		s, err = configScreen(ctx, src, p)
+	case ScreenHost:
+		s, err = hostScreen(ctx, src, p)
+	case ScreenHistory:
+		s, err = historyScreen(ctx, src, p)
+	case ScreenDoctor:
+		s, err = doctorScreen(ctx, src, p)
+	case ScreenSettings:
+		s, err = settingsScreen(ctx, src, p)
 	default:
 		return Screen{}, fmt.Errorf("screen %s has no builder", ui.SafeLine(string(id)))
 	}

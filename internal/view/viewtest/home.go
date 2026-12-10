@@ -43,7 +43,7 @@ func (r FailRunner) Run(_ context.Context, name string, args ...string) ([]byte,
 
 // Home is a temp home: HOME and every XDG dir point into it (t.Setenv),
 // TMUX and the tool homes are unset, and Env reads it with a fake tmux
-// (Tmux), no tool on PATH and runners that fail the test.
+// (Tmux), no tool on PATH and runners (ccusage, git) that fail the test.
 type Home struct {
 	T    testing.TB
 	Dir  string
@@ -85,6 +85,7 @@ func NewHome(t *testing.T) *Home {
 		UsageRunner:   FailRunner{T: t},
 		UsageLookPath: notFound,
 		HubLookPath:   notFound,
+		GitRunner:     FailRunner{T: t},
 		Now:           func() time.Time { return time.Date(2026, 12, 9, 12, 4, 31, 0, time.UTC) },
 		Doctor: func(context.Context, string) ([]doctor.Result, error) {
 			t.Error("doctor probes ran")
