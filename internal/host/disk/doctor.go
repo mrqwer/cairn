@@ -78,6 +78,9 @@ type CheckEnv struct {
 	UnitState func(user bool, unit string) string
 	Now       func() time.Time
 	Walker    Walker
+	// TimerMTime is the mtime of the cairn-disk-clean.timer unit file; ok
+	// is false when it does not exist.
+	TimerMTime func() (mtime time.Time, ok bool)
 }
 
 // Doctor row ids.
@@ -89,7 +92,7 @@ const (
 	IDTmpfiles = "host.disk.tmpfiles"
 	IDCache    = "host.disk.cache"
 
-	cleanStale     = 14 * 24 * time.Hour
+	cleanStale     = 8 * 24 * time.Hour
 	volumesTimeout = 5 * time.Second
 	volumesCmdText = "docker system df -v --format '{{json .}}'"
 )
@@ -232,7 +235,13 @@ func cleanRow(env CheckEnv) doctor.Result {
 	}
 	fix := "systemctl --user start cairn-disk-clean.service"
 	if len(rules) == 0 {
-		return doctor.Result{Status: doctor.Warn, Evidence: "cleanup has not run yet", Fix: fix}
+		if env.TimerMTime != nil {
+			if mt, ok := env.TimerMTime(); ok && env.now().Sub(mt) > cleanStale {
+				return doctor.Result{Status: doctor.Warn,
+					Evidence: "cleanup has not run in " + ageText(env.now().Sub(mt)) + " since the timer was installed", Fix: fix}
+			}
+		}
+		return doctor.Result{Status: doctor.OK, Evidence: "not run yet"}
 	}
 	names := make([]string, 0, len(rules))
 	for n := range rules {
@@ -362,11 +371,34 @@ func decimalText(n int64) string {
 }
 
 // volumesRow only reports: it is never warn or critical, and no command it
-// runs can remove anything.
+// runs can remove anything. docker is preferred; podman lists names only.
 func volumesRow(ctx context.Context, env CheckEnv) doctor.Result {
-	if !env.have("docker") {
-		return doctor.Result{Status: doctor.Skip, Evidence: "docker not installed"}
+	if env.have("docker") {
+		return dockerVolumes(ctx, env)
 	}
+	if env.have("podman") {
+		return podmanVolumes(ctx, env)
+	}
+	return doctor.Result{Status: doctor.Skip, Evidence: "docker or podman not installed"}
+}
+
+func podmanVolumes(ctx context.Context, env CheckEnv) doctor.Result {
+	ctx, cancel := context.WithTimeout(ctx, volumesTimeout)
+	defer cancel()
+	b, err := env.Runner.Run(ctx, "podman", "volume", "ls", "--filter", "dangling=true", "--format", "{{.Name}}")
+	if err != nil {
+		return doctor.Result{Status: doctor.Skip, Evidence: "cannot list volumes (podman volume ls failed)"}
+	}
+	names := strings.Fields(string(b))
+	if len(names) == 0 {
+		return doctor.Result{Status: doctor.OK, Evidence: "no unused volumes"}
+	}
+	return doctor.Result{Status: doctor.OK,
+		Evidence: fmt.Sprintf("%d unused volumes: %s", len(names), strings.Join(names, ", ")),
+		Fix:      "podman volume rm <name> (your data: review first)"}
+}
+
+func dockerVolumes(ctx context.Context, env CheckEnv) doctor.Result {
 	ctx, cancel := context.WithTimeout(ctx, volumesTimeout)
 	defer cancel()
 	b, err := env.Runner.Run(ctx, "docker", "system", "df", "-v", "--format", "{{json .}}")

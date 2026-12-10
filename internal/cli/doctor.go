@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -100,6 +101,13 @@ func diskChecks(ctx context.Context, d config.Disk, sys detect.System, dirs xdg.
 			return "unknown"
 		},
 		Now: time.Now,
+		TimerMTime: func() (time.Time, bool) {
+			fi, err := os.Stat(filepath.Join(host.UserUnitDir(dirs), "cairn-disk-clean.timer"))
+			if err != nil {
+				return time.Time{}, false
+			}
+			return fi.ModTime(), true
+		},
 	})
 }
 

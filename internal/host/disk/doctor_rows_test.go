@@ -118,12 +118,22 @@ func cleanEv(ts time.Time, rule, result string, freed int64) events.Event {
 func TestDiskCleanStaleWarn(t *testing.T) {
 	env := rowEnv(t)
 	r := row(t, rowCfg(), env, "host.disk.clean")
-	if r.Status != doctor.Warn || r.Fix != "systemctl --user start cairn-disk-clean.service" {
-		t.Fatalf("never ran: %+v", r)
+	if r.Status != doctor.OK || r.Evidence != "not run yet" {
+		t.Fatalf("never ran, no timer: %+v", r)
 	}
-	env.Events = []events.Event{cleanEv(rowNow.Add(-15*24*time.Hour), "cache.go-build", "ok", 1<<30)}
+	env.TimerMTime = func() (time.Time, bool) { return rowNow.Add(-3 * 24 * time.Hour), true }
+	if r = row(t, rowCfg(), env, "host.disk.clean"); r.Status != doctor.OK {
+		t.Fatalf("young timer: %+v", r)
+	}
+	env.TimerMTime = func() (time.Time, bool) { return rowNow.Add(-9 * 24 * time.Hour), true }
 	r = row(t, rowCfg(), env, "host.disk.clean")
-	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, "15d") {
+	if r.Status != doctor.Warn || r.Fix != "systemctl --user start cairn-disk-clean.service" {
+		t.Fatalf("old timer never ran: %+v", r)
+	}
+	env.TimerMTime = nil
+	env.Events = []events.Event{cleanEv(rowNow.Add(-9*24*time.Hour), "cache.go-build", "ok", 1<<30)}
+	r = row(t, rowCfg(), env, "host.disk.clean")
+	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, "9d") {
 		t.Fatalf("stale: %+v", r)
 	}
 	env.Events = []events.Event{
@@ -191,6 +201,22 @@ func TestVolumesReportOnly(t *testing.T) {
 		if r := row(t, cfg, env, "host.disk.volumes"); r.Status != doctor.OK && r.Status != doctor.Skip {
 			t.Fatalf("%s: %+v", name, r)
 		}
+	}
+}
+
+func TestVolumesPodman(t *testing.T) {
+	env := rowEnv(t)
+	fr := &execx.FakeRunner{Responses: map[string]execx.Response{
+		"podman volume ls --filter dangling=true --format {{.Name}}": {Out: []byte("a\nb\n")},
+	}}
+	env.Runner, env.LookPath = fr, lookOnly("podman")
+	r := row(t, rowCfg(), env, "host.disk.volumes")
+	if r.Status != doctor.OK || r.Evidence != "2 unused volumes: a, b" || r.Fix != "podman volume rm <name> (your data: review first)" {
+		t.Fatalf("%+v", r)
+	}
+	fr.Responses["podman volume ls --filter dangling=true --format {{.Name}}"] = execx.Response{Out: []byte("\n")}
+	if r = row(t, rowCfg(), env, "host.disk.volumes"); r.Status != doctor.OK || r.Evidence != "no unused volumes" {
+		t.Fatalf("none: %+v", r)
 	}
 }
 

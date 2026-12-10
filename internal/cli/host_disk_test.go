@@ -280,7 +280,7 @@ func TestHostDoctorIncludesDiskRows(t *testing.T) {
 	if r := got["host.disk.pkgcache"]; r.Status != doctor.Warn || r.Fix != "cairn host apply" {
 		t.Fatalf("pkgcache: %+v", r)
 	}
-	if r := got["host.disk.clean"]; r.Status != doctor.Warn {
+	if r := got["host.disk.clean"]; r.Status != doctor.OK || r.Evidence != "not run yet" {
 		t.Fatalf("clean: %+v", r)
 	}
 	for _, c := range fr.Calls {
