@@ -16,7 +16,7 @@ The workspace is the product, so it comes first; `host` is an optional add-on.
 | 4 | Config hub | `confighub/` | 1 | done: C1–C6 implemented (hub, files and blocks, JSON/TOML entries, trust and native targets, adopt and drift, projects); unverified (U) targets ship disabled until checked on a real install |
 | 5 | Surfaces (TUI + web) | `ui/` | 1, 2, 3, 4 | building: U0–U4 implemented (read models in internal/view, terminal UI, web dashboard with confirmed actions); U5 editing not yet |
 | 6 | Editor (IDE-grade Neovim, remote work) | `nvim/` | 4 for config integration | idea |
-| 7 | Example profiles and migration guide | `profiles/` | 1–6 | idea |
+| 7 | Example profiles and migration guide | `profiles/` | 1–6 | done: minimal, solo-ai and tmux-heavy examples (loaded by the real loaders and planned in a test), migration guide (`docs/guide/migration.md`) |
 | — | Foundation (config, safe changes, doctor, events, terminal UI helpers) | `internal/` | — | done |
 | — | `host` sleep module (optional) | `host/` | foundation | done, verification pending |
 | — | `host` disk hygiene, backups, WIP snapshots (optional) | `host/` | foundation | design |

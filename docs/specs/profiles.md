@@ -1,6 +1,6 @@
 # Spec: profiles — example profiles and the migration guide
 
-Status: **building** · Module dir: `profiles/` · Depends on: workspace, agents, confighub, host
+Status: **done** · Module dir: `profiles/` · Depends on: workspace, agents, confighub, host
 · Date: 2026-12-11
 
 ## 1. Intent
