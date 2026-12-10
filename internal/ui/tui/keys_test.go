@@ -518,13 +518,13 @@ func TestActionsShowOnlyInU1(t *testing.T) {
 		}
 		contains(t, b, "show: "+k.cmd)
 	}
-	// A disabled action says why, and logs nothing.
+	// A disabled action says why, in the footer and the log.
 	press(t, m, c, typed("j")...)
 	n := len(m.LogLines())
 	m.Key(typed("a")[0])
 	contains(t, frame(m, 120, 40), "Nothing to do. tmux matches the config.")
-	if len(m.LogLines()) != n {
-		t.Fatalf("disabled action logged: %q", m.LogLines())
+	if ls := m.LogLines(); len(ls) != n+1 || ls[n] != view.PlanEmpty {
+		t.Fatalf("disabled action log: %q", ls)
 	}
 	// Panel rows have their own keys.
 	press(t, m, c, typed("G")...)

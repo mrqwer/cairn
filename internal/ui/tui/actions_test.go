@@ -586,8 +586,9 @@ func TestDisabledActionShowsReason(t *testing.T) {
 		t.Fatalf("a disabled action runs: %+v", e.Run)
 	}
 	contains(t, frame(m, 120, 40), view.PlanEmpty)
-	if len(m.LogLines()) != n || len(rec.list()) != 0 {
-		t.Fatalf("disabled action logged %q or ran %q", m.LogLines(), rec.list())
+	ls := m.LogLines()
+	if len(ls) != n+1 || ls[n] != view.PlanEmpty || len(rec.list()) != 0 {
+		t.Fatalf("disabled action: log %q (want its reason), ran %q", ls, rec.list())
 	}
 }
 

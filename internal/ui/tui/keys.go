@@ -373,7 +373,7 @@ func hasKey(as []view.Action, key string) bool {
 	return false
 }
 
-// action is an action key: a disabled one says why; without a runner (U1)
+// action is an action key: a disabled one says why (footer and log); without a runner (U1)
 // it shows the command in the footer and the log and runs nothing
 // (Rulings), else it runs (runAction). With more rows to load, n loads
 // them.
@@ -384,6 +384,7 @@ func (m *Model) action(key string) Effect {
 		}
 		if a.Disabled != "" {
 			m.footer, m.warn = ui.SafeLine(a.Disabled), true
+			m.log.Add(m.footer)
 			return Effect{}
 		}
 		if m.o.Runner == nil {

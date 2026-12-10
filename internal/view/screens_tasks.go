@@ -74,8 +74,15 @@ func ConvTone(state string) Tone {
 
 // Tasks actions (spec §5.3).
 
+// Ids of the actions a form completes before they run: the new task
+// (title, project, tool, checkout) and the finish (its mode).
+const (
+	ActionNewTask = "task.new"
+	ActionFinish  = "task.finish"
+)
+
 func newTaskAction() Action {
-	return Action{ID: "task.new", Label: "New task", Key: "n", Argv: []string{"task", "new"}, Mode: ModeHandoff, Web: ModeConfirm}
+	return Action{ID: ActionNewTask, Label: "New task", Key: "n", Argv: []string{"task", "new"}, Mode: ModeHandoff, Web: ModeConfirm}
 }
 
 func taskOpenAction(slug string) Action {
@@ -95,7 +102,7 @@ func reviewAction(slug string) Action {
 var FinishModes = []string{"--merge", "--pr", "--abandon"}
 
 func finishAction(slug string) Action {
-	return Action{ID: "task.finish", Label: "Finish", Key: "f", Argv: []string{"task", "finish", slug}, Mode: ModeHandoff, Web: ModeConfirm,
+	return Action{ID: ActionFinish, Label: "Finish", Key: "f", Argv: []string{"task", "finish", slug}, Mode: ModeHandoff, Web: ModeConfirm,
 		Preview: []string{"task", "finish", slug, "--dry-run", "--json"}, NotUndoable: true, Yes: true}
 }
 

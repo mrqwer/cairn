@@ -67,7 +67,9 @@ type choicesMsg struct {
 var errQuit = errors.New("quit")
 
 // quitWait is how long q → y waits for the job to stop before quitting
-// anyway (the job then goes on without the UI).
+// anyway. Quitting interrupts the job again (Run's context ends: SIGINT,
+// then SIGKILL after the runner's grace) and its output is no longer
+// read, so it does not outlive the UI for long.
 const quitWait = 30 * time.Second
 
 // handoffWait bounds the wait for the key read to stop when the loop ends

@@ -46,12 +46,6 @@ type jobRef struct {
 	argv []string
 }
 
-// Action ids that a form completes before they run.
-const (
-	actionNewTask = "task.new"
-	actionFinish  = "task.finish"
-)
-
 // commandOf is the command line of argv as the footer shows it.
 func commandOf(argv []string) string { return strings.TrimPrefix(run.CommandLine(argv), "$ ") }
 
@@ -94,9 +88,9 @@ func (m *Model) runAction(a view.Action) Effect {
 		return Effect{}
 	}
 	switch a.ID {
-	case actionNewTask:
+	case view.ActionNewTask:
 		return m.openNewTask(a)
-	case actionFinish:
+	case view.ActionFinish:
 		m.openFinish(a)
 		return Effect{}
 	}
