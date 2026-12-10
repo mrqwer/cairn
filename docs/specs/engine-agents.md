@@ -418,7 +418,9 @@ of the tool's files, covered by conformance tests:
   imported/indexed from transcript files (the native list covers only background ones).
 - **Codex:** id discovered after launch as the newest session whose cwd matches and start
   time follows the launch; starts in the same directory are serialized for a few seconds
-  so discovery is unambiguous; names kept by cairn.
+  so discovery is unambiguous; names kept by cairn. Past conversations are imported/indexed
+  from its rollout files (`~/.codex/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl`, parser
+  `codex-jsonl@1`).
 - **agy:** id discovered from its conversation store / last-conversations cache after
   launch; resume with `--conversation <id>`; if discovery fails, resume falls back to
   `--continue` in that directory and is marked best-effort.
