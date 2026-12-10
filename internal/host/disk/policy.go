@@ -4,6 +4,7 @@
 package disk
 
 import (
+	"fmt"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -100,7 +101,7 @@ func Notes(d config.Disk, sys detect.System, paccacheInstalled bool) []string {
 // UserActions returns the user tmpfiles rules (only when [[host.disk.tmp]]
 // entries exist), the weekly low-priority cleanup and the free-space watch
 // units with their timers and enables. self is the cairn binary.
-func UserActions(d config.Disk, self, userUnitDir string, dirs xdg.Dirs) []plan.Action {
+func UserActions(d config.Disk, self, userUnitDir string, dirs xdg.Dirs) ([]plan.Action, error) {
 	var out []plan.Action
 	if len(d.Tmp) > 0 {
 		body := fsx.Header(Policy)
@@ -119,11 +120,9 @@ func UserActions(d config.Disk, self, userUnitDir string, dirs xdg.Dirs) []plan.
 			[]string{self, "host", "disk-clean", "--run"}, true),
 		units.UserTimer(Policy, unit(cleanUnit+".timer"), "cairn: weekly disk cleanup", "weekly", true, ""),
 	)
-	// Validation allows only intervals Calendar supports; fall back to the
-	// default rather than drop the watch.
 	cal, err := units.Calendar(d.Watch.Interval.Duration)
 	if err != nil {
-		cal = "*:0/15"
+		return nil, fmt.Errorf("host.disk.watch.interval: %w", err)
 	}
 	out = append(out,
 		units.UserService(Policy, unit(watchUnit+".service"), "cairn: check free disk space",
@@ -132,7 +131,7 @@ func UserActions(d config.Disk, self, userUnitDir string, dirs xdg.Dirs) []plan.
 		units.EnableUserUnit(Policy, cleanUnit+".timer"),
 		units.EnableUserUnit(Policy, watchUnit+".timer"),
 	)
-	return out
+	return out, nil
 }
 
 func expandHome(p, home string) string {

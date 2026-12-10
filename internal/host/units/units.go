@@ -51,11 +51,29 @@ func UserTimer(policy, unitPath, desc, onCalendar string, persistent bool, extra
 // lowPriority runs it at idle CPU and I/O priority.
 func UserService(policy, unitPath, desc string, execStart []string, lowPriority bool) plan.Action {
 	body := fsx.Header(policy) + "[Unit]\nDescription=" + desc + "\n\n[Service]\nType=oneshot\nExecStart=" +
-		strings.Join(execStart, " ") + "\n"
+		execLine(execStart) + "\n"
 	if lowPriority {
 		body += "Nice=19\nIOSchedulingClass=idle\nCPUSchedulingPolicy=idle\n"
 	}
 	return userUnitFile(policy, unitPath, body)
+}
+
+// execLine quotes each argument for a systemd Exec*= line: % is doubled
+// (specifier), and an argument with whitespace, quotes or a backslash is
+// double-quoted with C-style escapes.
+func execLine(args []string) string {
+	q := make([]string, len(args))
+	for i, a := range args {
+		a = strings.ReplaceAll(a, "%", "%%")
+		if a == "" || strings.ContainsAny(a, " \t\n\"'\\") {
+			a = strings.ReplaceAll(a, `\`, `\\`)
+			a = strings.ReplaceAll(a, `"`, `\"`)
+			a = strings.ReplaceAll(a, "\n", `\n`)
+			a = `"` + a + `"`
+		}
+		q[i] = a
+	}
+	return strings.Join(q, " ")
 }
 
 // EnableUserUnit enables a cairn user unit (every timer gets one).

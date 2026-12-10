@@ -78,9 +78,13 @@ func DesiredActions(cfg *config.Config, sys detect.System, self string, vendorNv
 // UserActions returns the user-level actions of the apply plan: the sleep
 // policy's user actions with the disk unit files inserted before the user
 // daemon-reload, and the disk timer enables after the sleep ones.
-func UserActions(cfg *config.Config, sys detect.System, self, userUnitDir string, dirs xdg.Dirs) []plan.Action {
+func UserActions(cfg *config.Config, sys detect.System, self, userUnitDir string, dirs xdg.Dirs) ([]plan.Action, error) {
+	diskActs, err := disk.UserActions(cfg.Host.Disk, self, userUnitDir, dirs)
+	if err != nil {
+		return nil, err
+	}
 	var files, enables []plan.Action
-	for _, a := range disk.UserActions(cfg.Host.Disk, self, userUnitDir, dirs) {
+	for _, a := range diskActs {
 		if a.Kind == plan.EnableUnit {
 			enables = append(enables, a)
 		} else {
@@ -99,7 +103,7 @@ func UserActions(cfg *config.Config, sys detect.System, self, userUnitDir string
 		out = append(out, a)
 	}
 	out = append(out, files...)
-	return append(out, enables...)
+	return append(out, enables...), nil
 }
 
 // UserUnitDir is the user's systemd unit directory: systemd/user next to

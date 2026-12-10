@@ -21,9 +21,6 @@ var (
 	rootDirs = []string{
 		"/etc/systemd/logind.conf.d",
 		"/etc/systemd/sleep.conf.d",
-		"/etc/systemd/journald.conf.d",
-		"/etc/systemd/coredump.conf.d",
-		systemUnitDir + "/paccache.service.d",
 		"/var/lib/cairn",
 	}
 	// rootFiles are exact paths cairn may write as root.
@@ -32,6 +29,9 @@ var (
 		"/etc/UPower/UPower.conf.d/50-cairn.conf",
 		"/etc/modprobe.d/nvidia-utils.conf",
 		"/etc/pacman.d/hooks/50-cairn-reboot-required.hook",
+		"/etc/systemd/journald.conf.d/50-cairn.conf",
+		"/etc/systemd/coredump.conf.d/50-cairn.conf",
+		systemUnitDir + "/paccache.service.d/50-cairn.conf",
 	}
 	// sleepDropInDirs hold cairn's 50-cairn.conf and, in repair mode,
 	// foreign drop-ins that may be removed.

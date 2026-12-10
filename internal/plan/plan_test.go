@@ -211,6 +211,12 @@ func TestRootAllowlistRefusesJournaldMainConf(t *testing.T) {
 		"/etc/systemd/coredump.conf",
 		"/etc/systemd/system/paccache.service",
 		"/etc/systemd/journald.conf.d/../journald.conf",
+		"/etc/systemd/journald.conf.d/60-other.conf",
+		"/etc/systemd/journald.conf.d/sub/50-cairn.conf",
+		"/etc/systemd/coredump.conf.d/other.conf",
+		"/etc/systemd/coredump.conf.d/x/50-cairn.conf",
+		"/etc/systemd/system/paccache.service.d/override.conf",
+		"/etc/systemd/system/paccache.service.d/a/50-cairn.conf",
 	} {
 		a := plan.Action{Kind: plan.WriteFile, Path: p, Content: []byte("x\n"), Mode: 0o644, NeedsRoot: true}
 		if err := plan.CheckRootAction(a, nil, plan.ModeApply); err == nil {

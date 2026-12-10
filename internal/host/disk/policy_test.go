@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/detect"
@@ -129,7 +130,7 @@ func TestPaccacheOnlyWhenInstalledAndPacman(t *testing.T) {
 }
 
 func TestDiskUserUnits(t *testing.T) {
-	acts := disk.UserActions(defaults(t), self, unitDir, dirs)
+	acts := userActs(t, defaults(t), self, unitDir, dirs)
 	files := byPath(acts)
 	for _, u := range []string{"cairn-disk-clean.service", "cairn-disk-clean.timer", "cairn-disk-watch.service", "cairn-disk-watch.timer"} {
 		a, ok := files[unitDir+"/"+u]
@@ -182,13 +183,13 @@ func TestDiskUserUnits(t *testing.T) {
 func TestUserTmpfilesOnlyWhenDeclared(t *testing.T) {
 	const p = "/home/u/.config/user-tmpfiles.d/cairn.conf"
 	d := defaults(t)
-	if _, ok := byPath(disk.UserActions(d, self, unitDir, dirs))[p]; ok {
+	if _, ok := byPath(userActs(t, d, self, unitDir, dirs))[p]; ok {
 		t.Fatal("tmpfiles written with no [[host.disk.tmp]]")
 	}
 	week, _ := config.ParseDuration("7d")
 	hour, _ := config.ParseDuration("1h 30min")
 	d.Tmp = []config.TmpDir{{Path: "~/tmp", Age: week}, {Path: "/home/u/scratch", Age: hour}}
-	a, ok := byPath(disk.UserActions(d, self, unitDir, dirs))[p]
+	a, ok := byPath(userActs(t, d, self, unitDir, dirs))[p]
 	if !ok {
 		t.Fatal("tmpfiles not written")
 	}
@@ -198,5 +199,22 @@ func TestUserTmpfilesOnlyWhenDeclared(t *testing.T) {
 	}
 	if a.NeedsRoot || a.Class != inventory.DropIn {
 		t.Errorf("tmpfiles action %+v", a)
+	}
+}
+
+func userActs(t *testing.T, d config.Disk, self, unitDir string, dirs xdg.Dirs) []plan.Action {
+	t.Helper()
+	acts, err := disk.UserActions(d, self, unitDir, dirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return acts
+}
+
+func TestUserActionsRejectsUnsupportedWatchInterval(t *testing.T) {
+	d := defaults(t)
+	d.Watch.Interval.Duration = 7 * time.Minute
+	if _, err := disk.UserActions(d, self, unitDir, dirs); err == nil {
+		t.Fatal("7min watch interval accepted")
 	}
 }

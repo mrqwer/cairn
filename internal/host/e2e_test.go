@@ -116,7 +116,11 @@ func (rt *roundTrip) userActs(mode string, userEnv plan.Env) []plan.Action {
 	if mode == plan.ModeUninstall {
 		return UninstallPlan(nil, userEnv.UserInv).Actions
 	}
-	return UserActions(rt.cfg, rt.sys, e2eSelf, e2eUnitDir, xdg.Dirs{Home: "/home/u", Config: "/config/cairn", State: "/state/cairn"})
+	acts, err := UserActions(rt.cfg, rt.sys, e2eSelf, e2eUnitDir, xdg.Dirs{Home: "/home/u", Config: "/config/cairn", State: "/state/cairn"})
+	if err != nil {
+		rt.t.Fatal(err)
+	}
+	return acts
 }
 
 // plan returns the pending actions of both sides, as `cairn host plan` sees

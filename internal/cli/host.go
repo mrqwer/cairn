@@ -36,7 +36,7 @@ var hostDesired = func(_ context.Context, cfg *config.Config, sys detect.System,
 	if err != nil {
 		return nil, err
 	}
-	return host.UserActions(cfg, sys, self, host.UserUnitDir(dirs), dirs), nil
+	return host.UserActions(cfg, sys, self, host.UserUnitDir(dirs), dirs)
 }
 
 // The root builder is registered here and nowhere else: it reads the system

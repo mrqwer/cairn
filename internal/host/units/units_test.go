@@ -70,3 +70,11 @@ func TestUserTimerAndService(t *testing.T) {
 		t.Errorf("UserEventsPath = %q", got)
 	}
 }
+
+func TestUserServiceQuotesExecStart(t *testing.T) {
+	a := units.UserService("disk", "/u/cairn-q.service", "q", []string{"/opt/my tools/cairn", "a\"b", "50%", "plain"}, false)
+	want := `ExecStart="/opt/my tools/cairn" "a\"b" 50%% plain` + "\n"
+	if !strings.Contains(string(a.Content), want) {
+		t.Errorf("content:\n%s\nwant line %q", a.Content, want)
+	}
+}
