@@ -249,8 +249,9 @@ index, it says so and waits up to 30 s, then searches the index as it stands.
   rollout-*-<id>.jsonl`). For codex the session id and working directory come from the file's
   `session_meta` record (`turn_context` gives the directory if it has none); the text is that of the
   user and assistant messages. Left out as well: developer/system instructions, the context codex
-  injects as user messages (`AGENTS.md` instructions, `<environment_context>`, `<turn_aborted>`,
-  skills, subagent reports), reasoning, and the `event_msg` records that repeat the messages.
+  injects into user messages (`AGENTS.md` instructions, `<environment_context>`, `<turn_aborted>`,
+  skills, subagent reports; dropped per message part, and only when the part is that whole element, so
+  a prompt that merely starts with `<skill>` is kept), reasoning, and the `event_msg` records that repeat the messages.
 - **Purge:** `index purge` deletes a project's indexed text and records the project as excluded, so
   later updates leave it out until `index include`. The transcripts themselves are the tool's and are not
   touched.

@@ -67,20 +67,34 @@ var codexItems = map[string]bool{"message": true, "reasoning": true, "function_c
 	"function_call_output": true, "local_shell_call": true, "custom_tool_call": true,
 	"custom_tool_call_output": true, "web_search_call": true}
 
-// codexWrappers start user "messages" Codex injects (project instructions,
-// environment, interruptions, skills, subagent reports, harness warnings);
-// they are not conversation text.
-var codexWrappers = []string{"<environment_context>", "<user_instructions>", "<turn_aborted>",
-	"<recommended_plugins>", "<subagent_notification>", "<skill>", "<user_shell_command>",
-	"# AGENTS.md instructions", "Warning: apply_patch was requested"}
+// codexTagWrappers are the tags of context Codex injects as a user
+// message part (environment, instructions, interruptions, skills,
+// subagent reports); a part is injected only when it is one whole
+// element, <tag>...</tag>.
+var codexTagWrappers = []string{"environment_context", "user_instructions", "turn_aborted",
+	"recommended_plugins", "subagent_notification", "skill", "user_shell_command"}
 
-func isCodexWrapper(text string) bool {
-	for _, w := range codexWrappers {
-		if strings.HasPrefix(text, w) {
+// codexAgentsHeader starts the project instructions part, which is the
+// header line, a blank line and one <INSTRUCTIONS> block.
+const codexAgentsHeader = "# AGENTS.md instructions"
+
+// codexHarnessWarning starts a fixed warning Codex sends as a user part.
+const codexHarnessWarning = "Warning: apply_patch was requested via exec_command."
+
+// isCodexInjected reports whether one (trimmed) user text part is
+// context Codex injected rather than the user's text.
+func isCodexInjected(t string) bool {
+	for _, tag := range codexTagWrappers {
+		if strings.HasPrefix(t, "<"+tag+">") && strings.HasSuffix(t, "</"+tag+">") {
 			return true
 		}
 	}
-	return false
+	if strings.HasPrefix(t, codexAgentsHeader) {
+		header, rest, _ := strings.Cut(t, "\n")
+		return !strings.Contains(header, "<") && strings.HasPrefix(rest, "\n<INSTRUCTIONS>\n") &&
+			strings.HasSuffix(rest, "</INSTRUCTIONS>")
+	}
+	return strings.HasPrefix(t, codexHarnessWarning)
 }
 
 // codexImageTag is a text part Codex puts around a pasted image.
@@ -184,8 +198,8 @@ func (tr *Transcript) addCodexMessage(role string, content json.RawMessage, at t
 	if role != "user" && role != "assistant" {
 		return
 	}
-	t := strings.TrimSpace(codexText(content))
-	if t == "" || role == "user" && isCodexWrapper(t) {
+	t := strings.TrimSpace(codexText(content, role == "user"))
+	if t == "" {
 		return
 	}
 	if tr.FirstPrompt == "" && role == "user" {
@@ -200,10 +214,14 @@ func (tr *Transcript) addCodexMessage(role string, content json.RawMessage, at t
 }
 
 // codexText is the text of a message's content: its text parts, without
-// image tags (a string content is taken as it is).
-func codexText(raw json.RawMessage) string {
+// image tags and, for a user message, without injected context parts (a
+// string content is one part).
+func codexText(raw json.RawMessage, user bool) string {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
+		if user && isCodexInjected(strings.TrimSpace(s)) {
+			return ""
+		}
 		return s
 	}
 	var parts []struct {
@@ -217,7 +235,8 @@ func codexText(raw json.RawMessage) string {
 	for _, p := range parts {
 		switch p.Type {
 		case "input_text", "output_text", "text":
-			if t := strings.TrimSpace(p.Text); t != "" && !codexImageTag.MatchString(t) {
+			t := strings.TrimSpace(p.Text)
+			if t != "" && !codexImageTag.MatchString(t) && (!user || !isCodexInjected(t)) {
 				out = append(out, p.Text)
 			}
 		}

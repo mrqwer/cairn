@@ -276,3 +276,40 @@ func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+// Injected context is recognised per content part and only as a whole
+// part: a wrapper part beside real text drops only the wrapper, and a
+// prompt that merely starts like a wrapper is the user's.
+func TestParseCodexWrappersWholePartOnly(t *testing.T) {
+	msg := func(parts ...string) string {
+		var ps []string
+		for _, p := range parts {
+			ps = append(ps, `{"type":"input_text","text":`+jsonString(p)+`}`)
+		}
+		return `{"timestamp":"2026-10-01T09:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[` + strings.Join(ps, ",") + `]}}` + "\n"
+	}
+	agents := "# AGENTS.md instructions for /w\n\n<INSTRUCTIONS>\nrules\n</INSTRUCTIONS>"
+	in := msg("<environment_context>\n  <cwd>/w</cwd>\n</environment_context>", "real text beside context") +
+		msg("<skill> tags confuse me, explain them") +
+		msg("<skill>\n<name>x</name>\nbody\n</skill>") +
+		msg("# AGENTS.md instructions are confusing, help") +
+		msg(agents) +
+		msg(agents, "after the rules") +
+		msg("<turn_aborted>\ninterrupted\n</turn_aborted>")
+	tr, err := codexParser(t).Parse(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{
+		"user: real text beside context",
+		"user: <skill> tags confuse me, explain them",
+		"user: # AGENTS.md instructions are confusing, help",
+		"user: after the rules",
+	}, "\n")
+	if got := messageLines(tr); got != want {
+		t.Fatalf("messages:\n%s", got)
+	}
+	if tr.FirstPrompt != "real text beside context" {
+		t.Fatalf("first prompt %q", tr.FirstPrompt)
+	}
+}
