@@ -87,3 +87,51 @@ func SearchCommand(id ScreenID) string {
 	}
 	return ""
 }
+
+// Wording of running actions in the terminal UI (spec §5.7, §6).
+const (
+	// PressAnyKey ends a handoff: the child's output stays on screen until
+	// a key is pressed.
+	PressAnyKey = "Press any key to return"
+	// StopsAfterStep follows the running command in the footer.
+	StopsAfterStep = "Ctrl-C stops after this step"
+	// Refused is why an argv is never run from a UI (apply --prune,
+	// --force, sudo): the CLI keeps those to a terminal.
+	Refused = "not run from the UI; run it in a terminal"
+)
+
+// Running is the footer while a job runs: "running: cairn apply api ·
+// Ctrl-C stops after this step".
+func Running(cmd string) string { return "running: " + cmd + " · " + StopsAfterStep }
+
+// Busy is why an action key does nothing while a job runs.
+func Busy(cmd string) string { return "busy: " + cmd }
+
+// QuitAsk is the question q asks while a job runs.
+func QuitAsk(cmd string) string { return "A job is running: " + cmd + ". Stop it and quit? [y/N]" }
+
+// Wording of the forms that complete an action before it runs (the new
+// task and the finish mode).
+const (
+	FormNewTask     = "New task"
+	FormFinish      = "Finish task"
+	FieldTitle      = "Title"
+	FieldProject    = "Project"
+	FieldTool       = "Tool"
+	FieldCheckout   = "Checkout"
+	FieldFinishMode = "Finish by"
+	FormKeys        = "Tab next field · ← → choose · Enter run · Esc cancel"
+	FormLoading     = "Loading projects…"
+	TitleEmpty      = "Type a title first."
+	NoActiveProject = "No active project. Add one: cairn project add <id> --root <dir>"
+	NoTool          = "No agent tool found. Check: cairn agents doctor"
+)
+
+// MaxTitle is the longest task title a form takes, in runes (spec §8.4).
+const MaxTitle = 200
+
+// TitleTooLong is why a form refuses a title over MaxTitle runes.
+func TitleTooLong() string { return "The title is longer than " + itoa(MaxTitle) + " characters." }
+
+// Isolations are the checkout choices of a new task.
+var Isolations = []string{"--worktree", "--here"}

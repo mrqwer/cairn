@@ -10,6 +10,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/workspace"
 )
 
 // TaskPill is the state of task t (spec §5.3, first match): a waiting
@@ -365,4 +366,19 @@ func usageTab(ctx context.Context, src Source, s Screen, p Params) (Screen, erro
 		s.Empty = UsageEmpty
 	}
 	return s, nil
+}
+
+// NewTaskProjects are the ids of the projects a new task can start in:
+// the active ones, in config order (the new-task form's choices).
+func NewTaskProjects(d WorkspaceData) []string {
+	var out []string
+	if d.WS == nil {
+		return nil
+	}
+	for _, p := range d.WS.Projects {
+		if p.Status == workspace.StatusActive || p.Status == "" {
+			out = append(out, p.ID)
+		}
+	}
+	return out
 }

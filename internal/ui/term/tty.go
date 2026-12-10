@@ -1,6 +1,7 @@
 package term
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -247,4 +248,51 @@ func (t *Terminal) writeLocked() error {
 		t.prev = nil // unknown screen: redraw fully next time
 	}
 	return err
+}
+
+// TTY is the terminal's input file, which a handoff child gets as its
+// stdin, stdout and stderr.
+func (t *Terminal) TTY() *os.File { return t.in }
+
+// ErrHangup is returned by ReadKey when the terminal went away.
+var ErrHangup = errors.New("the terminal went away")
+
+// ReadKey waits for one key press while the terminal is suspended (after a
+// handoff, for "Press any key to return"): raw mode on the main screen, no
+// echo, then the saved termios again. The bytes of the key are dropped. It
+// returns ctx's error when ctx ends first and ErrHangup when the terminal
+// goes away. The Events loop is paused while suspended, so nothing else
+// reads the terminal meanwhile.
+func (t *Terminal) ReadKey(ctx context.Context) error {
+	if t.saved != nil {
+		if err := unix.IoctlSetTermios(t.inFd, unix.TCSETS, makeRaw(*t.saved)); err != nil {
+			return err
+		}
+		defer func() { _ = unix.IoctlSetTermios(t.inFd, unix.TCSETS, t.saved) }()
+	}
+	buf := make([]byte, 64)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		fds := []unix.PollFd{{Fd: int32(t.inFd), Events: unix.POLLIN}}
+		n, err := unix.Poll(fds, 100)
+		if errors.Is(err, unix.EINTR) || (err == nil && n == 0) {
+			continue
+		}
+		if err != nil {
+			return ErrHangup
+		}
+		if fds[0].Revents&unix.POLLIN == 0 {
+			return ErrHangup // POLLHUP or POLLERR without data
+		}
+		k, err := unix.Read(t.inFd, buf)
+		if errors.Is(err, unix.EINTR) || errors.Is(err, unix.EAGAIN) {
+			continue
+		}
+		if k <= 0 || err != nil {
+			return ErrHangup
+		}
+		return nil
+	}
 }

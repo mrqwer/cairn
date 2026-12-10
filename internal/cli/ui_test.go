@@ -4,12 +4,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/mrqwer/cairn/internal/ui/tui"
 	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/internal/view/run"
 )
 
 // fakeUI swaps the terminal check and the TUI itself: term says whether
@@ -202,5 +204,25 @@ func TestUISignalExitCodes(t *testing.T) {
 	uiRun = func(context.Context, view.Env, tui.Options) error { return nil }
 	if _, _, err := runSplit(t, "ui"); err != nil {
 		t.Fatalf("q: %v", err)
+	}
+}
+
+// The TUI gets a runner of this binary (resolved once, at start) and the
+// agent tools a new task can start.
+func TestUIWiresRunner(t *testing.T) {
+	wsTestEnv(t)
+	t.Setenv("TERM", "xterm")
+	runs := fakeUI(t, true)
+	if _, errOut, err := runSplit(t, "ui"); err != nil {
+		t.Fatalf("%v %s", err, errOut)
+	}
+	o := (*runs)[0]
+	if _, ok := o.Runner.(*run.Runner); !ok {
+		t.Fatalf("runner %T, want *run.Runner", o.Runner)
+	}
+	for _, tool := range []string{"claude", "codex"} {
+		if !slices.Contains(o.Tools, tool) {
+			t.Errorf("tools %q lack %s", o.Tools, tool)
+		}
 	}
 }

@@ -118,7 +118,11 @@ func (m *Model) Draw(b *term.Buffer) {
 		end = foot - logRows - 1
 		m.drawLog(b, end)
 	}
-	m.drawBody(b, 4, end)
+	if m.mode == modeForm {
+		m.drawForm(b, 4, end)
+	} else {
+		m.drawBody(b, 4, end)
+	}
 	m.drawFooter(b, foot)
 }
 
@@ -247,6 +251,18 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 		}
 		put(b, 1, y, b.W-1, m.footer, st)
 		return
+	}
+	if text, ask := m.busyFooter(); text != "" {
+		st := bold
+		if ask {
+			st = m.tone(view.ToneWarn)
+			st.Bold = true
+		}
+		put(b, 1, y, b.W-1, clean(text), st)
+		return
+	}
+	if m.mode == modeForm {
+		return // the form shows its keys
 	}
 	acts := m.actions()
 	right := ""

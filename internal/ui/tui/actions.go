@@ -1,0 +1,235 @@
+package tui
+
+import (
+	"context"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/ui/term"
+	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/internal/view/run"
+)
+
+// Runner runs cairn as a child process (*run.Runner; tests use a fake):
+// in the background (Start, followed through Subscribe and interrupted by
+// Cancel), attached to the terminal (Handoff) or in place of the UI
+// (Exec). It does not write the command log: the model does.
+type Runner interface {
+	Start(ctx context.Context, argv []string) (*run.Job, error)
+	Cancel() error
+	Subscribe() (<-chan run.JobEvent, func())
+	Handoff(argv []string, tty *os.File) (int, error)
+	Exec(argv []string) error
+}
+
+// Terminal is what the event loop needs of the terminal (*term.Terminal;
+// tests use a fake): its events and size, frames, handing it over to a
+// child (Suspend, TTY, ReadKey, Resume), giving it back for good (Restore)
+// and Ctrl-Z (Stop).
+type Terminal interface {
+	Events(ctx context.Context) <-chan term.Event
+	Size() (int, int, error)
+	Draw(b *term.Buffer, color bool) error
+	Suspend() error
+	Resume() error
+	Restore() error
+	Stop() error
+	TTY() *os.File
+	ReadKey(ctx context.Context) error
+}
+
+// jobRef is the run-mode job in progress: its id and argv.
+type jobRef struct {
+	id   int
+	argv []string
+}
+
+// Action ids that a form completes before they run.
+const (
+	actionNewTask = "task.new"
+	actionFinish  = "task.finish"
+)
+
+// commandOf is the command line of argv as the footer shows it.
+func commandOf(argv []string) string { return strings.TrimPrefix(run.CommandLine(argv), "$ ") }
+
+// terminalOnly are the commands that ask on a terminal (trust, sudo, a
+// finish, a task's setup approval): the TUI only ever hands the terminal
+// to them, whatever mode a screen gave.
+var terminalOnly = [][]string{{"config", "trust"}, {"host", "apply"}, {"task", "finish"}, {"task", "new"}}
+
+func isTerminalOnly(argv []string) bool {
+	for _, p := range terminalOnly {
+		if len(argv) >= len(p) && slices.Equal(argv[:len(p)], p) {
+			return true
+		}
+	}
+	return false
+}
+
+// refused reports an argv a UI never runs: apply --prune, --force (work
+// that would be lost) and sudo. Free text after "--" is not a flag.
+func refused(argv []string) bool {
+	for _, a := range argv {
+		switch a {
+		case "--":
+			return false
+		case "--prune", "--force", "sudo":
+			return true
+		}
+	}
+	return false
+}
+
+// Running reports whether a run-mode job is in progress.
+func (m *Model) Running() bool { return m.job != nil }
+
+// runAction is an enabled action key with a runner: refused while a job
+// runs, completed by a form (new task, finish) or handed to the loop.
+func (m *Model) runAction(a view.Action) Effect {
+	if m.job != nil {
+		m.footer, m.warn = view.Busy(commandOf(m.job.argv)), true
+		return Effect{}
+	}
+	switch a.ID {
+	case actionNewTask:
+		return m.openNewTask(a)
+	case actionFinish:
+		m.openFinish(a)
+		return Effect{}
+	}
+	return m.dispatch(a)
+}
+
+// dispatch is the Effect that runs a as the TUI does (spec §6): show only
+// shows it; read and run run in the background, unless the command asks
+// on a terminal, which always gets it (handoff); handoff and exec as they
+// are. Refused argvs never run.
+func (m *Model) dispatch(a view.Action) Effect {
+	if refused(a.Argv) {
+		m.footer, m.warn = commandOf(a.Argv)+": "+view.Refused, true
+		return Effect{}
+	}
+	switch a.Mode {
+	case view.ModeRead, view.ModeRun:
+		a.Mode = view.ModeRun
+		if isTerminalOnly(a.Argv) {
+			a.Mode = view.ModeHandoff
+		}
+	case view.ModeHandoff, view.ModeExec:
+	default:
+		m.show(a.Command())
+		return Effect{}
+	}
+	a.Argv = append([]string(nil), a.Argv...)
+	return Effect{Run: &a}
+}
+
+// JobStarted is a run-mode job the loop started: the log gets its
+// command and the footer says it runs.
+func (m *Model) JobStarted(id int, argv []string) {
+	m.job = &jobRef{id: id, argv: append([]string(nil), argv...)}
+	m.log.Add(run.CommandLine(argv))
+}
+
+// JobEvent is a line or the end of a job (from Runner.Subscribe). Events
+// of another job are dropped. It reports whether the job ended: the
+// screens then reload.
+func (m *Model) JobEvent(ev run.JobEvent) bool {
+	if m.job == nil || ev.Job != m.job.id {
+		return false
+	}
+	if !ev.Done {
+		m.log.Add(ev.Line) // sanitised and redacted by the runner
+		return false
+	}
+	m.log.Add(run.ExitLine(ev.Code))
+	m.job = nil
+	if m.mode == modeQuit {
+		m.mode = modeNormal
+	}
+	return true
+}
+
+// Started logs the command a handoff or exec is about to run.
+func (m *Model) Started(argv []string) { m.log.Add(run.CommandLine(argv)) }
+
+// Ended logs how a handoff (or a failed exec, or a job that could not
+// start) ended: the exit word, or the error, which the footer shows too.
+func (m *Model) Ended(code int, err error) {
+	if err != nil {
+		msg := view.Safe(err.Error())
+		m.log.Add(msg)
+		m.footer, m.warn = msg, true
+		return
+	}
+	m.log.Add(run.ExitLine(code))
+}
+
+// Failed is an action that could not start: its command and why.
+func (m *Model) Failed(argv []string, err error) {
+	m.Started(argv)
+	m.Ended(-1, err)
+}
+
+// quitKey answers "Stop it and quit? [y/N]": y stops the job and quits
+// once it ended, anything else goes back.
+func (m *Model) quitKey(k term.Key) Effect {
+	m.mode = modeNormal
+	if k.Code == term.KeyRune && (k.Rune == 'y' || k.Rune == 'Y') && m.job != nil {
+		return Effect{Cancel: true, StopQuit: true}
+	}
+	return Effect{}
+}
+
+// quit is q: with a job running it asks first (spec §7).
+func (m *Model) quit() Effect {
+	if m.job != nil {
+		m.mode = modeQuit
+		return Effect{}
+	}
+	return Effect{Quit: true}
+}
+
+// ctrlC is Ctrl-C: it stops a running job after its step, else quits.
+func (m *Model) ctrlC() Effect {
+	if m.job != nil {
+		if m.mode == modeQuit {
+			m.mode = modeNormal
+		}
+		return Effect{Cancel: true}
+	}
+	return Effect{Quit: true}
+}
+
+// busyFooter is the footer's text while a job runs or q asks about it ("" when neither).
+func (m *Model) busyFooter() (string, bool) {
+	switch {
+	case m.mode == modeQuit && m.job != nil:
+		return view.QuitAsk(commandOf(m.job.argv)), true
+	case m.job != nil:
+		return view.Running(commandOf(m.job.argv)), false
+	}
+	return "", false
+}
+
+// NewTaskProjects are the projects a new task can be started in (the
+// active ones), read for the new-task form off the loop.
+func NewTaskProjects(ctx context.Context, src view.Source) ([]string, error) {
+	d, err := src.Workspace(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return view.NewTaskProjects(d), nil
+}
+
+// safeTitle is typed or pasted text as a title piece: escapes and controls
+// dropped, a space kept.
+func safeTitle(s string) string {
+	if s == " " {
+		return s
+	}
+	return ui.SafeText(strings.ReplaceAll(strings.ReplaceAll(s, "\n", " "), "\t", " "))
+}

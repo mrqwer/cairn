@@ -3,6 +3,8 @@
 package e2e
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -85,5 +87,73 @@ func TestUINavigateAndFilter(t *testing.T) {
 	e.tmux("send-keys", "-t", "ui", "echo back-$((40+2))", "Enter")
 	e.waitPane("the shell's answer", []string{"back-42"})
 
+	assertDefaultUntouched(t, before, hadDefault)
+}
+
+// startUI runs cairn ui in a pane of the private server with the extra
+// environment env (NAME=value words), on the Workspaces screen with demo.
+func (e *env) startUI(env string) {
+	e.t.Helper()
+	e.tmux("new-session", "-d", "-s", "ui", "-x", "120", "-y", "40")
+	e.tmux("send-keys", "-t", "ui", env+" TERM=xterm-256color "+binPath+" ui", "Enter")
+	e.waitPane("the Workspaces screen", []string{"Workspaces", "demo", "One project is one tmux session"})
+}
+
+func TestUIRunPlanAndHandoff(t *testing.T) {
+	before, hadDefault := defaultSessions()
+	e := newEnv(t)
+	e.cairn("project", "add", "demo", "--root", e.root, "--template", "dev")
+	// The editor asks a question on the terminal and waits for the answer.
+	editor := filepath.Join(e.home, "editor.sh")
+	if err := os.WriteFile(editor, []byte("#!/bin/sh\nprintf 'edit?\\n'\nread ans\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.startUI("VISUAL= EDITOR=" + editor)
+
+	// p runs cairn plan demo in the background: the log shows the command,
+	// its output and the exit word.
+	e.tmux("send-keys", "-t", "ui", "p")
+	e.waitPane("the plan in the command log", []string{"$ cairn plan demo", "exit 0: done"})
+
+	// e hands the terminal to cairn project edit demo: the editor's
+	// question is on the main screen, its answer is typed there, then a key
+	// brings the TUI back.
+	e.tmux("send-keys", "-t", "ui", "e")
+	e.waitPane("the editor's question", []string{"edit?"}, "One project is one tmux session")
+	if got := strings.TrimSpace(e.tmux("display", "-p", "-t", "ui", "#{alternate_on}")); got != "0" {
+		t.Fatalf("handoff still on the alternate screen: %q", got)
+	}
+	e.tmux("send-keys", "-t", "ui", "y", "Enter")
+	e.waitPane("the key prompt", []string{"Press any key to return"})
+	e.tmux("send-keys", "-t", "ui", "x")
+	e.waitPane("the TUI frame back", []string{"One project is one tmux session", "$ cairn project edit demo", "exit 0: done"})
+
+	e.tmux("send-keys", "-t", "ui", "q")
+	waitFor(t, "the TUI to leave the alternate screen", func() bool {
+		return strings.TrimSpace(e.tmux("display", "-p", "-t", "ui", "#{alternate_on}")) == "0"
+	})
+	assertDefaultUntouched(t, before, hadDefault)
+}
+
+func TestUIExecOpen(t *testing.T) {
+	before, hadDefault := defaultSessions()
+	e := newEnv(t)
+	e.cairn("project", "add", "demo", "--root", e.root, "--template", "dev")
+	e.useSleepEditor("demo")
+	e.startUI("")
+
+	// o replaces the TUI with cairn open demo: the popup would close; here
+	// the pane shows what open printed and the TUI is gone.
+	e.tmux("send-keys", "-t", "ui", "o")
+	waitFor(t, "the TUI to leave the alternate screen", func() bool {
+		return strings.TrimSpace(e.tmux("display", "-p", "-t", "ui", "#{alternate_on}")) == "0"
+	})
+	// open started the session; switching fails here only because the
+	// test's session has no client attached.
+	e.waitPane("cairn open's output", []string{"✓ demo: session demo"}, "One project is one tmux session")
+	waitFor(t, "the demo session to exist", func() bool {
+		out, err := e.cmd("tmux", "-L", sock, "has-session", "-t", "demo")
+		return err == nil && out == ""
+	})
 	assertDefaultUntouched(t, before, hadDefault)
 }

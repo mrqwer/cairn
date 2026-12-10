@@ -10,9 +10,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mrqwer/cairn/internal/agents/adapter"
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/ui/tui"
 	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/internal/view/run"
 )
 
 // tmuxBinding is the line cairn ui --tmux-binding prints for the user's
@@ -34,7 +36,7 @@ func newUICmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "ui [--screen S] [--project P] | --tmux-binding",
-		Short: "Open the terminal UI (read-only for now); --tmux-binding prints the tmux popup key",
+		Short: "Open the terminal UI; --tmux-binding prints the tmux popup key",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if binding {
@@ -85,7 +87,15 @@ func runUI(cmd *cobra.Command, start view.ScreenID, project string) error {
 	if !uiTerminal() || os.Getenv("TERM") == "dumb" {
 		return needsTerminal(cmd)
 	}
-	o := tui.Options{Start: start, Project: project, Color: os.Getenv("NO_COLOR") == "", Server: e.Socket}
+	// Actions run this binary as a child: resolved once, here, and
+	// checked before each run (an upgrade is refused with a restart
+	// sentence).
+	bin, err := run.ResolveBinary()
+	if err != nil {
+		return fmt.Errorf("cairn ui cannot find its own binary: %w", err)
+	}
+	o := tui.Options{Start: start, Project: project, Color: os.Getenv("NO_COLOR") == "", Server: e.Socket,
+		Runner: run.NewRunner(bin, "ui", "tui", e.Socket, os.Environ()), Tools: uiTools(e)}
 	err = uiRun(ctxOf(cmd), e, o)
 	if errors.Is(err, term.ErrNotTerminal) {
 		return needsTerminal(cmd)
@@ -100,6 +110,20 @@ func runUI(cmd *cobra.Command, start view.ScreenID, project string) error {
 		return &ExitError{Code: 1}
 	}
 	return err
+}
+
+// uiTools are the agent tools a new task can start: the adapters' names
+// (none when they cannot be read; the form then says so).
+func uiTools(e view.Env) []string {
+	as, _, err := adapter.Load(e.Root, e.Dirs)
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(as))
+	for _, a := range as {
+		names = append(names, a.Name)
+	}
+	return names
 }
 
 // needsTerminal says cairn ui needs a terminal and exits 1.

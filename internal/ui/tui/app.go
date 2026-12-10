@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/internal/view/run"
 )
 
 // nowKind is one input of the Now line, loaded on its own.
@@ -52,16 +54,38 @@ var firstFrameHook func()
 // tickMsg is a poll's result: the screens whose data changed.
 type tickMsg struct{ changed []view.ScreenID }
 
+// jobMsg is a job's line or end, from the runner's subscription.
+type jobMsg struct{ ev run.JobEvent }
+
+// choicesMsg is the new-task form's project choices.
+type choicesMsg struct {
+	ids []string
+	err error
+}
+
+// errQuit ends the loop without an error (a quit after the job stopped).
+var errQuit = errors.New("quit")
+
+// quitWait is how long q → y waits for the job to stop before quitting
+// anyway (the job then goes on without the UI).
+const quitWait = 30 * time.Second
+
+// handoffWait is how long a terminal that went away during a handoff
+// waits for the child to end before the loop returns.
+const handoffWait = 5 * time.Second
+
 // app is the event loop's state. Only the loop goroutine touches it and
 // the model; loaders, Now inputs and polls run in goroutines of their own
 // and send their results back on msgs.
 type app struct {
-	ctx  context.Context
-	t    *term.Terminal
-	m    *Model
-	src  view.Source
-	w    *view.Watcher
-	msgs chan any
+	ctx    context.Context
+	t      Terminal
+	m      *Model
+	r      Runner
+	events <-chan term.Event
+	src    view.Source
+	w      *view.Watcher
+	msgs   chan any
 
 	inflight map[view.ScreenID]bool
 	queued   map[view.ScreenID]*LoadReq
@@ -76,6 +100,9 @@ type app struct {
 	framed   bool // the first frame was drawn
 	start    view.ScreenID
 	loadingC <-chan time.Time
+
+	quitting bool // q → y: quit once the job stopped
+	quitC    <-chan time.Time
 }
 
 // Run is the TUI's event loop on t until the user quits, a terminating
@@ -93,17 +120,28 @@ type app struct {
 // Now line's stale count comes from Knowledge loads only (staleness runs
 // on entering Knowledge and on r, spec §9). A terminating signal ends Run
 // with a *SignalError; q, Ctrl-C and ctx ending with nil.
-func Run(ctx context.Context, t *term.Terminal, m *Model, src view.Source, w *view.Watcher) error {
+//
+// With a Runner (m's Options) action keys run their command: a run-mode
+// job in the background, its lines and end handed to the loop from the
+// runner's subscription; a handoff with the terminal suspended; an exec
+// with the terminal restored. Ctrl-Z stops the UI (term.Stop).
+func Run(ctx context.Context, t Terminal, m *Model, src view.Source, w *view.Watcher) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // loaders still out stop
-	a := &app{ctx: ctx, t: t, m: m, src: src, w: w, msgs: make(chan any, 64),
+	a := &app{ctx: ctx, t: t, m: m, r: m.o.Runner, src: src, w: w, msgs: make(chan any, 64),
 		inflight: map[view.ScreenID]bool{}, queued: map[view.ScreenID]*LoadReq{}}
 	events := t.Events(ctx)
+	a.events = events
+	if a.r != nil {
+		sub, stop := a.r.Subscribe()
+		defer stop()
+		go a.follow(sub)
+	}
 	if m.o.Start == "" && m.o.Project == "" {
 		m.cur = screenIndex(view.StartScreen(ctx, src))
 	}
 	a.start = m.id()
-	a.apply(m.Init())
+	_ = a.apply(m.Init())
 	a.loadNow(nowAgents) // no tmux: records and lock files
 	a.loadNow(nowHub)
 	first := time.NewTimer(loadingAfter)
@@ -123,14 +161,22 @@ func Run(ctx context.Context, t *term.Terminal, m *Model, src view.Source, w *vi
 			}
 			for _, k := range ev.Keys {
 				a.ready = true
-				eff := m.Key(k)
-				if eff.Quit {
-					return nil
+				if err := a.key(k); err != nil {
+					if errors.Is(err, errQuit) {
+						return nil
+					}
+					return err
 				}
-				a.apply(eff)
 			}
 		case msg := <-a.msgs:
-			a.handle(msg)
+			if err := a.handle(msg); err != nil {
+				if errors.Is(err, errQuit) {
+					return nil
+				}
+				return err
+			}
+		case <-a.quitC:
+			return nil
 		case <-first.C:
 			a.ready = true
 		case <-a.loadingC:
@@ -172,9 +218,31 @@ func (a *app) draw() error {
 	return nil
 }
 
-// apply runs what a key or a poll asks: its loads. Actions only show their
-// command in U1 (Effect.Run is always nil).
-func (a *app) apply(eff Effect) {
+// key handles one key: Ctrl-Z stops the UI; while it waits for a job to
+// stop before quitting only Ctrl-C (quit now) counts; else the model's
+// effect is applied. errQuit means quit.
+func (a *app) key(k term.Key) error {
+	if k.Code == term.KeyCtrlZ {
+		_ = a.t.Stop() // the next frame is drawn in full
+		return nil
+	}
+	if a.quitting {
+		if k.Code == term.KeyCtrlC {
+			return errQuit
+		}
+		return nil
+	}
+	eff := a.m.Key(k)
+	if eff.Quit {
+		return errQuit
+	}
+	return a.apply(eff)
+}
+
+// apply runs what a key or a poll asks: its loads, the new-task form's
+// choices, a cancel, an action. errQuit means quit; a *SignalError that a
+// signal ended a handoff.
+func (a *app) apply(eff Effect) error {
 	for _, req := range eff.Loads {
 		a.load(req)
 	}
@@ -182,6 +250,22 @@ func (a *app) apply(eff Effect) {
 		// Redraw when a load still out would say it is loading.
 		a.loadingC = time.After(loadingAfter + 10*time.Millisecond)
 	}
+	if eff.Choices {
+		a.loadChoices()
+	}
+	if eff.Cancel && a.r != nil {
+		_ = a.r.Cancel() // no job any more: it already ended
+	}
+	if eff.StopQuit {
+		if !a.m.Running() {
+			return errQuit
+		}
+		a.quitting, a.quitC = true, time.After(quitWait)
+	}
+	if eff.Run != nil && a.r != nil {
+		return a.run(*eff.Run)
+	}
+	return nil
 }
 
 // load starts req, or keeps it for when the screen's load in flight ends
@@ -211,8 +295,17 @@ func (a *app) send(msg any) {
 	}
 }
 
-func (a *app) handle(msg any) {
+func (a *app) handle(msg any) error {
 	switch msg := msg.(type) {
+	case jobMsg:
+		if a.m.JobEvent(msg.ev) {
+			if a.quitting {
+				return errQuit
+			}
+			a.changed(view.Screens) // what the command changed
+		}
+	case choicesMsg:
+		a.m.SetProjects(msg.ids, msg.err)
 	case loadMsg:
 		a.loaded(msg)
 	case nowMsg:
@@ -230,6 +323,7 @@ func (a *app) handle(msg any) {
 		a.ticking = false
 		a.changed(msg.changed)
 	}
+	return nil
 }
 
 func (a *app) loaded(msg loadMsg) {
@@ -358,7 +452,7 @@ func (a *app) tick() {
 func (a *app) changed(ids []view.ScreenID) {
 	for _, id := range ids {
 		if id == a.m.id() {
-			a.apply(a.m.Refresh(id))
+			_ = a.apply(a.m.Refresh(id)) // loads only
 		}
 		switch id {
 		case view.ScreenTasks:
@@ -369,5 +463,142 @@ func (a *app) changed(ids []view.ScreenID) {
 		case view.ScreenConfig:
 			a.loadNow(nowHub)
 		}
+	}
+}
+
+// follow hands the runner's job events to the loop until the subscription
+// ends (Run's stop) or the loop is gone.
+func (a *app) follow(sub <-chan run.JobEvent) {
+	defer func() { _ = recover() }() // a send on a loop that is gone
+	for ev := range sub {
+		a.send(jobMsg{ev: ev})
+	}
+}
+
+// loadChoices reads the new-task form's projects off the loop.
+func (a *app) loadChoices() {
+	go func() {
+		var msg choicesMsg
+		defer func() {
+			if r := recover(); r != nil {
+				msg = choicesMsg{err: fmt.Errorf("reading the projects failed: %v", r)}
+			}
+			a.send(msg)
+		}()
+		msg.ids, msg.err = NewTaskProjects(a.ctx, a.src)
+	}()
+}
+
+// run runs action act as its Mode says: in the background (run), with the
+// terminal handed over (handoff) or in place of the UI (exec).
+func (a *app) run(act view.Action) error {
+	switch act.Mode {
+	case view.ModeRun:
+		job, err := a.r.Start(a.ctx, act.Argv)
+		if err != nil {
+			a.m.Failed(act.Argv, err)
+			return nil
+		}
+		a.m.JobStarted(job.ID, act.Argv)
+	case view.ModeHandoff:
+		return a.handoff(act.Argv)
+	case view.ModeExec:
+		a.exec(act.Argv)
+	}
+	return nil
+}
+
+// handoffResult is how a handoff ended: the child's exit code or why it
+// did not run, and the key wait's error (the terminal went away).
+type handoffResult struct {
+	code   int
+	err    error
+	keyErr error
+}
+
+// handoff runs argv attached to the terminal (spec §6): the UI leaves the
+// alternate screen, the child runs, "Press any key to return" waits for a
+// key, and the UI comes back drawn in full with the exit word in the log.
+// The loop still watches signals meanwhile: a terminal that went away (the
+// popup closed) or a terminating signal restores the terminal and ends
+// the loop with a *SignalError, once the child ended (≤ 5 s).
+func (a *app) handoff(argv []string) error {
+	a.m.Started(argv)
+	if err := a.t.Suspend(); err != nil {
+		a.m.Ended(-1, err)
+		return nil
+	}
+	hctx, hcancel := context.WithCancel(a.ctx)
+	defer hcancel()
+	done := make(chan handoffResult, 1)
+	go func() {
+		var res handoffResult
+		defer func() {
+			if r := recover(); r != nil {
+				res = handoffResult{code: -1, err: fmt.Errorf("handoff failed: %v", r)}
+			}
+			done <- res
+		}()
+		tty := a.t.TTY()
+		res.code, res.err = a.r.Handoff(argv, tty)
+		if res.err != nil {
+			return // the child never ran: nothing to read on screen
+		}
+		if tty != nil {
+			_, _ = tty.WriteString("\r\n" + view.PressAnyKey + " ")
+		}
+		res.keyErr = a.t.ReadKey(hctx)
+	}()
+	gone := func(sig os.Signal) error {
+		hcancel()
+		_ = a.t.Restore()
+		select {
+		case <-done:
+		case <-time.After(handoffWait):
+		}
+		return &SignalError{Signal: sig}
+	}
+	for {
+		select {
+		case res := <-done:
+			if res.keyErr != nil && !errors.Is(res.keyErr, context.Canceled) {
+				return gone(syscall.SIGHUP)
+			}
+			if err := a.t.Resume(); err != nil {
+				return err
+			}
+			a.m.Ended(res.code, res.err)
+			a.changed(view.Screens)
+			return nil
+		case ev, ok := <-a.events:
+			if !ok {
+				return gone(syscall.SIGHUP)
+			}
+			if ev.Signal != nil {
+				return gone(ev.Signal)
+			}
+		case <-a.ctx.Done():
+			hcancel()
+			_ = a.t.Restore()
+			return errQuit
+		}
+	}
+}
+
+// exec replaces the UI with argv (spec §6): the terminal is given back
+// and the command runs in this process, so the popup closes. Exec returns
+// only when it failed: the terminal is then taken again and the log says
+// why. The terminal is suspended rather than restored for good, which is
+// the same restore that Resume can undo.
+func (a *app) exec(argv []string) {
+	a.m.Started(argv)
+	if err := a.t.Suspend(); err != nil {
+		a.m.Ended(-1, err)
+		return
+	}
+	err := a.r.Exec(argv)
+	_ = a.t.Resume()
+	if err != nil {
+		a.m.Ended(-1, err)
 	}
 }

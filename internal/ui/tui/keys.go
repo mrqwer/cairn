@@ -13,15 +13,20 @@ import (
 func (m *Model) Key(k term.Key) Effect {
 	m.touched = true
 	m.footer, m.warn = "", false
+	if k.Code == term.KeyCtrlC {
+		return m.ctrlC()
+	}
 	switch m.mode {
 	case modeFilter:
 		return m.filterKey(k)
 	case modeHelp:
 		return m.helpKey(k)
+	case modeQuit:
+		return m.quitKey(k)
+	case modeForm:
+		return m.formKey(k)
 	}
 	switch k.Code {
-	case term.KeyCtrlC:
-		return Effect{Quit: true}
 	case term.KeyTab:
 		return m.enter((m.cur + 1) % len(view.Screens))
 	case term.KeyBacktab:
@@ -58,7 +63,7 @@ func (m *Model) runeKey(r rune) Effect {
 	}
 	switch r {
 	case 'q':
-		return Effect{Quit: true}
+		return m.quit()
 	case 'j':
 		return m.move(1)
 	case 'k':
@@ -125,8 +130,6 @@ func (m *Model) projectDetail() bool {
 // knowledge find), Esc leaves it as it was.
 func (m *Model) filterKey(k term.Key) Effect {
 	switch k.Code {
-	case term.KeyCtrlC:
-		return Effect{Quit: true}
 	case term.KeyEsc:
 		m.mode, m.input = modeNormal, ""
 	case term.KeyEnter:
@@ -155,8 +158,9 @@ func (m *Model) filterKey(k term.Key) Effect {
 
 func (m *Model) helpKey(k term.Key) Effect {
 	switch {
-	case k.Code == term.KeyCtrlC, k.Code == term.KeyRune && k.Rune == 'q':
-		return Effect{Quit: true}
+	case k.Code == term.KeyRune && k.Rune == 'q':
+		m.mode, m.htop = modeNormal, 0
+		return m.quit()
 	case k.Code == term.KeyEsc, k.Code == term.KeyEnter, k.Code == term.KeyRune && (k.Rune == '?' || k.Rune == 'h'):
 		m.mode, m.htop = modeNormal, 0
 	case k.Code == term.KeyDown, k.Code == term.KeyRune && k.Rune == 'j':
@@ -369,9 +373,10 @@ func hasKey(as []view.Action, key string) bool {
 	return false
 }
 
-// action is an action key: in U1 it shows the command in the footer and
-// the log and runs nothing (Rulings); a disabled one says why. With more
-// rows to load, n loads them.
+// action is an action key: a disabled one says why; without a runner (U1)
+// it shows the command in the footer and the log and runs nothing
+// (Rulings), else it runs (runAction). With more rows to load, n loads
+// them.
 func (m *Model) action(key string) Effect {
 	for _, a := range m.actions() {
 		if a.Key != key {
@@ -381,8 +386,11 @@ func (m *Model) action(key string) Effect {
 			m.footer, m.warn = ui.SafeLine(a.Disabled), true
 			return Effect{}
 		}
-		m.show(a.Command())
-		return Effect{}
+		if m.o.Runner == nil {
+			m.show(a.Command())
+			return Effect{}
+		}
+		return m.runAction(a)
 	}
 	p := m.pane()
 	if key == view.MoreKey && p.s != nil && p.s.More {
