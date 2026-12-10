@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -300,5 +301,48 @@ func TestDiscoverStateFileResolvesSymlinks(t *testing.T) {
 		if id, err := agents.Discover(context.Background(), root, a, nil, before, time.Now(), c.cwd); err != nil || id != uuid {
 			t.Fatalf("key %s cwd %s: %q %v", c.key, c.cwd, id, err)
 		}
+	}
+}
+
+// The state file is read only when it is a regular file: a symlink is
+// ignored and a FIFO does not block.
+func TestDiscoverStateFileOnlyRegular(t *testing.T) {
+	home := t.TempDir()
+	root := fsx.Root{Dir: "/"}
+	a := builtin(t, "agy")
+	cache := filepath.Join(home, ".gemini/antigravity-cli/cache/last_conversations.json")
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before, err := agents.TakeSnapshot(context.Background(), root, a, nil, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "real.json")
+	if err := os.WriteFile(target, []byte(`{"/home/u/demo":"`+uuid+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, cache); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agents.Discover(context.Background(), root, a, nil, before, time.Now(), "/home/u/demo"); !errors.Is(err, agents.ErrNotDiscovered) {
+		t.Fatalf("symlink followed: %v", err)
+	}
+	_ = os.Remove(cache)
+	if err := syscall.Mkfifo(cache, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := agents.Discover(context.Background(), root, a, nil, before, time.Now(), "/home/u/demo")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, agents.ErrNotDiscovered) {
+			t.Fatalf("fifo: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocked on a FIFO")
 	}
 }

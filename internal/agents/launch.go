@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/mrqwer/cairn/internal/agents/adapter"
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/execx"
@@ -295,15 +297,19 @@ func expandHome(p, home string) string {
 	return p
 }
 
-// readStateFile reads a directory -> id JSON object (keys resolved); a missing or
-// unreadable file is empty (never nil).
+// readStateFile reads a directory -> id JSON object (keys resolved); a
+// missing or unreadable file, a symlink or anything but a regular file
+// (never blocking on a FIFO) is empty (never nil).
 func readStateFile(p string) map[string]string {
 	m := map[string]string{}
-	f, err := os.Open(p)
+	f, err := os.OpenFile(p, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return m
 	}
 	defer func() { _ = f.Close() }()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return m
+	}
 	var raw map[string]any
 	if json.NewDecoder(io.LimitReader(f, 16<<20)).Decode(&raw) != nil {
 		return m
