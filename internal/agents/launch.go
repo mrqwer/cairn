@@ -76,6 +76,37 @@ func BuildStart(a adapter.Adapter, c conv.Conversation, profileArgs []string) ([
 	return argv, d, nil
 }
 
+// BuildFork returns the argv of the first launch of c, a fork of the
+// tool's conversation c.ForkedFromNative: the adapter's fork command with
+// {id} the conversation forked and {new_id} the fork's own pre-assigned id.
+// A tool without a native fork is refused (cairn never copies a
+// conversation itself). Discovery is as for BuildStart.
+func BuildFork(a adapter.Adapter, c conv.Conversation, profileArgs []string) ([]string, *Discovery, error) {
+	if !a.Capabilities.Fork {
+		return nil, nil, fmt.Errorf("%s has no native fork (its adapter declares none)", a.Name)
+	}
+	if !ValidNativeID(c.ForkedFromNative) {
+		return nil, nil, fmt.Errorf("conversation %s: the id of the conversation it forks is not usable (%q)", c.ID, c.ForkedFromNative)
+	}
+	if a.Capabilities.PreassignID && c.NativeID == "" {
+		return nil, nil, fmt.Errorf("adapter %s pre-assigns ids but fork %s has no native id", a.Name, c.ID)
+	}
+	v := vars(c, profileArgs)
+	v.ID, v.NativeID, v.NewID = c.ForkedFromNative, c.ForkedFromNative, c.NativeID
+	argv, err := a.Render("fork", v)
+	if err != nil {
+		return nil, nil, err
+	}
+	var d *Discovery
+	if !a.Capabilities.PreassignID {
+		switch a.Capabilities.Discovery {
+		case "dir-diff", "list", "state-file":
+			d = &Discovery{Mode: a.Capabilities.Discovery}
+		}
+	}
+	return argv, d, nil
+}
+
 // BuildResume returns the argv that resumes c: by native id, or by name when
 // the tool resumes by name and the id is unknown.
 func BuildResume(a adapter.Adapter, c conv.Conversation, profileArgs []string) ([]string, error) {

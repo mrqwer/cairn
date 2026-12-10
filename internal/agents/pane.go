@@ -250,7 +250,11 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 		if c.NativeID == "" && len(c.LaunchArgv) > 0 {
 			env.printf("the tool's id for %s is unknown; starting a new conversation\n", title(c))
 		}
-		argv, disc, err = BuildStart(a, c, profile)
+		if c.ForkedFromNative != "" {
+			argv, disc, err = BuildFork(a, c, profile)
+		} else {
+			argv, disc, err = BuildStart(a, c, profile)
+		}
 	}
 	if err != nil {
 		env.printf("%s: %v\n", title(c), err)

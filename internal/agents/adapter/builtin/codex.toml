@@ -4,19 +4,23 @@ name = "codex"
 binary = "codex"
 version_check = ["codex", "--version"]
 # Help commands `cairn agents doctor` reads to check the flags used exist.
-probe_flags = [["codex", "--help"], ["codex", "resume", "--help"]]
+probe_flags = [["codex", "--help"], ["codex", "resume", "--help"], ["codex", "fork", "--help"]]
 # Flags that skip approvals or the sandbox: allowed only in a project with
 # i_understand_the_risk = true.
 risky_flags = ["--dangerously-bypass-approvals-and-sandbox", "--yolo", "--sandbox danger-full-access"]
 
 [capabilities]
 resume_by_id = true
+# codex fork <id> copies the session into a new one; its id is discovered
+# like a start's. Not verified against a real fork yet (no test runs codex).
+fork = true
 hooks = "config-override"
 discovery = "dir-diff"
 
 [commands]
 start = ["codex", "{profile_args...}"]
 resume = ["codex", "resume", "{native_id}", "{profile_args...}"]
+fork = ["codex", "fork", "{id}", "{profile_args...}"]
 
 [profile_flags]
 model = ["--model", "{value}"]

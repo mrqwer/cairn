@@ -33,7 +33,7 @@ func fakeAdapter(bin string) adapter.Adapter {
 		Commands: map[string][]string{
 			"start":  {bin, "--session-id", "{id}", "--name", "{name}", "{profile_args...}"},
 			"resume": {bin, "--resume", "{id}", "{profile_args...}"},
-			"fork":   {bin, "--resume", "{id}", "--fork-session", "--session-id", "{new_id}"},
+			"fork":   {bin, "--resume", "{id}", "--fork-session", "--session-id", "{new_id}", "{profile_args...}"},
 			"list":   {bin, "agents", "--json"},
 		},
 		ProfileFlags: map[string][]string{"model": {"--model", "{value}"}},

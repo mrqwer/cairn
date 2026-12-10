@@ -129,19 +129,21 @@ func (st AgentsStatus) Total() int {
 
 // ConvJSON is one conversation in agents ls --json.
 type ConvJSON struct {
-	ID             string    `json:"id"`
-	Name           string    `json:"name"`
-	Purpose        string    `json:"purpose"`
-	Tool           string    `json:"tool"`
-	NativeID       string    `json:"native_id"`
-	Project        string    `json:"project"`
-	Task           string    `json:"task"`
-	State          string    `json:"state"`
-	Tags           []string  `json:"tags"`
-	Pane           string    `json:"pane"`
-	Profile        string    `json:"profile"`
-	Risk           bool      `json:"risk"`
-	Archived       bool      `json:"archived"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Purpose  string   `json:"purpose"`
+	Tool     string   `json:"tool"`
+	NativeID string   `json:"native_id"`
+	Project  string   `json:"project"`
+	Task     string   `json:"task"`
+	State    string   `json:"state"`
+	Tags     []string `json:"tags"`
+	Pane     string   `json:"pane"`
+	Profile  string   `json:"profile"`
+	Risk     bool     `json:"risk"`
+	Archived bool     `json:"archived"`
+	// ForkedFrom is the conversation this one was forked from.
+	ForkedFrom     string    `json:"forked_from,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 	LastActivityAt time.Time `json:"last_activity_at"`
 }
@@ -174,7 +176,7 @@ func Conversations(e Env, f conv.Filter) ([]ConvJSON, error) {
 		rows = append(rows, ConvJSON{ID: c.ID, Name: ui.SafeLine(c.Name), Purpose: ui.SafeLine(c.Purpose), Tool: ui.SafeLine(c.Tool),
 			NativeID: ui.SafeLine(c.NativeID), Project: ui.SafeLine(c.Project), Task: c.Task, State: ui.SafeLine(c.State), Tags: tags,
 			Pane: ui.SafeLine(c.Pane), Profile: ui.SafeLine(c.Profile), Risk: c.Risk,
-			Archived: c.ArchivedAt != nil || c.State == conv.StateArchived, CreatedAt: c.CreatedAt, LastActivityAt: c.LastActivityAt})
+			Archived: c.ArchivedAt != nil || c.State == conv.StateArchived, ForkedFrom: c.ForkedFrom, CreatedAt: c.CreatedAt, LastActivityAt: c.LastActivityAt})
 	}
 	return rows, nil
 }

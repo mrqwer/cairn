@@ -743,3 +743,23 @@ func TestPaneConcurrentAgyLaunchesOneDir(t *testing.T) {
 		t.Fatalf("ids %q %q\n%s", c1.NativeID, c2.NativeID, f.out.String())
 	}
 }
+
+// A forked conversation runs the tool's fork command on its first launch
+// and resumes its own id afterwards.
+func TestPaneFirstLaunchOfForkRunsFork(t *testing.T) {
+	f := newPaneFixture(t, 0, "rx")
+	base, _ := f.env.Adapter("fake")
+	base.Capabilities.Fork = true
+	base.Commands["fork"] = []string{f.tool, "fork", "{id}", "--to", "{new_id}"}
+	f.env.Adapter = func(name string) (adapter.Adapter, bool) { return base, name == "fake" }
+	f.put(t, conv.Conversation{ID: "C2", NativeID: uuid, Name: "fork", State: conv.StateStarting,
+		ForkedFrom: "C1", ForkedFromNative: parentUUID})
+	f.env.Now = true
+	if err := agents.RunPane(context.Background(), f.env, "C2"); err != nil {
+		t.Fatal(err)
+	}
+	got := f.argvs(t)
+	if len(got) != 2 || strings.Join(got[0], " ") != "fork "+parentUUID+" --to "+uuid || strings.Join(got[1], " ") != "resume "+uuid {
+		t.Fatalf("argv %q", got)
+	}
+}
