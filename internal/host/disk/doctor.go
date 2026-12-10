@@ -92,8 +92,9 @@ const (
 	IDTmpfiles = "host.disk.tmpfiles"
 	IDCache    = "host.disk.cache"
 
-	cleanStale     = 8 * 24 * time.Hour
+	cleanStale     = 14 * 24 * time.Hour
 	volumesTimeout = 5 * time.Second
+	maxVolumeNames = 10
 	volumesCmdText = "docker system df -v --format '{{json .}}'"
 )
 
@@ -394,7 +395,7 @@ func podmanVolumes(ctx context.Context, env CheckEnv) doctor.Result {
 		return doctor.Result{Status: doctor.OK, Evidence: "no unused volumes"}
 	}
 	return doctor.Result{Status: doctor.OK,
-		Evidence: fmt.Sprintf("%d unused volumes: %s", len(names), strings.Join(names, ", ")),
+		Evidence: fmt.Sprintf("%d unused volumes: %s", len(names), nameList(names)),
 		Fix:      "podman volume rm <name> (your data: review first)"}
 }
 
@@ -421,7 +422,7 @@ func dockerVolumes(ctx context.Context, env CheckEnv) doctor.Result {
 		return doctor.Result{Status: doctor.OK, Evidence: "no unused volumes"}
 	}
 	return doctor.Result{Status: doctor.OK,
-		Evidence: fmt.Sprintf("%d unused volumes, %s: %s", len(names), decimalText(total), strings.Join(names, ", ")),
+		Evidence: fmt.Sprintf("%d unused volumes, %s: %s", len(names), decimalText(total), nameList(names)),
 		Fix:      "docker volume rm <name> (your data: review first)"}
 }
 
@@ -517,4 +518,33 @@ func cacheRow(cfg config.Disk, env CheckEnv) doctor.Result {
 		r.Evidence = strings.Join(ev, "; ")
 	}
 	return r
+}
+
+const unitProbeTimeout = 5 * time.Second
+
+// UnitStateProbe returns a CheckEnv.UnitState that asks
+// `systemctl [--user] is-enabled` through r, 5 s at most per call.
+func UnitStateProbe(ctx context.Context, r execx.Runner) func(user bool, unit string) string {
+	return func(user bool, unit string) string {
+		args := []string{"is-enabled", unit}
+		if user {
+			args = []string{"--user", "is-enabled", unit}
+		}
+		ctx, cancel := context.WithTimeout(ctx, unitProbeTimeout)
+		defer cancel()
+		// is-enabled exits non-zero for disabled units; its output is the state.
+		out, _ := r.Run(ctx, "systemctl", args...)
+		if s, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n"); s != "" {
+			return s
+		}
+		return "unknown"
+	}
+}
+
+// nameList joins up to maxVolumeNames names, then "... and N more".
+func nameList(names []string) string {
+	if len(names) <= maxVolumeNames {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s ... and %d more", strings.Join(names[:maxVolumeNames], ", "), len(names)-maxVolumeNames)
 }

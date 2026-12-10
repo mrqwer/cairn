@@ -88,19 +88,8 @@ func diskChecks(ctx context.Context, d config.Disk, sys detect.System, dirs xdg.
 			return diskUsages(ms)
 		},
 		Runner: diskRunner, LookPath: diskLookPath,
-		UnitState: func(userUnit bool, unit string) string {
-			args := []string{"is-enabled", unit}
-			if userUnit {
-				args = []string{"--user", "is-enabled", unit}
-			}
-			// is-enabled exits non-zero for disabled units; its output is the state.
-			out, _ := diskRunner.Run(ctx, "systemctl", args...)
-			if s, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n"); s != "" {
-				return s
-			}
-			return "unknown"
-		},
-		Now: time.Now,
+		UnitState: disk.UnitStateProbe(ctx, diskRunner),
+		Now:       time.Now,
 		TimerMTime: func() (time.Time, bool) {
 			fi, err := os.Stat(filepath.Join(host.UserUnitDir(dirs), "cairn-disk-clean.timer"))
 			if err != nil {

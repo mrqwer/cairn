@@ -3,6 +3,7 @@ package disk
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,15 +126,23 @@ func TestDiskCleanStaleWarn(t *testing.T) {
 	if r = row(t, rowCfg(), env, "host.disk.clean"); r.Status != doctor.OK {
 		t.Fatalf("young timer: %+v", r)
 	}
-	env.TimerMTime = func() (time.Time, bool) { return rowNow.Add(-9 * 24 * time.Hour), true }
+	env.TimerMTime = func() (time.Time, bool) { return rowNow.Add(-13 * 24 * time.Hour), true }
+	if r = row(t, rowCfg(), env, "host.disk.clean"); r.Status != doctor.OK {
+		t.Fatalf("13d timer: %+v", r)
+	}
+	env.TimerMTime = func() (time.Time, bool) { return rowNow.Add(-15 * 24 * time.Hour), true }
 	r = row(t, rowCfg(), env, "host.disk.clean")
 	if r.Status != doctor.Warn || r.Fix != "systemctl --user start cairn-disk-clean.service" {
 		t.Fatalf("old timer never ran: %+v", r)
 	}
 	env.TimerMTime = nil
-	env.Events = []events.Event{cleanEv(rowNow.Add(-9*24*time.Hour), "cache.go-build", "ok", 1<<30)}
+	env.Events = []events.Event{cleanEv(rowNow.Add(-13*24*time.Hour), "cache.go-build", "ok", 1<<30)}
+	if r = row(t, rowCfg(), env, "host.disk.clean"); r.Status != doctor.OK {
+		t.Fatalf("13d run: %+v", r)
+	}
+	env.Events = []events.Event{cleanEv(rowNow.Add(-15*24*time.Hour), "cache.go-build", "ok", 1<<30)}
 	r = row(t, rowCfg(), env, "host.disk.clean")
-	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, "9d") {
+	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, "15d") {
 		t.Fatalf("stale: %+v", r)
 	}
 	env.Events = []events.Event{
@@ -217,6 +226,42 @@ func TestVolumesPodman(t *testing.T) {
 	fr.Responses["podman volume ls --filter dangling=true --format {{.Name}}"] = execx.Response{Out: []byte("\n")}
 	if r = row(t, rowCfg(), env, "host.disk.volumes"); r.Status != doctor.OK || r.Evidence != "no unused volumes" {
 		t.Fatalf("none: %+v", r)
+	}
+}
+
+func TestVolumeNamesCapped(t *testing.T) {
+	env := rowEnv(t)
+	var names []string
+	for i := 0; i < 13; i++ {
+		names = append(names, fmt.Sprintf("v%02d", i))
+	}
+	fr := &execx.FakeRunner{Responses: map[string]execx.Response{
+		"podman volume ls --filter dangling=true --format {{.Name}}": {Out: []byte(strings.Join(names, "\n"))},
+	}}
+	env.Runner, env.LookPath = fr, lookOnly("podman")
+	r := row(t, rowCfg(), env, "host.disk.volumes")
+	want := "13 unused volumes: " + strings.Join(names[:10], ", ") + " ... and 3 more"
+	if r.Evidence != want {
+		t.Fatalf("%q", r.Evidence)
+	}
+}
+
+type deadlineRunner struct{ got time.Duration }
+
+func (d *deadlineRunner) Run(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+	if dl, ok := ctx.Deadline(); ok {
+		d.got = time.Until(dl)
+	}
+	return []byte("enabled\n"), nil
+}
+
+func TestUnitStateProbeHasTimeout(t *testing.T) {
+	dr := &deadlineRunner{}
+	if got := UnitStateProbe(context.Background(), dr)(true, "x.timer"); got != "enabled" {
+		t.Fatalf("%q", got)
+	}
+	if dr.got <= 0 || dr.got > 5*time.Second {
+		t.Fatalf("deadline %v", dr.got)
 	}
 }
 
