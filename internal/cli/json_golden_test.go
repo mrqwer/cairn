@@ -326,11 +326,7 @@ func jsonCases() []jsonCase {
 			if err := os.MkdirAll(wt, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			wd, _ := os.Getwd()
-			t.Cleanup(func() { _ = os.Chdir(wd) })
-			if err := os.Chdir(wt); err != nil {
-				t.Fatal(err)
-			}
+			t.Chdir(wt)
 		}},
 		{name: "capture_list", args: []string{"capture", "--list", "--json"}},
 		{name: "tmux_service_status", args: []string{"tmux", "service", "status", "--json"}, setup: func(t *testing.T, f *jsonFix) {

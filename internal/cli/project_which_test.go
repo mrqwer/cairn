@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mrqwer/cairn/internal/agents/task"
 )
 
 type whichOut struct {
@@ -97,13 +99,41 @@ func TestProjectWhichMissingFileAndDefaultCwd(t *testing.T) {
 	if w.Project != "api" || w.Rel != "new/dir/x.go" {
 		t.Fatalf("which: %+v", w)
 	}
-	wd, _ := os.Getwd()
-	t.Cleanup(func() { _ = os.Chdir(wd) })
-	if err := os.Chdir(repo); err != nil {
-		t.Fatal(err)
-	}
+	t.Chdir(repo)
 	var cw whichOut
 	if err := json.Unmarshal([]byte(mustRun(t, "", "project", "which", "--json")), &cw); err != nil || cw.Project != "api" || cw.Rel != "." {
 		t.Fatalf("cwd: %+v %v", cw, err)
+	}
+}
+
+func TestProjectWhichIgnoresArchivedProject(t *testing.T) {
+	_, repo, _ := taskTestEnv(t)
+	mustRun(t, "", "project", "archive", "api")
+	// The fixture's project demo is rooted at the test dir, above api: it is
+	// the deepest active project now.
+	if w := which(t, filepath.Join(repo, "README")); w.Project != "demo" || w.Rel != "src/api/README" || w.Task != nil {
+		t.Fatalf("archived project matched: %+v", w)
+	}
+}
+
+func TestProjectWhichTaskInSecondRepo(t *testing.T) {
+	dir, repo, _ := taskTestEnv(t)
+	wt2 := filepath.Join(dir, "wt2")
+	if err := os.MkdirAll(wt2, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tk := task.Task{ID: "01JT0000000000000000000TWO", Title: "Two repos", Slug: "two-repos", Project: "api",
+		Isolation: task.IsolationWorktree, Status: task.StatusOpen, Repos: []task.Repo{
+			{Repo: repo, Base: "main", Branch: "task/two-repos", Worktree: filepath.Join(dir, "wt1")},
+			{Repo: filepath.Join(dir, "other"), Base: "main", Branch: "task/two-repos-b", Worktree: wt2},
+		}}
+	b, err := tk.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, task.Path(testDirs(t), tk.ID), string(b))
+	w := which(t, filepath.Join(wt2, "x.go"))
+	if w.Project != "api" || w.Root != wt2 || w.Task == nil || w.Task.Slug != "two-repos" || w.Task.Branch != "task/two-repos-b" {
+		t.Fatalf("second repo: %+v %+v", w, w.Task)
 	}
 }

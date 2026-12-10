@@ -15,6 +15,7 @@ import (
 	"github.com/mrqwer/cairn/internal/knowledge"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/internal/workspace"
 )
 
 // whichRunner runs git for project which (a seam for tests).
@@ -73,12 +74,20 @@ func whichOf(path string) (whichJSON, error) {
 	if err != nil {
 		return w, err
 	}
-	ps := view.KnowledgeProjects(ws, wsRoot)
-	for i := range ps {
-		ps[i].Root = resolvePath(ps[i].Root)
-		for j := range ps[i].Worktrees {
-			ps[i].Worktrees[j] = resolvePath(ps[i].Worktrees[j])
+	active := map[string]bool{}
+	for _, p := range ws.Projects {
+		active[p.ID] = p.Status == workspace.StatusActive
+	}
+	var ps []knowledge.Project
+	for _, p := range view.KnowledgeProjects(ws, wsRoot) {
+		if !active[p.ID] {
+			continue // spec §5.2: active projects only
 		}
+		p.Root = resolvePath(p.Root)
+		for j := range p.Worktrees {
+			p.Worktrees[j] = resolvePath(p.Worktrees[j])
+		}
+		ps = append(ps, p)
 	}
 	p, ok := knowledge.ProjectOfDir(ps, w.Path)
 	if !ok {
@@ -98,19 +107,21 @@ func whichOf(path string) (whichJSON, error) {
 		return w, err
 	}
 	for _, t := range ts {
-		if t.Project != p.ID || (t.Status != task.StatusOpen && t.Status != task.StatusReview) || len(t.Repos) == 0 {
+		if t.Project != p.ID || (t.Status != task.StatusOpen && t.Status != task.StatusReview) {
 			continue
 		}
-		r := t.Repos[0]
-		hit := false
-		if r.Worktree != "" {
-			hit = resolvePath(r.Worktree) == w.Root
-		} else {
-			hit = resolvePath(r.Repo) == w.Root && w.Branch != "" && r.Branch == w.Branch
-		}
-		if hit {
-			w.Task = &whichTask{ID: t.ID, Slug: t.Slug, Title: ui.SafeLine(t.Title), Status: t.Status, Branch: r.Branch}
-			break
+		// Every repo of the task: a path in its second worktree is the task too.
+		for _, r := range t.Repos {
+			hit := false
+			if r.Worktree != "" {
+				hit = resolvePath(r.Worktree) == w.Root
+			} else {
+				hit = resolvePath(r.Repo) == w.Root && w.Branch != "" && r.Branch == w.Branch
+			}
+			if hit {
+				w.Task = &whichTask{ID: t.ID, Slug: t.Slug, Title: ui.SafeLine(t.Title), Status: t.Status, Branch: r.Branch}
+				return w, nil
+			}
 		}
 	}
 	return w, nil
