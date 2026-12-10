@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/knowledge"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/workspace/layout"
@@ -268,7 +269,9 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	p := paramsOf(id, item, q)
 	frag := q.Get("frag") == "main"
 	wait := frag || q.Get("wait") == "1"
-	md, err := s.mainOf(r.Context(), id, p, wait)
+	// live=1 is a swap an event or the fallback poll asked for: it runs
+	// no knowledge staleness check (on entry and r only, spec §9).
+	md, err := s.mainOf(r.Context(), id, p, wait, frag && q.Get("live") == "1")
 	if r.Context().Err() != nil {
 		return
 	}
@@ -339,8 +342,10 @@ var errPanic = errors.New("the screen could not be built")
 
 // mainOf loads screen id and the Now line. Unless wait is set, a load
 // that takes longer than loadingAfter gives the loading state instead.
-// An error is the request's end or a load that panicked.
-func (s *Server) mainOf(ctx context.Context, id view.ScreenID, p view.Params, wait bool) (mainData, error) {
+// A live load of the Knowledge list skips the staleness check and keeps
+// the last check's pills. An error is the request's end or a load that
+// panicked.
+func (s *Server) mainOf(ctx context.Context, id view.ScreenID, p view.Params, wait, live bool) (mainData, error) {
 	md := mainData{W: frameWords, Screen: string(id)}
 	lp := p // the params loaded: a kept doctor run loads as a run
 	ctx, cancel := context.WithCancel(ctx)
@@ -359,7 +364,15 @@ func (s *Server) mainOf(ctx context.Context, id view.ScreenID, p view.Params, wa
 			return
 		}
 		defer release()
-		scr, err := view.Load(ctx, s.doctorSource(id, &lp), id, lp)
+		src := s.doctorSource(id, &lp)
+		listOnly := live && id == view.ScreenKnowledge && p.ID == ""
+		if listOnly {
+			src = noStaleness{src}
+		}
+		scr, err := view.Load(ctx, src, id, lp)
+		if err == nil && listOnly {
+			scr = s.keptPills(p, scr)
+		}
 		sc <- loaded{scr, err}
 	}()
 	nc := make(chan view.NowInputs, 1)
@@ -497,6 +510,42 @@ func (s *Server) keepOrKept(id view.ScreenID, p view.Params, sc view.Screen) (vi
 		s.kept[id] = keptScreen{p: p, s: sc, at: at}
 	}
 	return sc, at, false
+}
+
+// noStaleness is a source whose staleness check finds nothing at once:
+// the Knowledge list without its pills.
+type noStaleness struct{ view.Source }
+
+func (noStaleness) Staleness(context.Context, knowledge.Filter) (view.KnowledgeStatusJSON, error) {
+	return view.KnowledgeStatusJSON{}, nil
+}
+
+// keptPills is sc, a Knowledge list loaded without the staleness check,
+// with the check pills, keys and count of the data kept for the same
+// params (by note); with none kept it has no count, so the Now line keeps
+// the last check's.
+func (s *Server) keptPills(p view.Params, sc view.Screen) view.Screen {
+	p.Fetch, p.More = false, 0
+	s.mu.Lock()
+	k, ok := s.kept[view.ScreenKnowledge]
+	s.mu.Unlock()
+	if !ok || k.p != p {
+		sc.StaleCount = nil
+		return sc
+	}
+	prev := map[string]view.Row{}
+	for _, r := range k.s.Rows {
+		prev[r.ID] = r
+	}
+	rows := make([]view.Row, len(sc.Rows))
+	for i, r := range sc.Rows {
+		if old, ok := prev[r.ID]; ok {
+			r.Pills, r.Actions = old.Pills, old.Actions
+		}
+		rows[i] = r
+	}
+	sc.Rows, sc.StaleCount = rows, k.s.StaleCount
+	return sc
 }
 
 // fetchSlot holds the one on-demand load (doctor, usage, host probes) that

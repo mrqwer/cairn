@@ -66,12 +66,14 @@
   }
 
   // Live refresh: <main> is swapped for the server's fragment of the same
-  // URL. Probes (fetch=1) and the no-script wait are never repeated.
-  function fragURL(keepFetch) {
+  // URL. Probes (fetch=1) and the no-script wait are never repeated; a
+  // swap no key asked for (live=1) runs no staleness check (spec §9).
+  function fragURL(keepFetch, live) {
     var u = new URL(location.href);
     if (!keepFetch) { u.searchParams.delete('fetch'); }
     u.searchParams.delete('wait');
     u.searchParams.set('frag', 'main');
+    if (live) { u.searchParams.set('live', '1'); }
     return u.pathname + u.search;
   }
 
@@ -85,10 +87,10 @@
   function onDemand() { return new URL(location.href).searchParams.get('fetch') === '1'; }
 
   var inflight = false;
-  function swap(keepFetch) {
+  function swap(keepFetch, live) {
     if (inflight || (!keepFetch && (busyTyping() || onDemand()))) { return; }
     inflight = true;
-    fetch(fragURL(keepFetch), { credentials: 'same-origin', headers: { 'Accept': 'text/html' } })
+    fetch(fragURL(keepFetch, live), { credentials: 'same-origin', headers: { 'Accept': 'text/html' } })
       .then(function (r) { if (!r.ok) { throw new Error(String(r.status)); } return r.text(); })
       .then(function (text) {
         var cur = main();
@@ -120,31 +122,46 @@
     if (m && m.getAttribute('aria-busy') === 'true') { swap(true); }
   }
 
-  // Server-sent events say which screens changed; without them (or when
-  // they fail) the fragment is polled every 10 s while the tab is visible.
+  // Server-sent events (/events) say which screens changed: data is a
+  // JSON list of screen ids, never data, and the fragment is fetched
+  // again through the same authenticated route. Without them (no
+  // EventSource, a stream that fails or never opens, or "closed" when
+  // newer tabs took the server's last stream) the fragment is polled
+  // every 10 s while the tab is visible.
   var pollEvery = 10000;
   var pollTimer = null;
   function startPolling() {
     if (pollTimer) { return; }
     pollTimer = setInterval(function () {
-      if (doc.visibilityState === 'visible') { swap(false); }
+      if (doc.visibilityState === 'visible') { swap(false, true); }
     }, pollEvery);
+  }
+
+  function eventsURL() {
+    var m = main();
+    var q = new URLSearchParams();
+    if (m && m.dataset.screen) { q.set('screen', m.dataset.screen); }
+    if (doc.getElementById('detail')) { q.set('detail', '1'); }
+    return '/events?' + q.toString();
   }
 
   function listen() {
     if (!window.EventSource) { startPolling(); return; }
     var es;
-    try { es = new EventSource('/events'); } catch (e) { startPolling(); return; }
+    try { es = new EventSource(eventsURL()); } catch (e) { startPolling(); return; }
+    function fallBack() { es.close(); startPolling(); }
     es.addEventListener('changed', function (ev) {
+      var screens;
+      try { screens = JSON.parse(ev.data); } catch (e) { return; }
       var m = main();
-      var screens = String(ev.data || '').split(/[\s,]+/);
-      if (m && (screens.indexOf(m.dataset.screen) >= 0 || screens.indexOf('*') >= 0)) { swap(false); }
+      if (m && Array.isArray(screens) && screens.indexOf(m.dataset.screen) >= 0) { swap(false, true); }
     });
+    es.addEventListener('closed', fallBack);
     es.addEventListener('error', function () {
       if (es.readyState === EventSource.CLOSED) { startPolling(); }
     });
     // A stream that never opens falls back as well.
-    setTimeout(function () { if (es.readyState !== EventSource.OPEN) { es.close(); startPolling(); } }, pollEvery);
+    setTimeout(function () { if (es.readyState !== EventSource.OPEN) { fallBack(); } }, pollEvery);
   }
 
   // Keys (spec §7), inactive while a text field has focus.

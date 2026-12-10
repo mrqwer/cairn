@@ -84,6 +84,8 @@ type Server struct {
 	doctorRun *doctorRun
 	kept      map[view.ScreenID]keptScreen
 
+	events *broker // the shared poller and its SSE clients
+
 	fetching chan struct{} // the one on-demand load (doctor, usage, host) in flight
 	loadWait time.Duration // how long a page waits before it is sent loading
 }
@@ -119,6 +121,7 @@ func New(o Options, d Deps) (*Server, error) {
 		slots: make(chan struct{}, maxInFlight), bodyTimeout: bodyTimeout, codes: map[string]time.Time{},
 		fetching: make(chan struct{}, 1), loadWait: loadingAfter}
 	s.csrf = CSRF(s.token)
+	s.events = newBroker(d.Watcher, d.Now, realTick)
 	s.errLog = log.New(&scrubWriter{w: d.Stderr, secrets: []string{s.token, s.csrf}}, "cairn web: ", 0)
 	if remote {
 		s.o.ReadOnly = true
@@ -252,16 +255,19 @@ func (s *Server) HTTPServer() *http.Server {
 	}
 }
 
-// Serve serves ln until ctx ends, then shuts down within 5 s.
+// Serve serves ln until ctx ends, then shuts down within 5 s: the event
+// streams, which never go idle, are closed first and the poller stopped.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	hs := s.HTTPServer()
 	done := make(chan error, 1)
 	go func() { done <- hs.Serve(ln) }()
+	defer s.events.Close()
 	select {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
 	}
+	s.events.Close()
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
 	err := hs.Shutdown(sctx)
@@ -289,6 +295,7 @@ func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.root)
 	mux.HandleFunc("GET /api/v1/{name...}", s.api)
+	mux.HandleFunc("GET /events", s.serveEvents)
 	mux.HandleFunc("GET /static/{name}", s.static)
 	mux.HandleFunc("GET /{screen}", s.page)
 	mux.HandleFunc("GET /{screen}/{id...}", s.page)
