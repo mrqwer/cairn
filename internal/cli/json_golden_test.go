@@ -299,6 +299,14 @@ func jsonCases() []jsonCase {
 		{name: "doctor_workspace", args: []string{"doctor", "workspace", "--json"}},
 		{name: "doctor_knowledge", args: []string{"doctor", "knowledge", "--json"}},
 		{name: "doctor_confighub", args: []string{"doctor", "confighub", "--json"}},
+		{name: "doctor_nvim", args: []string{"doctor", "nvim", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			// nvim 0.13.0 is installed; the plugin is not (an optional skip).
+			oldLook, oldVer := nvimLookPath, nvimVersion
+			t.Cleanup(func() { nvimLookPath, nvimVersion = oldLook, oldVer })
+			nvimLookPath = func(name string) (string, error) { return "/usr/bin/" + name, nil }
+			nvimVersion = func(context.Context, string) (string, error) { return "NVIM v0.13.0\n", nil }
+		}},
 		{name: "history", args: []string{"history", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
 			// An undo made from the terminal UI: the archive of old is

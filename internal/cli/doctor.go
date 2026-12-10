@@ -221,16 +221,19 @@ func doctorResults(ctx context.Context, socket, scope string) ([]doctor.Result, 
 		}
 		checks = append(checks, kc...)
 	}
+	if scope == "" || scope == "nvim" {
+		checks = append(checks, nvimCheck())
+	}
 	return doctor.Run(ctx, checks), nil
 }
 
 func newDoctorCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use:       "doctor [host|workspace|agents|knowledge|confighub]",
+		Use:       "doctor [host|workspace|agents|knowledge|confighub|nvim]",
 		Short:     "Run health checks (host, workspace, agents, knowledge, confighub, or all)",
 		Args:      cobra.MatchAll(cobra.MaximumNArgs(1), cobra.OnlyValidArgs),
-		ValidArgs: []string{"host", "workspace", "agents", "knowledge", "confighub"},
+		ValidArgs: []string{"host", "workspace", "agents", "knowledge", "confighub", "nvim"},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := ctxOf(cmd)
 			scope, title := "", "cairn doctor"

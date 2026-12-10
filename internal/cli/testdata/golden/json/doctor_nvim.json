@@ -1,0 +1,9 @@
+[
+  {
+    "id": "nvim",
+    "title": "Neovim",
+    "status": "skip",
+    "evidence": "nvim 0.13.0 · plugin not installed (optional)",
+    "fix": "cairn nvim install"
+  }
+]

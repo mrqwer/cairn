@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,5 +43,24 @@ func TestNvimInstallPathUninstall(t *testing.T) {
 	}
 	if out := mustRun(t, "", "nvim", "uninstall"); !strings.Contains(out, "nothing to remove") {
 		t.Fatalf("third:\n%s", out)
+	}
+}
+
+func TestDoctorNvimScopeWiring(t *testing.T) {
+	dir := hostTestEnv(t)
+	oldLook, oldVer := nvimLookPath, nvimVersion
+	t.Cleanup(func() { nvimLookPath, nvimVersion = oldLook, oldVer })
+	nvimLookPath = func(name string) (string, error) { return "/usr/bin/" + name, nil }
+	nvimVersion = func(context.Context, string) (string, error) { return "NVIM v0.13.0\n", nil }
+	mustRun(t, "", "nvim", "install")
+	out, _ := runHost(t, "", "doctor", "nvim")
+	plugin := filepath.Join(dir, "data/cairn/nvim")
+	if !strings.Contains(out, "warn  Neovim  nvim 0.13.0 · plugin in "+plugin+" never loaded by Neovim") ||
+		!strings.Contains(out, `fix: add to your Neovim config (lazy.nvim): { dir = "`+plugin+`"`) {
+		t.Fatalf("doctor nvim:\n%s", out)
+	}
+	writeFile(t, filepath.Join(dir, "state/cairn/nvim/loaded.json"), `{"nvim":"0.13.0","plugin":"`+plugin+`","cairn":"/usr/bin/cairn"}`)
+	if out, err := runHost(t, "", "doctor", "nvim"); err != nil || !strings.Contains(out, "ok    Neovim  nvim 0.13.0 · plugin "+plugin) {
+		t.Fatalf("doctor nvim: %v\n%s", err, out)
 	}
 }

@@ -36,7 +36,7 @@ type Env struct {
 	HubLookPath func(string) (string, error)
 	Now         func() time.Time
 	// Doctor runs the doctor checks of scope ("" = all, else host,
-	// workspace, agents, knowledge or confighub) on Socket's tmux server.
+	// workspace, agents, knowledge, confighub or nvim) on Socket's tmux server.
 	// The cli owns the checks (they reach the host through its seams).
 	Doctor func(ctx context.Context, scope string) ([]doctor.Result, error)
 	// HostPlan is cairn host plan --json. The cli owns the host loader

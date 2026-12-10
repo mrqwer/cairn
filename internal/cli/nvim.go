@@ -1,14 +1,17 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mrqwer/cairn/internal/doctor"
 	"github.com/mrqwer/cairn/internal/nvim"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -137,4 +140,22 @@ func newNvimPathCmd() *cobra.Command {
 			return err
 		},
 	}
+}
+
+// Seams of the Neovim doctor row.
+var (
+	nvimLookPath = exec.LookPath
+	nvimVersion  = nvim.RunVersion
+)
+
+// nvimCheck is the doctor row "Neovim" (it only reads: nvim --version and
+// the marker the plugin's setup() writes).
+func nvimCheck() doctor.Check {
+	d, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		return check{nvim.ID, nvim.Title, func(context.Context) doctor.Result {
+			return doctor.Result{Status: doctor.Unknown, Evidence: err.Error()}
+		}}
+	}
+	return nvim.Check{Dirs: d, LookPath: nvimLookPath, Version: nvimVersion}
 }
