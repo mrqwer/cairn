@@ -1,0 +1,14 @@
+{
+  "path": "<TMP>/worktrees/demo/fix-login",
+  "project": "demo",
+  "root": "<TMP>/worktrees/demo/fix-login",
+  "rel": ".",
+  "branch": "",
+  "task": {
+    "id": "01JT0000000000000000000FIX",
+    "slug": "fix-login",
+    "title": "Fix login",
+    "status": "open",
+    "branch": "task/fix-login"
+  }
+}

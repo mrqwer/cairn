@@ -22,7 +22,7 @@ import (
 
 func newProjectCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "project", Short: "Add, list, edit, archive and remove workspace projects"}
-	cmd.AddCommand(newProjectAddCmd(), newProjectLsCmd(), newProjectEditCmd(),
+	cmd.AddCommand(newProjectAddCmd(), newProjectLsCmd(), newProjectWhichCmd(), newProjectEditCmd(),
 		newProjectStatusCmd("archive", workspace.StatusArchived, "Archive a project (cairn stops managing it; tmux is not touched)"),
 		newProjectStatusCmd("resume", workspace.StatusActive, "Make an archived or paused project active again"),
 		newProjectRmCmd())

@@ -36,7 +36,16 @@ import (
 
 var update = flag.Bool("update", false, "rewrite golden files")
 
-const goldenJSONDir = "testdata/golden/json"
+// goldenJSONDir is absolute (resolved when the test binary starts in the
+// package directory), so a case that changes the working directory still
+// reads and writes the corpus.
+var goldenJSONDir = func() string {
+	d, err := filepath.Abs("testdata/golden/json")
+	if err != nil {
+		panic(err)
+	}
+	return d
+}()
 
 // jsonT0 is the fixed time of every record the fixture writes.
 var jsonT0 = time.Date(2026, 11, 2, 9, 30, 0, 0, time.UTC)
@@ -301,6 +310,20 @@ func jsonCases() []jsonCase {
 		{name: "history_show", args: []string{"history", "show", "000003", "--json"}},
 		{name: "host_plan", args: []string{"host", "plan", "--json"}, setup: jsonHostStubs},
 		{name: "project_ls", args: []string{"project", "ls", "--all", "--json"}},
+		{name: "project_which", args: []string{"project", "which", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			// The current directory is the fixture's task worktree: the
+			// task fix-login of demo (not a git checkout, so no branch).
+			wt := filepath.Join(f.dir, "worktrees/demo/fix-login")
+			if err := os.MkdirAll(wt, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			wd, _ := os.Getwd()
+			t.Cleanup(func() { _ = os.Chdir(wd) })
+			if err := os.Chdir(wt); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{name: "capture_list", args: []string{"capture", "--list", "--json"}},
 		{name: "tmux_service_status", args: []string{"tmux", "service", "status", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
