@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -91,6 +92,7 @@ type Runner struct {
 	running *Job     // the run-mode job, until its output is read
 	busy    []string // argv of the job or handoff in progress
 	pgid    int      // the running job's process group, 0 once it exited
+	handoff int      // the handoff child's pid, 0 when none runs
 
 	killGrace, drainGrace time.Duration
 
@@ -503,11 +505,97 @@ func (r *Runner) Handoff(argv []string, tty *os.File) (int, error) {
 	defer signal.Stop(ints)
 	cmd := r.cmd(argv, r.env(false))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
-	err := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return -1, err
+	}
+	r.mu.Lock()
+	r.handoff = cmd.Process.Pid
+	r.mu.Unlock()
+	err := cmd.Wait()
+	r.mu.Lock()
+	r.handoff = 0
+	r.mu.Unlock()
 	if cmd.ProcessState == nil {
 		return -1, err
 	}
 	return exitCode(cmd.ProcessState), nil
+}
+
+// SignalHandoff sends sig to the running handoff child and to every
+// process it started that is still in its process group (an editor), so
+// that a UI leaving on SIGTERM leaves nothing behind on the terminal. The
+// child shares the caller's group, so the group itself is never signalled:
+// only the child's own tree. ErrNoJob when no handoff runs.
+func (r *Runner) SignalHandoff(sig syscall.Signal) error {
+	r.mu.Lock()
+	pid := r.handoff
+	r.mu.Unlock()
+	if pid == 0 {
+		return ErrNoJob
+	}
+	var err error
+	for _, p := range groupTree(pid) {
+		if e := syscall.Kill(p, sig); e != nil && !errors.Is(e, syscall.ESRCH) {
+			err = errors.Join(err, e)
+		}
+	}
+	return err
+}
+
+// groupTree is root and its descendants that share root's process group,
+// read from /proc (root alone where /proc cannot be read).
+func groupTree(root int) []int {
+	pgrp, err := syscall.Getpgid(root)
+	if err != nil {
+		return nil
+	}
+	ents, err := os.ReadDir("/proc")
+	if err != nil {
+		return []int{root}
+	}
+	parent := map[int]int{}
+	for _, e := range ents {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		ppid, pg, ok := procStat(pid)
+		if ok && pg == pgrp {
+			parent[pid] = ppid
+		}
+	}
+	out := []int{root}
+	for pid := range parent {
+		for p, n := parent[pid], 0; n < 64 && p > 1; p, n = parent[p], n+1 {
+			if p == root {
+				out = append(out, pid)
+				break
+			}
+			if _, ok := parent[p]; !ok {
+				break
+			}
+		}
+	}
+	return out
+}
+
+// procStat is the parent pid and process group of pid from /proc.
+func procStat(pid int) (ppid, pgrp int, ok bool) {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0, 0, false
+	}
+	i := bytes.LastIndexByte(b, ')') // the command name may contain spaces
+	if i < 0 {
+		return 0, 0, false
+	}
+	f := strings.Fields(string(b[i+1:])) // state, ppid, pgrp, …
+	if len(f) < 3 {
+		return 0, 0, false
+	}
+	ppid, err1 := strconv.Atoi(f[1])
+	pgrp, err2 := strconv.Atoi(f[2])
+	return ppid, pgrp, err1 == nil && err2 == nil
 }
 
 // Exec replaces this process with cairn argv (the terminal must already

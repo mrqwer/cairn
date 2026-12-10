@@ -233,10 +233,33 @@ func TestUIHandoffSIGTERMRestores(t *testing.T) {
 	if got := strings.TrimSpace(e.tmux("display", "-p", "-t", "ui", "#{alternate_on}")); got != "0" {
 		t.Fatalf("alternate screen left on: %q", got)
 	}
-	// The editor still has the terminal; once it ends the shell is back,
-	// cooked, and answers.
-	e.tmux("send-keys", "-t", "ui", "bye", "Enter")
+	// The handoff child and its editor got the signal too (SIGKILL if they
+	// went on): nothing of the UI's process group is left on the terminal,
+	// and the shell is back, cooked, and answers the first line typed.
+	waitFor(t, "the handoff child and editor to end", func() bool { return len(groupMembers(pid)) == 0 })
 	e.tmux("send-keys", "-t", "ui", "echo back-$((40+2))", "Enter")
 	e.waitPane("the shell's answer", []string{"back-42"})
 	assertDefaultUntouched(t, before, hadDefault)
+}
+
+// groupMembers are the live processes of process group pgrp.
+func groupMembers(pgrp int) []int {
+	ents, _ := os.ReadDir("/proc")
+	var out []int
+	for _, en := range ents {
+		pid, err := strconv.Atoi(en.Name())
+		if err != nil {
+			continue
+		}
+		b, err := os.ReadFile("/proc/" + en.Name() + "/stat")
+		if err != nil {
+			continue
+		}
+		i := strings.LastIndexByte(string(b), ')')
+		f := strings.Fields(string(b[i+1:]))
+		if len(f) > 2 && f[0] != "Z" && f[2] == strconv.Itoa(pgrp) {
+			out = append(out, pid)
+		}
+	}
+	return out
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/ui/term"
@@ -15,12 +16,15 @@ import (
 // Runner runs cairn as a child process (*run.Runner; tests use a fake):
 // in the background (Start, followed through Subscribe and interrupted by
 // Cancel), attached to the terminal (Handoff) or in place of the UI
-// (Exec). It does not write the command log: the model does.
+// (Exec). SignalHandoff signals the handoff child's tree when the UI
+// leaves during a handoff. It does not write the command log: the model
+// does.
 type Runner interface {
 	Start(ctx context.Context, argv []string) (*run.Job, error)
 	Cancel() error
 	Subscribe() (<-chan run.JobEvent, func())
 	Handoff(argv []string, tty *os.File) (int, error)
+	SignalHandoff(sig syscall.Signal) error
 	Exec(argv []string) error
 }
 

@@ -55,7 +55,8 @@ type fakeRunner struct {
 	stopOnce sync.Once
 	nextID   int
 	release  chan struct{} // Handoff returns once it is closed
-	code     int           // Handoff's exit code
+	relOnce  sync.Once
+	code     int // Handoff's exit code
 	execErr  error
 	startErr error
 }
@@ -89,6 +90,15 @@ func (f *fakeRunner) Handoff(argv []string, tty *os.File) (int, error) {
 	return f.code, nil
 }
 
+// SignalHandoff records the signal; SIGKILL ends the fake child.
+func (f *fakeRunner) SignalHandoff(sig syscall.Signal) error {
+	f.rec.add("signal " + sig.String())
+	if sig == syscall.SIGKILL {
+		f.relOnce.Do(func() { close(f.release) })
+	}
+	return nil
+}
+
 func (f *fakeRunner) Exec(argv []string) error {
 	f.rec.add("exec " + strings.Join(argv, " "))
 	return f.execErr
@@ -100,6 +110,7 @@ type fakeTerm struct {
 	rec    *recorder
 	events chan term.Event
 	keys   chan struct{}
+	hangup chan struct{} // ReadKey sees the terminal go away
 	tty    *os.File
 
 	mu    sync.Mutex
@@ -112,7 +123,7 @@ func newFakeTerm(t *testing.T, rec *recorder) *fakeTerm {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tty.Close() })
-	return &fakeTerm{rec: rec, events: make(chan term.Event, 16), keys: make(chan struct{}, 1), tty: tty}
+	return &fakeTerm{rec: rec, events: make(chan term.Event, 16), keys: make(chan struct{}, 1), hangup: make(chan struct{}), tty: tty}
 }
 
 func (f *fakeTerm) Events(context.Context) <-chan term.Event { return f.events }
@@ -136,6 +147,8 @@ func (f *fakeTerm) ReadKey(ctx context.Context) error {
 	select {
 	case <-f.keys:
 		return nil
+	case <-f.hangup:
+		return term.ErrHangup
 	case <-ctx.Done():
 		time.Sleep(20 * time.Millisecond) // putting the termios back
 		f.rec.add("keyread done")
@@ -432,7 +445,7 @@ func TestHandoffSuspendsAndResumes(t *testing.T) {
 	h.t.press("e")
 	waitCalls(t, h.rec, "the handoff", func(c []string) bool { return slices.Contains(c, "handoff project edit api") })
 	h.r.code = 0
-	close(h.r.release)
+	h.r.relOnce.Do(func() { close(h.r.release) })
 	waitCalls(t, h.rec, "the key wait", func(c []string) bool { return slices.Contains(c, "readkey") })
 	if slices.Contains(h.rec.list(), "resume") {
 		t.Fatal("resumed before the key")
@@ -463,7 +476,7 @@ func TestPopupClosedDuringHandoffRestores(t *testing.T) {
 	h.t.press("e")
 	waitCalls(t, h.rec, "the handoff", func(c []string) bool { return slices.Contains(c, "handoff project edit api") })
 	h.t.events <- term.Event{Signal: syscall.SIGHUP}
-	close(h.r.release) // the child saw the hangup too
+	h.r.relOnce.Do(func() { close(h.r.release) }) // the child saw the hangup too
 	err := h.wait(t)
 	var se *tui.SignalError
 	if !errors.As(err, &se) || se.Signal != syscall.SIGHUP {
@@ -656,12 +669,52 @@ func TestHandoffSIGTERMWithChildRunning(t *testing.T) {
 	if !errors.As(err, &se) || se.Signal != syscall.SIGTERM {
 		t.Fatalf("Run: %v, want a SIGTERM SignalError", err)
 	}
-	if h.rec.count("restore") != 1 || h.rec.count("readkey") != 0 || h.rec.count("resume") != 0 {
-		t.Fatalf("calls %q", h.rec.list())
+	// The child got the same signal, then SIGKILL since it went on; the
+	// terminal is given back after it ended, and no key is read.
+	want := []string{"suspend", "handoff project edit api", "signal terminated", "signal killed", "restore"}
+	if got := h.rec.list(); !slices.Equal(got, want) {
+		t.Fatalf("calls %q, want %q", got, want)
 	}
-	close(h.r.release) // the child ends later: nothing reads a key
-	time.Sleep(50 * time.Millisecond)
-	if h.rec.count("readkey") != 0 {
-		t.Fatalf("key read after the loop ended: %q", h.rec.list())
+}
+
+// A child that ends on the forwarded signal is not killed.
+func TestHandoffSIGTERMChildEnds(t *testing.T) {
+	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
+	h.t.waitFrame(t, "the first frame", "api")
+	h.t.press("e")
+	waitCalls(t, h.rec, "the handoff", func(c []string) bool { return slices.Contains(c, "handoff project edit api") })
+	h.t.events <- term.Event{Signal: syscall.SIGTERM}
+	waitCalls(t, h.rec, "the forwarded signal", func(c []string) bool { return slices.Contains(c, "signal terminated") })
+	close(h.r.release)
+	if err := h.wait(t); err == nil {
+		t.Fatal("Run ended without the signal")
+	}
+	want := []string{"suspend", "handoff project edit api", "signal terminated", "restore"}
+	if got := h.rec.list(); !slices.Equal(got, want) {
+		t.Fatalf("calls %q, want %q", got, want)
+	}
+}
+
+// A terminal that goes away while "Press any key" shows ends the loop at
+// once: nothing is left to wait for.
+func TestHangupAtKeyPromptLeavesAtOnce(t *testing.T) {
+	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
+	h.t.waitFrame(t, "the first frame", "api")
+	h.t.press("e")
+	waitCalls(t, h.rec, "the handoff", func(c []string) bool { return slices.Contains(c, "handoff project edit api") })
+	close(h.r.release)
+	waitCalls(t, h.rec, "the key wait", func(c []string) bool { return slices.Contains(c, "readkey") })
+	start := time.Now()
+	close(h.t.hangup)
+	err := h.wait(t)
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Fatalf("left after %s", d)
+	}
+	var se *tui.SignalError
+	if !errors.As(err, &se) || se.Signal != syscall.SIGHUP {
+		t.Fatalf("Run: %v, want a SIGHUP SignalError", err)
+	}
+	if h.rec.count("restore") != 1 || h.rec.count("resume") != 0 {
+		t.Fatalf("calls %q", h.rec.list())
 	}
 }

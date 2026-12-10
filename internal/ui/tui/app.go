@@ -73,7 +73,8 @@ var errQuit = errors.New("quit")
 const quitWait = 30 * time.Second
 
 // handoffWait bounds the wait for the key read to stop when the loop ends
-// during a handoff; childWait the wait for a child still running then.
+// during a handoff; childWait how long a child still running then has to
+// end on the forwarded signal, and then on SIGKILL.
 const (
 	handoffWait = 5 * time.Second
 	childWait   = time.Second
@@ -532,8 +533,8 @@ type handoffResult struct {
 // terminal that went away (the popup closed) or a terminating signal, and
 // the loop's context ending, give the terminal back and end the loop. Each
 // of these first stops the key read and waits for it, so the termios it
-// set is put back; the child gets up to childWait to end (it got the
-// hangup too), then goes on without the UI.
+// set is put back; a child still running gets the same signal, and
+// SIGKILL if it is still there after childWait.
 func (a *app) handoff(argv []string) error {
 	a.m.Started(argv)
 	if err := a.t.Suspend(); err != nil {
@@ -571,17 +572,34 @@ func (a *app) handoff(argv []string) error {
 		}
 		res.keyErr = a.t.ReadKey(hctx)
 	}()
-	// leave stops the key read and waits for it, gives the child up to
-	// childWait, and gives the terminal back.
-	leave := func() {
+	// leave ends the handoff for a loop that is going away: it stops the
+	// key read and waits for it (unless its result is in: consumed), and
+	// a child still running gets the signal sig that ends the UI, then
+	// SIGKILL after childWait, so nothing goes on writing to a terminal
+	// the shell has taken back. Then the terminal is given back.
+	leave := func(sig syscall.Signal, consumed bool) {
 		hcancel()
 		select {
 		case <-childEnded:
+		default:
+			if sig != 0 {
+				_ = a.r.SignalHandoff(sig)
+			}
+			select {
+			case <-childEnded:
+			case <-time.After(childWait):
+				_ = a.r.SignalHandoff(syscall.SIGKILL)
+				select {
+				case <-childEnded:
+				case <-time.After(childWait):
+				}
+			}
+		}
+		if !consumed {
 			select {
 			case <-done:
 			case <-time.After(handoffWait):
 			}
-		case <-time.After(childWait):
 		}
 		_ = a.t.Restore()
 	}
@@ -589,7 +607,7 @@ func (a *app) handoff(argv []string) error {
 		select {
 		case res := <-done:
 			if res.keyErr != nil && !errors.Is(res.keyErr, context.Canceled) {
-				leave()
+				leave(0, true) // the child ended; the terminal went away
 				return &SignalError{Signal: syscall.SIGHUP}
 			}
 			if err := a.t.Resume(); err != nil {
@@ -600,15 +618,16 @@ func (a *app) handoff(argv []string) error {
 			return nil
 		case ev, ok := <-a.events:
 			if !ok {
-				leave()
+				leave(syscall.SIGHUP, false)
 				return &SignalError{Signal: syscall.SIGHUP}
 			}
 			if ev.Signal != nil {
-				leave()
+				sig, _ := ev.Signal.(syscall.Signal)
+				leave(sig, false)
 				return &SignalError{Signal: ev.Signal}
 			}
 		case <-a.ctx.Done():
-			leave()
+			leave(syscall.SIGTERM, false)
 			return errQuit
 		}
 	}

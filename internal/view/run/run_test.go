@@ -76,6 +76,22 @@ func fake(mode string) int {
 		case <-time.After(20 * time.Second):
 		}
 		return 0
+	case mode == "term-tree":
+		// A handoff child that ignores SIGTERM, with a grandchild in its
+		// process group that does not.
+		signal.Ignore(syscall.SIGTERM)
+		self, _ := os.Executable()
+		gc := exec.Command(self)
+		gc.Env = append(os.Environ(), "RUN_FAKE=sleep")
+		if err := gc.Start(); err != nil {
+			return 2
+		}
+		fakeRecord("gc.pid", strconv.Itoa(gc.Process.Pid))
+		fakeRecord("child.pid", strconv.Itoa(os.Getpid()))
+		_ = gc.Wait()
+		fakeRecord("gc.gone", "1")
+		time.Sleep(20 * time.Second)
+		return 0
 	case mode == "split-token":
 		fmt.Println("tok=gh\x1b[0mp_" + strings.Repeat("Ab1", 12))
 		return 0
@@ -773,5 +789,74 @@ func TestSetsidDaemonSurvives(t *testing.T) {
 	t.Cleanup(func() { _ = syscall.Kill(pid2, syscall.SIGKILL) })
 	if syscall.Kill(pid2, 0) != nil {
 		t.Error("the preview's daemon was killed")
+	}
+}
+
+func readPID(t *testing.T, f fixture, name string) int {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if b, err := os.ReadFile(filepath.Join(f.dir, name)); err == nil {
+			if pid, err := strconv.Atoi(string(b)); err == nil {
+				return pid
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("no %s", name)
+	return 0
+}
+
+// SignalHandoff reaches the handoff child and what it started in its
+// group, and nothing else; SIGKILL ends what ignored the first signal.
+func TestSignalHandoffReachesChildTree(t *testing.T) {
+	f := newFixture(t, "term-tree", "ui")
+	if err := f.r.SignalHandoff(syscall.SIGTERM); !errors.Is(err, ErrNoJob) {
+		t.Fatalf("no handoff: %v", err)
+	}
+	tty, err := os.Create(filepath.Join(t.TempDir(), "tty"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tty.Close() }()
+	type result struct {
+		code int
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		code, err := f.r.Handoff(nil, tty)
+		done <- result{code, err}
+	}()
+	child, gc := readPID(t, f, "child.pid"), readPID(t, f, "gc.pid")
+	if err := f.r.SignalHandoff(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	waitFile := func(name string) {
+		deadline := time.Now().Add(10 * time.Second)
+		for !f.exists(name) && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if !f.exists(name) {
+			t.Fatalf("no %s", name)
+		}
+	}
+	waitFile("gc.gone") // the grandchild ended on SIGTERM
+	if err := syscall.Kill(child, 0); err != nil {
+		t.Fatalf("the child that ignores SIGTERM is gone: %v", err)
+	}
+	if err := f.r.SignalHandoff(syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case res := <-done:
+		if res.err != nil || res.code != 128+int(syscall.SIGKILL) {
+			t.Fatalf("handoff ended %d %v", res.code, res.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("SIGKILL did not end the handoff")
+	}
+	if err := syscall.Kill(gc, 0); err == nil {
+		t.Fatal("grandchild left")
 	}
 }
