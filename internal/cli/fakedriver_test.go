@@ -328,8 +328,12 @@ func wsTestEnv(t *testing.T) (string, *fakeDriver) {
 	t.Setenv("TMUX_PANE", "")
 	t.Setenv("CAIRN_TMUX_SOCKET", "")
 	fd := &fakeDriver{}
-	oldDriver, oldExec, oldEditor, oldInteractive := newDriver, execProcess, runEditor, interactive
-	t.Cleanup(func() { newDriver, execProcess, runEditor, interactive = oldDriver, oldExec, oldEditor, oldInteractive })
+	oldDriver, oldExec, oldEditor, oldInteractive, oldAttach := newDriver, execProcess, runEditor, interactive, attachTTY
+	t.Cleanup(func() {
+		newDriver, execProcess, runEditor, interactive, attachTTY = oldDriver, oldExec, oldEditor, oldInteractive, oldAttach
+	})
+	// The recorded exec stands in for tmux attach on a terminal.
+	attachTTY = func() bool { return true }
 	newDriver = func(socket string) (wsDriver, error) {
 		fd.socket = socket
 		return fd, nil

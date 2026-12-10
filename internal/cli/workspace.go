@@ -76,6 +76,9 @@ var (
 		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 		return c.Run()
 	}
+	// attachTTY reports whether tmux attach can take over this process's
+	// terminal: stdin is one.
+	attachTTY = func() bool { return isTerminal(os.Stdin) }
 	// interactive reports whether answers can be read from in (a terminal).
 	interactive = func(in io.Reader) bool {
 		f, ok := in.(*os.File)

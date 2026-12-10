@@ -485,7 +485,9 @@ func newWsOpenCmd() *cobra.Command {
 // (Review Focus 5). Switch the invoking client, identified by its own
 // TMUX/TMUX_PANE, to the session id — only when it is a client of the
 // target server; a client of another server is never touched. Outside tmux
-// the process is replaced by tmux attach.
+// the process is replaced by tmux attach, when stdin is a terminal for it
+// to take over; otherwise (a script, a cairn web job) the attach command
+// is printed and the command succeeds.
 func switchOrAttach(cmd *cobra.Command, drv wsDriver, socket, session, sid string) error {
 	ctx := ctxOf(cmd)
 	if here := tmuxClientSocket(); here != "" {
@@ -494,16 +496,26 @@ func switchOrAttach(cmd *cobra.Command, drv wsDriver, socket, session, sid strin
 			return err
 		}
 		if filepath.Clean(here) != filepath.Clean(target) {
-			attach := "tmux "
-			if socket != "" {
-				attach += "-L " + socket + " "
-			}
-			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "you are inside another tmux server (%s); run: %sattach -t =%s\n", here, attach, session)
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "you are inside another tmux server (%s); run: %s\n", here, attachLine(socket, session))
 			return &ExitError{Code: 1}
 		}
 		return drv.SwitchClientHere(ctx, sid, os.Getenv("TMUX"), os.Getenv("TMUX_PANE"))
 	}
+	if !attachTTY() {
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "attach with: %s\n", attachLine(socket, session))
+		return err
+	}
 	return execProcess(tmux.AttachCommand(socket, sid))
+}
+
+// attachLine is the command that attaches a terminal to session:
+// "tmux [-L <socket>] attach -t =<session>".
+func attachLine(socket, session string) string {
+	attach := "tmux "
+	if socket != "" {
+		attach += "-L " + socket + " "
+	}
+	return attach + "attach -t =" + session
 }
 
 func newWsStatusCmd() *cobra.Command {

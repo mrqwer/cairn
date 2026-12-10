@@ -434,3 +434,39 @@ func TestPlanShowsMissingCwdNote(t *testing.T) {
 		t.Fatalf("plan output:\n%s", out)
 	}
 }
+
+// TestResumeWithoutTerminalPrintsAttach: outside tmux with stdin not a
+// terminal (a script, a web job), resume and open print the attach
+// command and exit 0 instead of exec-ing tmux attach, which would fail
+// without a terminal.
+func TestResumeWithoutTerminalPrintsAttach(t *testing.T) {
+	dir, fd, _ := agentsTestEnv(t)
+	setAttachTTY(t, false)
+	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "arch")
+	mustRun(t, "", "up")
+	out := mustRun(t, "", "--socket", "lab", "agents", "resume", "arch")
+	if fd.called("exec") || !strings.Contains(out, "attach with: tmux -L lab attach -t =demo\n") {
+		t.Fatalf("resume: %v\n%s", fd.calls, out)
+	}
+	if c := onlyConv(t, dir); c.Pane == "" {
+		t.Fatalf("resume did not bind: %+v", c)
+	}
+	fd.calls = nil
+	out = mustRun(t, "", "open", "demo")
+	if fd.called("exec") || !strings.Contains(out, "attach with: tmux attach -t =demo\n") {
+		t.Fatalf("open: %v\n%s", fd.calls, out)
+	}
+	// On a terminal it attaches as before.
+	setAttachTTY(t, true)
+	mustRun(t, "", "open", "demo")
+	if !fd.called("exec tmux attach-session") {
+		t.Fatalf("open on a terminal: %v", fd.calls)
+	}
+}
+
+func setAttachTTY(t *testing.T, v bool) {
+	t.Helper()
+	old := attachTTY
+	attachTTY = func() bool { return v }
+	t.Cleanup(func() { attachTTY = old })
+}
