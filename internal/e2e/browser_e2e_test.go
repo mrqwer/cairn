@@ -1,0 +1,272 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"bufio"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A real browser against cairn web: headless chromium with a throwaway
+// profile, driven over the DevTools protocol by a minimal WebSocket
+// client (standard library only). It clicks "Run it" on a plan action
+// as a user does, which is what Go clients setting Origin by hand never
+// tested: the browser decides which Origin a form POST carries.
+
+// cdp is one DevTools page session.
+type cdp struct {
+	t    *testing.T
+	conn net.Conn
+	r    *bufio.Reader
+	id   int
+}
+
+func dialCDP(t *testing.T, wsURL string) *cdp {
+	t.Helper()
+	u, err := url.Parse(wsURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.DialTimeout("tcp", u.Host, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	k := make([]byte, 16)
+	_, _ = rand.Read(k)
+	fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
+		"Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n", u.RequestURI(), u.Host, base64.StdEncoding.EncodeToString(k))
+	r := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(r, nil)
+	if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("websocket upgrade: %v %v", resp, err)
+	}
+	return &cdp{t: t, conn: conn, r: r}
+}
+
+// send writes one masked text frame.
+func (c *cdp) send(b []byte) {
+	hdr := []byte{0x81}
+	switch n := len(b); {
+	case n < 126:
+		hdr = append(hdr, 0x80|byte(n))
+	case n < 1<<16:
+		hdr = append(hdr, 0x80|126, byte(n>>8), byte(n))
+	default:
+		hdr = append(hdr, 0x80|127)
+		hdr = binary.BigEndian.AppendUint64(hdr, uint64(n))
+	}
+	mask := make([]byte, 4)
+	_, _ = rand.Read(mask)
+	hdr = append(hdr, mask...)
+	p := make([]byte, len(b))
+	for i := range b {
+		p[i] = b[i] ^ mask[i%4]
+	}
+	if _, err := c.conn.Write(append(hdr, p...)); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+// recv reads one whole (unmasked, possibly fragmented) message.
+func (c *cdp) recv() []byte {
+	var msg []byte
+	for {
+		h := make([]byte, 2)
+		if _, err := io.ReadFull(c.r, h); err != nil {
+			c.t.Fatal(err)
+		}
+		n := uint64(h[1] & 0x7f)
+		switch n {
+		case 126:
+			b := make([]byte, 2)
+			_, _ = io.ReadFull(c.r, b)
+			n = uint64(binary.BigEndian.Uint16(b))
+		case 127:
+			b := make([]byte, 8)
+			_, _ = io.ReadFull(c.r, b)
+			n = binary.BigEndian.Uint64(b)
+		}
+		p := make([]byte, n)
+		if _, err := io.ReadFull(c.r, p); err != nil {
+			c.t.Fatal(err)
+		}
+		msg = append(msg, p...)
+		if h[0]&0x80 != 0 {
+			return msg
+		}
+	}
+}
+
+// call sends a command and returns its result, skipping events.
+func (c *cdp) call(method string, params map[string]any) json.RawMessage {
+	c.t.Helper()
+	c.id++
+	b, _ := json.Marshal(map[string]any{"id": c.id, "method": method, "params": params})
+	_ = c.conn.SetDeadline(time.Now().Add(30 * time.Second))
+	c.send(b)
+	for {
+		var m struct {
+			ID     int             `json:"id"`
+			Result json.RawMessage `json:"result"`
+			Error  *struct{ Message string }
+		}
+		if err := json.Unmarshal(c.recv(), &m); err != nil {
+			c.t.Fatal(err)
+		}
+		if m.ID != c.id {
+			continue
+		}
+		if m.Error != nil {
+			c.t.Fatalf("%s: %s", method, m.Error.Message)
+		}
+		return m.Result
+	}
+}
+
+// eval is the string value of a JavaScript expression in the page.
+func (c *cdp) eval(expr string) string {
+	c.t.Helper()
+	var r struct {
+		Result struct {
+			Value any `json:"value"`
+		} `json:"result"`
+	}
+	_ = json.Unmarshal(c.call("Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true}), &r)
+	return fmt.Sprint(r.Result.Value)
+}
+
+// waitEval polls expr until it is "true".
+func (c *cdp) waitEval(what, expr string) {
+	c.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if c.eval(expr) == "true" {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	c.t.Fatalf("timed out waiting for %s; page %s:\n%s", what, c.eval("location.href"), c.eval("document.body ? document.body.innerText : ''"))
+}
+
+// startChromium runs headless chromium on a throwaway profile and
+// returns the WebSocket URL of its page.
+func startChromium(t *testing.T) string {
+	t.Helper()
+	bin, err := exec.LookPath("chromium")
+	if err != nil {
+		t.Skip("chromium not installed")
+	}
+	prof := t.TempDir()
+	c := exec.Command(bin, "--headless=new", "--remote-debugging-port=0", "--user-data-dir="+prof, "--no-first-run",
+		"--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking", "about:blank")
+	c.Env = append(os.Environ(), "HOME="+prof)
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = c.Wait(); close(done) }()
+	t.Cleanup(func() {
+		_ = c.Process.Kill()
+		<-done
+	})
+	var port string
+	waitFor(t, "chromium's DevTools port", func() bool {
+		b, err := os.ReadFile(filepath.Join(prof, "DevToolsActivePort"))
+		if err != nil {
+			return false
+		}
+		port = strings.SplitN(string(b), "\n", 2)[0]
+		return port != ""
+	})
+	var targets []struct {
+		Type string `json:"type"`
+		WS   string `json:"webSocketDebuggerUrl"`
+	}
+	waitFor(t, "chromium's page target", func() bool {
+		resp, err := http.Get("http://127.0.0.1:" + port + "/json/list")
+		if err != nil {
+			return false
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if json.NewDecoder(resp.Body).Decode(&targets) != nil {
+			return false
+		}
+		for _, tg := range targets {
+			if tg.Type == "page" {
+				return true
+			}
+		}
+		return false
+	})
+	for _, tg := range targets {
+		if tg.Type == "page" {
+			return tg.WS
+		}
+	}
+	t.Fatal(errors.New("no page target"))
+	return ""
+}
+
+// TestBrowserRunsAPlanAction: in a real browser, open the printed URL,
+// preview "apply demo", click "Run it" and land on the finished job.
+func TestBrowserRunsAPlanAction(t *testing.T) {
+	if _, err := exec.LookPath("chromium"); err != nil {
+		t.Skip("chromium not installed")
+	}
+	before, hadDefault := defaultSessions()
+	e := newEnv(t)
+	e.cairn("project", "add", "demo", "--root", e.root, "--template", "shell")
+
+	srv := exec.Command(binPath, "web", "--no-open", "--port", "0")
+	srv.Env, srv.Dir = e.environ(), e.home
+	stdout, err := srv.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- srv.Wait() }()
+	t.Cleanup(func() {
+		_ = srv.Process.Signal(os.Interrupt)
+		select {
+		case <-exited:
+		case <-time.After(5 * time.Second):
+		}
+	})
+	line, _ := bufio.NewReader(stdout).ReadString('\n')
+	printed := strings.TrimSpace(line)
+	u, err := url.Parse(printed)
+	if err != nil || u.Host == "" {
+		t.Fatalf("printed %q", printed)
+	}
+	base := "http://" + u.Host
+
+	c := dialCDP(t, startChromium(t))
+	c.call("Page.enable", nil)
+	c.call("Page.navigate", map[string]any{"url": printed})
+	c.waitEval("the dashboard", `location.pathname !== "/" && !location.search.includes("t=") && document.readyState === "complete"`)
+	c.call("Page.navigate", map[string]any{"url": base + "/actions/ws.apply?project=demo"})
+	c.waitEval("the preview", `[...document.querySelectorAll("button")].some(b => b.textContent.trim() === "Run it")`)
+	c.eval(`[...document.querySelectorAll("button")].find(b => b.textContent.trim() === "Run it").click(); "ok"`)
+	c.waitEval("the job page", `/^\/jobs\/[1-9][0-9]*$/.test(location.pathname)`)
+	c.waitEval("the job to finish", `document.readyState === "complete" && !document.querySelector('[data-running="1"]') && /Job [0-9]+ done/.test(document.body.innerText) && document.body.innerText.includes("ok demo")`)
+	assertDefaultUntouched(t, before, hadDefault)
+}

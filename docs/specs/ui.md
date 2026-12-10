@@ -407,8 +407,13 @@ manages the user's secrets-adjacent config; the effort is bounded and goldens pi
 - **Headers on every response:** `Content-Security-Policy: default-src 'none'; script-src
   'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self';
   frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options: nosniff`,
-  `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`,
+  `Referrer-Policy: same-origin` (header and page meta tag), `Cross-Origin-Opener-Policy: same-origin`,
   `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: no-store` (hashed static: 1 year).
+  **Ruling (amended):** `same-origin`, not `no-referrer`: under `no-referrer` a browser's form
+  POST sends `Origin: null` (Fetch spec), which the Origin check must refuse, so no action
+  could ever run. `same-origin` still sends no Referer to any other site, and token URLs
+  are redirected away before a page loads. `Origin: null` stays refused whatever
+  `Sec-Fetch-Site` says: an opaque origin is never this server's.
 - **Limits:** request body ≤ 64 KiB, headers ≤ 16 KiB, `ReadHeaderTimeout` 5 s, idle 60 s,
   ≤ 32 concurrent requests.
 - **Rendering. Ruling:** server-rendered `html/template` pages, with one embedded vanilla

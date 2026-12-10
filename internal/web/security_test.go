@@ -36,7 +36,7 @@ import (
 var wantHeaders = map[string]string{
 	"Content-Security-Policy":      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 	"X-Content-Type-Options":       "nosniff",
-	"Referrer-Policy":              "no-referrer",
+	"Referrer-Policy":              "same-origin",
 	"Cross-Origin-Opener-Policy":   "same-origin",
 	"Cross-Origin-Resource-Policy": "same-origin",
 	"Cache-Control":                "no-store",
@@ -343,10 +343,10 @@ func TestTokenQuerySetsCookieAnd303(t *testing.T) {
 		}
 	}
 	// With the cookie the page opens; the token never appears in the page
-	// (no Referer can carry it: the URL has none and the policy is
-	// no-referrer).
+	// (no Referer can carry it: the URL has none, and same-origin sends
+	// none to another site).
 	resp, body := l.do(t, http.MethodGet, "/workspaces", "", l.cookie(), nil)
-	if resp.StatusCode != http.StatusOK || strings.Contains(body, l.s.token) || resp.Header.Get("Referrer-Policy") != "no-referrer" {
+	if resp.StatusCode != http.StatusOK || strings.Contains(body, l.s.token) || resp.Header.Get("Referrer-Policy") != "same-origin" {
 		t.Fatalf("%d %v %s", resp.StatusCode, resp.Header, body)
 	}
 }

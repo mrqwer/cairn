@@ -13,7 +13,7 @@ const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 's
 var securityHeaders = [][2]string{
 	{"Content-Security-Policy", csp},
 	{"X-Content-Type-Options", "nosniff"},
-	{"Referrer-Policy", "no-referrer"},
+	{"Referrer-Policy", "same-origin"},
 	{"Cross-Origin-Opener-Policy", "same-origin"},
 	{"Cross-Origin-Resource-Policy", "same-origin"},
 	{"Cache-Control", "no-store"},
