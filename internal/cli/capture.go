@@ -26,11 +26,15 @@ func newCaptureCmd() *cobra.Command {
 	var id, root string
 	var write, list, force, asJSON bool
 	cmd := &cobra.Command{
-		Use:   "capture <tmux-session>",
+		Use:   "capture <tmux-session | project>",
 		Short: "Turn a live, unmanaged tmux session into a project config",
 		Long: "Read a live tmux session that cairn does not manage and print the project config\n" +
 			"that recreates it. With --write the config is saved (and recorded in history).\n" +
-			"tmux is only read, never changed.",
+			"tmux is only read, never changed.\n\n" +
+			"On a managed project (its id or its session name), print the windows and panes made by\n" +
+			"hand in its session that would be added to its config. With --write they are added\n" +
+			"(recorded in history, cairn undo takes the config back) and marked as managed (cairn's\n" +
+			"@cairn_* user options only; nothing is restarted, moved or resized).",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if list {
@@ -52,6 +56,14 @@ func newCaptureCmd() *cobra.Command {
 			}
 			if force && !write {
 				return errors.New("--force only applies with --write")
+			}
+			if write {
+				// --write on a managed project sets markers in tmux.
+				unlock, err := lockApply(cmd)
+				if err != nil {
+					return err
+				}
+				defer unlock()
 			}
 			return captureSession(cmd, args[0], id, root, write, force)
 		},
@@ -158,6 +170,12 @@ func captureSession(cmd *cobra.Command, name, id, root string, write, force bool
 	drv, snap, err := captureSnapshot(cmd)
 	if err != nil {
 		return err
+	}
+	if s, ok := managedTarget(snap, name); ok {
+		if id != "" || root != "" {
+			return fmt.Errorf("--id and --root are for a new project; %s is managed as project %s, capture adds what was made by hand to it", name, s.Key)
+		}
+		return captureDrift(cmd, drv, snap, s, write, force)
 	}
 	s, err := findSession(snap, name)
 	if err != nil {

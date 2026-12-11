@@ -131,7 +131,7 @@ func TestCaptureRefusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"capture", "api"}, "already managed"},
+		{[]string{"capture", "api"}, "not in the config"},
 		{[]string{"capture", "we"}, `no tmux session named "we"`},
 		{[]string{"capture", "my.proj"}, `"my_proj"`},
 		{[]string{"capture", "web", "--id", "Bad/id"}, "invalid project id"},

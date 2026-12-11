@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -125,10 +126,14 @@ func renderPlan(w io.Writer, ops []reconcile.Op) {
 		_, _ = fmt.Fprintf(w, "   %s %s %s\n", opSymbol(st, styled, op), kind, opText(op))
 	}
 	if !actionable(ops) {
+		msg := "nothing to do"
+		if slices.ContainsFunc(ops, func(op reconcile.Op) bool { return op.Kind == reconcile.KindReportDrift }) {
+			msg = "nothing to apply; what was made by hand stays as it is until cairn capture <project> --write keeps it"
+		}
 		if styled {
-			_, _ = fmt.Fprintf(w, "\n %s\n", st.Green("nothing to do"))
+			_, _ = fmt.Fprintf(w, "\n %s\n", st.Green(msg))
 		} else {
-			_, _ = fmt.Fprintln(w, "nothing to do")
+			_, _ = fmt.Fprintln(w, msg)
 		}
 	}
 }
