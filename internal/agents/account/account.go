@@ -40,9 +40,13 @@ func Root(dirs xdg.Dirs) string { return filepath.Join(dirs.Data, "accounts") }
 // Dir is the directory of account name of tool (not main).
 func Dir(dirs xdg.Dirs, tool, name string) string { return filepath.Join(Root(dirs), tool, name) }
 
+// RegistryDir holds only the registry: it is the directory cairn undo may
+// write for accounts (never the account directories, which hold links).
+func RegistryDir(dirs xdg.Dirs) string { return filepath.Join(dirs.Config, "accounts") }
+
 // RegistryPath is the file listing the accounts; its changes are recorded
 // in cairn history, so adding and removing an account is undoable.
-func RegistryPath(dirs xdg.Dirs) string { return filepath.Join(Root(dirs), "accounts.json") }
+func RegistryPath(dirs xdg.Dirs) string { return filepath.Join(RegistryDir(dirs), "accounts.json") }
 
 // Base is the tool's base dir ("~/" expanded with home).
 func Base(a adapter.Adapter, home string) string {
@@ -269,7 +273,7 @@ func Check(a adapter.Adapter, home, name, dir string) []agentsdoctor.Finding {
 	fi, err := os.Lstat(dir)
 	if err != nil || !fi.IsDir() {
 		return []agentsdoctor.Finding{f("account-dir", agentsdoctor.LevelWarn,
-			dir + " is missing; it is made on the next launch (then log in: cairn accounts login " + a.Name + " " + name + ")")}
+			dir+" is missing; it is made on the next launch (then log in: cairn accounts login "+a.Name+" "+name+")")}
 	}
 	out := []agentsdoctor.Finding{f("account-dir", agentsdoctor.LevelOK, dir)}
 	if LoggedIn(a, dir) {

@@ -188,7 +188,10 @@ func TestValidateErrors(t *testing.T) {
 			`account.env: "X=1" must be an environment variable name`},
 		{"account relative base", func(a *adapter.Adapter) { a.Account = okAccount(); a.Account.Base = "x" },
 			`account.base: "x" must start with ~/ or /`},
-		{"account private path", func(a *adapter.Adapter) { a.Account = okAccount(); a.Account.Private = append(a.Account.Private, "a/b") },
+		{"account private path", func(a *adapter.Adapter) {
+			a.Account = okAccount()
+			a.Account.Private = append(a.Account.Private, "a/b")
+		},
 			`account.private: "a/b" must be a glob on a top-level name`},
 		{"account login file linked", func(a *adapter.Adapter) { a.Account = okAccount(); a.Account.LoggedIn = "other.json" },
 			`account.logged_in: "other.json" must match account.private (a login file is never shared)`},

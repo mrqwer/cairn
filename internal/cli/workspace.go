@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
+	"github.com/mrqwer/cairn/internal/agents/account"
 	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/confighub"
@@ -173,7 +174,7 @@ func historyStoreCtx(ctx context.Context, d xdg.Dirs) history.Store {
 		configured = cfg.Knowledge.Root
 	}
 	kroots := knowledge.HistoryRoots(d, configured)
-	roots := append([]string{projectsDir(d), agentStore(d).CuratedDir(), task.Dir(d)}, kroots...)
+	roots := append([]string{projectsDir(d), agentStore(d).CuratedDir(), task.Dir(d), account.RegistryDir(d)}, kroots...)
 	// Knowledge roots and tool bases are confined: undo never follows a
 	// symlink below them and refuses when one is missing. Undo and restore
 	// take the confighub lock, then the knowledge lock (the fixed order; both

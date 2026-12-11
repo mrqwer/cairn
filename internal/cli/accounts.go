@@ -1,0 +1,353 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"sort"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/mrqwer/cairn/internal/agents/account"
+	"github.com/mrqwer/cairn/internal/agents/adapter"
+	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/workspace"
+)
+
+// registry reads the account registry and its bytes (for a recorded edit).
+func (e *agentsEnv) registry() (account.Registry, []byte, bool, error) {
+	b, err := wsRoot.ReadFile(account.RegistryPath(e.dirs))
+	if errors.Is(err, fs.ErrNotExist) {
+		return account.Registry{}, nil, false, nil
+	}
+	if err != nil {
+		return nil, nil, false, err
+	}
+	r, err := account.DecodeRegistry(b)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("%s: %w", account.RegistryPath(e.dirs), err)
+	}
+	return r, b, true, nil
+}
+
+// accountTool is the adapter of tool, which must have accounts.
+func (e *agentsEnv) accountTool(tool string) (adapter.Adapter, error) {
+	a, ok := e.adapter(tool)
+	if !ok {
+		return a, fmt.Errorf("unknown tool %q", tool)
+	}
+	if !a.HasAccounts() {
+		return a, fmt.Errorf("%s has no accounts (its adapter declares no [account])", tool)
+	}
+	return a, nil
+}
+
+// checkAccount reports an unknown account of a (main always exists).
+func (e *agentsEnv) checkAccount(a adapter.Adapter, name string) error {
+	if name == "" || name == account.Main {
+		return nil
+	}
+	if !a.HasAccounts() {
+		return fmt.Errorf("%s has no accounts (its adapter declares no [account]); only main", a.Name)
+	}
+	r, _, _, err := e.registry()
+	if err != nil {
+		return err
+	}
+	if !r.Has(a.Name, name) {
+		return fmt.Errorf("unknown account %q of %s (see: cairn accounts ls; add it: cairn accounts add %s %s)", ui.SafeLine(name), a.Name, a.Name, ui.SafeLine(name))
+	}
+	return nil
+}
+
+// launchAccount is the account a new conversation of a in project p runs
+// on: flag, else the project's [agents.account], else the global one,
+// else main. An unknown account is an error. "" is main.
+func (e *agentsEnv) launchAccount(a adapter.Adapter, p workspace.Project, flag string) (string, error) {
+	name := flag
+	if name == "" {
+		name = p.Agents.Account[a.Name]
+	}
+	if name == "" {
+		if cfg, _, err := loadConfig(); err == nil {
+			name = cfg.Agents.Account[a.Name]
+		}
+	}
+	if err := e.checkAccount(a, name); err != nil {
+		return "", err
+	}
+	if name == account.Main {
+		name = ""
+	}
+	return name, nil
+}
+
+// paneAccount is the pane wrapper's Account: the conversation's recorded
+// account must exist; its links are refreshed and its variable returned.
+func (e *agentsEnv) paneAccount(a adapter.Adapter, c conv.Conversation) ([]string, error) {
+	if c.Account == "" || c.Account == account.Main {
+		return nil, nil
+	}
+	if err := e.checkAccount(a, c.Account); err != nil {
+		return nil, err
+	}
+	if err := account.Refresh(a, e.dirs.Home, account.Dir(e.dirs, a.Name, c.Account)); err != nil {
+		return nil, fmt.Errorf("account %s: %w", c.Account, err)
+	}
+	return account.Env(a, e.dirs, c.Account), nil
+}
+
+// accountOf is c's account name for display ("main" for "").
+func accountOf(c conv.Conversation) string {
+	if c.Account == "" {
+		return account.Main
+	}
+	return c.Account
+}
+
+// runLogin runs the tool's login on account name in this terminal.
+func runLogin(cmd *cobra.Command, e *agentsEnv, a adapter.Adapter, name string) error {
+	argv := a.Account.Login
+	c := exec.CommandContext(ctxOf(cmd), argv[0], argv[1:]...) //nolint:gosec // argv comes from the user's adapter
+	c.Env = append(os.Environ(), account.Env(a, e.dirs, name)...)
+	c.Stdin, c.Stdout, c.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
+	if err := c.Run(); err != nil {
+		return fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+	}
+	return nil
+}
+
+func newAccountsCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "accounts",
+		Short: "Several logged-in accounts per AI tool: add, list, log in, remove",
+	}
+	cmd.AddCommand(newAccountsAddCmd(), newAccountsLsCmd(), newAccountsLoginCmd(), newAccountsRmCmd())
+	return cmd
+}
+
+func newAccountsAddCmd() *cobra.Command {
+	var noLogin bool
+	cmd := &cobra.Command{
+		Use:   "add <tool> <name> [--no-login]",
+		Short: "Add an account: its directory and links, then the tool's login in this terminal",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, err := loadAgents()
+			if err != nil {
+				return err
+			}
+			a, err := e.accountTool(args[0])
+			if err != nil {
+				return err
+			}
+			name := args[1]
+			if !account.ValidName(name) || name == account.Main {
+				return fmt.Errorf("account name %q must match [a-z0-9-]+ and not be main", ui.SafeLine(name))
+			}
+			r, before, existed, err := e.registry()
+			if err != nil {
+				return err
+			}
+			if r.Has(a.Name, name) {
+				return fmt.Errorf("%s already has an account %s (log in again: cairn accounts login %s %s)", a.Name, name, a.Name, name)
+			}
+			dir := account.Dir(e.dirs, a.Name, name)
+			if err := account.Refresh(a, e.dirs.Home, dir); err != nil {
+				return err
+			}
+			if err := account.Seed(a, e.dirs.Home, dir); err != nil {
+				return fmt.Errorf("copy %s: %w", a.Account.Copy.From, err)
+			}
+			edit := fileEdit{path: account.RegistryPath(e.dirs), before: before, beforeExists: existed,
+				after: r.Add(a.Name, name).Encode(), afterExists: true, perm: 0o600}
+			if err := commitEdits(e.dirs, "accounts.add", fmt.Sprintf("add account %s of %s", name, a.Name), []fileEdit{edit}); err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			_, _ = fmt.Fprintf(out, "added account %s of %s in %s\n", name, a.Name, dir)
+			if noLogin {
+				_, _ = fmt.Fprintf(out, "log in later: cairn accounts login %s %s\n", a.Name, name)
+				return nil
+			}
+			return runLogin(cmd, e, a, name)
+		},
+	}
+	cmd.Flags().BoolVar(&noLogin, "no-login", false, "do not run the tool's login now")
+	return cmd
+}
+
+func newAccountsLoginCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "login <tool> <name>",
+		Short: "Run the tool's login on an account again (an expired token)",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, err := loadAgents()
+			if err != nil {
+				return err
+			}
+			a, err := e.accountTool(args[0])
+			if err != nil {
+				return err
+			}
+			if err := e.checkAccount(a, args[1]); err != nil {
+				return err
+			}
+			if args[1] != account.Main {
+				if err := account.Refresh(a, e.dirs.Home, account.Dir(e.dirs, a.Name, args[1])); err != nil {
+					return err
+				}
+			}
+			return runLogin(cmd, e, a, args[1])
+		},
+	}
+}
+
+// runningOn counts the conversations of tool whose tool runs (their lock
+// looks held), by account.
+func (e *agentsEnv) runningOn(tool string) (map[string]int, error) {
+	cs, err := e.store.List(conv.Filter{Tool: tool, Archived: true})
+	if err != nil {
+		return nil, err
+	}
+	n := map[string]int{}
+	for _, c := range cs {
+		if e.store.LockLive(c.Tool, "cairn-"+c.ID) || (c.NativeID != "" && e.store.LockLive(c.Tool, c.NativeID)) {
+			n[accountOf(c)]++
+		}
+	}
+	return n, nil
+}
+
+func newAccountsLsCmd() *cobra.Command {
+	var tool string
+	cmd := &cobra.Command{
+		Use:   "ls [--tool T]",
+		Short: "List accounts: logged in, conversations running on each, directory (links are refreshed)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			e, err := loadAgents()
+			if err != nil {
+				return err
+			}
+			r, _, _, err := e.registry()
+			if err != nil {
+				return err
+			}
+			var tools []string
+			for n, a := range e.adapters {
+				if a.HasAccounts() && (tool == "" || n == tool) {
+					tools = append(tools, n)
+				}
+			}
+			if tool != "" && len(tools) == 0 {
+				if _, err := e.accountTool(tool); err != nil {
+					return err
+				}
+			}
+			sort.Strings(tools)
+			out := cmd.OutOrStdout()
+			st, styled := styleFor(out)
+			head := fmt.Sprintf("%s %s %s %s %s", ui.Pad("TOOL", 8), ui.Pad("NAME", 16), ui.Pad("LOGGED-IN", 9), ui.Pad("RUNNING", 7), "DIR")
+			if styled {
+				head = st.Dim(head)
+			}
+			_, _ = fmt.Fprintln(out, head)
+			for _, t := range tools {
+				a := e.adapters[t]
+				running, err := e.runningOn(t)
+				if err != nil {
+					return err
+				}
+				for _, name := range append([]string{account.Main}, r[t]...) {
+					dir := account.Path(a, e.dirs, name)
+					if name != account.Main {
+						if err := account.Refresh(a, e.dirs.Home, dir); err != nil {
+							_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: account %s of %s: %v\n", name, t, err)
+						}
+					}
+					in := "no"
+					if account.LoggedIn(a, dir) {
+						in = "yes"
+					}
+					_, _ = fmt.Fprintf(out, "%s %s %s %s %s\n", ui.Pad(t, 8), ui.Pad(name, 16), ui.Pad(in, 9),
+						ui.Pad(fmt.Sprint(running[name]), 7), ui.SafeLine(dir))
+				}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&tool, "tool", "", "only this tool")
+	return cmd
+}
+
+func newAccountsRmCmd() *cobra.Command {
+	var force bool
+	cmd := &cobra.Command{
+		Use:   "rm <tool> <name> [--force]",
+		Short: "Remove an account (undoable, except its login files); shared history and settings stay",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, err := loadAgents()
+			if err != nil {
+				return err
+			}
+			a, err := e.accountTool(args[0])
+			if err != nil {
+				return err
+			}
+			name := args[1]
+			if name == account.Main {
+				return errors.New("main is the tool's own directory and cannot be removed")
+			}
+			r, before, existed, err := e.registry()
+			if err != nil {
+				return err
+			}
+			if !r.Has(a.Name, name) {
+				return fmt.Errorf("unknown account %q of %s (see: cairn accounts ls)", ui.SafeLine(name), a.Name)
+			}
+			running, err := e.runningOn(a.Name)
+			if err != nil {
+				return err
+			}
+			if n := running[name]; n > 0 {
+				return fmt.Errorf("%d conversation(s) are running on account %s of %s; stop them or switch them first (cairn agents switch <conv> --account <other>)", n, name, a.Name)
+			}
+			dir := account.Dir(e.dirs, a.Name, name)
+			out := cmd.OutOrStdout()
+			if !force {
+				if !interactive(cmd.InOrStdin()) {
+					return errors.New("removing an account needs confirmation: re-run with --force")
+				}
+				_, _ = fmt.Fprintf(out, "removes %s; its links are unlinked (history and settings stay).\n"+
+					"not undoable: its login files are deleted (cairn undo brings the account back logged out)\n", dir)
+				ok, err := ask(ctxOf(cmd), cmd.InOrStdin(), out, "Remove account "+name+" of "+a.Name+"?")
+				if err != nil {
+					return err
+				}
+				if !ok {
+					_, _ = fmt.Fprintln(out, "nothing removed")
+					return nil
+				}
+			}
+			edit := fileEdit{path: account.RegistryPath(e.dirs), before: before, beforeExists: existed,
+				after: r.Remove(a.Name, name).Encode(), afterExists: true, perm: 0o600}
+			if err := commitEdits(e.dirs, "accounts.rm", fmt.Sprintf("remove account %s of %s", name, a.Name), []fileEdit{edit}); err != nil {
+				return err
+			}
+			if err := account.Remove(e.dirs, dir); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(out, "removed account %s of %s (cairn undo brings it back, logged out)\n", name, a.Name)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&force, "force", false, "do not ask")
+	return cmd
+}
