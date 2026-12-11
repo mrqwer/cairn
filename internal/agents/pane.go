@@ -63,6 +63,10 @@ type PaneEnv struct {
 	ObservePoll time.Duration
 	// Queue, when set, is the concurrency limit a launch waits for.
 	Queue *task.Queue
+	// Account returns the environment that runs the tool on the
+	// conversation's account (nil: none); an error (an unknown account) is
+	// printed and the tool is not started.
+	Account func(adapter.Adapter, conv.Conversation) ([]string, error)
 }
 
 func (e PaneEnv) now() time.Time {
@@ -242,6 +246,13 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 			return c
 		}
 	}
+	var accountEnv []string
+	if env.Account != nil {
+		if accountEnv, err = env.Account(a, c); err != nil {
+			env.printf("%s: not started: %v\n", title(c), err)
+			return c
+		}
+	}
 	if c.ForkPendingSince != nil && c.NativeID == "" {
 		var ok bool
 		if c, ok = retryForkDiscovery(ctx, env, a, c); !ok {
@@ -312,7 +323,7 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 		}
 	}
 	stopObserve := observe(env, a, id)
-	code, runErr := env.Run(context.WithoutCancel(ctx), argv, toolEnv(a, c), c.Cwd)
+	code, runErr := env.Run(context.WithoutCancel(ctx), argv, toolEnv(a, c, accountEnv), c.Cwd)
 	stopObserve()
 	if d != nil {
 		d.stop()
@@ -453,9 +464,13 @@ func observe(env PaneEnv, a adapter.Adapter, id string) (stop func()) {
 }
 
 // toolEnv is the pane's environment adjusted by the adapter, plus the
-// conversation id for hooks.
-func toolEnv(a adapter.Adapter, c conv.Conversation) []string {
+// account's variables (extra) and the conversation id for hooks.
+func toolEnv(a adapter.Adapter, c conv.Conversation, extra []string) []string {
 	unset := map[string]bool{"CAIRN_CONVERSATION": true}
+	for _, kv := range extra {
+		k, _, _ := strings.Cut(kv, "=")
+		unset[k] = true
+	}
 	for _, k := range a.Env.Unset {
 		unset[k] = true
 	}
@@ -472,6 +487,7 @@ func toolEnv(a adapter.Adapter, c conv.Conversation) []string {
 	for k, v := range a.Env.Set {
 		out = append(out, k+"="+v)
 	}
+	out = append(out, extra...)
 	return append(out, "CAIRN_CONVERSATION="+c.ID)
 }
 
