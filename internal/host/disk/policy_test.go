@@ -204,7 +204,7 @@ func TestUserTmpfilesOnlyWhenDeclared(t *testing.T) {
 
 func userActs(t *testing.T, d config.Disk, self, unitDir string, dirs xdg.Dirs) []plan.Action {
 	t.Helper()
-	acts, err := disk.UserActions(d, self, unitDir, dirs)
+	acts, err := disk.UserActions(d, self, unitDir, dirs, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,20 @@ func userActs(t *testing.T, d config.Disk, self, unitDir string, dirs xdg.Dirs) 
 func TestUserActionsRejectsUnsupportedWatchInterval(t *testing.T) {
 	d := defaults(t)
 	d.Watch.Interval.Duration = 7 * time.Minute
-	if _, err := disk.UserActions(d, self, unitDir, dirs); err == nil {
+	if _, err := disk.UserActions(d, self, unitDir, dirs, nil); err == nil {
 		t.Fatal("7min watch interval accepted")
+	}
+}
+
+func TestUserActionsRefusesTmpInProjectRoot(t *testing.T) {
+	d := defaults(t)
+	week, _ := config.ParseDuration("7d")
+	d.Tmp = []config.TmpDir{{Path: "~/code/app/tmp", Age: week}}
+	if _, err := disk.UserActions(d, self, unitDir, dirs, []string{"/home/u/code"}); err == nil || !strings.Contains(err.Error(), "host.disk.tmp") {
+		t.Fatalf("tmp rule inside a project root accepted: %v", err)
+	}
+	d.Tmp = []config.TmpDir{{Path: "~/.local/state/cairn", Age: week}}
+	if _, err := disk.UserActions(d, self, unitDir, dirs, nil); err == nil {
+		t.Fatal("tmp rule inside the state directory accepted")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -17,6 +18,23 @@ type CacheRoots struct {
 	Home      string
 	CacheHome string   // $XDG_CACHE_HOME without the app suffix; may be empty
 	Projects  []string // workspace project roots ("~/..." or absolute)
+	// Protect lists more directories ("~/..." or absolute) a path may not
+	// equal, contain or sit inside.
+	Protect []string
+}
+
+// TmpProtected are the directories a [[host.disk.tmp]] path may not equal,
+// contain or sit inside besides the cache ones: a tmpfiles rule ages files
+// out recursively, so ~/projects and the XDG config, state and data homes
+// (the defaults and xdgHomes, the user's own values) are refused.
+func TmpProtected(xdgHomes ...string) []string {
+	out := []string{"~/projects", "~/.config", "~/.local/state", "~/.local/share"}
+	for _, h := range xdgHomes {
+		if filepath.IsAbs(h) && filepath.Clean(h) == h {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // protectedUnderHome are never cleaned, nor anything containing them.
@@ -79,7 +97,7 @@ func (r CacheRoots) protected(home string) []string {
 	for _, d := range protectedUnderHome {
 		prot = append(prot, filepath.Join(home, d), filepath.Join(filepath.Clean(r.Home), d))
 	}
-	for _, pr := range r.Projects {
+	for _, pr := range slices.Concat(r.Projects, r.Protect) {
 		if p := filepath.Clean(r.expand(pr)); filepath.IsAbs(p) {
 			prot = append(prot, p)
 			if rp, err := ResolvePath(p); err == nil {
@@ -109,6 +127,24 @@ func (r CacheRoots) cacheHome(home string) (written, resolved string, ok bool) {
 		}
 	}
 	return c, rc, true
+}
+
+// CheckTmp is Check for a tmp rule path: r.Protect should hold
+// TmpProtected, and the cache home itself is refused too (caches have
+// their own caps).
+func (r CacheRoots) CheckTmp(p string) (string, error) {
+	res, err := r.Check(p)
+	if err != nil {
+		return "", err
+	}
+	c := r.CacheHome
+	if c == "" || !filepath.IsAbs(c) {
+		c = filepath.Join(r.Home, ".cache")
+	}
+	if rc, err := ResolvePath(filepath.Clean(c)); err == nil && res == rc {
+		return "", fmt.Errorf("%s is the cache directory; use [[host.disk.cache]] with a cap", p)
+	}
+	return res, nil
 }
 
 // Check returns the resolved cache root for p or why it is refused.

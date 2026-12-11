@@ -84,7 +84,7 @@ func DesiredActions(cfg *config.Config, sys detect.System, self string, vendorNv
 // destinations expand $USER from the environment. projectRoots are the
 // workspace project roots: what empty backup and WIP roots stand for.
 func UserActions(cfg *config.Config, sys detect.System, self, userUnitDir string, dirs xdg.Dirs, projectRoots []string) ([]plan.Action, error) {
-	diskActs, err := disk.UserActions(cfg.Host.Disk, self, userUnitDir, dirs)
+	diskActs, err := disk.UserActions(cfg.Host.Disk, self, userUnitDir, dirs, projectRoots)
 	if err != nil {
 		return nil, err
 	}

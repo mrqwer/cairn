@@ -182,6 +182,12 @@ func (c *Config) validateDisk() []FieldError {
 	for _, tm := range d.Tmp {
 		if e := checkCleanPath("host.disk.tmp", tm.Path); e != nil {
 			errs = append(errs, *e)
+		} else if h := os.Getenv("HOME"); h != "" {
+			r := CacheRoots{Home: h, CacheHome: os.Getenv("XDG_CACHE_HOME"),
+				Protect: TmpProtected(os.Getenv("XDG_CONFIG_HOME"), os.Getenv("XDG_STATE_HOME"), os.Getenv("XDG_DATA_HOME"))}
+			if _, err := r.CheckTmp(tm.Path); err != nil {
+				errs = append(errs, FieldError{"host.disk.tmp", err.Error()})
+			}
 		}
 	}
 	return errs

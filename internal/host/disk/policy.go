@@ -101,11 +101,21 @@ func Notes(d config.Disk, sys detect.System, paccacheInstalled bool) []string {
 // UserActions returns the user tmpfiles rules (only when [[host.disk.tmp]]
 // entries exist), the weekly low-priority cleanup and the free-space watch
 // units with their timers and enables. self is the cairn binary.
-func UserActions(d config.Disk, self, userUnitDir string, dirs xdg.Dirs) ([]plan.Action, error) {
+// A tmp path that overlaps a project root (projectRoots), ~/projects or
+// an XDG config, state or data home is refused.
+func UserActions(d config.Disk, self, userUnitDir string, dirs xdg.Dirs, projectRoots []string) ([]plan.Action, error) {
 	var out []plan.Action
 	if len(d.Tmp) > 0 {
 		body := fsx.Header(Policy)
+		roots := config.CacheRoots{Home: dirs.Home, Projects: projectRoots,
+			Protect: config.TmpProtected(parent(dirs.Config), parent(dirs.State), parent(dirs.Data))}
+		if dirs.Cache != "" {
+			roots.CacheHome = filepath.Dir(dirs.Cache)
+		}
 		for _, t := range d.Tmp {
+			if _, err := roots.CheckTmp(t.Path); err != nil {
+				return nil, fmt.Errorf("host.disk.tmp: %w", err)
+			}
 			body += "e " + tmpfilesPath(expandHome(t.Path, dirs.Home)) + " - - - " +
 				strings.ReplaceAll(t.Age.SystemdSpan(), " ", "") + "\n"
 		}
@@ -132,6 +142,14 @@ func UserActions(d config.Disk, self, userUnitDir string, dirs xdg.Dirs) ([]plan
 		units.EnableUserUnit(Policy, watchUnit+".timer"),
 	)
 	return out, nil
+}
+
+// parent is the XDG base of an app directory ("" stays "").
+func parent(p string) string {
+	if p == "" {
+		return ""
+	}
+	return filepath.Dir(p)
 }
 
 func expandHome(p, home string) string {
