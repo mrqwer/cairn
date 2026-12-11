@@ -461,4 +461,24 @@ func TestAgentsDoctorChecksAccounts(t *testing.T) {
 	if got["account-dir"] != "ok" || got["account-login"] != "warn" || got["account-links"] != "warn" {
 		t.Fatalf("findings %v\n%s", got, out)
 	}
+	// An [agents.account] naming an account that does not exist is reported.
+	if err := os.WriteFile(filepath.Join(dir, "config/cairn/cairn.toml"), []byte("[agents.account]\nfake = \"wrok\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = runHost(t, "", "agents", "doctor", "--json")
+	found := false
+	for _, f := range decodeFindings(t, out) {
+		found = found || f.Tool == "accounts" && strings.Contains(f.Detail, "wrok")
+	}
+	if !found {
+		t.Fatalf("unknown default account not reported:\n%s", out)
+	}
+	// Re-adding over a leftover directory says so.
+	if out := mustRun(t, "", "accounts", "add", "fake", "work2", "--no-login"); strings.Contains(out, "reusing") {
+		t.Fatalf("fresh add says reusing:\n%s", out)
+	}
+	mustRun(t, "", "undo")
+	if out := mustRun(t, "", "accounts", "add", "fake", "work2", "--no-login"); !strings.Contains(out, "reusing the existing directory") {
+		t.Fatalf("add over a leftover dir:\n%s", out)
+	}
 }

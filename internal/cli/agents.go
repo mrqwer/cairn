@@ -721,7 +721,7 @@ func newAgentsNewCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			acct, err := e.launchAccount(a, p, acctFlag)
+			acct, err := e.launchAccount(a, p, acctFlag, cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}

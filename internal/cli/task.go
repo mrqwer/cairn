@@ -380,7 +380,7 @@ func newTaskNewCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			acct, err := e.launchAccount(a, p, "")
+			acct, err := e.launchAccount(a, p, "", errOut)
 			if err != nil {
 				return err
 			}

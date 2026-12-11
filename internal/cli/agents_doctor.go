@@ -71,6 +71,7 @@ func probeAgents(ctx context.Context, tool string) ([]agentsdoctor.Finding, erro
 	}
 	if tool == "" {
 		out = append(out, e.profileFindings()...)
+		out = append(out, e.accountDefaultFindings()...)
 	}
 	return out, nil
 }
@@ -144,6 +145,8 @@ var agentsChecks = func(ctx context.Context) ([]doctor.Check, error) {
 		case agentsdoctor.LevelWarn:
 			r.Status, r.Fix = doctor.Warn, "check the adapter against this tool version: cairn agents doctor --tool "+f.Tool
 			switch {
+			case f.Tool == "accounts":
+				r.Fix = "fix [agents.account] (cairn.toml or the project file), or add the account: cairn accounts add <tool> <name>"
 			case strings.HasPrefix(f.Check, "account"):
 				tool, name, _ := strings.Cut(f.Tool, "/")
 				r.Fix = "cairn accounts ls --tool " + tool + " (makes the directory and links); log in: cairn accounts login " + tool + " " + name

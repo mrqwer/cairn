@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents/account"
 	"github.com/mrqwer/cairn/internal/agents/adapter"
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	agentsdoctor "github.com/mrqwer/cairn/internal/agents/doctor"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/workspace"
 )
@@ -68,14 +70,18 @@ func (e *agentsEnv) checkAccount(a adapter.Adapter, name string) error {
 
 // launchAccount is the account a new conversation of a in project p runs
 // on: flag, else the project's [agents.account], else the global one,
-// else main. An unknown account is an error. "" is main.
-func (e *agentsEnv) launchAccount(a adapter.Adapter, p workspace.Project, flag string) (string, error) {
+// else main. An unknown account is an error; a cairn.toml that cannot be
+// read is said on warn. "" is main.
+func (e *agentsEnv) launchAccount(a adapter.Adapter, p workspace.Project, flag string, warn io.Writer) (string, error) {
 	name := flag
 	if name == "" {
 		name = p.Agents.Account[a.Name]
 	}
-	if name == "" {
-		if cfg, _, err := loadConfig(); err == nil {
+	if name == "" && a.HasAccounts() {
+		cfg, _, err := loadConfig()
+		if err != nil {
+			_, _ = fmt.Fprintf(warn, "note: %v; its [agents.account] is not applied (account main)\n", err)
+		} else {
 			name = cfg.Agents.Account[a.Name]
 		}
 	}
@@ -166,6 +172,13 @@ func newAccountsAddCmd() *cobra.Command {
 				return fmt.Errorf("%s already has an account %s (log in again: cairn accounts login %s %s)", a.Name, name, a.Name, name)
 			}
 			dir := account.Dir(e.dirs, a.Name, name)
+			if fi, err := os.Lstat(dir); err == nil && fi.IsDir() {
+				in := "no"
+				if account.LoggedIn(a, dir) {
+					in = "yes"
+				}
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "reusing the existing directory %s (logged in: %s)\n", dir, in)
+			}
 			if err := account.Refresh(a, e.dirs.Home, dir); err != nil {
 				return err
 			}
@@ -453,4 +466,39 @@ func newAgentsSwitchCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&acct, "account", "", "the account to continue on (main: the tool's own)")
 	return cmd
+}
+
+// accountDefaultFindings check every [agents.account] (cairn.toml and each
+// project) against the tools and their accounts: an unknown one would stop
+// the next launch.
+func (e *agentsEnv) accountDefaultFindings() []agentsdoctor.Finding {
+	var out []agentsdoctor.Finding
+	check := func(where string, m map[string]string) {
+		tools := make([]string, 0, len(m))
+		for t := range m {
+			tools = append(tools, t)
+		}
+		sort.Strings(tools)
+		for _, t := range tools {
+			n := m[t]
+			a, ok := e.adapter(t)
+			switch {
+			case !ok:
+				out = append(out, agentsdoctor.Finding{Tool: "accounts", Check: "default", Level: agentsdoctor.LevelWarn,
+					Detail: fmt.Sprintf("%s: [agents.account] names unknown tool %q", where, ui.SafeLine(t))})
+			case e.checkAccount(a, n) != nil:
+				out = append(out, agentsdoctor.Finding{Tool: "accounts", Check: "default", Level: agentsdoctor.LevelWarn,
+					Detail: fmt.Sprintf("%s: [agents.account] %s = %q is not an account of %s; launches there fail (cairn accounts ls)", where, t, ui.SafeLine(n), t)})
+			}
+		}
+	}
+	if cfg, _, err := loadConfig(); err == nil {
+		check("cairn.toml", cfg.Agents.Account)
+	}
+	if ws, err := loadWorkspace(); err == nil {
+		for _, p := range ws.Projects {
+			check("project "+p.ID, p.Agents.Account)
+		}
+	}
+	return out
 }

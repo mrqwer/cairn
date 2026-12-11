@@ -242,6 +242,7 @@ func hasLine(d *view.Detail, title, line string) bool {
 func TestConversationsShowAccountAndSwitchKey(t *testing.T) {
 	d := tasksFixture()
 	d.Convs[0].Account = "work"
+	d.AccountTools = map[string]bool{"claude": true}
 	s := load(t, &viewtest.Fake{TasksData: d}, view.ScreenTasks, view.Params{Tab: "conversations"})
 	r := s.Rows[0]
 	if r.Cells[1] != "claude@work" || s.Rows[1].Cells[1] != "claude" && s.Rows[1].Cells[1] != "codex" {
@@ -250,5 +251,10 @@ func TestConversationsShowAccountAndSwitchKey(t *testing.T) {
 	a, ok := actionByID(r.Actions, view.ActionSwitch)
 	if !ok || a.Key != "A" || strings.Join(a.Argv, " ") != "agents switch "+r.ID || a.WithFlag("--account=x").Argv[3] != "--account=x" {
 		t.Fatalf("switch %+v", a)
+	}
+	for _, row := range s.Rows {
+		if _, ok := actionByID(row.Actions, view.ActionSwitch); ok != (row.Cells[1] != "codex") {
+			t.Fatalf("switch key on %q: %v (only tools with accounts)", row.Cells, ok)
+		}
 	}
 }
