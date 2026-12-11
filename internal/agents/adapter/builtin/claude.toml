@@ -56,3 +56,23 @@ PostToolUse = "working"
 Notification = "waiting"
 Stop = "idle"
 SessionEnd = "stopped"
+
+# Several logged-in accounts (cairn accounts): an account is a directory
+# passed in CLAUDE_CONFIG_DIR holding the private entries and a link to every
+# other entry of ~/.claude. The allowed keys of ~/.claude.json (MCP servers,
+# project trust) are copied into a new account; cairn never reads any other
+# private file.
+[account]
+env = "CLAUDE_CONFIG_DIR"
+base = "~/.claude"
+private = [".credentials.json*", ".claude.json*", "policy-limits*", "remote-settings*"]
+shared_dirs = ["projects"]
+login = ["claude", "/login"]
+logged_in = ".credentials.json"
+
+[account.copy]
+from = "~/.claude.json"
+to = ".claude.json"
+# An allowlist: the login, an API key and any key a later version adds are
+# never copied (tokens inside mcpServers env/headers are, on purpose).
+keep_keys = ["mcpServers", "projects", "hasCompletedOnboarding", "theme"]

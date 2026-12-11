@@ -56,6 +56,6 @@ func NewRootCmd() *cobra.Command {
 	root.AddCommand(newWipCmd())
 	root.PersistentFlags().String("socket", "", "tmux server socket name (tmux -L); default $CAIRN_TMUX_SOCKET, else tmux's default server")
 	root.AddCommand(newProjectCmd(), newWsPlanCmd(), newWsApplyCmd(), newWsUpCmd(), newWsOpenCmd(),
-		newWsStatusCmd(), newHistoryCmd(), newUndoCmd(), newCaptureCmd(), newAdoptCmd(), newTmuxCmd(), newAgentsCmd(), newEventCmd(), newTaskCmd(), newKnowledgeCmd(), newUICmd(), newWebCmd(), newNvimCmd())
+		newWsStatusCmd(), newHistoryCmd(), newUndoCmd(), newCaptureCmd(), newAdoptCmd(), newTmuxCmd(), newAgentsCmd(), newEventCmd(), newTaskCmd(), newKnowledgeCmd(), newUICmd(), newWebCmd(), newNvimCmd(), newAccountsCmd())
 	return root
 }

@@ -82,7 +82,7 @@ func newAgentsForkCmd() *cobra.Command {
 				return err
 			}
 			t := time.Now().UTC()
-			c := conv.Conversation{ID: conv.NewID(t, nil), Tool: a.Name, Name: name, Purpose: parent.Purpose,
+			c := conv.Conversation{ID: conv.NewID(t, nil), Tool: a.Name, Account: parent.Account, Name: name, Purpose: parent.Purpose,
 				Project: parent.Project, Task: parent.Task, Cwd: parent.Cwd, Worktree: parent.Worktree, Branch: parent.Branch,
 				Profile: profileName, Risk: len(setup.risky) > 0, State: conv.StateStarting, CreatedAt: t, LastActivityAt: t,
 				ForkedFrom: parent.ID, ForkedFromNative: parent.NativeID}

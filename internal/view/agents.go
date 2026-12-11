@@ -129,10 +129,12 @@ func (st AgentsStatus) Total() int {
 
 // ConvJSON is one conversation in agents ls --json.
 type ConvJSON struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Purpose  string   `json:"purpose"`
-	Tool     string   `json:"tool"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Purpose string `json:"purpose"`
+	Tool    string `json:"tool"`
+	// Account is the tool account it runs on (omitted for main).
+	Account  string   `json:"account,omitempty"`
 	NativeID string   `json:"native_id"`
 	Project  string   `json:"project"`
 	Task     string   `json:"task"`
@@ -173,7 +175,7 @@ func Conversations(e Env, f conv.Filter) ([]ConvJSON, error) {
 		for _, tg := range c.Tags {
 			tags = append(tags, ui.SafeLine(tg))
 		}
-		rows = append(rows, ConvJSON{ID: c.ID, Name: ui.SafeLine(c.Name), Purpose: ui.SafeLine(c.Purpose), Tool: ui.SafeLine(c.Tool),
+		rows = append(rows, ConvJSON{ID: c.ID, Name: ui.SafeLine(c.Name), Purpose: ui.SafeLine(c.Purpose), Tool: ui.SafeLine(c.Tool), Account: ui.SafeLine(c.Account),
 			NativeID: ui.SafeLine(c.NativeID), Project: ui.SafeLine(c.Project), Task: c.Task, State: ui.SafeLine(c.State), Tags: tags,
 			Pane: ui.SafeLine(c.Pane), Profile: ui.SafeLine(c.Profile), Risk: c.Risk,
 			Archived: c.ArchivedAt != nil || c.State == conv.StateArchived, ForkedFrom: c.ForkedFrom, CreatedAt: c.CreatedAt, LastActivityAt: c.LastActivityAt})

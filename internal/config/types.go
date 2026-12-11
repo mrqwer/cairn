@@ -84,6 +84,9 @@ type Agents struct {
 	MaxRunning int `toml:"max_running"`
 	// Notify configures the desktop notifications of cairn agents watch.
 	Notify Notify `toml:"notify"`
+	// Account is the account each tool launches on ([agents.account],
+	// tool = name); a missing tool uses main. A project's own wins.
+	Account map[string]string `toml:"account"`
 }
 
 // Notify configures desktop notifications on conversation state changes

@@ -40,6 +40,8 @@ type Conversation struct {
 	Worktree string   `json:"worktree,omitempty"`
 	Branch   string   `json:"branch,omitempty"`
 	Profile  string   `json:"profile,omitempty"`
+	// Account is the tool account the conversation runs on ("" is main).
+	Account string `json:"account,omitempty"`
 	// Risk is set when the conversation was launched (or created) with
 	// flags that skip the tool's permission checks or sandbox, allowed by
 	// the project's i_understand_the_risk; it is shown as a "!" badge.

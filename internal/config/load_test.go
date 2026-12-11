@@ -580,3 +580,26 @@ func TestNotifyConfigDefaultsAndValidation(t *testing.T) {
 		t.Fatalf("negative min_interval accepted: %v", cfg.Validate())
 	}
 }
+
+func TestAgentAccountKeys(t *testing.T) {
+	cfg := loadUser(t, "[agents.account]\nclaude = \"work\"\ncodex = \"main\"\n")
+	if cfg.Agents.Account["claude"] != "work" || cfg.Agents.Account["codex"] != "main" {
+		t.Fatalf("account %v", cfg.Agents.Account)
+	}
+	if errs := cfg.Validate(); len(errs) != 0 {
+		t.Fatalf("valid accounts refused: %v", errs)
+	}
+	cfg = loadUser(t, "[agents.account]\nclaude = \"Work_1\"\n")
+	if got := keys(cfg.Validate()); !got["agents.account.claude"] {
+		t.Fatalf("bad account name accepted: %v", got)
+	}
+	root := fsx.Root{Dir: t.TempDir()}
+	write(t, root, filepath.Join(testDirs.Config, "cairn.toml"), "[agents.account]\nclaude = 3\n")
+	if _, _, err := config.Load(root, testDirs, env(nil)); err == nil {
+		t.Fatal("a non-string account must be an error")
+	}
+	write(t, root, filepath.Join(testDirs.Config, "cairn.toml"), "[agents.account.claude]\nx = \"y\"\n")
+	if _, _, err := config.Load(root, testDirs, env(nil)); err == nil {
+		t.Fatal("a nested account table must be an error")
+	}
+}

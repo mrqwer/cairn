@@ -318,6 +318,21 @@ func TestEveryTUIActionArgvAndMode(t *testing.T) {
 		t.Fatalf("finish form: %+v", e.Run)
 	}
 
+	// A on a conversation asks for the account, then runs agents switch.
+	m, c = modelWithRunner(t, f, view.ScreenTasks)
+	press(t, m, c, typed("]")...)
+	if e := m.Key(typed("A")[0]); e.Run != nil {
+		t.Fatalf("A ran at once: %+v", e.Run)
+	}
+	if e := m.Key(key(term.KeyEnter)); e.Run != nil {
+		t.Fatalf("switch ran without an account: %+v", e.Run)
+	}
+	press(t, m, c, typed("work")...)
+	e = m.Key(key(term.KeyEnter))
+	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agents", "switch", "01C1", "--account=work"}) || e.Run.Mode != view.ModeRun {
+		t.Fatalf("switch form: %+v", e.Run)
+	}
+
 	// No screen offers apply --prune, --force or sudo.
 	for _, id := range view.Screens {
 		s, err := view.Load(context.Background(), f, id, view.Params{Fetch: true})

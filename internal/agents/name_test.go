@@ -36,6 +36,17 @@ func TestFirstPromptTolerant(t *testing.T) {
 	if err != nil || got != "first real prompt" {
 		t.Fatalf("%q %v", got, err)
 	}
+	codex := filepath.Join(t.TempDir(), "rollout.jsonl")
+	data = `{"type":"session_meta","payload":{"id":"x"}}` + "\n" +
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /p\n\n<INSTRUCTIONS>"}]}}` + "\n" +
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>"}]}}` + "\n" +
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"finish the gateway"}]}}` + "\n"
+	if err := os.WriteFile(codex, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := agents.FirstPrompt(codex); err != nil || got != "finish the gateway" {
+		t.Fatalf("codex: %q %v", got, err)
+	}
 	if _, err := agents.FirstPrompt(filepath.Join(t.TempDir(), "none")); err == nil {
 		t.Fatal("missing file accepted")
 	}
