@@ -8,9 +8,11 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mrqwer/cairn/internal/agents"
 	"github.com/mrqwer/cairn/internal/agents/account"
 	"github.com/mrqwer/cairn/internal/agents/adapter"
 	"github.com/mrqwer/cairn/internal/agents/conv"
@@ -349,5 +351,85 @@ func newAccountsRmCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "do not ask")
+	return cmd
+}
+
+// switchWait bounds how long agents switch waits for the pane to stop the
+// tool and record the new account.
+var switchWait = 30 * time.Second
+
+func newAgentsSwitchCmd() *cobra.Command {
+	var acct string
+	cmd := &cobra.Command{
+		Use:   "switch <id|name> --account NAME",
+		Short: "Move a conversation to another account and continue it in its pane",
+		Long: "Move a conversation to another account of its tool. A tool running in a pane is\n" +
+			"stopped, and the same conversation is resumed in that pane on the new account (same\n" +
+			"directory, same profile). A conversation that is not running only records the\n" +
+			"account; its next resume uses it.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, err := loadAgents()
+			if err != nil {
+				return err
+			}
+			c, err := e.resolve(args[0])
+			if err != nil {
+				return err
+			}
+			a, err := e.accountTool(c.Tool)
+			if err != nil {
+				return err
+			}
+			if acct == "" {
+				return errors.New("--account is required (see: cairn accounts ls)")
+			}
+			if err := e.checkAccount(a, acct); err != nil {
+				return err
+			}
+			want := acct
+			if want == account.Main {
+				want = ""
+			}
+			out := cmd.OutOrStdout()
+			if c.Account == want {
+				_, _ = fmt.Fprintf(out, "%s is already on account %s\n", convTitle(c), acct)
+				return nil
+			}
+			if rel, err := e.notRunning(c); err == nil {
+				_, err = e.store.Update(c.ID, func(r *conv.Conversation) error { r.Account = want; return nil })
+				rel()
+				if err != nil {
+					return err
+				}
+				_, _ = fmt.Fprintf(out, "%s is now on account %s of %s; it is not running (cairn agents resume %s)\n",
+					convTitle(c), acct, a.Name, c.ID)
+				return nil
+			}
+			if err := agents.RequestSwitch(e.store, c.ID, acct); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(out, "stopping %s in its pane...\n", convTitle(c))
+			for deadline := time.Now().Add(switchWait); ; {
+				if u, ok, err := e.store.Get(c.ID); err == nil && ok && u.Account == want {
+					_, _ = fmt.Fprintf(out, "%s is now on account %s of %s and resumed in its pane\n", convTitle(c), acct, a.Name)
+					return nil
+				}
+				if time.Now().After(deadline) {
+					if agents.CancelSwitch(e.store, c.ID) {
+						return fmt.Errorf("%s runs, but its pane did not take the switch; exit the tool and run the switch again", convTitle(c))
+					}
+					return fmt.Errorf("the pane of %s took the switch but has not resumed it yet; see its pane", convTitle(c))
+				}
+				select {
+				case <-ctxOf(cmd).Done():
+					agents.CancelSwitch(e.store, c.ID)
+					return &ExitError{Code: exitInterrupted}
+				case <-time.After(100 * time.Millisecond):
+				}
+			}
+		},
+	}
+	cmd.Flags().StringVar(&acct, "account", "", "the account to continue on (main: the tool's own)")
 	return cmd
 }

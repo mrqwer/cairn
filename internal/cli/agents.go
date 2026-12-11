@@ -48,14 +48,26 @@ var (
 		c.SocketFile = socketFile
 		return c, nil
 	}
-	runTool = func(_ context.Context, argv, env []string, dir string) (int, error) {
-		c := exec.Command(argv[0], argv[1:]...) //nolint:gosec // argv comes from the user's adapter
+	// runTool runs the tool in the pane's terminal. When ctx ends (agents
+	// switch) the tool gets SIGTERM, SIGKILL after toolStopGrace, and the
+	// terminal settings it may have left are restored.
+	runTool = func(ctx context.Context, argv, env []string, dir string) (int, error) {
+		c := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // argv comes from the user's adapter
+		c.Cancel = func() error { return c.Process.Signal(syscall.SIGTERM) }
+		c.WaitDelay = toolStopGrace
 		c.Env = env
 		if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
 			c.Dir = dir
 		}
 		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+		restore := saveTerminal(os.Stdin, os.Stdout)
 		err := c.Run()
+		if ctx.Err() != nil {
+			restore()
+			if err != nil {
+				return -1, nil
+			}
+		}
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			return ee.ExitCode(), nil
@@ -63,6 +75,26 @@ var (
 		return 0, err
 	}
 )
+
+// toolStopGrace is how long a tool stopped for a switch may take to exit
+// before it is killed.
+const toolStopGrace = 10 * time.Second
+
+// saveTerminal returns what puts the terminal in back as it is now: its
+// settings, the main screen and a visible cursor (a stopped full-screen
+// tool may leave them changed). Nothing when in is not a terminal.
+func saveTerminal(in, out *os.File) func() {
+	old, err := unix.IoctlGetTermios(int(in.Fd()), unix.TCGETS)
+	if err != nil {
+		return func() {}
+	}
+	return func() {
+		_ = unix.IoctlSetTermios(int(in.Fd()), unix.TCSETS, old)
+		if isTerminal(out) {
+			_, _ = out.WriteString("\x1b[?1049l\x1b[?25h")
+		}
+	}
+}
 
 // agentSelf is the cairn executable agent panes run.
 func agentSelf() string {
@@ -539,7 +571,7 @@ func newAgentsCmd() *cobra.Command {
 	cmd.AddCommand(newAgentsNewCmd(), newAgentsResumeCmd(), newAgentsLsCmd(), newAgentsNameCmd(), newAgentsShowCmd(),
 		newAgentsTagCmd(), newAgentsArchiveCmd(), newAgentsRmCmd(), newAgentsPaneCmd(), newAgentsDoctorCmd(),
 		newAgentsImportCmd(), newAgentsFindCmd(), newAgentsIndexCmd(), newAgentsProfileCmd(), newAgentsUsageCmd(),
-		newAgentsWatchCmd(), newAgentsJumpCmd(), newAgentsForkCmd(), newAgentsQuotaCmd())
+		newAgentsWatchCmd(), newAgentsJumpCmd(), newAgentsForkCmd(), newAgentsQuotaCmd(), newAgentsSwitchCmd())
 	return cmd
 }
 

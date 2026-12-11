@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/agents"
 	"github.com/mrqwer/cairn/internal/agents/adapter"
@@ -42,5 +46,93 @@ func TestPaneAccountErrorDoesNotStart(t *testing.T) {
 	}
 	if len(f.argvs(t)) != 0 || !strings.Contains(f.out.String(), "unknown account gone") {
 		t.Fatalf("started anyway: %v\n%s", f.argvs(t), f.out.String())
+	}
+}
+
+// TestPaneSwitchResumesOnNewAccount: a switch request stops the running
+// tool (its context ends), records the account and resumes the same native
+// id on it at once; two runs never overlap.
+func TestPaneSwitchResumesOnNewAccount(t *testing.T) {
+	f := newPaneFixture(t, 0, "x")
+	f.put(t, conv.Conversation{ID: "C1", NativeID: uuid, Name: "n", State: conv.StateIdle, LaunchArgv: []string{"x"}})
+	f.env.Now = true
+	f.env.Account = func(_ adapter.Adapter, c conv.Conversation) ([]string, error) {
+		if c.Account == "" {
+			return nil, nil
+		}
+		return []string{"FAKE_HOME=/accounts/fake/" + c.Account}, nil
+	}
+	var mu sync.Mutex
+	var runs [][]string
+	var envs [][]string
+	var live, maxLive atomic.Int32
+	started := make(chan struct{}, 2)
+	f.env.Run = func(ctx context.Context, argv, env []string, _ string) (int, error) {
+		n := live.Add(1)
+		defer live.Add(-1)
+		if n > maxLive.Load() {
+			maxLive.Store(n)
+		}
+		mu.Lock()
+		runs = append(runs, argv)
+		envs = append(envs, env)
+		first := len(runs) == 1
+		mu.Unlock()
+		started <- struct{}{}
+		if first {
+			<-ctx.Done() // the tool runs until it is stopped
+			return -1, nil
+		}
+		return 0, nil
+	}
+	done := make(chan error, 1)
+	go func() { done <- agents.RunPane(context.Background(), f.env, "C1") }()
+	<-started
+	if err := agents.RequestSwitch(f.store, "C1", "work"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("pane did not switch:\n%s", f.out.String())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(runs) != 2 || maxLive.Load() != 1 {
+		t.Fatalf("runs %q, at most %d at once", runs, maxLive.Load())
+	}
+	for i, argv := range runs {
+		if strings.Join(argv[1:], " ") != "resume "+uuid {
+			t.Fatalf("run %d: %q", i, argv)
+		}
+	}
+	has := func(env []string, kv string) bool { return slices.Contains(env, kv) }
+	if has(envs[0], "FAKE_HOME=/accounts/fake/work") || !has(envs[1], "FAKE_HOME=/accounts/fake/work") {
+		t.Fatalf("env not switched:\n%v\n%v", envs[0], envs[1])
+	}
+	if c, _, _ := f.store.Get("C1"); c.Account != "work" {
+		t.Fatalf("account not recorded: %+v", c)
+	}
+	if !strings.Contains(f.out.String(), "account work") {
+		t.Fatalf("out:\n%s", f.out.String())
+	}
+}
+
+// A switch to main records "" and runs without the variable.
+func TestPaneSwitchRequestBeforeLaunchApplies(t *testing.T) {
+	f := newPaneFixture(t, 0, "x")
+	f.put(t, conv.Conversation{ID: "C1", NativeID: uuid, Name: "n", Account: "work", State: conv.StateIdle, LaunchArgv: []string{"x"}})
+	f.env.Now = true
+	if err := agents.RequestSwitch(f.store, "C1", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := agents.RunPane(context.Background(), f.env, "C1"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, _ := f.store.Get("C1"); c.Account != "" || len(f.argvs(t)) != 1 {
+		t.Fatalf("record %+v runs %v", c, f.argvs(t))
 	}
 }

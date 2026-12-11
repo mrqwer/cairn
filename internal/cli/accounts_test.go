@@ -1,10 +1,14 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
 )
@@ -210,5 +214,132 @@ func TestAgentsNewAccountDefaultsAndResume(t *testing.T) {
 	log := toolLog(t, tool)
 	if !strings.Contains(log, "resume\n  "+nativeUUID(9)) || !strings.Contains(log, "FAKE_HOME="+accountDir(dir, "work")+"\n") {
 		t.Fatalf("resume not on the account:\n%s", log)
+	}
+}
+
+func TestAgentsSwitchNotRunningRecordsOnly(t *testing.T) {
+	dir, tool := accountsTestEnv(t)
+	mustRun(t, "", "accounts", "add", "fake", "work", "--no-login")
+	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "s1")
+	out := mustRun(t, "", "agents", "switch", "s1", "--account", "work")
+	if c := onlyConv(t, dir); c.Account != "work" || !strings.Contains(out, "agents resume") {
+		t.Fatalf("record %+v\n%s", c, out)
+	}
+	if out := mustRun(t, "", "agents", "switch", "s1", "--account", "work"); !strings.Contains(out, "already") {
+		t.Fatalf("same account:\n%s", out)
+	}
+	if _, err := runHost(t, "", "agents", "switch", "s1", "--account", "nope"); err == nil {
+		t.Fatal("unknown account accepted")
+	}
+	mustRun(t, "", "agents", "switch", "s1", "--account", "main")
+	if c := onlyConv(t, dir); c.Account != "" {
+		t.Fatalf("main not recorded as empty: %+v", c)
+	}
+	if toolLog(t, tool) != "" {
+		t.Fatal("a tool ran for a conversation that was not running")
+	}
+}
+
+// TestAgentsSwitchRunningResumesInPane runs the pane wrapper in-process:
+// switch stops its tool, which is then resumed on the new account with
+// the same native id, never two at once.
+func TestAgentsSwitchRunningResumesInPane(t *testing.T) {
+	dir, _ := accountsTestEnv(t)
+	mustRun(t, "", "accounts", "add", "fake", "work", "--no-login")
+	known := t.TempDir()
+	putConv(t, dir, conv.Conversation{ID: conv.NewID(findT0, nil), Tool: "fake", NativeID: nativeUUID(5), Cwd: known,
+		LaunchArgv: []string{"fake"}, State: conv.StateStopped, CreatedAt: findT0, LastActivityAt: findT0})
+	c := onlyConv(t, dir)
+
+	type run struct {
+		argv []string
+		home string
+	}
+	var mu sync.Mutex
+	var runs []run
+	var live, maxLive atomic.Int32
+	started := make(chan struct{}, 4)
+	old := runTool
+	t.Cleanup(func() { runTool = old })
+	runTool = func(ctx context.Context, argv, env []string, _ string) (int, error) {
+		if n := live.Add(1); n > maxLive.Load() {
+			maxLive.Store(n)
+		}
+		defer live.Add(-1)
+		home := ""
+		for _, kv := range env {
+			if v, ok := strings.CutPrefix(kv, "FAKE_HOME="); ok {
+				home = v
+			}
+		}
+		mu.Lock()
+		runs = append(runs, run{argv, home})
+		first := len(runs) == 1
+		mu.Unlock()
+		started <- struct{}{}
+		if first {
+			<-ctx.Done()
+			return -1, nil
+		}
+		return 0, nil
+	}
+	paneDone := make(chan string, 1)
+	go func() {
+		out, _ := runHost(t, "x", "agents", "pane", c.ID, "--now")
+		paneDone <- out
+	}()
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pane did not start the tool")
+	}
+	out := mustRun(t, "", "agents", "switch", c.ID, "--account", "work")
+	if !strings.Contains(out, "work") {
+		t.Fatalf("switch:\n%s", out)
+	}
+	var paneOut string
+	select {
+	case paneOut = <-paneDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pane did not finish")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(runs) != 2 || maxLive.Load() != 1 {
+		t.Fatalf("runs %+v, at most %d at once\n%s", runs, maxLive.Load(), paneOut)
+	}
+	for _, r := range runs {
+		if strings.Join(r.argv[1:], " ") != "resume "+nativeUUID(5) {
+			t.Fatalf("argv %q", r.argv)
+		}
+	}
+	if runs[0].home != "" || runs[1].home != accountDir(dir, "work") {
+		t.Fatalf("FAKE_HOME %q then %q", runs[0].home, runs[1].home)
+	}
+	if got := onlyConv(t, dir); got.Account != "work" {
+		t.Fatalf("record %+v", got)
+	}
+}
+
+func TestRunToolStopsOnCancel(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "long")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexec sleep 60\n"), 0o755); err != nil { //nolint:gosec // test executable
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() {
+		code, _ := runTool(ctx, []string{bin}, os.Environ(), "")
+		done <- code
+	}()
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+	select {
+	case code := <-done:
+		if code == 0 {
+			t.Fatal("a stopped tool reported success")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the tool was not stopped")
 	}
 }
