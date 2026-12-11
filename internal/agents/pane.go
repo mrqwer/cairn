@@ -582,9 +582,14 @@ func observe(env PaneEnv, a adapter.Adapter, id string) (stop func()) {
 }
 
 // toolEnv is the pane's environment adjusted by the adapter, plus the
-// account's variables (extra) and the conversation id for hooks.
+// account's variables (extra) and the conversation id for hooks. The
+// account variable of a tool with accounts is never inherited: main runs
+// without it.
 func toolEnv(a adapter.Adapter, c conv.Conversation, extra []string) []string {
 	unset := map[string]bool{"CAIRN_CONVERSATION": true}
+	if a.HasAccounts() {
+		unset[a.Account.Env] = true
+	}
 	for _, kv := range extra {
 		k, _, _ := strings.Cut(kv, "=")
 		unset[k] = true

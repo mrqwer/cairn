@@ -115,7 +115,14 @@ func accountOf(c conv.Conversation) string {
 func runLogin(cmd *cobra.Command, e *agentsEnv, a adapter.Adapter, name string) error {
 	argv := a.Account.Login
 	c := exec.CommandContext(ctxOf(cmd), argv[0], argv[1:]...) //nolint:gosec // argv comes from the user's adapter
-	c.Env = append(os.Environ(), account.Env(a, e.dirs, name)...)
+	// The account variable is never inherited: main runs without it.
+	var env []string
+	for _, kv := range os.Environ() {
+		if k, _, _ := strings.Cut(kv, "="); k != a.Account.Env {
+			env = append(env, kv)
+		}
+	}
+	c.Env = append(env, account.Env(a, e.dirs, name)...)
 	c.Stdin, c.Stdout, c.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
 	if err := c.Run(); err != nil {
 		return fmt.Errorf("%s: %w", strings.Join(argv, " "), err)

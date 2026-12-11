@@ -149,6 +149,14 @@ func TestAccountsAddLsRmUndo(t *testing.T) {
 
 func TestAccountsLoginAndToolWithoutAccounts(t *testing.T) {
 	dir, tool := accountsTestEnv(t)
+	t.Setenv("FAKE_HOME", "/inherited")
+	mustRun(t, "", "accounts", "login", "fake", "main")
+	if log := toolLog(t, tool); !strings.Contains(log, "ARGV:\n  login\n") || strings.Contains(log, "FAKE_HOME=") {
+		t.Fatalf("login on main inherited the variable:\n%s", log)
+	}
+	if err := os.Remove(tool + ".log"); err != nil {
+		t.Fatal(err)
+	}
 	mustRun(t, "", "accounts", "add", "fake", "alt", "--no-login")
 	if toolLog(t, tool) != "" {
 		t.Fatal("--no-login ran the login")

@@ -136,3 +136,22 @@ func TestPaneSwitchRequestBeforeLaunchApplies(t *testing.T) {
 		t.Fatalf("record %+v runs %v", c, f.argvs(t))
 	}
 }
+
+// An inherited account variable never reaches a tool running on main.
+func TestPaneMainUnsetsInheritedAccountVar(t *testing.T) {
+	t.Setenv("FAKE_HOME", "/accounts/fake/work")
+	f := newPaneFixture(t, 0, "x")
+	f.put(t, conv.Conversation{ID: "C1", NativeID: uuid, Name: "n", State: conv.StateIdle, LaunchArgv: []string{"x"}})
+	f.env.Now = true
+	base, _ := f.env.Adapter("fake")
+	base.Account = adapter.Account{Env: "FAKE_HOME", Base: "~/.fake", Private: []string{"auth"}, Login: []string{"x"}, LoggedIn: "auth"}
+	f.env.Adapter = func(name string) (adapter.Adapter, bool) { return base, name == "fake" }
+	f.env.Account = func(adapter.Adapter, conv.Conversation) ([]string, error) { return nil, nil }
+	if err := agents.RunPane(context.Background(), f.env, "C1"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(f.log)
+	if len(f.argvs(t)) != 1 || strings.Contains(string(b), "FAKE_HOME=") {
+		t.Fatalf("main inherited the account variable:\n%s", b)
+	}
+}
