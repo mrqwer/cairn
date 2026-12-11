@@ -68,7 +68,7 @@ func SuggestName(prompt string) (name, purpose string) {
 
 // FirstPrompt returns the first user prompt of a JSONL transcript. It is
 // tolerant: unparsable lines are skipped, a message may be {"role","content"}
-// or {"type":"user","message":{...}}, content a string or a list of text
+// or {"type":"user","message":{...}} (claude) or {"payload":{...}} (codex), content a string or a list of text
 // parts, and tool wrappers ("<command-name>...") are not prompts.
 func FirstPrompt(path string) (string, error) {
 	f, err := os.Open(path)
@@ -83,14 +83,17 @@ func FirstPrompt(path string) (string, error) {
 		if json.Unmarshal(sc.Bytes(), &m) != nil {
 			continue
 		}
-		if inner, ok := m["message"].(map[string]any); ok {
-			m = inner
+		for _, k := range []string{"message", "payload"} { // claude, codex
+			if inner, ok := m[k].(map[string]any); ok {
+				m = inner
+			}
 		}
 		if role, _ := m["role"].(string); role != "user" {
 			continue
 		}
 		text := strings.TrimSpace(contentText(m["content"]))
-		if text == "" || strings.HasPrefix(text, "<") {
+		// codex injects AGENTS.md as the first user message
+		if text == "" || strings.HasPrefix(text, "<") || strings.HasPrefix(text, "# AGENTS.md instructions") {
 			continue
 		}
 		return text, nil
@@ -109,7 +112,7 @@ func contentText(v any) string {
 		var parts []string
 		for _, p := range c {
 			if m, ok := p.(map[string]any); ok {
-				if t, ok := m["text"].(string); ok && (m["type"] == nil || m["type"] == "text") {
+				if t, ok := m["text"].(string); ok && (m["type"] == nil || m["type"] == "text" || m["type"] == "input_text") {
 					parts = append(parts, t)
 				}
 			}
