@@ -35,6 +35,11 @@ const (
 	StatusArchived = "archived"
 
 	DefaultSize = 50
+
+	// Drift policies (spec §7): what plan does with windows and panes made
+	// by hand in a managed session. "" means report. enforce is not built.
+	DriftReport = "report"
+	DriftIgnore = "ignore"
 )
 
 // Pane is one tmux pane inside a window.
@@ -66,6 +71,7 @@ type Project struct {
 	Session string        `toml:"session"`
 	Status  string        `toml:"status"`
 	Tags    []string      `toml:"tags"`
+	Drift   string        `toml:"drift"`
 	Windows []Window      `toml:"windows"`
 	Agents  ProjectAgents `toml:"agents"`
 }

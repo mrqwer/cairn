@@ -87,7 +87,10 @@ func (w DesiredWindow) pane(k string) (DesiredPane, bool) {
 type DesiredProject struct {
 	ID, Session, Root string
 	RootMissing       bool
-	Windows           []DesiredWindow
+	// Drift is false when the project's drift policy is ignore: windows
+	// and panes made by hand are then not reported.
+	Drift   bool
+	Windows []DesiredWindow
 }
 
 // window returns the window with config key k.

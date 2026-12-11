@@ -32,6 +32,8 @@ func TestValidateErrors(t *testing.T) {
 		{"missing split", func(p *workspace.Project) { p.Windows[0].Panes[1].Split = "" }, "windows[0].panes[1].split"},
 		{"bad role", func(p *workspace.Project) { p.Windows[0].Panes[0].Role = "x" }, "windows[0].panes[0].role"},
 		{"bad status", func(p *workspace.Project) { p.Status = "x" }, "status"},
+		{"bad drift", func(p *workspace.Project) { p.Drift = "x" }, "drift"},
+		{"drift enforce is not built", func(p *workspace.Project) { p.Drift = "enforce" }, "drift"},
 		{"empty run", func(p *workspace.Project) { p.Windows[0].Panes[0].Run = []string{"a", ""} }, "windows[0].panes[0].run[1]"},
 		{"no windows", func(p *workspace.Project) { p.Windows = nil }, "windows"},
 	}

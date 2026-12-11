@@ -414,7 +414,7 @@ func TestApplyUnmanagedPaneSkipsLayout(t *testing.T) {
 	w.panes[1] = &fPane{id: "%99", pid: 999, cmd: "sh"} // the user's pane replaces the shell pane
 	w.layout = ""
 	ops := f.plan(t, []workspace.Project{demo}, Options{Prune: true})
-	if got := kinds(ops); got != "demo:create-pane:code:demo/code/2 demo:skip-layout:code" {
+	if got := kinds(ops); got != "demo:report-drift:code demo:create-pane:code:demo/code/2 demo:skip-layout:code" {
 		t.Fatalf("ops %s", got)
 	}
 	f.calls = nil
@@ -738,7 +738,7 @@ func TestApplyCreatePaneFallbackPrefersManagedPane(t *testing.T) {
 	shell := w.panes[1]
 	w.panes = []*fPane{shell, {id: "%99", pid: 999, cmd: "sh"}} // pane 1 gone, a user pane after pane 2
 	ops := f.plan(t, []workspace.Project{demo}, Options{})
-	if got := kinds(ops); got != "demo:create-pane:code:demo/code/1 demo:skip-layout:code" {
+	if got := kinds(ops); got != "demo:report-drift:code demo:create-pane:code:demo/code/1 demo:skip-layout:code" {
 		t.Fatalf("ops %s", got)
 	}
 	mustApply(t, f, []workspace.Project{demo}, ops)

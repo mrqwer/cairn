@@ -3,6 +3,7 @@ package reconcile
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/mrqwer/cairn/internal/tmux"
@@ -22,11 +23,15 @@ const (
 	// agent panes, matched by their @cairn_agent identity, carry the key of
 	// their conversation's position, and moves an unmatched pane off a
 	// configured key (to "<window>/orphan-<n>").
-	KindRekeyPanes      = "rekey-panes"
-	KindKillWindow      = "kill-window"
-	KindKillPane        = "kill-pane"
-	KindReportExtra     = "report-extra"
-	KindReportDead      = "report-dead"
+	KindRekeyPanes  = "rekey-panes"
+	KindKillWindow  = "kill-window"
+	KindKillPane    = "kill-pane"
+	KindReportExtra = "report-extra"
+	KindReportDead  = "report-dead"
+	// KindReportDrift is a window, or a pane of a managed window, made by
+	// hand in a managed session (no cairn marker). cairn capture adds it
+	// to the config; drift = "ignore" in the project hides it.
+	KindReportDrift     = "report-drift"
 	KindSkipMissingRoot = "skip-missing-root"
 	KindSkipNameClash   = "skip-name-clash"
 	KindSkipLayout      = "skip-layout"
@@ -52,7 +57,7 @@ type Op struct {
 // IsNote reports whether the op only reports something.
 func (o Op) IsNote() bool {
 	switch o.Kind {
-	case KindReportExtra, KindReportDead, KindSkipMissingRoot, KindSkipNameClash, KindSkipLayout, KindSkipInvalid, KindNoteMissingCwd:
+	case KindReportExtra, KindReportDead, KindReportDrift, KindSkipMissingRoot, KindSkipNameClash, KindSkipLayout, KindSkipInvalid, KindNoteMissingCwd:
 		return true
 	}
 	return false
@@ -91,6 +96,7 @@ func planProject(p workspace.Project, snap tmux.Snapshot, opts Options) []Op {
 		return []Op{{Kind: KindSkipInvalid, Project: p.ID, Detail: err.Error()}}
 	}
 	d := Desired(p, NewSize, opts.RootExists)
+	d.Drift = p.Drift != workspace.DriftIgnore
 	if d.RootMissing {
 		return []Op{{Kind: KindSkipMissingRoot, Project: d.ID, Target: d.Root,
 			Detail: fmt.Sprintf("root %s does not exist", d.Root)}}
@@ -128,8 +134,12 @@ func planProject(p workspace.Project, snap tmux.Snapshot, opts Options) []Op {
 	windows := map[string]tmux.Window{}
 	var extras []tmux.Window
 	for _, w := range sess.Windows {
+		if w.Key == "" && d.Drift {
+			ops = append(ops, Op{Kind: KindReportDrift, Project: d.ID, Target: w.ID,
+				Detail: fmt.Sprintf("window %s (%s) was made by hand and is not in the config; keep it: cairn capture %s", quoteName(w.Name), w.ID, d.ID)})
+		}
 		if !strings.HasPrefix(w.Key, prefix) {
-			continue // unmanaged or another project's window: ignored
+			continue // unmanaged or another project's window: never touched
 		}
 		k := strings.TrimPrefix(w.Key, prefix)
 		if _, configured := d.window(k); !configured {
@@ -226,6 +236,10 @@ func planWindow(d DesiredProject, dw DesiredWindow, tw tmux.Window, opts Options
 	for _, tp := range tw.Panes {
 		if !strings.HasPrefix(tp.Key, prefix) {
 			foreign = true // the user's own pane (or another window's marker): left alone
+		}
+		if tp.Key == "" && d.Drift {
+			ops = append(ops, Op{Kind: KindReportDrift, Project: d.ID, Target: tp.ID, WindowKey: dw.Key,
+				Detail: fmt.Sprintf("pane %s in window %s was made by hand and is not in the config; keep it: cairn capture %s", tp.ID, dw.FullKey(), d.ID)})
 		}
 	}
 	if rekey {
@@ -363,6 +377,10 @@ func windowPrunable(w tmux.Window, opts Options) bool {
 	}
 	return true
 }
+
+// quoteName quotes a tmux name for a plan line, control characters
+// escaped.
+func quoteName(s string) string { return strconv.Quote(s) }
 
 // validate checks the precondition of Plan and Apply: a defaulted, valid
 // project (at least one window, each with at least one pane, a valid split

@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -109,12 +110,14 @@ func driftResult(ps []workspace.Project, snap tmux.Snapshot, haveTmux bool, root
 	if !haveTmux {
 		return doctor.Result{Status: doctor.Unknown, Evidence: "tmux is missing, nothing to compare"}
 	}
-	drifting, attention := map[string]bool{}, map[string]bool{}
+	drifting, attention, byHand := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	orphans := 0
 	for _, op := range reconcile.Plan(ps, snap, reconcile.Options{RootExists: rootExists}) {
 		switch {
 		case op.Kind == reconcile.KindReportExtra && op.Agent != "":
 			orphans++
+		case op.Kind == reconcile.KindReportDrift:
+			byHand[op.Project] = true
 		case !op.IsNote():
 			drifting[op.Project] = true
 		case op.Kind == reconcile.KindSkipNameClash || op.Kind == reconcile.KindSkipLayout:
@@ -133,6 +136,22 @@ func driftResult(ps []workspace.Project, snap tmux.Snapshot, haveTmux bool, root
 		evidence = append(evidence, fmt.Sprintf("%d %s attention: cairn plan", n, plural(n, "project needs", "projects need")))
 		if len(fix) == 0 {
 			fix = append(fix, "cairn plan")
+		}
+	}
+	if n := len(byHand); n > 0 {
+		ids := make([]string, 0, n)
+		for id := range byHand {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		evidence = append(evidence, fmt.Sprintf("%d %s windows or panes made by hand that are not in the config (%s)",
+			n, plural(n, "project has", "projects have"), strings.Join(ids, ", ")))
+		if len(fix) == 0 {
+			target := "<project>"
+			if n == 1 {
+				target = ids[0]
+			}
+			fix = append(fix, fmt.Sprintf("cairn capture %s to see them, cairn capture %s --write to keep them", target, target))
 		}
 	}
 	if orphans > 0 {
