@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+
+	"github.com/mrqwer/cairn/internal/host/wip"
 )
 
 // wipEnv isolates HOME, XDG and git config, writes a config whose WIP root
@@ -238,5 +240,53 @@ func TestRestoreWorktreeRefusesUnsavedThenDisplaces(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(matches[0]); string(b) != "TOKEN=current\n" {
 		t.Fatalf("displaced copy %q", b)
+	}
+}
+
+// Overlapping WIP runs would each load-modify-save the state: a run that
+// finds the lock held is skipped, and restore --worktree refuses.
+func TestWipRunSkipsWhileAnotherHoldsTheLock(t *testing.T) {
+	repo := wipEnv(t)
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("dirty\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runHost(t, "", "host", "wip-snapshot", "--run"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	out, err := runHost(t, "", "wip", "list", repo, "--json")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var js []struct {
+		Snapshots []struct{ ID string } `json:"snapshots"`
+	}
+	if err := json.Unmarshal([]byte(out), &js); err != nil || len(js) != 1 || len(js[0].Snapshots) == 0 {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	snaps := js[0].Snapshots
+	statePath := filepath.Join(os.Getenv("XDG_STATE_HOME"), "cairn", "wip", "state.json")
+	before, _ := os.ReadFile(statePath)
+
+	unlock, busy, err := wip.Lock(filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "cairn"))
+	if err != nil || busy {
+		t.Fatalf("lock: busy=%v %v", busy, err)
+	}
+	defer unlock()
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("dirtier\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runHost(t, "", "host", "wip-snapshot", "--run")
+	if err != nil || !strings.Contains(out, "skipped: another WIP run is in progress") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if after, _ := os.ReadFile(statePath); string(after) != string(before) {
+		t.Fatal("state written while the lock was held")
+	}
+	if out, err := runHost(t, "", "wip", "restore", snaps[0].ID, "a.txt", "--worktree", "--yes", "--repo", repo); err == nil ||
+		!strings.Contains(err.Error(), "another WIP run is in progress") {
+		t.Fatalf("restore --worktree ran under the lock: %v\n%s", err, out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, "a.txt")); string(b) != "dirtier\n" {
+		t.Fatalf("working tree changed: %q", b)
 	}
 }

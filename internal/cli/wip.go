@@ -227,6 +227,14 @@ func newWipRestoreCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			unlock, busy, err := wip.Lock(dirs.Runtime)
+			if err != nil {
+				return err
+			}
+			if busy {
+				return fmt.Errorf("%w; try again in a moment (the snapshot before the restore needs it)", wip.ErrBusy)
+			}
+			defer unlock()
 			statePath := wip.StatePath(dirs.State)
 			st, err := wip.LoadState(wipFS, statePath)
 			if err != nil {
@@ -340,6 +348,19 @@ func newWipSnapshotCmd() *cobra.Command {
 				}
 				cmd.Printf("%d repos under %s; dry run, nothing written: pass --run to snapshot\n", len(repos), strings.Join(roots, ", "))
 				return nil
+			}
+			unlock, busy, err := wip.Lock(dirs.Runtime)
+			if err != nil {
+				return err
+			}
+			if busy {
+				cmd.Printf("skipped: %v\n", wip.ErrBusy)
+				return nil
+			}
+			defer unlock()
+			// Reload under the lock: the run that held it may have saved.
+			if st, err = wip.LoadState(wipFS, statePath); err != nil {
+				return err
 			}
 			log := events.Log{Root: wipFS, Path: units.UserEventsPath(dirs)}
 			save := func() error { return st.Save(wipFS, statePath) }

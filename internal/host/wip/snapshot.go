@@ -15,8 +15,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/events"
@@ -819,6 +822,34 @@ func refspecMatchesWIP(spec string) bool {
 	}
 	return strings.HasPrefix(src, "refs/wip/")
 }
+
+// Lock takes the WIP job lock in runtimeDir without waiting, so the timer,
+// a manual run and the snapshot before a worktree restore never
+// load-modify-save the state at once. busy is true when another run holds
+// it.
+func Lock(runtimeDir string) (unlock func(), busy bool, err error) {
+	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
+		return nil, false, err
+	}
+	f, err := os.OpenFile(filepath.Join(runtimeDir, "wip.lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = f.Close()
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return nil, true, nil
+		}
+		return nil, false, err
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() })
+	}, false, nil
+}
+
+// ErrBusy is returned when another WIP run holds the lock.
+var ErrBusy = errors.New("another WIP run is in progress")
 
 // RunDeadline bounds a whole run, below the service's TimeoutStartSec
 // (10min), so the job ends on its own and saves what it did.
