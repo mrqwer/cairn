@@ -87,8 +87,3 @@ func ProjectRoots(dirs xdg.Dirs) []string {
 	}
 	return roots
 }
-
-// UserActions is Actions with the roots resolved from c and the workspace.
-func UserActions(c config.WIP, self, userUnitDir string, dirs xdg.Dirs) []plan.Action {
-	return Actions(c, self, userUnitDir, len(Roots(c, dirs.Home, ProjectRoots(dirs))) > 0)
-}

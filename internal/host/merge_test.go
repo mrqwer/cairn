@@ -101,7 +101,7 @@ func TestUserActionsMergeBackup(t *testing.T) {
 	}
 	cfg.Host.Backup.Targets = []config.BackupTarget{{Name: "usb", Kind: "mirror", URL: "path:/run/media/$USER/usb"}}
 	dirs := xdg.Dirs{Home: "/home/u", Config: "/home/u/.config/cairn", State: "/home/u/.local/state/cairn"}
-	acts, err := host.UserActions(cfg, detect.System{}, mergeSelf, "/home/u/.config/systemd/user", dirs)
+	acts, err := host.UserActions(cfg, detect.System{}, mergeSelf, "/home/u/.config/systemd/user", dirs, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestUserActionsMergeBackup(t *testing.T) {
 		t.Fatalf("order: file %d reload %d enable %d", file, reload, enable)
 	}
 	cfg.Host.Backup.Targets = nil
-	acts, err = host.UserActions(cfg, detect.System{}, mergeSelf, "/home/u/.config/systemd/user", dirs)
+	acts, err = host.UserActions(cfg, detect.System{}, mergeSelf, "/home/u/.config/systemd/user", dirs, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/detect"
 	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/inventory"
 	"github.com/mrqwer/cairn/internal/plan"
 )
 
@@ -176,6 +178,81 @@ func TestHostPlanAndApplyPrintSleepBlockers(t *testing.T) {
 		out, err := runHost(t, "", args...)
 		if err != nil || !strings.Contains(out, want) || !strings.Contains(out, "until: Running kernel matches installed modules — reboot") {
 			t.Fatalf("%v: err=%v\n%s", args, err, out)
+		}
+	}
+}
+
+func TestPlanJSONGroupsHygienePolicies(t *testing.T) {
+	_, _ = wireEnv(t)
+	unit := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "systemd/user")
+	file := func(name, policy string) plan.Action {
+		return plan.Action{Kind: plan.WriteFile, Path: filepath.Join(unit, name), Content: []byte("[Unit]\n"), Policy: policy}
+	}
+	hostDesired = func(context.Context, *config.Config, detect.System, string) ([]plan.Action, error) {
+		return []plan.Action{
+			file("cairn-host-notify.path", "sleep"), file("cairn-disk-clean.timer", "disk"),
+			file("cairn-backup-t-a.timer", "backup"), file("cairn-disk-watch.timer", "disk"),
+			file("cairn-wip.timer", "wip"), file("cairn-backup-verify.timer", "backup"),
+		}, nil
+	}
+	withRootBuilder(t,
+		plan.Action{Kind: plan.WriteFile, Path: "/etc/systemd/journald.conf.d/50-cairn.conf", Content: []byte("x\n"), NeedsRoot: true, Policy: "disk"},
+		plan.Action{Kind: plan.WriteFile, Path: "/etc/systemd/sleep.conf.d/50-cairn.conf", Content: []byte("x\n"), NeedsRoot: true, Policy: "sleep"},
+		plan.Action{Kind: plan.EnableUnit, Unit: "paccache.timer", NeedsRoot: true, Policy: "disk"},
+	)
+	out, err := runHost(t, "", "host", "plan", "--json")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var got struct {
+		Actions, Root []map[string]any
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	policies := func(acts []map[string]any) string {
+		var ps []string
+		for _, a := range acts {
+			p, ok := a["policy"].(string)
+			if !ok {
+				t.Fatalf("action without policy: %v", a)
+			}
+			ps = append(ps, p)
+		}
+		return strings.Join(ps, " ")
+	}
+	if p := policies(got.Actions); p != "sleep disk disk backup backup wip" {
+		t.Errorf("user actions grouped as %q", p)
+	}
+	if p := policies(got.Root); p != "disk disk sleep" {
+		t.Errorf("root actions grouped as %q", p)
+	}
+}
+
+// Apply removes the units of a backup target that is no longer configured:
+// what the user inventory records but the policies no longer produce.
+func TestHostPlanRemovesStaleBackupUnits(t *testing.T) {
+	root, _ := wireEnv(t)
+	withRootBuilder(t)
+	hostDesired = func(context.Context, *config.Config, detect.System, string) ([]plan.Action, error) { return nil, nil }
+	unit := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "systemd/user/cairn-backup-t-old.timer")
+	body := []byte("[Timer]\n")
+	if err := root.WriteAtomic(unit, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inv := &inventory.Inventory{}
+	inv.Upsert(inventory.Entry{Path: unit, Policy: "backup", Class: inventory.DropIn, SHA256: fsx.SHA256(body)})
+	inv.Upsert(inventory.Entry{Path: "user-unit:cairn-backup-t-old.timer", Policy: "backup", Class: inventory.UnitEnable, Previous: "disabled"})
+	if err := inv.Save(root, filepath.Join(os.Getenv("XDG_STATE_HOME"), "cairn/host/managed.json")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runHost(t, "", "host", "plan")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"DisableUnit  cairn-backup-t-old.timer (user)", "RemoveFile   " + unit} {
+		if !strings.Contains(out, want) {
+			t.Errorf("plan lacks %q:\n%s", want, out)
 		}
 	}
 }

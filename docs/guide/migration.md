@@ -152,10 +152,10 @@ while. Your old script stays on disk until you no longer want it.
 | Old (hand-made) | cairn | Line for `~/.tmux.conf` |
 |---|---|---|
 | Alt-p: fzf project switcher script | Workspaces screen; `o` opens and switches | `bind -n M-p display-popup -E -w 85% -h 85% "cairn ui --screen workspaces"` |
-| Alt-n: open the project's note | Knowledge screen (no per-project note command yet) | `bind -n M-n display-popup -E -w 85% -h 85% -d "#{pane_current_path}" "cairn ui --screen knowledge"` |
+| Alt-n: open the project's note | Knowledge screen; inside Neovim, `:Cairn note` opens the note anchored to the current file (see `docs/guide/nvim.md`) | `bind -n M-n display-popup -E -w 85% -h 85% -d "#{pane_current_path}" "cairn ui --screen knowledge"` |
 | Alt-u / Alt-c / Alt-i: a session per AI tool and project | a new conversation in this project's `agents` window | `bind -n M-u run-shell -b -c "#{pane_current_path}" "cairn agents new claude --now"` (same with `codex` on M-c, `agy` on M-i) |
 | Alt-f: cross-tool session picker script | Tasks screen, Conversations tab (`/` filters, `R` resumes); or `cairn agents find` | `bind -n M-f display-popup -E -w 90% -h 85% "cairn ui --screen tasks"` |
-| Alt-q: usage report script | `cairn agents usage` (tokens and estimated cost; no quota view yet) | `bind -n M-q display-popup -E -w 70% -h 60% "cairn agents usage --by project \| less -R"` |
+| Alt-q: usage report script | `cairn agents usage` (tokens and estimated cost) and `cairn agents quota` (plan limits as the tool last wrote them; codex only, others show unknown) | `bind -n M-q display-popup -E -w 70% -h 60% "cairn agents usage --by project \| less -R"` |
 | status-right usage script | who is waiting or working | `set -g status-right "#(cairn status --tmux) "` |
 | (none) | the whole terminal UI | the line `cairn ui --tmux-binding` prints |
 | Alt-g lazygit, Alt-t scratch shell, Alt-l pane to lnav, C-g pane history search, vim-tmux-navigator | no cairn equivalent | keep as they are |
@@ -172,16 +172,34 @@ re-add your old line.
 
 ## 8. Host module, optional (live: system files through sudo)
 
-Sleep and hibernate settings as drop-in files, each marked as cairn's. Opt-in: nothing happens
-until you apply.
+Sleep and hibernate settings, disk limits and cleanup, backups and WIP snapshots of uncommitted
+work, all as files cairn marks as its own. Opt-in: nothing happens until you apply. Settings
+and examples: `docs/guide/host.md`.
 
 ```
 cairn host plan                      # every file it would write, user-level and needs-root
 cairn host apply                     # asks, then runs the root part through sudo once
 ```
 
+`disk-clean`, `disk-watch`, `backup run` and `backup verify` print their plan first; add `--run`
+to act now (the timers pass it themselves):
+
+```
+cairn host disk-clean                # what the cache, container and trash cleanup would free
+cairn host disk-watch                # free space on each real filesystem
+cairn host backup init <name>        # after adding a [[host.backup.target]]: password and repository
+cairn host backup run                # what each target would back up
+cairn host backup verify             # the check and sample restore that would run
+cairn wip list                       # WIP snapshots of the current repository
+cairn wip restore <id>               # a snapshot into a new branch
+```
+
+If you had a hand-made backup timer or cron job, keep it until `cairn doctor host` shows a
+successful backup and verification for the target that replaces it, then remove yours.
+
 **Check:** `cairn doctor host`.
-**Undo:** `cairn host uninstall` (removes everything it manages and restores what it replaced).
+**Undo:** `cairn host uninstall` (removes everything it manages and restores what it replaced;
+`refs/wip/*`, backup repositories and mirrors stay).
 
 ## 9. Retire tmux-resurrect and tmux-continuum, last (live: your tmux.conf and scripts)
 

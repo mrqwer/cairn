@@ -35,7 +35,7 @@ func TestUserActionsMergeWIP(t *testing.T) {
 		}
 		return
 	}
-	acts, err := host.UserActions(cfg, detect.System{}, mergeSelf, unitDir, dirs)
+	acts, err := host.UserActions(cfg, detect.System{}, mergeSelf, unitDir, dirs, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,12 +43,21 @@ func TestUserActionsMergeWIP(t *testing.T) {
 		t.Fatalf("WIP units without roots: %d %d %d", s, tm, e)
 	}
 	cfg.Host.WIP.Roots = []string{"~/code"}
-	acts, err = host.UserActions(cfg, detect.System{}, mergeSelf, unitDir, dirs)
+	acts, err = host.UserActions(cfg, detect.System{}, mergeSelf, unitDir, dirs, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s, tm, e, reload := find(acts)
 	if s < 0 || tm < 0 || e < 0 || (reload >= 0 && (s > reload || tm > reload || e < reload)) {
 		t.Fatalf("service %d timer %d enable %d reload %d", s, tm, e, reload)
+	}
+	// Empty roots: the workspace project roots the caller passes.
+	cfg.Host.WIP.Roots = nil
+	acts, err = host.UserActions(cfg, detect.System{}, mergeSelf, unitDir, dirs, []string{filepath.Join(base, "projects")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, tm, e, _ := find(acts); s < 0 || tm < 0 || e < 0 {
+		t.Fatalf("WIP units missing with project roots: %d %d %d", s, tm, e)
 	}
 }

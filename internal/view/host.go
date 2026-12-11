@@ -19,10 +19,12 @@ type HostPlanJSON struct {
 	Stale    bool             `json:"stale"`
 }
 
-// HostActionJSON is one host action. Content is the file body cairn would
+// HostActionJSON is one host action with its policy (sleep, gpu, disk,
+// backup, wip; empty for a daemon-reload). Content is the file body cairn would
 // write, redacted; Pending is false for an action already in place.
 type HostActionJSON struct {
 	Kind      string `json:"kind"`
+	Policy    string `json:"policy"`
 	Path      string `json:"path"`
 	Unit      string `json:"unit"`
 	Key       string `json:"key"`
@@ -39,7 +41,7 @@ func HostActions(acts []plan.Action) []HostActionJSON {
 	out := []HostActionJSON{}
 	for _, a := range acts {
 		out = append(out, HostActionJSON{
-			Kind: ui.SafeLine(string(a.Kind)), Path: ui.SafeLine(a.Path), Unit: ui.SafeLine(a.Unit), Key: ui.SafeLine(a.Key), Value: Safe(a.Value),
+			Kind: ui.SafeLine(string(a.Kind)), Policy: ui.SafeLine(a.Policy), Path: ui.SafeLine(a.Path), Unit: ui.SafeLine(a.Unit), Key: ui.SafeLine(a.Key), Value: Safe(a.Value),
 			Content: index.Redact(ui.SafeText(string(a.Content))), Reason: Safe(a.Reason),
 			NeedsRoot: a.NeedsRoot, Pending: a.State != plan.Unchanged,
 		})

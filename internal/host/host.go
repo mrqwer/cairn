@@ -81,17 +81,18 @@ func DesiredActions(cfg *config.Config, sys detect.System, self string, vendorNv
 // UserActions returns the user-level actions of the apply plan: the sleep
 // policy's user actions with the disk and backup unit files inserted before
 // the user daemon-reload, and their enables after the sleep ones. Backup
-// destinations expand $USER from the environment.
-func UserActions(cfg *config.Config, sys detect.System, self, userUnitDir string, dirs xdg.Dirs) ([]plan.Action, error) {
+// destinations expand $USER from the environment. projectRoots are the
+// workspace project roots: what empty backup and WIP roots stand for.
+func UserActions(cfg *config.Config, sys detect.System, self, userUnitDir string, dirs xdg.Dirs, projectRoots []string) ([]plan.Action, error) {
 	diskActs, err := disk.UserActions(cfg.Host.Disk, self, userUnitDir, dirs)
 	if err != nil {
 		return nil, err
 	}
-	diskActs = append(diskActs, wip.UserActions(cfg.Host.WIP, self, userUnitDir, dirs)...)
+	diskActs = append(diskActs, wip.Actions(cfg.Host.WIP, self, userUnitDir, len(wip.Roots(cfg.Host.WIP, dirs.Home, projectRoots)) > 0)...)
 	b := cfg.Host.Backup
 	var targets []backup.Target
 	for _, t := range b.Targets {
-		tg, err := backup.Resolve(t, b, dirs.Home, os.Getenv("USER"), nil)
+		tg, err := backup.Resolve(t, b, dirs.Home, os.Getenv("USER"), projectRoots)
 		if err != nil {
 			return nil, err
 		}

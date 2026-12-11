@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/detect"
@@ -116,11 +117,11 @@ func (rt *roundTrip) userActs(mode string, userEnv plan.Env) []plan.Action {
 	if mode == plan.ModeUninstall {
 		return UninstallPlan(nil, userEnv.UserInv).Actions
 	}
-	acts, err := UserActions(rt.cfg, rt.sys, e2eSelf, e2eUnitDir, xdg.Dirs{Home: "/home/u", Config: "/config/cairn", State: "/state/cairn"})
+	acts, err := UserActions(rt.cfg, rt.sys, e2eSelf, e2eUnitDir, xdg.Dirs{Home: "/home/u", Config: "/config/cairn", State: "/state/cairn"}, nil)
 	if err != nil {
 		rt.t.Fatal(err)
 	}
-	return acts
+	return WithStale(acts, userEnv.UserInv)
 }
 
 // plan returns the pending actions of both sides, as `cairn host plan` sees
@@ -358,5 +359,239 @@ func TestApplyBothRejectsInvalidRootPreview(t *testing.T) {
 	req.Host.Sleep.Lid = "explode"
 	if err := ApplyBoth(context.Background(), u, plan.Plan{}, userEnv, req, false, priv); err == nil || called {
 		t.Fatalf("invalid request accepted: %v", err)
+	}
+}
+
+// hygiene configures rt with the §10 example: two backup targets (an SFTP
+// snapshot and a mirror on a removable disk), WIP roots, one tmp rule and
+// pacman-contrib's paccache.timer in the state paccachePrev.
+func (rt *roundTrip) hygiene(paccachePrev string) {
+	rt.t.Helper()
+	rt.t.Setenv("USER", "u")
+	rt.cfg.Host.Disk.Tmp = []config.TmpDir{{Path: "~/tmp", Age: config.Duration{Duration: 7 * 24 * time.Hour}}}
+	rt.cfg.Host.Backup.Targets = []config.BackupTarget{
+		{Name: "server", Kind: "snapshot", URL: "sftp:backup@server:/srv/restic/laptop"},
+		{Name: "usb-disk", Kind: "mirror", URL: "path:/run/media/$USER/backup/laptop", Roots: []string{"~/projects", "~/DevLog"}},
+	}
+	rt.cfg.Host.WIP.Roots = []string{"~/projects", "~/DevLog"}
+	if err := rt.sysRoot.WriteAtomic("/usr/lib/systemd/system/paccache.timer", []byte("[Timer]\n"), 0o644); err != nil {
+		rt.t.Fatal(err)
+	}
+	r := rt.runner.Responses
+	r["systemctl is-enabled paccache.timer"] = execx.Response{Out: []byte(paccachePrev + "\n")}
+	if paccachePrev == "disabled" {
+		r["systemctl is-enabled paccache.timer"] = execx.Response{Out: []byte("disabled\n"), Err: errExit1}
+	}
+	r["systemctl enable paccache.timer"] = execx.Response{}
+	r["systemctl disable paccache.timer"] = execx.Response{}
+	for _, u := range hygieneUnits {
+		r["systemctl --user is-enabled "+u] = execx.Response{Out: []byte("disabled\n"), Err: errExit1}
+		r["systemctl --user enable "+u] = execx.Response{}
+		r["systemctl --user disable "+u] = execx.Response{}
+	}
+}
+
+var hygieneUnits = []string{
+	"cairn-backup-t-server.timer", "cairn-backup-t-usb-disk.timer", "cairn-backup-m-usb-disk.service",
+	"cairn-backup-verify.timer", "cairn-wip.timer",
+}
+
+var (
+	hygieneRootFiles = []string{
+		"/etc/systemd/journald.conf.d/50-cairn.conf",
+		"/etc/systemd/coredump.conf.d/50-cairn.conf",
+		"/etc/systemd/system/paccache.service.d/50-cairn.conf",
+	}
+	hygieneUserFiles = []string{
+		"/config/user-tmpfiles.d/cairn.conf",
+		e2eUnitDir + "/cairn-disk-clean.service", e2eUnitDir + "/cairn-disk-clean.timer",
+		e2eUnitDir + "/cairn-disk-watch.service", e2eUnitDir + "/cairn-disk-watch.timer",
+		e2eUnitDir + "/cairn-backup-t-server.service", e2eUnitDir + "/cairn-backup-t-server.timer",
+		e2eUnitDir + "/cairn-backup-t-usb-disk.service", e2eUnitDir + "/cairn-backup-t-usb-disk.timer",
+		e2eUnitDir + "/cairn-backup-m-usb-disk.service",
+		e2eUnitDir + "/cairn-backup-verify.service", e2eUnitDir + "/cairn-backup-verify.timer",
+		e2eUnitDir + "/cairn-wip.service", e2eUnitDir + "/cairn-wip.timer",
+	}
+	// Data cairn's jobs own: uninstall must never touch it.
+	hygieneData = map[string]string{
+		"/home/u/projects/app/.git/refs/wip/main/master": "0123456789abcdef0123456789abcdef01234567\n",
+		"/run/media/u/backup/laptop/home/u/projects/a":   "mirrored\n",
+		"/home/u/restic-repo/config":                     "restic repo\n",
+		"/state/cairn/host/events.jsonl":                 "{\"kind\":\"backup.run\"}\n",
+		"/state/cairn/host/backup-verify.json":           "{}\n",
+		"/state/cairn/wip/state.json":                    "{}\n",
+		"/state/cairn/host/disk-watch.json":              "{}\n",
+	}
+)
+
+func (rt *roundTrip) called(cmd string) bool {
+	return slices.ContainsFunc(rt.runner.Calls, func(c []string) bool { return strings.Join(c, " ") == cmd })
+}
+
+func hygienePolicy(p string) bool { return p == "disk" || p == "backup" || p == "wip" }
+
+func TestApplyUninstallRoundTripHygiene(t *testing.T) {
+	rt := newRoundTrip(t)
+	rt.hygiene("disabled")
+	for p, c := range hygieneData {
+		if err := rt.usrRoot.WriteAtomic(p, []byte(c), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rt.run(plan.ModeApply)
+	for _, p := range hygieneRootFiles {
+		if !rt.sysRoot.Exists(p) {
+			t.Errorf("%s not written", p)
+		}
+	}
+	for _, p := range hygieneUserFiles {
+		if !rt.usrRoot.Exists(p) {
+			t.Errorf("%s not written", p)
+		}
+	}
+	if !rt.called("systemctl enable paccache.timer") {
+		t.Error("paccache.timer not enabled")
+	}
+	for _, u := range hygieneUnits {
+		if !rt.called("systemctl --user enable " + u) {
+			t.Errorf("%s not enabled", u)
+		}
+	}
+	if again, _ := rt.plan(plan.ModeApply); len(again) != 0 {
+		t.Fatalf("plan after apply not empty: %v", again)
+	}
+
+	rt.runner.Calls = nil
+	rt.run(plan.ModeUninstall)
+	for _, p := range hygieneRootFiles {
+		if rt.sysRoot.Exists(p) {
+			t.Errorf("%s left after uninstall", p)
+		}
+	}
+	for _, p := range hygieneUserFiles {
+		if rt.usrRoot.Exists(p) {
+			t.Errorf("%s left after uninstall", p)
+		}
+	}
+	if !rt.called("systemctl disable paccache.timer") {
+		t.Errorf("paccache.timer not disabled: %q", rt.runner.Calls)
+	}
+	for _, u := range hygieneUnits {
+		if !rt.called("systemctl --user disable " + u) {
+			t.Errorf("%s not disabled", u)
+		}
+	}
+	for p, c := range hygieneData {
+		if b, err := rt.usrRoot.ReadFile(p); err != nil || string(b) != c {
+			t.Errorf("%s touched by uninstall: %q %v", p, b, err)
+		}
+	}
+
+	after, _ := rt.plan(plan.ModeApply)
+	pending := map[string]bool{}
+	for _, a := range after {
+		if hygienePolicy(a.Policy) {
+			pending[a.Path+a.Unit] = true
+		}
+	}
+	for _, k := range slices.Concat(hygieneRootFiles, hygieneUserFiles, hygieneUnits, []string{"paccache.timer"}) {
+		if !pending[k] {
+			t.Errorf("%s not pending after uninstall", k)
+		}
+	}
+}
+
+func TestApplyKeepsPaccacheEnabledIfAlreadyEnabled(t *testing.T) {
+	rt := newRoundTrip(t)
+	rt.hygiene("enabled")
+	rt.run(plan.ModeApply)
+	if !rt.called("systemctl enable paccache.timer") {
+		t.Fatal("paccache.timer not enabled")
+	}
+	rt.runner.Calls = nil
+	rt.run(plan.ModeUninstall)
+	if rt.called("systemctl disable paccache.timer") {
+		t.Fatal("uninstall disabled a timer that was enabled before cairn")
+	}
+	if rt.sysRoot.Exists("/etc/systemd/system/paccache.service.d/50-cairn.conf") {
+		t.Fatal("paccache drop-in left")
+	}
+}
+
+// A backup target removed or renamed in config: the next apply disables and
+// removes its units, driven by the inventory.
+func TestApplyPrunesRemovedBackupTarget(t *testing.T) {
+	rt := newRoundTrip(t)
+	rt.hygiene("disabled")
+	rt.run(plan.ModeApply)
+
+	rt.cfg.Host.Backup.Targets = rt.cfg.Host.Backup.Targets[:1]
+	rt.cfg.Host.Backup.Targets[0].Name = "srv" // renamed
+	for _, u := range []string{"cairn-backup-t-srv.timer"} {
+		rt.runner.Responses["systemctl --user is-enabled "+u] = execx.Response{Out: []byte("disabled\n"), Err: errExit1}
+		rt.runner.Responses["systemctl --user enable "+u] = execx.Response{}
+		rt.runner.Responses["systemctl --user disable "+u] = execx.Response{}
+	}
+	gone := []string{
+		e2eUnitDir + "/cairn-backup-t-server.service", e2eUnitDir + "/cairn-backup-t-server.timer",
+		e2eUnitDir + "/cairn-backup-t-usb-disk.service", e2eUnitDir + "/cairn-backup-t-usb-disk.timer",
+		e2eUnitDir + "/cairn-backup-m-usb-disk.service",
+	}
+	pending, _ := rt.plan(plan.ModeApply)
+	var ks []string
+	for _, a := range pending {
+		ks = append(ks, key(a))
+	}
+	for _, want := range append(slices.Clone(gone), "DisableUnit cairn-backup-t-server.timer", "DisableUnit cairn-backup-m-usb-disk.service") {
+		if !slices.ContainsFunc(ks, func(k string) bool { return strings.HasSuffix(k, " "+want) }) {
+			t.Errorf("plan lacks removal of %s:\n%s", want, strings.Join(ks, "\n"))
+		}
+	}
+
+	rt.runner.Calls = nil
+	rt.run(plan.ModeApply)
+	for _, p := range gone {
+		if rt.usrRoot.Exists(p) {
+			t.Errorf("%s left after apply", p)
+		}
+	}
+	for _, u := range []string{"cairn-backup-t-server.timer", "cairn-backup-t-usb-disk.timer", "cairn-backup-m-usb-disk.service"} {
+		if !rt.called("systemctl --user disable " + u) {
+			t.Errorf("%s not disabled", u)
+		}
+	}
+	for _, p := range []string{e2eUnitDir + "/cairn-backup-t-srv.timer", e2eUnitDir + "/cairn-backup-verify.timer"} {
+		if !rt.usrRoot.Exists(p) {
+			t.Errorf("%s missing", p)
+		}
+	}
+	userEnv, _ := rt.envs()
+	for _, e := range userEnv.UserInv.Entries {
+		if strings.Contains(e.Path, "server") || strings.Contains(e.Path, "usb-disk") {
+			t.Errorf("stale inventory entry %s", e.Path)
+		}
+	}
+	if again, _ := rt.plan(plan.ModeApply); len(again) != 0 {
+		t.Fatalf("plan after prune not empty: %v", again)
+	}
+}
+
+func TestRootSideNeverSeesBackupURLs(t *testing.T) {
+	rt := newRoundTrip(t)
+	rt.hygiene("disabled")
+	_, rootEnv := rt.envs()
+	req := plan.NewRootRequest(plan.ModeApply, rt.cfg.Host)
+	if err := ApplyRootSide(context.Background(), req, rootEnv, plan.RootOptions{Yes: true, Sys: rt.sys, Self: e2eSelf, Out: &rt.ttyOut}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := rt.sysRoot.ReadFile(plan.HostConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"sftp:", "backup@server", "/run/media", "~/projects"} {
+		if strings.Contains(string(b), s) {
+			t.Fatalf("root config snapshot carries %q:\n%s", s, b)
+		}
 	}
 }

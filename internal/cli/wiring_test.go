@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -318,5 +319,42 @@ func TestPolicyAppliedCheck(t *testing.T) {
 	}
 	if r := run(); r.Status != doctor.Crit || !strings.Contains(r.Evidence, target) {
 		t.Fatalf("modified: %+v", r)
+	}
+}
+
+// cairn doctor host lists its rows by area: policy, sleep, gpu, disk,
+// backup, wip.
+func TestDoctorHostRowOrder(t *testing.T) {
+	hostTestEnv(t)
+	oldRoot, oldDet := sysRoot, detectSystem
+	t.Cleanup(func() { sysRoot, detectSystem = oldRoot, oldDet })
+	sysRoot = fsx.Root{Dir: t.TempDir()}
+	detectSystem = func(context.Context) (detect.System, error) {
+		return detect.System{GPU: "nvidia", PkgManager: "pacman"}, nil
+	}
+	checks, err := hostChecks(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := []string{"policy", "sleep", "gpu", "disk", "backup", "wip"}
+	area := func(id string) string {
+		a, _, _ := strings.Cut(strings.TrimPrefix(id, "host."), ".")
+		if a == "findings" {
+			return "sleep"
+		}
+		return a
+	}
+	var seq []string
+	for _, c := range checks {
+		a := area(c.ID())
+		if !slices.Contains(order, a) {
+			t.Fatalf("row %s has no area", c.ID())
+		}
+		if len(seq) == 0 || seq[len(seq)-1] != a {
+			seq = append(seq, a)
+		}
+	}
+	if got := strings.Join(seq, " "); got != strings.Join(order, " ") {
+		t.Fatalf("row areas in order %q, want %q", got, strings.Join(order, " "))
 	}
 }

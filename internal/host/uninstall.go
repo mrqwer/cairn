@@ -16,6 +16,32 @@ var enabledStates = []string{
 	"indirect", "generated", "transient", "masked", "masked-runtime",
 }
 
+// prunedPolicies are the user-side policies whose units and files come from
+// config that can shrink: a removed or renamed backup target, WIP turned
+// off, an emptied tmp list.
+var prunedPolicies = []string{"disk", "backup", "wip"}
+
+// WithStale returns desired preceded by the removals of what the user
+// inventory records for a pruned policy but desired no longer produces:
+// the stale units are disabled and their files removed before the new ones
+// are written, then systemd reloads. Sleep entries are never pruned here.
+func WithStale(desired []plan.Action, userInv *inventory.Inventory) []plan.Action {
+	if userInv == nil {
+		return desired
+	}
+	want := map[string]bool{}
+	for _, a := range desired {
+		want[a.Target()] = true
+	}
+	stale := &inventory.Inventory{}
+	for _, e := range userInv.Entries {
+		if slices.Contains(prunedPolicies, e.Policy) && !want[e.Path] {
+			stale.Entries = append(stale.Entries, e)
+		}
+	}
+	return append(uninstallSide(stale, false), desired...)
+}
+
 // UninstallPlan undoes what the inventories record: units cairn enabled are
 // disabled (unless they were enabled before), managed files are removed (a
 // backed-up original is restored), settings go back to their previous value,

@@ -46,6 +46,7 @@
   "actions": [
     {
       "kind": "WriteFile",
+      "policy": "",
       "path": "<TMP>/config/systemd/user/cairn-test.service",
       "unit": "",
       "key": "",
@@ -59,6 +60,7 @@
   "root": [
     {
       "kind": "WriteFile",
+      "policy": "",
       "path": "/etc/systemd/sleep.conf.d/50-cairn.conf",
       "unit": "",
       "key": "",

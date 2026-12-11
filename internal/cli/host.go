@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,7 +37,7 @@ var hostDesired = func(_ context.Context, cfg *config.Config, sys detect.System,
 	if err != nil {
 		return nil, err
 	}
-	return host.UserActions(cfg, sys, self, host.UserUnitDir(dirs), dirs)
+	return host.UserActions(cfg, sys, self, host.UserUnitDir(dirs), dirs, projectRoots(dirs))
 }
 
 // The root builder is registered here and nowhere else: it reads the system
@@ -168,6 +169,9 @@ func resolveHost(ctx context.Context, cfg *config.Config, sys detect.System, mod
 		if desired, err = hostDesired(ctx, cfg, sys, self); err != nil {
 			return nil, err
 		}
+		// Units of a removed or renamed backup target (or WIP turned off)
+		// are disabled and removed, from what the inventory records.
+		desired = host.WithStale(desired, userInv)
 	case plan.ModeUninstall:
 		desired = host.UninstallPlan(nil, userInv).Actions
 	}
@@ -263,11 +267,11 @@ func (hs *hostState) sleepBlockers(ctx context.Context) []doctor.Result {
 }
 
 // hostPlanJSON is host plan --json of hs: the host.sleep settings, both
-// sides' actions (root's as previewed here), the critical sleep checks as
-// "<title> — <fix>" and whether root's snapshot is stale.
+// sides' actions (root's as previewed here) grouped by policy, the critical
+// sleep checks as "<title> — <fix>" and whether root's snapshot is stale.
 func hostPlanJSON(ctx context.Context, hs *hostState) view.HostPlanJSON {
-	out := view.HostPlanJSON{Sleep: []view.SettingJSON{}, Actions: view.HostActions(hs.user.Actions),
-		Root: view.HostActions(hs.root.Actions), Blockers: []string{}, Stale: hs.stale}
+	out := view.HostPlanJSON{Sleep: []view.SettingJSON{}, Actions: view.HostActions(byPolicy(hs.user.Actions)),
+		Root: view.HostActions(byPolicy(hs.root.Actions)), Blockers: []string{}, Stale: hs.stale}
 	for _, k := range config.Keys() {
 		if strings.HasPrefix(k, "host.sleep.") {
 			out.Sleep = append(out.Sleep, view.Setting(hs.cfg, hs.prov, k))
@@ -278,6 +282,21 @@ func hostPlanJSON(ctx context.Context, hs *hostState) view.HostPlanJSON {
 			out.Blockers = append(out.Blockers, view.Safe(r.Title+" — "+r.Fix))
 		}
 	}
+	return out
+}
+
+// byPolicy orders acts by policy (sleep, disk, backup, wip, ...) in the
+// order each policy first appears, keeping the order within a policy.
+// Actions without a policy, such as daemon-reloads, come last.
+func byPolicy(acts []plan.Action) []plan.Action {
+	rank := map[string]int{"": len(acts)}
+	for _, a := range acts {
+		if _, ok := rank[a.Policy]; !ok {
+			rank[a.Policy] = len(rank)
+		}
+	}
+	out := slices.Clone(acts)
+	slices.SortStableFunc(out, func(a, b plan.Action) int { return rank[a.Policy] - rank[b.Policy] })
 	return out
 }
 

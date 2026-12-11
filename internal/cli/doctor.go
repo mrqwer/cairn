@@ -49,27 +49,29 @@ var hostChecks = func(ctx context.Context) ([]doctor.Check, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Rows by area: policy, sleep, gpu, disk, backup, wip.
 	checks := []doctor.Check{policyCheck(cfg, sys)}
 	checks = append(checks, userSleepChecks(cfg.Host.Sleep, sys)...)
 	checks = append(checks, sleep.RecentEvents(sysRoot, sleep.EventsPath))
-	checks = append(checks, disk.ContainersCheck(cfg.Host.Disk.Containers, diskLookPath))
-	if dirs, err := userDirs(); err == nil {
-		checks = append(checks, diskChecks(ctx, cfg.Host.Disk, sys, dirs)...)
-		checks = append(checks, backupChecks(cfg.Host.Backup, sys, dirs)...)
+	dirs, dirsErr := userDirs()
+	if dirsErr == nil {
 		checks = append(checks, sleep.FindingsCheck(sysRoot, filepath.Join(dirs.State, "host", "findings.jsonl"), time.Now))
 	}
-	if dirs, err := userDirs(); err == nil {
-		checks = append(checks, wipChecks(ctx, cfg.Host.WIP, dirs)...)
+	if cfg.Host.GPU.Nvidia.Manage && sys.GPU == "nvidia" {
+		inv, err := inventory.Load(sysRoot, plan.SysInventoryPath)
+		if err != nil {
+			return nil, err
+		}
+		checks = append(checks, nvidiaChecks(ctx, cfg.Host.GPU.Nvidia, sys, inv)...)
+		checks = append(checks, gpu.UnitsCheck(sysRoot, func(u string) string { return unitState(ctx, u) }))
 	}
-	if !cfg.Host.GPU.Nvidia.Manage || sys.GPU != "nvidia" {
+	checks = append(checks, disk.ContainersCheck(cfg.Host.Disk.Containers, diskLookPath))
+	if dirsErr != nil {
 		return checks, nil
 	}
-	inv, err := inventory.Load(sysRoot, plan.SysInventoryPath)
-	if err != nil {
-		return nil, err
-	}
-	checks = append(checks, nvidiaChecks(ctx, cfg.Host.GPU.Nvidia, sys, inv)...)
-	return append(checks, gpu.UnitsCheck(sysRoot, func(u string) string { return unitState(ctx, u) })), nil
+	checks = append(checks, diskChecks(ctx, cfg.Host.Disk, sys, dirs)...)
+	checks = append(checks, backupChecks(cfg.Host.Backup, sys, dirs)...)
+	return append(checks, wipChecks(ctx, cfg.Host.WIP, dirs)...), nil
 }
 
 // diskChecks builds the disk rows. The watch state and the event log are

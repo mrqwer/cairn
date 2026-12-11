@@ -113,6 +113,9 @@ func (p Plan) ModifiedPaths() []string {
 	return out
 }
 
+// Target is the inventory key of the object an action manages.
+func (a Action) Target() string { return a.target() }
+
 // target is the inventory key of the object an action manages.
 func (a Action) target() string {
 	switch a.Kind {
