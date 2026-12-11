@@ -51,7 +51,10 @@ url = "path:/run/media/$USER/usb"
 	must(os.WriteFile(filepath.Join(dir, "config/cairn/secrets/backup-snap"), []byte("pw"), 0o600))
 	must(os.MkdirAll(filepath.Join(dir, "p"), 0o755))
 	sys := filepath.Join(dir, "sysroot")
-	must(os.MkdirAll(filepath.Join(sys, "bk"), 0o755))
+	// Local directory targets exist: a run never creates them.
+	for _, d := range []string{"snap", "mirror", "vault"} {
+		must(os.MkdirAll(filepath.Join(sys, "bk", d), 0o755))
+	}
 	must(os.MkdirAll(filepath.Join(sys, "run/media"), 0o755))
 
 	bin = t.TempDir()

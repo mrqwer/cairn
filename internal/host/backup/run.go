@@ -186,7 +186,7 @@ func (r Runner) gates(ctx context.Context, tg Target, minBattery int) (pw Passwo
 		}
 	}
 	if reason := r.reachable(ctx, tg, pw); reason != "" {
-		if reason == ReasonNotMounted {
+		if reason == ReasonNotMounted || reason == ReasonMissing {
 			return pw, skipped(reason), true
 		}
 		return pw, skipped("unreachable: " + reason), true
@@ -318,9 +318,25 @@ func (r Runner) keyringLocked(ctx context.Context) (bool, error) {
 	return false, errors.New("unexpected answer from the secret service")
 }
 
-// ReasonNotMounted skips a path: target outside /run/media and /media whose
-// destination is not on a mounted filesystem.
-const ReasonNotMounted = "not mounted"
+// ReasonNotMounted skips a path: target under a mount tree whose
+// destination is not on a mounted filesystem; ReasonMissing a local
+// directory target that does not exist.
+const (
+	ReasonNotMounted = "not mounted"
+	ReasonMissing    = "missing"
+)
+
+// MountTree reports a destination under /mnt, /media or /run/media, where
+// an unmounted disk silently becomes the root filesystem. Every other
+// path: destination is a local directory.
+func MountTree(dest string) bool {
+	for _, t := range []string{"/mnt/", "/media/", "/run/media/"} {
+		if strings.HasPrefix(dest, t) {
+			return true
+		}
+	}
+	return false
+}
 
 // mounted reports whether dir sits on a filesystem mounted below "/": some
 // directory from dir up to, not including, "/" has another device than its
@@ -357,6 +373,14 @@ func (r Runner) mounted(dir string) bool {
 func (r Runner) reachable(ctx context.Context, tg Target, pw PasswordSource) string {
 	switch tg.Scheme {
 	case SchemePath:
+		if !MountTree(tg.Dest) {
+			// A local directory: it must already exist; a run never
+			// creates it.
+			if fi, err := r.Root.Stat(tg.Dest); err != nil || !fi.IsDir() {
+				return ReasonMissing
+			}
+			return ""
+		}
 		check := filepath.Dir(tg.Dest)
 		if strings.HasPrefix(tg.Dest, "/run/media/") || strings.HasPrefix(tg.Dest, "/media/") {
 			check = tg.Dest
@@ -368,17 +392,15 @@ func (r Runner) reachable(ctx context.Context, tg Target, pw PasswordSource) str
 		if !fi.IsDir() {
 			return check + " is not a directory"
 		}
-		if check != tg.Dest {
-			// Outside the removable-media trees the destination must be on
-			// a mounted filesystem: an unplugged disk leaves an empty mount
-			// point on the root filesystem, which would fill up instead.
-			dir := check
-			if st, err := r.Root.Stat(tg.Dest); err == nil && st.IsDir() {
-				dir = tg.Dest
-			}
-			if !r.mounted(dir) {
-				return ReasonNotMounted
-			}
+		// Under the mount trees the destination must be on a mounted
+		// filesystem: an unplugged disk leaves an empty mount point on the
+		// root filesystem, which would fill up instead.
+		dir := check
+		if st, err := r.Root.Stat(tg.Dest); err == nil && st.IsDir() {
+			dir = tg.Dest
+		}
+		if !r.mounted(dir) {
+			return ReasonNotMounted
 		}
 	case SchemeSFTP:
 		host, _, _ := strings.Cut(tg.Dest, ":")

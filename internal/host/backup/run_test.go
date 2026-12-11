@@ -102,6 +102,12 @@ func (e *runEnv) target(t *testing.T, bt config.BackupTarget) Target {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A local directory target must exist, as the user creates it.
+	if tg.Scheme == SchemePath && !MountTree(tg.Dest) {
+		if err := os.MkdirAll(e.r.Root.Path(tg.Dest), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return tg
 }
 
@@ -202,6 +208,37 @@ func TestRunSkipsUnmountedPathTarget(t *testing.T) {
 	tg := e.target(t, config.BackupTarget{Name: "m", Kind: "mirror", URL: "path:/mnt/usb/laptop"})
 	if res, _ := e.r.Run(context.Background(), tg, e.b, false); res.Reason != "not mounted" || len(asked) != 1 || asked[0] != "/mnt/usb/laptop" {
 		t.Fatalf("%+v asked %v", res, asked)
+	}
+}
+
+// A path: target outside /mnt, /media and /run/media is a local directory:
+// it runs on the root filesystem, but only when it already exists.
+func TestRunLocalDirectoryTarget(t *testing.T) {
+	e := newRunEnv(t)
+	e.r.Mounted = nil // the real st_dev walk: the temp root is one filesystem
+	tg := e.target(t, config.BackupTarget{Name: "local", Kind: "mirror", URL: "path:/home/u/backups"})
+	if err := os.RemoveAll(e.r.Root.Path("/home/u")); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.r.Run(context.Background(), tg, e.b, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "skipped" || res.Reason != "missing" {
+		t.Fatalf("missing dir: %+v", res)
+	}
+	if e.r.Root.Exists("/home/u/backups") {
+		t.Fatal("the run created the destination")
+	}
+	if err := os.MkdirAll(e.r.Root.Path("/home/u/backups"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, err = e.r.Run(context.Background(), tg, e.b, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status == "skipped" {
+		t.Fatalf("existing local dir on the root filesystem skipped: %+v", res)
 	}
 }
 

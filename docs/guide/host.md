@@ -90,10 +90,12 @@ roots = ["~/projects", "~/DevLog"]
 
 URL schemes: `path:`, `sftp:`, `rest:`, `s3:`, `rclone:`. A URL with a password in it is refused.
 
-A `path:` target under `/run/media` or `/media` is skipped while its disk is unplugged. Any other
-`path:` target must be on a mounted filesystem (a disk mounted at `/mnt/usb`, a separate
-`/srv` partition): when its directory is on the root filesystem the run is skipped as
-`not mounted`, so an unplugged disk's empty mount point never fills up instead.
+A `path:` target under `/mnt`, `/media` or `/run/media` is a disk: it must be mounted. When its
+directory is on the root filesystem (the disk is unplugged and only the empty mount point is
+left), the run is skipped as `not mounted`, so the root filesystem never fills up instead. Any
+other `path:` target is a local directory, such as `path:/home/you/backups`. It must already
+exist, because a run never creates it; while it is missing, the run is skipped as `missing`.
+Create it before `cairn host backup init`.
 
 The default set is your project roots, `$XDG_CONFIG_HOME`, `$XDG_STATE_HOME/nvim`, `~/.claude`,
 `~/.codex`, `~/.gemini` and cairn's state. `node_modules`, `target`, `.venv`, `dist`, `build`,
