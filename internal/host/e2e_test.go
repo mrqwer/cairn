@@ -595,3 +595,39 @@ func TestRootSideNeverSeesBackupURLs(t *testing.T) {
 		}
 	}
 }
+
+// Root-side disk settings turned off: the next apply removes their drop-ins
+// and disables paccache.timer, driven by the system inventory.
+func TestApplyPrunesRootDiskSettings(t *testing.T) {
+	rt := newRoundTrip(t)
+	rt.hygiene("disabled")
+	rt.run(plan.ModeApply)
+
+	rt.cfg.Host.Disk.PackageCache.Manage = false
+	rt.cfg.Host.Disk.Journal.SystemMaxUse = config.Size{}
+	rt.cfg.Host.Disk.Journal.SystemKeepFree = config.Size{}
+	rt.cfg.Host.Disk.Coredump.MaxUse = config.Size{}
+	pending, _ := rt.plan(plan.ModeApply)
+	var ks []string
+	for _, a := range pending {
+		ks = append(ks, key(a))
+	}
+	for _, want := range append(slices.Clone(hygieneRootFiles), "DisableUnit paccache.timer") {
+		if !slices.ContainsFunc(ks, func(k string) bool { return strings.HasSuffix(k, " "+want+" [root]") }) {
+			t.Errorf("plan lacks removal of %s:\n%s", want, strings.Join(ks, "\n"))
+		}
+	}
+	rt.runner.Calls = nil
+	rt.run(plan.ModeApply)
+	for _, p := range hygieneRootFiles {
+		if rt.sysRoot.Exists(p) {
+			t.Errorf("%s left after apply", p)
+		}
+	}
+	if !rt.called("systemctl disable paccache.timer") {
+		t.Errorf("paccache.timer not disabled: %q", rt.runner.Calls)
+	}
+	if again, _ := rt.plan(plan.ModeApply); len(again) != 0 {
+		t.Fatalf("plan after prune not empty: %v", again)
+	}
+}

@@ -151,7 +151,13 @@ func (b Builder) Build(mode string, h config.Host, sys detect.System, self strin
 			}
 			vendor, units = v, gpu.PresentUnits(b.Root)
 		}
-		return DesiredActions(&config.Config{Host: h}, sys, self, vendor, units, b.paccacheInstalled()), nil
+		inv, err := inventory.Load(b.Root, plan.SysInventoryPath)
+		if err != nil {
+			return nil, err
+		}
+		// Disk drop-ins and paccache.timer whose setting was turned off are
+		// removed and disabled, from what the system inventory records.
+		return withStale(DesiredActions(&config.Config{Host: h}, sys, self, vendor, units, b.paccacheInstalled()), inv, true), nil
 	case plan.ModeRepair:
 		if b.Probes.Offset == nil {
 			return nil, errors.New("repair needs a resume offset function")

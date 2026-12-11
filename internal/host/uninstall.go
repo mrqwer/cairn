@@ -16,17 +16,23 @@ var enabledStates = []string{
 	"indirect", "generated", "transient", "masked", "masked-runtime",
 }
 
-// prunedPolicies are the user-side policies whose units and files come from
-// config that can shrink: a removed or renamed backup target, WIP turned
-// off, an emptied tmp list.
+// prunedPolicies are the policies whose files and units come from config
+// that can shrink: a removed or renamed backup target, WIP turned off, an
+// emptied tmp list, a disk limit or the package cache turned off.
 var prunedPolicies = []string{"disk", "backup", "wip"}
 
-// WithStale returns desired preceded by the removals of what the user
-// inventory records for a pruned policy but desired no longer produces:
-// the stale units are disabled and their files removed before the new ones
-// are written, then systemd reloads. Sleep entries are never pruned here.
+// WithStale returns the user-side desired actions preceded by the removals
+// of what the user inventory records for a pruned policy but desired no
+// longer produces: the stale units are disabled and their files removed
+// before the new ones are written, then systemd reloads. Sleep and GPU
+// entries are never pruned here.
 func WithStale(desired []plan.Action, userInv *inventory.Inventory) []plan.Action {
-	if userInv == nil {
+	return withStale(desired, userInv, false)
+}
+
+// withStale is WithStale for either side; root prunes the system inventory.
+func withStale(desired []plan.Action, inv *inventory.Inventory, root bool) []plan.Action {
+	if inv == nil {
 		return desired
 	}
 	want := map[string]bool{}
@@ -34,12 +40,12 @@ func WithStale(desired []plan.Action, userInv *inventory.Inventory) []plan.Actio
 		want[a.Target()] = true
 	}
 	stale := &inventory.Inventory{}
-	for _, e := range userInv.Entries {
+	for _, e := range inv.Entries {
 		if slices.Contains(prunedPolicies, e.Policy) && !want[e.Path] {
 			stale.Entries = append(stale.Entries, e)
 		}
 	}
-	return append(uninstallSide(stale, false), desired...)
+	return append(uninstallSide(stale, root), desired...)
 }
 
 // UninstallPlan undoes what the inventories record: units cairn enabled are
