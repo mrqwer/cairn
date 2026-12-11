@@ -271,3 +271,64 @@ func TestCaptureDriftAsksOnATerminal(t *testing.T) {
 		t.Fatalf("--yes output:\n%s", out)
 	}
 }
+
+// capturedLogs adopts web, opens window "logs" by hand and captures it.
+func capturedLogs(t *testing.T) (*fakeDriver, []string, []string) {
+	t.Helper()
+	fd, marked := adoptedWeb(t)
+	web := &fd.live.Sessions[0]
+	web.Windows = append(web.Windows, tmux.Window{ID: "@9", Name: "logs", W: 200, H: 50, Panes: []tmux.Pane{
+		{ID: "%9", PID: 109, W: 200, H: 50, Cwd: "/home/u/web", Cmd: "zsh"}}})
+	mustRun(t, "", "capture", "web", "--write", "--yes")
+	return fd, marked, liveMarkers(fd.live)
+}
+
+// Redo (undo of the undo) brings the captured window back into the config:
+// its markers come back too, so apply does not open a second one.
+func TestCaptureDriftRedoSetsMarkersAgain(t *testing.T) {
+	fd, _, captured := capturedLogs(t)
+	mustRun(t, "", "undo")
+	undoEv := histEvents(t)[0]
+	out := mustRun(t, "", "undo", undoEv.ID)
+	if !strings.Contains(out, "set 2 markers") {
+		t.Fatalf("redo:\n%s", out)
+	}
+	if m := liveMarkers(fd.live); !slices.Equal(m, captured) {
+		t.Fatalf("markers after redo\n got %v\nwant %v", m, captured)
+	}
+	if out := mustRun(t, "", "plan", "web"); !strings.Contains(out, "nothing to do") || strings.Contains(out, "create-window") {
+		t.Fatalf("plan after redo:\n%s", out)
+	}
+}
+
+// Restoring an event older than the capture takes the captured windows out
+// of the config: their markers go too, so --prune cannot close them.
+func TestCaptureDriftRestoreOfOlderEventRemovesMarkers(t *testing.T) {
+	fd, marked, _ := capturedLogs(t)
+	evs := histEvents(t)
+	adoptEv := evs[len(evs)-1]
+	if adoptEv.Kind != "adopt" {
+		t.Fatalf("events %+v", evs)
+	}
+	out := mustRun(t, "", "history", "restore", adoptEv.ID)
+	if !strings.Contains(out, "removed 2 markers") {
+		t.Fatalf("restore:\n%s", out)
+	}
+	if m := liveMarkers(fd.live); !slices.Equal(m, marked) {
+		t.Fatalf("markers after restore\n got %v\nwant %v", m, marked)
+	}
+	if out := mustRun(t, "", "plan", "web", "--prune"); strings.Contains(out, "kill") {
+		t.Fatalf("plan --prune:\n%s", out)
+	}
+}
+
+// Undo on a server that does not hold the markers says so instead of
+// claiming it removed them.
+func TestCaptureDriftUndoSaysWhenNoMarkersFound(t *testing.T) {
+	fd, _, _ := capturedLogs(t)
+	fd.live = liveSnapshot() // another server: nothing of the capture on it
+	out := mustRun(t, "", "undo")
+	if strings.Contains(out, "removed") || !strings.Contains(out, "none of the 2 markers") {
+		t.Fatalf("undo:\n%s", out)
+	}
+}

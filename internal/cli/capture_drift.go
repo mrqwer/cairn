@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -219,80 +220,158 @@ func driftOpsOf(e history.Event) (driftOps, error) {
 	return o, nil
 }
 
-// afterDriftUndo removes the markers an undone capture set (each only while
-// it still carries the recorded value), so the windows and panes are made
-// by hand again and apply --prune can never close them.
-func afterDriftUndo(cmd *cobra.Command, e history.Event) error {
-	o, err := driftOpsOf(e)
+// syncDriftMarks keeps the markers of drift captures in line with the
+// config after an undo or a restore (e, the event that was just recorded):
+// for every capture.drift event on a file e wrote, each marker it set is
+// set again when its window (and pane) is in the file now, and removed when
+// it is not. Undo, redo (undo of the undo) and restore of any event are
+// thus covered alike. Marks are only set in the recorded session (same id,
+// name and project marker) on objects that carry no other marker
+// (adopt.Check), and only removed while they carry the recorded value.
+// origin is the kind of the event e reverts or restores: for a capture, a
+// marker that is on no object of this tmux server is said so.
+func syncDriftMarks(cmd *cobra.Command, s history.Store, e history.Event, origin string) error {
+	written := map[string]bool{}
+	for _, f := range e.Files {
+		written[f.Path] = true
+	}
+	all, err := s.List(0)
 	if err != nil {
 		return err
+	}
+	type capt struct {
+		o       driftOps
+		set     []adopt.Mark
+		removed []adopt.Mark
+	}
+	var caps []capt
+	for _, ev := range all {
+		if ev.Kind != kindCaptureDrift || len(ev.Files) != 1 || !written[ev.Files[0].Path] {
+			continue
+		}
+		o, err := driftOpsOf(ev)
+		if err != nil {
+			return err
+		}
+		var cur *workspace.Project
+		if data, err := wsRoot.ReadFile(ev.Files[0].Path); err == nil {
+			if p, err := workspace.Decode(data); err == nil {
+				cur = &p
+			}
+		}
+		c := capt{o: o}
+		for _, m := range o.marks() {
+			if inConfig(cur, o.Project, m.Value) {
+				c.set = append(c.set, m)
+			} else {
+				c.removed = append(c.removed, m)
+			}
+		}
+		caps = append(caps, c)
+	}
+	if len(caps) == 0 {
+		return nil
 	}
 	drv, err := newDriver(socketName(cmd))
 	if err != nil {
-		return fmt.Errorf("the config is back, but the markers capture set could not be removed (%v); close those windows and panes yourself, or run cairn capture %s --write again", err, o.Project)
+		return fmt.Errorf("the config is changed, but the markers of cairn capture could not be brought in line (%v); check with: cairn plan --prune", err)
 	}
-	if err := adopt.Unmark(ctxOf(cmd), drv, o.marks()); err != nil {
-		return fmt.Errorf("the config is back, but removing the markers capture set failed: %v; run cairn undo %s again", err, e.ID)
-	}
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "removed %s capture set; the windows and panes are made by hand again\n",
-		ui.Plural(len(o.Marks), "marker", "markers"))
-	return nil
-}
-
-// afterDriftRestore sets again the markers of a restored capture, each only
-// on an object that is still in the recorded session (same id and name,
-// still managed as the project) and carries no other marker; the others
-// are named and left alone.
-func afterDriftRestore(cmd *cobra.Command, e history.Event) error {
-	o, err := driftOpsOf(e)
-	if err != nil {
-		return err
-	}
-	drv, err := newDriver(socketName(cmd))
-	if err != nil {
-		return err
-	}
-	ctx := ctxOf(cmd)
 	unlock, err := lockApply(cmd)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	ctx := ctxOf(cmd)
 	snap, err := drv.Snapshot(ctx)
 	if err != nil {
 		return err
 	}
-	live := false
-	for _, s := range snap.Sessions {
-		live = live || (s.ID == o.SessionID && s.Name == o.Session && s.Key == o.Project)
-	}
-	if !live {
-		return fmt.Errorf("the config is restored, but session %s of project %s is gone: no markers were set; cairn plan %s shows what apply would do", o.Session, o.Project, o.Project)
-	}
-	var ok []adopt.Mark
-	var skipped []string
-	for _, m := range o.marks() {
-		if err := adopt.Check(snap, []adopt.Mark{m}); err != nil {
-			skipped = append(skipped, err.Error())
-			continue
+	key := liveKeys(snap)
+	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+	removed, set, recorded := 0, 0, 0
+	var errs []error
+	for _, c := range caps {
+		recorded += len(c.o.Marks)
+		var gone []adopt.Mark
+		for _, m := range c.removed {
+			if key[m.Target] == m.Value {
+				gone = append(gone, m)
+			}
 		}
-		ok = append(ok, m)
+		if err := adopt.Unmark(ctx, drv, gone); err != nil {
+			errs = append(errs, err)
+		} else {
+			removed += len(gone)
+		}
+		live := false
+		for _, ses := range snap.Sessions {
+			live = live || (ses.ID == c.o.SessionID && ses.Name == c.o.Session && ses.Key == c.o.Project)
+		}
+		var todo []adopt.Mark
+		for _, m := range c.set {
+			switch {
+			case key[m.Target] == m.Value:
+			case !live:
+				_, _ = fmt.Fprintf(errOut, "not marked: %s: session %s of project %s is gone\n", m, ui.SafeLine(c.o.Session), c.o.Project)
+			default:
+				if err := adopt.Check(snap, []adopt.Mark{m}); err != nil {
+					_, _ = fmt.Fprintf(errOut, "not marked: %s\n", ui.SafeLine(err.Error()))
+					continue
+				}
+				todo = append(todo, m)
+			}
+		}
+		if err := adopt.Apply(ctx, drv, snap, todo); err != nil {
+			errs = append(errs, err)
+		} else {
+			set += len(todo)
+		}
 	}
-	if err := adopt.Apply(ctx, drv, snap, ok); err != nil {
-		return err
+	if removed > 0 {
+		_, _ = fmt.Fprintf(out, "removed %s cairn capture set; those windows and panes are made by hand again\n", ui.Plural(removed, "marker", "markers"))
 	}
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "set %s again\n", ui.Plural(len(ok), "marker", "markers"))
-	for _, sk := range skipped {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "not marked: %s\n", ui.SafeLine(sk))
+	if set > 0 {
+		_, _ = fmt.Fprintf(out, "set %s again\n", ui.Plural(set, "marker", "markers"))
+	}
+	if removed == 0 && set == 0 && origin == kindCaptureDrift {
+		_, _ = fmt.Fprintf(out, "none of the %d markers of cairn capture were found on this tmux server; nothing to change there\n", recorded)
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("the config is changed, but bringing the markers of cairn capture in line failed: %w; check with: cairn plan --prune", err)
 	}
 	return nil
 }
 
-// newMarks drops the marks that are already in place (the session's,
-// and those of the windows that only got panes): a failed capture must
-// remove only the markers it set. An object carrying another marker stays
-// in, so adopt.Check refuses it.
-func newMarks(snap tmux.Snapshot, marks []adopt.Mark) []adopt.Mark {
+// inConfig reports whether marker value (of project id) names a window, or
+// a pane position of a window, of p (nil: no file).
+func inConfig(p *workspace.Project, id, value string) bool {
+	if p == nil || p.ID != id {
+		return false
+	}
+	rest, ok := strings.CutPrefix(value, id+"/")
+	if !ok {
+		return false
+	}
+	win, pos, isPane := strings.Cut(rest, "/")
+	for _, w := range p.Windows {
+		k := w.Key
+		if k == "" {
+			k, _ = workspace.TrySlug(w.Name)
+		}
+		if k != win {
+			continue
+		}
+		if !isPane {
+			return true
+		}
+		n, err := strconv.Atoi(pos)
+		return err == nil && n >= 1 && n <= max(len(w.Panes), 1)
+	}
+	return false
+}
+
+// liveKeys maps every tmux object id of snap to its cairn marker.
+func liveKeys(snap tmux.Snapshot) map[string]string {
 	key := map[string]string{}
 	for _, s := range snap.Sessions {
 		key[s.ID] = s.Key
@@ -303,6 +382,15 @@ func newMarks(snap tmux.Snapshot, marks []adopt.Mark) []adopt.Mark {
 			}
 		}
 	}
+	return key
+}
+
+// newMarks drops the marks that are already in place (the session's,
+// and those of the windows that only got panes): a failed capture must
+// remove only the markers it set. An object carrying another marker stays
+// in, so adopt.Check refuses it.
+func newMarks(snap tmux.Snapshot, marks []adopt.Mark) []adopt.Mark {
+	key := liveKeys(snap)
 	var out []adopt.Mark
 	for _, m := range marks {
 		if key[m.Target] != m.Value {
