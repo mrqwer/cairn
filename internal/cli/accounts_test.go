@@ -2,11 +2,14 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -343,6 +346,7 @@ func TestAgentsSwitchRunningResumesInPane(t *testing.T) {
 }
 
 func TestRunToolStopsOnCancel(t *testing.T) {
+	devNull(t)
 	bin := filepath.Join(t.TempDir(), "long")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexec sleep 60\n"), 0o755); err != nil { //nolint:gosec // test executable
 		t.Fatal(err)
@@ -362,6 +366,64 @@ func TestRunToolStopsOnCancel(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the tool was not stopped")
+	}
+}
+
+// devNull makes the test's stdin /dev/null, so runTool never takes a real
+// terminal.
+func devNull(t *testing.T) {
+	t.Helper()
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdin
+	os.Stdin = f
+	t.Cleanup(func() { os.Stdin = old; _ = f.Close() })
+}
+
+// TestRunToolWaitsForGrandchild: a wrapper that does not exec its tool,
+// whose child ignores SIGTERM, is stopped as a whole group; runTool
+// returns only when the child is gone too.
+func TestRunToolWaitsForGrandchild(t *testing.T) {
+	devNull(t)
+	old := toolStopGrace
+	toolStopGrace = 300 * time.Millisecond
+	t.Cleanup(func() { toolStopGrace = old })
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "child.pid")
+	bin := filepath.Join(dir, "wrapper")
+	script := "#!/bin/sh\nsh -c 'trap \"\" TERM; echo $$ > " + pidFile + "; exec sleep 60' &\nwait\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil { //nolint:gosec // test executable
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		_, _ = runTool(ctx, []string{bin}, os.Environ(), "")
+		close(done)
+	}()
+	var pid int
+	for deadline := time.Now().Add(5 * time.Second); pid == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the child did not start")
+		}
+		if b, err := os.ReadFile(pidFile); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		}
+	}
+	start := time.Now()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("runTool did not return")
+	}
+	if time.Since(start) < 250*time.Millisecond {
+		t.Fatalf("returned after %v, before the SIGTERM-ignoring child could be killed", time.Since(start))
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("the child %d still runs after runTool returned: %v", pid, err)
 	}
 }
 

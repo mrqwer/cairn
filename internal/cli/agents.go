@@ -48,37 +48,93 @@ var (
 		c.SocketFile = socketFile
 		return c, nil
 	}
-	// runTool runs the tool in the pane's terminal. When ctx ends (agents
-	// switch) the tool gets SIGTERM, SIGKILL after toolStopGrace, and the
-	// terminal settings it may have left are restored.
-	runTool = func(ctx context.Context, argv, env []string, dir string) (int, error) {
-		c := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // argv comes from the user's adapter
-		c.Cancel = func() error { return c.Process.Signal(syscall.SIGTERM) }
-		c.WaitDelay = toolStopGrace
-		c.Env = env
-		if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
-			c.Dir = dir
-		}
-		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-		restore := saveTerminal(os.Stdin, os.Stdout)
-		err := c.Run()
-		if ctx.Err() != nil {
-			restore()
-			if err != nil {
-				return -1, nil
-			}
-		}
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return ee.ExitCode(), nil
-		}
-		return 0, err
-	}
+	runTool = runToolGroup
 )
 
+// runToolGroup runs the tool in the pane's terminal, in its own process
+// group (the terminal's foreground group when there is a terminal, so
+// Ctrl-C still reaches it). When ctx ends (agents switch) the whole group
+// gets SIGTERM, and SIGKILL after toolStopGrace; it returns only when no
+// process of the group is left (a wrapper's child included), so the
+// conversation is never resumed while the old tool still runs. The
+// terminal settings the tool may have left are then restored.
+func runToolGroup(ctx context.Context, argv, env []string, dir string) (int, error) {
+	c := exec.Command(argv[0], argv[1:]...) //nolint:gosec // argv comes from the user's adapter
+	c.Env = env
+	if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+		c.Dir = dir
+	}
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	tty := isTerminal(os.Stdin)
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if tty {
+		c.SysProcAttr.Foreground, c.SysProcAttr.Ctty = true, 0 // the child's stdin
+	}
+	restore := saveTerminal(os.Stdin, os.Stdout)
+	if err := c.Start(); err != nil {
+		return 0, err
+	}
+	pgid := c.Process.Pid
+	waited := make(chan error, 1)
+	go func() { waited <- c.Wait() }()
+	var err error
+	stopped := false
+	select {
+	case err = <-waited:
+	case <-ctx.Done():
+		stopped = true
+		_ = syscall.Kill(-pgid, syscall.SIGTERM)
+		kill := time.Now().Add(toolStopGrace)
+		select {
+		case err = <-waited:
+		case <-time.After(time.Until(kill)):
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			err = <-waited
+		}
+		waitGroupGone(pgid, kill)
+	}
+	if tty {
+		takeTerminal(os.Stdin)
+	}
+	if stopped {
+		restore()
+		return -1, nil
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode(), nil
+	}
+	return 0, err
+}
+
 // toolStopGrace is how long a tool stopped for a switch may take to exit
-// before it is killed.
-const toolStopGrace = 10 * time.Second
+// before its process group is killed.
+var toolStopGrace = 10 * time.Second
+
+// waitGroupGone waits until process group pgid is empty, killing it at
+// kill (and again every second after); it gives up a minute after kill
+// (a process stuck in the kernel cannot be waited for).
+func waitGroupGone(pgid int, kill time.Time) {
+	alive := func() bool {
+		err := syscall.Kill(-pgid, 0)
+		return err == nil || errors.Is(err, syscall.EPERM)
+	}
+	for give := kill.Add(time.Minute); alive() && time.Now().Before(give); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(kill) {
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			kill = time.Now().Add(time.Second)
+		}
+	}
+}
+
+// takeTerminal makes cairn's process group the terminal's foreground
+// group again after the tool's group had it (SIGTTOU, which a background
+// group gets for this, is ignored meanwhile).
+func takeTerminal(in *os.File) {
+	signal.Ignore(syscall.SIGTTOU)
+	defer signal.Reset(syscall.SIGTTOU)
+	_ = unix.IoctlSetPointerInt(int(in.Fd()), unix.TIOCSPGRP, syscall.Getpgrp())
+}
 
 // saveTerminal returns what puts the terminal in back as it is now: its
 // settings, the main screen and a visible cursor (a stopped full-screen
