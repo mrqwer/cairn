@@ -21,7 +21,7 @@ func fakeAdapter() adapter.Adapter {
 	return adapter.Adapter{Name: "fake", Account: adapter.Account{
 		Env: "FAKE_HOME", Base: "~/.fake", Private: []string{".credentials.json", ".claude.json", "policy-limits*"},
 		Login: []string{"fake", "login"}, LoggedIn: ".credentials.json",
-		Copy: adapter.AccountCopy{From: "~/.fake.json", To: ".claude.json", DropKeys: []string{"oauthAccount", "userID"}}}}
+		Copy: adapter.AccountCopy{From: "~/.fake.json", To: ".claude.json", KeepKeys: []string{"mcpServers", "projects", "theme"}}}}
 }
 
 // home makes a temp HOME with a base dir holding shared entries and a
@@ -118,11 +118,12 @@ func TestRemoveRefusesOutsideAccountsAndSymlinkDir(t *testing.T) {
 	}
 }
 
-func TestSeedDropsLoginKeys(t *testing.T) {
+func TestSeedKeepsOnlyAllowedKeys(t *testing.T) {
 	h, dirs := home(t)
 	a := fakeAdapter()
 	must(t, os.WriteFile(filepath.Join(h, ".fake.json"),
-		[]byte(`{"mcpServers":{"x":{"command":"y"}},"oauthAccount":{"email":"a@b"},"userID":"u1","projects":{"/p":{"trust":true}}}`), 0o600))
+		[]byte(`{"mcpServers":{"x":{"command":"y"}},"oauthAccount":{"email":"a@b"},"userID":"u1","primaryApiKey":"sk-1",`+
+			`"customApiKeyResponses":{"approved":["x"]},"futureToken":"t","projects":{"/p":{"trust":true}}}`), 0o600))
 	dir := account.Dir(dirs, "fake", "work")
 	must(t, account.Refresh(a, h, dir))
 	must(t, account.Seed(a, h, dir))
@@ -130,7 +131,7 @@ func TestSeedDropsLoginKeys(t *testing.T) {
 	must(t, err)
 	var m map[string]json.RawMessage
 	must(t, json.Unmarshal(b, &m))
-	if _, ok := m["oauthAccount"]; ok || m["userID"] != nil || m["mcpServers"] == nil || m["projects"] == nil {
+	if len(m) != 2 || m["mcpServers"] == nil || m["projects"] == nil {
 		t.Fatalf("seeded %s", b)
 	}
 	if fi, _ := os.Stat(filepath.Join(dir, ".claude.json")); fi.Mode().Perm() != 0o600 {

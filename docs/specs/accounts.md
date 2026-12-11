@@ -59,8 +59,10 @@ Each adapter gains an `[account]` table; a tool without it has no accounts.
 
 `private` entries are globs on top-level names. Claude keeps user-level MCP servers and project
 trust in `.claude.json`; on `accounts add` cairn copies `~/.claude.json` into the new account
-**with the keys `oauthAccount` and `userID` removed** (so MCP and trust carry over, the login does
-not). That is the only file cairn copies.
+**keeping only the top-level keys `mcpServers`, `projects`, `hasCompletedOnboarding` and `theme`**
+(an allowlist: so MCP and trust carry over, and the login, an API key or any key a later version adds
+does not; amended 2026-12-11 after review, was a denylist of `oauthAccount` and `userID`). Tokens
+inside `mcpServers` (`env`, `headers`) are copied on purpose. That is the only file cairn copies.
 
 ## 5. Configuration
 

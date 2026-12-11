@@ -67,11 +67,12 @@ type Account struct {
 }
 
 // AccountCopy is the one file copied into a new account: From ("~/" is
-// home) with the top-level JSON keys DropKeys removed, written as To.
+// home) with only the top-level JSON keys KeepKeys (an allowlist), written
+// as To.
 type AccountCopy struct {
 	From     string   `toml:"from"`
 	To       string   `toml:"to"`
-	DropKeys []string `toml:"drop_keys"`
+	KeepKeys []string `toml:"keep_keys"`
 }
 
 // HasAccounts reports whether the tool declares an [account] table.

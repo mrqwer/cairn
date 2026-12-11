@@ -348,7 +348,8 @@ func TestBuiltinAccounts(t *testing.T) {
 	if c.Env != "CLAUDE_CONFIG_DIR" || c.Base != "~/.claude" || c.LoggedIn != ".credentials.json" ||
 		!reflect.DeepEqual(c.Login, []string{"claude", "/login"}) ||
 		!reflect.DeepEqual(c.Private, []string{".credentials.json", ".claude.json", "policy-limits*", "remote-settings*"}) ||
-		c.Copy.From != "~/.claude.json" || c.Copy.To != ".claude.json" || !reflect.DeepEqual(c.Copy.DropKeys, []string{"oauthAccount", "userID"}) {
+		c.Copy.From != "~/.claude.json" || c.Copy.To != ".claude.json" ||
+		!reflect.DeepEqual(c.Copy.KeepKeys, []string{"mcpServers", "projects", "hasCompletedOnboarding", "theme"}) {
 		t.Fatalf("claude account %+v", c)
 	}
 	if x.Env != "CODEX_HOME" || x.Base != "~/.codex" || x.LoggedIn != "auth.json" || x.Copy.From != "" ||

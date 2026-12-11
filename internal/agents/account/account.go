@@ -184,7 +184,7 @@ func sharedNames(a adapter.Adapter, base string) ([]string, error) {
 const maxCopy = 64 << 20
 
 // Seed writes the adapter's account.copy into dir: the source (a regular
-// file, never followed through a link) with its drop_keys removed, 0600.
+// file, never followed through a link) with only its keep_keys, 0600.
 // An existing target is kept; a missing source copies nothing. This is the
 // only file cairn reads on behalf of an account.
 func Seed(a adapter.Adapter, home, dir string) error {
@@ -215,9 +215,13 @@ func Seed(a adapter.Adapter, home, dir string) error {
 	if err := json.NewDecoder(io.LimitReader(f, maxCopy)).Decode(&m); err != nil {
 		return fmt.Errorf("%s: %w", from, err)
 	}
-	for _, k := range cp.DropKeys {
-		delete(m, k)
+	kept := map[string]json.RawMessage{}
+	for _, k := range cp.KeepKeys {
+		if v, ok := m[k]; ok {
+			kept[k] = v
+		}
 	}
+	m = kept
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err

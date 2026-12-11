@@ -447,8 +447,10 @@ cairn agents switch "fix login" --account main
   `remote-settings*`; codex: `auth.json`, `auth.json.lock`, `auth.lock`. agy has no accounts (it has no
   config-dir variable).
 - cairn never reads, copies or prints a login file: "logged in" means the file exists. The one file
-  it copies is `~/.claude.json` into a new claude account, without the keys `oauthAccount` and
-  `userID`, so user-level MCP servers and project trust carry over and the login does not.
+  it copies is `~/.claude.json` into a new claude account, keeping only `mcpServers`, `projects`,
+  `hasCompletedOnboarding` and `theme` (the adapter's `copy.keep_keys`), so user-level MCP servers and
+  project trust carry over and the login or an API key does not. Tokens inside `mcpServers` (`env`,
+  `headers`) are copied on purpose.
 - `accounts add <tool> <name> [--no-login]`: a name is `[a-z0-9-]+`, not `main`.
   `accounts login <tool> <name>` runs the login again (an expired token).
 - `accounts rm <tool> <name> [--force]` refuses while a conversation runs on the account and asks
