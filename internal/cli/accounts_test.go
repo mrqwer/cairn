@@ -343,3 +343,21 @@ func TestRunToolStopsOnCancel(t *testing.T) {
 		t.Fatal("the tool was not stopped")
 	}
 }
+
+func TestAgentsDoctorChecksAccounts(t *testing.T) {
+	dir, _ := accountsTestEnv(t)
+	mustRun(t, "", "accounts", "add", "fake", "work", "--no-login")
+	if err := os.WriteFile(filepath.Join(dir, ".fake", "new.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := runHost(t, "", "agents", "doctor", "--tool", "fake", "--json")
+	got := map[string]string{}
+	for _, f := range decodeFindings(t, out) {
+		if f.Tool == "fake/work" {
+			got[f.Check] = f.Level
+		}
+	}
+	if got["account-dir"] != "ok" || got["account-login"] != "warn" || got["account-links"] != "warn" {
+		t.Fatalf("findings %v\n%s", got, out)
+	}
+}

@@ -263,12 +263,13 @@ func Remove(dirs xdg.Dirs, dir string) error {
 	return os.RemoveAll(dir)
 }
 
-// Check is the doctor of account name in dir: the directory exists, the
+// Check is the doctor of account name in dir (findings of tool
+// "<tool>/<name>"): the directory exists, the
 // tool is logged in, every shared base entry is linked, no link points
 // outside the base dir, and no private entry is a link.
 func Check(a adapter.Adapter, home, name, dir string) []agentsdoctor.Finding {
 	f := func(check, level, detail string) agentsdoctor.Finding {
-		return agentsdoctor.Finding{Tool: a.Name, Check: check, Level: level, Detail: "account " + name + ": " + detail}
+		return agentsdoctor.Finding{Tool: a.Name + "/" + name, Check: check, Level: level, Detail: detail}
 	}
 	fi, err := os.Lstat(dir)
 	if err != nil || !fi.IsDir() {
