@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -117,6 +118,9 @@ type Runner struct {
 	// Hostname filters the snapshot a sample restore reads (restic --host);
 	// empty means os.Hostname.
 	Hostname string
+	// Mounted reports whether an existing directory sits on a filesystem
+	// mounted below "/"; nil compares st_dev up the tree through Root.
+	Mounted func(dir string) bool
 }
 
 const (
@@ -182,6 +186,9 @@ func (r Runner) gates(ctx context.Context, tg Target, minBattery int) (pw Passwo
 		}
 	}
 	if reason := r.reachable(ctx, tg, pw); reason != "" {
+		if reason == ReasonNotMounted {
+			return pw, skipped(reason), true
+		}
 		return pw, skipped("unreachable: " + reason), true
 	}
 	if !probeNeedsPassword {
@@ -311,6 +318,41 @@ func (r Runner) keyringLocked(ctx context.Context) (bool, error) {
 	return false, errors.New("unexpected answer from the secret service")
 }
 
+// ReasonNotMounted skips a path: target outside /run/media and /media whose
+// destination is not on a mounted filesystem.
+const ReasonNotMounted = "not mounted"
+
+// mounted reports whether dir sits on a filesystem mounted below "/": some
+// directory from dir up to, not including, "/" has another device than its
+// parent.
+func (r Runner) mounted(dir string) bool {
+	if r.Mounted != nil {
+		return r.Mounted(dir)
+	}
+	dev := func(p string) (uint64, bool) {
+		fi, err := r.Root.Stat(p)
+		if err != nil {
+			return 0, false
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			return 0, false
+		}
+		return uint64(st.Dev), true //nolint:unconvert // Dev is uint32 on some platforms
+	}
+	for d := filepath.Clean(dir); d != "/" && d != "."; d = filepath.Dir(d) {
+		a, ok1 := dev(d)
+		b, ok2 := dev(filepath.Dir(d))
+		if !ok1 || !ok2 {
+			return false
+		}
+		if a != b {
+			return true
+		}
+	}
+	return false
+}
+
 // reachable returns "" when tg's destination answers, else a short reason.
 func (r Runner) reachable(ctx context.Context, tg Target, pw PasswordSource) string {
 	switch tg.Scheme {
@@ -325,6 +367,18 @@ func (r Runner) reachable(ctx context.Context, tg Target, pw PasswordSource) str
 		}
 		if !fi.IsDir() {
 			return check + " is not a directory"
+		}
+		if check != tg.Dest {
+			// Outside the removable-media trees the destination must be on
+			// a mounted filesystem: an unplugged disk leaves an empty mount
+			// point on the root filesystem, which would fill up instead.
+			dir := check
+			if st, err := r.Root.Stat(tg.Dest); err == nil && st.IsDir() {
+				dir = tg.Dest
+			}
+			if !r.mounted(dir) {
+				return ReasonNotMounted
+			}
 		}
 	case SchemeSFTP:
 		host, _, _ := strings.Cut(tg.Dest, ":")

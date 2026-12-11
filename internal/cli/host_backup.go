@@ -35,6 +35,8 @@ var (
 	backupLookPath                 = exec.LookPath
 	backupSysRoot                  = sysRoot
 	backupHTTPHead                 = backup.DefaultHTTPHead
+	// backupMounted is the path: target mount check (nil: st_dev walk).
+	backupMounted func(string) bool
 	// backupTTY reports whether init can ask on the terminal.
 	backupTTY = func(*cobra.Command) bool { return isTerminal(os.Stdin) && isTerminal(os.Stdout) }
 	// backupReadPassword reads one line from /dev/tty without echo.
@@ -166,7 +168,7 @@ func pickTargets(all []config.BackupTarget, names []string) ([]config.BackupTarg
 func newBackupRunner(dirs xdg.Dirs, b config.Backup) backup.Runner {
 	return backup.Runner{
 		Exec: backupRunner, Root: backupSysRoot, Tools: backup.DetectTools(backupLookPath),
-		Dirs: dirs, Home: dirs.Home, HTTPHead: backupHTTPHead, Config: b,
+		Dirs: dirs, Home: dirs.Home, HTTPHead: backupHTTPHead, Config: b, Mounted: backupMounted,
 		Log: events.Log{Root: fsx.Root{Dir: "/"}, Path: units.UserEventsPath(dirs)},
 	}
 }

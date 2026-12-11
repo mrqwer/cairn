@@ -88,6 +88,7 @@ func newRunEnv(t *testing.T) *runEnv {
 			Exec: execx.OSRunner{}, Root: fsx.Root{Dir: t.TempDir()}, Tools: allTools(bin), Dirs: d, Home: home, Log: log,
 			Now:      func() time.Time { return time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) },
 			HTTPHead: func(context.Context, string) error { return nil },
+			Mounted:  func(string) bool { return true },
 		},
 	}
 }
@@ -162,6 +163,45 @@ func TestRunSkipsUnreachablePathTarget(t *testing.T) {
 	evs := e.events(t)
 	if len(evs) != 1 || evs[0].Kind != events.KindBackupRun || evs[0].Data["result"] != "skipped" || evs[0].Data["target"] != "disk" {
 		t.Fatalf("events %+v", evs)
+	}
+}
+
+// A path: target outside /run/media and /media must sit on a mounted
+// filesystem: with the disk unplugged, its empty mount point is on the root
+// filesystem and rsync would fill that instead.
+func TestRunSkipsUnmountedPathTarget(t *testing.T) {
+	e := newRunEnv(t)
+	e.r.Mounted = nil // the real st_dev walk: the temp root is one filesystem
+	for _, kind := range []string{"mirror", "snapshot"} {
+		tg := e.target(t, config.BackupTarget{Name: "usb-" + kind, Kind: kind, URL: "path:/mnt/usb/laptop", Headless: true})
+		if err := os.MkdirAll(e.r.Root.Path("/mnt/usb"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		res, err := e.r.Run(context.Background(), tg, e.b, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Status != "skipped" || res.Reason != "not mounted" {
+			t.Fatalf("%s: %+v", kind, res)
+		}
+	}
+	for _, c := range calls(t, e.bin) {
+		if strings.HasPrefix(c, "restic") || strings.HasPrefix(c, "rsync") {
+			t.Fatalf("ran: %v", c)
+		}
+	}
+	if e.r.Root.Exists("/mnt/usb/laptop") {
+		t.Fatal("destination created on the unmounted mount point")
+	}
+	// The mount check starts at the destination itself when it exists.
+	var asked []string
+	e.r.Mounted = func(d string) bool { asked = append(asked, d); return false }
+	if err := os.MkdirAll(e.r.Root.Path("/mnt/usb/laptop"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tg := e.target(t, config.BackupTarget{Name: "m", Kind: "mirror", URL: "path:/mnt/usb/laptop"})
+	if res, _ := e.r.Run(context.Background(), tg, e.b, false); res.Reason != "not mounted" || len(asked) != 1 || asked[0] != "/mnt/usb/laptop" {
+		t.Fatalf("%+v asked %v", res, asked)
 	}
 }
 

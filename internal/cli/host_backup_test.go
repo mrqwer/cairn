@@ -65,8 +65,12 @@ url = "path:/run/media/$USER/usb"
 	}
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	t.Setenv("USER", "u")
-	oldR, oldL, oldRoot, oldHead := backupRunner, backupLookPath, backupSysRoot, backupHTTPHead
-	t.Cleanup(func() { backupRunner, backupLookPath, backupSysRoot, backupHTTPHead = oldR, oldL, oldRoot, oldHead })
+	oldR, oldL, oldRoot, oldHead, oldMounted := backupRunner, backupLookPath, backupSysRoot, backupHTTPHead, backupMounted
+	t.Cleanup(func() {
+		backupRunner, backupLookPath, backupSysRoot, backupHTTPHead, backupMounted = oldR, oldL, oldRoot, oldHead, oldMounted
+	})
+	// The fake /bk destinations count as mounted disks.
+	backupMounted = func(string) bool { return true }
 	backupRunner = execx.OSRunner{}
 	backupSysRoot = fsx.Root{Dir: sys}
 	backupLookPath = func(n string) (string, error) {
