@@ -63,6 +63,10 @@ type PaneEnv struct {
 	ObservePoll time.Duration
 	// Queue, when set, is the concurrency limit a launch waits for.
 	Queue *task.Queue
+	// Account returns the environment that runs the tool on the
+	// conversation's account (nil: none); an error (an unknown account) is
+	// printed and the tool is not started.
+	Account func(adapter.Adapter, conv.Conversation) ([]string, error)
 }
 
 func (e PaneEnv) now() time.Time {
@@ -106,6 +110,68 @@ func takeStartRequest(s conv.Store, id string) bool {
 	}
 	fresh := time.Since(fi.ModTime()) < startRequestTTL
 	return s.Root.Remove(p) == nil && fresh
+}
+
+// RequestSwitch asks the pane of conversation id to move it to account
+// (main: the tool's own directory): a running tool is stopped, the account
+// recorded and the conversation resumed on it at once (cairn agents
+// switch). A pane about to launch applies it first.
+func RequestSwitch(s conv.Store, id, account string) error {
+	if err := s.Root.MkdirAll(s.Dir+"/switch", 0o700); err != nil {
+		return err
+	}
+	return s.Root.WriteAtomic(switchPath(s, id), []byte(account+"\n"), 0o600)
+}
+
+// CancelSwitch withdraws a switch request no pane took; false when there
+// was none (a pane took it).
+func CancelSwitch(s conv.Store, id string) bool {
+	// os.Remove, not Root.Remove: a missing file must fail, so exactly
+	// one of the pane and the CLI owns the request.
+	return os.Remove(s.Root.Path(switchPath(s, id))) == nil
+}
+
+func switchPath(s conv.Store, id string) string {
+	return s.Dir + "/switch/" + strings.TrimPrefix(startPath(s, id), s.Dir+"/start/")
+}
+
+// takeSwitchRequest consumes a pending switch request: its account ("" for
+// main). A stale one is discarded.
+func takeSwitchRequest(s conv.Store, id string) (string, bool) {
+	p := switchPath(s, id)
+	fi, err := s.Root.Stat(p)
+	if err != nil {
+		return "", false
+	}
+	b, err := s.Root.ReadFile(p)
+	if os.Remove(s.Root.Path(p)) != nil || err != nil || time.Since(fi.ModTime()) >= startRequestTTL {
+		return "", false
+	}
+	acct := strings.TrimSpace(string(b))
+	if acct == "main" {
+		acct = ""
+	}
+	return acct, true
+}
+
+// applySwitch records a pending switch request on the conversation.
+func applySwitch(env PaneEnv, c conv.Conversation) conv.Conversation {
+	acct, ok := takeSwitchRequest(env.Store, c.ID)
+	if !ok {
+		return c
+	}
+	if u, err := env.Store.Update(c.ID, func(r *conv.Conversation) error { r.Account = acct; return nil }); err == nil {
+		c = u
+	}
+	env.printf("%s: now on account %s\n", title(c), accountName(acct))
+	return c
+}
+
+func accountName(a string) string {
+	if a == "" {
+		return "main"
+	}
+	return a
 }
 
 // AcquireConvLocks takes the conversation's locks: always the one on
@@ -161,13 +227,16 @@ func RunPane(ctx context.Context, env PaneEnv, id string) error {
 	for {
 		// Whether it ran or was not started (locked, gone, failed), the
 		// same choices follow; r tries again.
-		c := launch(ctx, env, a, id)
+		c, switched := launch(ctx, env, a, id)
 		if env.Queue != nil {
 			// This tool no longer takes a slot: the next queued one may.
 			_, _, _ = Promote(env.Store, *env.Queue, env.now(), 2*time.Second)
 		}
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if switched {
+			continue // resumed at once on the new account
 		}
 		if err := menu(env, c, true); err != errRetry {
 			return err
@@ -211,12 +280,14 @@ func waitAttach(ctx context.Context, env PaneEnv, id string) error {
 	}
 }
 
-// launch runs the tool once under the conversation lock.
-func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv.Conversation {
+// launch runs the tool once under the conversation lock. switched is true
+// when a switch request stopped the tool: the conversation is then on its
+// new account and is resumed at once.
+func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) (_ conv.Conversation, switched bool) {
 	c, ok, err := env.Store.Get(id)
 	if err != nil || !ok {
 		env.printf("conversation %s is gone: %v\n", id, err)
-		return conv.Conversation{ID: id}
+		return conv.Conversation{ID: id}, false
 	}
 	release, err := AcquireConvLocks(env.Store, c)
 	if err != nil {
@@ -226,12 +297,13 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 		} else {
 			env.printf("%s: cannot take the conversation lock: %v\n", title(c), err)
 		}
-		return c
+		return c, false
 	}
 	defer release()
+	c = applySwitch(env, c)
 	if env.Queue != nil {
 		if c, ok = waitSlot(ctx, env, c); !ok {
-			return c
+			return c, false
 		}
 	}
 
@@ -239,14 +311,21 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 	if env.ProfileArgs != nil {
 		if profile, err = env.ProfileArgs(c, a); err != nil {
 			env.printf("%s: not started: %v\n", title(c), err)
-			return c
+			return c, false
+		}
+	}
+	var accountEnv []string
+	if env.Account != nil {
+		if accountEnv, err = env.Account(a, c); err != nil {
+			env.printf("%s: not started: %v\n", title(c), err)
+			return c, false
 		}
 	}
 	if c.ForkPendingSince != nil && c.NativeID == "" {
 		var ok bool
 		if c, ok = retryForkDiscovery(ctx, env, a, c); !ok {
 			env.printf("%s: fork created but id unknown; run cairn agents import to find it (it is not forked again)\n", title(c))
-			return c
+			return c, false
 		}
 	}
 	var argv []string
@@ -267,7 +346,7 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 	}
 	if err != nil {
 		env.printf("%s: %v\n", title(c), err)
-		return c
+		return c, false
 	}
 	argv = withHooks(env, a, c, argv)
 
@@ -277,7 +356,7 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 	}
 	if disc != nil {
 		if d, err = startDiscovery(ctx, env, a, c); err != nil {
-			return c // ctx done while waiting: the tool is not started
+			return c, false // ctx done while waiting: the tool is not started
 		}
 		defer d.releaseNative()
 	}
@@ -300,7 +379,7 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 		if d != nil {
 			d.stop()
 		}
-		return conv.Conversation{ID: id}
+		return conv.Conversation{ID: id}, false
 	}
 	if env.Dir != "" {
 		c.Cwd = env.Dir
@@ -312,7 +391,11 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 		}
 	}
 	stopObserve := observe(env, a, id)
-	code, runErr := env.Run(context.WithoutCancel(ctx), argv, toolEnv(a, c), c.Cwd)
+	runCtx, stopRun := context.WithCancel(context.WithoutCancel(ctx))
+	newAcct := watchSwitch(env, id, stopRun)
+	code, runErr := env.Run(runCtx, argv, toolEnv(a, c, accountEnv), c.Cwd)
+	stopRun()
+	acct, switched := newAcct()
 	stopObserve()
 	if d != nil {
 		d.stop()
@@ -327,6 +410,16 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 		env.printf("%s: %v\n", strings.Join(argv, " "), runErr)
 		status = -1
 	}
+	if switched {
+		env.printf("\n%s stopped; resuming it on account %s\n", title(c), accountName(acct))
+		if u, err := env.Store.Update(id, func(r *conv.Conversation) error {
+			r.Account, r.LastActivityAt = acct, env.now()
+			return nil
+		}); err == nil {
+			return u, true
+		}
+		return c, false
+	}
 	env.printf("\n%s exited (status %d)\n", title(c), code)
 	if u, err := env.Store.Update(id, func(r *conv.Conversation) error {
 		*r = Observe(*r, true, status, 0, env.now())
@@ -335,7 +428,52 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) conv
 	}); err == nil {
 		c = u
 	}
-	return c
+	return c, false
+}
+
+// watchSwitch polls for a switch request of conversation id while its tool
+// runs and calls stop when one comes. The returned func ends the watch
+// and reports the request's account.
+func watchSwitch(env PaneEnv, id string, stop func()) func() (string, bool) {
+	poll := env.Poll
+	if poll <= 0 {
+		poll = 500 * time.Millisecond
+	}
+	done := make(chan struct{})
+	var acct string
+	var got bool
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		t := time.NewTicker(poll)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+			}
+			if !env.Store.Root.Exists(switchPath(env.Store, id)) {
+				continue
+			}
+			// Without the tool's id a relaunch would start a new
+			// conversation: the request is left for the next launch.
+			if c, ok, err := env.Store.Get(id); err != nil || !ok || c.NativeID == "" {
+				continue
+			}
+			if a, ok := takeSwitchRequest(env.Store, id); ok {
+				acct, got = a, true
+				stop()
+				return
+			}
+		}
+	}()
+	var once sync.Once
+	return func() (string, bool) {
+		once.Do(func() { close(done); wg.Wait() })
+		return acct, got
+	}
 }
 
 // waitSlot holds the launch, with the conversation lock taken, until the
@@ -363,6 +501,7 @@ func waitSlot(ctx context.Context, env PaneEnv, c conv.Conversation) (conv.Conve
 			}
 			return c, true
 		}
+		c = applySwitch(env, c)
 		if pos != shown {
 			env.printf("queued: position %d (at most %d agents run at once); %s starts when one finishes\n", pos, env.Queue.Max, title(c))
 			shown = pos
@@ -453,9 +592,18 @@ func observe(env PaneEnv, a adapter.Adapter, id string) (stop func()) {
 }
 
 // toolEnv is the pane's environment adjusted by the adapter, plus the
-// conversation id for hooks.
-func toolEnv(a adapter.Adapter, c conv.Conversation) []string {
+// account's variables (extra) and the conversation id for hooks. The
+// account variable of a tool with accounts is never inherited: main runs
+// without it.
+func toolEnv(a adapter.Adapter, c conv.Conversation, extra []string) []string {
 	unset := map[string]bool{"CAIRN_CONVERSATION": true}
+	if a.HasAccounts() {
+		unset[a.Account.Env] = true
+	}
+	for _, kv := range extra {
+		k, _, _ := strings.Cut(kv, "=")
+		unset[k] = true
+	}
 	for _, k := range a.Env.Unset {
 		unset[k] = true
 	}
@@ -472,6 +620,7 @@ func toolEnv(a adapter.Adapter, c conv.Conversation) []string {
 	for k, v := range a.Env.Set {
 		out = append(out, k+"="+v)
 	}
+	out = append(out, extra...)
 	return append(out, "CAIRN_CONVERSATION="+c.ID)
 }
 

@@ -77,9 +77,13 @@ type Project struct {
 type ProjectAgents struct {
 	DefaultProfile     string `toml:"default_profile"`
 	IUnderstandTheRisk bool   `toml:"i_understand_the_risk"`
+	// Account is the account each tool launches on in this project
+	// ([agents.account], tool = name); it wins over the global one.
+	Account map[string]string `toml:"account"`
 }
 
 var (
+	accountRe = regexp.MustCompile(`^[a-z0-9-]+$`)
 	slugRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 	nonSlugRe = regexp.MustCompile(`[^a-z0-9_-]+`)
 )

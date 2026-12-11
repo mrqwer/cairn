@@ -48,21 +48,109 @@ var (
 		c.SocketFile = socketFile
 		return c, nil
 	}
-	runTool = func(_ context.Context, argv, env []string, dir string) (int, error) {
-		c := exec.Command(argv[0], argv[1:]...) //nolint:gosec // argv comes from the user's adapter
-		c.Env = env
-		if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
-			c.Dir = dir
-		}
-		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-		err := c.Run()
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return ee.ExitCode(), nil
-		}
+	runTool = runToolGroup
+)
+
+// runToolGroup runs the tool in the pane's terminal, in its own process
+// group (the terminal's foreground group when there is a terminal, so
+// Ctrl-C still reaches it). When ctx ends (agents switch) the whole group
+// gets SIGTERM, and SIGKILL after toolStopGrace; it returns only when no
+// process of the group is left (a wrapper's child included), so the
+// conversation is never resumed while the old tool still runs. The
+// terminal settings the tool may have left are then restored.
+func runToolGroup(ctx context.Context, argv, env []string, dir string) (int, error) {
+	c := exec.Command(argv[0], argv[1:]...) //nolint:gosec // argv comes from the user's adapter
+	c.Env = env
+	if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+		c.Dir = dir
+	}
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	tty := isTerminal(os.Stdin)
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if tty {
+		c.SysProcAttr.Foreground, c.SysProcAttr.Ctty = true, 0 // the child's stdin
+	}
+	restore := saveTerminal(os.Stdin, os.Stdout)
+	if err := c.Start(); err != nil {
 		return 0, err
 	}
-)
+	pgid := c.Process.Pid
+	waited := make(chan error, 1)
+	go func() { waited <- c.Wait() }()
+	var err error
+	stopped := false
+	select {
+	case err = <-waited:
+	case <-ctx.Done():
+		stopped = true
+		_ = syscall.Kill(-pgid, syscall.SIGTERM)
+		kill := time.Now().Add(toolStopGrace)
+		select {
+		case err = <-waited:
+		case <-time.After(time.Until(kill)):
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			err = <-waited
+		}
+		waitGroupGone(pgid, kill)
+	}
+	if tty {
+		takeTerminal(os.Stdin)
+	}
+	if stopped {
+		restore()
+		return -1, nil
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode(), nil
+	}
+	return 0, err
+}
+
+// toolStopGrace is how long a tool stopped for a switch may take to exit
+// before its process group is killed.
+var toolStopGrace = 10 * time.Second
+
+// waitGroupGone waits until process group pgid is empty, killing it at
+// kill (and again every second after); it gives up a minute after kill
+// (a process stuck in the kernel cannot be waited for).
+func waitGroupGone(pgid int, kill time.Time) {
+	alive := func() bool {
+		err := syscall.Kill(-pgid, 0)
+		return err == nil || errors.Is(err, syscall.EPERM)
+	}
+	for give := kill.Add(time.Minute); alive() && time.Now().Before(give); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(kill) {
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			kill = time.Now().Add(time.Second)
+		}
+	}
+}
+
+// takeTerminal makes cairn's process group the terminal's foreground
+// group again after the tool's group had it (SIGTTOU, which a background
+// group gets for this, is ignored meanwhile).
+func takeTerminal(in *os.File) {
+	signal.Ignore(syscall.SIGTTOU)
+	defer signal.Reset(syscall.SIGTTOU)
+	_ = unix.IoctlSetPointerInt(int(in.Fd()), unix.TIOCSPGRP, syscall.Getpgrp())
+}
+
+// saveTerminal returns what puts the terminal in back as it is now: its
+// settings, the main screen and a visible cursor (a stopped full-screen
+// tool may leave them changed). Nothing when in is not a terminal.
+func saveTerminal(in, out *os.File) func() {
+	old, err := unix.IoctlGetTermios(int(in.Fd()), unix.TCGETS)
+	if err != nil {
+		return func() {}
+	}
+	return func() {
+		_ = unix.IoctlSetTermios(int(in.Fd()), unix.TCSETS, old)
+		if isTerminal(out) {
+			_, _ = out.WriteString("\x1b[?1049l\x1b[?25h")
+		}
+	}
+}
 
 // agentSelf is the cairn executable agent panes run.
 func agentSelf() string {
@@ -539,7 +627,7 @@ func newAgentsCmd() *cobra.Command {
 	cmd.AddCommand(newAgentsNewCmd(), newAgentsResumeCmd(), newAgentsLsCmd(), newAgentsNameCmd(), newAgentsShowCmd(),
 		newAgentsTagCmd(), newAgentsArchiveCmd(), newAgentsRmCmd(), newAgentsPaneCmd(), newAgentsDoctorCmd(),
 		newAgentsImportCmd(), newAgentsFindCmd(), newAgentsIndexCmd(), newAgentsProfileCmd(), newAgentsUsageCmd(),
-		newAgentsWatchCmd(), newAgentsJumpCmd(), newAgentsForkCmd(), newAgentsQuotaCmd())
+		newAgentsWatchCmd(), newAgentsJumpCmd(), newAgentsForkCmd(), newAgentsQuotaCmd(), newAgentsSwitchCmd())
 	return cmd
 }
 
@@ -560,7 +648,7 @@ func projectOfDir(ws *wsState, dir string) (workspace.Project, bool) {
 }
 
 func newAgentsNewCmd() *cobra.Command {
-	var name, project, taskRef, profileName, cwd string
+	var name, project, taskRef, profileName, cwd, acctFlag string
 	var now bool
 	cmd := &cobra.Command{
 		Use:   "new <tool>",
@@ -633,8 +721,12 @@ func newAgentsNewCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			acct, err := e.launchAccount(a, p, acctFlag, cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
 			t := time.Now().UTC()
-			c := conv.Conversation{ID: conv.NewID(t, nil), Tool: a.Name, Name: name, Project: p.ID, Task: tk.ID,
+			c := conv.Conversation{ID: conv.NewID(t, nil), Tool: a.Name, Account: acct, Name: name, Project: p.ID, Task: tk.ID,
 				Cwd: cwd, Profile: profileName, Risk: len(setup.risky) > 0, State: conv.StateStarting, CreatedAt: t, LastActivityAt: t}
 			if tk.ID != "" {
 				c.Worktree, c.Branch = tk.Repos[0].Worktree, tk.Repos[0].Branch
@@ -662,6 +754,9 @@ func newAgentsNewCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			_, _ = fmt.Fprintf(out, "created agent %s (%s, %s) in %s, pane %s\n", ui.SafeLine(c.Name), c.ID, a.Name, p.ID, key)
+			if acct != "" {
+				_, _ = fmt.Fprintf(out, "account %s\n", acct)
+			}
 			setup.report(out, a.Name, p.ID)
 			e.admitNew(out, cmd.ErrOrStderr(), c)
 			running, err := applyProject(cmd, p.ID, false)
@@ -683,6 +778,7 @@ func newAgentsNewCmd() *cobra.Command {
 	f.StringVar(&profileName, "profile", "", "profile (default: the task's, else the project's default_profile; see: cairn agents profile ls)")
 	f.StringVar(&cwd, "cwd", "", "working directory of the tool (default: the project root)")
 	f.BoolVar(&now, "now", false, "start the tool at once instead of on first attach")
+	f.StringVar(&acctFlag, "account", "", "account to run on (default: [agents.account] of the project, else of cairn.toml, else main; see: cairn accounts ls)")
 	return cmd
 }
 
@@ -887,8 +983,8 @@ func newAgentsLsCmd() *cobra.Command {
 				return nil
 			}
 			st, styled := styleFor(out)
-			head := fmt.Sprintf("  %s %s %s %s %s %s", ui.Pad("ID", 26), ui.Pad("NAME", 28), ui.Pad("TOOL", 8),
-				ui.Pad("PROJECT", 14), ui.Pad("STATE", 9), "TAGS")
+			head := fmt.Sprintf("  %s %s %s %s %s %s %s", ui.Pad("ID", 26), ui.Pad("NAME", 28), ui.Pad("TOOL", 8),
+				ui.Pad("ACCOUNT", 10), ui.Pad("PROJECT", 14), ui.Pad("STATE", 9), "TAGS")
 			if styled {
 				head = st.Dim(head)
 			}
@@ -902,8 +998,8 @@ func newAgentsLsCmd() *cobra.Command {
 				if styled && c.Risk {
 					badge = st.Yellow(badge)
 				}
-				_, _ = fmt.Fprintf(out, "%s %s %s %s %s %s %s\n", badge, ui.Pad(c.ID, 26), ui.Pad(ui.SafeLine(c.Name), 28), ui.Pad(ui.SafeLine(c.Tool), 8),
-					ui.Pad(ui.SafeLine(c.Project), 14), ui.Pad(state, 9), ui.SafeLine(strings.Join(c.Tags, ",")))
+				_, _ = fmt.Fprintf(out, "%s %s %s %s %s %s %s %s\n", badge, ui.Pad(c.ID, 26), ui.Pad(ui.SafeLine(c.Name), 28), ui.Pad(ui.SafeLine(c.Tool), 8),
+					ui.Pad(ui.SafeLine(accountOf(c)), 10), ui.Pad(ui.SafeLine(c.Project), 14), ui.Pad(state, 9), ui.SafeLine(strings.Join(c.Tags, ",")))
 			}
 			return nil
 		},
@@ -1305,6 +1401,7 @@ func newAgentsPaneCmd() *cobra.Command {
 				},
 				Activity:    terminalActivity(cmd.InOrStdin()),
 				ProfileArgs: e.paneProfileArgs(cmd.OutOrStdout()),
+				Account:     e.paneAccount,
 				Close: func(c conv.Conversation) error {
 					return e.unbind(cmd, c, nil, "agents.close", "close agent pane of "+convTitle(c), drv)
 				},

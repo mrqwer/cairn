@@ -79,8 +79,9 @@ func tasksData() view.TasksData {
 			{ID: "01C0", Name: "older", Tool: "codex", Project: "api", Task: "01T1", LastActivityAt: tt},
 			{ID: "01C3", Name: "cache", Tool: "claude", Project: "web", Task: "01T3", LastActivityAt: tt.Add(50 * time.Minute)},
 		},
-		States:   map[string]string{"01C1": conv.StateWaiting, "01C0": conv.StateStopped, "01C3": conv.StateWorking},
-		Sessions: map[string]bool{"api": true, "web": true},
+		States:       map[string]string{"01C1": conv.StateWaiting, "01C0": conv.StateStopped, "01C3": conv.StateWorking},
+		Sessions:     map[string]bool{"api": true, "web": true},
+		AccountTools: map[string]bool{"claude": true},
 	}
 }
 

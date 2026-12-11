@@ -380,6 +380,10 @@ func newTaskNewCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			acct, err := e.launchAccount(a, p, "", errOut)
+			if err != nil {
+				return err
+			}
 			if from != "" {
 				if err := task.CheckRef(from); err != nil {
 					return fmt.Errorf("--from: %w", err)
@@ -401,7 +405,7 @@ func newTaskNewCmd() *cobra.Command {
 			}
 			t.Profile = profileName
 			setup.report(out, a.Name, p.ID)
-			return createTask(cmd, e, a.Name, a.Capabilities.PreassignID, len(setup.risky) > 0, t, approveSetup, out, unlock)
+			return createTask(cmd, e, a.Name, acct, a.Capabilities.PreassignID, len(setup.risky) > 0, t, approveSetup, out, unlock)
 		},
 	}
 	f := cmd.Flags()
@@ -529,7 +533,7 @@ func planTask(ctx context.Context, e *agentsEnv, st taskSettings, p workspace.Pr
 // setup, conversation, then the task file and the window binding as one
 // history event. A failure before that event compensates every git change
 // (journalled, so a crash is cleaned up by the next task command).
-func createTask(cmd *cobra.Command, e *agentsEnv, tool string, preassign, risk bool, t task.Task, approveSetup string, out io.Writer, unlock func()) (err error) {
+func createTask(cmd *cobra.Command, e *agentsEnv, tool, acct string, preassign, risk bool, t task.Task, approveSetup string, out io.Writer, unlock func()) (err error) {
 	ctx := ctxOf(cmd)
 	r := t.Repos[0]
 	g := newGit(ctx, r.Repo)
@@ -646,7 +650,7 @@ func createTask(cmd *cobra.Command, e *agentsEnv, tool string, preassign, risk b
 	}
 
 	now := time.Now().UTC()
-	c := conv.Conversation{ID: conv.NewID(now, nil), Tool: tool, Name: t.Slug, Purpose: t.Title, Project: t.Project, Task: t.ID,
+	c := conv.Conversation{ID: conv.NewID(now, nil), Tool: tool, Account: acct, Name: t.Slug, Purpose: t.Title, Project: t.Project, Task: t.ID,
 		Cwd: workdir, Worktree: r.Worktree, Branch: r.Branch, Risk: risk, State: conv.StateStarting, CreatedAt: now, LastActivityAt: now}
 	if preassign {
 		c.NativeID = agents.NewNativeID()

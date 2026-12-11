@@ -2,6 +2,7 @@ package tui
 
 import (
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/mrqwer/cairn/internal/ui"
@@ -66,6 +67,12 @@ func (m *Model) openFinish(a view.Action) {
 	m.form = &form{title: view.FormFinish, act: a, fields: []field{
 		{label: view.FieldFinishMode, choices: view.FinishModes},
 	}}
+	m.mode = modeForm
+}
+
+// openSwitch opens the switch form: the account a conversation moves to.
+func (m *Model) openSwitch(a view.Action) {
+	m.form = &form{title: view.FormSwitch, act: a, fields: []field{{label: view.FieldAccount, text: true}}}
 	m.mode = modeForm
 }
 
@@ -147,6 +154,9 @@ func (m *Model) typeText(f *field, s string) {
 // argv is the command the form runs, as it stands.
 func (f *form) argv() []string {
 	if !f.newTask {
+		if f.fields[0].text {
+			return f.act.WithFlag("--account=" + f.fields[0].value).Argv
+		}
 		return f.act.WithFlag(f.fields[0].choice()).Argv
 	}
 	return f.act.WithNewTask(f.fields[fieldProject].choice(), f.fields[fieldTool].choice(),
@@ -158,7 +168,12 @@ func (f *form) argv() []string {
 func (m *Model) submit() Effect {
 	f := m.form
 	if !f.newTask {
-		a := f.act.WithFlag(f.fields[0].choice())
+		if f.fields[0].text && strings.TrimSpace(f.fields[0].value) == "" {
+			m.footer, m.warn = view.AccountEmpty, true
+			return Effect{}
+		}
+		a := f.act
+		a.Argv = f.argv()
 		m.closeForm()
 		return m.dispatch(a)
 	}

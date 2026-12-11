@@ -92,6 +92,8 @@ type TasksData struct {
 	States   map[string]string
 	Sessions map[string]bool
 	SnapErr  error
+	// AccountTools are the tools with accounts (the switch key).
+	AccountTools map[string]bool
 }
 
 // ErrTmuxUnavailable wraps a tmux client that could not be made (tmux is
@@ -188,7 +190,12 @@ func (s realSource) Tasks(ctx context.Context) (TasksData, error) {
 	if err != nil {
 		return TasksData{}, err
 	}
-	d := TasksData{Tasks: ts, Convs: cs, States: map[string]string{}, Sessions: map[string]bool{}}
+	d := TasksData{Tasks: ts, Convs: cs, States: map[string]string{}, Sessions: map[string]bool{}, AccountTools: map[string]bool{}}
+	if as, _, err := adapter.Load(s.e.Root, s.e.Dirs); err == nil {
+		for _, a := range as {
+			d.AccountTools[a.Name] = a.HasAccounts()
+		}
+	}
 	for _, c := range cs {
 		d.States[c.ID] = convState(st, c)
 	}

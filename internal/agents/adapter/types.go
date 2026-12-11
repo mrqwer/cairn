@@ -43,7 +43,44 @@ type Adapter struct {
 	// subcommands the commands use; the first is the top-level help, where
 	// options placed right after the binary (hooks) must appear.
 	ProbeFlags [][]string `toml:"probe_flags"`
+	// Account makes the tool usable with several logged-in accounts
+	// (spec accounts §4); a tool without it has only its base dir.
+	Account Account `toml:"account"`
 }
+
+// Account says how one tool runs on another account: an account is a
+// directory passed in Env, holding the Private entries (the login) and a
+// symlink to every other top-level entry of Base.
+type Account struct {
+	// Env is the tool's config-dir variable.
+	Env string `toml:"env"`
+	// Base is the tool's own dir ("~/" is home), the account "main".
+	Base string `toml:"base"`
+	// Private are globs on top-level names that are never linked.
+	Private []string `toml:"private"`
+	// Login is the argv that logs the tool in (run with Env set).
+	Login []string `toml:"login"`
+	// LoggedIn is the private file whose existence means logged in (it
+	// is never opened).
+	LoggedIn string `toml:"logged_in"`
+	// SharedDirs are base entries that hold history: made in the base
+	// dir when missing, so an account links them instead of growing its
+	// own copy.
+	SharedDirs []string    `toml:"shared_dirs"`
+	Copy       AccountCopy `toml:"copy"`
+}
+
+// AccountCopy is the one file copied into a new account: From ("~/" is
+// home) with only the top-level JSON keys KeepKeys (an allowlist), written
+// as To.
+type AccountCopy struct {
+	From     string   `toml:"from"`
+	To       string   `toml:"to"`
+	KeepKeys []string `toml:"keep_keys"`
+}
+
+// HasAccounts reports whether the tool declares an [account] table.
+func (a Adapter) HasAccounts() bool { return a.Account.Env != "" }
 
 // SandboxConfig is where a tool keeps its sandbox setting: File ("~/" is
 // the home directory) and a top-level Key in it (TOML).

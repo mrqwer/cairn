@@ -7,9 +7,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mrqwer/cairn/internal/agents/account"
 	agentsdoctor "github.com/mrqwer/cairn/internal/agents/doctor"
 	"github.com/mrqwer/cairn/internal/doctor"
 	"github.com/mrqwer/cairn/internal/ui"
@@ -52,12 +54,24 @@ func probeAgents(ctx context.Context, tool string) ([]agentsdoctor.Finding, erro
 	defer func() { _ = os.RemoveAll(tmp) }()
 	// Own process group (killed whole on timeout), minimal environment.
 	run := agentsdoctor.Runner{Dir: tmp, Env: agentsdoctor.MinimalEnv(os.Getenv, tmp)}
+	reg, _, _, rerr := e.registry()
 	for _, n := range names {
 		out = append(out, agentsdoctor.Probe(ctx, e.adapters[n], run, agentLookPath)...)
 		out = append(out, e.sandboxFinding(e.adapters[n])...)
+		if !e.adapters[n].HasAccounts() {
+			continue
+		}
+		if rerr != nil {
+			out = append(out, agentsdoctor.Finding{Tool: n, Check: "accounts", Level: agentsdoctor.LevelWarn, Detail: ui.SafeLine(rerr.Error())})
+			continue
+		}
+		for _, name := range reg[n] {
+			out = append(out, account.Check(e.adapters[n], e.dirs.Home, name, account.Dir(e.dirs, n, name))...)
+		}
 	}
 	if tool == "" {
 		out = append(out, e.profileFindings()...)
+		out = append(out, e.accountDefaultFindings()...)
 	}
 	return out, nil
 }
@@ -131,6 +145,14 @@ var agentsChecks = func(ctx context.Context) ([]doctor.Check, error) {
 		case agentsdoctor.LevelWarn:
 			r.Status, r.Fix = doctor.Warn, "check the adapter against this tool version: cairn agents doctor --tool "+f.Tool
 			switch {
+			case f.Tool == "accounts":
+				r.Fix = "fix [agents.account] (cairn.toml or the project file), or add the account: cairn accounts add <tool> <name>"
+			case strings.HasPrefix(f.Check, "account"):
+				tool, name, _ := strings.Cut(f.Tool, "/")
+				r.Fix = "cairn accounts ls --tool " + tool + " (makes the directory and links); log in: cairn accounts login " + tool + " " + name
+				if f.Check == "account-outside" || f.Check == "account-private" {
+					r.Fix = "remove the links named from the account directory (cairn accounts ls lists it)"
+				}
 			case f.Tool == "profiles" && f.Check == "risk":
 				r.Fix = "remove i_understand_the_risk from the project file unless you mean it (cairn project edit <id>)"
 			case f.Check == "sandbox":
