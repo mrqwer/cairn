@@ -19,7 +19,7 @@ The workspace is the product, so it comes first; `host` is an optional add-on.
 | 7 | Example profiles and migration guide | `profiles/` | 1–6 | done: minimal, solo-ai and tmux-heavy examples (loaded by the real loaders and planned in a test), migration guide (`docs/guide/migration.md`) |
 | — | Foundation (config, safe changes, doctor, events, terminal UI helpers) | `internal/` | — | done |
 | — | `host` sleep module (optional) | `host/` | foundation | done, verification pending |
-| — | `host` disk hygiene, backups, WIP snapshots (optional) | `host/` | foundation | built: disk limits and cleanup, free-space watch, restic snapshot and rsync mirror backups with verification, WIP snapshots and restore, doctor rows, uninstall (guide: `docs/guide/host.md`); the §12 manual checks on a test machine are pending |
+| — | `host` disk hygiene, backups, WIP snapshots (optional) | `host/` | foundation | done, verification pending: disk limits and cleanup, free-space watch, restic snapshot and rsync mirror backups with verification, WIP snapshots and restore, doctor rows, uninstall (guide: `docs/guide/host.md`); the §12 manual checks on a test machine are still to do |
 
 ## Decisions so far
 

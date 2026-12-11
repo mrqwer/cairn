@@ -211,16 +211,16 @@ data (never by default).
 | container build cache | prune unused older than 14 days | `docker builder prune --filter until=336h` (podman equivalent) weekly |
 | container images | prune dangling weekly; unused older than 30 days **opt-in** | `docker image prune` |
 | container volumes | **never** automatically; report unused volumes and sizes | doctor only |
-
-Container cleanup (build cache and image rows above) is **opt-in**: it runs only with
-`host.disk.containers.manage = true` (default `false`), because container prunes touch
-shared state outside cairn (the system-wide docker or podman daemon, used by other users
-and tools). When docker or podman is installed and the setting is off, doctor prints an
-info line naming it.
 | user caches | per-directory caps for known caches (`go-build`, `pip`, `npm`, `yarn`, `pnpm`, `cargo` registry, `~/.cache/*` generic) | user timer; only inside declared cache paths |
 | tmp | age-based, only cairn-declared temp dirs | systemd-tmpfiles rules |
 | trash | **opt-in** age-based emptying (it is user data) | user timer |
 | AI tool transcripts | **never** deleted by cairn; Claude `cleanupPeriodDays` raised (agents spec) | — |
+
+Container cleanup (the build cache and image rows of the table) is **opt-in**: it runs only with
+`host.disk.containers.manage = true` (default `false`), because container prunes touch
+shared state outside cairn (the system-wide docker or podman daemon, used by other users
+and tools). When docker or podman is installed and the setting is off, doctor prints an
+info line naming it.
 
 **Watch:** each mounted filesystem has warn/critical thresholds (default 85% / 95%);
 crossing one sends a notification naming the largest growing directories (sampled with

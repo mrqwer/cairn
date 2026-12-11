@@ -17,8 +17,10 @@ The settings live in cairn's layered config (`~/.config/cairn/cairn.toml` or a p
 where a value comes from. Every job command prints what it would do and acts only with `--run`.
 The timers pass `--run`.
 
-When you remove or rename a backup target, or turn WIP off, the next `cairn host apply` disables
-and removes the old units. They are listed in `cairn host plan` first.
+When you remove or rename a backup target, turn WIP off, empty the tmp list, or turn off a
+journald, coredump or package-cache setting, the next `cairn host apply` disables and removes
+what cairn had added for it (root files through the same sudo step). It is listed in
+`cairn host plan` first.
 
 ## Disk
 
@@ -28,11 +30,14 @@ and removes the old units. They are listed in `cairn host plan` first.
 | `host.disk.coredump.max_use` | `2G` | coredump drop-in (root) |
 | `host.disk.package_cache.manage` / `keep` | `true` / `2` | pacman only: `paccache -rk2` and `-ruk0` through `paccache.timer` |
 | `[[host.disk.cache]]` `name`, `path`, `max` | go-build 10G, pip 2G, npm 2G, yarn 2G, pnpm 5G, cargo 2G | trimmed oldest first down to 90% of `max` |
-| `host.disk.containers.manage` | `false` | weekly `builder prune --filter until=336h` and dangling images |
+| `host.disk.containers.manage` | `false` | weekly container cleanup (docker, else podman); volumes never |
+| `host.disk.containers.build_cache_age` | `14d` | build cache older than this is pruned (`until=336h`) |
+| `host.disk.containers.prune_dangling` | `true` | dangling images are pruned |
 | `host.disk.containers.prune_unused_images` / `unused_image_age` | `false` / `30d` | opt-in |
 | `host.disk.trash.empty` / `age` | `false` / `30d` | opt-in |
 | `[[host.disk.tmp]]` `path`, `age` | none | user tmpfiles rule |
 | `host.disk.watch.warn` / `critical` / `interval` | `85%` / `95%` / `15min` | free-space watch, one notification per rise |
+| `host.disk.watch.roots` | `[]` = the project roots, `~/.cache`, `~/Downloads`, `~/.local/share` | where growth is sampled once a day |
 
 The units are `cairn-disk-clean.timer` (weekly) and `cairn-disk-watch.timer`.
 
@@ -46,6 +51,10 @@ Notes printed by `cairn host plan`:
 - journald limits apply after a reboot or `sudo systemctl restart systemd-journald`.
 - On apt and dnf the package cache is not cleaned automatically. The note gives the command.
 - On pacman without pacman-contrib it says to install it.
+
+A tmp path must be inside your home. Paths over `~/projects`, a workspace project root, the XDG
+config, state or data directory, or the cache directory itself are refused, because a tmpfiles
+rule ages out everything below it.
 
 The tmp rules need systemd's own `systemd-tmpfiles-clean.timer` for your user. cairn does not
 enable it; `cairn doctor host` prints the command.
@@ -80,6 +89,11 @@ roots = ["~/projects", "~/DevLog"]
 | target `delete` | `false` | mirror only: rsync `--delete` |
 
 URL schemes: `path:`, `sftp:`, `rest:`, `s3:`, `rclone:`. A URL with a password in it is refused.
+
+A `path:` target under `/run/media` or `/media` is skipped while its disk is unplugged. Any other
+`path:` target must be on a mounted filesystem (a disk mounted at `/mnt/usb`, a separate
+`/srv` partition): when its directory is on the root filesystem the run is skipped as
+`not mounted`, so an unplugged disk's empty mount point never fills up instead.
 
 The default set is your project roots, `$XDG_CONFIG_HOME`, `$XDG_STATE_HOME/nvim`, `~/.claude`,
 `~/.codex`, `~/.gemini` and cairn's state. `node_modules`, `target`, `.venv`, `dist`, `build`,
@@ -129,7 +143,9 @@ cairn wip restore 1a2b3c4d5e6f             # into a new branch wip/restore-<id>
 cairn wip restore 1a2b3c4d5e6f src/a.go --worktree   # paths into the working tree; asks first
 ```
 
-`--worktree` takes a fresh snapshot first and never touches the index. A repository that is
+`--worktree` takes a fresh snapshot first and never touches the index. Only one WIP run works at a
+time: a timer run that finds another one going is skipped, and `restore --worktree` asks you to try
+again. A repository that is
 mid-rebase or has `index.lock` held is skipped for that run. cairn never runs `git gc`; when the
 cap is reached, doctor tells you how.
 
