@@ -38,8 +38,8 @@ show the project as "N made by hand" with a "Made by hand in a managed session" 
   question. The ui key is `c` ("Keep what was made by hand"): it hands the terminal over to that question. The web shows
   the proposal before its confirm button.
 - `cairn undo` takes the config change back and removes the markers capture set, so the windows and panes are made by
-  hand again (`apply --prune` never closes them). `cairn history restore <event>` writes the config again and sets the
-  markers again on the windows and panes that are still there.
+  hand again (`apply --prune` never closes them). After any undo, redo or `cairn history restore`, the markers capture set
+  follow the config: set again where its windows and panes are back in the file (if still there), removed where they left it.
 - A managed pane moved into a new window (`break-pane`) is refused: move it back (`join-pane`) or close the window first.
 - Panes made by hand inside a managed window that is no longer in the config are not reported: that window is already
   listed as not in the config, and `apply --prune` never closes a window holding a pane it does not manage.
