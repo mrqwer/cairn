@@ -232,7 +232,63 @@ func (a Adapter) Validate() []FieldError {
 			}
 		}
 	}
-	return append(errs, a.validateProfile()...)
+	errs = append(errs, a.validateProfile()...)
+	return append(errs, a.validateAccount()...)
+}
+
+// validateAccount checks the [account] table: all of env, base, login and
+// logged_in, or none; the login file and the copy are private.
+func (a Adapter) validateAccount() []FieldError {
+	ac := a.Account
+	if ac.Env == "" && ac.Base == "" && len(ac.Login) == 0 && ac.LoggedIn == "" && len(ac.Private) == 0 && ac.Copy.From == "" && ac.Copy.To == "" {
+		return nil
+	}
+	var errs []FieldError
+	add := func(f, m string) { errs = append(errs, FieldError{f, m}) }
+	if !envName(ac.Env) {
+		add("account.env", fmt.Sprintf("%q must be an environment variable name", ac.Env))
+	}
+	if !strings.HasPrefix(ac.Base, "~/") && !filepath.IsAbs(ac.Base) {
+		add("account.base", fmt.Sprintf("%q must start with ~/ or /", ac.Base))
+	}
+	if len(ac.Login) == 0 {
+		add("account.login", "required")
+	}
+	for _, g := range ac.Private {
+		if _, err := filepath.Match(g, ""); err != nil || g == "" || strings.Contains(g, "/") {
+			add("account.private", fmt.Sprintf("%q must be a glob on a top-level name", g))
+		}
+	}
+	if !ac.IsPrivate(ac.LoggedIn) {
+		add("account.logged_in", fmt.Sprintf("%q must match account.private (a login file is never shared)", ac.LoggedIn))
+	}
+	if ac.Copy.From != "" || ac.Copy.To != "" {
+		switch {
+		case !strings.HasPrefix(ac.Copy.From, "~/") && !filepath.IsAbs(ac.Copy.From):
+			add("account.copy.from", fmt.Sprintf("%q must start with ~/ or /", ac.Copy.From))
+		case !ac.IsPrivate(ac.Copy.To):
+			add("account.copy.to", fmt.Sprintf("%q must match account.private", ac.Copy.To))
+		}
+	}
+	return errs
+}
+
+// IsPrivate reports whether the top-level name is one of the account's
+// own entries (never linked to the base dir).
+func (ac Account) IsPrivate(name string) bool {
+	if name == "" || strings.Contains(name, "/") || name == "." || name == ".." {
+		return false
+	}
+	for _, g := range ac.Private {
+		if ok, _ := filepath.Match(g, name); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func envName(s string) bool {
+	return onlyChars(s, "_") && (s[0] < '0' || s[0] > '9')
 }
 
 // validateProfile checks profile_values, sandbox_config, usage and

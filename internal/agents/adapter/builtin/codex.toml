@@ -54,3 +54,13 @@ parser = "codex-jsonl@1"
 flag = "-c"
 key = "notify"
 kind = "idle"
+
+# Several logged-in accounts (cairn accounts): an account is a directory
+# passed in CODEX_HOME holding the private entries and a link to every other
+# entry of ~/.codex (sessions and state are shared).
+[account]
+env = "CODEX_HOME"
+base = "~/.codex"
+private = ["auth.json", "auth.json.lock", "auth.lock"]
+login = ["codex", "login"]
+logged_in = "auth.json"
