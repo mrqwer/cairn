@@ -16,6 +16,8 @@
    how much of your plan is left: `cairn agents quota`.
 10. Get told when an agent needs you: `cairn agents watch` (or `cairn agents watch install` once), then
     `cairn agents jump` to go to it.
+11. Run on several logged-in accounts: `cairn accounts add claude work`, then
+    `cairn agents switch "fix login" --account work` when one hits its limit (see [Accounts](#accounts)).
 
 Tools are described by adapters (`claude`, `codex`, `agy` built in; your own or overrides in
 `~/.config/cairn/tools/<name>.toml`). Records are an append-only file,
@@ -419,6 +421,64 @@ permission_mode = "on-request"
   it stops the next launch. `agents ls` marks such conversations with `!`; `status` (and
   `status --tmux`) shows the mark while their tool runs; `agents doctor` lists every project that
   allows them.
+
+## Accounts
+
+Several accounts of one tool (claude, codex) can be logged in at once. Each conversation runs on one
+of them, and when an account hits its limit mid-task, one command continues the same conversation on
+another.
+
+```
+cairn accounts add claude work          # makes the account, then runs `claude /login` in this terminal
+cairn accounts ls                       # TOOL NAME LOGGED-IN RUNNING DIR
+cairn agents new claude --project api --account work
+cairn agents switch "fix login" --account main
+```
+
+- An account is a directory, `~/.local/share/cairn/accounts/<tool>/<name>/`, passed to the tool in its
+  config-dir variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). It holds the tool's private entries (the
+  login) and a symlink to every other top-level entry of the tool's own dir (`~/.claude`,
+  `~/.codex`), so settings, skills, plugins, `CLAUDE.md`, MCP servers and conversation history are the
+  same for every account. Links are refreshed before every launch and by `accounts ls` (a new entry
+  of the base dir gets its link; nothing that exists is replaced).
+- The tool's own dir is the account `main`: it is never changed, and no variable is set for it.
+- What is private comes from the adapter's `[account]` table (`env`, `base`, `private` globs, `login`,
+  `logged_in`, optional `copy`). claude: `.credentials.json`, `.claude.json`, `policy-limits*`,
+  `remote-settings*`; codex: `auth.json`, `auth.json.lock`, `auth.lock`. agy has no accounts (it has no
+  config-dir variable).
+- cairn never reads, copies or prints a login file: "logged in" means the file exists. The one file
+  it copies is `~/.claude.json` into a new claude account, without the keys `oauthAccount` and
+  `userID`, so user-level MCP servers and project trust carry over and the login does not.
+- `accounts add <tool> <name> [--no-login]`: a name is `[a-z0-9-]+`, not `main`.
+  `accounts login <tool> <name>` runs the login again (an expired token).
+- `accounts rm <tool> <name> [--force]` refuses while a conversation runs on the account and asks
+  first unless `--force`. It removes the directory without following any link, so the shared history
+  and settings stay. `cairn undo` brings the account back, but logged out: its login files are gone.
+  The list of accounts is `~/.config/cairn/accounts/accounts.json`.
+- Default account per tool, the project's own winning over the global one (missing: `main`; an
+  unknown account stops the launch):
+
+  ```toml
+  # cairn.toml, or a project file
+  [agents.account]
+  claude = "work"
+  codex = "main"
+  ```
+
+- `agents new --account`, `task new` and a fork (the original's account) record the account on the
+  conversation; every resume and relaunch uses the recorded one. `agents ls` has an ACCOUNT column;
+  `cairn ui` shows it as `claude@work` and `A` on a conversation asks for an account and runs `switch`.
+- `agents switch <conv> --account NAME`: when the tool runs in a pane, cairn asks that pane to stop it
+  (SIGTERM, SIGKILL after 10 s), records the account and resumes the same conversation in the same
+  pane on the new account (same directory, same profile); one conversation never runs twice. When it is
+  not running, only the account is recorded; the next `agents resume` uses it. The same account is a
+  no-op. There is no automatic switch on a limit.
+- History is shared, so `agents import` and `agents find` see every account's conversations, and a
+  conversation started on one account resumes on any other. `agents quota` reads the shared codex
+  sessions, so it shows the limits of whichever account wrote last, not one per account.
+- `agents doctor` checks each account: its directory, whether it is logged in, missing links (warn;
+  `accounts ls` or the next launch makes them), links pointing outside the base dir and private
+  entries that are links.
 
 ## Usage
 
