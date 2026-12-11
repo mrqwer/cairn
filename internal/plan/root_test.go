@@ -478,8 +478,8 @@ func TestRootRequestOmitsBackupAndWIP(t *testing.T) {
 	if len(req.Host.Backup.Targets) != 0 || len(req.Host.Backup.Roots) != 0 || len(req.Host.WIP.Roots) != 0 {
 		t.Errorf("not zeroed: %+v %+v", req.Host.Backup, req.Host.WIP)
 	}
-	if req.Host.Disk.Watch.Warn.Value != 85 {
-		t.Errorf("disk config dropped: %+v", req.Host.Disk)
+	if req.Host.Disk.Journal.SystemMaxUse.Bytes != 1<<30 || len(req.Host.Disk.Caches) != 0 || req.Host.Disk.Watch.Warn.Value != 0 {
+		t.Errorf("root disk config not kept, or user disk config sent: %+v", req.Host.Disk)
 	}
 	if err := req.Validate(); err != nil {
 		t.Errorf("stripped request invalid: %v", err)
@@ -488,8 +488,8 @@ func TestRootRequestOmitsBackupAndWIP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back.Host.Disk.Caches[0].Max.Bytes != 10<<30 {
-		t.Errorf("round trip %+v", back.Host.Disk.Caches)
+	if back.Host.Disk.Coredump.MaxUse.Bytes != 2<<30 {
+		t.Errorf("round trip %+v", back.Host.Disk)
 	}
 }
 
@@ -511,7 +511,47 @@ func TestHostSnapshotDropsBackupAndWIP(t *testing.T) {
 			t.Errorf("snapshot carries %q", leak)
 		}
 	}
-	if !strings.Contains(string(snap), "go-build") {
-		t.Error("disk config missing from snapshot")
+	if !strings.Contains(string(snap), "SystemMaxUse") {
+		t.Error("root disk config missing from snapshot")
+	}
+}
+
+// User-only disk keys (caches, tmp, trash, containers, watch) never reach
+// root: editing them leaves the host config snapshot fresh.
+func TestRootHostDropsUserDiskKeys(t *testing.T) {
+	cfg, err := config.Defaults()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := cfg.Host
+	snap := func(h config.Host) string {
+		t.Helper()
+		b, err := plan.HostSnapshot(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	user := base
+	user.Disk.Caches = append([]config.Cache(nil), base.Disk.Caches...)
+	user.Disk.Caches[0].Max = config.Size{Bytes: 1 << 40}
+	user.Disk.Tmp = []config.TmpDir{{Path: "~/tmp", Age: config.Duration{Duration: time.Hour}}}
+	user.Disk.Trash.Empty = true
+	user.Disk.Containers.Manage = true
+	user.Disk.Watch.Warn.Value = 70
+	user.Disk.Watch.Roots = []string{"~/x"}
+	if snap(user) != snap(base) {
+		t.Fatal("a user-only disk key changed the root snapshot")
+	}
+	if strings.Contains(snap(base), "go-build") {
+		t.Error("root snapshot carries the cache list")
+	}
+	root := base
+	root.Disk.Coredump.MaxUse = config.Size{Bytes: 1 << 30}
+	if snap(root) == snap(base) {
+		t.Fatal("a root disk key did not change the root snapshot")
+	}
+	if err := plan.NewRootRequest(plan.ModeApply, base).Validate(); err != nil {
+		t.Fatalf("root request from defaults invalid: %v", err)
 	}
 }

@@ -62,10 +62,13 @@ func NewRootRequest(mode string, host config.Host) RootRequest {
 }
 
 // RootHost is host as root may see it: Backup and WIP are zeroed, so backup
-// URLs and roots never reach root or the host config snapshot.
+// URLs and roots never reach root or the host config snapshot, and of Disk
+// only the root settings (journal, coredump, package cache) are kept, so
+// editing a cache cap or the watch never makes the snapshot stale.
 func RootHost(host config.Host) config.Host {
 	host.Backup = config.Backup{}
 	host.WIP = config.WIP{}
+	host.Disk = config.Disk{Journal: host.Disk.Journal, Coredump: host.Disk.Coredump, PackageCache: host.Disk.PackageCache}
 	return host
 }
 

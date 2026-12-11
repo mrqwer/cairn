@@ -137,20 +137,14 @@ func (w WIP) unset() bool {
 	return reflect.DeepEqual(w, WIP{})
 }
 
-func (c *Config) validateDisk() []FieldError {
+// validateDiskRoot checks the disk keys root receives: journal, coredump
+// and package cache.
+func (c *Config) validateDiskRoot() []FieldError {
 	var errs []FieldError
 	d := c.Host.Disk
 	if d.unset() {
 		return nil
 	}
-	w := d.Watch
-	if w.Warn.Value >= w.Critical.Value || w.Critical.Value > 100 {
-		errs = append(errs, FieldError{"host.disk.watch.warn", fmt.Sprintf("warn %s must be below critical %s, and critical at most 100%%", w.Warn, w.Critical)})
-	}
-	if e := checkInterval("host.disk.watch.interval", w.Interval.Duration, watchIntervals, false); e != nil {
-		errs = append(errs, *e)
-	}
-	errs = append(errs, checkRoots("host.disk.watch.roots", w.Roots)...)
 	if d.PackageCache.Keep < 0 {
 		errs = append(errs, FieldError{"host.disk.package_cache.keep", fmt.Sprintf("%d is negative", d.PackageCache.Keep)})
 	}
@@ -166,6 +160,24 @@ func (c *Config) validateDisk() []FieldError {
 			errs = append(errs, FieldError{s.key, "is negative"})
 		}
 	}
+	return errs
+}
+
+// validateDiskUser checks the user-side disk keys: watch, caches and tmp.
+func (c *Config) validateDiskUser() []FieldError {
+	var errs []FieldError
+	d := c.Host.Disk
+	if d.unset() {
+		return nil
+	}
+	w := d.Watch
+	if w.Warn.Value >= w.Critical.Value || w.Critical.Value > 100 {
+		errs = append(errs, FieldError{"host.disk.watch.warn", fmt.Sprintf("warn %s must be below critical %s, and critical at most 100%%", w.Warn, w.Critical)})
+	}
+	if e := checkInterval("host.disk.watch.interval", w.Interval.Duration, watchIntervals, false); e != nil {
+		errs = append(errs, *e)
+	}
+	errs = append(errs, checkRoots("host.disk.watch.roots", w.Roots)...)
 	for _, ch := range d.Caches {
 		if e := checkCleanPath("host.disk.cache", ch.Path); e != nil {
 			errs = append(errs, *e)
