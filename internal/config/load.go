@@ -135,7 +135,7 @@ func (l *loader) applyFile(root fsx.Root, layer, file string) error {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		if _, ok := knownKeys[k]; !ok {
+		if _, ok := knownKeys[k]; !ok && !openKey(k) {
 			return fmt.Errorf("config: %s: unknown key %q", file, k)
 		}
 		if layer == "profile" && k == "profile" {
@@ -144,6 +144,13 @@ func (l *loader) applyFile(root fsx.Root, layer, file string) error {
 		l.set(k, leaves[k], Origin{Layer: layer, File: file})
 	}
 	return nil
+}
+
+// openKey reports a key of a table whose keys are names chosen by the
+// user: agents.account.<tool>.
+func openKey(k string) bool {
+	rest, ok := strings.CutPrefix(k, "agents.account.")
+	return ok && rest != "" && !strings.Contains(rest, ".")
 }
 
 func (l *loader) applyEnv(getenv func(string) string) error {

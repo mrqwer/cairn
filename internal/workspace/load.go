@@ -134,13 +134,28 @@ func Marshal(p Project) ([]byte, error) {
 	if len(p.Tags) > 0 {
 		kv("tags", quoteList(p.Tags))
 	}
-	if p.Agents != (ProjectAgents{}) {
+	if p.Agents.DefaultProfile != "" || p.Agents.IUnderstandTheRisk || len(p.Agents.Account) > 0 {
 		b.WriteString("\n[agents]\n")
 		if p.Agents.DefaultProfile != "" {
 			kv("default_profile", quote(p.Agents.DefaultProfile))
 		}
 		if p.Agents.IUnderstandTheRisk {
 			kv("i_understand_the_risk", "true")
+		}
+		if len(p.Agents.Account) > 0 {
+			b.WriteString("\n[agents.account]\n")
+			tools := make([]string, 0, len(p.Agents.Account))
+			for t := range p.Agents.Account {
+				tools = append(tools, t)
+			}
+			sort.Strings(tools)
+			for _, t := range tools {
+				k := t
+				if !slugRe.MatchString(t) {
+					k = quote(t)
+				}
+				kv(k, quote(p.Agents.Account[t]))
+			}
 		}
 	}
 	for _, w := range p.Windows {

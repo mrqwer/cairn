@@ -223,6 +223,10 @@ root = "/home/u/api"
 default_profile = "careful"
 i_understand_the_risk = true
 
+[agents.account]
+claude = "work"
+codex = "main"
+
 [[windows]]
 key = "main"
 `
@@ -230,7 +234,7 @@ key = "main"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Agents.DefaultProfile != "careful" || !p.Agents.IUnderstandTheRisk {
+	if p.Agents.DefaultProfile != "careful" || !p.Agents.IUnderstandTheRisk || p.Agents.Account["claude"] != "work" {
 		t.Fatalf("agents %+v", p.Agents)
 	}
 	out, err := workspace.Marshal(p)
@@ -249,5 +253,19 @@ key = "main"
 	}
 	if !found {
 		t.Fatalf("an invalid default_profile must be reported: %v", p.Validate())
+	}
+	p.Agents.DefaultProfile = ""
+	p.Agents.Account["claude"] = "Bad"
+	found = false
+	for _, fe := range p.Validate() {
+		found = found || fe.Key == "agents.account.claude"
+	}
+	if !found {
+		t.Fatalf("an invalid account must be reported: %v", p.Validate())
+	}
+	// Only an account table is still rendered.
+	only := workspace.Project{ID: "a", Name: "a", Root: "/r", Agents: workspace.ProjectAgents{Account: map[string]string{"codex": "w"}}}
+	if out, _ := workspace.Marshal(only); !strings.Contains(string(out), "[agents.account]\ncodex = \"w\"\n") {
+		t.Fatalf("account table missing:\n%s", out)
 	}
 }

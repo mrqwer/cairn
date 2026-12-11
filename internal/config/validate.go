@@ -51,6 +51,9 @@ func (c *Config) Validate() []FieldError {
 }
 
 // toolNameRe is the spelling of a tool name in confighub.tools.
+// AccountNameRe is the pattern of an account name (main included).
+var AccountNameRe = regexp.MustCompile(`^[a-z0-9-]+$`)
+
 var toolNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // validateConfighub checks the confighub keys.
@@ -137,6 +140,16 @@ func (c *Config) validateAgents() []FieldError {
 	}
 	if c.Agents.Notify.MinInterval.Duration < 0 {
 		errs = append(errs, FieldError{"agents.notify.min_interval", "must not be negative"})
+	}
+	tools := make([]string, 0, len(c.Agents.Account))
+	for t := range c.Agents.Account {
+		tools = append(tools, t)
+	}
+	slices.Sort(tools)
+	for _, t := range tools {
+		if n := c.Agents.Account[t]; !toolNameRe.MatchString(t) || !AccountNameRe.MatchString(n) {
+			errs = append(errs, FieldError{"agents.account." + t, fmt.Sprintf("%q must be an account name ([a-z0-9-]+) of a tool name", n)})
+		}
 	}
 	return errs
 }

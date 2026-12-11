@@ -50,6 +50,11 @@ func (p Project) Validate() []FieldError {
 	if d := p.Agents.DefaultProfile; d != "" && !slugRe.MatchString(d) {
 		add("agents.default_profile", "%q must be a profile name matching [a-z0-9][a-z0-9_-]{0,62}", d)
 	}
+	for t, n := range p.Agents.Account {
+		if !slugRe.MatchString(t) || !accountRe.MatchString(n) {
+			add("agents.account."+t, "%q must be an account name ([a-z0-9-]+) of a tool name", n)
+		}
+	}
 	if len(p.Windows) == 0 {
 		add("windows", "at least one window is required")
 	}
