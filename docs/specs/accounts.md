@@ -53,11 +53,14 @@ Each adapter gains an `[account]` table; a tool without it has no accounts.
 |---|---|---|
 | `env` | `CLAUDE_CONFIG_DIR` | `CODEX_HOME` |
 | `base` | `~/.claude` | `~/.codex` |
-| `private` | `.credentials.json`, `.claude.json`, `policy-limits*`, `remote-settings*` | `auth.json`, `auth.json.lock`, `auth.lock` |
+| `private` | `.credentials.json*`, `.claude.json*`, `policy-limits*`, `remote-settings*` | `auth.json*`, `auth.lock` |
+| `shared_dirs` | `projects` | `sessions` |
 | `login` | `["claude", "/login"]` | `["codex", "login"]` |
 | `logged_in` | file `.credentials.json` exists | file `auth.json` exists |
 
-`private` entries are globs on top-level names. Claude keeps user-level MCP servers and project
+`private` entries are globs on top-level names (with a trailing `*` so a tool's temporary or backup
+copy of a login file is never linked; amended 2026-12-11). `shared_dirs` hold history: they are made in
+the base dir when missing, so every account links them instead of growing its own copy. Claude keeps user-level MCP servers and project
 trust in `.claude.json`; on `accounts add` cairn copies `~/.claude.json` into the new account
 **keeping only the top-level keys `mcpServers`, `projects`, `hasCompletedOnboarding` and `theme`**
 (an allowlist: so MCP and trust carry over, and the login, an API key or any key a later version adds

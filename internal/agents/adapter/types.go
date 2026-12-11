@@ -62,8 +62,12 @@ type Account struct {
 	Login []string `toml:"login"`
 	// LoggedIn is the private file whose existence means logged in (it
 	// is never opened).
-	LoggedIn string      `toml:"logged_in"`
-	Copy     AccountCopy `toml:"copy"`
+	LoggedIn string `toml:"logged_in"`
+	// SharedDirs are base entries that hold history: made in the base
+	// dir when missing, so an account links them instead of growing its
+	// own copy.
+	SharedDirs []string    `toml:"shared_dirs"`
+	Copy       AccountCopy `toml:"copy"`
 }
 
 // AccountCopy is the one file copied into a new account: From ("~/" is

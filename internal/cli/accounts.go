@@ -327,7 +327,7 @@ func newAccountsRmCmd() *cobra.Command {
 				if !interactive(cmd.InOrStdin()) {
 					return errors.New("removing an account needs confirmation: re-run with --force")
 				}
-				_, _ = fmt.Fprintf(out, "removes %s; its links are unlinked (history and settings stay).\n"+
+				_, _ = fmt.Fprintf(out, "removes %s; its links are unlinked (history and settings stay), its login files deleted.\n"+
 					"not undoable: its login files are deleted (cairn undo brings the account back logged out)\n", dir)
 				ok, err := ask(ctxOf(cmd), cmd.InOrStdin(), out, "Remove account "+name+" of "+a.Name+"?")
 				if err != nil {
@@ -338,12 +338,14 @@ func newAccountsRmCmd() *cobra.Command {
 					return nil
 				}
 			}
+			// The directory first: when it cannot go (it holds entries that
+			// are not shared), the account stays listed.
+			if err := account.Remove(a, e.dirs, dir); err != nil {
+				return err
+			}
 			edit := fileEdit{path: account.RegistryPath(e.dirs), before: before, beforeExists: existed,
 				after: r.Remove(a.Name, name).Encode(), afterExists: true, perm: 0o600}
 			if err := commitEdits(e.dirs, "accounts.rm", fmt.Sprintf("remove account %s of %s", name, a.Name), []fileEdit{edit}); err != nil {
-				return err
-			}
-			if err := account.Remove(e.dirs, dir); err != nil {
 				return err
 			}
 			_, _ = fmt.Fprintf(out, "removed account %s of %s (cairn undo brings it back, logged out)\n", name, a.Name)

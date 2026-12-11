@@ -61,6 +61,7 @@ kind = "idle"
 [account]
 env = "CODEX_HOME"
 base = "~/.codex"
-private = ["auth.json", "auth.json.lock", "auth.lock"]
+private = ["auth.json*", "auth.lock"]
+shared_dirs = ["sessions"]
 login = ["codex", "login"]
 logged_in = "auth.json"

@@ -240,7 +240,7 @@ func (a Adapter) Validate() []FieldError {
 // logged_in, or none; the login file and the copy are private.
 func (a Adapter) validateAccount() []FieldError {
 	ac := a.Account
-	if ac.Env == "" && ac.Base == "" && len(ac.Login) == 0 && ac.LoggedIn == "" && len(ac.Private) == 0 && ac.Copy.From == "" && ac.Copy.To == "" {
+	if ac.Env == "" && ac.Base == "" && len(ac.Login) == 0 && ac.LoggedIn == "" && len(ac.Private) == 0 && len(ac.SharedDirs) == 0 && ac.Copy.From == "" && ac.Copy.To == "" {
 		return nil
 	}
 	var errs []FieldError
@@ -257,6 +257,11 @@ func (a Adapter) validateAccount() []FieldError {
 	for _, g := range ac.Private {
 		if _, err := filepath.Match(g, ""); err != nil || g == "" || strings.Contains(g, "/") {
 			add("account.private", fmt.Sprintf("%q must be a glob on a top-level name", g))
+		}
+	}
+	for _, d := range ac.SharedDirs {
+		if !fieldName(d) || d == "." || d == ".." || ac.IsPrivate(d) {
+			add("account.shared_dirs", fmt.Sprintf("%q must be a top-level name that is not private", d))
 		}
 	}
 	if !ac.IsPrivate(ac.LoggedIn) {

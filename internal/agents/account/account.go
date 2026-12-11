@@ -86,6 +86,16 @@ func DecodeRegistry(b []byte) (Registry, error) {
 	if err := json.Unmarshal(b, &r); err != nil {
 		return nil, err
 	}
+	// A hand-edited name that is not an account name (a path) is ignored.
+	for tool, names := range r {
+		var ok []string
+		for _, n := range names {
+			if ValidName(n) && n != Main {
+				ok = append(ok, n)
+			}
+		}
+		r[tool] = ok
+	}
 	return r, nil
 }
 
@@ -145,6 +155,13 @@ func Refresh(a adapter.Adapter, home, dir string) error {
 		return fmt.Errorf("%s is not a directory", dir)
 	}
 	base := Base(a, home)
+	for _, d := range a.Account.SharedDirs {
+		if _, err := os.Lstat(filepath.Join(base, d)); errors.Is(err, fs.ErrNotExist) {
+			if err := os.MkdirAll(filepath.Join(base, d), 0o700); err != nil {
+				return err
+			}
+		}
+	}
 	names, err := sharedNames(a, base)
 	if err != nil {
 		return err
@@ -247,9 +264,11 @@ func LoggedIn(a adapter.Adapter, dir string) bool {
 }
 
 // Remove deletes account dir dir, which must be a real directory below the
-// accounts root: links in it are unlinked, never followed (os.RemoveAll
-// removes a symlink itself), so every shared entry stays.
-func Remove(dirs xdg.Dirs, dir string) error {
+// accounts root: links in it are unlinked, never followed, and private
+// entries are deleted. Any other real entry (a shared name the tool
+// replaced with its own file, or one it made itself) may hold the user's
+// history or settings: then nothing is removed and the error lists them.
+func Remove(a adapter.Adapter, dirs xdg.Dirs, dir string) error {
 	rel, err := filepath.Rel(Root(dirs), dir)
 	if err != nil || rel == "." || strings.HasPrefix(rel, "..") || strings.Count(rel, string(filepath.Separator)) != 1 {
 		return fmt.Errorf("%s is not an account directory", dir)
@@ -264,7 +283,49 @@ func Remove(dirs xdg.Dirs, dir string) error {
 	if !fi.IsDir() {
 		return fmt.Errorf("%s is not a directory (a link is never followed)", dir)
 	}
-	return os.RemoveAll(dir)
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	if left := ownEntries(a, ents); len(left) > 0 {
+		return &KeptError{Dir: dir, Entries: left}
+	}
+	for _, e := range ents {
+		p := filepath.Join(dir, e.Name())
+		if e.Type()&fs.ModeSymlink != 0 {
+			err = os.Remove(p) // the link itself
+		} else {
+			err = os.RemoveAll(p) // a private entry; links below it are not followed
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return os.Remove(dir)
+}
+
+// KeptError is a removal refused because the account holds real entries
+// that are neither links nor private.
+type KeptError struct {
+	Dir     string
+	Entries []string
+}
+
+func (e *KeptError) Error() string {
+	return fmt.Sprintf("%s holds entries that are not shared and may be your history or settings: %s; move them out (into the tool's own directory if they belong there) and remove the account again",
+		e.Dir, strings.Join(e.Entries, ", "))
+}
+
+// ownEntries are the real (not link) entries of an account dir that are
+// not private.
+func ownEntries(a adapter.Adapter, ents []fs.DirEntry) []string {
+	var out []string
+	for _, e := range ents {
+		if e.Type()&fs.ModeSymlink == 0 && !a.Account.IsPrivate(e.Name()) {
+			out = append(out, e.Name())
+		}
+	}
+	return out
 }
 
 // Check is the doctor of account name in dir (findings of tool
@@ -323,9 +384,12 @@ func Check(a adapter.Adapter, home, name, dir string) []agentsdoctor.Finding {
 		if !filepath.IsAbs(t) {
 			t = filepath.Join(dir, t)
 		}
-		if r, err := filepath.Rel(base, filepath.Clean(t)); err != nil || r == "." || strings.HasPrefix(r, "..") {
+		if r, err := filepath.Rel(base, filepath.Clean(t)); err != nil || r == "." || r == ".." || strings.HasPrefix(r, "../") {
 			outside = append(outside, e.Name()+" -> "+t)
 		}
+	}
+	if own := ownEntries(a, ents); len(own) > 0 {
+		out = append(out, f("account-shadow", agentsdoctor.LevelWarn, "real entries, not links into "+base+" (not shared; accounts rm refuses while they are there): "+strings.Join(own, ", ")))
 	}
 	if len(outside) > 0 {
 		out = append(out, f("account-outside", agentsdoctor.LevelWarn, "links outside "+base+": "+strings.Join(outside, ", ")))

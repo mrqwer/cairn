@@ -2,6 +2,7 @@ package account_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,7 +21,7 @@ import (
 func fakeAdapter() adapter.Adapter {
 	return adapter.Adapter{Name: "fake", Account: adapter.Account{
 		Env: "FAKE_HOME", Base: "~/.fake", Private: []string{".credentials.json", ".claude.json", "policy-limits*"},
-		Login: []string{"fake", "login"}, LoggedIn: ".credentials.json",
+		Login: []string{"fake", "login"}, LoggedIn: ".credentials.json", SharedDirs: []string{"sessions"},
 		Copy: adapter.AccountCopy{From: "~/.fake.json", To: ".claude.json", KeepKeys: []string{"mcpServers", "projects", "theme"}}}}
 }
 
@@ -50,7 +51,10 @@ func TestRefreshLinksSharedEntriesOnly(t *testing.T) {
 	a := fakeAdapter()
 	dir := account.Dir(dirs, "fake", "work")
 	must(t, account.Refresh(a, h, dir))
-	for _, n := range []string{"projects", "settings.json"} {
+	if fi, err := os.Stat(filepath.Join(h, ".fake", "sessions")); err != nil || !fi.IsDir() {
+		t.Fatalf("missing shared dir not made in base: %v", err)
+	}
+	for _, n := range []string{"projects", "settings.json", "sessions"} {
 		got, err := os.Readlink(filepath.Join(dir, n))
 		if err != nil || got != filepath.Join(h, ".fake", n) {
 			t.Fatalf("%s: link %q %v", n, got, err)
@@ -88,7 +92,7 @@ func TestRemoveKeepsLinkTargets(t *testing.T) {
 	outside := t.TempDir()
 	must(t, os.WriteFile(filepath.Join(outside, "keep"), []byte("k"), 0o600))
 	must(t, os.Symlink(outside, filepath.Join(dir, "elsewhere")))
-	must(t, account.Remove(dirs, dir))
+	must(t, account.Remove(fakeAdapter(), dirs, dir))
 	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 		t.Fatalf("dir still there: %v", err)
 	}
@@ -104,13 +108,13 @@ func TestRemoveKeepsLinkTargets(t *testing.T) {
 
 func TestRemoveRefusesOutsideAccountsAndSymlinkDir(t *testing.T) {
 	h, dirs := home(t)
-	if err := account.Remove(dirs, filepath.Join(h, ".fake")); err == nil {
+	if err := account.Remove(fakeAdapter(), dirs, filepath.Join(h, ".fake")); err == nil {
 		t.Fatal("removed a dir outside the accounts dir")
 	}
 	dir := account.Dir(dirs, "fake", "work")
 	must(t, os.MkdirAll(filepath.Dir(dir), 0o700))
 	must(t, os.Symlink(filepath.Join(h, ".fake"), dir))
-	if err := account.Remove(dirs, dir); err == nil {
+	if err := account.Remove(fakeAdapter(), dirs, dir); err == nil {
 		t.Fatal("followed a symlinked account dir")
 	}
 	if _, err := os.Stat(filepath.Join(h, ".fake", "settings.json")); err != nil {
@@ -175,7 +179,7 @@ func TestPrivateFilesNeverOpened(t *testing.T) {
 		if !in {
 			fs = nil
 		}
-		_ = account.Remove(dirs, dir)
+		_ = account.Remove(fakeAdapter(), dirs, dir)
 		done <- fs
 	}()
 	select {
@@ -237,5 +241,41 @@ func TestRegistry(t *testing.T) {
 		if account.ValidName(n) != ok {
 			t.Fatalf("ValidName(%q) != %v", n, ok)
 		}
+	}
+}
+
+func TestRemoveRefusesOwnEntries(t *testing.T) {
+	h, dirs := home(t)
+	a := fakeAdapter()
+	dir := account.Dir(dirs, "fake", "work")
+	must(t, account.Refresh(a, h, dir))
+	must(t, os.WriteFile(filepath.Join(dir, ".credentials.json"), []byte("login"), 0o600))
+	// The tool replaced a shared link with its own file.
+	must(t, os.Remove(filepath.Join(dir, "settings.json")))
+	must(t, os.WriteFile(filepath.Join(dir, "settings.json"), []byte("mine"), 0o600))
+	err := account.Remove(a, dirs, dir)
+	var ke *account.KeptError
+	if !errors.As(err, &ke) || !slices.Equal(ke.Entries, []string{"settings.json"}) {
+		t.Fatalf("err %v", err)
+	}
+	for _, n := range []string{".credentials.json", "settings.json", "projects"} {
+		if _, err := os.Lstat(filepath.Join(dir, n)); err != nil {
+			t.Fatalf("%s removed although the removal was refused", n)
+		}
+	}
+	found := false
+	for _, f := range account.Check(a, h, "work", dir) {
+		found = found || f.Check == "account-shadow" && strings.Contains(f.Detail, "settings.json")
+	}
+	if !found {
+		t.Fatal("doctor does not warn about a real shared name")
+	}
+}
+
+func TestRegistrySkipsBadNames(t *testing.T) {
+	r, err := account.DecodeRegistry([]byte(`{"claude":["work","../codex/x","main",""]}`))
+	must(t, err)
+	if !slices.Equal(r["claude"], []string{"work"}) || r.Has("claude", "../codex/x") {
+		t.Fatalf("%v", r)
 	}
 }

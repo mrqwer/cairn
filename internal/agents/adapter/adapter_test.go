@@ -195,6 +195,8 @@ func TestValidateErrors(t *testing.T) {
 			`account.private: "a/b" must be a glob on a top-level name`},
 		{"account login file linked", func(a *adapter.Adapter) { a.Account = okAccount(); a.Account.LoggedIn = "other.json" },
 			`account.logged_in: "other.json" must match account.private (a login file is never shared)`},
+		{"account shared dir private", func(a *adapter.Adapter) { a.Account = okAccount(); a.Account.SharedDirs = []string{"auth.x"} },
+			`account.shared_dirs: "auth.x" must be a top-level name that is not private`},
 		{"account copy not private", func(a *adapter.Adapter) {
 			a.Account = okAccount()
 			a.Account.Copy = adapter.AccountCopy{From: "~/.x.json", To: "x.json"}
@@ -347,13 +349,14 @@ func TestBuiltinAccounts(t *testing.T) {
 	c, x := m["claude"].Account, m["codex"].Account
 	if c.Env != "CLAUDE_CONFIG_DIR" || c.Base != "~/.claude" || c.LoggedIn != ".credentials.json" ||
 		!reflect.DeepEqual(c.Login, []string{"claude", "/login"}) ||
-		!reflect.DeepEqual(c.Private, []string{".credentials.json", ".claude.json", "policy-limits*", "remote-settings*"}) ||
+		!reflect.DeepEqual(c.Private, []string{".credentials.json*", ".claude.json*", "policy-limits*", "remote-settings*"}) ||
+		!reflect.DeepEqual(c.SharedDirs, []string{"projects"}) ||
 		c.Copy.From != "~/.claude.json" || c.Copy.To != ".claude.json" ||
 		!reflect.DeepEqual(c.Copy.KeepKeys, []string{"mcpServers", "projects", "hasCompletedOnboarding", "theme"}) {
 		t.Fatalf("claude account %+v", c)
 	}
 	if x.Env != "CODEX_HOME" || x.Base != "~/.codex" || x.LoggedIn != "auth.json" || x.Copy.From != "" ||
-		!reflect.DeepEqual(x.Private, []string{"auth.json", "auth.json.lock", "auth.lock"}) ||
+		!reflect.DeepEqual(x.Private, []string{"auth.json*", "auth.lock"}) || !reflect.DeepEqual(x.SharedDirs, []string{"sessions"}) ||
 		!reflect.DeepEqual(x.Login, []string{"codex", "login"}) {
 		t.Fatalf("codex account %+v", x)
 	}

@@ -112,6 +112,19 @@ func TestAccountsAddLsRmUndo(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ad, ".credentials.json"), []byte("work login"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A real entry that is not shared stops the removal, even with --force.
+	if err := os.WriteFile(filepath.Join(ad, "notes.md"), []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runHost(t, "", "accounts", "rm", "fake", "work", "--force"); err == nil || !strings.Contains(out+err.Error(), "notes.md") {
+		t.Fatalf("rm with an own entry: %v\n%s", err, out)
+	}
+	if !strings.Contains(mustRun(t, "", "accounts", "ls"), "work") {
+		t.Fatal("refused removal unlisted the account")
+	}
+	if err := os.Remove(filepath.Join(ad, "notes.md")); err != nil {
+		t.Fatal(err)
+	}
 	mustRun(t, "", "accounts", "rm", "fake", "work", "--force")
 	if _, err := os.Lstat(ad); !os.IsNotExist(err) {
 		t.Fatal("account dir left")

@@ -65,7 +65,8 @@ SessionEnd = "stopped"
 [account]
 env = "CLAUDE_CONFIG_DIR"
 base = "~/.claude"
-private = [".credentials.json", ".claude.json", "policy-limits*", "remote-settings*"]
+private = [".credentials.json*", ".claude.json*", "policy-limits*", "remote-settings*"]
+shared_dirs = ["projects"]
 login = ["claude", "/login"]
 logged_in = ".credentials.json"
 
