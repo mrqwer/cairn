@@ -157,3 +157,58 @@ func accountRow(out, name string) []string {
 	}
 	return nil
 }
+
+func TestAgentsNewAccountDefaultsAndResume(t *testing.T) {
+	dir, tool := accountsTestEnv(t)
+	mustRun(t, "", "accounts", "add", "fake", "work", "--no-login")
+	if out, err := runHost(t, "", "agents", "new", "fake", "--project", "demo", "--account", "nope"); err == nil {
+		t.Fatalf("unknown account accepted:\n%s", out)
+	}
+	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "a1", "--account", "work")
+	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "a2")
+	// cairn.toml sets the default; the project's own wins over it.
+	if err := os.WriteFile(filepath.Join(dir, "config/cairn/cairn.toml"), []byte("[agents.account]\nfake = \"work\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "a3")
+	pf := filepath.Join(dir, "config/cairn/projects/demo.toml")
+	b, err := os.ReadFile(pf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pf, append(b, []byte("\n[agents.account]\nfake = \"main\"\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "a4")
+	got := map[string]string{}
+	cs, err := testStore(dir).List(conv.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cs {
+		got[c.Name] = c.Account
+	}
+	if got["a1"] != "work" || got["a2"] != "" || got["a3"] != "work" || got["a4"] != "" {
+		t.Fatalf("accounts %v", got)
+	}
+	if out := mustRun(t, "", "agents", "ls"); !strings.Contains(out, "ACCOUNT") || !strings.Contains(out, "work") {
+		t.Fatalf("ls:\n%s", out)
+	}
+
+	// A resume runs the tool on the recorded account.
+	known := t.TempDir()
+	putConv(t, dir, conv.Conversation{ID: conv.NewID(findT0, nil), Tool: "fake", NativeID: nativeUUID(9), Cwd: known, Account: "work",
+		LaunchArgv: []string{"fake"}, State: conv.StateStopped, CreatedAt: findT0, LastActivityAt: findT0})
+	var id string
+	cs, _ = testStore(dir).List(conv.Filter{})
+	for _, c := range cs {
+		if c.NativeID == nativeUUID(9) {
+			id = c.ID
+		}
+	}
+	mustRun(t, "", "agents", "resume", id)
+	log := toolLog(t, tool)
+	if !strings.Contains(log, "resume\n  "+nativeUUID(9)) || !strings.Contains(log, "FAKE_HOME="+accountDir(dir, "work")+"\n") {
+		t.Fatalf("resume not on the account:\n%s", log)
+	}
+}

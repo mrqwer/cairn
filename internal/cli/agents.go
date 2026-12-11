@@ -560,7 +560,7 @@ func projectOfDir(ws *wsState, dir string) (workspace.Project, bool) {
 }
 
 func newAgentsNewCmd() *cobra.Command {
-	var name, project, taskRef, profileName, cwd string
+	var name, project, taskRef, profileName, cwd, acctFlag string
 	var now bool
 	cmd := &cobra.Command{
 		Use:   "new <tool>",
@@ -633,8 +633,12 @@ func newAgentsNewCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			acct, err := e.launchAccount(a, p, acctFlag)
+			if err != nil {
+				return err
+			}
 			t := time.Now().UTC()
-			c := conv.Conversation{ID: conv.NewID(t, nil), Tool: a.Name, Name: name, Project: p.ID, Task: tk.ID,
+			c := conv.Conversation{ID: conv.NewID(t, nil), Tool: a.Name, Account: acct, Name: name, Project: p.ID, Task: tk.ID,
 				Cwd: cwd, Profile: profileName, Risk: len(setup.risky) > 0, State: conv.StateStarting, CreatedAt: t, LastActivityAt: t}
 			if tk.ID != "" {
 				c.Worktree, c.Branch = tk.Repos[0].Worktree, tk.Repos[0].Branch
@@ -662,6 +666,9 @@ func newAgentsNewCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			_, _ = fmt.Fprintf(out, "created agent %s (%s, %s) in %s, pane %s\n", ui.SafeLine(c.Name), c.ID, a.Name, p.ID, key)
+			if acct != "" {
+				_, _ = fmt.Fprintf(out, "account %s\n", acct)
+			}
 			setup.report(out, a.Name, p.ID)
 			e.admitNew(out, cmd.ErrOrStderr(), c)
 			running, err := applyProject(cmd, p.ID, false)
@@ -683,6 +690,7 @@ func newAgentsNewCmd() *cobra.Command {
 	f.StringVar(&profileName, "profile", "", "profile (default: the task's, else the project's default_profile; see: cairn agents profile ls)")
 	f.StringVar(&cwd, "cwd", "", "working directory of the tool (default: the project root)")
 	f.BoolVar(&now, "now", false, "start the tool at once instead of on first attach")
+	f.StringVar(&acctFlag, "account", "", "account to run on (default: [agents.account] of the project, else of cairn.toml, else main; see: cairn accounts ls)")
 	return cmd
 }
 
@@ -887,8 +895,8 @@ func newAgentsLsCmd() *cobra.Command {
 				return nil
 			}
 			st, styled := styleFor(out)
-			head := fmt.Sprintf("  %s %s %s %s %s %s", ui.Pad("ID", 26), ui.Pad("NAME", 28), ui.Pad("TOOL", 8),
-				ui.Pad("PROJECT", 14), ui.Pad("STATE", 9), "TAGS")
+			head := fmt.Sprintf("  %s %s %s %s %s %s %s", ui.Pad("ID", 26), ui.Pad("NAME", 28), ui.Pad("TOOL", 8),
+				ui.Pad("ACCOUNT", 10), ui.Pad("PROJECT", 14), ui.Pad("STATE", 9), "TAGS")
 			if styled {
 				head = st.Dim(head)
 			}
@@ -902,8 +910,8 @@ func newAgentsLsCmd() *cobra.Command {
 				if styled && c.Risk {
 					badge = st.Yellow(badge)
 				}
-				_, _ = fmt.Fprintf(out, "%s %s %s %s %s %s %s\n", badge, ui.Pad(c.ID, 26), ui.Pad(ui.SafeLine(c.Name), 28), ui.Pad(ui.SafeLine(c.Tool), 8),
-					ui.Pad(ui.SafeLine(c.Project), 14), ui.Pad(state, 9), ui.SafeLine(strings.Join(c.Tags, ",")))
+				_, _ = fmt.Fprintf(out, "%s %s %s %s %s %s %s %s\n", badge, ui.Pad(c.ID, 26), ui.Pad(ui.SafeLine(c.Name), 28), ui.Pad(ui.SafeLine(c.Tool), 8),
+					ui.Pad(ui.SafeLine(accountOf(c)), 10), ui.Pad(ui.SafeLine(c.Project), 14), ui.Pad(state, 9), ui.SafeLine(strings.Join(c.Tags, ",")))
 			}
 			return nil
 		},
@@ -1305,6 +1313,7 @@ func newAgentsPaneCmd() *cobra.Command {
 				},
 				Activity:    terminalActivity(cmd.InOrStdin()),
 				ProfileArgs: e.paneProfileArgs(cmd.OutOrStdout()),
+				Account:     e.paneAccount,
 				Close: func(c conv.Conversation) error {
 					return e.unbind(cmd, c, nil, "agents.close", "close agent pane of "+convTitle(c), drv)
 				},
