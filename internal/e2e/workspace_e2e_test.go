@@ -325,6 +325,11 @@ func TestCaptureKeepsHandMadeWindow(t *testing.T) {
 	if err != nil || strings.Count(string(b), "[[windows]]") != 2 || strings.Count(string(b), "[[windows.panes]]") != 3 {
 		t.Fatalf("project file %v:\n%s", err, b)
 	}
+	// Undo takes the markers back too: --prune never closes them.
+	contains(t, e.cairn("undo"), "removed 3 markers")
+	if out := e.cairn("plan", "gateway", "--prune"); strings.Contains(out, "kill") || !strings.Contains(out, "report-drift") {
+		t.Fatalf("plan --prune after undo:\n%s", out)
+	}
 }
 
 func TestPruneKillsIdleKeepsBusy(t *testing.T) {

@@ -32,10 +32,17 @@ A window you open by hand in a managed session, or a pane you split by hand in a
 `cairn plan` lists it as `report-drift` (apply never runs it), `cairn doctor workspace` warns, and `cairn ui`/`cairn web`
 show the project as "N made by hand" with a "Made by hand in a managed session" panel.
 
-- `cairn capture <project>` (the project id or its session name) prints the lines it would add to the project file.
+- `cairn capture <project>` (the project id, or the session name of a managed project) prints the lines it would add to the project file.
 - `cairn capture <project> --write` adds them (comments kept, recorded in history) and marks the windows and panes as
-  managed. Nothing is restarted, moved or resized. The ui and web key is `c` ("Keep what was made by hand").
-- `cairn undo` takes the config change back; the markers stay, so `cairn plan` then lists them as not in the config.
+  managed. Nothing is restarted, moved or resized. On a terminal it shows the proposal and asks first; `--yes` skips the
+  question. The ui key is `c` ("Keep what was made by hand"): it hands the terminal over to that question. The web shows
+  the proposal before its confirm button.
+- `cairn undo` takes the config change back and removes the markers capture set, so the windows and panes are made by
+  hand again (`apply --prune` never closes them). `cairn history restore <event>` writes the config again and sets the
+  markers again on the windows and panes that are still there.
+- A managed pane moved into a new window (`break-pane`) is refused: move it back (`join-pane`) or close the window first.
+- Panes made by hand inside a managed window that is no longer in the config are not reported: that window is already
+  listed as not in the config, and `apply --prune` never closes a window holding a pane it does not manage.
 - To stop the report for a project, set `drift = "ignore"` in its file (default `"report"`; `"enforce"` is not built).
 - There is no revert: cairn never kills what it does not manage. Close the window or pane yourself.
 
