@@ -79,7 +79,14 @@ func ConvTone(state string) Tone {
 const (
 	ActionNewTask = "task.new"
 	ActionFinish  = "task.finish"
+	// ActionSwitch moves a conversation to another account (a form asks
+	// for the account).
+	ActionSwitch = "agents.switch"
 )
+
+func switchAction(convID string) Action {
+	return Action{ID: ActionSwitch, Label: "Switch account", Key: "A", Argv: withArg([]string{"agents", "switch"}, convID), Mode: ModeRun, Web: ModeShow}
+}
 
 func newTaskAction() Action {
 	return Action{ID: ActionNewTask, Label: "New task", Key: "n", Argv: []string{"task", "new"}, Mode: ModeHandoff, Web: ModeConfirm}
@@ -332,8 +339,12 @@ func conversationsTab(d TasksData, s Screen) Screen {
 		if tk == "" {
 			tk = c.Task
 		}
-		r := Row{ID: c.ID, Cells: []string{Safe(ConvTitle(c)), ui.SafeLine(c.Tool), ui.SafeLine(c.Project), ui.SafeLine(tk), word},
-			State: st, Actions: convActions(d, c, pill[c.Task])}
+		tool := c.Tool
+		if c.Account != "" {
+			tool += "@" + c.Account
+		}
+		r := Row{ID: c.ID, Cells: []string{Safe(ConvTitle(c)), ui.SafeLine(tool), ui.SafeLine(c.Project), ui.SafeLine(tk), word},
+			State: st, Actions: append(convActions(d, c, pill[c.Task]), switchAction(c.ID))}
 		if c.Risk {
 			r.Pills = append(r.Pills, Pill{Label: RiskyMark, State: State{RiskyMark, ToneWarn}})
 		}

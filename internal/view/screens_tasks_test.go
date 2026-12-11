@@ -238,3 +238,17 @@ func hasLine(d *view.Detail, title, line string) bool {
 	}
 	return false
 }
+
+func TestConversationsShowAccountAndSwitchKey(t *testing.T) {
+	d := tasksFixture()
+	d.Convs[0].Account = "work"
+	s := load(t, &viewtest.Fake{TasksData: d}, view.ScreenTasks, view.Params{Tab: "conversations"})
+	r := s.Rows[0]
+	if r.Cells[1] != "claude@work" || s.Rows[1].Cells[1] != "claude" && s.Rows[1].Cells[1] != "codex" {
+		t.Fatalf("tool cells %q %q", r.Cells, s.Rows[1].Cells)
+	}
+	a, ok := actionByID(r.Actions, view.ActionSwitch)
+	if !ok || a.Key != "A" || strings.Join(a.Argv, " ") != "agents switch "+r.ID || a.WithFlag("--account=x").Argv[3] != "--account=x" {
+		t.Fatalf("switch %+v", a)
+	}
+}

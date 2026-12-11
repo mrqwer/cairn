@@ -97,6 +97,9 @@ func (m *Model) runAction(a view.Action) Effect {
 	case view.ActionFinish:
 		m.openFinish(a)
 		return Effect{}
+	case view.ActionSwitch:
+		m.openSwitch(a)
+		return Effect{}
 	}
 	return m.dispatch(a)
 }
