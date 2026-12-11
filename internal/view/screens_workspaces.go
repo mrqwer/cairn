@@ -94,10 +94,12 @@ func captureAction(session string) Action {
 }
 
 // keepAction adds what was made by hand in project id's session to its
-// config (cairn capture <id> --write); the web shows the proposal first.
+// config (cairn capture <id> --write). The terminal UI hands the terminal
+// over, where capture shows the proposal and asks; the web shows the
+// proposal (its preview) and runs it after the confirmation.
 func keepAction(id string) Action {
 	return Action{ID: "ws.keep", Label: "Keep what was made by hand", Key: "c", Argv: append(withArg([]string{"capture"}, id), "--write"),
-		Mode: ModeRun, Web: ModeConfirm, Preview: withArg([]string{"capture"}, id)}
+		Mode: ModeHandoff, Web: ModeConfirm, Preview: withArg([]string{"capture"}, id)}
 }
 
 // driftOf is the report-drift ops of project id.
@@ -115,8 +117,12 @@ func driftOf(id string, ops []reconcile.Op) []reconcile.Op {
 // could not be read (the plan is then unknown). Keep is offered only when
 // something was made by hand.
 func projectActions(id string, ops []reconcile.Op, known bool) []Action {
-	as := []Action{planAction(id), applyAction(id, changesOf(id, ops), known), openAction(id), editAction(id)}
+	apply := applyAction(id, changesOf(id, ops), known)
+	as := []Action{planAction(id), apply, openAction(id), editAction(id)}
 	if known && len(driftOf(id, ops)) > 0 {
+		if apply.Disabled == PlanEmpty {
+			as[1].Disabled = PlanNothingToApply
+		}
 		as = append(as, keepAction(id))
 	}
 	return as

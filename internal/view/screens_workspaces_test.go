@@ -302,10 +302,13 @@ func TestWorkspacesHandMadeDrift(t *testing.T) {
 	}
 	for _, as := range [][]view.Action{s.Rows[0].Actions, s.Panels[0].Rows[0].Actions, s.Detail.Actions} {
 		a, ok := actionByID(as, "ws.keep")
-		if !ok || a.Command() != "cairn capture api --write" || a.Mode != view.ModeRun || a.Web != view.ModeConfirm ||
+		if !ok || a.Command() != "cairn capture api --write" || a.Mode != view.ModeHandoff || a.Web != view.ModeConfirm ||
 			strings.Join(a.Preview, " ") != "capture api" || a.Key != "c" {
 			t.Fatalf("keep action %+v in %+v", a, as)
 		}
+	}
+	if a, _ := actionByID(s.Rows[0].Actions, "ws.apply"); a.Disabled != view.PlanNothingToApply {
+		t.Fatalf("apply disabled %q", a.Disabled)
 	}
 	for _, sec := range s.Detail.Sections {
 		if sec.Title != "Plan" {
