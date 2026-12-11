@@ -35,6 +35,9 @@ func ProjectState(p workspace.Project, ops []reconcile.Op, running bool) State {
 	if n := changesOf(p.ID, ops); n > 0 {
 		return State{itoa(n) + " to apply", ToneWarn}
 	}
+	if n := len(driftOf(p.ID, ops)); n > 0 {
+		return State{itoa(n) + " " + WordByHand, ToneWarn}
+	}
 	k := 0
 	for _, op := range ops {
 		if op.Project == p.ID && op.Kind == reconcile.KindReportDead {
@@ -90,10 +93,33 @@ func captureAction(session string) Action {
 	return Action{ID: "ws.capture", Label: "Capture config", Key: "C", Argv: withArg([]string{"capture"}, session), Mode: ModeRun, Web: ModeRead}
 }
 
+// keepAction adds what was made by hand in project id's session to its
+// config (cairn capture <id> --write); the web shows the proposal first.
+func keepAction(id string) Action {
+	return Action{ID: "ws.keep", Label: "Keep what was made by hand", Key: "c", Argv: append(withArg([]string{"capture"}, id), "--write"),
+		Mode: ModeRun, Web: ModeConfirm, Preview: withArg([]string{"capture"}, id)}
+}
+
+// driftOf is the report-drift ops of project id.
+func driftOf(id string, ops []reconcile.Op) []reconcile.Op {
+	var out []reconcile.Op
+	for _, op := range ops {
+		if op.Project == id && op.Kind == reconcile.KindReportDrift {
+			out = append(out, op)
+		}
+	}
+	return out
+}
+
 // projectActions are the keys of a project row; known is false when tmux
-// could not be read (the plan is then unknown).
+// could not be read (the plan is then unknown). Keep is offered only when
+// something was made by hand.
 func projectActions(id string, ops []reconcile.Op, known bool) []Action {
-	return []Action{planAction(id), applyAction(id, changesOf(id, ops), known), openAction(id), editAction(id)}
+	as := []Action{planAction(id), applyAction(id, changesOf(id, ops), known), openAction(id), editAction(id)}
+	if known && len(driftOf(id, ops)) > 0 {
+		as = append(as, keepAction(id))
+	}
+	return as
 }
 
 func paneCount(p workspace.Project) int {
@@ -154,6 +180,25 @@ func workspacesScreen(ctx context.Context, src Source, p Params) (Screen, error)
 	}
 	if len(s.Rows) == 0 {
 		s.Empty = WorkspacesEmpty
+	}
+	drift := Panel{Title: DriftTitle}
+	for _, pr := range ws.Projects {
+		ops := driftOf(pr.ID, d.Ops)
+		if pr.Status != workspace.StatusActive || len(ops) == 0 || d.SnapErr != nil {
+			continue
+		}
+		windows := 0
+		for _, op := range ops {
+			if op.WindowKey == "" {
+				windows++
+			}
+		}
+		drift.Rows = append(drift.Rows, Row{ID: pr.ID,
+			Cells:   []string{ui.SafeLine(pr.ID), ui.Plural(windows, "window", "windows") + ", " + ui.Plural(len(ops)-windows, "pane", "panes")},
+			Actions: []Action{keepAction(pr.ID), planAction(pr.ID)}})
+	}
+	if len(drift.Rows) > 0 {
+		s.Panels = append(s.Panels, drift)
 	}
 	if len(d.Unmanaged) > 0 {
 		pn := Panel{Title: UnmanagedTitle}
@@ -316,7 +361,11 @@ func planLines(id string, d WorkspaceData) []string {
 		}
 		out = append(out, line)
 	}
-	if changesOf(id, d.Ops) == 0 {
+	switch {
+	case changesOf(id, d.Ops) > 0:
+	case len(driftOf(id, d.Ops)) > 0:
+		out = append(out, PlanNothingToApply)
+	default:
 		out = append(out, PlanEmpty)
 	}
 	n := 0
