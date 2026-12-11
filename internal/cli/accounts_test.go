@@ -262,6 +262,24 @@ func TestAgentsSwitchNotRunningRecordsOnly(t *testing.T) {
 	if toolLog(t, tool) != "" {
 		t.Fatal("a tool ran for a conversation that was not running")
 	}
+	// Running without a known id: refused, nothing requested.
+	c := onlyConv(t, dir)
+	if _, err := testStore(dir).Update(c.ID, func(r *conv.Conversation) error { r.NativeID = ""; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := testStore(dir).AcquireLock("fake", "cairn-"+c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rel()
+	if out, err := runHost(t, "", "agents", "switch", "s1", "--account", "work"); err == nil || !strings.Contains(err.Error(), "id is not known") {
+		t.Fatalf("switch without an id: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(testStore(dir).Dir, "switch")); err == nil {
+		if ents, _ := os.ReadDir(filepath.Join(testStore(dir).Dir, "switch")); len(ents) != 0 {
+			t.Fatal("a switch was requested")
+		}
+	}
 }
 
 // TestAgentsSwitchRunningResumesInPane runs the pane wrapper in-process:

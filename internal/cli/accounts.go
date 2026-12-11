@@ -405,7 +405,8 @@ func newAgentsSwitchCmd() *cobra.Command {
 				_, _ = fmt.Fprintf(out, "%s is already on account %s\n", convTitle(c), acct)
 				return nil
 			}
-			if rel, err := e.notRunning(c); err == nil {
+			rel, err := agents.AcquireConvLocks(e.store, c)
+			if err == nil {
 				_, err = e.store.Update(c.ID, func(r *conv.Conversation) error { r.Account = want; return nil })
 				rel()
 				if err != nil {
@@ -415,13 +416,22 @@ func newAgentsSwitchCmd() *cobra.Command {
 					convTitle(c), acct, a.Name, c.ID)
 				return nil
 			}
+			var el conv.ErrLocked
+			if !errors.As(err, &el) {
+				return fmt.Errorf("%s: cannot take the conversation lock: %w", convTitle(c), err)
+			}
+			if c.NativeID == "" {
+				// A relaunch could only start a new conversation.
+				return fmt.Errorf("%s runs, but its %s id is not known yet, so it cannot be resumed on another account; "+
+					"wait until it is found (or run cairn agents import), then switch again", convTitle(c), a.Name)
+			}
 			if err := agents.RequestSwitch(e.store, c.ID, acct); err != nil {
 				return err
 			}
 			_, _ = fmt.Fprintf(out, "stopping %s in its pane...\n", convTitle(c))
 			for deadline := time.Now().Add(switchWait); ; {
 				if u, ok, err := e.store.Get(c.ID); err == nil && ok && u.Account == want {
-					_, _ = fmt.Fprintf(out, "%s is now on account %s of %s and resumed in its pane\n", convTitle(c), acct, a.Name)
+					_, _ = fmt.Fprintf(out, "%s is now on account %s of %s; its pane resumes it\n", convTitle(c), acct, a.Name)
 					return nil
 				}
 				if time.Now().After(deadline) {
@@ -432,7 +442,9 @@ func newAgentsSwitchCmd() *cobra.Command {
 				}
 				select {
 				case <-ctxOf(cmd).Done():
-					agents.CancelSwitch(e.store, c.ID)
+					if !agents.CancelSwitch(e.store, c.ID) {
+						_, _ = fmt.Fprintf(out, "\nthe pane already took the switch; it goes on there\n")
+					}
 					return &ExitError{Code: exitInterrupted}
 				case <-time.After(100 * time.Millisecond):
 				}

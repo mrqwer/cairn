@@ -155,3 +155,47 @@ func TestPaneMainUnsetsInheritedAccountVar(t *testing.T) {
 		t.Fatalf("main inherited the account variable:\n%s", b)
 	}
 }
+
+// A running tool whose id is unknown is not stopped by a switch request:
+// a relaunch could only start a new conversation.
+func TestPaneSwitchWithoutNativeIDDoesNotStop(t *testing.T) {
+	f := newPaneFixture(t, 0, "x")
+	f.put(t, conv.Conversation{ID: "C1", Name: "n", State: conv.StateIdle})
+	f.env.Now = true
+	a, _ := f.env.Adapter("fake")
+	a.Capabilities.PreassignID, a.Capabilities.Discovery = false, "none"
+	a.Commands = map[string][]string{"start": {"fake-start"}, "resume": {"fake-resume", "{native_id}"}}
+	f.env.Adapter = func(name string) (adapter.Adapter, bool) { return a, name == "fake" }
+	ran := false
+	f.env.Run = func(ctx context.Context, _, _ []string, _ string) (int, error) {
+		ran = true
+		if err := agents.RequestSwitch(f.store, "C1", "work"); err != nil {
+			t.Error(err)
+		}
+		select {
+		case <-ctx.Done():
+			t.Error("the tool was stopped")
+		case <-time.After(200 * time.Millisecond):
+		}
+		return 0, nil
+	}
+	if err := agents.RunPane(context.Background(), f.env, "C1"); err != nil {
+		t.Fatal(err)
+	}
+	if !ran || !agents.CancelSwitch(f.store, "C1") {
+		t.Fatalf("ran %v, or the request was taken:\n%s", ran, f.out.String())
+	}
+}
+
+func TestCancelSwitchOwnsTheRequestOnce(t *testing.T) {
+	f := newPaneFixture(t, 0, "x")
+	if agents.CancelSwitch(f.store, "C1") {
+		t.Fatal("cancelled a request that was never made")
+	}
+	if err := agents.RequestSwitch(f.store, "C1", "work"); err != nil {
+		t.Fatal(err)
+	}
+	if !agents.CancelSwitch(f.store, "C1") || agents.CancelSwitch(f.store, "C1") {
+		t.Fatal("a request must be withdrawn exactly once")
+	}
+}

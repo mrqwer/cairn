@@ -126,7 +126,9 @@ func RequestSwitch(s conv.Store, id, account string) error {
 // CancelSwitch withdraws a switch request no pane took; false when there
 // was none (a pane took it).
 func CancelSwitch(s conv.Store, id string) bool {
-	return s.Root.Remove(switchPath(s, id)) == nil
+	// os.Remove, not Root.Remove: a missing file must fail, so exactly
+	// one of the pane and the CLI owns the request.
+	return os.Remove(s.Root.Path(switchPath(s, id))) == nil
 }
 
 func switchPath(s conv.Store, id string) string {
@@ -142,7 +144,7 @@ func takeSwitchRequest(s conv.Store, id string) (string, bool) {
 		return "", false
 	}
 	b, err := s.Root.ReadFile(p)
-	if s.Root.Remove(p) != nil || err != nil || time.Since(fi.ModTime()) >= startRequestTTL {
+	if os.Remove(s.Root.Path(p)) != nil || err != nil || time.Since(fi.ModTime()) >= startRequestTTL {
 		return "", false
 	}
 	acct := strings.TrimSpace(string(b))
@@ -451,6 +453,14 @@ func watchSwitch(env PaneEnv, id string, stop func()) func() (string, bool) {
 			case <-done:
 				return
 			case <-t.C:
+			}
+			if !env.Store.Root.Exists(switchPath(env.Store, id)) {
+				continue
+			}
+			// Without the tool's id a relaunch would start a new
+			// conversation: the request is left for the next launch.
+			if c, ok, err := env.Store.Get(id); err != nil || !ok || c.NativeID == "" {
+				continue
 			}
 			if a, ok := takeSwitchRequest(env.Store, id); ok {
 				acct, got = a, true
