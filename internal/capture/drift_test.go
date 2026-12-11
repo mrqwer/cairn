@@ -95,3 +95,23 @@ func TestDriftRefusals(t *testing.T) {
 		t.Fatal("session of another project accepted")
 	}
 }
+
+// Only the first live window of a key is the configured one (as in plan):
+// a duplicate's hand-made panes are not added to it.
+func TestDriftIgnoresDuplicateWindow(t *testing.T) {
+	p, s := managed()
+	s.Windows = append(s.Windows, tmux.Window{ID: "@2", Name: "main", Key: "gw/main", W: winW, H: winH, Panes: []tmux.Pane{
+		{ID: "%2", W: winW, H: winH, Cwd: "/srv/gw", Cmd: "zsh", PID: 2}}})
+	if _, err := Drift(p, s, Options{Root: "/srv/gw"}); err == nil || !strings.Contains(err.Error(), "nothing made by hand") {
+		t.Fatalf("duplicate window captured: %v", err)
+	}
+}
+
+func TestDriftRefusesManagedPaneInHandMadeWindow(t *testing.T) {
+	p, s := managed()
+	s.Windows = append(s.Windows, tmux.Window{ID: "@2", Name: "npm", W: winW, H: winH, Panes: []tmux.Pane{
+		{ID: "%2", Key: "gw/main/2", W: winW, H: winH, Cwd: "/srv/gw", Cmd: "zsh", PID: 2}}})
+	if _, err := Drift(p, s, Options{Root: "/srv/gw"}); err == nil || !strings.Contains(err.Error(), "gw/main/2") {
+		t.Fatalf("err %v", err)
+	}
+}

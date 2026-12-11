@@ -31,10 +31,24 @@ func Drift(p workspace.Project, s tmux.Session, opts Options) (Result, error) {
 		q.Windows[i] = w
 		keys[configKey(w)] = true
 	}
+	// Live windows of p keep their keys too: a stale managed window (no
+	// longer in the config) must not share its key with a new one.
+	for _, w := range s.Windows {
+		if k, ok := strings.CutPrefix(w.Key, p.ID+"/"); ok {
+			keys[k] = true
+		}
+	}
 	var notes []string
 	var mapping []PaneRef
+	seen := map[string]bool{}
 	for wi, w := range s.Windows {
 		if w.Key == "" {
+			for _, tp := range w.Panes {
+				if tp.Key != "" {
+					return Result{}, fmt.Errorf("window %q (%s) holds pane %s, which cairn manages as %s; move it back (tmux join-pane) or close the window, then capture again",
+						w.Name, w.ID, tp.ID, tp.Key)
+				}
+			}
 			key := uniqueKey(windowKey(w.Name, wi+1), keys)
 			win, ids, wnotes := captureWindow(w, key, opts.Root, opts.IsIdle)
 			q.Windows = append(q.Windows, win)
@@ -45,9 +59,10 @@ func Drift(p workspace.Project, s tmux.Session, opts Options) (Result, error) {
 			continue
 		}
 		k, ok := strings.CutPrefix(w.Key, p.ID+"/")
-		if !ok {
-			continue
+		if !ok || seen[k] {
+			continue // another project's window, or a duplicate (plan reports it)
 		}
+		seen[k] = true
 		for ci := range q.Windows {
 			if configKey(q.Windows[ci]) == k {
 				refs, pnotes := driftPanes(&q.Windows[ci], w, k, p.ID, opts)
