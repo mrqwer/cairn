@@ -98,6 +98,9 @@ func TestTmuxServiceInstallDeclined(t *testing.T) {
 	if len(r.Calls) != 0 {
 		t.Errorf("commands run: %v", r.Calls)
 	}
+	if !strings.Contains(out, "aborted, nothing changed") || strings.Contains(out, "installed") {
+		t.Errorf("a declined install must say it aborted, not that it installed:\n%s", out)
+	}
 }
 
 func TestTmuxServiceInstallYesWithSocket(t *testing.T) {

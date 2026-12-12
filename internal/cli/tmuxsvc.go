@@ -64,24 +64,25 @@ func (s *svcState) render(w io.Writer, p plan.Plan, title string) {
 	_, _ = fmt.Fprintln(w, "nothing to do")
 }
 
-// applyPlan shows p, confirms unless yes, then applies it user-side.
-func (s *svcState) applyPlan(cmd *cobra.Command, p plan.Plan, title string, yes, force bool) error {
+// applyPlan shows p, confirms unless yes, then applies it user-side;
+// applied is false when there was nothing to do or the user declined.
+func (s *svcState) applyPlan(cmd *cobra.Command, p plan.Plan, title string, yes, force bool) (applied bool, err error) {
 	out := cmd.OutOrStdout()
 	s.render(out, p, title)
 	if len(p.Pending()) == 0 {
-		return nil
+		return false, nil
 	}
 	if !yes {
 		ok, err := confirm(ctxOf(cmd), cmd.InOrStdin(), out)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if !ok {
 			_, _ = fmt.Fprintln(out, "aborted, nothing changed")
-			return nil
+			return false, nil
 		}
 	}
-	return plan.Apply(ctxOf(cmd), p, s.env, plan.Options{UserOnly: true, Force: force})
+	return true, plan.Apply(ctxOf(cmd), p, s.env, plan.Options{UserOnly: true, Force: force})
 }
 
 // recordedSocket is the socket of the installed, cairn-managed unit.
@@ -153,10 +154,11 @@ installing it beside a running server is harmless.`,
 					return fmt.Errorf("existing units were installed for socket %s; re-run with --force or without --yes to replace them", socketLabel(old))
 				}
 			}
-			if err := s.applyPlan(cmd, p, "tmux user service", yes, force); err != nil {
+			applied, err := s.applyPlan(cmd, p, "tmux user service", yes, force)
+			if err != nil {
 				return err
 			}
-			if len(p.Pending()) > 0 {
+			if applied {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "installed and enabled; it starts at your next login (nothing was started now)")
 			}
 			return nil
@@ -183,7 +185,8 @@ func newSvcUninstallCmd() *cobra.Command {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "nothing to uninstall")
 				return nil
 			}
-			return s.applyPlan(cmd, p, "remove tmux user service", yes, false)
+			_, err = s.applyPlan(cmd, p, "remove tmux user service", yes, false)
+			return err
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "apply without asking")
