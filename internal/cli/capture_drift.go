@@ -58,6 +58,8 @@ type driftMark struct {
 	Target string `json:"target"`
 	Name   string `json:"name"`
 	Value  string `json:"value"`
+	// Window is the tmux window a pane mark's pane was in.
+	Window string `json:"window,omitempty"`
 }
 
 func (o driftOps) marks() []adopt.Mark {
@@ -174,7 +176,7 @@ func captureDrift(cmd *cobra.Command, drv wsDriver, snap tmux.Snapshot, s tmux.S
 	}
 	err = ctx.Err()
 	if err == nil {
-		err = writeDrift(dirs, f, s, id, marks)
+		err = writeDrift(dirs, f, s, id, marks, res.Mapping)
 	}
 	if err != nil {
 		// History may have failed after the file was written: put the
@@ -192,10 +194,18 @@ func captureDrift(cmd *cobra.Command, drv wsDriver, snap tmux.Snapshot, s tmux.S
 
 // writeDrift writes the project file and records it with the markers set
 // (driftOps), so undo can remove exactly those.
-func writeDrift(dirs xdg.Dirs, f fileEdit, s tmux.Session, id string, marks []adopt.Mark) error {
+func writeDrift(dirs xdg.Dirs, f fileEdit, s tmux.Session, id string, marks []adopt.Mark, mapping []capture.PaneRef) error {
 	o := driftOps{Project: id, SessionID: s.ID, Session: s.Name, Marks: []driftMark{}}
+	window := map[string]string{}
+	for _, r := range mapping {
+		window[r.PaneID] = r.WindowID
+	}
 	for _, m := range marks {
-		o.Marks = append(o.Marks, driftMark{Scope: m.Scope, Target: m.Target, Name: m.Name, Value: m.Value})
+		dm := driftMark{Scope: m.Scope, Target: m.Target, Name: m.Name, Value: m.Value}
+		if m.Scope == "pane" {
+			dm.Window = window[m.Target]
+		}
+		o.Marks = append(o.Marks, dm)
 	}
 	ops, err := json.Marshal(o)
 	if err != nil {
@@ -242,6 +252,7 @@ func syncDriftMarks(cmd *cobra.Command, s history.Store, e history.Event, origin
 	type capt struct {
 		o       driftOps
 		set     []adopt.Mark
+		setWin  []string // the recorded window of each set mark (panes)
 		removed []adopt.Mark
 	}
 	var caps []capt
@@ -260,9 +271,10 @@ func syncDriftMarks(cmd *cobra.Command, s history.Store, e history.Event, origin
 			}
 		}
 		c := capt{o: o}
-		for _, m := range o.marks() {
+		for i, m := range o.marks() {
 			if inConfig(cur, o.Project, m.Value) {
 				c.set = append(c.set, m)
+				c.setWin = append(c.setWin, o.Marks[i].Window)
 			} else {
 				c.removed = append(c.removed, m)
 			}
@@ -308,18 +320,23 @@ func syncDriftMarks(cmd *cobra.Command, s history.Store, e history.Event, origin
 			live = live || (ses.ID == c.o.SessionID && ses.Name == c.o.Session && ses.Key == c.o.Project)
 		}
 		var todo []adopt.Mark
-		for _, m := range c.set {
-			switch {
-			case key[m.Target] == m.Value:
-			case !live:
-				_, _ = fmt.Fprintf(errOut, "not marked: %s: session %s of project %s is gone\n", m, ui.SafeLine(c.o.Session), c.o.Project)
-			default:
-				if err := adopt.Check(snap, []adopt.Mark{m}); err != nil {
-					_, _ = fmt.Fprintf(errOut, "not marked: %s\n", ui.SafeLine(err.Error()))
-					continue
-				}
-				todo = append(todo, m)
+		for i, m := range c.set {
+			if key[m.Target] == m.Value {
+				continue
 			}
+			if !live {
+				_, _ = fmt.Fprintf(errOut, "not marked: %s: session %s of project %s is gone\n", m, ui.SafeLine(c.o.Session), c.o.Project)
+				continue
+			}
+			if why := remarkRefusal(snap, c.o, c.setWin[i], m, todo); why != "" {
+				_, _ = fmt.Fprintf(errOut, "not marked: %s: %s\n", m, ui.SafeLine(why))
+				continue
+			}
+			if err := adopt.Check(snap, []adopt.Mark{m}); err != nil {
+				_, _ = fmt.Fprintf(errOut, "not marked: %s\n", ui.SafeLine(err.Error()))
+				continue
+			}
+			todo = append(todo, m)
 		}
 		if err := adopt.Apply(ctx, drv, snap, todo); err != nil {
 			errs = append(errs, err)
@@ -340,6 +357,75 @@ func syncDriftMarks(cmd *cobra.Command, s history.Store, e history.Event, origin
 		return fmt.Errorf("the config is changed, but bringing the markers of cairn capture in line failed: %w; check with: cairn plan --prune", err)
 	}
 	return nil
+}
+
+// remarkRefusal says why mark m of capture o may not be set again on snap
+// ("" when it may): the object must be in the recorded session (by id); a
+// pane must be in its recorded window (older records: a window carrying, or
+// about to receive in batch, "<project>/<window>"); and no other live
+// object may carry m's value already. tmux keeps ids across move-window and
+// reuses them after a server restart, so an id alone proves nothing.
+func remarkRefusal(snap tmux.Snapshot, o driftOps, window string, m adopt.Mark, batch []adopt.Mark) string {
+	var sess *tmux.Session
+	var win *tmux.Window
+	found := false
+	for si := range snap.Sessions {
+		ses := &snap.Sessions[si]
+		for wi := range ses.Windows {
+			w := &ses.Windows[wi]
+			if m.Scope == "window" && w.ID == m.Target {
+				sess, win, found = ses, w, true
+			}
+			for _, p := range w.Panes {
+				if m.Scope == "pane" && p.ID == m.Target {
+					sess, win, found = ses, w, true
+				}
+			}
+		}
+	}
+	switch {
+	case !found:
+		return "it no longer exists"
+	case sess.ID != o.SessionID:
+		return fmt.Sprintf("it is now in session %s, not in session %s", sess.Name, o.Session)
+	}
+	if m.Scope == "pane" {
+		winKey := m.Value[:max(strings.LastIndex(m.Value, "/"), 0)]
+		ok := false
+		switch {
+		case window != "":
+			ok = win.ID == window
+		case win.Key == winKey:
+			ok = true
+		default:
+			for _, b := range batch {
+				ok = ok || (b.Scope == "window" && b.Target == win.ID && b.Value == winKey)
+			}
+		}
+		if !ok {
+			want := window
+			if want == "" {
+				want = winKey
+			}
+			return fmt.Sprintf("it is now in window %s, not in window %s", win.ID, want)
+		}
+	}
+	for _, ses := range snap.Sessions {
+		if ses.Key == m.Value && ses.ID != m.Target {
+			return fmt.Sprintf("session %s already carries %s", ses.ID, m.Value)
+		}
+		for _, w := range ses.Windows {
+			if w.Key == m.Value && w.ID != m.Target {
+				return fmt.Sprintf("window %s already carries %s", w.ID, m.Value)
+			}
+			for _, p := range w.Panes {
+				if p.Key == m.Value && p.ID != m.Target {
+					return fmt.Sprintf("pane %s already carries %s", p.ID, m.Value)
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // inConfig reports whether marker value (of project id) names a window, or

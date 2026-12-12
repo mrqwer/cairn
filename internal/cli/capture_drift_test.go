@@ -332,3 +332,64 @@ func TestCaptureDriftUndoSaysWhenNoMarkersFound(t *testing.T) {
 		t.Fatalf("undo:\n%s", out)
 	}
 }
+
+// After undo the captured window is moved (move-window keeps its ids) into
+// an unmanaged session; redo must not mark it there, and says so.
+func TestCaptureDriftRedoSkipsWindowMovedToAnotherSession(t *testing.T) {
+	fd, marked, _ := capturedLogs(t)
+	mustRun(t, "", "undo")
+	undoEv := histEvents(t)[0]
+	web := &fd.live.Sessions[0]
+	w := web.Windows[len(web.Windows)-1]
+	web.Windows = web.Windows[:len(web.Windows)-1]
+	fd.live.Sessions[1].Windows = append(fd.live.Sessions[1].Windows, w) // my_proj, unmanaged
+	fd.calls = nil
+	out := mustRun(t, "", "undo", undoEv.ID)
+	if m := fd.mutations(); len(m) != 0 {
+		t.Fatalf("redo marked objects outside the session: %v\n%s", m, out)
+	}
+	if m := liveMarkers(fd.live); !slices.Equal(m, marked) {
+		t.Fatalf("markers %v", m)
+	}
+	for _, want := range []string{"not marked: window @9 (web/logs)", "not marked: pane %9 (web/logs/1)", "not in session web"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("redo lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// Within the session: after undo, the captured pane is moved into another
+// window, and a pane cairn manages already carries the value one of the
+// marks would set. Redo marks neither, and names both.
+func TestCaptureDriftRedoSkipsPaneMovedOrValueTaken(t *testing.T) {
+	fd, marked := adoptedWeb(t)
+	web := &fd.live.Sessions[0]
+	run := &web.Windows[1]
+	run.Panes[0].W = 100
+	run.Panes = append(run.Panes, tmux.Pane{ID: "%8", Index: 1, PID: 108, Left: 101, W: 99, H: 50, Cwd: "/home/u/web", Cmd: "zsh"})
+	web.Windows = append(web.Windows, tmux.Window{ID: "@9", Name: "logs", W: 200, H: 50, Panes: []tmux.Pane{
+		{ID: "%9", PID: 109, W: 200, H: 50, Cwd: "/home/u/web", Cmd: "zsh"}}})
+	mustRun(t, "", "capture", "web", "--write", "--yes")
+	mustRun(t, "", "undo")
+	undoEv := histEvents(t)[0]
+	// %8 moves from window run (@2) into window code (@1).
+	run = &web.Windows[1]
+	p8 := run.Panes[1]
+	run.Panes = run.Panes[:1]
+	web.Windows[0].Panes = append(web.Windows[0].Panes, p8)
+	// Another pane now carries web/logs/1 (as if apply had created it).
+	web.Windows[2].Panes = append(web.Windows[2].Panes, tmux.Pane{ID: "%10", Key: "web/logs/1", Index: 1, PID: 110, Cwd: "/home/u/web", Cmd: "zsh"})
+	fd.calls = nil
+	out := mustRun(t, "", "undo", undoEv.ID)
+	for _, want := range []string{"not marked: pane %8 (web/run/2)", "not in window", "not marked: pane %9 (web/logs/1)", "%10 already carries"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("redo lacks %q:\n%s", want, out)
+		}
+	}
+	for _, m := range fd.mutations() {
+		if strings.Contains(m, "%8") || strings.Contains(m, "%9") {
+			t.Fatalf("redo did %q\n%s", m, out)
+		}
+	}
+	_ = marked
+}
