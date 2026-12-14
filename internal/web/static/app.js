@@ -202,7 +202,7 @@ const S = {
   filter: '', preview: store.getItem('cairn.preview') !== '0', dockOpen: store.getItem('cairn.dock') !== '0',
   dockH: +store.getItem('cairn.dockH') || 200, dockSel: null, sort: { key: 'age', asc: false }, tails: new Map(),
   history: null, prefix: null, mainKey: '', optimistic: new Map(), seen: new Map(),
-  accounts: null, accountsAt: 0, logins: new Map(), after: new Map(), dropOpt: [], curIdx: {}, offline: false,
+  accounts: null, accountsAt: 0, usage: null, logins: new Map(), after: new Map(), dropOpt: [], curIdx: {}, offline: false,
 };
 
 // ---------- server ----------
@@ -241,6 +241,7 @@ async function loadState() {
     S.fresh = fresh;
     if (S.route.view === 'history' || S.route.tab === 'history') loadHistory();
     if (S.route.view === 'accounts' || S.route.view === 'project' || S.accounts === null) loadAccounts();
+    if (S.usage === null) loadUsage();
     render();
     // The route's link part (?sel=&do=) needs the conversations: it runs
     // once, after the first state actually applied (an older request
@@ -288,6 +289,33 @@ async function loadAccounts(force) {
   render();
 }
 setInterval(() => { if (S.logins.size) loadAccounts(true); }, 3000);
+// loadUsage reads the usage cache (force: refreshed now).
+let usageBusy = false;
+async function loadUsage(force) {
+  if (usageBusy) return;
+  usageBusy = true;
+  try { S.usage = await getJSON('/ui/usage' + (force ? '?refresh=1' : '')); } catch (e) { /* the next poll retries */ } finally { usageBusy = false; }
+  renderTop();
+  if (S.route.view === 'accounts') { S.mainKey = ''; renderMain(); }
+}
+setInterval(() => loadUsage(), 15000);
+const usageOf = (tool, name) => ((S.usage && S.usage.accounts) || []).find((u) => u.tool === tool && u.name === name);
+const toneOf = (p) => (p >= 90 ? 'crit' : p >= 70 ? 'warn' : 'ok');
+function resetsIn(ms) {
+  const m = Math.round((ms - Date.now()) / 60000), d = Math.floor(m / 1440), hh = Math.floor((m % 1440) / 60);
+  return !ms ? '' : m <= 0 ? 'reset' : 'resets in ' + (d ? d + 'd ' + hh + 'h' : hh ? hh + 'h ' + (m % 60) + 'm' : m + 'm');
+}
+function meter(w, stale) {
+  const t = stale ? 'idle' : toneOf(w.percent), fill = h('span', { class: 'fill ' + t });
+  fill.style.width = Math.max(0, Math.min(100, w.percent)) + '%';
+  return tip(h('span', { class: 'meter' }, h('span', { class: 'ml' }, w.label), h('span', { class: 'track' }, fill), h('span', { class: 'mp ' + t }, Math.round(w.percent) + '%')),
+    w.label + ' ' + Math.round(w.percent) + '% · ' + (resetsIn(w.resets_at) || '?') + (stale ? ' · stale' : ''));
+}
+function meters(u) {
+  if (!u) return h('span', { class: 'faint' }, '—');
+  if (!u.windows.length) return tip(h('span', { class: u.state === 'not-running' ? 'faint' : 'warn' }, { 'login-expired': 'login expired', 'logged-out': 'not logged in', 'not-running': 'not running' }[u.state] || 'no figures'), u.note || u.state);
+  return h('div', { class: 'meters' }, [...u.windows].sort((a, b) => b.percent - a.percent).slice(0, 3).map((w) => meter(w, u.stale)));
+}
 async function loadHistory() {
   try { S.history = await getJSON('/ui/history'); render(); } catch (e) { S.history = { error: e.message }; render(); }
 }
@@ -814,6 +842,7 @@ function shell() {
     h('div', { class: 'tools' }, density, iconBtn('panel', 'Preview', togglePreview, 'Ctrl-/'), iconBtn('term', 'Commands panel', toggleDock, 'L'),
       iconBtn('cmd', 'Command palette', palette, ': or Ctrl-P'), iconBtn('help', 'Keys and help', help, '?')),
     h('span', { class: 'clock', 'aria-label': 'time' }));
+  TOP.insertBefore(h('span', { class: 'uchip' }), TOP.querySelector('.grow'));
   setDockHeight();
 }
 function togglePreview() {
@@ -848,6 +877,15 @@ function renderTop() {
   if (READONLY) parts.unshift(h('span', { class: 'part warn' }, icon('eye'), 'read-only'));
   if (S.offline) parts.unshift(tip(h('span', { class: 'part warn' }, h('span', { class: 'spin sm' }), 'reconnecting…'), 'the live updates stopped; the page reconnects by itself'));
   replace(strip, parts);
+  renderUsageChip();
+}
+// renderUsageChip: the fullest window of any account, to Accounts.
+function renderUsageChip() {
+  const us = ((S.usage && S.usage.accounts) || []).filter((u) => u.windows.length);
+  const u = us.reduce((a, b) => (b.worst > a.worst ? b : a), us[0]);
+  const w = u && u.windows.reduce((a, b) => (b.percent > a.percent ? b : a));
+  replace(TOP.querySelector('.uchip'), u ? tip(h('a', { class: 'part ' + (u.stale ? 'idle' : toneOf(u.worst)), href: '#/accounts' }, icon('pulse'),
+    u.tool + (u.name === 'main' ? '' : '@' + u.name) + ' ' + w.label + ' ' + Math.round(w.percent) + '%'), 'fullest plan window · ' + resetsIn(w.resets_at)) : null);
 }
 function railItem(hash, ic, name, right, on) {
   return h('a', { class: 'ritem' + (on ? ' on' : ''), href: hash, 'aria-current': on ? 'page' : null }, ic, h('span', { class: 'name' }, name), right);
@@ -974,7 +1012,7 @@ function columns() {
   const v = S.route.view;
   if (v === 'home') return homeCols().cols;
   if (S.route.tab === 'windows') return [['', 'g'], ['Window', 'name'], ['State', 'state', '160px']];
-  if (v === 'accounts') return [['', 'g'], ['Account', 'name'], ['Tool', 'tool', '104px'], ['Status', 'state', '144px'], ['Running', 'num', '92px'], ['Default for', 'projects', '152px']];
+  if (v === 'accounts') return [['', 'g'], ['Account', 'name'], ['Status', 'state', '144px'], ['Limits', 'limits'], ['Running', 'num', '92px'], ['Default for', 'projects', '152px']];
   if (v === 'project') return [['', 'g'], ['', 'g'], ['Conversation', 'label'], ['Tool', 'tool', '104px'], ['State', 'state', '124px'], ['Age', 'age', '72px']];
   return [['', 'g'], ['', 'g'], ['Conversation', 'label'], ['Tool', 'tool', '104px'], ['Project', 'project', '136px'], ['State', 'state', '124px'], ['Age', 'age', '72px']];
 }
@@ -1024,8 +1062,10 @@ function rowCells(r) {
     const n = a.projects.length, many = n + (n === 1 ? ' project' : ' projects');
     const where = a.default ? two('default', n ? many : null) : n ? tip(two(a.projects.slice(0, 2).join(', '), n > 2 ? many : ''), a.projects.join(', ')) : h('span', { class: 'faint' }, '—');
     const st = a.logged_in ? h('span', { class: 'pill ok' }, icon('okc'), 'logged in') : S.logins.has(r.id) ? h('span', { class: 'pill info' }, h('span', { class: 'spin xs' }), 'waiting for login…') : h('span', { class: 'pill warn' }, icon('alert'), 'logged out');
-    return [h('td', { class: 'g' }, icon('user', 'muted')), h('td', { class: 'strong' }, a.name, a.default ? h('span', { class: 'tag' }, 'default') : null),
-      h('td', {}, toolMark(a.tool)), h('td', {}, st),
+    const u = usageOf(a.tool, a.name);
+    const who = u && [u.email, u.plan].filter(Boolean).join(' · ');
+    return [h('td', { class: 'g' }, icon('user', 'muted')), h('td', { class: 'strong' }, two(h('span', {}, toolMark(a.tool, true), ' ' + a.name, a.default ? h('span', { class: 'tag' }, 'default') : null), who || null)),
+      h('td', {}, st), h('td', {}, meters(u)),
       h('td', { class: 'num' }, a.running ? count(a.running, 'info', h('span', { class: 'spin xs' }), a.running + ' running') : h('span', { class: 'faint' }, '—')), h('td', {}, where)];
   }
   if (r.kind === 'window') {
@@ -1071,7 +1111,7 @@ function marks(c) {
 }
 function sigOf(r) {
   const c = r.conv;
-  if (r.kind === 'account') return JSON.stringify([r.a, S.logins.has(r.id)]);
+  if (r.kind === 'account') return JSON.stringify([r.a, S.logins.has(r.id), usageOf(r.a.tool, r.a.name), Math.floor(Date.now() / 60000)]);
   if (c) return [r.kind, c.label, c.title, c.tool, c.project, c.state, age(c.at), c.open, c.important, c.archived, c.account, S.picked.has(c.id), S.route.view, S.colSig].join('|');
   if (r.kind === 'project') {
     const p = r.p;
@@ -1339,6 +1379,7 @@ function previewBody() {
     replace(PREVIEW, pvHead(h('span', { class: 'av tool' }, toolIcon(a.tool)), a.tool + ' · ' + a.name,
       h('span', { class: 'pill ' + (a.logged_in ? 'ok' : 'warn') }, a.logged_in ? 'logged in' : 'logged out')),
     kv(['running', String(a.running)], ['default', a.default ? 'yes, where a project names none' : '—'], ['projects', a.projects.join(', ') || '—'], ['directory', pathText(a.dir)]),
+    usagePreview(usageOf(a.tool, a.name)),
     h('div', { class: 'pvbtns' }, btn(a.logged_in ? 'Log in again' : 'Log in', 'login', '', () => login(a.tool, a.name), a.logged_in ? '' : 'primary'),
       a.default ? null : btn('Default everywhere', 'key', '', () => act('accounts.default', { tool: a.tool, account: a.name }))),
     h('h3', {}, icon('chat', 'sm'), 'Conversations on it', h('span', { class: 'count' }, live.length)), live.length ? h('div', { class: 'mini' }, live.slice(0, 8).map((c) => h('div', { class: 'mrow' }, stateIcon(c), h('span', { class: 'lab' }, c.label), h('span', { class: 'muted' }, c.project || 'unassigned'), h('span', { class: 'age' }, age(c.at)))))
@@ -1622,6 +1663,14 @@ function toast(tone, text, sub) {
 }
 
 // ---------- keys (view.KeyMap) ----------
+// usagePreview: an account's windows, note, tokens and a refresh.
+function usagePreview(u) {
+  return [h('h3', {}, icon('pulse', 'sm'), 'Plan usage', h('span', { class: 'muted' }, S.usage && S.usage.updated_at ? ' · ' + age(S.usage.updated_at) + ' ago' : '')),
+    u && u.windows.length ? h('div', { class: 'umeters' }, u.windows.map((w) => h('div', {}, meter(w, u.stale), h('span', { class: 'muted' }, resetsIn(w.resets_at))))) : null,
+    u && u.note ? h('p', { class: u.state === 'not-running' ? 'muted' : 'warn' }, u.note) : null,
+    u && u.tokens_7d ? h('p', { class: 'muted' }, 'tokens: ' + u.tokens_today.toLocaleString() + ' today · ' + u.tokens_7d.toLocaleString() + ' in 7 days') : null,
+    h('div', { class: 'pvbtns' }, btn('Refresh usage', 'sync', '', () => { loadUsage(true); setTimeout(loadUsage, 9000); }))];
+}
 function enter() {
   const r = curRow();
   if (!r) return;

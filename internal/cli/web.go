@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -143,8 +144,15 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 	if err != nil {
 		return fmt.Errorf("cairn web cannot find its own binary: %w", err)
 	}
+	trigger := make(chan struct{}, 1)
 	s, err := web.New(o, web.Deps{Source: view.NewSource(e), Dirs: dirs, Now: time.Now, Watcher: view.NewWatcher(e, time.Now),
-		Runner: run.NewRunner(bin, "web", "web", e.Socket, os.Environ()), Stderr: errOut, Tools: uiTools(e)})
+		Runner: run.NewRunner(bin, "web", "web", e.Socket, os.Environ()), Stderr: errOut, Tools: uiTools(e),
+		RefreshUsage: func() {
+			select {
+			case trigger <- struct{}{}:
+			default:
+			}
+		}})
 	if err != nil {
 		return err
 	}
@@ -177,7 +185,27 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 			_, _ = fmt.Fprintf(errOut, "cannot open a browser (%v); open the URL above\n", err)
 		}
 	}
+	go usageLoop(ctx, trigger)
 	return s.Serve(ctx, ln)
+}
+
+// usageEvery is how often the web server refreshes the usage cache.
+var usageEvery = time.Minute
+
+// usageLoop refreshes the usage cache now, then every usageEvery and
+// when asked, until ctx ends. A refresh another process runs is skipped.
+func usageLoop(ctx context.Context, trigger <-chan struct{}) {
+	t := time.NewTicker(usageEvery)
+	defer t.Stop()
+	for {
+		_, _ = refreshUsage(ctx, 0)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-trigger:
+		}
+	}
 }
 
 // sameFlags refuses a second launch whose --read-only, --listen or --port,

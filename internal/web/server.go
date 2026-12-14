@@ -54,6 +54,9 @@ type Deps struct {
 	// Tools are the agent tools a new task can start (the adapters'
 	// names): the choices of task.new's tool.
 	Tools []string
+	// RefreshUsage asks for a refresh of the usage cache without waiting
+	// (nil: none; the page shows the cache as it is).
+	RefreshUsage func()
 }
 
 // ErrRemoteNeedsFlag refuses a non-loopback address without

@@ -8,7 +8,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mrqwer/cairn/internal/agents/account"
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/agents/usage"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/xdg"
@@ -16,7 +18,7 @@ import (
 
 // printStatusTmux is status --tmux: the badge for a tmux status line.
 // Errors print nothing (a status line must not show them) and exit 0.
-func printStatusTmux(out, errOut io.Writer) {
+func printStatusTmux(out, errOut io.Writer, withUsage bool) {
 	dirs, err := stateDirs()
 	if err != nil {
 		_, _ = fmt.Fprintln(errOut, "cairn status:", err)
@@ -27,9 +29,37 @@ func printStatusTmux(out, errOut io.Writer) {
 		_, _ = fmt.Fprintln(errOut, "cairn status:", err)
 		return
 	}
-	if b := tmuxBadge(st); b != "" {
+	b := tmuxBadge(st)
+	if withUsage {
+		if u := tmuxUsage(dirs); u != "" && b != "" {
+			b += " " + u
+		} else if u != "" {
+			b = u
+		}
+	}
+	if b != "" {
 		_, _ = fmt.Fprintln(out, b)
 	}
+}
+
+// tmuxUsage is the fullest window of any account in the usage cache,
+// "claude 71%" (its account after @ unless main), in its tone's colour;
+// "" without figures. The cache only: never the network.
+func tmuxUsage(dirs xdg.Dirs) string {
+	r, ok := usage.Load(dirs)
+	if !ok {
+		return ""
+	}
+	w, a := r.Worst()
+	if w < 0 {
+		return ""
+	}
+	name := ui.SafeLine(a.Tool)
+	if a.Name != account.Main {
+		name += "@" + ui.SafeLine(a.Name)
+	}
+	col := map[string]string{"ok": "#[fg=#8fc98a]", "warn": tmuxWaiting, "crit": tmuxRisk}[usage.Tone(w)]
+	return fmt.Sprintf("%s%s %.0f%%%s", col, name, w, tmuxReset)
 }
 
 // The owner's palette (spec ux-v2 §2.8) as tmux style codes.

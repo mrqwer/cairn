@@ -19,9 +19,11 @@ import (
 
 // tmuxBinding are the lines cairn ui --tmux-binding prints for the user's
 // tmux.conf (cairn never edits it): prefix C opens home in a popup, M-p
-// the picker (home in filter mode: M-p, type, Enter).
+// the picker (home in filter mode: M-p, type, Enter), M-q the plan usage
+// of every account (r refreshes, q closes).
 const tmuxBinding = `bind-key C display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui --popup"` + "\n" +
-	`bind-key -n M-p display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui --pick --popup"`
+	`bind-key -n M-p display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui --pick --popup"` + "\n" +
+	`bind-key -n M-q display-popup -E -w 84 -h 80% "cairn account usage --popup"`
 
 var (
 	// uiTerminal reports whether stdin and stdout are terminals: plain

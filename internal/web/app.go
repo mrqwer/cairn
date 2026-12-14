@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/agents/usage"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/view/run"
@@ -69,6 +70,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /ui/jobs", s.uiJobs)
 	mux.HandleFunc("GET /ui/history", s.uiHistory)
 	mux.HandleFunc("GET /ui/accounts", s.uiAccounts)
+	mux.HandleFunc("GET /ui/usage", s.uiUsage)
 	mux.HandleFunc("GET /ui/action/{id}", s.uiPreview)
 	mux.HandleFunc("POST /ui/action/{id}", s.uiRun)
 	mux.HandleFunc("POST /ui/jobs/{n}/cancel", s.uiCancel)
@@ -482,4 +484,57 @@ func (s *Server) uiAccounts(w http.ResponseWriter, r *http.Request) {
 		Command  string      `json:"command"`
 		Accounts []uiAccount `json:"accounts"`
 	}{s.cairnLine(accountsArgv), as})
+}
+
+// uiUsageWindow and uiUsageAccount are the usage cache as the page reads
+// it: every string a safe line, times in Unix ms (0: unknown).
+type uiUsageWindow struct {
+	Label    string  `json:"label"`
+	Percent  float64 `json:"percent"`
+	ResetsAt int64   `json:"resets_at"`
+}
+
+type uiUsageAccount struct {
+	Tool        string          `json:"tool"`
+	Name        string          `json:"name"`
+	Email       string          `json:"email"`
+	Plan        string          `json:"plan"`
+	State       string          `json:"state"`
+	Note        string          `json:"note"`
+	Stale       bool            `json:"stale"`
+	FetchedAt   int64           `json:"fetched_at"`
+	Windows     []uiUsageWindow `json:"windows"`
+	Worst       float64         `json:"worst"`
+	Running     int             `json:"running"`
+	Waiting     int             `json:"waiting"`
+	TokensToday int64           `json:"tokens_today"`
+	Tokens7d    int64           `json:"tokens_7d"`
+}
+
+// uiUsage answers GET /ui/usage: the usage cache (no network, no
+// credential: the cache holds none); an old cache, or ?refresh=1, asks
+// the refresher for a new one, which a later read shows.
+func (s *Server) uiUsage(w http.ResponseWriter, r *http.Request) {
+	rep, ok := usage.Load(s.d.Dirs)
+	now := time.Now
+	if s.d.Now != nil {
+		now = s.d.Now
+	}
+	if s.d.RefreshUsage != nil && (!ok || now().Sub(rep.UpdatedAt) > usage.MaxAge || r.URL.Query().Get("refresh") == "1") {
+		s.d.RefreshUsage()
+	}
+	as := make([]uiUsageAccount, 0, len(rep.Accounts))
+	for _, a := range rep.Accounts {
+		u := uiUsageAccount{Tool: line(a.Tool), Name: line(a.Name), Email: line(a.Email), Plan: line(a.Plan), State: line(a.State),
+			Note: line(a.Note), Stale: a.Stale, FetchedAt: unixMs(a.FetchedAt), Windows: []uiUsageWindow{}, Worst: a.Worst(),
+			Running: a.Running, Waiting: a.Waiting, TokensToday: a.TokensToday, Tokens7d: a.Tokens7d}
+		for _, x := range a.Windows {
+			u.Windows = append(u.Windows, uiUsageWindow{Label: line(x.Label), Percent: x.Percent, ResetsAt: unixMs(x.ResetsAt)})
+		}
+		as = append(as, u)
+	}
+	writeJSON(w, http.StatusOK, struct {
+		UpdatedAt int64            `json:"updated_at"`
+		Accounts  []uiUsageAccount `json:"accounts"`
+	}{unixMs(rep.UpdatedAt), as})
 }

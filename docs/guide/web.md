@@ -83,6 +83,16 @@ opens the tool's login in a tmux window; the page shows "waiting for login…" u
 logged in. **Account** on a project sets its default (`cairn account default <tool> <name>
 --project <id>`); `a` on a conversation continues it on another account (`cairn agent switch`).
 
+Each account also shows its plan usage (`cairn account usage`): under its name the address and
+plan, and in **Limits** a bar per window (fullest first, as many as fit) in the palette's tone,
+the percent, and the reset in its tooltip; a login that expired says so. The preview lists every
+window with its reset, the tokens today and in 7 days, and **Refresh usage**. The server refreshes
+the usage cache every minute (and when a page finds it older than that); the page reads it every
+15 s (`GET /ui/usage`, the cache only: no credential, no network). The top bar's chip is the
+fullest window of any account (`claude 5h 92%`), coloured ok below 70%, warn to 90%, crit above,
+and links to Accounts. agy has no accounts, so it shows only in the chip and in
+`cairn account usage`.
+
 ## Theme
 
 Dark by default, in the owner palette. `ui.web.theme = "auto"` follows the browser's light / dark
