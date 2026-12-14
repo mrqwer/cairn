@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"strings"
 	"syscall"
 	"time"
 
@@ -50,6 +52,17 @@ func (e *SignalError) Error() string { return "cairn ui: " + e.Signal.String() }
 // firstFrameHook, when set (tests), is called on the loop right after the
 // first frame is drawn, before the work deferred until then starts.
 var firstFrameHook func()
+
+// tailMsg is a conversation preview's transcript.
+type tailMsg struct {
+	id  string
+	t   Tail
+	err error
+}
+
+// tailAskMsg is a first transcript read that waited tailSettle: the loop
+// starts it when the preview still shows that conversation.
+type tailAskMsg struct{ req LoadReq }
 
 // tickMsg is a poll's result: the screens whose data changed.
 type tickMsg struct{ changed []view.ScreenID }
@@ -143,10 +156,10 @@ func Run(ctx context.Context, t Terminal, m *Model, src view.Source, w *view.Wat
 		defer stop()
 		go a.follow(sub)
 	}
-	if m.o.Start == "" && m.o.Project == "" {
-		m.cur = screenIndex(view.StartScreen(ctx, src))
-	}
 	a.start = m.id()
+	if w, h, err := t.Size(); err == nil && w > 0 {
+		m.SetSize(w, h) // a key before the first frame (Ctrl-/) knows the width
+	}
 	_ = a.apply(m.Init())
 	a.loadNow(nowAgents) // no tmux: records and lock files
 	a.loadNow(nowHub)
@@ -189,6 +202,7 @@ func Run(ctx context.Context, t Terminal, m *Model, src view.Source, w *view.Wat
 			a.loadingC = nil
 		case <-ticker.C:
 			a.tick()
+			_ = a.apply(a.m.Poll())
 			a.setNow()
 		}
 		if err := a.draw(); err != nil {
@@ -268,15 +282,70 @@ func (a *app) apply(eff Effect) error {
 		}
 		a.quitting, a.quitC = true, time.After(quitWait)
 	}
+	if eff.Edit != "" {
+		return a.edit(eff.Edit)
+	}
 	if eff.Run != nil && a.r != nil {
 		return a.run(*eff.Run)
 	}
 	return nil
 }
 
+// edit opens path in the editor with the terminal handed over (N), then
+// takes the terminal back.
+func (a *app) edit(path string) error {
+	if err := a.t.Suspend(); err != nil {
+		a.m.Ended(-1, err)
+		return nil
+	}
+	ed := a.m.o.Edit
+	if ed == nil {
+		ed = runEditor
+	}
+	err := ed(path, a.t.TTY())
+	if rerr := a.t.Resume(); rerr != nil {
+		return rerr
+	}
+	a.m.Ended(0, err)
+	return nil
+}
+
+// runEditor runs $VISUAL, else $EDITOR, else vi on path, on tty.
+func runEditor(path string, tty *os.File) error {
+	ed := os.Getenv("VISUAL")
+	if ed == "" {
+		ed = os.Getenv("EDITOR")
+	}
+	if ed == "" {
+		ed = "vi"
+	}
+	args := append(strings.Fields(ed), path)
+	cmd := exec.Command(args[0], args[1:]...)
+	if tty != nil {
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
+	}
+	return cmd.Run()
+}
+
 // load starts req, or keeps it for when the screen's load in flight ends
 // (a newer ask replaces a kept one).
 func (a *app) load(req LoadReq) {
+	if req.Screen == screenTail {
+		if req.Params.More == 0 { // a first read: only where the cursor stops
+			go func() {
+				tm := time.NewTimer(tailSettle)
+				defer tm.Stop()
+				select {
+				case <-tm.C:
+					a.send(tailAskMsg{req: req})
+				case <-a.ctx.Done():
+				}
+			}()
+			return
+		}
+		a.fetchTail(req)
+		return
+	}
 	if a.inflight[req.Screen] {
 		r := req
 		a.queued[req.Screen] = &r
@@ -293,6 +362,14 @@ func (a *app) load(req LoadReq) {
 	}()
 }
 
+// fetchTail reads a conversation preview's transcript beside the loop.
+func (a *app) fetchTail(req LoadReq) {
+	go func() {
+		t, err := a.m.FetchTail(a.ctx, req)
+		a.send(tailMsg{id: req.Params.ID, t: t, err: err})
+	}()
+}
+
 // send hands msg to the loop, unless the loop is gone.
 func (a *app) send(msg any) {
 	select {
@@ -305,15 +382,23 @@ func (a *app) handle(msg any) error {
 	switch msg := msg.(type) {
 	case jobMsg:
 		if a.m.JobEvent(msg.ev) {
-			if a.quitting {
+			if a.quitting || a.m.Done() {
 				return errQuit
 			}
-			a.changed(view.Screens) // what the command changed
+			a.changed(allScreens()) // what the command changed
 		}
 	case choicesMsg:
 		a.m.SetProjects(msg.ids, msg.err)
 	case loadMsg:
 		a.loaded(msg)
+	case tailAskMsg:
+		if a.m.TailWanted(msg.req.Params.ID) {
+			a.fetchTail(msg.req)
+		}
+	case tailMsg:
+		if !errors.Is(msg.err, context.Canceled) {
+			a.m.SetTail(msg.id, msg.t, msg.err)
+		}
 	case nowMsg:
 		a.nowBusy[msg.kind] = false
 		a.nowSeen[msg.kind] = true
@@ -372,7 +457,8 @@ func (a *app) doctorRan(s view.Screen) {
 		if at.IsZero() {
 			at = a.m.o.Now()
 		}
-		a.in.Doctor = &view.DoctorVerdict{Word: w, At: at}
+		crit, warn := view.DoctorCounts(s)
+		a.in.Doctor = &view.DoctorVerdict{Word: w, At: at, Crit: crit, Warn: warn}
 		a.setNow()
 	}
 }
@@ -422,18 +508,8 @@ func nowLoad(ctx context.Context, src view.Source, k nowKind) func(*view.NowInpu
 	return nil
 }
 
-// setNow sets the Now line from the inputs in so far: as soon as it has a
-// part, or once every input answered (before, "all quiet" could be false).
-func (a *app) setNow() {
-	n := view.NowLine(a.in, a.m.o.Now())
-	all := true
-	for _, seen := range a.nowSeen {
-		all = all && seen
-	}
-	if len(n.Parts) > 0 || all {
-		a.m.SetNow(n)
-	}
-}
+// setNow hands the strip the inputs in so far.
+func (a *app) setNow() { a.m.SetInputs(a.in) }
 
 // tick polls w in a goroutine (one at a time) with the screen on display,
 // from the first frame on.
@@ -456,9 +532,13 @@ func (a *app) tick() {
 // changed reloads the screen on display when its data changed (another
 // screen reloads when it is entered) and the Now inputs that read it.
 func (a *app) changed(ids []view.ScreenID) {
+	home := false
 	for _, id := range ids {
 		if id == a.m.id() {
 			_ = a.apply(a.m.Refresh(id)) // loads only
+		}
+		if id == view.ScreenWorkspaces || id == view.ScreenTasks || id == view.ScreenHome {
+			home = true
 		}
 		switch id {
 		case view.ScreenTasks:
@@ -469,6 +549,9 @@ func (a *app) changed(ids []view.ScreenID) {
 		case view.ScreenConfig:
 			a.loadNow(nowHub)
 		}
+	}
+	if home && a.m.id() == view.ScreenHome {
+		_ = a.apply(a.m.Refresh(view.ScreenHome))
 	}
 }
 
@@ -616,7 +699,7 @@ func (a *app) handoff(argv []string) error {
 				return err
 			}
 			a.m.Ended(res.code, res.err)
-			a.changed(view.Screens)
+			a.changed(allScreens())
 			return nil
 		case ev, ok := <-a.events:
 			if !ok {

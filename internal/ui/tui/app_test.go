@@ -164,33 +164,28 @@ func TestAppFirstFrameWithoutNowParts(t *testing.T) {
 	f.Block = map[string]chan struct{}{"Hub": release}
 	out, master, done := startApp(t, f, tui.Options{}, nil)
 
-	// The first frame does not wait for the hub: the Now line has its
-	// other parts, and the start screen its data.
-	out.waitFor(t, "the first frame", "Workspaces", "api", "1 working")
-	if strings.Contains(out.String(), "need attention") {
-		t.Fatal("hub part drawn before the hub loaded")
-	}
+	// The first frame does not wait for the hub: the strip has its other
+	// parts, and home its data.
+	out.waitFor(t, "the first frame", "api", "◐ 1 working")
 	if f.Calls("Hub") != 1 {
 		t.Fatalf("hub loads %d, want 1 (blocked)", f.Calls("Hub"))
 	}
 	close(release)
-	out.waitFor(t, "the hub part of the Now line", "1 config item needs attention")
 
 	if _, err := master.Write([]byte("q")); err != nil {
 		t.Fatal(err)
 	}
 	waitDone(t, done)
-	// The start screen was chosen from the agent records alone.
 	if f.Calls("Agents") == 0 {
-		t.Fatal("start screen not chosen from Agents")
+		t.Fatal("the strip did not read the agent records")
 	}
 }
 
-func TestAppStartsOnTasksWhenWaiting(t *testing.T) {
+func TestAppStartsOnHome(t *testing.T) {
 	f := dataFake()
 	f.AgentsData = view.AgentsStatus{Counts: map[string]int{conv.StateWaiting: 1}}
 	out, master, done := startApp(t, f, tui.Options{}, nil)
-	out.waitFor(t, "the Tasks screen", "Fix login", "1 waiting for you")
+	out.waitFor(t, "the home view", "login", "● 1 waiting", "Api-Gateway")
 	_, _ = master.Write([]byte("q"))
 	waitDone(t, done)
 }
@@ -201,12 +196,12 @@ func TestAppSlowStartShowsLoading(t *testing.T) {
 	release := make(chan struct{})
 	f.Block = map[string]chan struct{}{"Workspace": release}
 	out, master, done := startApp(t, f, tui.Options{}, nil)
-	out.waitFor(t, "the loading state after 150 ms", view.LoadingText(view.ScreenWorkspaces))
+	out.waitFor(t, "the loading state after 150 ms", view.LoadingText(view.ScreenHome))
 	// Keys work while the load is out.
-	_, _ = master.Write([]byte("8"))
+	_, _ = master.Write([]byte("gs"))
 	out.waitFor(t, "the Settings screen", "tasks.branch_prefix")
 	close(release)
-	_, _ = master.Write([]byte("q"))
+	_, _ = master.Write([]byte("qq"))
 	waitDone(t, done)
 }
 
@@ -219,14 +214,14 @@ func TestAppKnowledgeListBeforeStaleness(t *testing.T) {
 	// loop applies it (the race detector checks it is the loop).
 	out.waitFor(t, "the note list", "Pool sizing", "Deploy steps")
 	close(release)
-	_, _ = master.Write([]byte("q"))
+	_, _ = master.Write([]byte("qq"))
 	waitDone(t, done)
 }
 
 func TestAppQuitsOnHangup(t *testing.T) {
 	f := emptyFake()
 	out, master, done := startApp(t, f, tui.Options{}, nil)
-	out.waitFor(t, "the first frame", "Workspaces")
+	out.waitFor(t, "the first frame", "No projects yet")
 	_ = master.Close() // the popup closed: the terminal is gone
 	select {
 	case err := <-done:
@@ -274,15 +269,15 @@ func TestAppStartupReadsTmuxOnce(t *testing.T) {
 	out, master, done := startApp(t, h.Source(), tui.Options{}, view.NewWatcher(h.Env, time.Now))
 	select {
 	case n := <-atFirst:
-		if n != 1 {
-			t.Fatalf("%d tmux snapshots before the first frame, want 1 (the start screen's)", n)
+		if n != 2 { // home reads the workspace and the tasks side by side
+			t.Fatalf("%d tmux snapshots before the first frame, want 2 (the home's loads)", n)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("no first frame")
 	}
 	// The Now line's tmux parts follow: an active project without its
 	// session is a project to apply.
-	out.waitFor(t, "the deferred Now parts", "alpha", "1 project to apply")
+	out.waitFor(t, "the strip's drift", "alpha", "drift 1")
 	_, _ = master.Write([]byte("q"))
 	waitDone(t, done)
 }
@@ -295,12 +290,12 @@ func TestAppStaleOnlyOnKnowledge(t *testing.T) {
 	if n := f.Calls("Staleness"); n != 0 {
 		t.Fatalf("staleness ran %d times off Knowledge", n)
 	}
-	_, _ = master.Write([]byte("3"))
-	out.waitFor(t, "the stale part of the Now line", "Pool sizing", "1 stale note")
+	_, _ = master.Write([]byte("gk"))
+	out.waitFor(t, "the Knowledge screen", "Pool sizing", view.StaleMark)
 	if n := f.Calls("Staleness"); n != 1 {
 		t.Fatalf("staleness ran %d times, want 1 (entering Knowledge)", n)
 	}
-	_, _ = master.Write([]byte("q"))
+	_, _ = master.Write([]byte("qq"))
 	waitDone(t, done)
 }
 
@@ -345,7 +340,7 @@ func TestKnowledgePollKeepsStalePills(t *testing.T) {
 		}
 	}
 	// r checks again: fresh pills, no marker.
-	press(t, m, c, typed("r")...)
+	press(t, m, c, key(term.KeyCtrlL))
 	if n := f.Calls("Staleness"); n != 2 {
 		t.Fatalf("r: %d staleness checks in all, want 2", n)
 	}

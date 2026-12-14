@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/ui/tui"
 	"github.com/mrqwer/cairn/internal/view"
@@ -41,8 +42,10 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 	t.Helper()
 	var src *viewtest.Fake
 	switch g.state {
-	case "data", "detail", "loading", "help", "log", "asof", "toml":
+	case "data", "detail", "loading", "help", "log", "asof", "toml", "palette", "filter", "preview", "nopreview", "unassigned":
 		src = dataFake()
+	case "pick":
+		src = pickFake()
 	case "empty":
 		src = emptyFake()
 	case "error":
@@ -57,6 +60,9 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 		c.add(200 * time.Millisecond)
 		return m
 	}
+	if g.state == "partial" && g.screen == view.ScreenHome {
+		src.DailyErr, src.GitErr = errDenied, errDenied
+	}
 	if g.state == "partial" && (g.screen == view.ScreenDoctor || g.screen == view.ScreenSettings) {
 		c := &clock{t: t0}
 		m := newModel(src, c, g.screen, g.color)
@@ -67,21 +73,51 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 		}
 		return m
 	}
+	if g.state == "pick" { // cairn ui --pick: the first frame, filtering
+		c := &clock{t: t0}
+		m := tui.New(src, tui.Options{Start: g.screen, Color: g.color, Now: c.now, Pick: true})
+		run(t, m, c, m.Init())
+		return m
+	}
+	if g.state == "unassigned" {
+		src.TasksData.Convs = append(src.TasksData.Convs,
+			conv.Conversation{ID: "01C8", Name: "draft the cover letter for the gateway role", Tool: "claude", LastActivityAt: t0},
+			conv.Conversation{ID: "01C9", Name: "refactor nvim config", Tool: "codex", LastActivityAt: t0.Add(-time.Hour)})
+		src.TasksData.States["01C8"], src.TasksData.States["01C9"] = conv.StateIdle, conv.StateStopped
+	}
 	m, c := open(t, src, g.screen, g.color)
+	if g.state == "empty" && g.screen == view.ScreenHome {
+		// no conversations at all: the strip counts none either
+		m.SetInputs(view.NowInputs{Doctor: &view.DoctorVerdict{Word: view.VerdictAttention, At: t0}})
+	}
 	switch g.state {
-	case "detail":
-		press(t, m, c, key(term.KeyEnter))
+	case "unassigned": // the last row expanded
+		press(t, m, c, typed("Gl")...)
+	case "detail": // home: the first project's tree
+		press(t, m, c, typed("l")...)
+	case "preview": // home: a conversation's transcript below the list
+		press(t, m, c, typed("ljjj")...)
+		frame(m, g.sz.w, g.sz.h)
+		press(t, m, c, key(term.KeyCtrlSlash), key(term.KeyCtrlSlash))
+	case "nopreview": // from 120 columns the preview is on: Ctrl-/ hides it
+		m.SetSize(g.sz.w, g.sz.h)
+		press(t, m, c, key(term.KeyCtrlSlash))
 	case "toml":
-		press(t, m, c, key(term.KeyEnter))
+		press(t, m, c, typed("l")...)
 		press(t, m, c, typed("t")...)
 	case "help":
 		press(t, m, c, typed("?")...)
+	case "palette":
+		press(t, m, c, typed(":")...)
+	case "filter":
+		press(t, m, c, typed("/we")...)
 	case "log":
-		press(t, m, c, typed("pujap")...)
+		press(t, m, c, palette("plan api", false)...)
+		press(t, m, c, typed("L")...)
 	case "asof":
 		c.add(10 * time.Second)
 		src.WSErr = errDenied
-		press(t, m, c, typed("r")...)
+		press(t, m, c, key(term.KeyCtrlL))
 	}
 	return m
 }
@@ -90,6 +126,17 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 // with the show: footer, as of after a failed refresh, the project's TOML
 // and the stacked detail.
 var extraStates = []goldenFrame{
+	{view.ScreenHome, "preview", size{120, 40}, true},
+	{view.ScreenHome, "nopreview", size{120, 40}, true},
+	{view.ScreenHome, "palette", size{120, 40}, true},
+	{view.ScreenHome, "filter", size{80, 24}, true},
+	{view.ScreenHome, "help", size{120, 40}, true},
+	{view.ScreenHome, "detail", size{80, 24}, true},
+	{view.ScreenHome, "detail", size{200, 50}, true},
+	{view.ScreenHome, "data", size{160, 45}, true},
+	{view.ScreenHome, "unassigned", size{120, 40}, true},
+	{view.ScreenHome, "pick", size{80, 24}, true},
+	{view.ScreenHome, "preview", size{160, 45}, true},
 	{view.ScreenWorkspaces, "help", size{120, 40}, true},
 	{view.ScreenWorkspaces, "log", size{120, 40}, true},
 	{view.ScreenWorkspaces, "asof", size{120, 40}, true},
@@ -105,7 +152,7 @@ func goldenFrames() []goldenFrame {
 		g.color = false
 		out = append(out, g)
 	}
-	for _, id := range view.Screens {
+	for _, id := range append([]view.ScreenID{view.ScreenHome}, view.Screens...) {
 		for _, color := range []bool{true, false} {
 			for _, st := range []string{"data", "empty", "error", "partial", "loading", "detail"} {
 				out = append(out, goldenFrame{id, st, size{120, 40}, color})
@@ -164,7 +211,7 @@ func TestFrameGoldensComplete(t *testing.T) {
 // and the selection bar, and its style layer has only bold, reverse and
 // plain cells.
 func TestNoColorKeepsWordsAndBar(t *testing.T) {
-	for _, id := range view.Screens {
+	for _, id := range append([]view.ScreenID{view.ScreenHome}, view.Screens...) {
 		mc, _ := open(t, dataFake(), id, true)
 		mn, _ := open(t, dataFake(), id, false)
 		bc, bn := frame(mc, 120, 40), frame(mn, 120, 40)

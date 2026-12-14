@@ -1,5 +1,6 @@
-// Package tui is cairn's terminal UI: a model of the eight screens that
-// takes keys and loaded screens and draws frames into a term.Buffer. It
+// Package tui is cairn's terminal UI: a model of the home view and the
+// admin screens that takes keys and loaded screens and draws frames into
+// a term.Buffer. It
 // holds layout only; every word it shows comes from internal/view. The
 // model never reads the source itself: Key and Init return the loads to
 // run (Effect.Loads), the event loop runs them beside it (Fetch) and hands
@@ -7,6 +8,7 @@
 package tui
 
 import (
+	"os"
 	"strings"
 	"time"
 
@@ -14,8 +16,7 @@ import (
 	"github.com/mrqwer/cairn/internal/view/run"
 )
 
-// Options are how the UI opens: on Start (empty: Workspaces until StartAt
-// resolves it), the Workspaces detail of Project, in colour or not, with
+// Options are how the UI opens: on Start (empty: the home view), the Workspaces detail of Project, in colour or not, with
 // Server named in the header when it is not the default tmux server, on
 // the clock Now (default time.Now).
 //
@@ -31,6 +32,16 @@ type Options struct {
 	Now     func() time.Time
 	Runner  Runner
 	Tools   []string
+	// Popup: the UI runs inside a tmux client (a popup or a pane), so a
+	// conversation's resume or start switches the client; the UI then
+	// ends once it succeeded, as Enter on a project does.
+	Popup bool
+	// Pick opens home in filter mode (cairn ui --pick, cairn open): typed
+	// letters filter until Esc.
+	Pick bool
+	// Edit opens path in the user's editor with the terminal handed over
+	// (N: the DevLog note); nil is the $VISUAL / $EDITOR of the process.
+	Edit func(path string, tty *os.File) error
 }
 
 // LoadReq is one screen load the event loop runs: view.Load of Screen
@@ -55,6 +66,7 @@ type LoadReq struct {
 // for the projects of the new-task form (SetProjects).
 type Effect struct {
 	Quit     bool
+	Edit     string // a file to open in the editor (the terminal handed over)
 	Loads    []LoadReq
 	Run      *view.Action
 	Cancel   bool
@@ -68,6 +80,13 @@ const loadingAfter = 150 * time.Millisecond
 
 // logSize bounds the command log (spec §9).
 const logSize = 200
+
+// extrasEvery is how often the home view rereads git and the DevLog while
+// it is shown (they are also read on entry and on Ctrl-L).
+const extrasEvery = 15 * time.Second
+
+// toastFor is how long a log line stays in the footer.
+const toastFor = 4 * time.Second
 
 // pane is one screen's state: what is asked (p), the last good data (s,
 // for the params dataP, loaded at), whether a load is out (since when),
@@ -97,8 +116,10 @@ const (
 	modeNormal inputMode = iota
 	modeFilter
 	modeHelp
-	modeQuit // q while a job runs: stop it and quit?
-	modeForm // a form completes an action
+	modeQuit    // q while a job runs: stop it and quit?
+	modeForm    // a form completes an action
+	modePalette // : or Ctrl-P: the command palette
+	modeConfirm // y/N before an action runs
 )
 
 // Model is the terminal UI's state. It is not safe for concurrent use: the
@@ -106,9 +127,9 @@ const (
 type Model struct {
 	src     view.Source
 	o       Options
-	cur     int
+	cur     view.ScreenID
 	panes   map[view.ScreenID]*pane
-	now     view.Now
+	nowIn   view.NowInputs
 	log     *run.Log
 	job     *jobRef // the run-mode job in progress
 	form    *form
@@ -121,8 +142,28 @@ type Model struct {
 	listH   int    // rows of the list in the last frame (for paging)
 	detH    int    // rows of the detail in the last frame
 	htop    int    // help scroll
-	nowSet  bool   // SetNow was called: before, the Now line is loading
 	split   bool   // the last frame drew the detail beside the list
+
+	prefix     rune            // g or n typed: the next key completes it
+	preview    int             // 0: by width (on from 120 columns), 1 on, -1 off
+	wide       bool            // the last frame was at least 120 columns
+	expanded   map[string]bool // home projects shown as a tree
+	tails      map[string]*view.TailJSON
+	tailErr    map[string]string
+	tailStamp  map[string]string // the transcript's stamp when its tail was read
+	tailBusy   map[string]bool   // a check of the transcript is out
+	tailAt     time.Time         // when the selected transcript was last checked
+	confirmObj string            // what the y/N question names
+	goQuit     bool              // the next job is a go-there: a success ends the UI (Popup)
+	done       bool              // a go-there job succeeded: the loop ends
+	pal        []palEntry        // the palette's entries while it is open
+	psel       int
+	confirm    *view.Action // the action y runs
+	toast      string
+	toastAt    time.Time
+	esc        bool      // Esc cleared the filter: a second one closes
+	extrasAt   time.Time // when the home's extras were last read
+	th         theme
 }
 
 // New is a model over src opening as o says.
@@ -130,10 +171,19 @@ func New(src view.Source, o Options) *Model {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	m := &Model{src: src, o: o, panes: map[view.ScreenID]*pane{}, log: run.NewLog(logSize), logOn: true, listH: 10, detH: 10}
-	m.cur = screenIndex(o.Start)
-	for _, id := range view.Screens {
+	m := &Model{src: src, o: o, panes: map[view.ScreenID]*pane{}, log: run.NewLog(logSize), listH: 10, detH: 10,
+		expanded: map[string]bool{}, tails: map[string]*view.TailJSON{}, tailErr: map[string]string{},
+		tailStamp: map[string]string{}, tailBusy: map[string]bool{}}
+	m.th = newTheme(o.Color)
+	m.cur = o.Start
+	if _, err := view.ParseScreen(string(m.cur)); err != nil || m.cur == "" {
+		m.cur = view.ScreenHome
+	}
+	for _, id := range allScreens() {
 		m.panes[id] = &pane{p: entryParams(id, "")}
+	}
+	if o.Pick && m.cur == view.ScreenHome {
+		m.mode = modeFilter
 	}
 	if o.Project != "" {
 		p := m.panes[view.ScreenWorkspaces]
@@ -142,19 +192,15 @@ func New(src view.Source, o Options) *Model {
 	return m
 }
 
-// screenIndex is id's place in the nav (Workspaces when unknown).
-func screenIndex(id view.ScreenID) int {
-	for i, s := range view.Screens {
-		if s == id {
-			return i
-		}
-	}
-	return 0
-}
+// allScreens are the home view and the admin screens.
+func allScreens() []view.ScreenID { return append([]view.ScreenID{view.ScreenHome}, view.Screens...) }
 
 // fetchOnEntry reports the screens whose on-demand load runs on entry:
-// Doctor (the probes) and Host (its plan and checks), spec §5.6.
-func fetchOnEntry(id view.ScreenID) bool { return id == view.ScreenDoctor || id == view.ScreenHost }
+// Doctor (the probes), Host (its plan and checks), spec §5.6, and the
+// home's extras (git, DevLog).
+func fetchOnEntry(id view.ScreenID) bool {
+	return id == view.ScreenDoctor || id == view.ScreenHost || id == view.ScreenHome
+}
 
 // onDemand reports whether r on screen id (tab) runs an on-demand load.
 func onDemand(id view.ScreenID, tab string) bool {
@@ -167,7 +213,7 @@ func entryParams(id view.ScreenID, tab string) view.Params {
 }
 
 // id is the current screen.
-func (m *Model) id() view.ScreenID { return view.Screens[m.cur] }
+func (m *Model) id() view.ScreenID { return m.cur }
 
 // pane is the current screen's state.
 func (m *Model) pane() *pane { return m.panes[m.id()] }
@@ -175,17 +221,17 @@ func (m *Model) pane() *pane { return m.panes[m.id()] }
 // Init is the first load: the start screen's.
 func (m *Model) Init() Effect { return m.reload(m.id()) }
 
-// StartAt moves to id, the start screen worked out after the first frame
-// (view.StartScreen), unless the user already pressed a key.
+// StartAt moves to id unless the user already pressed a key.
 func (m *Model) StartAt(id view.ScreenID) Effect {
 	if m.touched || id == m.id() {
 		return Effect{}
 	}
-	return m.enter(screenIndex(id))
+	return m.enter(id)
 }
 
-// SetNow sets the Now line.
-func (m *Model) SetNow(n view.Now) { m.now, m.nowSet = n, true }
+// SetInputs sets what the strip shows besides the home's own counts: the
+// agents, the workspace, the doctor verdict of this process.
+func (m *Model) SetInputs(in view.NowInputs) { m.nowIn = in }
 
 // LogLines are the command log's lines, oldest first.
 func (m *Model) LogLines() []string { return m.log.Lines() }
@@ -195,6 +241,9 @@ func (m *Model) LogLines() []string { return m.log.Lines() }
 // (probes and usage never run on a timer).
 func (m *Model) Refresh(id view.ScreenID) Effect {
 	p, ok := m.panes[id]
+	if ok && id == view.ScreenHome && !p.pending {
+		p.p.Fetch = false // the extras come on their own clock (Poll)
+	}
 	if !ok || p.pending || p.p.Fetch || (p.s == nil && p.since.IsZero()) {
 		return Effect{}
 	}
@@ -213,9 +262,34 @@ func (m *Model) reload(id view.ScreenID) Effect {
 	return Effect{Loads: []LoadReq{{Screen: id, Params: p.p}}}
 }
 
-// enter moves to screen i and loads it (on entry the on-demand loads run).
-func (m *Model) enter(i int) Effect {
-	m.cur = i
+// Poll is the event loop's once-a-second check: on the home view it
+// rereads git and the DevLog every extrasEvery and checks the previewed
+// transcript every tailEvery, and it drops a toast that has been shown
+// long enough.
+func (m *Model) Poll() Effect {
+	if m.toast != "" && m.o.Now().Sub(m.toastAt) >= toastFor {
+		m.toast = ""
+	}
+	eff := Effect{Loads: m.tailCheck()}
+	p := m.panes[view.ScreenHome]
+	if m.id() != view.ScreenHome || p.pending || p.s == nil || m.o.Now().Sub(m.extrasAt) < extrasEvery {
+		return eff
+	}
+	p.p.Fetch = true
+	e := m.reload(view.ScreenHome)
+	e.Loads = append(e.Loads, eff.Loads...)
+	return e
+}
+
+// Done reports that a go-there job succeeded in a popup: the UI ends.
+func (m *Model) Done() bool { return m.done }
+
+// enter moves to screen id and loads it (on entry the on-demand loads run).
+func (m *Model) enter(id view.ScreenID) Effect {
+	if _, ok := m.panes[id]; !ok {
+		id = view.ScreenHome
+	}
+	m.cur = id
 	p := m.pane()
 	p.p.Fetch = fetchOnEntry(m.id())
 	return m.reload(m.id())
@@ -250,11 +324,31 @@ func (m *Model) Loaded(req LoadReq, s view.Screen, err error, at time.Time) {
 	} else if req.Screen == view.ScreenKnowledge {
 		p.staleAt = time.Time{}
 	}
+	if s.Home != nil && req.Params.Fetch {
+		m.extrasAt = at
+	}
+	if s.Home != nil && p.s != nil {
+		h := s.Home.KeepExtras(p.s.Home)
+		s.Home = &h
+	}
 	selID := ""
 	if items := m.items(p); p.sel < len(items) {
 		selID = items[p.sel].ID
 	}
+	var homeK *homeKey
+	if req.Screen == view.ScreenHome {
+		if it, ok := m.homeSel(); ok {
+			k := m.keyOf(it)
+			homeK = &k
+		}
+	}
 	p.s, p.dataP, p.at, p.asOf = &s, req.Params, at, false
+	if req.Screen == view.ScreenHome {
+		if homeK != nil {
+			m.homeSelect(*homeK)
+		}
+		return
+	}
 	if len(s.Tabs) > 0 && req.Screen != view.ScreenWorkspaces {
 		p.tabs = s.Tabs
 	}

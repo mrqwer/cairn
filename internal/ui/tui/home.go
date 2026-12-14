@@ -1,0 +1,791 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/ui/term"
+	"github.com/mrqwer/cairn/internal/view"
+)
+
+// The home view (spec ux-v2 §3): one row per project, its first two
+// conversations inline; l expands a project into its windows and all its
+// conversations; the preview below shows the selection.
+
+// item kinds of the home list.
+const (
+	itemProject = iota
+	itemWindow
+	itemConv
+	itemGroup // the unassigned conversations' row
+)
+
+// homeItem is one line of the home list. p is the index in Home.Projects,
+// -1 for the unassigned group and its conversations.
+type homeItem struct {
+	kind     int
+	p        int
+	win      view.HomeWindow
+	c        view.HomeConv
+	viaLabel bool // a filter matched the row only through these conversations
+}
+
+// homeKey is what a home line is: its kind, its project and the
+// conversation id or window key. The selection is kept by it across
+// refreshes and re-sorts (an index would move to another item).
+type homeKey struct {
+	kind      int
+	project   string
+	child     string
+	hasParent bool
+}
+
+// unassignedKey is the expand key of the unassigned group (no project id
+// can be it).
+const unassignedKey = "\x00unassigned"
+
+// inlineConvs is how many conversations a project row shows; inlineLabel
+// caps each one's label.
+const (
+	inlineConvs = 2
+	inlineLabel = 24
+	// convCol is the conversations column of a project row: two inline
+	// conversations (glyph, label, age) and "+N".
+	convCol = 2*(2+inlineLabel+1+3) + 3 + 4
+	// treeLabel is the label column of an expanded project's lines.
+	treeLabel = 36
+)
+
+// home is the home data on display (nil before the first load).
+func (m *Model) home() *view.Home {
+	if p := m.panes[view.ScreenHome]; p.s != nil {
+		return p.s.Home
+	}
+	return nil
+}
+
+// fuzzy reports whether every word of pat is a subsequence of hay (any
+// case): fzf's default matching, words AND-ed.
+func fuzzy(hay, pat string) bool {
+	hay = strings.ToLower(hay)
+	for _, w := range strings.Fields(strings.ToLower(pat)) {
+		rs := []rune(w)
+		i := 0
+		for _, r := range hay {
+			if i < len(rs) && r == rs[i] {
+				i++
+			}
+		}
+		if i < len(rs) {
+			return false
+		}
+	}
+	return true
+}
+
+// Filter ranks (lower is better), fzf-style: every query word must match
+// inside one field (never across fields); a row's rank is the sum of its
+// words' best ranks.
+const (
+	rankIDPrefix = iota // the project id starts with the word
+	rankIDSub           // the id holds it
+	rankIDFuzzy         // the id holds its letters in order
+	rankNote            // the DevLog note's name or the git branch
+	rankLabel           // a conversation's label (rows matched only so list those conversations)
+	rankNone
+)
+
+// wordRank is the best rank of one (lower-case) query word on project hp.
+func wordRank(hp view.HomeProject, w string) int {
+	id := strings.ToLower(hp.ID)
+	switch {
+	case strings.HasPrefix(id, w):
+		return rankIDPrefix
+	case strings.Contains(id, w):
+		return rankIDSub
+	case fuzzy(id, w):
+		return rankIDFuzzy
+	}
+	if hp.Note != nil && fuzzy(hp.Note.Name, w) || hp.Git != nil && fuzzy(hp.Git.Branch, w) {
+		return rankNote
+	}
+	return rankNone
+}
+
+// projectRank is hp's rank for the words ws (false: some word matches no
+// field of the project itself).
+func projectRank(hp view.HomeProject, ws []string) (int, bool) {
+	sum := 0
+	for _, w := range ws {
+		r := wordRank(hp, w)
+		if r == rankNone {
+			return 0, false
+		}
+		sum += r
+	}
+	return sum, true
+}
+
+// labelMatches are the conversations of cs whose label holds every word
+// (all inside that one label).
+func labelMatches(cs []view.HomeConv, ws []string) []view.HomeConv {
+	var out []view.HomeConv
+	for _, c := range cs {
+		if fuzzy(c.Label, strings.Join(ws, " ")) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// homeItems are the home list's lines: the projects and, under an
+// expanded one, its windows and conversations; last the unassigned
+// conversations' row (collapsed until l). With a filter the projects that
+// match come best first (projectRank); a project or the unassigned row
+// that matches only through conversation labels lists just those
+// conversations under it.
+func (m *Model) homeItems() []homeItem {
+	h := m.home()
+	if h == nil {
+		return nil
+	}
+	ws := strings.Fields(strings.ToLower(m.panes[view.ScreenHome].filter))
+	type ranked struct {
+		rank  int
+		items []homeItem
+	}
+	var rows []ranked
+	for i, hp := range h.Projects {
+		r, ok := projectRank(hp, ws)
+		if ok || len(ws) == 0 {
+			its := []homeItem{{kind: itemProject, p: i}}
+			if m.expanded[hp.ID] {
+				for _, w := range hp.Windows {
+					its = append(its, homeItem{kind: itemWindow, p: i, win: w})
+				}
+				for _, c := range hp.Convs {
+					its = append(its, homeItem{kind: itemConv, p: i, c: c})
+				}
+			}
+			rows = append(rows, ranked{r, its})
+			continue
+		}
+		cs := labelMatches(hp.Convs, ws)
+		if len(cs) == 0 {
+			continue
+		}
+		its := []homeItem{{kind: itemProject, p: i, viaLabel: true}}
+		for _, c := range cs {
+			its = append(its, homeItem{kind: itemConv, p: i, c: c})
+		}
+		rows = append(rows, ranked{rankLabel * len(ws), its})
+	}
+	slices.SortStableFunc(rows, func(a, b ranked) int { return a.rank - b.rank })
+	var out []homeItem
+	for _, r := range rows {
+		out = append(out, r.items...)
+	}
+	if len(h.Unassigned) == 0 {
+		return out
+	}
+	cs, via := h.Unassigned, false
+	if len(ws) > 0 {
+		if cs, via = labelMatches(h.Unassigned, ws), true; len(cs) == 0 {
+			return out
+		}
+	}
+	out = append(out, homeItem{kind: itemGroup, p: -1, viaLabel: via})
+	if via || m.expanded[unassignedKey] {
+		for _, c := range cs {
+			out = append(out, homeItem{kind: itemConv, p: -1, c: c})
+		}
+	}
+	return out
+}
+
+// filterSel puts the home cursor on the best match after the filter
+// changed: the first line, or the first conversation under it when that
+// row matched only through its conversations' labels.
+func (m *Model) filterSel() {
+	p := m.pane()
+	p.sel, p.top = 0, 0
+	if m.id() != view.ScreenHome {
+		return
+	}
+	if items := m.homeItems(); len(items) > 1 && items[0].viaLabel {
+		p.sel = 1
+	}
+}
+
+// projOf is the project of a home line (false for the unassigned ones).
+func (m *Model) projOf(it homeItem) (view.HomeProject, bool) {
+	h := m.home()
+	if h == nil || it.p < 0 || it.p >= len(h.Projects) {
+		return view.HomeProject{}, false
+	}
+	return h.Projects[it.p], true
+}
+
+// keyOf is the identity of a home line.
+func (m *Model) keyOf(it homeItem) homeKey {
+	k := homeKey{kind: it.kind, project: unassignedKey}
+	if hp, ok := m.projOf(it); ok {
+		k.project = hp.ID
+	}
+	switch it.kind {
+	case itemWindow:
+		k.child, k.hasParent = it.win.Key, true
+	case itemConv:
+		k.child, k.hasParent = it.c.ID, true
+	}
+	return k
+}
+
+// homeSel is the selected home line.
+func (m *Model) homeSel() (homeItem, bool) {
+	items := m.homeItems()
+	p := m.panes[view.ScreenHome]
+	if p.sel < len(items) {
+		return items[p.sel], true
+	}
+	return homeItem{}, false
+}
+
+// homeSelect moves the home selection to the line k (else, for a window
+// or conversation that is gone, to its project's row or the group's).
+func (m *Model) homeSelect(k homeKey) {
+	p := m.panes[view.ScreenHome]
+	items := m.homeItems()
+	parent := -1
+	for i, it := range items {
+		x := m.keyOf(it)
+		if x == k {
+			p.sel = i
+			return
+		}
+		if k.hasParent && x.project == k.project && (x.kind == itemProject || x.kind == itemGroup) {
+			parent = i
+		}
+	}
+	if parent >= 0 {
+		p.sel = parent
+	}
+	p.sel = min(p.sel, max(len(items)-1, 0))
+}
+
+// selProject is the project of the selection: on home its row, on the
+// Workspaces screen the row's id, on a conversation its project.
+func (m *Model) selProject() (view.HomeProject, bool) {
+	if m.id() == view.ScreenHome {
+		if it, ok := m.homeSel(); ok {
+			return m.projOf(it)
+		}
+		return view.HomeProject{}, false
+	}
+	p := m.pane()
+	items := m.items(p)
+	if p.sel >= len(items) || p.s == nil {
+		return view.HomeProject{}, false
+	}
+	id := items[p.sel].ID
+	if m.id() == view.ScreenTasks {
+		if p.s.Tab == view.TabConversations && len(items[p.sel].Cells) > 2 {
+			id = items[p.sel].Cells[2]
+		} else {
+			return view.HomeProject{}, false
+		}
+	}
+	if h := m.home(); h != nil {
+		for _, hp := range h.Projects {
+			if hp.ID == id {
+				return hp, true
+			}
+		}
+	}
+	if m.id() == view.ScreenWorkspaces || m.id() == view.ScreenTasks {
+		return view.HomeProject{ID: id}, id != ""
+	}
+	return view.HomeProject{}, false
+}
+
+// homeActions are the actions of the home selection: a project's (go,
+// edit, plan, apply), a conversation's (resume, rename, account,
+// archive); a window goes to its project; the group row has none.
+func (m *Model) homeActions() []view.Action {
+	it, ok := m.homeSel()
+	if !ok {
+		return nil
+	}
+	if it.kind == itemConv {
+		return view.ConvActions(it.c)
+	}
+	hp, ok := m.projOf(it)
+	if !ok {
+		return nil
+	}
+	return view.ProjectActions(hp.ID, hp.Changes, hp.State.Word != view.WordUnknown)
+}
+
+// homeToggle expands (open true) or collapses the selected project or
+// the unassigned group; on a child line collapse goes to its parent.
+func (m *Model) homeToggle(open bool) Effect {
+	it, ok := m.homeSel()
+	if !ok {
+		return Effect{}
+	}
+	k := m.keyOf(it)
+	m.expanded[k.project] = open
+	if !open && k.hasParent {
+		kind := itemProject
+		if it.p < 0 {
+			kind = itemGroup
+		}
+		m.homeSelect(homeKey{kind: kind, project: k.project})
+	}
+	return Effect{}
+}
+
+// previewOn reports whether the preview is drawn: Ctrl-/ decides, else
+// the width (on from 120 columns).
+func (m *Model) previewOn() bool {
+	switch m.preview {
+	case 1:
+		return true
+	case -1:
+		return false
+	}
+	return m.wide
+}
+
+// SetSize tells the model the terminal's size before a frame, so a key
+// pressed before the first frame (Ctrl-/) knows the width.
+func (m *Model) SetSize(w, _ int) { m.wide = w >= splitAt }
+
+// selConv is the selected conversation of the home preview (shown).
+func (m *Model) selConv() (view.HomeConv, bool) {
+	if m.id() != view.ScreenHome || !m.previewOn() {
+		return view.HomeConv{}, false
+	}
+	it, ok := m.homeSel()
+	if !ok || it.kind != itemConv {
+		return view.HomeConv{}, false
+	}
+	return it.c, true
+}
+
+// tailReq is the transcript load of the selected conversation's preview,
+// when it is shown and not loaded yet. The loop waits tailSettle before
+// it reads (TailWanted), so moving over a list reads only where the
+// cursor stops.
+func (m *Model) tailReq() []LoadReq {
+	c, ok := m.selConv()
+	if !ok {
+		return nil
+	}
+	if _, ok := m.tails[c.ID]; ok {
+		return nil
+	}
+	if _, ok := m.tailErr[c.ID]; ok {
+		return nil
+	}
+	m.tails[c.ID] = nil // asked
+	return []LoadReq{{Screen: screenTail, Params: view.Params{ID: c.ID}}}
+}
+
+// tailCheck is the timer's check of the selected conversation's
+// transcript: reread when its size or time changed (Params.More 1 marks
+// a check, Query is the stamp it was read at).
+func (m *Model) tailCheck() []LoadReq {
+	c, ok := m.selConv()
+	if !ok || m.tails[c.ID] == nil || m.tailBusy[c.ID] || m.o.Now().Sub(m.tailAt) < tailEvery {
+		return nil
+	}
+	m.tailAt, m.tailBusy[c.ID] = m.o.Now(), true
+	return []LoadReq{{Screen: screenTail, Params: view.Params{ID: c.ID, More: 1, Query: m.tailStamp[c.ID]}}}
+}
+
+// TailWanted reports whether the preview still shows conversation id
+// once a first read settled; else the ask is dropped (asked again when
+// the cursor comes back).
+func (m *Model) TailWanted(id string) bool {
+	if c, ok := m.selConv(); ok && c.ID == id {
+		return true
+	}
+	if t, ok := m.tails[id]; ok && t == nil {
+		delete(m.tails, id)
+	}
+	return false
+}
+
+// screenTail is the pseudo screen of a conversation preview's load.
+const screenTail view.ScreenID = "home:tail"
+
+// Conversation preview timing: a first read waits tailSettle for the
+// cursor to stop; the transcript is checked every tailEvery (the tmux
+// timer) and reread only when it changed.
+const (
+	tailLines  = 8
+	tailSettle = 150 * time.Millisecond
+	tailEvery  = 2 * time.Second
+)
+
+// Tail is a conversation preview's read: the lines, the transcript's
+// stamp, and Same when a check found it unchanged (nothing reread).
+type Tail struct {
+	T     view.TailJSON
+	Stamp string
+	Same  bool
+}
+
+// FetchTail reads the transcript a conversation preview asked for (req
+// of screenTail); like Fetch it may run beside the model. A check (More
+// 1) reads only the stamp when it did not change.
+func (m *Model) FetchTail(ctx context.Context, req LoadReq) (t Tail, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("reading the transcript failed: %v", r)
+		}
+	}()
+	stamp, err := m.src.TranscriptStamp(ctx, req.Params.ID)
+	if err != nil {
+		return Tail{}, err
+	}
+	if req.Params.More == 1 && stamp == req.Params.Query {
+		return Tail{Stamp: stamp, Same: true}, nil
+	}
+	tl, err := m.src.Transcript(ctx, req.Params.ID, tailLines)
+	return Tail{T: tl, Stamp: stamp}, err
+}
+
+// SetTail hands back a conversation preview's transcript.
+func (m *Model) SetTail(id string, t Tail, err error) {
+	delete(m.tailBusy, id)
+	switch {
+	case err != nil:
+		delete(m.tails, id)
+		m.tailErr[id] = view.Safe(err.Error())
+	case t.Same:
+	default:
+		delete(m.tailErr, id)
+		tl := t.T
+		m.tails[id], m.tailStamp[id] = &tl, t.Stamp
+	}
+}
+
+// drawHome draws the home list from row y0 to y1-1 and the preview: on
+// the right from previewRight columns (fzf style), else right under the
+// last list line down to the bottom.
+func (m *Model) drawHome(b *term.Buffer, y0, y1 int) {
+	p := m.pane()
+	h := m.home()
+	m.wide = b.W >= splitAt
+	x0, x1 := 1, b.W-1
+	y := y0
+	for _, pr := range m.screenProblems() {
+		for _, l := range m.problemLines(pr, x1-x0) {
+			if y < y1 {
+				putLine(b, x0, y, x1, l)
+				y++
+			}
+		}
+	}
+	if h == nil {
+		m.listH = y1 - y
+		if m.loading(p) {
+			put(b, x0, y, x1, view.LoadingText(view.ScreenHome), m.th.muted)
+		}
+		return
+	}
+	items := m.homeItems()
+	var head []string // what stands for an empty list
+	switch {
+	case len(h.Projects) == 0 && len(h.Unassigned) == 0 && p.s.Empty != "":
+		head = ui.Wrap(clean(p.s.Empty), x1-x0)
+	case len(items) == 0:
+		head = []string{view.NothingMatches}
+	}
+	need := len(head) + len(items)
+	avail := y1 - y
+	lx1, listEnd := x1, y1
+	pvx0, pvy0, beside := -1, -1, false
+	switch {
+	case !m.previewOn() || len(items) == 0: // nothing to preview
+	case b.W >= previewRight:
+		lx1 = (b.W - 1) * 60 / 100
+		for yy := y; yy < y1; yy++ {
+			b.Put(lx1, yy, "│", m.th.border)
+		}
+		pvx0, pvy0, beside = lx1+2, y, true
+	default: // right under the last list line, down to the bottom
+		rows := max(need, 1)
+		if avail-rows < minPreview+1 { // a long list: the preview keeps a third
+			rows = avail - max(avail/3, minPreview+1)
+		}
+		if rows >= 1 && avail-rows >= minPreview+1 {
+			listEnd = y + rows
+			pvx0, pvy0 = x0, listEnd
+		}
+	}
+	for _, w := range head {
+		if y < listEnd {
+			put(b, x0, y, lx1, w, term.Style{})
+			y++
+		}
+	}
+	m.drawHomeList(b, h, items, x0, lx1, y, listEnd)
+	if pvx0 >= 0 {
+		m.drawHomePreview(b, pvx0, x1, pvy0, y1, !beside)
+	}
+}
+
+// Home preview geometry: on the right from previewRight columns; below
+// the list it keeps at least minPreview lines.
+const (
+	previewRight = 160
+	minPreview   = 6
+)
+
+// drawHomeList draws the home lines in columns x0..x1-1, rows y..y1-1.
+func (m *Model) drawHomeList(b *term.Buffer, h *view.Home, items []homeItem, x0, x1, y, y1 int) {
+	p := m.pane()
+	idW, noteW := 0, 0
+	for _, it := range items {
+		if hp, ok := m.projOf(it); ok {
+			idW = max(idW, ui.Width(hp.ID))
+			if hp.Note != nil {
+				noteW = max(noteW, ui.Width(hp.Note.Name)+2)
+			}
+		}
+	}
+	idW, noteW = min(idW, 20), min(noteW, 24)
+	if x1-x0 < 90 { // an 80-column list keeps its room for the conversations
+		noteW = 0
+	}
+	n := y1 - y
+	m.listH = max(n, 1)
+	p.sel = min(p.sel, max(len(items)-1, 0))
+	if p.sel < p.top {
+		p.top = p.sel
+	}
+	if n > 0 && p.sel >= p.top+n {
+		p.top = p.sel - n + 1
+	}
+	p.top = max(min(p.top, len(items)-n), 0)
+	for i := p.top; i < len(items) && y < y1; i++ {
+		l := m.homeLine(h, items[i], idW, noteW, x1-x0-2)
+		m.drawRow(b, x0, x1, y, l, i == p.sel)
+		y++
+	}
+}
+
+// treeLine is a line under an expanded row: mark, label, then the kind
+// (tool, or "window"), the state and the age in shared columns.
+func (m *Model) treeLine(mark seg, label, kind, state string, st term.Style, age string, w int) line {
+	lw := max(min(treeLabel, w-4-2-2-8-2-10-2-4), 10)
+	return line{{"    ", term.Style{}}, mark, {ui.Pad(ui.Truncate(clean(label), lw), lw) + "  ", term.Style{}},
+		{ui.Pad(clean(kind), 8) + "  ", m.th.muted}, {ui.Pad(clean(state), 10) + "  ", st}, {age, m.th.muted}}
+}
+
+// homeLine is one home line laid out to w columns (after the gutter).
+func (m *Model) homeLine(h *view.Home, it homeItem, idW, noteW, w int) line {
+	now := m.o.Now()
+	switch it.kind {
+	case itemWindow:
+		st, word := m.th.muted, view.WordMissing
+		if it.win.Live {
+			st, word = m.tone(view.ToneOK), "running"
+		}
+		return m.treeLine(seg{"▫ ", m.th.muted}, it.win.Key, view.WindowKind, word, st, "", w)
+	case itemConv:
+		g, tone := view.ConvGlyph(it.c.State)
+		return m.treeLine(seg{g + " ", m.tone(tone)}, it.c.Label, it.c.Tool, it.c.State, m.tone(tone), view.ShortAge(now.Sub(it.c.At)), w)
+	case itemGroup:
+		mark := "▸ "
+		if m.expanded[unassignedKey] {
+			mark = "▾ "
+		}
+		return line{{mark, m.th.muted}, {view.UnassignedRow(len(h.Unassigned)), m.th.muted}}
+	}
+	hp := h.Projects[it.p]
+	mark := "▸ "
+	if m.expanded[hp.ID] {
+		mark = "▾ "
+	}
+	head := line{{mark, m.th.muted}, {ui.Pad(ui.Truncate(clean(hp.ID), idW), idW) + "  ", m.th.strong},
+		{ui.Pad(itoa(hp.Live)+"/"+itoa(hp.Total), 5) + " ", m.windowsStyle(hp)}}
+	var right line
+	if hp.Git != nil {
+		br := clean(hp.Git.Branch)
+		if hp.Git.Dirty() {
+			br += "*"
+		}
+		right = append(right, seg{ui.Pad(ui.Truncate(br, 14), 14), m.th.muted})
+	} else {
+		right = append(right, seg{ui.Pad("", 14), term.Style{}})
+	}
+	if noteW > 0 {
+		nt := ""
+		if hp.Note != nil {
+			nt = "↗ " + clean(hp.Note.Name)
+		}
+		right = append(right, seg{"  " + ui.Pad(ui.Truncate(nt, noteW), noteW), m.tone(view.ToneInfo)})
+	}
+	convW := min(convCol, w-width(head)-width(right)-gap)
+	var mid line
+	if len(hp.Convs) == 0 {
+		mid = line{{"—", m.th.muted}}
+	}
+	for i, c := range hp.Convs {
+		if i >= inlineConvs {
+			break
+		}
+		g, tone := view.ConvGlyph(c.State)
+		if i > 0 {
+			mid = append(mid, seg{"   ", term.Style{}})
+		}
+		mid = append(mid, seg{g + " ", m.tone(tone)}, seg{ui.Truncate(clean(c.Label), inlineLabel) + " ", term.Style{}},
+			seg{view.ShortAge(now.Sub(c.At)), m.th.muted})
+	}
+	if extra := len(hp.Convs) - inlineConvs; extra > 0 {
+		mid = append(mid, seg{"  +" + itoa(extra), m.th.muted})
+	}
+	if convW < 8 {
+		mid, convW = nil, 0
+	}
+	return append(append(append(head, fit(mid, max(convW, 0))...), seg{strings.Repeat(" ", gap), term.Style{}}), right...)
+}
+
+// windowsStyle is the windows count's style: missing session crit, some
+// windows down warn.
+func (m *Model) windowsStyle(hp view.HomeProject) term.Style {
+	switch {
+	case !hp.Running:
+		return m.tone(view.ToneCrit)
+	case hp.Live < hp.Total:
+		return m.tone(view.ToneWarn)
+	}
+	return m.th.muted
+}
+
+// drawHomePreview draws the preview of the selection in columns x0..x1-1,
+// rows y0..y1-1: below the list (rule) under a rule naming its key.
+func (m *Model) drawHomePreview(b *term.Buffer, x0, x1, y0, y1 int, rule bool) {
+	if rule {
+		title := " preview (ctrl-/) "
+		rw := x1 - x0 - ui.Width(title)
+		b.Put(x0, y0, strings.Repeat("─", max(rw-3, 0))+title+"───", m.th.border)
+		y0++
+	}
+	it, ok := m.homeSel()
+	if !ok {
+		return
+	}
+	ls := m.previewLines(it, x1-x0)
+	m.detH = max(y1-y0, 1)
+	p := m.pane()
+	if it.kind == itemConv && p.dtop == 0 && len(ls) > m.detH && m.detH > 1 {
+		// the head line, then the end of the transcript (J/K scroll from the top)
+		ls = append(ls[:1:1], ls[len(ls)-(m.detH-1):]...)
+	}
+	p.dtop = min(p.dtop, max(len(ls)-m.detH, 0))
+	for i, l := range ls[min(p.dtop, len(ls)):] {
+		if y0+i >= y1 {
+			break
+		}
+		putLine(b, x0, y0+i, x1, l)
+	}
+}
+
+// previewLines are the preview of it: a project's cockpit callouts, git
+// short status, drift and last conversation; a conversation's last
+// transcript lines; the unassigned group's count.
+func (m *Model) previewLines(it homeItem, w int) []line {
+	now := m.o.Now()
+	var out []line
+	label := func(k string) seg { return seg{k + "  ", m.th.muted} }
+	if it.kind == itemConv {
+		c := it.c
+		g, tone := view.ConvGlyph(c.State)
+		pr := c.Project
+		if pr == "" {
+			pr = view.Unassigned
+		}
+		out = append(out, line{{g + " ", m.tone(tone)}, {clean(c.Label), m.th.strong},
+			{"  " + clean(c.Tool) + " · " + clean(pr) + " · " + clean(c.State) + " · " + view.ShortAge(now.Sub(c.At)) + " ago", m.th.muted}})
+		switch t, asked := m.tails[c.ID]; {
+		case m.tailErr[c.ID] != "":
+			out = append(out, line{{m.tailErr[c.ID], m.tone(view.ToneWarn)}})
+		case !asked || t == nil:
+			out = append(out, line{{view.LoadingTranscript, m.th.muted}})
+		case len(t.Lines) == 0:
+			out = append(out, line{{view.NoMessages, m.th.muted}})
+		default:
+			ls := t.Lines[max(len(t.Lines)-tailLines, 0):]
+			for _, tl := range ls { // wrapped: the preview shows the end of the last messages
+				for i, wl := range ui.Wrap(clean(tl.Text), max(w-11, 10)) {
+					role := ""
+					if i == 0 {
+						role = ui.Truncate(clean(tl.Role), 10)
+					}
+					out = append(out, line{{ui.Pad(role, 11), m.th.muted}, {wl, term.Style{}}})
+				}
+			}
+		}
+		return out
+	}
+	hp, ok := m.projOf(it)
+	if !ok {
+		return []line{{{view.UnassignedHelp(len(m.home().Unassigned)), m.th.muted}}}
+	}
+	callout := func(name string, ts []string) {
+		for i, t := range ts {
+			k := label(name + ":")
+			if i > 0 {
+				k.text = strings.Repeat(" ", ui.Width(k.text))
+			}
+			out = append(out, line{k, {clean(t), term.Style{}}})
+		}
+	}
+	if n := hp.Note; n != nil {
+		callout(view.CalloutNow, n.Now)
+		callout(view.CalloutNext, n.Next)
+		if len(n.Now) == 0 && len(n.Next) == 0 {
+			out = append(out, line{label("note:"), {"no Сейчас / Следующий шаг callouts", m.th.muted}})
+		}
+	} else if m.home().Extras {
+		out = append(out, line{label("note:"), {"none in the DevLog registry", m.th.muted}})
+	}
+	if g := hp.Git; g != nil {
+		st := "clean"
+		if g.Dirty() {
+			st = ui.Plural(g.Changed, "file changed", "files changed")
+		}
+		out = append(out, line{label("git:"), {clean(g.Branch) + " · " + st, term.Style{}}})
+		for _, gl := range g.Lines {
+			out = append(out, line{{"      " + clean(gl), m.th.muted}})
+		}
+	}
+	if hp.Changes > 0 {
+		out = append(out, line{label("drift:"), {view.DriftLine(hp.Changes), m.tone(view.ToneWarn)},
+			{"  cairn plan " + clean(hp.ID), m.th.muted}})
+	}
+	if len(hp.Convs) > 0 {
+		last := hp.Convs[0]
+		for _, c := range hp.Convs {
+			if c.At.After(last.At) {
+				last = c
+			}
+		}
+		out = append(out, line{label("last conversation:"), {"\"" + clean(last.Label) + "\"", term.Style{}},
+			{" " + view.ShortAge(now.Sub(last.At)) + " ago", m.th.muted}})
+	}
+	if hp.Changes > 0 { // the state is the drift
+		return append(out, line{label("root:"), {clean(hp.Root), m.th.muted}})
+	}
+	out = append(out, line{label("state:"), {clean(hp.State.Word), m.tone(hp.State.Tone)}, {"  " + clean(hp.Root), m.th.muted}})
+	return out
+}

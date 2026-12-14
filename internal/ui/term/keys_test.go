@@ -36,6 +36,7 @@ func TestDecoderCorpus(t *testing.T) {
 		{"paste", []step{{"\x1b[200~ab\x1b[31mc\r\n\x1b[201~", 0}}, 0, []Key{{Code: KeyPaste, Paste: "abc"}}},
 		{"invalid byte", []step{{"\xff", 0}}, 0, []Key{{Code: KeyRune, Rune: 0xfffd}}},
 		{"controls", []step{{"\r\t\x7f\x03\x1a\x0c\x01", 0}}, 0, []Key{{Code: KeyEnter}, {Code: KeyTab}, {Code: KeyBackspace}, {Code: KeyCtrlC}, {Code: KeyCtrlZ}, {Code: KeyCtrlL}}},
+		{"ctrl keys", []step{{"\x04\x15\x10\x0e\x12\x1f", 0}}, 0, []Key{{Code: KeyCtrlD}, {Code: KeyCtrlU}, {Code: KeyCtrlP}, {Code: KeyCtrlN}, {Code: KeyCtrlR}, {Code: KeyCtrlSlash}}},
 		{"esc esc", []step{{"\x1b\x1b", 0}}, 30 * time.Millisecond, []Key{{Code: KeyEsc}, {Code: KeyEsc}}},
 		{"pending csi not flushed early", []step{{"\x1b[", 0}}, 10 * time.Millisecond, nil},
 		{"unknown csi dropped", []step{{"\x1b[99xq", 0}}, 0, []Key{{Code: KeyRune, Rune: 'q'}}},

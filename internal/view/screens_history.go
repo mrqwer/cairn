@@ -26,7 +26,7 @@ func absTime(t time.Time) string {
 // refuses, as the CLI refuses without a terminal; so does one whose
 // regrants could not be checked (unchecked).
 func undoAction(id string, regrants []string, unchecked bool) Action {
-	a := Action{ID: "history.undo", Label: "Undo", Key: "u", Argv: withArg([]string{"undo"}, id), Mode: ModeRun, Web: ModeConfirm,
+	a := Action{ID: "history.undo", Label: "Undo", Key: "", Argv: withArg([]string{"undo"}, id), Mode: ModeRun, Web: ModeConfirm,
 		Preview: argThen([]string{"history", "show"}, id, "--json")}
 	switch {
 	case unchecked:
@@ -40,7 +40,7 @@ func undoAction(id string, regrants []string, unchecked bool) Action {
 }
 
 func restoreAction(id string) Action {
-	return Action{ID: "history.restore", Label: "Restore", Key: "R", Argv: withArg([]string{"history", "restore"}, id),
+	return Action{ID: "history.restore", Label: "Restore", Key: "", Argv: withArg([]string{"history", "restore"}, id),
 		Mode: ModeHandoff, Web: ModeShow}
 }
 

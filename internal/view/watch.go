@@ -103,13 +103,16 @@ func (w *Watcher) Tick(ctx context.Context, active ScreenID, detailOpen bool) []
 		w.sigs[g.name] = sig
 	}
 	taskDetail := active == ScreenTasks && detailOpen
-	if active != ScreenWorkspaces && !taskDetail {
+	if active != ScreenWorkspaces && active != ScreenHome && !taskDetail {
 		w.snap, w.snapE = nil, "" // a new baseline when it is shown again
 		delete(w.last, "snapshot")
 		return changed
 	}
 	if w.due("snapshot", watchSnapshot, now) && w.snapshotChanged(ctx) {
 		add(ScreenWorkspaces)
+		if active == ScreenHome {
+			add(ScreenHome)
+		}
 		if taskDetail {
 			add(ScreenTasks)
 		}

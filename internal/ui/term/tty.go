@@ -46,6 +46,7 @@ type Terminal struct {
 	prev      *Buffer // what the terminal shows; nil forces a full redraw
 	next      *Buffer // a frame waiting for the rate limit
 	nextColor bool
+	trueColor bool // COLORTERM says the terminal draws 24-bit colour
 	lastWrite time.Time
 	timer     *time.Timer
 	err       error // a write error from a deferred frame
@@ -70,7 +71,7 @@ func Open(in, out *os.File, getenv func(string) string) (*Terminal, error) {
 	if err != nil {
 		return nil, ErrNotTerminal
 	}
-	t := &Terminal{in: in, out: out, inFd: int(in.Fd()), outFd: int(out.Fd()), w: out, saved: saved}
+	t := &Terminal{in: in, out: out, inFd: int(in.Fd()), outFd: int(out.Fd()), w: out, saved: saved, trueColor: DetectTrueColor(getenv)}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if err := t.enterLocked(); err != nil {
@@ -235,7 +236,14 @@ func (t *Terminal) writeLocked() error {
 	if t.next == nil {
 		return nil
 	}
-	data := Diff(t.prev, t.next, t.nextColor)
+	mode := NoColor
+	switch {
+	case t.nextColor && t.trueColor:
+		mode = TrueColor
+	case t.nextColor:
+		mode = ANSIColor
+	}
+	data := DiffMode(t.prev, t.next, mode)
 	t.prev, t.next = t.next, nil
 	if len(data) == 0 {
 		return nil

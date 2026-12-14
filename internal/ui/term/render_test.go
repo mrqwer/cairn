@@ -121,3 +121,32 @@ func itoa(n int) string {
 	}
 	return itoa(n/10) + string(rune('0'+n%10))
 }
+
+func TestDiffTrueColor(t *testing.T) {
+	b := NewBuffer(2, 1)
+	sel := Style{FG: RGB(0xe0e0e0, BrightWhite), BG: RGB(0x303030, BrightBlack), Bold: true}
+	b.Put(0, 0, "ab", sel)
+	got := string(DiffMode(nil, b, TrueColor))
+	if !strings.Contains(got, "\x1b[0;1;38;2;224;224;224;48;2;48;48;48mab") {
+		t.Errorf("truecolor SGR missing: %q", got)
+	}
+	got = string(DiffMode(nil, b, ANSIColor))
+	if !strings.Contains(got, "\x1b[0;1;97;100mab") || strings.Contains(got, "38;2") {
+		t.Errorf("ANSI fallback wrong: %q", got)
+	}
+	got = string(DiffMode(nil, b, NoColor))
+	if strings.Contains(got, "97") || strings.Contains(got, "38;2") {
+		t.Errorf("colour without colour: %q", got)
+	}
+	if c := RGB(0x7fa7bd, Blue); !c.IsRGB() || c.Hex() != 0x7fa7bd || c.ANSI() != Blue {
+		t.Errorf("RGB round trip: %x %v", c.Hex(), c.ANSI())
+	}
+}
+
+func TestDetectTrueColor(t *testing.T) {
+	for v, want := range map[string]bool{"truecolor": true, "24bit": true, "": false, "8bit": false} {
+		if got := DetectTrueColor(func(string) string { return v }); got != want {
+			t.Errorf("COLORTERM=%q: %v, want %v", v, got, want)
+		}
+	}
+}

@@ -27,7 +27,7 @@ var KnowledgeChips = []string{TabAll, knowledge.TypeDecision, knowledge.TypeRunb
 // Knowledge actions (spec §5.4).
 
 func confirmNoteAction(ref string) Action {
-	return Action{ID: "knowledge.confirm", Label: "Still true", Key: "c", Argv: withArg([]string{"knowledge", "confirm"}, ref),
+	return Action{ID: "knowledge.confirm", Label: "Still true", Key: "", Argv: withArg([]string{"knowledge", "confirm"}, ref),
 		Mode: ModeRun, Web: ModeConfirm}
 }
 
@@ -37,7 +37,7 @@ func editNoteAction(ref string) Action {
 }
 
 func archiveNoteAction(ref string) Action {
-	return Action{ID: "knowledge.archive", Label: "Archive", Key: "z", Argv: withArg([]string{"knowledge", "archive"}, ref),
+	return Action{ID: "knowledge.archive", Label: "Archive", Key: "d", Argv: withArg([]string{"knowledge", "archive"}, ref),
 		Mode: ModeRun, Web: ModeConfirm}
 }
 

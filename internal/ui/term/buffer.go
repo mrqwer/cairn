@@ -9,8 +9,10 @@ import (
 	"github.com/mrqwer/cairn/internal/ui"
 )
 
-// Color is one of the 16 ANSI colours, or Default (the terminal's own).
-type Color uint8
+// Color is one of the 16 ANSI colours, Default (the terminal's own), or a
+// truecolor value made by RGB that carries an ANSI colour to draw where
+// truecolor is not available.
+type Color uint32
 
 const (
 	Default Color = iota
@@ -31,6 +33,36 @@ const (
 	BrightCyan
 	BrightWhite
 )
+
+// rgbFlag marks a truecolor Color: bits 5–28 hold 0xRRGGBB, bits 0–4 the
+// ANSI fallback.
+const rgbFlag = 1 << 31
+
+// RGB is the truecolor rgb (0xRRGGBB), drawn as fallback (an ANSI colour)
+// on a terminal without truecolor.
+func RGB(rgb uint32, fallback Color) Color {
+	return Color(rgbFlag | (rgb&0xffffff)<<5 | uint32(fallback.ANSI()))
+}
+
+// IsRGB reports whether c is a truecolor value.
+func (c Color) IsRGB() bool { return c&rgbFlag != 0 }
+
+// Hex is the 0xRRGGBB of a truecolor c (0 for an ANSI colour).
+func (c Color) Hex() uint32 {
+	if !c.IsRGB() {
+		return 0
+	}
+	return uint32(c>>5) & 0xffffff
+}
+
+// ANSI is c as one of the 16 ANSI colours (or Default): a truecolor value's
+// fallback.
+func (c Color) ANSI() Color {
+	if c.IsRGB() {
+		return c & 0x1f
+	}
+	return c
+}
 
 // Style is how a cell is drawn.
 type Style struct {
@@ -177,9 +209,11 @@ func (b *Buffer) Text() string {
 }
 
 // StyleLayer returns one character per cell, rows joined by "\n": r for
-// reverse, b for bold, g, y, R and B for a green, yellow, red or blue
-// foreground, d for dim and . otherwise, the first that applies in that
-// order. Other colours show as '.'.
+// reverse, s for a background colour (the selection), b for bold, g, y, R
+// and B for a green, yellow, red or blue foreground, d for dim or a bright
+// black (muted) foreground, and . otherwise, the first that applies in
+// that order. A truecolor value counts as its ANSI fallback; other
+// colours show as '.'.
 func (b *Buffer) StyleLayer() string {
 	var sb strings.Builder
 	for y := 0; y < b.H; y++ {
@@ -197,17 +231,24 @@ func styleChar(s Style) byte {
 	switch {
 	case s.Reverse:
 		return 'r'
+	case s.BG != Default:
+		return 's'
 	case s.Bold:
 		return 'b'
-	case s.FG == Green:
+	}
+	switch s.FG.ANSI() {
+	case Green:
 		return 'g'
-	case s.FG == Yellow:
+	case Yellow:
 		return 'y'
-	case s.FG == Red:
+	case Red:
 		return 'R'
-	case s.FG == Blue:
+	case Blue:
 		return 'B'
-	case s.Dim:
+	case BrightBlack:
+		return 'd'
+	}
+	if s.Dim {
 		return 'd'
 	}
 	return '.'

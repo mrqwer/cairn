@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/adapter"
@@ -45,6 +47,10 @@ type Source interface {
 	// Usage runs ccusage (up to 30 s): only when asked (Params.Fetch).
 	Usage(ctx context.Context, by string) (UsageJSON, error)
 	Transcript(ctx context.Context, convID string, n int) (TailJSON, error)
+	// TranscriptStamp is the size and modification time of conversation
+	// convID's transcript as one string ("" without one): a preview
+	// rereads the transcript only when it changed.
+	TranscriptStamp(ctx context.Context, convID string) (string, error)
 	// ChangedFiles are the files task t changed (task finish --dry-run's
 	// changed_files), read with git that takes no optional lock.
 	ChangedFiles(ctx context.Context, t task.Task) ([]string, error)
@@ -65,6 +71,13 @@ type Source interface {
 	// Doctor runs the probes of scope: only when asked (Params.Fetch).
 	Doctor(ctx context.Context, scope string) ([]DoctorResult, error)
 	Settings(ctx context.Context) ([]SettingJSON, error)
+	// GitStatus is the short git status of dir (read-only git; a dir that
+	// is no repository has none).
+	GitStatus(ctx context.Context, dir string) (GitInfo, error)
+	// Cockpit is project p's DevLog cockpit note (none: no Path).
+	Cockpit(ctx context.Context, p workspace.Project) (Cockpit, error)
+	// Daily is today's DevLog daily (none: not Found).
+	Daily(ctx context.Context) (Daily, error)
 	Now() time.Time
 }
 
@@ -268,16 +281,41 @@ func (s realSource) Usage(ctx context.Context, by string) (UsageJSON, error) {
 }
 
 func (s realSource) Transcript(_ context.Context, convID string, n int) (TailJSON, error) {
-	c, ok, err := AgentStore(s.e.Dirs, s.e.Root).Get(convID)
+	c, a, err := s.convAdapter(convID)
 	if err != nil {
 		return TailJSON{}, err
 	}
+	return TranscriptTail(s.e, a, c, n)
+}
+
+func (s realSource) TranscriptStamp(_ context.Context, convID string) (string, error) {
+	c, a, err := s.convAdapter(convID)
+	if err != nil {
+		return "", err
+	}
+	path, err := LocateTranscript(s.e, a, c)
+	if err != nil {
+		return "", nil
+	}
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return "", nil
+	}
+	return strconv.FormatInt(fi.Size(), 10) + "@" + strconv.FormatInt(fi.ModTime().UnixNano(), 10), nil
+}
+
+// convAdapter is conversation convID and the adapter of its tool.
+func (s realSource) convAdapter(convID string) (conv.Conversation, adapter.Adapter, error) {
+	c, ok, err := AgentStore(s.e.Dirs, s.e.Root).Get(convID)
+	if err != nil {
+		return c, adapter.Adapter{}, err
+	}
 	if !ok {
-		return TailJSON{}, fmt.Errorf("no conversation %s", Safe(convID))
+		return c, adapter.Adapter{}, fmt.Errorf("no conversation %s", Safe(convID))
 	}
 	as, _, err := adapter.Load(s.e.Root, s.e.Dirs)
 	if err != nil {
-		return TailJSON{}, err
+		return c, adapter.Adapter{}, err
 	}
 	var a adapter.Adapter
 	for _, x := range as {
@@ -285,7 +323,7 @@ func (s realSource) Transcript(_ context.Context, convID string, n int) (TailJSO
 			a = x
 		}
 	}
-	return TranscriptTail(s.e, a, c, n)
+	return c, a, nil
 }
 
 func (s realSource) ChangedFiles(ctx context.Context, t task.Task) ([]string, error) {

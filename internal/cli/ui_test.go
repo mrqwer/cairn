@@ -92,7 +92,8 @@ func TestUITmuxBindingLine(t *testing.T) {
 	if err != nil || errOut != "" {
 		t.Fatalf("%v %s", err, errOut)
 	}
-	want := `bind-key C display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui"` + "\n"
+	want := `bind-key C display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui --popup"` + "\n" +
+		`bind-key -n M-p display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui --pick --popup"` + "\n"
 	if out != want {
 		t.Fatalf("got %q\nwant %q", out, want)
 	}
@@ -224,5 +225,34 @@ func TestUIWiresRunner(t *testing.T) {
 		if !slices.Contains(o.Tools, tool) {
 			t.Errorf("tools %q lack %s", o.Tools, tool)
 		}
+	}
+}
+
+// TestUIPickAndPopup: --pick and cairn open with no project start home in
+// filter mode; --popup, or a tmux client with no pane, is popup mode.
+func TestUIPickAndPopup(t *testing.T) {
+	wsTestEnv(t)
+	t.Setenv("TERM", "xterm")
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_PANE", "")
+	runs := fakeUI(t, true)
+	mustRun(t, "", "ui", "--pick", "--popup")
+	mustRun(t, "", "open")
+	mustRun(t, "", "ui")
+	t.Setenv("TMUX", "/tmp/tmux-1/default,1,0")
+	mustRun(t, "", "ui") // a popup's job: TMUX without TMUX_PANE
+	t.Setenv("TMUX_PANE", "%3")
+	mustRun(t, "", "ui") // a pane
+	want := []struct{ pick, popup bool }{{true, true}, {true, false}, {false, false}, {false, true}, {false, false}}
+	if len(*runs) != len(want) {
+		t.Fatalf("runs %d, want %d", len(*runs), len(want))
+	}
+	for i, w := range want {
+		if o := (*runs)[i]; o.Pick != w.pick || o.Popup != w.popup {
+			t.Errorf("run %d: pick %v popup %v, want %+v", i, o.Pick, o.Popup, w)
+		}
+	}
+	if _, err := runHost(t, "", "ui", "--pick", "--screen", "doctor"); err == nil {
+		t.Fatal("--pick with --screen accepted")
 	}
 }

@@ -156,6 +156,8 @@ var Screens = []ScreenID{ScreenWorkspaces, ScreenTasks, ScreenKnowledge, ScreenC
 // Title is the screen's name in the nav.
 func (id ScreenID) Title() string {
 	switch id {
+	case ScreenHome:
+		return "Home"
 	case ScreenWorkspaces:
 		return "Workspaces"
 	case ScreenTasks:
@@ -178,7 +180,7 @@ func (id ScreenID) Title() string {
 
 // ParseScreen is the screen named s (its id, any case).
 func ParseScreen(s string) (ScreenID, error) {
-	for _, id := range Screens {
+	for _, id := range append([]ScreenID{ScreenHome}, Screens...) {
 		if strings.EqualFold(s, string(id)) {
 			return id, nil
 		}
@@ -291,6 +293,8 @@ type Screen struct {
 	// check found stale; nil when the check did not run. The Now line
 	// takes it from here, so staleness runs only when Knowledge loads.
 	StaleCount *int
+	// Home is the home view's data (ScreenHome only).
+	Home *Home
 }
 
 // Load builds screen id from src. A source error becomes a screen with a
@@ -305,6 +309,8 @@ func Load(ctx context.Context, src Source, id ScreenID, p Params) (Screen, error
 		err error
 	)
 	switch id {
+	case ScreenHome:
+		s, err = homeScreen(ctx, src, p)
 	case ScreenWorkspaces:
 		s, err = workspacesScreen(ctx, src, p)
 	case ScreenTasks:

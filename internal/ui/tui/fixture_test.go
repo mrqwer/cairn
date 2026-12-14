@@ -152,6 +152,10 @@ func dataFake() *viewtest.Fake {
 		Shown: map[string]view.HistoryShowJSON{"000003": {HistoryEvent: view.HistoryEvent{ID: "000003", TS: tt, Kind: "config untrust",
 			Summary: "config untrust mcp.srv"}, Files: []view.HistoryFileJSON{{Path: "/h/.local/state/cairn/trust.json", Diff: "- mcp.srv\n"}}}},
 		DoctorRes: doctorResults(),
+		GitByDir:  map[string]view.GitInfo{"/src/api": {Branch: "main", Changed: 2, Lines: []string{" M internal/auth/login.go", "?? notes.txt"}}, "/src/web": {Branch: "dev"}},
+		Cockpits: map[string]view.Cockpit{"api": {Path: "/v/25_Projects/Api-Gateway.md", Name: "Api-Gateway",
+			Now: []string{"Сузить контекст до логина."}, Next: []string{"Добавить тест на редирект."}}},
+		DailyNote: view.Daily{Found: true, Done: 2, Total: 3},
 		SettingList: []view.SettingJSON{
 			{Key: "knowledge.root", Value: "~/notes", Layer: "user", File: "/h/.config/cairn/cairn.toml", Changed: true},
 			{Key: "tasks.branch_prefix", Value: "task", Layer: "defaults", File: "embedded"},
@@ -191,9 +195,8 @@ var partialExtra = view.Problem{Msg: "2 checks could not run", Fix: "cairn docto
 // newModel is a model over src at clock c, opening on id, in colour or not.
 func newModel(src view.Source, c *clock, id view.ScreenID, color bool) *tui.Model {
 	m := tui.New(src, tui.Options{Start: id, Color: color, Now: c.now})
-	m.SetNow(view.Now{Parts: []view.NowPart{{Text: "1 waiting for you", Screen: view.ScreenTasks, Tone: view.ToneWarn},
-		{Text: "1 working", Screen: view.ScreenTasks, Tone: view.ToneInfo},
-		{Text: "1 project to apply", Screen: view.ScreenWorkspaces, Tone: view.ToneWarn}}})
+	m.SetInputs(view.NowInputs{Agents: &view.AgentsStatus{Counts: map[string]int{"waiting": 1, "working": 1}},
+		Doctor: &view.DoctorVerdict{Word: view.VerdictAttention, At: t0}})
 	return m
 }
 
@@ -202,6 +205,11 @@ func newModel(src view.Source, c *clock, id view.ScreenID, color bool) *tui.Mode
 func run(t *testing.T, m *tui.Model, c *clock, e tui.Effect) {
 	t.Helper()
 	for _, req := range e.Loads {
+		if req.Screen == tui.ScreenTail {
+			tl, err := m.FetchTail(context.Background(), req)
+			m.SetTail(req.Params.ID, tl, err)
+			continue
+		}
 		s, err := m.Fetch(context.Background(), req, func(p view.Screen) { m.Loaded(req, p, nil, c.now()) })
 		m.Loaded(req, s, err, c.now())
 	}

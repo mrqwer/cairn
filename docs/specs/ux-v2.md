@@ -18,7 +18,13 @@ to keep plans.
 1. **One home.** `cairn` with no args = home. Admin screens are reachable, never in the way.
 2. **Enter goes there.** In every list Enter performs the obvious "go": open project, resume conversation.
 3. **One key map** on every view and surface (TUI and web): table in §4. No screen-local reuse of letters.
-4. **Type to filter**, fzf-style, everywhere a list is shown. Preview pane toggles with `ctrl-/`.
+4. **`/` filters**, fzf-style, everywhere a list is shown (k9s/lazygit: letters stay keys, so typing a
+   word never fires actions). The picker (`cairn ui --pick`, `cairn open` with no argument, the `M-p`
+   popup line) starts in filter mode, so "M-p, b i, Enter" works; `Esc` leaves filter mode and letters
+   are keys again. Each query word matches inside one field; ranked project id prefix > id substring/fuzzy
+   > note/branch > conversation label, cursor on the best match. A row matched only through conversation
+   labels (the `— unassigned` row always) lists just those conversations, so Enter resumes one.
+   Preview pane toggles with `ctrl-/`.
 5. **One row per item**, columns, aligned; ULIDs and paths only in detail/preview.
 6. **Live**: auto-refresh (cairn records ~1 s, tmux on focus/2 s); no manual `r` needed (keep it).
 7. **Quiet by default**: show problems, not "ok" walls; empty states offer the key, not a CLI line.
@@ -40,14 +46,24 @@ to keep plans.
 ```
 - Top strip (1 line): waiting/working counts, drift count, doctor problems, today's MUST progress from
   `~/DevLog/40_Journal/Dailies/<today>.md` (or `no daily → /day`), clock. Hidden parts when zero.
-- One row per project in config order: id, windows live/total, up to 2 most relevant conversations
-  (waiting first, then working, then most recent; name or title + age, state glyph), git branch+dirty of
-  root, note link marker.
+- One row per project in config order: id, windows live/total (a conversation's own `agent-*` window
+  counts as the conversation, not as a window), up to 2 most relevant conversations (waiting first, then
+  working, then most recent; label + age, state glyph) in a fixed-width column, then git branch+dirty of
+  root and the note link marker right after it. Labels use the shared label function (name → title →
+  purpose → tool).
+- Conversations without a project sit under a final `— unassigned (n)` row, collapsed by default.
+- The selection is kept by identity (kind + project id + conversation id or window key) across
+  refreshes and re-sorts; every y/N question names the item (label, tool, project), never only a ULID.
 - `l`/`→` expands a project in place into windows + all its conversations (tree); `h`/`←` collapses.
-- Preview (toggle `ctrl-/`, default on when width ≥ 120): project → DevLog cockpit note callouts
+- Preview (toggle `ctrl-/`, default on when width ≥ 120): on the right from 160 columns (fzf style, list
+  ~60%); below that directly under the last list row (no gap), taking the remaining height (a third when
+  the list is long). Project → DevLog cockpit note callouts
   `Сейчас` / `Следующий шаг` (read-only parse of `> [!todo] Сейчас` and `> [!tip] Следующий шаг`), git
-  short status, last conversation title; conversation → last 8 transcript lines (redacted, existing code).
-- Popup use: `M-p` → `cairn` (home); Enter switches the tmux client and exits.
+  short status, last conversation title; conversation → last 8 transcript lines (redacted, existing code),
+  re-read with the records/tmux timers when the transcript's size or mtime changed.
+- Popup use: `M-p` → `cairn ui --pick --popup` (home, filtering); Enter switches the tmux client and
+  exits, for a project and for a conversation (resume, and `n u/c/i`, exit once the command succeeded).
+  Full screen, resume and new conversation switch the client and the UI keeps running and refreshes.
 
 ## 4. Key map (identical in every view, TUI and web)
 
@@ -55,7 +71,7 @@ to keep plans.
 |---|---|
 | `Enter` | go there: open/switch project, resume/jump conversation |
 | `j k` `↓ ↑`, `g G`, `C-d C-u` | move |
-| any printable / `/` | filter (fzf-style fuzzy); `Esc` clears filter, second `Esc` closes |
+| `/` | filter (fzf-style fuzzy); `Esc` clears it and leaves filter mode, second `Esc` closes (`--pick` starts in it) |
 | `l →` / `h ←` | expand / collapse |
 | `ctrl-/` | toggle preview |
 | `n` then `u`/`c`/`i` | new conversation (claude/codex/agy) in the selected project (mirrors M-u/M-c/M-i) |

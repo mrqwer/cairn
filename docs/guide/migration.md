@@ -160,7 +160,7 @@ while. Your old script stays on disk until you no longer want it.
 
 | Old (hand-made) | cairn | Line for `~/.tmux.conf` |
 |---|---|---|
-| Alt-p: fzf project switcher script | Workspaces screen; `o` opens and switches | `bind -n M-p display-popup -E -w 85% -h 85% "cairn ui --screen workspaces"` |
+| Alt-p: fzf project switcher script | the picker: home in filter mode, type, `Enter` switches | `bind -n M-p display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui --pick --popup"` |
 | Alt-n: open the project's note | Knowledge screen; inside Neovim, `:Cairn note` opens the note anchored to the current file (see `docs/guide/nvim.md`) | `bind -n M-n display-popup -E -w 85% -h 85% -d "#{pane_current_path}" "cairn ui --screen knowledge"` |
 | Alt-u / Alt-c / Alt-i: a session per AI tool and project, a tab per conversation | a new conversation in a window of its own (`✻ <name>`) in this project's session; the tool starts at once and the client switches to it | `bind -n M-u run-shell -b -c "#{pane_current_path}" "cairn agents new claude --client '#{client_name}' >/dev/null"` (same with `codex` on M-c, `agy` on M-i: the tool is `agy` in cairn, not `antigravity`) |
 | Neovim `<leader>tu` / `<leader>tc` / `<leader>ti`: a new conversation from the editor | `:Cairn agent claude` (`codex`, `agy`) from Neovim's directory, same result as Alt-u | in your Neovim config: `vim.keymap.set("n", "<leader>tu", "<cmd>Cairn agent claude<cr>")` (see `docs/guide/nvim.md`) |

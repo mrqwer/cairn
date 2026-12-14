@@ -14,6 +14,8 @@ import (
 const (
 	WorkspacesSubtitle = "One project is one tmux session, described in one small file."
 	WorkspacesEmpty    = "No projects yet. Add one: cairn project add <id> --root <dir>"
+	HomeEmpty          = "No projects yet · : add one (cairn project add <id> --root <dir>) · ? keys"
+	NoDaily            = "no daily → /day"
 	UnmanagedTitle     = "Not managed by cairn"
 	DriftTitle         = "Made by hand in a managed session"
 	PlanNothingToApply = "Nothing to apply. What was made by hand stays as it is until you keep it."

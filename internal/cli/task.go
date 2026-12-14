@@ -17,7 +17,9 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/internal/agents"
+	"github.com/mrqwer/cairn/internal/agents/adapter"
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/agents/index"
 	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/execx"
@@ -181,7 +183,29 @@ func (e *agentsEnv) windowFor(c conv.Conversation) (key, name string) {
 			}
 		}
 	}
-	return workspace.ConvWindow(c.ID, convLabel(c))
+	return workspace.ConvWindow(c.ID, e.windowLabel(c))
+}
+
+// windowLabelMax caps a conversation window's label (a title is a whole
+// first prompt).
+const windowLabelMax = 32
+
+// windowLabel names c's own window as lists do (view.ConvLabel: its name,
+// else its title, the first prompt): with neither, convLabel.
+func (e *agentsEnv) windowLabel(c conv.Conversation) string {
+	if c.Name != "" && !view.IsAutoName(c) {
+		return convLabel(c)
+	}
+	as := make([]adapter.Adapter, 0, len(e.adapters))
+	for _, a := range e.adapters {
+		as = append(as, a)
+	}
+	t := index.Titles{File: filepath.Join(e.dirs.Cache, "agents", "titles.json"), Root: wsRoot, Home: e.dirs.Home}
+	title := t.Lookup(as, []conv.Conversation{c})[c.ID].Title
+	if title == "" {
+		return convLabel(c)
+	}
+	return ui.Truncate(view.ConvLabel(c, title), windowLabelMax)
 }
 
 // convLabel names c's own window: its name, else <tool>-<id suffix>.

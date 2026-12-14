@@ -49,12 +49,12 @@ func TestHistoryPillsUndoneLatest(t *testing.T) {
 		t.Fatalf("pills %q %q %q", pill(s.Rows[0]), pill(s.Rows[1]), pill(s.Rows[2]))
 	}
 	u, ok := actionByID(s.Rows[0].Actions, "history.undo")
-	if !ok || u.Command() != "cairn undo 000003" || u.Mode != view.ModeRun || u.Web != view.ModeConfirm || u.Key != "u" ||
+	if !ok || u.Command() != "cairn undo 000003" || u.Mode != view.ModeRun || u.Web != view.ModeConfirm || u.Key != "" ||
 		strings.Join(u.Preview, " ") != "history show 000003 --json" || u.WebDisabled != "" {
 		t.Fatalf("undo %+v", u)
 	}
 	r, ok := actionByID(s.Rows[0].Actions, "history.restore")
-	if !ok || r.Command() != "cairn history restore 000003" || r.Mode != view.ModeHandoff || r.Web != view.ModeShow || r.Key != "R" {
+	if !ok || r.Command() != "cairn history restore 000003" || r.Mode != view.ModeHandoff || r.Web != view.ModeShow || r.Key != "" {
 		t.Fatalf("restore %+v", r)
 	}
 	// An undone event and an undo itself offer no undo.

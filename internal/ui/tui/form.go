@@ -37,6 +37,7 @@ type form struct {
 	loading bool // the project choices are on their way (SetProjects)
 	msg     string
 	newTask bool
+	arg     bool // the text field is the command's last argument (rename)
 }
 
 const (
@@ -73,6 +74,12 @@ func (m *Model) openFinish(a view.Action) {
 // openSwitch opens the switch form: the account a conversation moves to.
 func (m *Model) openSwitch(a view.Action) {
 	m.form = &form{title: view.FormSwitch, act: a, fields: []field{{label: view.FieldAccount, text: true}}}
+	m.mode = modeForm
+}
+
+// openRename opens the rename form: the conversation's new name.
+func (m *Model) openRename(a view.Action) {
+	m.form = &form{title: view.FormRename, act: a, arg: true, fields: []field{{label: view.FieldName, text: true}}}
 	m.mode = modeForm
 }
 
@@ -154,6 +161,13 @@ func (m *Model) typeText(f *field, s string) {
 // argv is the command the form runs, as it stands.
 func (f *form) argv() []string {
 	if !f.newTask {
+		if f.arg {
+			argv, v := append([]string(nil), f.act.Argv...), strings.TrimSpace(f.fields[0].value)
+			if strings.HasPrefix(v, "-") && !slices.Contains(argv, "--") && len(argv) > 0 {
+				argv = append(append(argv[:len(argv)-1:len(argv)-1], "--"), f.act.Argv[len(argv)-1])
+			}
+			return append(argv, v)
+		}
 		if f.fields[0].text {
 			return f.act.WithFlag("--account=" + f.fields[0].value).Argv
 		}
@@ -170,7 +184,16 @@ func (m *Model) submit() Effect {
 	if !f.newTask {
 		if f.fields[0].text && strings.TrimSpace(f.fields[0].value) == "" {
 			m.footer, m.warn = view.AccountEmpty, true
+			if f.arg {
+				m.footer = view.NameEmpty
+			}
 			return Effect{}
+		}
+		if f.act.ID == view.ActionAddProject {
+			if err := view.CheckID(strings.TrimSpace(f.fields[0].value)); err != nil {
+				m.footer, m.warn = view.Safe(err.Error()), true
+				return Effect{}
+			}
 		}
 		a := f.act
 		a.Argv = f.argv()

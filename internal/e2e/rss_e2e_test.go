@@ -72,7 +72,7 @@ func TestUIWebRSS(t *testing.T) {
 	e.tmux("send-keys", "-t", "ui", "TERM=xterm-256color "+binPath+" ui", "Enter")
 	e.waitPane("the TUI with the reference data", []string{"project-00"})
 	pid := e.uiPID()
-	e.tmux("send-keys", "-t", "ui", "3") // Knowledge: 2 000 notes
+	e.tmux("send-keys", "-t", "ui", "g", "k") // Knowledge: 2 000 notes
 	e.waitPane("the Knowledge screen", []string{"Note about part"})
 	time.Sleep(time.Second)
 	rss := vmRSS(t, pid)
@@ -80,7 +80,7 @@ func TestUIWebRSS(t *testing.T) {
 	if perf && rss > tuiRSSBudgetKiB {
 		t.Errorf("cairn ui RSS %d KiB, budget %d KiB", rss, tuiRSSBudgetKiB)
 	}
-	e.tmux("send-keys", "-t", "ui", "q")
+	e.tmux("send-keys", "-t", "ui", "C-c")
 	gone := func(pid string) func() bool {
 		return func() bool {
 			_, err := os.Stat("/proc/" + pid)

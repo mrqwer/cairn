@@ -119,7 +119,7 @@ func newAgentsMigrateWindowsCmd() *cobra.Command {
 // record).
 func (e *agentsEnv) labelOf(id string) string {
 	if c, ok, err := e.store.Get(id); err == nil && ok {
-		return convLabel(c)
+		return e.windowLabel(c)
 	}
 	return convLabel(conv.Conversation{ID: id, Name: id})
 }
