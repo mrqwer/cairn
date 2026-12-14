@@ -37,10 +37,40 @@ func (p *Project) AddAgentPaneIn(key, name, convID string) string {
 }
 
 // AgentOnlyWindow reports whether window key is one cairn creates for
-// agent panes (the agents window, a task window): it goes when its last
-// agent pane does.
+// agent panes (the agents window, a task window, a conversation's own
+// window): it goes when its last agent pane does.
 func AgentOnlyWindow(key string) bool {
-	return key == AgentWindow || strings.HasPrefix(key, TaskWindowPrefix)
+	return key == AgentWindow || strings.HasPrefix(key, TaskWindowPrefix) || IsConvWindow(key)
+}
+
+// ConvWindow is the key and name of the own window of conversation convID
+// whose label (its name) is label.
+func ConvWindow(convID, label string) (key, name string) {
+	k, _ := TrySlug(convID)
+	if len(k) > 63-len(ConvWindowPrefix) {
+		k = k[:63-len(ConvWindowPrefix)]
+	}
+	return ConvWindowPrefix + k, ConvWindowMark + label
+}
+
+// IsConvWindow reports whether window key is a conversation's own window.
+func IsConvWindow(key string) bool { return strings.HasPrefix(key, ConvWindowPrefix) }
+
+// RenameConvWindow names the own window of conversation convID name; false
+// when convID is not bound in a window of its own.
+func (p *Project) RenameConvWindow(convID, name string) bool {
+	for i, w := range p.Windows {
+		if !IsConvWindow(w.Key) {
+			continue
+		}
+		for _, pn := range w.Panes {
+			if pn.Role == RoleAgent && pn.Agent == convID {
+				p.Windows[i].Name = name
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // AgentPaneKey returns the @cairn_p key of the pane bound to convID.

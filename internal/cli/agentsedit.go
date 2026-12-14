@@ -226,3 +226,32 @@ func syncPaneKeys(lines []string, b tomlBlock, pn workspace.Pane) []string {
 	}
 	return append(out, lines[b.end:]...)
 }
+
+// renameWindowText sets the name line of window wi of data to want's name
+// (added after the key line when there is none).
+func renameWindowText(data []byte, want workspace.Project, wi int) ([]byte, bool) {
+	lines := strings.Split(string(data), "\n")
+	ws, ok := windowsOf(scanBlocks(lines))
+	if !ok || wi >= len(ws) {
+		return nil, false
+	}
+	h := ws[wi].head
+	line := "name = " + strconv.Quote(want.Windows[wi].Name)
+	at := -1
+	for i := h.start + 1; i < h.end; i++ {
+		k, _, ok := strings.Cut(lines[i], "=")
+		switch strings.TrimSpace(k) {
+		case "name":
+			if ok {
+				lines[i] = line
+				return accept(strings.Join(lines, "\n"), want)
+			}
+		case "key":
+			at = i + 1
+		}
+	}
+	if at < 0 {
+		return nil, false
+	}
+	return accept(strings.Join(insertLines(lines, at, []string{line}), "\n"), want)
+}

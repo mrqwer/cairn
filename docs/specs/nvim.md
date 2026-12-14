@@ -28,6 +28,8 @@ cairn touching that configuration.
    (`:Cairn note sym`).
 4. `:Cairn plan` and `:Cairn apply` run for the project of the current buffer and show the
    output in a scratch buffer.
+   `:Cairn agent <tool>` runs `cairn agents new <tool>` in Neovim's directory (a new
+   conversation in a window of its own in that directory's project).
 5. `cairn doctor nvim` reports the Neovim version, whether the plugin is on a runtimepath and
    whether the `cairn` binary is found.
 6. Install and removal are one explicit line each; cairn never writes to `~/.config/nvim`.

@@ -23,6 +23,7 @@ if [ "$1" = knowledge ] && [ "$2" = add ]; then
   cat > "$FAKE_DIR/stdin.tmp.$$" && mv "$FAKE_DIR/stdin.tmp.$$" "$FAKE_DIR/stdin"
   sleep 0.05
 fi
+pwd > "$FAKE_DIR/cwd"
 tmp="$FAKE_LOG.tmp.$$"
 { cat "$FAKE_LOG" 2>/dev/null; for a in "$@"; do printf '%s\037' "$a"; done; printf '\n'; } > "$tmp" && mv "$tmp" "$FAKE_LOG"
 # The answer is taken when the call starts, so a later answer for the same

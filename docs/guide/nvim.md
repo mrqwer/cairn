@@ -30,6 +30,7 @@ If Neovim does not see `cairn` on its `PATH`: `require("cairn").setup({ cmd = "/
 | `:Cairn projects` | pick a project; `:tcd` to its root |
 | `:Cairn tasks` | pick an open or in-review task; `:tcd` to its worktree (or the repo) |
 | `:Cairn agents` | pick a conversation; `cairn agents resume` runs in a terminal window and jumps to its tmux pane |
+| `:Cairn agent claude` | `cairn agents new claude` in Neovim's directory (also `codex`, `agy`, any tool): inside tmux the tool starts at once in a new `✻` window of the project and the client switches to it |
 | `:Cairn note` | pick a note anchored to this file and open it, or "New note…" |
 | `:'<,'>Cairn note` | the same; a new note is anchored to the selected lines |
 | `:Cairn note sym` | the same; a new note is also anchored to the word under the cursor |
@@ -72,6 +73,9 @@ vim.keymap.set("n", "<leader>cp", "<cmd>Cairn projects<cr>", { desc = "cairn pro
 vim.keymap.set("n", "<leader>ct", "<cmd>Cairn tasks<cr>", { desc = "cairn tasks" })
 vim.keymap.set("n", "<leader>ca", "<cmd>Cairn agents<cr>", { desc = "cairn agents" })
 vim.keymap.set({ "n", "x" }, "<leader>cn", ":Cairn note<cr>", { desc = "cairn note" })
+vim.keymap.set("n", "<leader>tu", "<cmd>Cairn agent claude<cr>", { desc = "new claude conversation" })
+vim.keymap.set("n", "<leader>tc", "<cmd>Cairn agent codex<cr>", { desc = "new codex conversation" })
+vim.keymap.set("n", "<leader>ti", "<cmd>Cairn agent agy<cr>", { desc = "new agy conversation" })
 ```
 
 ## Doctor

@@ -90,7 +90,7 @@ command tree: subcommand, flags, argument count and `--screen` values.
   XDG directories.
 - No per-project note command (the old Alt-n): the closest is the Knowledge screen.
 - No quota view (the old usage popup showed limits): `agents usage` shows tokens and cost.
-- Agent conversations live in the project's `agents` window, not in one session per tool.
+- Agent conversations live in windows of their own in the project's session (`✻ <name>`), not in one session per tool.
   Sessions such as `claude-<project>` are not adopted (adopt records a busy pane as a plain
   shell); their conversations come in through `cairn agents import`, and the user closes the
   old session when done.

@@ -179,6 +179,15 @@ func (f *fakeDriver) SetOption(_ context.Context, scope, target, name, value str
 	if k := f.liveKey(scope, target); k != nil {
 		*k = value
 	}
+	if scope == "window" && name == "@cairn_w" {
+		for _, s := range f.sessions {
+			for _, w := range s.windows {
+				if w.id == target {
+					w.key = value
+				}
+			}
+		}
+	}
 	if scope == "pane" {
 		for _, s := range f.sessions {
 			for _, w := range s.windows {
@@ -246,6 +255,58 @@ func (f *fakeDriver) SelectPane(_ context.Context, id string) error {
 	return nil
 }
 
+func (f *fakeDriver) RenameWindow(_ context.Context, id, name string) error {
+	f.rec("RenameWindow %s %s", id, name)
+	for _, s := range f.sessions {
+		for _, w := range s.windows {
+			if w.id == id {
+				w.name = name
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("no window %s", id)
+}
+
+func (f *fakeDriver) BreakPane(_ context.Context, paneID, name string) (string, error) {
+	f.rec("BreakPane %s %s", paneID, name)
+	for _, s := range f.sessions {
+		for _, w := range s.windows {
+			for i, p := range w.panes {
+				if p.id != paneID {
+					continue
+				}
+				if len(w.panes) == 1 {
+					// As in tmux: the only pane moves with its window.
+					w.name = name
+					s.windows = slices.DeleteFunc(s.windows, func(x *fWindow) bool { return x == w })
+					s.windows = append(s.windows, w)
+					return w.id, nil
+				}
+				w.panes = slices.Delete(w.panes, i, i+1)
+				nw := &fWindow{id: fmt.Sprintf("@%d", f.next()), name: name, panes: []*fPane{p}}
+				s.windows = append(s.windows, nw)
+				return nw.id, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("no pane %s", paneID)
+}
+
+// windowOf returns the fake window holding the pane marked key, or nil.
+func (f *fakeDriver) windowOf(key string) *fWindow {
+	for _, s := range f.sessions {
+		for _, w := range s.windows {
+			for _, p := range w.panes {
+				if p.key == key {
+					return w
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // pane returns the fake pane marked key, or nil.
 func (f *fakeDriver) pane(key string) *fPane {
 	for _, s := range f.sessions {
@@ -308,7 +369,11 @@ func (f *fakeDriver) SocketPath(context.Context) (string, error) {
 	return f.socketPath, nil
 }
 
-func (f *fakeDriver) SwitchClientHere(_ context.Context, session, tmuxEnv, tmuxPane string) error {
+func (f *fakeDriver) SwitchClientHere(_ context.Context, session, client, tmuxEnv, tmuxPane string) error {
+	if client != "" {
+		f.rec("SwitchClientHere %s -c %s TMUX=%s TMUX_PANE=%s", session, client, tmuxEnv, tmuxPane)
+		return f.switchErr
+	}
 	f.rec("SwitchClientHere %s TMUX=%s TMUX_PANE=%s", session, tmuxEnv, tmuxPane)
 	return f.switchErr
 }

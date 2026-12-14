@@ -1,6 +1,7 @@
 -- Calls to the cairn binary: always an argv list (vim.system, or a terminal
 -- job), never a shell string. Callbacks run on the main loop. Read-only
--- queries have a timeout; commands run in a terminal (M.term) have none.
+-- queries have a timeout; commands that change things have none: run in a
+-- terminal (M.term), or with M.run and opts.timeout = false.
 local M = {}
 
 M.config = { cmd = "cairn", timeout = 10000 }
@@ -17,7 +18,7 @@ end
 --- Run cairn with args. cb(ok, stdout, err) on the main loop; a failure
 --- (non-zero exit, missing binary) is notified unless opts.quiet.
 ---@param args string[]
----@param opts? {stdin?: string, quiet?: boolean}
+---@param opts? {stdin?: string, quiet?: boolean, timeout?: false}
 ---@param cb fun(ok: boolean, out: string, err: string) out is stdout even on failure
 function M.run(args, opts, cb)
   opts = opts or {}
@@ -29,7 +30,11 @@ function M.run(args, opts, cb)
     end
     cb(false, out or "", msg)
   end
-  local ok, err = pcall(vim.system, argv, { text = true, stdin = opts.stdin, timeout = M.config.timeout }, function(r)
+  local timeout = M.config.timeout
+  if opts.timeout == false then
+    timeout = nil -- a command that changes things: never killed midway
+  end
+  local ok, err = pcall(vim.system, argv, { text = true, stdin = opts.stdin, timeout = timeout }, function(r)
     vim.schedule(function()
       if r.code ~= 0 then
         local msg = vim.trim(r.stderr or "")

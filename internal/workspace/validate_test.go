@@ -36,6 +36,10 @@ func TestValidateErrors(t *testing.T) {
 		{"drift enforce is not built", func(p *workspace.Project) { p.Drift = "enforce" }, "drift"},
 		{"empty run", func(p *workspace.Project) { p.Windows[0].Panes[0].Run = []string{"a", ""} }, "windows[0].panes[0].run[1]"},
 		{"no windows", func(p *workspace.Project) { p.Windows = nil }, "windows"},
+		{"reserved agent- key", func(p *workspace.Project) { p.Windows[0].Key = "agent-tools" }, "windows[0].key"},
+		{"agent- key with a second pane", func(p *workspace.Project) {
+			p.Windows = append(p.Windows, workspace.Window{Key: "agent-01j", Panes: []workspace.Pane{{Role: "agent", Agent: "01J"}, {Split: "h"}}})
+		}, "windows[1].key"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

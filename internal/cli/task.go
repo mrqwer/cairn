@@ -170,7 +170,7 @@ func (e *agentsEnv) admitNew(out, errOut io.Writer, c conv.Conversation) {
 }
 
 // windowFor is the window an agent pane of c goes to: its task's window,
-// else the agents window.
+// else a window of its own.
 func (e *agentsEnv) windowFor(c conv.Conversation) (key, name string) {
 	if c.Task != "" {
 		if ts, _, err := task.Load(wsRoot, e.dirs); err == nil {
@@ -181,7 +181,15 @@ func (e *agentsEnv) windowFor(c conv.Conversation) (key, name string) {
 			}
 		}
 	}
-	return workspace.AgentWindow, workspace.AgentWindow
+	return workspace.ConvWindow(c.ID, convLabel(c))
+}
+
+// convLabel names c's own window: its name, else <tool>-<id suffix>.
+func convLabel(c conv.Conversation) string {
+	if c.Name != "" {
+		return ui.SafeLine(c.Name)
+	}
+	return c.Tool + "-" + strings.ToLower(c.ID[max(0, len(c.ID)-6):])
 }
 
 // reportPending tells about task creations that died midway, for read

@@ -40,6 +40,10 @@ const (
 	// cwd that does not exist; tmux then starts it in the home directory
 	// (verified on tmux 3.8, for new-session, new-window and split-window).
 	KindNoteMissingCwd = "note-missing-cwd"
+	// KindNoteConvWindow is a conversation's own window (agent-<id>) with
+	// no binding in the config, as an undone "cairn agents new" leaves it.
+	// It belongs to the agents layer: noted, never pruned.
+	KindNoteConvWindow = "note-conv-window"
 )
 
 // Op is one planned change (or note). Target is a tmux id for existing
@@ -57,7 +61,7 @@ type Op struct {
 // IsNote reports whether the op only reports something.
 func (o Op) IsNote() bool {
 	switch o.Kind {
-	case KindReportExtra, KindReportDead, KindReportDrift, KindSkipMissingRoot, KindSkipNameClash, KindSkipLayout, KindSkipInvalid, KindNoteMissingCwd:
+	case KindReportExtra, KindReportDead, KindReportDrift, KindSkipMissingRoot, KindSkipNameClash, KindSkipLayout, KindSkipInvalid, KindNoteMissingCwd, KindNoteConvWindow:
 		return true
 	}
 	return false
@@ -132,7 +136,7 @@ func planProject(p workspace.Project, snap tmux.Snapshot, opts Options) []Op {
 	var ops []Op
 	prefix := d.ID + "/"
 	windows := map[string]tmux.Window{}
-	var extras []tmux.Window
+	var extras, convs []tmux.Window
 	for _, w := range sess.Windows {
 		if w.Key == "" && d.Drift {
 			ops = append(ops, Op{Kind: KindReportDrift, Project: d.ID, Target: w.ID,
@@ -143,7 +147,13 @@ func planProject(p workspace.Project, snap tmux.Snapshot, opts Options) []Op {
 		}
 		k := strings.TrimPrefix(w.Key, prefix)
 		if _, configured := d.window(k); !configured {
-			extras = append(extras, w)
+			if workspace.IsConvWindow(k) {
+				// A conversation's own window belongs to the agents
+				// layer: only noted, never pruned.
+				convs = append(convs, w)
+			} else {
+				extras = append(extras, w)
+			}
 			continue
 		}
 		if _, seen := windows[k]; seen {
@@ -177,6 +187,10 @@ func planProject(p workspace.Project, snap tmux.Snapshot, opts Options) []Op {
 		}
 		ops = append(ops, Op{Kind: KindReportExtra, Project: d.ID, Target: w.ID, WindowKey: k,
 			Detail: fmt.Sprintf("window %s is not in the config", w.Key)})
+	}
+	for _, w := range convs {
+		ops = append(ops, Op{Kind: KindNoteConvWindow, Project: d.ID, Target: w.ID, WindowKey: strings.TrimPrefix(w.Key, prefix),
+			Detail: fmt.Sprintf("conversation window %s (%s) has no binding (an undone cairn agents new?); cairn leaves it: close it with tmux kill-window -t %s", quoteName(w.Name), w.ID, w.ID)})
 	}
 	for _, s := range dupes {
 		ops = append(ops, Op{Kind: KindReportExtra, Project: d.ID, Target: s.ID,
