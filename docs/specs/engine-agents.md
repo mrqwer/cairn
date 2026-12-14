@@ -66,7 +66,7 @@ adapters exist, but defaults cover them until the user wants to change something
 
 ```
 Workspace (one per user; layered config)
- └─ Project            id, name, root, repos[], tags, state: active | paused | archived
+ └─ Project            id, name, root, dirs[], repos[], tags, state: active | paused | archived
      ├─ Session         one tmux session per project (named from project; renamable)
      │   └─ Window      name, layout (split tree), panes[]
      │       └─ Pane    role, cwd, command spec, env, restart policy, start policy
@@ -203,6 +203,7 @@ list    = ["claude", "agents", "--json", "--all"]
 model = ["--model", "{value}"]
 effort = ["--effort", "{value}"]
 permission_mode = ["--permission-mode", "{value}"]
+# (top-level key) add_dir = ["--add-dir", "{dir}"]: once per project dir, spliced at {profile_args...}
 
 [env]
 unset = ["ANTHROPIC_API_KEY"]  # example: force subscription auth (user-configurable)
@@ -223,6 +224,9 @@ parser = "claude-jsonl@1"
   `codex fork -- {id}`, new id discovered (unverified against a real fork); an
   unidentified fork is marked `fork_pending_since` and a relaunch retries discovery, never re-forks. A tool without
   `capabilities.fork` is refused.
+- **Project dirs:** a project's `dirs` (extra directories beside `root`) are passed at every
+  launch, resume, fork and switch through the adapter's `add_dir`; a cwd inside root or any dir
+  belongs to the project (the deepest path wins across projects).
 - **Gaps are filled by cairn:** no names → cairn names; no list → cairn's own record; no
   hooks → state from pane observation (fallback, marked as lower confidence); no fork →
   feature hidden for that tool.

@@ -14,6 +14,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/detect"
+	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/inventory"
 	"github.com/mrqwer/cairn/internal/plan"
@@ -41,6 +42,11 @@ func hostTestEnv(t *testing.T) string {
 	} {
 		t.Setenv(env, filepath.Join(dir, sub))
 	}
+	// cairn up reads the user manager's environment: never the real one.
+	old := sessionEnvRunner
+	t.Cleanup(func() { sessionEnvRunner = old })
+	sessionEnvRunner = &execx.FakeRunner{Responses: map[string]execx.Response{
+		"systemctl --user show-environment": {Out: []byte("WAYLAND_DISPLAY=wayland-test\n")}}}
 	return dir
 }
 

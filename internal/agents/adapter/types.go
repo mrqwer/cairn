@@ -10,6 +10,10 @@ type Adapter struct {
 	Capabilities Capabilities        `toml:"capabilities"`
 	Commands     map[string][]string `toml:"commands"`
 	ProfileFlags map[string][]string `toml:"profile_flags"`
+	// AddDir passes one more directory of the project to the tool ({dir}
+	// is the directory); repeated per project dir and spliced into
+	// {profile_args...}. Empty: the tool is given no extra directories.
+	AddDir []string `toml:"add_dir"`
 	// ProfileValues lists, per generic profile key, the values the tool
 	// takes; a profile with another value is refused before anything is
 	// created (a profile may give per-tool values in [profiles.<n>.<tool>]).

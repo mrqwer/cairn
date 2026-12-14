@@ -55,6 +55,8 @@ func Conformance(t testing.TB, a adapter.Adapter, fake string) {
 	if len(unsupported) > 0 {
 		t.Errorf("%s: profile flags %v do not render", a.Name, unsupported)
 	}
+	// Project dirs ride along with the profile flags.
+	pargs = append(pargs, a.DirArgs([]string{"/conformance/extra dir"})...)
 	hookArgs, self := cf.hooks()
 
 	c := conv.Conversation{ID: confConvID, Name: confName, NativeID: confNativeID, Cwd: cf.dir, Tool: a.Name}

@@ -153,7 +153,7 @@ func userCommand(cmd []string) bool {
 	switch {
 	case slices.Equal(cmd, []string{"systemctl", "--user", "daemon-reload"}):
 		return true
-	case len(cmd) == 4 && cmd[0] == "systemctl" && cmd[1] == "--user" && enableVerb(cmd[2]):
+	case len(cmd) == 4 && cmd[0] == "systemctl" && cmd[1] == "--user" && (enableVerb(cmd[2]) || cmd[2] == "reenable"):
 		return userUnit(cmd[3])
 	case len(cmd) == 4 && cmd[0] == "gsettings" && cmd[1] == "get",
 		len(cmd) == 5 && cmd[0] == "gsettings" && cmd[1] == "set":

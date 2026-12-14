@@ -161,6 +161,9 @@ func newProjectLsCmd() *cobra.Command {
 					}
 				}
 				_, _ = fmt.Fprintf(out, "%s %s %s %s %s\n", ui.Pad(p.ID, 16), status, stateCol, ui.Pad(fmt.Sprint(p.Windows), 8), p.Root)
+				for _, d := range p.Dirs {
+					_, _ = fmt.Fprintf(out, "%s %s\n", ui.Pad("", 16+1+9+1+8+1+8), "+ "+d)
+				}
 			}
 			return nil
 		},

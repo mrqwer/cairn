@@ -277,6 +277,73 @@ func TestIntegrationApplyRespawnAndRestore(t *testing.T) {
 	}
 }
 
+// An editor pane whose program exits continues with the shell in the same
+// directory; while the program runs it is the pane's current command; plan
+// after apply has nothing to do either way.
+func TestIntegrationEditorFallsBackToShell(t *testing.T) {
+	tt := newTestTmux(t)
+	p := workspace.Project{ID: "ed", Root: t.TempDir(), Windows: []workspace.Window{{Key: "w", Panes: []workspace.Pane{
+		{Role: workspace.RoleEditor, Run: []string{"sh", "-c", "exit 0"}},
+		{Role: workspace.RoleEditor, Run: []string{"sleep", "30"}, Split: "h"},
+	}}}}
+	p.ApplyDefaults("/home/u")
+	ps := []workspace.Project{p}
+	tt.apply(ps)
+	s := tt.waitFor("the first program to end and the second to run", func(s tmux.Snapshot) bool {
+		a, okA := paneByKey(s, "ed/w/1")
+		b, okB := paneByKey(s, "ed/w/2")
+		if !okA || !okB || a.Dead || b.Cmd != "sleep" {
+			return false
+		}
+		cl, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", a.PID))
+		return err == nil && !strings.Contains(string(cl), "-c")
+	})
+	if a, _ := paneByKey(s, "ed/w/1"); a.Dead || a.Cwd != p.Root {
+		t.Fatalf("pane after its program: %+v (root %s)", a, p.Root)
+	}
+	if ops := Plan(ps, s, Options{PaneIdle: tt.c.PaneIdle}); len(ops) != 0 {
+		t.Fatalf("plan after apply: %s", kinds(ops))
+	}
+	for _, id := range []string{"ed/w/1", "ed/w/2"} {
+		x, _ := paneByKey(s, id)
+		if out, _ := tt.tmuxOut("show-options", "-p", "-v", "-t", x.ID, "remain-on-exit"); strings.TrimSpace(out) == "on" {
+			t.Errorf("pane %s remains on exit", id)
+		}
+	}
+}
+
+// Ctrl-C ends the wrapped program only: the pane goes on with the shell,
+// which owns the terminal again, and plan has nothing to do.
+func TestIntegrationCtrlCFallsBackToShell(t *testing.T) {
+	tt := newTestTmux(t)
+	p := workspace.Project{ID: "cc", Root: t.TempDir(), Windows: []workspace.Window{{Key: "w", Panes: []workspace.Pane{
+		{Role: workspace.RoleCommand, Run: []string{"sleep", "100"}},
+	}}}}
+	p.ApplyDefaults("/home/u")
+	ps := []workspace.Project{p}
+	tt.apply(ps)
+	s := tt.waitFor("sleep to run", func(s tmux.Snapshot) bool {
+		x, ok := paneByKey(s, "cc/w/1")
+		return ok && x.Cmd == "sleep"
+	})
+	x, _ := paneByKey(s, "cc/w/1")
+	tt.tmux("send-keys", "-t", x.ID, "C-c")
+	s = tt.waitFor("the shell after Ctrl-C", func(s tmux.Snapshot) bool {
+		y, ok := paneByKey(s, "cc/w/1")
+		if !ok || y.Dead || !tmux.IsShell(y.Cmd) {
+			return false
+		}
+		idle, err := tt.c.PaneIdle(y.PID)
+		return err == nil && idle
+	})
+	if y, _ := paneByKey(s, "cc/w/1"); y.ID != x.ID || y.Cwd != p.Root {
+		t.Fatalf("pane after Ctrl-C %+v, before %+v (root %s)", y, x, p.Root)
+	}
+	if ops := Plan(ps, s, Options{PaneIdle: tt.c.PaneIdle}); len(ops) != 0 {
+		t.Fatalf("plan after Ctrl-C: %s", kinds(ops))
+	}
+}
+
 func TestIntegrationMiddlePaneRecreated(t *testing.T) {
 	tt := newTestTmux(t)
 	p := fourPanes("demo")

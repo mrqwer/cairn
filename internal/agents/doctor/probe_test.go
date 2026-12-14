@@ -298,6 +298,24 @@ func TestProbeCapabilityWithoutCommandFails(t *testing.T) {
 	}
 }
 
+// The add_dir flag is checked against the help like any other flag.
+func TestProbeAddDirFlag(t *testing.T) {
+	isolate(t)
+	bin, _ := fakeTool(t, testtool.Spec{Help: fullHelp, ListJSON: `[]`})
+	a := fakeAdapter(bin)
+	a.AddDir = []string{"--add-dir", "{dir}"}
+	fs := doctor.Probe(context.Background(), a, execx.OSRunner{}, exec.LookPath)
+	if f := one(t, fs, "flag"); f.Level != "warn" || !strings.Contains(f.Detail, "--add-dir") {
+		t.Fatalf("flag %+v", f)
+	}
+	bin, _ = fakeTool(t, testtool.Spec{Help: fullHelp + "  --add-dir <dir>\n", ListJSON: `[]`})
+	a = fakeAdapter(bin)
+	a.AddDir = []string{"--add-dir", "{dir}"}
+	if fs := find(doctor.Probe(context.Background(), a, execx.OSRunner{}, exec.LookPath), "flag"); len(fs) != 0 {
+		t.Fatalf("flag findings %+v", fs)
+	}
+}
+
 func TestProbeDiscoveryWithoutLocatorWarns(t *testing.T) {
 	isolate(t)
 	bin, _ := fakeTool(t, testtool.Spec{Help: "  --conversation <id>\n"})

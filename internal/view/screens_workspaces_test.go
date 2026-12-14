@@ -320,3 +320,24 @@ func TestWorkspacesHandMadeDrift(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectDetailListsDirs(t *testing.T) {
+	p := activeProject("api")
+	f := &viewtest.Fake{WS: view.WorkspaceData{WS: &view.Workspace{Projects: []workspace.Project{p}}}}
+	for _, fl := range load(t, f, view.ScreenWorkspaces, view.Params{ID: "api"}).Detail.Fields {
+		if fl.Label == "Dirs" {
+			t.Fatalf("a project without dirs shows %+v", fl)
+		}
+	}
+	p.Dirs = []string{"/w/front", "/w/docs"}
+	f.WS.WS.Projects[0] = p
+	var got string
+	for _, fl := range load(t, f, view.ScreenWorkspaces, view.Params{ID: "api"}).Detail.Fields {
+		if fl.Label == "Dirs" {
+			got = fl.Value
+		}
+	}
+	if got != "/w/front, /w/docs" {
+		t.Fatalf("dirs field %q", got)
+	}
+}

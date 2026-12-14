@@ -101,6 +101,11 @@ sessions of active projects that are not running; running ones are left alone. O
 socket the unit never runs `kill-server`, but if it started the server itself, stopping the unit
 or logging out ends that server.
 
+Install it from your desktop session: the units then start after `graphical-session.target`, and
+the display variables (`WAYLAND_DISPLAY`, `DISPLAY`, ...) are copied into the tmux server, so the
+clipboard works in its panes (see the workspace guide). Units installed by an older cairn are
+fixed by running `cairn tmux service install --yes` again. Installed that way, the units start only with a desktop login: a login over SSH or a text console does not restore the workspaces, and re-running install from such a login switches them back to `default.target`.
+
 **Check:** `cairn tmux service status`; after the next login `tmux ls` shows `cairn-base`,
 `cairn plan` prints `nothing to do` and `cairn doctor workspace` is all `ok`.
 **Undo:** `cairn tmux service uninstall` (disables the units and removes exactly the files cairn

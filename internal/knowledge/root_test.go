@@ -141,7 +141,9 @@ func TestRootKeyAndProjectOfDir(t *testing.T) {
 		{ID: "nested", Root: "/w/api/tools"},
 		{ID: "web", Root: "/w/web"},
 	}
-	for dir, want := range map[string]string{"/w/api/x/y": "api", "/w/api/tools/z": "nested", "/wt/api/fix/src": "api", "/w/web": "web", "/w/webx": ""} {
+	ps[2].Dirs = []string{"/w/front", "/w/api/web-part"}
+	ps[0].Dirs = []string{"/w/web"} // api sorts first; web's own root wins the tie
+	for dir, want := range map[string]string{"/w/web/q": "web", "/w/front/src": "web", "/w/api/web-part/x": "web", "/w/api/x/y": "api", "/w/api/tools/z": "nested", "/wt/api/fix/src": "api", "/w/web": "web", "/w/webx": ""} {
 		p, ok := ProjectOfDir(ps, dir)
 		if (want == "") == ok || p.ID != want {
 			t.Errorf("%s: %v %v", dir, p, ok)

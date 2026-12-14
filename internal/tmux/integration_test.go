@@ -245,7 +245,7 @@ func TestIntegrationArgvReachesProgramUnchanged(t *testing.T) {
 	out := filepath.Join(dir, "out")
 	args := []string{"a b", "it's", `"q"`, "$HOME", "ü"}
 	argv := append([]string{"sh", "-c", `printf '%s|' "$@" > "$0.tmp" && mv "$0.tmp" "$0"`, out}, args...)
-	if _, _, _, err := c.NewSession(ctx, "demo", 0, 0, WindowSpec{Key: "demo/main", Name: "main", PaneSpec: PaneSpec{Key: "demo/main/1", Cwd: dir, Argv: argv}}); err != nil {
+	if _, _, _, err := c.NewSession(ctx, "demo", 0, 0, WindowSpec{Key: "demo/main", Name: "main", PaneSpec: PaneSpec{RemainOnExit: true, Key: "demo/main/1", Cwd: dir, Argv: argv}}); err != nil {
 		t.Fatal(err)
 	}
 	var got []byte
@@ -270,7 +270,7 @@ func TestIntegrationDeadPaneAndRespawn(t *testing.T) {
 	// The delay keeps the program alive until remain-on-exit is set (see
 	// remainOnExit: a program exiting immediately can race the option).
 	_, pid, err := c.NewWindow(ctx, sid, WindowSpec{Key: "demo/job", Name: "job",
-		PaneSpec: PaneSpec{Key: "demo/job/1", Cwd: dir, Argv: []string{"sh", "-c", "sleep 0.5; exit 3"}}})
+		PaneSpec: PaneSpec{RemainOnExit: true, Key: "demo/job/1", Cwd: dir, Argv: []string{"sh", "-c", "sleep 0.5; exit 3"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,11 +303,11 @@ func TestIntegrationSwapPanes(t *testing.T) {
 	c := testServer(t, true)
 	ctx := ctxT(t)
 	dir := t.TempDir()
-	_, wid, a, err := c.NewSession(ctx, "demo", 0, 0, WindowSpec{Key: "demo/main", Name: "main", PaneSpec: PaneSpec{Key: "demo/main/1", Cwd: dir, Argv: []string{"sleep", "60"}}})
+	_, wid, a, err := c.NewSession(ctx, "demo", 0, 0, WindowSpec{Key: "demo/main", Name: "main", PaneSpec: PaneSpec{RemainOnExit: true, Key: "demo/main/1", Cwd: dir, Argv: []string{"sleep", "60"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := c.SplitPane(ctx, a, "h", 50, PaneSpec{Key: "demo/main/2", Cwd: dir, Argv: []string{"sleep", "61"}})
+	b, err := c.SplitPane(ctx, a, "h", 50, PaneSpec{RemainOnExit: true, Key: "demo/main/2", Cwd: dir, Argv: []string{"sleep", "61"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +361,7 @@ func TestIntegrationUserValuesReachTmuxIntact(t *testing.T) {
 		t.Fatal(err)
 	}
 	sleep := []string{"sleep", "60"}
-	sid, _, _, err := c.NewSession(ctx, "s#1;", 0, 0, WindowSpec{Key: "demo/main", Name: "main", PaneSpec: PaneSpec{Key: "demo/main/1", Cwd: dir, Argv: sleep}})
+	sid, _, _, err := c.NewSession(ctx, "s#1;", 0, 0, WindowSpec{Key: "demo/main", Name: "main", PaneSpec: PaneSpec{RemainOnExit: true, Key: "demo/main/1", Cwd: dir, Argv: sleep}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,7 @@ func TestIntegrationUserValuesReachTmuxIntact(t *testing.T) {
 	}
 	for i, name := range []string{"a;", "a#{session_name}", "-dash", "x#(echo hi)", ";", "p##q"} {
 		key := fmt.Sprintf("demo/w%d", i)
-		wid, pid, err := c.NewWindow(ctx, sid, WindowSpec{Key: key, Name: name, PaneSpec: PaneSpec{Key: key + "/1", Cwd: dir, Argv: sleep}})
+		wid, pid, err := c.NewWindow(ctx, sid, WindowSpec{Key: key, Name: name, PaneSpec: PaneSpec{RemainOnExit: true, Key: key + "/1", Cwd: dir, Argv: sleep}})
 		if err != nil {
 			t.Fatalf("window %q: %v", name, err)
 		}
@@ -393,11 +393,11 @@ func TestIntegrationUserValuesReachTmuxIntact(t *testing.T) {
 	out1, out2 := filepath.Join(dir, "out1"), filepath.Join(dir, "out2")
 	args := []string{"hi;", `x\;`, ";", "#{session_name}"}
 	argv := append([]string{"sh", "-c", `printf '%s|' "$K" "$@" > "$0"`, out1}, args...)
-	if _, _, err := c.NewWindow(ctx, sid, WindowSpec{Key: "demo/argv", Name: "argv", PaneSpec: PaneSpec{
+	if _, _, err := c.NewWindow(ctx, sid, WindowSpec{Key: "demo/argv", Name: "argv", PaneSpec: PaneSpec{RemainOnExit: true,
 		Key: "demo/argv/1", Cwd: dir, Argv: argv, Env: map[string]string{"K": "v#{x};"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := c.NewWindow(ctx, sid, WindowSpec{Key: "demo/shell", Name: "shell", PaneSpec: PaneSpec{
+	if _, _, err := c.NewWindow(ctx, sid, WindowSpec{Key: "demo/shell", Name: "shell", PaneSpec: PaneSpec{RemainOnExit: true,
 		Key: "demo/shell/1", Cwd: dir, Argv: []string{`printf '%s' 'hi;' > out2;`}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -435,12 +435,12 @@ func TestIntegrationPaneIdle(t *testing.T) {
 	ctx := ctxT(t)
 	dir := t.TempDir()
 	sid, _, sleepPane, err := c.NewSession(ctx, "demo", 0, 0, WindowSpec{Key: "demo/main", Name: "main",
-		PaneSpec: PaneSpec{Key: "demo/main/1", Cwd: dir, Argv: []string{"sleep", "60"}}})
+		PaneSpec: PaneSpec{RemainOnExit: true, Key: "demo/main/1", Cwd: dir, Argv: []string{"sleep", "60"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, shPane, err := c.NewWindow(ctx, sid, WindowSpec{Key: "demo/sh", Name: "sh",
-		PaneSpec: PaneSpec{Key: "demo/sh/1", Cwd: dir, Argv: []string{"sh", "-i"}}})
+		PaneSpec: PaneSpec{RemainOnExit: true, Key: "demo/sh/1", Cwd: dir, Argv: []string{"sh", "-i"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +474,7 @@ func TestIntegrationInstantExitKeepsMarkedDeadPane(t *testing.T) {
 		{[]string{"sh", "-c", "exit 3"}, 3},
 	}
 	spec := func(key string, argv []string) PaneSpec {
-		return PaneSpec{Key: key, Cwd: dir, Argv: argv}
+		return PaneSpec{RemainOnExit: true, Key: key, Cwd: dir, Argv: argv}
 	}
 	sid, _, firstPane, err := c.NewSession(ctx, "fast", 0, 0, WindowSpec{Key: "fast/s", Name: "s", PaneSpec: spec("fast/s/1", cases[0].argv)})
 	if err != nil {
@@ -536,13 +536,13 @@ func TestIntegrationInstantExitManyWindows(t *testing.T) {
 	c := testServer(t, true)
 	ctx := ctxT(t)
 	dir := t.TempDir()
-	sid, _, _, err := c.NewSession(ctx, "fast", 0, 0, WindowSpec{Key: "fast/s", Name: "s", PaneSpec: PaneSpec{Key: "fast/s/1", Cwd: dir, Argv: []string{"true"}}})
+	sid, _, _, err := c.NewSession(ctx, "fast", 0, 0, WindowSpec{Key: "fast/s", Name: "s", PaneSpec: PaneSpec{RemainOnExit: true, Key: "fast/s/1", Cwd: dir, Argv: []string{"true"}}})
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
 	for i := 0; i < 60; i++ {
 		key := fmt.Sprintf("fast/w%d", i)
-		if _, _, err := c.NewWindow(ctx, sid, WindowSpec{Key: key, Name: key[5:], PaneSpec: PaneSpec{Key: key + "/1", Cwd: dir, Argv: []string{"sh", "-c", "exit 3"}}}); err != nil {
+		if _, _, err := c.NewWindow(ctx, sid, WindowSpec{Key: key, Name: key[5:], PaneSpec: PaneSpec{RemainOnExit: true, Key: key + "/1", Cwd: dir, Argv: []string{"sh", "-c", "exit 3"}}}); err != nil {
 			t.Fatalf("window %d: %v", i, err)
 		}
 	}

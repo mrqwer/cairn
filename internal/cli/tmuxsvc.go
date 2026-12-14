@@ -1,13 +1,16 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/host"
 	"github.com/mrqwer/cairn/internal/inventory"
 	"github.com/mrqwer/cairn/internal/plan"
@@ -20,8 +23,78 @@ func newTmuxCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "tmux", Short: "Manage the tmux server integration"}
 	svc := &cobra.Command{Use: "service", Short: "Optional user service: tmux server plus restore on login"}
 	svc.AddCommand(newSvcInstallCmd(), newSvcUninstallCmd(), newSvcStatusCmd())
-	cmd.AddCommand(svc)
+	cmd.AddCommand(svc, newTmuxSyncEnvCmd())
 	return cmd
+}
+
+// sessionEnvRunner reads the systemd user manager's environment (a seam
+// for tests).
+var sessionEnvRunner execx.Runner = execx.OSRunner{}
+
+// syncSessionEnv copies the display variables of the user session
+// (workspace.SessionEnv) into this process, so a tmux server it starts
+// inherits them, and, when serverUp, into the server's global environment.
+// It returns the names set.
+func syncSessionEnv(ctx context.Context, drv wsDriver, serverUp bool) ([]string, error) {
+	env := workspace.SessionEnv(ctx, sessionEnvRunner, os.LookupEnv)
+	var names []string
+	for _, k := range workspace.SessionEnvVars {
+		v, ok := env[k]
+		if !ok {
+			continue
+		}
+		_ = os.Setenv(k, v)
+		if serverUp {
+			if err := drv.SetEnvironment(ctx, k, v); err != nil {
+				return names, err
+			}
+		}
+		names = append(names, k)
+	}
+	return names, nil
+}
+
+func newTmuxSyncEnvCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "sync-env",
+		Short: "Copy the graphical session's display variables into the tmux server (clipboard in panes)",
+		Long: "Copy WAYLAND_DISPLAY, DISPLAY, XDG_SESSION_TYPE, XDG_CURRENT_DESKTOP and\n" +
+			"HYPRLAND_INSTANCE_SIGNATURE, those set in the systemd user manager (else in this\n" +
+			"process), into the tmux server's global environment. Panes created afterwards get\n" +
+			"them. cairn-tmux.service runs it at start; cairn up does it too.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			drv, err := newDriver(socketName(cmd))
+			if err != nil {
+				return err
+			}
+			names, err := syncSessionEnv(ctxOf(cmd), drv, true)
+			if err != nil {
+				return err
+			}
+			if len(names) == 0 {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "no display variables are set; nothing copied")
+				return nil
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "set %s\n", strings.Join(names, " "))
+			return nil
+		},
+	}
+}
+
+// graphicalSession reports whether the user session has an active
+// graphical-session.target (a desktop session is logged in).
+func graphicalSession(ctx context.Context) bool {
+	out, err := hostRunner.Run(ctx, "systemctl", "--user", "list-units", "--type=target", "--state=active", "--plain", "--no-legend")
+	if err != nil {
+		return false
+	}
+	for _, l := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(l); len(f) > 0 && f[0] == "graphical-session.target" {
+			return true
+		}
+	}
+	return false
 }
 
 // svcState is the user-side environment of the tmux service commands.
@@ -64,24 +137,25 @@ func (s *svcState) render(w io.Writer, p plan.Plan, title string) {
 	_, _ = fmt.Fprintln(w, "nothing to do")
 }
 
-// applyPlan shows p, confirms unless yes, then applies it user-side.
-func (s *svcState) applyPlan(cmd *cobra.Command, p plan.Plan, title string, yes, force bool) error {
+// applyPlan shows p, confirms unless yes, then applies it user-side;
+// applied is false when there was nothing to do or the user declined.
+func (s *svcState) applyPlan(cmd *cobra.Command, p plan.Plan, title string, yes, force bool) (applied bool, err error) {
 	out := cmd.OutOrStdout()
 	s.render(out, p, title)
 	if len(p.Pending()) == 0 {
-		return nil
+		return false, nil
 	}
 	if !yes {
 		ok, err := confirm(ctxOf(cmd), cmd.InOrStdin(), out)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if !ok {
 			_, _ = fmt.Fprintln(out, "aborted, nothing changed")
-			return nil
+			return false, nil
 		}
 	}
-	return plan.Apply(ctxOf(cmd), p, s.env, plan.Options{UserOnly: true, Force: force})
+	return true, plan.Apply(ctxOf(cmd), p, s.env, plan.Options{UserOnly: true, Force: force})
 }
 
 // recordedSocket is the socket of the installed, cairn-managed unit.
@@ -139,7 +213,7 @@ installing it beside a running server is harmless.`,
 			if err != nil {
 				return err
 			}
-			p := plan.Resolve(workspace.ServiceActions(self, socket, s.unitDir), wsRoot, s.inv)
+			p := plan.Resolve(workspace.ServiceActions(self, socket, s.unitDir, graphicalSession(ctxOf(cmd))), wsRoot, s.inv)
 			switch old, recorded, known := s.recordedSocket(); {
 			case recorded && !known:
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "replaces the recorded units whose socket is unknown (%s is missing or unreadable); the new units run %s\n",
@@ -153,10 +227,11 @@ installing it beside a running server is harmless.`,
 					return fmt.Errorf("existing units were installed for socket %s; re-run with --force or without --yes to replace them", socketLabel(old))
 				}
 			}
-			if err := s.applyPlan(cmd, p, "tmux user service", yes, force); err != nil {
+			applied, err := s.applyPlan(cmd, p, "tmux user service", yes, force)
+			if err != nil {
 				return err
 			}
-			if len(p.Pending()) > 0 {
+			if applied {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "installed and enabled; it starts at your next login (nothing was started now)")
 			}
 			return nil
@@ -183,7 +258,8 @@ func newSvcUninstallCmd() *cobra.Command {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "nothing to uninstall")
 				return nil
 			}
-			return s.applyPlan(cmd, p, "remove tmux user service", yes, false)
+			_, err = s.applyPlan(cmd, p, "remove tmux user service", yes, false)
+			return err
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "apply without asking")

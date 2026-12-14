@@ -72,8 +72,8 @@ func Roots(c config.WIP, home string, projectRoots []string) []string {
 	return out
 }
 
-// ProjectRoots lists the workspace project roots; an unreadable workspace
-// gives none.
+// ProjectRoots lists the workspace project roots and their dirs; an
+// unreadable workspace gives none.
 func ProjectRoots(dirs xdg.Dirs) []string {
 	ps, _, err := workspace.Load(fsx.Root{Dir: "/"}, dirs)
 	if err != nil {
@@ -84,6 +84,7 @@ func ProjectRoots(dirs xdg.Dirs) []string {
 		if p.Root != "" {
 			roots = append(roots, p.Root)
 		}
+		roots = append(roots, p.Dirs...)
 	}
 	return roots
 }
