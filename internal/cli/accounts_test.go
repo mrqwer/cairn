@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -90,6 +91,12 @@ func TestAccountsAddLsRmUndo(t *testing.T) {
 	}
 	if lines["main"] != "yes" || lines["work"] != "no" {
 		t.Fatalf("logged in: %v\n%s", lines, out)
+	}
+	var rows []accountJSON
+	if err := json.Unmarshal([]byte(mustRun(t, "", "accounts", "ls", "--tool", "fake", "--json")), &rows); err != nil || len(rows) != 2 ||
+		rows[0].Name != "main" || !rows[0].LoggedIn || !rows[0].Default || rows[1].Name != "work" || rows[1].LoggedIn || rows[1].Default ||
+		rows[1].Projects == nil {
+		t.Fatalf("ls --json: %v %+v", err, rows)
 	}
 
 	// A running conversation on the account blocks rm.
@@ -480,5 +487,31 @@ func TestAgentsDoctorChecksAccounts(t *testing.T) {
 	mustRun(t, "", "undo")
 	if out := mustRun(t, "", "accounts", "add", "fake", "work2", "--no-login"); !strings.Contains(out, "reusing the existing directory") {
 		t.Fatalf("add over a leftover dir:\n%s", out)
+	}
+}
+
+// TestAccountsLoginWithoutTerminalOpensATmuxWindow: run by cairn web (no
+// terminal, not in tmux), the login goes to a new window of the owner's
+// tmux client; with no client it fails naming the terminal command.
+func TestAccountsLoginWithoutTerminalOpensATmuxWindow(t *testing.T) {
+	_, tool := accountsTestEnv(t)
+	t.Setenv("TMUX", "")
+	setAttachTTY(t, false)
+	mustRun(t, "", "accounts", "add", "fake", "work", "--no-login")
+	self := filepath.Join(t.TempDir(), "cairn")
+	writeFile(t, self, "x")
+	oldExe := exePath
+	t.Cleanup(func() { exePath = oldExe })
+	exePath = func() (string, error) { return self, nil }
+	h := setHandoff(t, "/dev/pts/4")
+	out := mustRun(t, "", "accounts", "login", "fake", "work")
+	if len(h.calls) != 1 || !strings.HasPrefix(h.calls[0], "window $9 login work ") || !strings.HasSuffix(h.calls[0], " accounts login fake work") ||
+		!strings.Contains(out, `opened in tmux window "login work"`) || toolLog(t, tool) != "" {
+		t.Fatalf("calls %v\n%s", h.calls, out)
+	}
+	setHandoff(t, "")
+	_, errOut, err := runSplit(t, "accounts", "login", "fake", "work")
+	if err == nil || !strings.Contains(errOut, "run: cairn accounts login fake work") {
+		t.Fatalf("no client: %v\n%s", err, errOut)
 	}
 }
