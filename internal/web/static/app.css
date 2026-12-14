@@ -216,6 +216,7 @@ tr.row:hover .ic.tool,tr.row.cur .ic.tool,.pitem.on>.ic.tool,.btn:hover .ic.tool
 
 /* rail */
 .rail{grid-area:rail;display:flex;flex-direction:column;gap:2px;background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:var(--s3) 10px;user-select:none}
+.rail{scrollbar-color:transparent transparent}.rail:hover{scrollbar-color:var(--line) transparent}
 .rail h4{margin:var(--s4) 10px var(--s1);font-size:var(--fs-over);font-weight:650;text-transform:uppercase;letter-spacing:.08em;color:var(--faint)}
 .ritem{position:relative;display:flex;align-items:center;gap:var(--s3);min-height:var(--ritem);padding:0 10px;border-radius:var(--r);color:var(--fg);text-decoration:none;
   font-size:var(--fs-body);flex:none;transition:background var(--d-fast) var(--ease),color var(--d-fast) var(--ease)}
