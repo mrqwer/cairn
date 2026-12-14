@@ -148,6 +148,11 @@ type ConvJSON struct {
 	ForkedFrom     string    `json:"forked_from,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 	LastActivityAt time.Time `json:"last_activity_at"`
+	// Title is the first user prompt (one line, at most 60 characters) and
+	// LastActive the transcript's modification time; both are omitted when
+	// no transcript is found.
+	Title      string     `json:"title,omitempty"`
+	LastActive *time.Time `json:"last_active,omitempty"`
 }
 
 // Conversations is agents ls --json: the records f selects ([] when none).
@@ -167,6 +172,7 @@ func Conversations(e Env, f conv.Filter) ([]ConvJSON, error) {
 			}
 		}
 	}
+	titles := ConvTitles(e, cs)
 	rows := make([]ConvJSON, 0, len(cs))
 	for _, c := range cs {
 		// Records are written by hooks and tools: their free text leaves
@@ -179,6 +185,9 @@ func Conversations(e Env, f conv.Filter) ([]ConvJSON, error) {
 			NativeID: ui.SafeLine(c.NativeID), Project: ui.SafeLine(c.Project), Task: c.Task, State: ui.SafeLine(c.State), Tags: tags,
 			Pane: ui.SafeLine(c.Pane), Profile: ui.SafeLine(c.Profile), Risk: c.Risk,
 			Archived: c.ArchivedAt != nil || c.State == conv.StateArchived, ForkedFrom: c.ForkedFrom, CreatedAt: c.CreatedAt, LastActivityAt: c.LastActivityAt})
+		if ti, ok := titles[c.ID]; ok {
+			rows[len(rows)-1].Title, rows[len(rows)-1].LastActive = ti.Title, &ti.LastActive
+		}
 	}
 	return rows, nil
 }

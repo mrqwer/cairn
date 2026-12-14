@@ -10,6 +10,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents/adapter"
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/agents/index"
 	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/capture"
 	"github.com/mrqwer/cairn/internal/config"
@@ -101,6 +102,9 @@ type TasksData struct {
 	SnapErr  error
 	// AccountTools are the tools with accounts (the switch key).
 	AccountTools map[string]bool
+	// Titles are the title and transcript time of each conversation whose
+	// transcript is found (ConvTitles); see Label and LastActive.
+	Titles map[string]index.TitleInfo
 }
 
 // ErrTmuxUnavailable wraps a tmux client that could not be made (tmux is
@@ -206,6 +210,7 @@ func (s realSource) Tasks(ctx context.Context) (TasksData, error) {
 	for _, c := range cs {
 		d.States[c.ID] = convState(st, c)
 	}
+	d.Titles = ConvTitles(s.e, cs)
 	_, snap, err := s.snapshot(ctx)
 	if cancelled(err) {
 		return TasksData{}, err

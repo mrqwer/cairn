@@ -631,17 +631,31 @@ func newAgentsCmd() *cobra.Command {
 	return cmd
 }
 
-// projectOfDir is the active project whose root contains dir (the deepest).
+// projectOfDir is the project whose root or one of its dirs contains dir;
+// the deepest such path wins, and on equal depth a root beats another
+// project's dir.
 func projectOfDir(ws *wsState, dir string) (workspace.Project, bool) {
+	return projectOfDirIn(ws, dir, workspace.Project.Paths)
+}
+
+// projectOfDirIn is projectOfDir over the paths of each project that
+// paths gives, the root first.
+func projectOfDirIn(ws *wsState, dir string, paths func(workspace.Project) []string) (workspace.Project, bool) {
 	var best workspace.Project
-	found := false
+	bestScore, found := -1, false
 	for _, p := range ws.Projects {
-		rel, err := filepath.Rel(p.Root, dir)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
-			continue
-		}
-		if !found || len(p.Root) > len(best.Root) {
-			best, found = p, true
+		for i, c := range paths(p) {
+			rel, err := filepath.Rel(c, dir)
+			if c == "" || err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+				continue
+			}
+			score := 2 * len(filepath.Clean(c))
+			if i == 0 {
+				score++
+			}
+			if score > bestScore {
+				best, bestScore, found = p, score, true
+			}
 		}
 	}
 	return best, found
@@ -675,6 +689,7 @@ func newAgentsNewCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			manual := project != "" // an explicit project is never re-derived
 			var tk task.Task
 			if taskRef != "" {
 				ts, err := view.LoadTasks(envFor(e.dirs), cmd.ErrOrStderr())
@@ -726,7 +741,7 @@ func newAgentsNewCmd() *cobra.Command {
 				return err
 			}
 			t := time.Now().UTC()
-			c := conv.Conversation{ID: conv.NewID(t, nil), Tool: a.Name, Account: acct, Name: name, Project: p.ID, Task: tk.ID,
+			c := conv.Conversation{ID: conv.NewID(t, nil), Tool: a.Name, Account: acct, Name: name, Project: p.ID, ProjectManual: manual, Task: tk.ID,
 				Cwd: cwd, Profile: profileName, Risk: len(setup.risky) > 0, State: conv.StateStarting, CreatedAt: t, LastActivityAt: t}
 			if tk.ID != "" {
 				c.Worktree, c.Branch = tk.Repos[0].Worktree, tk.Repos[0].Branch
@@ -833,9 +848,19 @@ func newAgentsResumeCmd() *cobra.Command {
 					// Attach: the conversation now belongs to the project.
 					if c, err = e.store.Update(c.ID, func(r *conv.Conversation) error {
 						r.Project, r.Cwd = p.ID, dir
+						r.ProjectManual = r.ProjectManual || cwdFlag != ""
 						return nil
 					}); err != nil {
 						return err
+					}
+					// An overlay that holds a project (an import moved it)
+					// would hide the attach.
+					if b, ok, err := e.store.ReadCurated(c.ID); err == nil && ok {
+						var cu conv.Curated
+						if cu.Decode(b) == nil && cu.Project != nil {
+							cu.Project = &p.ID
+							_ = e.store.WriteCurated(c.ID, cu)
+						}
 					}
 				} else {
 					here = dir // this resume only; the record keeps its directory
@@ -956,15 +981,21 @@ func resumeHere(cmd *cobra.Command, e *agentsEnv, c conv.Conversation, dir strin
 
 func newAgentsLsCmd() *cobra.Command {
 	var f conv.Filter
-	var asJSON bool
+	var asJSON, all, ids bool
 	cmd := &cobra.Command{
 		Use:   "ls",
-		Short: "List conversations",
-		Args:  cobra.NoArgs,
+		Short: "List conversations, newest first",
+		Long: "Lists conversations newest first (by the transcript's time): name or else the first prompt,\n" +
+			"tool, project, state and age. Archived conversations and those without a user prompt are\n" +
+			"hidden unless --all; --ids adds the id column. --json lists the records in id order.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			e, err := loadAgents()
 			if err != nil {
 				return err
+			}
+			if all {
+				f.Archived = true
 			}
 			out := cmd.OutOrStdout()
 			if asJSON {
@@ -978,18 +1009,39 @@ func newAgentsLsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if len(cs) == 0 {
+			titles := view.ConvTitles(envFor(e.dirs), cs)
+			at := func(c conv.Conversation) time.Time {
+				if ti, ok := titles[c.ID]; ok {
+					return ti.LastActive
+				}
+				return c.LastActivityAt
+			}
+			shown := cs[:0]
+			for _, c := range cs {
+				if all || !titles[c.ID].NoPrompt || liveState(c.State) {
+					shown = append(shown, c)
+				}
+			}
+			sort.SliceStable(shown, func(i, j int) bool { return at(shown[i]).After(at(shown[j])) })
+			if len(shown) == 0 {
 				_, _ = fmt.Fprintln(out, "no conversations")
 				return nil
 			}
 			st, styled := styleFor(out)
-			head := fmt.Sprintf("  %s %s %s %s %s %s %s", ui.Pad("ID", 26), ui.Pad("NAME", 28), ui.Pad("TOOL", 8),
-				ui.Pad("ACCOUNT", 10), ui.Pad("PROJECT", 14), ui.Pad("STATE", 9), "TAGS")
+			idCol := func(s string) string {
+				if ids {
+					return ui.Pad(s, 26) + " "
+				}
+				return ""
+			}
+			head := fmt.Sprintf("  %s%s %s %s %s %s", idCol("ID"), ui.Pad("NAME", 40), ui.Pad("TOOL", 8),
+				ui.Pad("PROJECT", 14), ui.Pad("STATE", 9), "AGE")
 			if styled {
 				head = st.Dim(head)
 			}
 			_, _ = fmt.Fprintln(out, head)
-			for _, c := range cs {
+			now := time.Now()
+			for _, c := range shown {
 				state := c.State
 				if c.ArchivedAt != nil {
 					state = conv.StateArchived
@@ -998,8 +1050,19 @@ func newAgentsLsCmd() *cobra.Command {
 				if styled && c.Risk {
 					badge = st.Yellow(badge)
 				}
-				_, _ = fmt.Fprintf(out, "%s %s %s %s %s %s %s %s\n", badge, ui.Pad(c.ID, 26), ui.Pad(ui.SafeLine(c.Name), 28), ui.Pad(ui.SafeLine(c.Tool), 8),
-					ui.Pad(ui.SafeLine(accountOf(c)), 10), ui.Pad(ui.SafeLine(c.Project), 14), ui.Pad(state, 9), ui.SafeLine(strings.Join(c.Tags, ",")))
+				name := ui.SafeLine(c.Name)
+				if name == "" {
+					name = titles[c.ID].Title
+				}
+				if name == "" {
+					name = c.ID
+				}
+				age := "-"
+				if t := at(c); !t.IsZero() {
+					age = view.Age(now.Sub(t))
+				}
+				_, _ = fmt.Fprintf(out, "%s %s%s %s %s %s %s\n", badge, idCol(c.ID), ui.Pad(ui.Truncate(name, 40), 40), ui.Pad(ui.SafeLine(c.Tool), 8),
+					ui.Pad(ui.SafeLine(c.Project), 14), ui.Pad(state, 9), age)
 			}
 			return nil
 		},
@@ -1011,8 +1074,20 @@ func newAgentsLsCmd() *cobra.Command {
 	fl.StringVar(&f.State, "state", "", "only this state")
 	fl.StringVar(&f.Tag, "tag", "", "only conversations with this tag")
 	fl.BoolVar(&f.Archived, "archived", false, "include archived conversations")
+	fl.BoolVar(&all, "all", false, "include archived conversations and those without a user prompt")
+	fl.BoolVar(&ids, "ids", false, "show the id column")
 	fl.BoolVar(&asJSON, "json", false, "machine-readable output")
 	return cmd
+}
+
+// liveState reports whether a conversation in state s has a running or
+// queued tool: it is listed even before its first prompt.
+func liveState(s string) bool {
+	switch s {
+	case conv.StateStarting, conv.StateWorking, conv.StateWaiting, conv.StateQueued:
+		return true
+	}
+	return false
 }
 
 // locateTranscript is the transcript file of c: its transcript_ref, else

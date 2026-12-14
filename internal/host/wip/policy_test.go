@@ -1,6 +1,7 @@
 package wip
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/inventory"
 	"github.com/mrqwer/cairn/internal/plan"
+	"github.com/mrqwer/cairn/internal/xdg"
 )
 
 func wipCfg() config.WIP {
@@ -56,5 +58,20 @@ func TestRootsDefaultToProjects(t *testing.T) {
 	}
 	if got := Roots(config.WIP{}, "/home/u", nil); len(got) != 0 {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestProjectRootsIncludeDirs(t *testing.T) {
+	dir := t.TempDir()
+	dirs := xdg.Dirs{Config: filepath.Join(dir, "cfg"), Home: "/home/u"}
+	if err := os.MkdirAll(filepath.Join(dirs.Config, "projects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pt := "id = \"api\"\nroot = \"/w/api\"\ndirs = [\"../front\", \"~/docs\"]\n\n[[windows]]\nkey = \"main\"\n"
+	if err := os.WriteFile(filepath.Join(dirs.Config, "projects", "api.toml"), []byte(pt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ProjectRoots(dirs), []string{"/w/api", "/w/front", "/home/u/docs"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("roots %q, want %q", got, want)
 	}
 }

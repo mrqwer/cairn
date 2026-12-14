@@ -8,6 +8,10 @@ probe_flags = [["agy", "--help"]]
 # Launch discovery: agy records the newest conversation of each directory.
 state_file = "~/.gemini/antigravity-cli/cache/last_conversations.json"
 
+# Each extra directory of the project (dirs in its config) is passed with
+# this, after the profile flags.
+add_dir = ["--add-dir", "{dir}"]
+
 [capabilities]
 resume_by_id = true
 hooks = "none"

@@ -87,6 +87,9 @@ func whichOf(path string) (whichJSON, error) {
 		for j := range p.Worktrees {
 			p.Worktrees[j] = resolvePath(p.Worktrees[j])
 		}
+		for j := range p.Dirs {
+			p.Dirs[j] = resolvePath(p.Dirs[j])
+		}
 		ps = append(ps, p)
 	}
 	p, ok := knowledge.ProjectOfDir(ps, w.Path)
@@ -94,7 +97,7 @@ func whichOf(path string) (whichJSON, error) {
 		return w, nil
 	}
 	w.Project = p.ID
-	for _, c := range append([]string{p.Root}, p.Worktrees...) {
+	for _, c := range append(append([]string{p.Root}, p.Dirs...), p.Worktrees...) {
 		if rel, ok := within(c, w.Path); ok && len(c) > len(w.Root) {
 			w.Root, w.Rel = c, rel
 		}

@@ -51,15 +51,18 @@ func fileContent(t *testing.T, acts []plan.Action, base string) []byte {
 }
 
 func TestServiceGolden(t *testing.T) {
-	for _, tc := range []struct{ name, socket string }{{"default", ""}, {"socket", "work"}} {
-		acts := ServiceActions(testSelf, tc.socket, testUnitDir)
+	for _, tc := range []struct {
+		name, socket string
+		graphical    bool
+	}{{"default", "", false}, {"socket", "work", false}, {"graphical", "", true}} {
+		acts := ServiceActions(testSelf, tc.socket, testUnitDir, tc.graphical)
 		golden(t, "cairn-tmux."+tc.name+".service.golden", fileContent(t, acts, "cairn-tmux.service"))
 		golden(t, "cairn-up."+tc.name+".service.golden", fileContent(t, acts, "cairn-up.service"))
 	}
 }
 
 func TestServiceActionsShape(t *testing.T) {
-	acts := ServiceActions(testSelf, "", testUnitDir)
+	acts := ServiceActions(testSelf, "", testUnitDir, false)
 	var enables []string
 	reload := -1
 	for i, a := range acts {
@@ -86,11 +89,17 @@ func TestServiceActionsShape(t *testing.T) {
 	if len(enables) != 2 || enables[0] != "cairn-tmux.service" || enables[1] != "cairn-up.service" || reload < 0 {
 		t.Errorf("enables %v reload %d", enables, reload)
 	}
+	// A reinstall that moves the units to another target re-enables them,
+	// so no stale default.target link starts them early.
+	if n := len(acts); n < 2 || strings.Join(acts[n-1].Cmd, " ") != "systemctl --user reenable cairn-up.service" ||
+		strings.Join(acts[n-2].Cmd, " ") != "systemctl --user reenable cairn-tmux.service" {
+		t.Errorf("last actions %+v %+v", acts[n-2], acts[n-1])
+	}
 	def := string(fileContent(t, acts, "cairn-tmux.service"))
 	if strings.Contains(def, "-L") || strings.Contains(def, "ExecStop") {
 		t.Error("default socket must not pass -L nor kill the default server")
 	}
-	sock := string(fileContent(t, ServiceActions(testSelf, "work", testUnitDir), "cairn-tmux.service"))
+	sock := string(fileContent(t, ServiceActions(testSelf, "work", testUnitDir, false), "cairn-tmux.service"))
 	if !strings.Contains(sock, "ExecStop=/usr/bin/env tmux -L work kill-server") {
 		t.Error("explicit socket keeps kill-server")
 	}
@@ -98,7 +107,7 @@ func TestServiceActionsShape(t *testing.T) {
 
 func TestServiceTmuxUnitStartIsIdempotentAndLoadsUserConfig(t *testing.T) {
 	for _, sock := range []string{"", "work"} {
-		unit := string(fileContent(t, ServiceActions(testSelf, sock, testUnitDir), "cairn-tmux.service"))
+		unit := string(fileContent(t, ServiceActions(testSelf, sock, testUnitDir, false), "cairn-tmux.service"))
 		if strings.Contains(unit, "-f ") || strings.Contains(unit, "/dev/null new-session") {
 			t.Errorf("socket %q: the user's tmux.conf must load, no -f:\n%s", sock, unit)
 		}
@@ -121,14 +130,37 @@ func TestServiceTmuxUnitStartIsIdempotentAndLoadsUserConfig(t *testing.T) {
 	}
 }
 
+// In a graphical session the units start after it (its environment is in
+// the user manager by then) and are wanted by it; the tmux unit copies the
+// display variables into the server.
+func TestServiceGraphicalTarget(t *testing.T) {
+	for _, g := range []bool{false, true} {
+		acts := ServiceActions(testSelf, "work", testUnitDir, g)
+		tm, up := string(fileContent(t, acts, "cairn-tmux.service")), string(fileContent(t, acts, "cairn-up.service"))
+		target := "default.target"
+		if g {
+			target = "graphical-session.target"
+		}
+		if !strings.Contains(tm, "WantedBy="+target+"\n") || strings.Contains(tm, "After=graphical-session.target\n") != g {
+			t.Errorf("graphical %v:\n%s", g, tm)
+		}
+		if !strings.Contains(up, "WantedBy="+target+"\n") || strings.Contains(up, "After=cairn-tmux.service graphical-session.target\n") != g {
+			t.Errorf("graphical %v:\n%s", g, up)
+		}
+		if !strings.Contains(tm, "ExecStartPost=-"+testSelf+" tmux sync-env --socket work\n") {
+			t.Errorf("no env sync:\n%s", tm)
+		}
+	}
+}
+
 func TestServiceRejectsUnsafeInput(t *testing.T) {
 	for _, self := range []string{"/opt/my cairn/cairn", "/opt/c%h/cairn", "/o/c\"x", "/o/$x", "/o/a;b", "/o/`x`", "/o/a'b", "/o/a\\b", "relative/cairn", ""} {
-		if CheckServiceInput(self, "") == nil || ServiceActions(self, "", testUnitDir) != nil {
+		if CheckServiceInput(self, "") == nil || ServiceActions(self, "", testUnitDir, false) != nil {
 			t.Errorf("self %q accepted", self)
 		}
 	}
 	for _, sock := range []string{"a b", "a%b", "a/b", "$x", "a;b", ".", "..", "-x", ".hidden"} {
-		if CheckServiceInput(testSelf, sock) == nil || ServiceActions(testSelf, sock, testUnitDir) != nil {
+		if CheckServiceInput(testSelf, sock) == nil || ServiceActions(testSelf, sock, testUnitDir, false) != nil {
 			t.Errorf("socket %q accepted", sock)
 		}
 	}
@@ -179,7 +211,7 @@ func TestServiceSocketErrorWording(t *testing.T) {
 
 func TestRecordedSocket(t *testing.T) {
 	for _, sock := range []string{"", "work"} {
-		acts := ServiceActions(testSelf, sock, testUnitDir)
+		acts := ServiceActions(testSelf, sock, testUnitDir, false)
 		got := RecordedSocket(fileContent(t, acts, "cairn-tmux.service"))
 		if got != sock {
 			t.Errorf("RecordedSocket(%q unit) = %q", sock, got)

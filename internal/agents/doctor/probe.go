@@ -414,6 +414,7 @@ func (p *prober) usedFlags() []string {
 	for _, n := range sortedKeys(p.a.ProfileFlags) {
 		addFrom(p.a.ProfileFlags[n], 0)
 	}
+	addFrom(p.a.AddDir, 0)
 	return flags
 }
 

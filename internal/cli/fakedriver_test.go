@@ -158,6 +158,11 @@ func (f *fakeDriver) SplitPane(_ context.Context, target, dir string, percent in
 	return "", fmt.Errorf("no pane %s", target)
 }
 
+func (f *fakeDriver) SetEnvironment(_ context.Context, name, value string) error {
+	f.rec("SetEnvironment %s %s", name, value)
+	return nil
+}
+
 func (f *fakeDriver) SelectLayout(_ context.Context, windowID, _ string) error {
 	f.rec("SelectLayout %s", windowID)
 	return nil

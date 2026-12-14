@@ -93,7 +93,7 @@ fork = ["`+tool+`", "fork", "{id}", "{new_id}"]
 		t.Fatalf("the first watch notified: %s", b)
 	}
 	id := ""
-	for _, l := range strings.Split(e.cairn("agents", "ls"), "\n") {
+	for _, l := range strings.Split(e.cairn("agents", "ls", "--ids"), "\n") {
 		if f := strings.Fields(l); len(f) > 2 && f[1] == "three" {
 			id = f[0]
 		}

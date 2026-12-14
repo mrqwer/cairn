@@ -106,6 +106,8 @@ func RootKey(resolved string) string {
 type Project struct {
 	ID, Root  string
 	Worktrees []string
+	// Dirs are the project's extra directories (workspace dirs).
+	Dirs []string
 }
 
 func contains(root, dir string) bool {
@@ -116,15 +118,20 @@ func contains(root, dir string) bool {
 	return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
 }
 
-// ProjectOfDir is the project whose root or task worktree contains dir; the
-// longest such path wins.
+// ProjectOfDir is the project whose root, dir or task worktree contains
+// dir; the longest such path wins, and on equal length a root beats
+// another project's dir or worktree.
 func ProjectOfDir(ps []Project, dir string) (Project, bool) {
 	var best Project
-	bestLen, found := -1, false
+	bestScore, found := -1, false
 	for _, p := range ps {
-		for _, c := range append([]string{p.Root}, p.Worktrees...) {
-			if contains(c, dir) && len(filepath.Clean(c)) > bestLen {
-				best, bestLen, found = p, len(filepath.Clean(c)), true
+		for i, c := range append(append([]string{p.Root}, p.Dirs...), p.Worktrees...) {
+			score := 2 * len(filepath.Clean(c))
+			if i == 0 {
+				score++
+			}
+			if contains(c, dir) && score > bestScore {
+				best, bestScore, found = p, score, true
 			}
 		}
 	}

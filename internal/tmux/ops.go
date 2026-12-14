@@ -10,8 +10,8 @@ import (
 )
 
 // PaneSpec describes a pane to create. Argv of length 1 runs as a shell
-// string; longer argv runs directly without a shell. Panes with Argv (or with
-// RemainOnExit) keep their dead pane when the program exits.
+// string; longer argv runs directly without a shell. Panes with RemainOnExit
+// keep their dead pane when the program exits.
 type PaneSpec struct {
 	Key, Cwd string
 	// Agent is the conversation id of an agent pane, set as @cairn_agent:
@@ -113,7 +113,8 @@ func paneArgs(p PaneSpec) []string {
 // window) away before remain-on-exit and the markers are set, which made
 // apply fail with "no such pane". Created as the default shell, the pane
 // survives until it is configured; respawn-pane -k then replaces the shell
-// with the command, and the dead pane stays (remain-on-exit) when it exits.
+// with the command, and the dead pane stays when it exits if the spec asks
+// for remain-on-exit.
 func (c Client) startCommand(ctx context.Context, id string, p PaneSpec) error {
 	if len(p.Argv) == 0 {
 		return nil
@@ -138,7 +139,7 @@ func ids(out string, n int) ([]string, error) {
 // remainOnExit keeps the pane after its program exits; it runs right after
 // the pane is created, before the command is started (see startCommand).
 func (c Client) remainOnExit(ctx context.Context, id string, p PaneSpec) error {
-	if len(p.Argv) == 0 && !p.RemainOnExit {
+	if !p.RemainOnExit {
 		return nil
 	}
 	return c.SetOption(ctx, "pane", id, "remain-on-exit", "on")
@@ -379,6 +380,12 @@ func (c Client) SetOption(ctx context.Context, scope, target, name, value string
 	}
 	args := append(append([]string{"set"}, flags...), "-t", target, name, escSemi(value))
 	return c.run(ctx, args...)
+}
+
+// SetEnvironment sets name to value in the server's global environment,
+// which panes created from now on inherit.
+func (c Client) SetEnvironment(ctx context.Context, name, value string) error {
+	return c.run(ctx, "set-environment", "-g", name, escSemi(value))
 }
 
 // UnsetOption removes an option at scope "session", "window" or "pane"

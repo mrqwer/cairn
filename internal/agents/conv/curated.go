@@ -23,6 +23,14 @@ type Curated struct {
 	ArchivedAt *time.Time `json:"archived_at,omitempty"`
 	// Removed hides the conversation; the record itself is kept.
 	Removed bool `json:"removed,omitempty"`
+	// Project, when set (even to ""), wins over the record's project: an
+	// import that re-derives projects writes it here so undo restores the
+	// old one.
+	Project *string `json:"project,omitempty"`
+	// NameImported is set when the name came from the old session
+	// registry: a later import does not name it again (a name the owner
+	// cleared stays cleared).
+	NameImported bool `json:"name_imported,omitempty"`
 }
 
 // CuratedOf returns the curated fields of c.
@@ -32,6 +40,9 @@ func CuratedOf(c Conversation) Curated {
 
 func (cu Curated) apply(c *Conversation) {
 	c.Name, c.Purpose, c.Tags, c.ArchivedAt = cu.Name, cu.Purpose, append([]string(nil), cu.Tags...), cu.ArchivedAt
+	if cu.Project != nil {
+		c.Project = *cu.Project
+	}
 }
 
 // Encode renders the overlay file content.

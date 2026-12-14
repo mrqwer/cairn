@@ -169,9 +169,16 @@ func jsonFixture(t *testing.T) *jsonFix {
 	putLive(t, s, conv.Conversation{ID: jsonConvArchived, Tool: "codex", NativeID: nativeUUID(3), Name: "spike",
 		Project: "demo", Cwd: f.demo, State: conv.StateStopped, LastActivityAt: arch, CreatedAt: arch.Add(-time.Hour),
 		ArchivedAt: &arch}, false)
-	writeClaudeTranscript(t, dir, nativeUUID(1), f.demo, jsonT0.Add(-time.Hour), "fix the login flow", "the session cookie expires early")
-	writeClaudeTranscript(t, dir, nativeUUID(2), f.demo, jsonT0.Add(-2*time.Hour), "write the docs", "docs written")
-	writeClaudeTranscript(t, dir, nativeUUID(4), filepath.Join(f.demo, "sub"), jsonT0.Add(-3*time.Hour), "an old login question", "answered")
+	for _, p := range []string{
+		writeClaudeTranscript(t, dir, nativeUUID(1), f.demo, jsonT0.Add(-time.Hour), "fix the login flow", "the session cookie expires early"),
+		writeClaudeTranscript(t, dir, nativeUUID(2), f.demo, jsonT0.Add(-2*time.Hour), "write the docs", "docs written"),
+		writeClaudeTranscript(t, dir, nativeUUID(4), filepath.Join(f.demo, "sub"), jsonT0.Add(-3*time.Hour), "an old login question", "answered"),
+	} {
+		// The transcript time is the last activity agents ls shows.
+		if err := os.Chtimes(p, jsonT0, jsonT0); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	writeFile(t, filepath.Join(dir, "config/cairn/agents/profiles.toml"),
 		"[profiles.careful]\nmodel = \"opus\"\neffort = \"high\"\n\n[profiles.yolo]\npermission_mode = \"bypassPermissions\"\n")

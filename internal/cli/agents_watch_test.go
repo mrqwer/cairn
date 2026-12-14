@@ -211,6 +211,18 @@ func TestWatchInstallUninstall(t *testing.T) {
 	}
 }
 
+func TestWatchInstallDeclined(t *testing.T) {
+	dir, r := svcEnv(t)
+	r.Responses["systemctl --user is-enabled cairn-agents-watch.service"] = execx.Response{Out: []byte("disabled\n")}
+	out := mustRun(t, "n\n", "agents", "watch", "install")
+	if _, err := os.Stat(filepath.Join(dir, "config/systemd/user/cairn-agents-watch.service")); err == nil {
+		t.Error("unit written despite decline")
+	}
+	if !strings.Contains(out, "aborted, nothing changed") || strings.Contains(out, "enabled:") {
+		t.Errorf("a declined install must say it aborted, not that it is enabled:\n%s", out)
+	}
+}
+
 func TestJumpSelectsPane(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
 	mustRun(t, "", "up")

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sort"
 	"strings"
@@ -189,7 +190,15 @@ func (e *agentsEnv) paneProfileArgs(out io.Writer) func(conv.Conversation, adapt
 		if risk != c.Risk {
 			_, _ = e.store.Update(c.ID, func(r *conv.Conversation) error { r.Risk = risk; return nil })
 		}
-		return ls.args, nil
+		var dirs []string
+		for _, d := range p.Dirs {
+			if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
+				_, _ = fmt.Fprintf(out, "note: project dir %s is missing; not passed to %s\n", ui.SafeLine(d), a.Name)
+				continue
+			}
+			dirs = append(dirs, d)
+		}
+		return append(ls.args, a.DirArgs(dirs)...), nil
 	}
 }
 

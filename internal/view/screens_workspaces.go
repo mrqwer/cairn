@@ -238,6 +238,9 @@ func projectDetail(ctx context.Context, src Source, d WorkspaceData, pr workspac
 	}
 	det := &Detail{Title: ui.SafeLine(pr.ID), Actions: projectActions(pr.ID, d.Ops, d.SnapErr == nil)}
 	det.Fields = []Field{{"State", st.Word}, {"Root", ui.SafeLine(pr.Root)}, {"Session", ui.SafeLine(pr.Session)}}
+	if len(pr.Dirs) > 0 {
+		det.Fields = append(det.Fields, Field{"Dirs", strings.Join(safeLines(pr.Dirs), ", ")})
+	}
 	var tabs []string
 	for _, w := range pr.Windows {
 		tabs = append(tabs, ui.SafeLine(w.Key))

@@ -42,6 +42,7 @@ type ctxKind int
 const (
 	ctxCommand ctxKind = iota // commands.*: every placeholder except {value}
 	ctxFlag                   // profile_flags.*: only {value}
+	ctxDir                    // add_dir: only {dir}
 )
 
 // checkPlaceholder is the single rule for one placeholder name in one element.
@@ -49,6 +50,11 @@ const (
 // fails as an unknown placeholder. Known limit, add a "{{" escape if needed.
 func checkPlaceholder(name, elem string, k ctxKind) error {
 	switch k {
+	case ctxDir:
+		if name == "dir" {
+			return nil
+		}
+		return fmt.Errorf("{%s} is not valid in add_dir (only {dir}), got %q", name, elem)
 	case ctxFlag:
 		if name == "value" {
 			return nil
@@ -148,6 +154,23 @@ func (a Adapter) ProfileArgs(settings map[string]string) (args, unsupported []st
 	return args, unsupported
 }
 
+// DirArgs renders add_dir once per directory, in order; nil without
+// add_dir or dirs.
+func (a Adapter) DirArgs(dirs []string) []string {
+	if len(a.AddDir) == 0 {
+		return nil
+	}
+	var out []string
+	for _, d := range dirs {
+		args, err := expand(a.AddDir, map[string]string{"dir": d}, nil, ctxDir)
+		if err != nil {
+			return nil // Validate refuses such an add_dir
+		}
+		out = append(out, args...)
+	}
+	return out
+}
+
 // Validate checks the adapter against the schema rules.
 func (a Adapter) Validate() []FieldError {
 	var errs []FieldError
@@ -230,6 +253,18 @@ func (a Adapter) Validate() []FieldError {
 			if err := checkElement(e, ctxFlag); err != nil {
 				add("profile_flags."+n, err.Error())
 			}
+		}
+	}
+	if len(a.AddDir) > 0 {
+		hasDir := false
+		for _, e := range a.AddDir {
+			if err := checkElement(e, ctxDir); err != nil {
+				add("add_dir", err.Error())
+			}
+			hasDir = hasDir || strings.Contains(e, "{dir}")
+		}
+		if !hasDir {
+			add("add_dir", "must contain {dir}")
 		}
 	}
 	errs = append(errs, a.validateProfile()...)

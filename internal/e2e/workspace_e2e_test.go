@@ -25,6 +25,9 @@ import (
 var (
 	binPath string
 	sockDir string
+	// fakeBin is first on the PATH of every cairn run here: its systemctl
+	// fails, so cairn up never reads the real user manager.
+	fakeBin string
 	sock    = fmt.Sprintf("cairn-e2e-%d", os.Getpid())
 )
 
@@ -42,6 +45,15 @@ func run(m *testing.M) int {
 	defer os.RemoveAll(dir)
 	sockDir = filepath.Join(dir, "tmux")
 	if err := os.MkdirAll(sockDir, 0o700); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fakeBin = filepath.Join(dir, "fakebin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(fakeBin, "systemctl"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil { //nolint:gosec // a fake command must be executable
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -97,7 +109,7 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) environ() []string {
 	return []string{
-		"PATH=" + os.Getenv("PATH"),
+		"PATH=" + fakeBin + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"HOME=" + e.home,
 		"XDG_CONFIG_HOME=" + filepath.Join(e.home, "config"),
 		"XDG_STATE_HOME=" + filepath.Join(e.home, "state"),

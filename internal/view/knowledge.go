@@ -39,7 +39,7 @@ func KnowledgeProjects(w *Workspace, root fsx.Root) []knowledge.Project {
 	idx := map[string]int{}
 	for _, p := range w.Projects {
 		idx[p.ID] = len(out)
-		out = append(out, knowledge.Project{ID: p.ID, Root: p.Root})
+		out = append(out, knowledge.Project{ID: p.ID, Root: p.Root, Dirs: append([]string(nil), p.Dirs...)})
 	}
 	if ts, _, err := task.Load(root, w.Dirs); err == nil {
 		for _, t := range ts {

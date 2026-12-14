@@ -285,8 +285,12 @@ func newAgentsWatchInstallCmd() *cobra.Command {
 				return err
 			}
 			p := plan.Resolve(watchUnitActions(self, s.unitDir), wsRoot, s.inv)
-			if err := s.applyPlan(cmd, p, "agent notifications user service", yes, force); err != nil {
+			applied, err := s.applyPlan(cmd, p, "agent notifications user service", yes, force)
+			if err != nil {
 				return err
+			}
+			if !applied && len(p.Pending()) > 0 {
+				return nil // declined
 			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "enabled: it starts at your next login, or now with: systemctl --user start %s\n", watchUnit)
 			return nil
@@ -313,7 +317,8 @@ func newAgentsWatchUninstallCmd() *cobra.Command {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "nothing to uninstall")
 				return nil
 			}
-			if err := s.applyPlan(cmd, p, "remove agent notifications user service", yes, false); err != nil {
+			applied, err := s.applyPlan(cmd, p, "remove agent notifications user service", yes, false)
+			if err != nil || !applied {
 				return err
 			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "stop a running watcher with: systemctl --user stop %s\n", watchUnit)

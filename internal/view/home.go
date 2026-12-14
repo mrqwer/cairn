@@ -107,25 +107,6 @@ func (h Home) KeepExtras(old *Home) Home {
 	return h
 }
 
-// ConvLabel is what a list shows for c: its name, else its purpose, else
-// the first line of its summary, else "<tool> conversation". Never the id.
-func ConvLabel(c conv.Conversation) string {
-	for _, s := range []string{c.Name, c.Purpose, firstLine(c.Summary)} {
-		if s = strings.TrimSpace(ui.SafeLine(s)); s != "" {
-			return s
-		}
-	}
-	if c.Tool != "" {
-		return ui.SafeLine(c.Tool) + " conversation"
-	}
-	return "conversation"
-}
-
-func firstLine(s string) string {
-	l, _, _ := strings.Cut(s, "\n")
-	return l
-}
-
 // ShortAge is an age as a list column shows it: "10s", "2m", "3h", "4d".
 func ShortAge(d time.Duration) string {
 	switch {
@@ -193,8 +174,8 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 				continue
 			}
 			_, _, bound := BindingOf(w.WS, c.ID)
-			convs[c.Project] = append(convs[c.Project], HomeConv{ID: c.ID, Label: ConvLabel(c), Tool: ui.SafeLine(c.Tool),
-				State: state, At: c.LastActivityAt, Live: LiveState(state), Bound: bound, Accounts: t.AccountTools[c.Tool]})
+			convs[c.Project] = append(convs[c.Project], HomeConv{ID: c.ID, Label: t.Label(c), Tool: ui.SafeLine(c.Tool),
+				State: state, At: t.LastActive(c), Live: LiveState(state), Bound: bound, Accounts: t.AccountTools[c.Tool]})
 			switch state {
 			case conv.StateWaiting:
 				h.Waiting++

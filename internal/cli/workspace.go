@@ -49,6 +49,7 @@ type wsDriver interface {
 	SocketPath(ctx context.Context) (string, error)
 	SwitchClientHere(ctx context.Context, sessionID, tmuxEnv, tmuxPane string) error
 	SelectPane(ctx context.Context, paneID string) error
+	SetEnvironment(ctx context.Context, name, value string) error
 }
 
 var errNoTmux = errors.New("tmux not found in PATH")
