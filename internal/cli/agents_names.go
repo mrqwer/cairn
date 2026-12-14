@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
@@ -147,12 +148,21 @@ func convPaths(p workspace.Project) []string {
 	out := p.Paths()
 	for _, w := range p.Windows {
 		for _, pn := range w.Panes {
-			if pn.Cwd != "" {
+			// A pane opened above the project (a "remote" shell in ~) says
+			// nothing about which project a conversation started there
+			// belongs to: only cwds that are not ancestors of the root count.
+			if pn.Cwd != "" && !isAncestorOrSelf(pn.Cwd, p.Root) {
 				out = append(out, pn.Cwd)
 			}
 		}
 	}
 	return out
+}
+
+// isAncestorOrSelf reports whether dir is path or one of its parents.
+func isAncestorOrSelf(dir, path string) bool {
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
 }
 
 // reassignable reports whether an import may re-derive the project of c
