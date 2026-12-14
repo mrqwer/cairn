@@ -123,10 +123,11 @@ function mark() {
   return s;
 }
 const TOOL_ICON = { claude: 'claude', codex: 'codex', agy: 'agy', antigravity: 'agy' };
-// toolMark is a tool's mark (an icon with the tool's own colour) and,
-// unless bare, its name.
+// toolMark is a tool's mark (a monochrome icon: the tools differ by its
+// shape) and, unless bare, its name.
+const toolIcon = (tool) => icon(TOOL_ICON[tool] || 'bot', 'tool');
 function toolMark(tool, bare) {
-  const ic = icon(TOOL_ICON[tool] || 'bot', 'tool t-' + (TOOL_ICON[tool] || 'other'));
+  const ic = toolIcon(tool);
   return bare ? h('span', { class: 'tm', 'data-tip': tool }, ic) : h('span', { class: 'tm' }, ic, h('span', {}, tool));
 }
 // The conversation states: an icon and a tone each (spec: shown with a
@@ -804,9 +805,9 @@ function shell() {
   RAIL = h('nav', { class: 'rail', 'aria-label': 'projects' });
   MAIN = h('main', { class: 'main' });
   DOCK = h('section', { class: 'dock', 'aria-label': 'commands' });
-  TOASTS = h('div', { class: 'toasts', 'aria-live': 'polite' });
+  // The toasts live in the Commands panel's bar: they cover nothing.
+  TOASTS = h('div', { class: 'toasts', 'aria-live': 'polite', onclick: (e) => e.stopPropagation() });
   replace(app, TOP, RAIL, MAIN, DOCK);
-  document.body.append(TOASTS);
   const density = iconBtn('rows', 'Compact rows', toggleDensity, '', 'density');
   replace(TOP, h('a', { class: 'brand', href: '#/', 'aria-label': 'cairn home' }, mark(), h('span', {}, 'cairn')), h('div', { class: 'strip' }), h('div', { class: 'grow' }),
     h('label', { class: 'search' }, icon('search'), FILTER, tip(h('span', { class: 'kbd' }, '/'), 'Filter as you type (/)')),
@@ -851,12 +852,10 @@ function renderTop() {
 function railItem(hash, ic, name, right, on) {
   return h('a', { class: 'ritem' + (on ? ' on' : ''), href: hash, 'aria-current': on ? 'page' : null }, ic, h('span', { class: 'name' }, name), right);
 }
-// avatar is a project's badge: its initial on a tinted square, with a dot
-// of its state.
+// avatar is a project's badge: its initial on a neutral square, with a
+// dot of its state.
 function avatar(id, tone, big) {
-  let n = 0;
-  for (const ch of id) n = (n * 31 + ch.charCodeAt(0)) >>> 0;
-  return h('span', { class: 'av h' + (n % 6) + (big ? ' lg' : ''), 'aria-hidden': 'true' }, (id[0] || '?').toUpperCase(), h('span', { class: 'dot ' + tone }));
+  return h('span', { class: 'av' + (big ? ' lg' : ''), 'aria-hidden': 'true' }, (id[0] || '?').toUpperCase(), h('span', { class: 'dot ' + tone }));
 }
 function railSig() {
   return JSON.stringify([viewKey(), S.data && S.data.projects.map((p) => [p.id, p.state.tone, p.convs.length]), S.data && S.data.convs.length,
@@ -885,8 +884,10 @@ function renderRail() {
   for (const p of d.projects) {
     const cs = p.convs.map(convOf).filter(Boolean);
     const nw = cs.filter((c) => !c.archived && c.state === 'waiting').length, nk = cs.filter((c) => !c.archived && c.state === 'working').length;
-    const badge = h('span', { class: 'badges' }, nw ? count(nw, 'warn', icon('bell'), nw + ' waiting') : null, nk ? count(nk, 'info', h('span', { class: 'spin xs' }), nk + ' working') : null);
-    items.push(tip(railItem('#/project/' + encodeURIComponent(p.id), avatar(p.id, p.state.tone), p.id, badge, r.view === 'project' && r.id === p.id), p.id + ' · ' + p.state.text));
+    const badge = nw || nk ? h('span', { class: 'badges' }, nw ? count(nw, 'warn', icon('bell'), nw + ' waiting') : null, nk ? count(nk, 'info', h('span', { class: 'spin xs' }), nk + ' working') : null) : null;
+    const it = railItem('#/project/' + encodeURIComponent(p.id), avatar(p.id, p.state.tone), p.id, badge, r.view === 'project' && r.id === p.id);
+    it.classList.add('pj');
+    items.push(tip(it, p.id + ' · ' + p.state.text));
   }
   const accts = (S.accounts && S.accounts.accounts) || [];
   const out = accts.filter((a) => !a.logged_in).length;
@@ -895,6 +896,7 @@ function renderRail() {
     h('a', { class: 'ritem', href: '#', onclick: (e) => { e.preventDefault(); act('doctor', {}); } }, icon('pulse'), h('span', { class: 'name' }, 'Doctor'), h('span', { class: 'kbd' }, 'g d')),
     h('a', { class: 'ritem', href: '/workspaces' }, icon('layers'), h('span', { class: 'name' }, 'Classic pages'), icon('link', 'sm muted')));
   replace(RAIL, items);
+  fades(RAIL);
 }
 
 // head is a page header: crumbs, the title (an icon or avatar first), a
@@ -935,8 +937,7 @@ function headOf() {
     const as = (S.accounts && S.accounts.accounts) || [];
     const tools = [...new Set(as.map((a) => a.tool))];
     const out = as.filter((a) => !a.logged_in).length;
-    return head('Accounts', icon('users', 'lead'), 'Accounts', [fact(as.length, 'accounts'), fact(tools.length, 'tools'), fact(as.length - out, 'logged in', as.length - out ? 'ok' : ''), out ? fact(out, 'logged out', 'warn') : null,
-      S.accounts && S.accounts.command ? h('span', { class: 'mono' }, '$ ' + S.accounts.command) : null], [btn('Add account', 'plus', '', addAccount, 'primary')]);
+    return head('Accounts', icon('users', 'lead'), 'Accounts', [fact(as.length, 'accounts'), fact(tools.length, 'tools'), fact(as.length - out, 'logged in', as.length - out ? 'ok' : ''), out ? fact(out, 'logged out', 'warn') : null], [btn('Add account', 'plus', '', addAccount, 'primary')]);
   }
   if (r.view === 'history') {
     return head('History', icon('history', 'lead'), 'History', [h('span', {}, 'every change cairn recorded; undo takes one back')], [btn('Undo last', 'undo', '', undoLast, 'danger')]);
@@ -948,7 +949,7 @@ function headOf() {
   [btn('Sync', 'sync', '', () => act('ws.up', {}), 'danger'), btn('Doctor', 'pulse', 'g d', () => act('doctor', {}))]);
 }
 function btn(label, ic, key, fn, cls) {
-  const b = h('button', { class: 'btn ' + (cls || ''), type: 'button', onclick: fn }, ic ? icon(ic, cls === 'tool' ? 'tool t-' + ic : '') : null, label, key ? h('span', { class: 'kbd' }, key) : null);
+  const b = h('button', { class: 'btn ' + (cls || ''), type: 'button', onclick: fn }, ic ? icon(ic, cls === 'tool' ? 'tool' : '') : null, label, key ? h('span', { class: 'kbd' }, key) : null);
   if (READONLY) b.disabled = true;
   return b;
 }
@@ -973,9 +974,9 @@ function columns() {
   const v = S.route.view;
   if (v === 'home') return homeCols().cols;
   if (S.route.tab === 'windows') return [['', 'g'], ['Window', 'name'], ['State', 'state', '160px']];
-  if (v === 'accounts') return [['', 'g'], ['Account', 'name', '200px'], ['Tool', 'tool', '120px'], ['Status', 'state', '180px'], ['Running', 'num', '96px'], ['Default for', 'projects']];
-  if (v === 'project') return [['', 'g'], ['', 'g'], ['Conversation', 'label'], ['Tool', 'tool', '112px'], ['State', 'state', '128px'], ['Age', 'age', '72px']];
-  return [['', 'g'], ['', 'g'], ['Conversation', 'label'], ['Tool', 'tool', '112px'], ['Project', 'project', '150px'], ['State', 'state', '128px'], ['Age', 'age', '72px']];
+  if (v === 'accounts') return [['', 'g'], ['Account', 'name'], ['Tool', 'tool', '104px'], ['Status', 'state', '144px'], ['Running', 'num', '92px'], ['Default for', 'projects', '152px']];
+  if (v === 'project') return [['', 'g'], ['', 'g'], ['Conversation', 'label'], ['Tool', 'tool', '104px'], ['State', 'state', '124px'], ['Age', 'age', '72px']];
+  return [['', 'g'], ['', 'g'], ['Conversation', 'label'], ['Tool', 'tool', '104px'], ['Project', 'project', '136px'], ['State', 'state', '124px'], ['Age', 'age', '72px']];
 }
 // homeCols are the home's columns: Conversations takes the rest (at least
 // half the table); git, note and plan only when a project has one; up to
@@ -983,10 +984,10 @@ function columns() {
 function homeCols() {
   const ps = (S.data && S.data.projects) || [];
   const w = LIST && LIST.clientWidth ? LIST.clientWidth : innerWidth * 0.55;
-  const f = { git: ps.some((p) => p.git), note: ps.some((p) => p.note) && w > 640, plan: ps.some((p) => p.changes) };
-  const cols = [['', 'g'], ['Project', 'name', w > 760 ? '200px' : '168px'], ['Windows', 'num', '88px'], ['Conversations', 'convs']];
+  const f = { git: ps.some((p) => p.git), note: ps.some((p) => p.note) && w > 900, plan: ps.some((p) => p.changes) };
+  const cols = [['', 'g'], ['Project', 'name', w > 760 ? '200px' : '168px'], ['Windows', 'ctr', '96px'], ['Conversations', 'convs']];
   if (f.git) cols.push(['Git', 'git', '120px']);
-  if (f.note) cols.push(['Note', 'note', w > 900 ? '168px' : '56px']);
+  if (f.note) cols.push(['Note', 'note', '168px']);
   if (f.plan) cols.push(['Plan', 'num', '64px']);
   // As many conversation chips as the column holds at a readable width.
   const rest = w - 44 - cols.reduce((n, c) => n + (parseInt(c[2], 10) || 0), 0);
@@ -1007,10 +1008,10 @@ function rowCells(r) {
     const cs = p.convs.map(convOf).filter((x) => x && !x.archived).slice(0, hc.chips);
     const cells = [h('td', { class: 'g' }, chev(S.open.has(r.key))),
       h('td', { class: 'pname' }, h('div', { class: 'pn' }, avatar(p.id, p.state.tone), h('span', { class: 'strong lab' }, p.id))),
-      h('td', { class: 'num' }, h('span', { class: 'wins-n' + (p.live < p.total ? ' warn' : '') }, p.live + '/' + p.total)),
+      h('td', { class: 'ctr' }, h('span', { class: 'wins-n' + (p.live < p.total ? ' warn' : '') }, p.live + '/' + p.total)),
       h('td', {}, cs.length ? h('div', { class: 'cvs' }, cs.map(chip)) : h('span', { class: 'faint' }, 'no conversations'))];
     if (hc.f.git) cells.push(h('td', { class: 'mono' }, p.git ? h('span', { class: 'gitb' }, icon('branch', 'sm'), h('span', { class: 'lab' }, p.git.branch), p.git.changed ? tip(h('span', { class: 'warn' }, '*'), p.git.changed + ' changed') : '') : h('span', { class: 'faint' }, '—')));
-    if (hc.f.note) cells.push(h('td', {}, p.note ? tip(h('span', { class: 'notel' }, icon('note', 'sm'), hc.wide ? h('span', { class: 'lab' }, p.note.name) : null), p.note.path) : ''));
+    if (hc.f.note) cells.push(h('td', {}, p.note ? tip(h('span', { class: 'notel' }, icon('note', 'sm'), h('span', { class: 'lab' }, p.note.name)), p.note.path) : h('span', { class: 'faint' }, '—')));
     if (hc.f.plan) cells.push(h('td', { class: 'num' }, p.changes ? h('span', { class: 'pill warn' }, p.changes) : ''));
     return cells;
   }
@@ -1020,11 +1021,12 @@ function rowCells(r) {
   if (r.kind === 'account') {
     const a = r.a;
     // projects lists every project launching on it (the default's too).
-    const where = a.default ? ['default' + (a.projects.length ? ' · ' + a.projects.length + ' projects' : '')] : a.projects;
+    const n = a.projects.length, many = n + (n === 1 ? ' project' : ' projects');
+    const where = a.default ? two('default', n ? many : null) : n ? tip(two(a.projects.slice(0, 2).join(', '), n > 2 ? many : ''), a.projects.join(', ')) : h('span', { class: 'faint' }, '—');
     const st = a.logged_in ? h('span', { class: 'pill ok' }, icon('okc'), 'logged in') : S.logins.has(r.id) ? h('span', { class: 'pill info' }, h('span', { class: 'spin xs' }), 'waiting for login…') : h('span', { class: 'pill warn' }, icon('alert'), 'logged out');
     return [h('td', { class: 'g' }, icon('user', 'muted')), h('td', { class: 'strong' }, a.name, a.default ? h('span', { class: 'tag' }, 'default') : null),
       h('td', {}, toolMark(a.tool)), h('td', {}, st),
-      h('td', { class: 'num' }, a.running ? h('span', { class: 'pill info' }, a.running + ' running') : h('span', { class: 'faint' }, '—')), h('td', {}, where.length ? where.join(', ') : h('span', { class: 'faint' }, '—'))];
+      h('td', { class: 'num' }, a.running ? count(a.running, 'info', h('span', { class: 'spin xs' }), a.running + ' running') : h('span', { class: 'faint' }, '—')), h('td', {}, where)];
   }
   if (r.kind === 'window') {
     const live = h('span', { class: 'pill st ' + (r.w.live ? 'ok' : 'quiet idle') }, icon(r.w.live ? 'okc' : 'off'), r.w.live ? 'live' : 'not running');
@@ -1042,16 +1044,26 @@ function rowCells(r) {
     h('td', { class: 'g' }, stateIcon(c)), h('td', { class: 'strong', title: c.title || '' }, labelCell(c)), h('td', {}, toolMark(c.tool)),
     S.route.view === 'project' ? null : h('td', {}, c.project ? h('span', { class: 'proj' }, icon('folder', 'sm'), c.project) : h('span', { class: 'faint' }, '—')), h('td', {}, statePill(c)), h('td', { class: 'age' }, age(c.at))].filter(Boolean);
 }
-function glyph(c) { return stateIcon(c); }
+// two is a cell of two lines: the value, then a muted note under it.
+function two(a, b) { return h('div', { class: 'two' }, h('span', {}, a), b ? h('span', { class: 'muted' }, b) : null); }
 function acct(c) { return c.account && c.account !== 'main' ? tip(h('span', { class: 'acct' }, icon('key', 'xs'), c.account), 'account ' + c.account) : null; }
 // labelCell is a conversation's label (cut with an ellipsis) then its
 // marks and account chip, which stay whole.
 function labelCell(c, noMarks) { return h('div', { class: 'lc' }, h('span', { class: 'lab' }, c.label), noMarks ? null : marks(c), acct(c)); }
-// pathText is a path that wraps only after a "/" (a <wbr> after each).
-function pathText(p) {
-  const out = [];
-  String(p || '').split('/').forEach((seg, i, all) => { out.push(seg + (i < all.length - 1 ? '/' : '')); if (i < all.length - 1) out.push(h('wbr')); });
-  return h('span', { class: 'mono path', title: p }, out);
+// pathText is a path on one line, cut from the left when it does not fit
+// (its end names the place); the whole path is its tooltip.
+function pathText(p) { return tip(h('span', { class: 'mono path' }, h('bdi', {}, String(p || ''))), String(p || '')); }
+// fades marks a scrolling box whose content goes on past its top or bottom
+// edge (the CSS fades that edge); it follows the box's scrolling.
+const FADED = new WeakSet();
+function fades(el) {
+  if (!el) return;
+  const upd = () => {
+    el.classList.toggle('fade-t', el.scrollTop > 2);
+    el.classList.toggle('fade-b', el.scrollTop + el.clientHeight < el.scrollHeight - 2);
+  };
+  if (!FADED.has(el)) { FADED.add(el); el.addEventListener('scroll', upd, { passive: true }); new ResizeObserver(upd).observe(el); }
+  upd();
 }
 function marks(c) {
   if (!c.important && !c.open) return null;
@@ -1303,9 +1315,10 @@ function noteCard(p) {
 }
 // kv is the preview's facts: pairs of a name and a value.
 function kv(...pairs) { return h('div', { class: 'kv' }, pairs.filter(Boolean).flatMap(([k, v]) => [h('span', {}, k), v instanceof Node ? v : h('span', {}, v)])); }
-function pvHead(lead, title, pill) { return h('div', { class: 'pvh' }, lead, h('div', { class: 'big' }, title), pill || null); }
+function pvHead(lead, title, pill) { return h('div', { class: 'pvh' }, lead, h('div', { class: 'pvt' }, h('div', { class: 'big' }, title), pill || null)); }
 let tailWant = '';
-function renderPreview() {
+function renderPreview() { previewBody(); fades(PREVIEW); }
+function previewBody() {
   if (!PREVIEW || !PREVIEW.isConnected) return;
   const r = curRow();
   if (!r) { replace(PREVIEW, empty('eye', 'Nothing selected', 'j k move; the preview follows the cursor.', null, 'small')); return; }
@@ -1323,7 +1336,7 @@ function renderPreview() {
   if (r.kind === 'account') {
     const a = r.a;
     const live = S.data.convs.filter((c) => !c.archived && c.tool === a.tool && (c.account || 'main') === a.name);
-    replace(PREVIEW, pvHead(h('span', { class: 'av tool' }, icon(TOOL_ICON[a.tool] || 'bot', 'tool t-' + (TOOL_ICON[a.tool] || 'other'))), a.tool + ' · ' + a.name,
+    replace(PREVIEW, pvHead(h('span', { class: 'av tool' }, toolIcon(a.tool)), a.tool + ' · ' + a.name,
       h('span', { class: 'pill ' + (a.logged_in ? 'ok' : 'warn') }, a.logged_in ? 'logged in' : 'logged out')),
     kv(['running', String(a.running)], ['default', a.default ? 'yes, where a project names none' : '—'], ['projects', a.projects.join(', ') || '—'], ['directory', pathText(a.dir)]),
     h('div', { class: 'pvbtns' }, btn(a.logged_in ? 'Log in again' : 'Log in', 'login', '', () => login(a.tool, a.name), a.logged_in ? '' : 'primary'),
@@ -1335,7 +1348,7 @@ function renderPreview() {
   if (r.kind === 'group') { replace(PREVIEW, pvHead(h('span', { class: 'av ghost lg' }, icon('dash')), 'Unassigned'), h('p', { class: 'muted' }, r.n + ' conversations without a project; m puts one in a project.')); return; }
   if (r.kind === 'window') { replace(PREVIEW, pvHead(h('span', { class: 'av ghost lg' }, icon('win')), r.w.key), h('p', {}, r.w.live ? 'live' : 'not running')); return; }
   const c = r.conv;
-  const head = [pvHead(h('span', { class: 'av tool lg' }, icon(TOOL_ICON[c.tool] || 'bot', 'tool t-' + (TOOL_ICON[c.tool] || 'other'))), c.label, statePill(c)),
+  const head = [pvHead(h('span', { class: 'av tool lg' }, toolIcon(c.tool)), c.label, statePill(c)),
     kv(['tool', toolMark(c.tool)], ['project', c.project ? h('span', { class: 'proj' }, icon('folder', 'sm'), c.project) : 'unassigned'], ['last active', age(c.at) + ' ago'],
       c.account ? ['account', c.account] : null, c.task ? ['task', h('span', { class: 'mono' }, c.task)] : null, ['id', h('span', { class: 'mono muted' }, c.id)]),
     c.title && c.title !== c.label ? [h('h3', {}, icon('chat', 'sm'), 'First prompt'), h('p', { class: 'quote' }, c.title)] : null, h('h3', {}, icon('term', 'sm'), 'Transcript')];
@@ -1429,12 +1442,12 @@ function renderDock() {
     running ? h('span', { class: 'pill sp info' }, h('span', { class: 'spin xs' }), running + ' running') : null,
     queued ? h('span', { class: 'pill sp idle' }, icon('clock'), queued + ' queued') : null,
     failed ? h('span', { class: 'pill sp crit' }, icon('x'), failed + ' failed') : null,
-    h('span', { class: 'muted hint' }, es.length ? '' : 'every action shows here the cairn command it runs'),
-    h('span', { class: 'grow' }), toggle);
+    es.length ? null : h('span', { class: 'muted hint' }, 'every action shows here the cairn command it runs'),
+    h('span', { class: 'grow' }), TOASTS, toggle);
   DOCK.classList.toggle('idle', !es.length);
   setDockHeight();
   if (!S.dockOpen || !es.length) { replace(DOCK, grip, bar); return; }
-  const rows = es.map((e) => h('li', { class: 'row task ' + (live(e) ? 'running' : e.job ? 'done' : e.state) + (sel && e.key === sel.key ? ' cur' : ''), tabindex: '0',
+  const rows = es.map((e) => h('li', { class: 'row task ' + (live(e) ? 'running' : e.job ? 'done' : e.state === 'preview' ? 'shown' : e.state) + (sel && e.key === sel.key ? ' cur' : ''), tabindex: '0',
     onclick: () => { S.dockSel = e.key; renderDock(); }, onkeydown: (ev) => { if (ev.key === 'Enter') { ev.stopPropagation(); S.dockSel = e.key; renderDock(); } } },
     statusPill(e.state), h('div', { class: 'cmd', title: e.command }, h('div', { class: 'argv' }, h('span', {}, '$ ' + e.command)), hintOf(e.command) ? h('div', { class: 'hint' }, hintOf(e.command)) : null),
     h('div', { class: 'when' }, h('span', { class: 'took', 'data-k': String(e.key) }, took(e)), h('span', { class: 'at' }, clockOf(e.started)))));
@@ -1449,14 +1462,24 @@ function renderDock() {
     out = h('div', { class: 'out' }, h('div', { class: 'cmdline' }, h('span', { class: 'pr' }, '$'), h('span', { class: 'c' }, sel.command.replace(/^/, '')), copyBtn(sel.command, true)),
       h('div', { class: 'lines' }, lines.length ? lines.join('\n') : h('span', { class: 'muted' }, sel.job ? (sel.job.done ? 'no output' : 'waiting for output…') : '')), sel.job && sel.job.truncated ? h('div', { class: 'warn' }, 'output truncated') : null, exit);
   }
-  const keepScroll = DOCK.querySelector('.out');
-  const atEnd = keepScroll && keepScroll.scrollTop + keepScroll.clientHeight >= keepScroll.scrollHeight - 4;
+  // The output follows a running command's end; a finished one opens at
+  // its first line (at its end when it is long), then stays where the
+  // reader scrolled it.
+  const keepScroll = DOCK.querySelector('.out .lines');
+  const same = keepScroll && keepScroll.dataset.k === String(sel && sel.key);
+  const was = same && keepScroll.dataset.live === '1';
+  const atEnd = sel && live(sel) ? (same ? keepScroll.scrollTop + keepScroll.clientHeight >= keepScroll.scrollHeight - 4 : true) : null;
   const jobsScroll = DOCK.querySelector('.jobs') ? DOCK.querySelector('.jobs').scrollTop : 0;
   replace(DOCK, grip, bar, h('div', { class: 'dockbody' }, h('ul', { class: 'jobs', 'aria-label': 'commands' }, rows), out));
   DOCK.querySelector('.jobs').scrollTop = jobsScroll;
-  const nout = DOCK.querySelector('.out');
-  if (atEnd || !keepScroll) nout.scrollTop = nout.scrollHeight;
-  else nout.scrollTop = keepScroll.scrollTop;
+  const nout = DOCK.querySelector('.out .lines');
+  if (!nout) return;
+  nout.dataset.k = String(sel.key);
+  nout.dataset.live = live(sel) ? '1' : '';
+  if (atEnd === true) nout.scrollTop = nout.scrollHeight;
+  else if (atEnd === null && (!same || was)) nout.scrollTop = nout.scrollHeight > 3 * nout.clientHeight ? nout.scrollHeight : 0;
+  else if (same) nout.scrollTop = keepScroll.scrollTop;
+  fades(nout);
 }
 function dragDock(e) {
   e.preventDefault();
@@ -1529,7 +1552,7 @@ function pick(title, items, done, cls) {
     replace(list, shown.length ? shown.map((it, i) => h('div', { class: 'pitem' + (i === sel ? ' on' : '') + (it.cls ? ' ' + it.cls : ''), role: 'option', 'aria-selected': String(i === sel),
       onmousemove: () => { if (sel !== i) { sel = i; for (const [j, el] of [...list.children].entries()) el.classList.toggle('on', j === i); } },
       onmousedown: (e) => { e.preventDefault(); closeOverlay(it); } },
-    icon(it.icon || 'chevR'), h('span', { class: 'l' }, it.label), it.right ? h('span', { class: 'r' }, it.right) : null, it.key ? h('span', { class: 'kbd' }, it.key) : null))
+    icon(it.icon || 'chevR'), h('span', { class: 'l' }, it.label), it.right ? h('span', { class: 'r' }, it.right) : null, h('span', { class: 'ks' }, it.key ? h('span', { class: 'kbd' }, it.key) : null)))
       : h('div', { class: 'pnone' }, 'Nothing matches'));
     const on = list.querySelector('.on');
     if (on) on.scrollIntoView({ block: 'nearest' });
@@ -1562,7 +1585,7 @@ function menu(x, y) {
     group = g;
     const [verb, ...obj] = a.label.split(' · ');
     m.append(h('div', { class: 'pitem ' + (a.cls || ''), role: 'menuitem', tabindex: '-1', onmousedown: (e) => { e.preventDefault(); m.remove(); a.fn(); } },
-      icon(a.icon || 'chevR'), h('span', { class: 'l' }, verb, obj.length ? h('span', { class: 'muted' }, ' · ' + obj.join(' · ')) : null), a.key ? h('span', { class: 'kbd' }, a.key) : null));
+      icon(a.icon || 'chevR'), h('span', { class: 'l' }, verb, obj.length ? h('span', { class: 'muted' }, ' · ' + obj.join(' · ')) : null), h('span', { class: 'ks' }, a.key ? h('span', { class: 'kbd' }, a.key) : null)));
   }
   document.body.append(m);
   m.style.left = Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8)) + 'px';
@@ -1591,9 +1614,10 @@ function help() {
 const TOAST_ICON = { ok: 'okc', warn: 'alert', crit: 'xc', info: 'info' };
 function toast(tone, text, sub) {
   text = String(text).replace(/^[✓✗] /, '');
-  const t = h('div', { class: 'toast ' + tone, role: 'status' }, icon(TOAST_ICON[tone] || 'info'), h('div', { class: 'tb' }, h('div', {}, text), sub ? h('span', { class: 'mono' }, '$ ' + sub) : null),
-    iconBtn('x', 'Dismiss', () => t.remove(), '', 'sm'));
+  const t = tip(h('div', { class: 'toast ' + tone, role: 'status' }, icon(TOAST_ICON[tone] || 'info'), h('div', { class: 'tb' }, h('span', {}, text), sub ? h('span', { class: 'mono' }, '$ ' + sub) : null),
+    iconBtn('x', 'Dismiss', () => t.remove(), '', 'xs')), text + (sub ? ' ($ ' + sub + ')' : ''));
   TOASTS.append(t);
+  while (TOASTS.children.length > 2) TOASTS.firstChild.remove();
   setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 200); }, tone === 'crit' ? 9000 : 4500);
 }
 
