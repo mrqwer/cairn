@@ -188,7 +188,11 @@ func registryCheck(e view.Env, ps []workspace.Project) doctor.Check {
 		case err != nil:
 			return doctor.Result{Status: doctor.Warn, Evidence: err.Error(), Fix: "fix " + e.RegistryPath() + " (cairn never edits it)"}
 		case len(ms) > 0:
-			return doctor.Result{Status: doctor.Warn, Evidence: strings.Join(ms, "; "),
+			ev := ms
+			if len(ev) > 3 {
+				ev = append(ev[:3:3], fmt.Sprintf("+%d more", len(ms)-3))
+			}
+			return doctor.Result{Status: doctor.Warn, Evidence: strings.Join(ev, "; "),
 				Fix: "edit the cairn project (cairn project edit <id>) or the registry " + e.RegistryPath() + " (cairn never edits it)"}
 		}
 		return doctor.Result{Status: doctor.OK, Evidence: fmt.Sprintf("the DevLog registry agrees with the %d cairn projects", len(ps))}
