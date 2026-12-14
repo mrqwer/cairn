@@ -178,6 +178,9 @@ type Store struct {
 	// Origin is recorded on every event this store appends, undo and
 	// restore events included ("" records none).
 	Origin string
+	// Notify, when set, is told of every event this store appended, undo
+	// and restore events included (the CLI announces them on the bus).
+	Notify func(Event)
 
 	kindRoots  []string             // the KindRoots in force (set by scoped)
 	kindGuards []func(string) error // the KindGuards in force (set by scoped)
@@ -318,6 +321,9 @@ func (s Store) appendLocked(f *os.File, kind, summary string, files []FileChange
 	}
 	if err := f.Sync(); err != nil {
 		return Event{}, err
+	}
+	if s.Notify != nil {
+		s.Notify(e)
 	}
 	return e, nil
 }

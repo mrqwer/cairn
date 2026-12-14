@@ -309,6 +309,18 @@ Appends the event to <state>/agents/events/<id>.jsonl and updates the conversati
 Kinds: working, waiting, idle, done, failed, stopped, ready, activity. Extra arguments are ignored.
 Always exits 0; problems are reported on stderr.
 
+## `cairn system poke`
+
+`cairn system poke <kind> [<id>...]` tells every open cairn view (web pages, terminal UIs) that
+something of kind changed, so they refetch the screens that show it at once. Kinds: project,
+window, conv, account, settings, usage, server, tmux, history. You rarely need it: every cairn
+command that writes announces its own changes when it exits. Scripts and tmux hooks that change
+cairn's state behind its back can run it, e.g. `cairn system poke tmux` after renaming a window.
+
+The bus lives in the runtime directory (`$XDG_RUNTIME_DIR/cairn/bus/`, 0700): `seq` is the number
+of the last change, `changes.jsonl` the last 1000 changes (seq, time, kind, ids). It is gone after
+a reboot, and nothing reads it for history.
+
 ## `cairn system tmux service install`
 
 Install and enable cairn-tmux.service and cairn-up.service for --socket

@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/mrqwer/cairn/internal/events"
 )
 
 const curatedDir = "curated"
@@ -81,6 +83,7 @@ func (s Store) ReadCurated(id string) ([]byte, bool, error) {
 
 // WriteCurated atomically writes the overlay of id (0600).
 func (s Store) WriteCurated(id string, cu Curated) error {
+	events.Note(events.ChangeConv, id)
 	if err := s.Root.MkdirAll(s.CuratedDir(), 0o700); err != nil {
 		return err
 	}

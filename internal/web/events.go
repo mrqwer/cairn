@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mrqwer/cairn/internal/view"
@@ -41,7 +42,8 @@ func realTick(d time.Duration) (<-chan time.Time, func()) {
 // broker runs one poller (view.Watcher) for every SSE client and fans
 // what changed out to them. The poller starts with the first subscriber
 // and stops with the last, so the server polls nothing while no page
-// listens (spec §9). Events name screens only, never data: a page
+// listens (spec §9); with it a follower of the change bus (spec v3 §5)
+// hands on what other cairn commands announce. Events name screens only, never data: a page
 // refetches its fragment through the authenticated routes.
 type broker struct {
 	now  func() time.Time
@@ -49,6 +51,10 @@ type broker struct {
 	// poll is one watcher tick (the screen to watch tmux for, and whether
 	// a task detail is open); nil polls nothing.
 	poll func(ctx context.Context, active view.ScreenID, detail bool) []view.ScreenID
+	// bus follows the change bus while a client listens (nil: none); seq
+	// is the last seq it reported, sent as each changed event's id.
+	bus func(ctx context.Context) <-chan view.BusUpdate
+	seq atomic.Uint64
 
 	tickMu sync.Mutex // one poll at a time, across poller restarts
 	wg     sync.WaitGroup
@@ -79,7 +85,7 @@ func newBroker(w *view.Watcher, now func() time.Time, tick func(time.Duration) (
 	}
 	b := &broker{now: now, tick: tick}
 	if w != nil {
-		b.poll = w.Tick
+		b.poll, b.bus = w.Tick, w.Bus
 	}
 	return b
 }
@@ -107,11 +113,17 @@ func (b *broker) SubscribeOn(ctx context.Context, screen view.ScreenID, detail b
 		b.evictLocked(b.oldestLocked())
 	}
 	b.subs = append(b.subs, s)
-	if b.stop == nil && b.poll != nil {
+	if b.stop == nil && (b.poll != nil || b.bus != nil) {
 		pctx, cancel := context.WithCancel(context.Background())
 		b.stop = cancel
-		b.wg.Add(1)
-		go b.run(pctx)
+		if b.poll != nil {
+			b.wg.Add(1)
+			go b.run(pctx)
+		}
+		if b.bus != nil {
+			b.wg.Add(1)
+			go b.follow(pctx)
+		}
 	}
 	b.mu.Unlock()
 	stopCtx := context.AfterFunc(ctx, func() { b.remove(s) })
@@ -232,6 +244,22 @@ func (b *broker) run(ctx context.Context) {
 	}
 }
 
+// follow hands every change announced on the bus to the clients at once
+// (the poller stays as the safety net) until ctx ends.
+func (b *broker) follow(ctx context.Context) {
+	defer b.wg.Done()
+	ch := b.bus(ctx)
+	if ch == nil {
+		return
+	}
+	for u := range ch {
+		b.seq.Store(u.Seq)
+		if len(u.Screens) > 0 {
+			b.publish(u.Screens)
+		}
+	}
+}
+
 // pollOnce is one tick of the watcher; a poll that panics changes nothing
 // (the next one retries), as in the terminal UI.
 func (b *broker) pollOnce(ctx context.Context) (changed []view.ScreenID) {
@@ -300,7 +328,8 @@ drain:
 
 // serveEvents answers GET /events: a text/event-stream with "changed" and the
 // screens whose data changed, a heartbeat every heartbeatEvery, and
-// "closed" when a newer client took this one's place. The query names the
+// "closed" when a newer client took this one's place. A changed event
+// carries the change bus's seq as its id once the bus has moved. The query names the
 // page's screen (screen=<id>) and an open detail (detail=1), so tmux is
 // read only for those that show it. "event: job" with a job's number says
 // that job printed or ended.
@@ -373,6 +402,9 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			msg = "event: changed\ndata: " + string(data) + "\n\n"
+			if seq := s.events.seq.Load(); seq > 0 { // the bus's seq, as the event's id
+				msg = "id: " + strconv.FormatUint(seq, 10) + "\n" + msg
+			}
 		case ev, ok := <-jobs:
 			if !ok {
 				jobs = nil
