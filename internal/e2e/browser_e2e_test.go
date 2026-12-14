@@ -262,11 +262,17 @@ func TestBrowserRunsAPlanAction(t *testing.T) {
 	c := dialCDP(t, startChromium(t))
 	c.call("Page.enable", nil)
 	c.call("Page.navigate", map[string]any{"url": printed})
-	c.waitEval("the dashboard", `location.pathname !== "/" && !location.search.includes("t=") && document.readyState === "complete"`)
+	c.waitEval("the app", `!location.search.includes("t=") && document.readyState === "complete" && document.querySelectorAll("tbody tr.row").length > 0`)
 	c.call("Page.navigate", map[string]any{"url": base + "/actions/ws.apply?project=demo"})
 	c.waitEval("the preview", `[...document.querySelectorAll("button")].some(b => b.textContent.trim() === "Run it")`)
 	c.eval(`[...document.querySelectorAll("button")].find(b => b.textContent.trim() === "Run it").click(); "ok"`)
 	c.waitEval("the job page", `/^\/jobs\/[1-9][0-9]*$/.test(location.pathname)`)
 	c.waitEval("the job to finish", `document.readyState === "complete" && !document.querySelector('[data-running="1"]') && /Job [0-9]+ done/.test(document.body.innerText) && document.body.innerText.includes("ok demo")`)
+	// The app: the same plan from the project's Plan button, its command
+	// shown in the Commands panel, its POST accepted from the page itself.
+	c.call("Page.navigate", map[string]any{"url": base + "/#/project/demo"})
+	c.waitEval("the app's project", `[...document.querySelectorAll(".head .btn")].some(b => b.textContent.startsWith("Plan"))`)
+	c.eval(`[...document.querySelectorAll(".head .btn")].find(b => b.textContent.startsWith("Plan")).click(); "ok"`)
+	c.waitEval("the plan in the Commands panel", `[...document.querySelectorAll(".task.done")].some(r => r.textContent.includes("$ cairn plan demo")) && document.querySelector(".dock .out").textContent.includes("exit 0")`)
 	assertDefaultUntouched(t, before, hadDefault)
 }
