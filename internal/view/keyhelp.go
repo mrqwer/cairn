@@ -84,7 +84,7 @@ func UnassignedRow(n int) string { return "— " + Unassigned + " (" + itoa(n) +
 
 // UnassignedHelp is the preview of that row.
 func UnassignedHelp(n int) string {
-	return ui.Plural(n, "conversation", "conversations") + " without a project · l / h open and close the list · cairn agents ls"
+	return ui.Plural(n, "conversation", "conversations") + " without a project · l / h open and close the list · cairn agent ls"
 }
 
 // DriftLine is a project's drift in its preview: "2 changes to apply".
@@ -99,13 +99,13 @@ func RefreshCommand(id ScreenID, tab string) string {
 	case ScreenTasks:
 		switch tab {
 		case TabConversations:
-			return "cairn agents ls"
+			return "cairn agent ls"
 		case TabUsage:
 			return FixUsage
 		}
 		return "cairn task ls"
 	case ScreenKnowledge:
-		return "cairn knowledge ls"
+		return "cairn note ls"
 	case ScreenConfig:
 		return "cairn config status"
 	case ScreenHost:
@@ -117,7 +117,7 @@ func RefreshCommand(id ScreenID, tab string) string {
 	case ScreenSettings:
 		return FixSettings
 	case ScreenTriage:
-		return "cairn agents ls --all"
+		return "cairn agent ls --all"
 	}
 	return ""
 }
@@ -126,7 +126,7 @@ func RefreshCommand(id ScreenID, tab string) string {
 // (a read), "" elsewhere (an in-memory filter).
 func SearchCommand(id ScreenID) string {
 	if id == ScreenKnowledge {
-		return "cairn knowledge find <words> --json"
+		return "cairn note find <words> --json"
 	}
 	return ""
 }
@@ -168,12 +168,12 @@ const (
 	FieldName       = "Name"
 	NameEmpty       = "Type a name first."
 	FieldAccount    = "Account"
-	AccountEmpty    = "Type an account name first (see: cairn accounts ls)."
+	AccountEmpty    = "Type an account name first (see: cairn account ls)."
 	FormKeys        = "Tab next field · ← → choose · Enter run · Esc cancel"
 	FormLoading     = "Loading projects…"
 	TitleEmpty      = "Type a title first."
 	NoActiveProject = "No active project. Add one: cairn project add <id> --root <dir>"
-	NoTool          = "No agent tool found. Check: cairn agents doctor"
+	NoTool          = "No agent tool found. Check: cairn agent doctor"
 )
 
 // MaxTitle is the longest task title a form takes, in runes (spec §8.4).

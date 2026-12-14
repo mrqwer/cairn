@@ -38,7 +38,7 @@ func TestAgentsLaunchPassesProjectDirs(t *testing.T) {
 	if err := os.WriteFile(pf, []byte(pt), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "d1")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "d1")
 	c := onlyConv(t, dir)
 
 	var mu sync.Mutex
@@ -51,7 +51,7 @@ func TestAgentsLaunchPassesProjectDirs(t *testing.T) {
 		argv = a
 		return 0, nil
 	}
-	out, _ := runHost(t, "x", "agents", "pane", c.ID, "--now")
+	out, _ := runHost(t, "x", "agent", "pane", c.ID, "--now")
 	mu.Lock()
 	defer mu.Unlock()
 	got := strings.Join(argv, "\x00")

@@ -335,7 +335,7 @@ func TestRunModeStdinDevNullFailsFast(t *testing.T) {
 
 func TestOneJobAtATime(t *testing.T) {
 	f := newFixture(t, "sleep", "ui")
-	j, err := f.r.Start(context.Background(), []string{"apply"})
+	j, err := f.r.Start(context.Background(), []string{"sync"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +343,7 @@ func TestOneJobAtATime(t *testing.T) {
 	if !errors.Is(err, ErrBusy) {
 		t.Fatalf("second start: %v", err)
 	}
-	if err.Error() != "busy: cairn apply" {
+	if err.Error() != "busy: cairn sync" {
 		t.Errorf("busy text %q", err.Error())
 	}
 	if err := f.r.Cancel(); err != nil {

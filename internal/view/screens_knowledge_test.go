@@ -51,9 +51,9 @@ func TestKnowledgeChipsAndStalePill(t *testing.T) {
 		id, key, cmd string
 		mode, web    view.Mode
 	}{
-		{"knowledge.confirm", "", "cairn knowledge confirm api/pool.md", view.ModeRun, view.ModeConfirm},
-		{"knowledge.edit", "e", "cairn knowledge edit api/pool.md", view.ModeHandoff, view.ModeShow},
-		{"knowledge.archive", "d", "cairn knowledge archive api/pool.md", view.ModeRun, view.ModeConfirm},
+		{"knowledge.confirm", "", "cairn note confirm api/pool.md", view.ModeRun, view.ModeConfirm},
+		{"knowledge.edit", "e", "cairn note edit api/pool.md", view.ModeHandoff, view.ModeShow},
+		{"knowledge.archive", "d", "cairn note archive api/pool.md", view.ModeRun, view.ModeConfirm},
 	}
 	for _, w := range want {
 		a, ok := actionByID(stale[0].Actions, w.id)

@@ -121,7 +121,7 @@ func Find(ctx context.Context, g Git, r Repo, id string) (Snap, error) {
 func match(snaps []Snap, id string) (Snap, error) {
 	id = strings.ToLower(strings.TrimSpace(id))
 	if len(id) < 4 || strings.Trim(id, "0123456789abcdef") != "" {
-		return Snap{}, fmt.Errorf("unknown snapshot %q: give at least 4 hex digits of an id from cairn wip list", id)
+		return Snap{}, fmt.Errorf("unknown snapshot %q: give at least 4 hex digits of an id from cairn wip ls", id)
 	}
 	seen := map[string]bool{}
 	var hits []Snap
@@ -133,7 +133,7 @@ func match(snaps []Snap, id string) (Snap, error) {
 	}
 	switch len(hits) {
 	case 0:
-		return Snap{}, fmt.Errorf("unknown snapshot %q: not in any refs/wip reflog (see cairn wip list)", id)
+		return Snap{}, fmt.Errorf("unknown snapshot %q: not in any refs/wip reflog (see cairn wip ls)", id)
 	case 1:
 		return hits[0], nil
 	}

@@ -100,7 +100,7 @@ func TestNewCreatesRecordAndPane(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
 	mustRun(t, "", "up")
 	before := len(historyEvents(t))
-	out := mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "fix login")
+	out := mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "fix login")
 	c := onlyConv(t, dir)
 	if c.Name != "fix login" || c.Tool != "fake" || c.Project != "demo" || c.Cwd != dir || c.Pane != convPane(c.ID) {
 		t.Fatalf("record %+v", c)
@@ -129,7 +129,7 @@ func TestNewCreatesRecordAndPane(t *testing.T) {
 		t.Fatalf("out:\n%s", out)
 	}
 	// A second agent gets a window of its own, after the first.
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "second")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "second")
 	var second conv.Conversation
 	l, _ := testStore(dir).List(conv.Filter{})
 	for _, x := range l {
@@ -198,8 +198,8 @@ func legacyAgents(t *testing.T, dir string) {
 // A conversation's window goes with it: archive and rm close it.
 func TestArchiveAndRmCloseConversationWindow(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "one")
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "two")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "one")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "two")
 	legacyAgents(t, dir)
 	mustRun(t, "", "up")
 	ids := map[string]string{}
@@ -207,8 +207,8 @@ func TestArchiveAndRmCloseConversationWindow(t *testing.T) {
 	for _, c := range l {
 		ids[c.Name] = c.ID
 	}
-	mustRun(t, "", "agents", "archive", "one")
-	mustRun(t, "", "agents", "rm", "two")
+	mustRun(t, "", "agent", "archive", "one")
+	mustRun(t, "", "agent", "rm", "two")
 	for _, id := range ids {
 		if fd.windowOf(convPane(id)) != nil || fd.pane(convPane(id)) != nil {
 			t.Fatalf("window of %s still open: %v", id, fd.calls)
@@ -226,12 +226,12 @@ func TestArchiveAndRmCloseConversationWindow(t *testing.T) {
 func TestNameRenamesConversationWindow(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
 	mustRun(t, "", "up")
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo")
 	c := onlyConv(t, dir)
 	if w := fd.windowOf(convPane(c.ID)); w == nil || w.name != "✻ "+c.Name {
 		t.Fatalf("window before: %+v", w)
 	}
-	mustRun(t, "", "agents", "name", c.ID, "fix login")
+	mustRun(t, "", "agent", "name", c.ID, "fix login")
 	if !strings.Contains(projectText(t, dir), `name = "✻ fix login"`) {
 		t.Fatalf("config:\n%s", projectText(t, dir))
 	}
@@ -257,7 +257,7 @@ func TestNewFromCwdInTmux(t *testing.T) {
 	t.Setenv("TMUX", "/tmp/tmux-0/lab,1,0")
 	t.Setenv("TMUX_PANE", "%0")
 	fd.socketPath = "/tmp/tmux-0/lab"
-	mustRun(t, "", "--socket", "lab", "agents", "new", "fake")
+	mustRun(t, "", "--socket", "lab", "agent", "new", "fake")
 	c := onlyConv(t, dir)
 	if c.Project != "demo" || c.Cwd != sub {
 		t.Fatalf("record %+v", c)
@@ -270,7 +270,7 @@ func TestNewFromCwdInTmux(t *testing.T) {
 		t.Fatalf("no switch to the new window: %v", fd.calls)
 	}
 	// --now=false keeps the lazy start.
-	mustRun(t, "", "--socket", "lab", "agents", "new", "fake", "--name", "lazy", "--now=false")
+	mustRun(t, "", "--socket", "lab", "agent", "new", "fake", "--name", "lazy", "--now=false")
 	l, _ := testStore(dir).List(conv.Filter{})
 	for _, x := range l {
 		if x.Name == "lazy" {
@@ -300,22 +300,22 @@ func TestNewSwitchOptOutsAndClient(t *testing.T) {
 		return false
 	}
 	// --no-switch: the session opens and the tool starts, the client stays.
-	out := mustRun(t, "", "--socket", "lab", "agents", "new", "fake", "--project", "demo", "--name", "quiet", "--no-switch")
+	out := mustRun(t, "", "--socket", "lab", "agent", "new", "fake", "--project", "demo", "--name", "quiet", "--no-switch")
 	if fd.called("SwitchClientHere") || fd.called("SelectPane") || !fd.called("NewSession") || !started("quiet") {
 		t.Fatalf("calls %v", fd.calls)
 	}
-	if !strings.Contains(out, "cairn agents jump ") {
+	if !strings.Contains(out, "cairn agent open ") {
 		t.Fatalf("out:\n%s", out)
 	}
 	// From an agent pane: the same without the flag.
 	t.Setenv("CAIRN_NO_SWITCH", "1")
-	mustRun(t, "", "--socket", "lab", "agents", "new", "fake", "--project", "demo", "--name", "from-agent")
+	mustRun(t, "", "--socket", "lab", "agent", "new", "fake", "--project", "demo", "--name", "from-agent")
 	if fd.called("SwitchClientHere") || !started("from-agent") {
 		t.Fatalf("calls %v", fd.calls)
 	}
 	t.Setenv("CAIRN_NO_SWITCH", "")
 	// --client switches that client.
-	mustRun(t, "", "--socket", "lab", "agents", "new", "fake", "--project", "demo", "--name", "bound", "--client", "/dev/pts/3")
+	mustRun(t, "", "--socket", "lab", "agent", "new", "fake", "--project", "demo", "--name", "bound", "--client", "/dev/pts/3")
 	if !fd.called("SwitchClientHere " + fd.session(t, "demo").id + " -c /dev/pts/3 ") {
 		t.Fatalf("calls %v", fd.calls)
 	}
@@ -324,7 +324,7 @@ func TestNewSwitchOptOutsAndClient(t *testing.T) {
 	before, _ := testStore(dir).List(conv.Filter{})
 	cfg := projectText(t, dir)
 	fd.calls = nil
-	out, err := runHost(t, "", "--socket", "lab", "agents", "new", "fake", "--project", "demo", "--name", "nope")
+	out, err := runHost(t, "", "--socket", "lab", "agent", "new", "fake", "--project", "demo", "--name", "nope")
 	if err == nil || !strings.Contains(out+err.Error(), "another tmux server") || !strings.Contains(out+err.Error(), "--no-switch") {
 		t.Fatalf("err %v out:\n%s", err, out)
 	}
@@ -332,19 +332,19 @@ func TestNewSwitchOptOutsAndClient(t *testing.T) {
 		t.Fatalf("something was made: %d→%d convs, calls %v", len(before), len(after), fd.calls)
 	}
 	// --no-switch works there.
-	mustRun(t, "", "--socket", "lab", "agents", "new", "fake", "--project", "demo", "--name", "elsewhere", "--no-switch")
+	mustRun(t, "", "--socket", "lab", "agent", "new", "fake", "--project", "demo", "--name", "elsewhere", "--no-switch")
 }
 
 // resume --no-switch opens and starts the conversation but stays put.
 func TestResumeNoSwitch(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
 	mustRun(t, "", "up")
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "one")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "one")
 	c := onlyConv(t, dir)
 	t.Setenv("TMUX", "/tmp/tmux-0/lab,1,0")
 	fd.socketPath = "/tmp/tmux-0/lab"
-	out := mustRun(t, "", "--socket", "lab", "agents", "resume", c.ID, "--no-switch")
-	if fd.called("SwitchClientHere") || !strings.Contains(out, "cairn agents jump "+c.ID) {
+	out := mustRun(t, "", "--socket", "lab", "agent", "open", c.ID, "--no-switch")
+	if fd.called("SwitchClientHere") || !strings.Contains(out, "cairn agent open "+c.ID) {
 		t.Fatalf("calls %v out:\n%s", fd.calls, out)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "state/cairn/agents/start", c.ID)); err != nil {
@@ -354,7 +354,7 @@ func TestResumeNoSwitch(t *testing.T) {
 
 func TestNewWithoutRunningSessionOnlyRecords(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
-	out := mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--now")
+	out := mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--now")
 	if m := fd.mutations(); len(m) != 0 {
 		t.Fatalf("tmux changed without a running session: %v", m)
 	}
@@ -369,19 +369,19 @@ func TestNewWithoutRunningSessionOnlyRecords(t *testing.T) {
 
 func TestNewRejectsUnknownToolAndProject(t *testing.T) {
 	agentsTestEnv(t)
-	if _, err := runHost(t, "", "agents", "new", "nope", "--project", "demo"); err == nil {
+	if _, err := runHost(t, "", "agent", "new", "nope", "--project", "demo"); err == nil {
 		t.Fatal("unknown tool accepted")
 	}
-	if _, err := runHost(t, "", "agents", "new", "fake", "--project", "nope"); err == nil {
+	if _, err := runHost(t, "", "agent", "new", "fake", "--project", "nope"); err == nil {
 		t.Fatal("unknown project accepted")
 	}
 }
 
 func TestRmReversibleByUndo(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "keep me")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "keep me")
 	c := onlyConv(t, dir)
-	out := mustRun(t, "", "agents", "rm", c.ID)
+	out := mustRun(t, "", "agent", "rm", c.ID)
 	if !strings.Contains(out, "cairn undo") {
 		t.Fatalf("out:\n%s", out)
 	}
@@ -391,7 +391,7 @@ func TestRmReversibleByUndo(t *testing.T) {
 	if strings.Contains(projectText(t, dir), c.ID) {
 		t.Fatal("binding kept after rm")
 	}
-	if ls := mustRun(t, "", "agents", "ls"); strings.Contains(ls, "keep me") {
+	if ls := mustRun(t, "", "agent", "ls"); strings.Contains(ls, "keep me") {
 		t.Fatalf("ls shows removed:\n%s", ls)
 	}
 	mustRun(t, "", "undo")
@@ -406,9 +406,9 @@ func TestRmReversibleByUndo(t *testing.T) {
 
 func TestRmNativeNeedsConfirmation(t *testing.T) {
 	dir, _, tool := agentsTestEnv(t)
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo")
 	c := onlyConv(t, dir)
-	out, err := runHost(t, "", "agents", "rm", c.ID, "--native")
+	out, err := runHost(t, "", "agent", "rm", c.ID, "--native")
 	if err == nil {
 		t.Fatalf("native delete ran without confirmation:\n%s", out)
 	}
@@ -419,10 +419,10 @@ func TestRmNativeNeedsConfirmation(t *testing.T) {
 		t.Fatal("delete command ran")
 	}
 	onlyConv(t, dir) // still there
-	if _, err := runHost(t, "", "agents", "rm", c.ID, "--transcript"); err == nil {
+	if _, err := runHost(t, "", "agent", "rm", c.ID, "--transcript"); err == nil {
 		t.Fatal("--transcript without --yes accepted")
 	}
-	out = mustRun(t, "", "agents", "rm", c.ID, "--native", "--yes")
+	out = mustRun(t, "", "agent", "rm", c.ID, "--native", "--yes")
 	if !strings.Contains(toolLog(t, tool), "delete\n  "+c.NativeID) {
 		t.Fatalf("delete not run:\n%s", toolLog(t, tool))
 	}
@@ -434,9 +434,9 @@ func TestRmNativeNeedsConfirmation(t *testing.T) {
 func TestRmNativeUnsupported(t *testing.T) {
 	dir, _ := wsTestEnv(t)
 	addProject(t, "demo", dir)
-	mustRun(t, "", "agents", "new", "codex", "--project", "demo")
+	mustRun(t, "", "agent", "new", "codex", "--project", "demo")
 	c := onlyConv(t, dir)
-	if out, err := runHost(t, "", "agents", "rm", c.ID, "--native", "--yes"); err == nil || !strings.Contains(out+err.Error(), "native delete") {
+	if out, err := runHost(t, "", "agent", "rm", c.ID, "--native", "--yes"); err == nil || !strings.Contains(out+err.Error(), "native delete") {
 		t.Fatalf("err=%v out=%s", err, out)
 	}
 	onlyConv(t, dir)
@@ -444,14 +444,14 @@ func TestRmNativeUnsupported(t *testing.T) {
 
 func TestRmRefusesRunningConversation(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo")
 	c := onlyConv(t, dir)
 	rel, err := testStore(dir).AcquireLock("fake", c.NativeID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rel()
-	for _, args := range [][]string{{"agents", "rm", c.ID}, {"agents", "archive", c.ID}} {
+	for _, args := range [][]string{{"agent", "rm", c.ID}, {"agent", "archive", c.ID}} {
 		if out, err := runHost(t, "", args...); err == nil || !strings.Contains(out+err.Error(), "in use") {
 			t.Fatalf("%v: err=%v out=%s", args, err, out)
 		}
@@ -481,7 +481,7 @@ func TestLsFilters(t *testing.T) {
 		conv.Conversation{ID: "01C", Name: "gamma", Tool: "claude", Project: "api", State: conv.StateIdle, ArchivedAt: &arch},
 	)
 	names := func(args ...string) string {
-		out := mustRun(t, "", append([]string{"agents", "ls"}, args...)...)
+		out := mustRun(t, "", append([]string{"agent", "ls"}, args...)...)
 		var got []string
 		for _, n := range []string{"alpha", "beta", "gamma"} {
 			if strings.Contains(out, n) {
@@ -507,13 +507,13 @@ func TestLsFilters(t *testing.T) {
 		}
 	}
 	var js []map[string]any
-	if err := json.Unmarshal([]byte(mustRun(t, "", "agents", "ls", "--json", "--archived")), &js); err != nil {
+	if err := json.Unmarshal([]byte(mustRun(t, "", "agent", "ls", "--json", "--archived")), &js); err != nil {
 		t.Fatal(err)
 	}
 	if len(js) != 3 || js[0]["id"] != "01A" || js[2]["archived"] != true {
 		t.Fatalf("json %v", js)
 	}
-	if out := mustRun(t, "", "agents", "ls", "--json", "--project", "none"); strings.TrimSpace(out) != "[]" {
+	if out := mustRun(t, "", "agent", "ls", "--json", "--project", "none"); strings.TrimSpace(out) != "[]" {
 		t.Fatalf("empty json %q", out)
 	}
 }
@@ -521,11 +521,11 @@ func TestLsFilters(t *testing.T) {
 func TestTagAddRemove(t *testing.T) {
 	dir, _ := wsTestEnv(t)
 	putConvs(t, dir, conv.Conversation{ID: "01A", Name: "alpha", Tool: "claude", Tags: []string{"old"}})
-	mustRun(t, "", "agents", "tag", "alpha", "+bug", "+ui", "-old")
+	mustRun(t, "", "agent", "tag", "alpha", "+bug", "+ui", "-old")
 	if c := onlyConv(t, dir); !slices.Equal(c.Tags, []string{"bug", "ui"}) {
 		t.Fatalf("tags %v", c.Tags)
 	}
-	mustRun(t, "", "agents", "tag", "01A", "-bug", "+ui")
+	mustRun(t, "", "agent", "tag", "01A", "-bug", "+ui")
 	if c := onlyConv(t, dir); !slices.Equal(c.Tags, []string{"ui"}) {
 		t.Fatalf("tags %v", c.Tags)
 	}
@@ -533,7 +533,7 @@ func TestTagAddRemove(t *testing.T) {
 	if c := onlyConv(t, dir); !slices.Equal(c.Tags, []string{"bug", "ui"}) {
 		t.Fatalf("after undo %v", c.Tags)
 	}
-	if _, err := runHost(t, "", "agents", "tag", "01A", "+a b"); err == nil {
+	if _, err := runHost(t, "", "agent", "tag", "01A", "+a b"); err == nil {
 		t.Fatal("tag with a space accepted")
 	}
 }
@@ -541,7 +541,7 @@ func TestTagAddRemove(t *testing.T) {
 func TestNameSetAndUndo(t *testing.T) {
 	dir, _ := wsTestEnv(t)
 	putConvs(t, dir, conv.Conversation{ID: "01A", Name: "alpha", Tool: "claude"})
-	mustRun(t, "", "agents", "name", "01A", "login fix", "--purpose", "fix the login redirect")
+	mustRun(t, "", "agent", "name", "01A", "login fix", "--purpose", "fix the login redirect")
 	if c := onlyConv(t, dir); c.Name != "login fix" || c.Purpose != "fix the login redirect" {
 		t.Fatalf("%+v", c)
 	}
@@ -563,14 +563,14 @@ func TestNameSuggestHeuristic(t *testing.T) {
 		t.Fatal(err)
 	}
 	putConvs(t, dir, conv.Conversation{ID: "01A", Name: "claude-abc", Tool: "claude", TranscriptRef: tr})
-	out := mustRun(t, "", "agents", "name", "01A")
+	out := mustRun(t, "", "agent", "name", "01A")
 	if !strings.Contains(out, "login redirect loop safari") || !strings.Contains(out, "--apply") {
 		t.Fatalf("out:\n%s", out)
 	}
 	if c := onlyConv(t, dir); c.Name != "claude-abc" {
 		t.Fatalf("applied without --apply: %+v", c)
 	}
-	mustRun(t, "", "agents", "name", "01A", "--apply")
+	mustRun(t, "", "agent", "name", "01A", "--apply")
 	c := onlyConv(t, dir)
 	if c.Name != "fix login redirect loop safari" || !strings.HasPrefix(c.Purpose, "fix the login redirect loop on Safari") {
 		t.Fatalf("%+v", c)
@@ -579,9 +579,9 @@ func TestNameSuggestHeuristic(t *testing.T) {
 
 func TestArchiveHidesAndResumeRestores(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "arch")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "arch")
 	c := onlyConv(t, dir)
-	mustRun(t, "", "agents", "archive", "arch")
+	mustRun(t, "", "agent", "archive", "arch")
 	if l, _ := testStore(dir).List(conv.Filter{}); len(l) != 0 {
 		t.Fatalf("archived still listed: %+v", l)
 	}
@@ -589,7 +589,7 @@ func TestArchiveHidesAndResumeRestores(t *testing.T) {
 		t.Fatal("binding kept after archive")
 	}
 	mustRun(t, "", "up")
-	mustRun(t, "", "agents", "resume", "arch")
+	mustRun(t, "", "agent", "open", "arch")
 	back := onlyConv(t, dir)
 	if back.ArchivedAt != nil || !strings.Contains(projectText(t, dir), c.ID) {
 		t.Fatalf("resume did not unarchive/rebind: %+v", back)
@@ -609,8 +609,8 @@ func TestArchiveHidesAndResumeRestores(t *testing.T) {
 func TestRmUnbindsLivePaneAndRekeys(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
 	// Two conversations in the legacy agents window.
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "one")
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "two")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "one")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "two")
 	legacyAgents(t, dir)
 	mustRun(t, "", "up")
 	// Ids made in the same millisecond do not sort by creation: pick by name.
@@ -620,7 +620,7 @@ func TestRmUnbindsLivePaneAndRekeys(t *testing.T) {
 		first, second = second, first
 	}
 	p2 := fd.pane("demo/agents/2")
-	mustRun(t, "", "agents", "rm", first.ID)
+	mustRun(t, "", "agent", "rm", first.ID)
 	if fd.pane("demo/agents/2") != nil || fd.pane("demo/agents/1") != p2 {
 		t.Fatalf("panes not rekeyed: %v", fd.calls)
 	}
@@ -652,10 +652,10 @@ func historyEvents(t *testing.T) []struct{ Kind string } {
 
 func TestResumeBoundTwiceKeepsOneBinding(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "once")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "once")
 	c := onlyConv(t, dir)
-	mustRun(t, "", "agents", "resume", "once")
-	mustRun(t, "", "agents", "resume", c.ID)
+	mustRun(t, "", "agent", "open", "once")
+	mustRun(t, "", "agent", "open", c.ID)
 	if n := strings.Count(projectText(t, dir), c.ID); n != 1 {
 		t.Fatalf("bound %d times:\n%s", n, projectText(t, dir))
 	}
@@ -682,8 +682,8 @@ func agentsByKey(fd *fakeDriver) map[string]string {
 // configured pane running its own conversation.
 func TestUndoRmKeepsPanesOnTheirConversations(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "one")
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "two")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "one")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "two")
 	legacyAgents(t, dir)
 	mustRun(t, "", "up")
 	ids := map[string]string{}
@@ -691,7 +691,7 @@ func TestUndoRmKeepsPanesOnTheirConversations(t *testing.T) {
 	for _, c := range l {
 		ids[c.Name] = c.ID
 	}
-	mustRun(t, "", "agents", "rm", "one")
+	mustRun(t, "", "agent", "rm", "one")
 	mustRun(t, "", "undo")
 	mustRun(t, "", "up")
 	got := agentsByKey(fd)
@@ -711,7 +711,7 @@ func TestUndoRmKeepsPanesOnTheirConversations(t *testing.T) {
 func TestArchiveRefusedAfterDiscoveryWhileRunning(t *testing.T) {
 	dir, _ := wsTestEnv(t)
 	addProject(t, "demo", dir)
-	mustRun(t, "", "agents", "new", "codex", "--project", "demo", "--name", "d")
+	mustRun(t, "", "agent", "new", "codex", "--project", "demo", "--name", "d")
 	c := onlyConv(t, dir)
 	s := testStore(dir)
 	rel, err := agents.AcquireConvLocks(s, c) // the pane, before the id is known
@@ -722,7 +722,7 @@ func TestArchiveRefusedAfterDiscoveryWhileRunning(t *testing.T) {
 	if _, err := s.Update(c.ID, func(r *conv.Conversation) error { r.NativeID = "n-1"; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"agents", "archive", c.ID}, {"agents", "rm", c.ID}} {
+	for _, args := range [][]string{{"agent", "archive", c.ID}, {"agent", "rm", c.ID}} {
 		if out, err := runHost(t, "", args...); err == nil {
 			t.Fatalf("%v ran under a running tool:\n%s", args, out)
 		}
@@ -734,10 +734,10 @@ func TestArchiveRefusedAfterDiscoveryWhileRunning(t *testing.T) {
 func TestUnbindKillFailureLeavesUniqueKeys(t *testing.T) {
 	_, fd, _ := agentsTestEnv(t)
 	mustRun(t, "", "up")
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "one")
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "two")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "one")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "two")
 	fd.failKill = true
-	_, _ = runHost(t, "", "agents", "rm", "one")
+	_, _ = runHost(t, "", "agent", "rm", "one")
 	seen := map[string]bool{}
 	for _, s := range fd.sessions {
 		for _, w := range s.windows {
@@ -754,12 +754,12 @@ func TestUnbindKillFailureLeavesUniqueKeys(t *testing.T) {
 // Review M5: names starting with "-" could be read as tool flags.
 func TestNamesStartingWithDashRejected(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
-	if _, err := runHost(t, "", "agents", "new", "fake", "--project", "demo", "--name=--danger"); err == nil {
+	if _, err := runHost(t, "", "agent", "new", "fake", "--project", "demo", "--name=--danger"); err == nil {
 		t.Fatal("new accepted a dash name")
 	}
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "ok")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "ok")
 	c := onlyConv(t, dir)
-	if _, err := runHost(t, "", "agents", "name", c.ID, "--", "-x"); err == nil {
+	if _, err := runHost(t, "", "agent", "name", c.ID, "--", "-x"); err == nil {
 		t.Fatal("name accepted a dash name")
 	}
 }
@@ -767,12 +767,12 @@ func TestNamesStartingWithDashRejected(t *testing.T) {
 // Review M3: after undo of rm the listed pane matches the binding.
 func TestLsPaneAfterUndo(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "p")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "p")
 	c := onlyConv(t, dir)
-	mustRun(t, "", "agents", "rm", c.ID)
+	mustRun(t, "", "agent", "rm", c.ID)
 	mustRun(t, "", "undo")
 	var js []map[string]any
-	if err := json.Unmarshal([]byte(mustRun(t, "", "agents", "ls", "--json")), &js); err != nil {
+	if err := json.Unmarshal([]byte(mustRun(t, "", "agent", "ls", "--json")), &js); err != nil {
 		t.Fatal(err)
 	}
 	if len(js) != 1 || js[0]["pane"] != convPane(c.ID) {
@@ -789,11 +789,11 @@ func TestBindingEditsKeepComments(t *testing.T) {
 	if err := os.WriteFile(p, []byte(orig), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out := mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "a")
+	out := mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "a")
 	if strings.Contains(out, "warning") {
 		t.Fatalf("unexpected fallback:\n%s", out)
 	}
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "b")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "b")
 	text := projectText(t, dir)
 	for _, want := range []string{"# my project, hand written", "# the main window", "# trailing note"} {
 		if !strings.Contains(text, want) {
@@ -802,7 +802,7 @@ func TestBindingEditsKeepComments(t *testing.T) {
 	}
 	l, _ := testStore(dir).List(conv.Filter{})
 	for _, c := range l {
-		mustRun(t, "", "agents", "rm", c.ID)
+		mustRun(t, "", "agent", "rm", c.ID)
 	}
 	if got := projectText(t, dir); got != orig {
 		t.Fatalf("after removing both agents the file differs:\n--- got\n%s\n--- want\n%s", got, orig)

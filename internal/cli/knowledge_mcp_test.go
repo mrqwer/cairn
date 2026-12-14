@@ -51,20 +51,20 @@ func TestKnowledgeMCPScopeFlags(t *testing.T) {
 			}
 		}
 	}
-	out, _, err := runIn(t, strings.NewReader(in), "knowledge", "mcp", "--project", "api")
+	out, _, err := runIn(t, strings.NewReader(in), "note", "mcp", "--project", "api")
 	if err != nil {
 		t.Fatal(err)
 	}
 	check(out, []string{"APINOTE", "FREENOTE"}, []string{"WEBNOTE"})
 
-	out, _, err = runIn(t, strings.NewReader(in), "kb", "mcp", "--all")
+	out, _, err = runIn(t, strings.NewReader(in), "note", "mcp", "--all")
 	if err != nil {
 		t.Fatal(err)
 	}
 	check(out, []string{"APINOTE", "FREENOTE", "WEBNOTE"}, nil)
 
 	t.Chdir(filepath.Join(web, "."))
-	out, stderr, err := runIn(t, strings.NewReader(in), "knowledge", "mcp")
+	out, stderr, err := runIn(t, strings.NewReader(in), "note", "mcp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,10 +73,10 @@ func TestKnowledgeMCPScopeFlags(t *testing.T) {
 		t.Errorf("stderr does not name the scope: %q", stderr)
 	}
 
-	if _, _, err := runIn(t, strings.NewReader(in), "knowledge", "mcp", "--project", "api", "--all"); err == nil {
+	if _, _, err := runIn(t, strings.NewReader(in), "note", "mcp", "--project", "api", "--all"); err == nil {
 		t.Fatal("--project with --all accepted")
 	}
-	if _, _, err := runIn(t, strings.NewReader(in), "knowledge", "mcp", "--project", "nope"); err == nil || !strings.Contains(err.Error(), "nope") {
+	if _, _, err := runIn(t, strings.NewReader(in), "note", "mcp", "--project", "nope"); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Fatalf("unknown project: %v", err)
 	}
 }

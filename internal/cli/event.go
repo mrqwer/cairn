@@ -27,11 +27,8 @@ func newEventCmd() *cobra.Command {
 	var id, kind, reason, nativeID string
 	var stdinJSON bool
 	cmd := &cobra.Command{
-		Use:   "event --conversation <id> --kind <kind>",
-		Short: "Record a state event of an agent conversation (run by tool hooks)",
-		Long: "Appends the event to <state>/agents/events/<id>.jsonl and updates the conversation's state.\n" +
-			"Kinds: working, waiting, idle, done, failed, stopped, ready, activity. Extra arguments are ignored.\n" +
-			"Always exits 0; problems are reported on stderr.",
+		Use:                "event --conversation <id> --kind <kind>",
+		Short:              "Record a state event of an agent conversation (run by tool hooks)",
 		Args:               cobra.ArbitraryArgs,
 		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 		RunE: func(cmd *cobra.Command, _ []string) error {

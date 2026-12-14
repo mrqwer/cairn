@@ -37,7 +37,7 @@ func TestCaptureDriftOfManagedProject(t *testing.T) {
 		{ID: "%9", PID: 109, W: 200, H: 50, Cwd: "/home/u/web", Cmd: "tail"}}})
 
 	out := mustRun(t, "", "plan", "web")
-	for _, want := range []string{"report-drift", `window "logs" (@9) was made by hand`, "pane %8 in window web/run", "cairn capture web"} {
+	for _, want := range []string{"report-drift", `window "logs" (@9) was made by hand`, "pane %8 in window web/run", "cairn project import web --print"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("plan lacks %q:\n%s", want, out)
 		}
@@ -48,7 +48,7 @@ func TestCaptureDriftOfManagedProject(t *testing.T) {
 
 	fd.calls = nil
 	out = mustRun(t, "", "capture", "web")
-	for _, want := range []string{`key = "logs"`, `window logs pane 1: running "tail"`, "cairn capture web --write"} {
+	for _, want := range []string{`key = "logs"`, `window logs pane 1: running "tail"`, "cairn project import web"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("capture lacks %q:\n%s", want, out)
 		}

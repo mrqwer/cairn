@@ -10,7 +10,7 @@ import (
 )
 
 // fakeCairn answers from $FAKE_DIR/<arg1>_<arg2>.{err,out,exit} and records
-// each call. The stdin of knowledge add is saved to $FAKE_DIR/stdin first;
+// each call. The stdin of note add is saved to $FAKE_DIR/stdin first;
 // only then is the argv (arguments separated by \x1f, one call per line)
 // added to $FAKE_LOG, by writing a new copy and renaming it over the log. A
 // spec that sees the call in the log therefore also sees its stdin, even
@@ -19,7 +19,7 @@ const fakeCairn = `#!/bin/sh
 # The key is the first two arguments, skipping a "--" (plan -- api: plan_api).
 k2="$2"; if [ "$k2" = "--" ]; then k2="$3"; fi
 key="$1_$k2"
-if [ "$1" = knowledge ] && [ "$2" = add ]; then
+if [ "$1" = note ] && [ "$2" = add ]; then
   cat > "$FAKE_DIR/stdin.tmp.$$" && mv "$FAKE_DIR/stdin.tmp.$$" "$FAKE_DIR/stdin"
   sleep 0.05
 fi

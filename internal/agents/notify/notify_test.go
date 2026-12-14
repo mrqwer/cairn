@@ -145,7 +145,7 @@ func TestSendArgvSafe(t *testing.T) {
 		t.Fatalf("summary %q", args[i+1])
 	}
 	if strings.ContainsAny(args[i+2], "\x1b<>") || !strings.Contains(args[i+2], "&lt;i&gt;demo") ||
-		!strings.Contains(args[i+2], "cairn agents jump 01ABC") {
+		!strings.Contains(args[i+2], "cairn agent open 01ABC") {
 		t.Fatalf("body %q", args[i+2])
 	}
 	if strings.Contains(args[i+2], "line1\nline2") {

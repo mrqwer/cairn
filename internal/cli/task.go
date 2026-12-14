@@ -367,15 +367,7 @@ func newTaskNewCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "new <title>",
 		Short: "Start a task: a branch, optionally a worktree, and a window with an agent",
-		Long: "Creates branch <tasks.branch_prefix>/<slug> from --from (default: what the project's checkout\n" +
-			"has checked out) and, with --worktree, a worktree under tasks.worktree_root with the files of\n" +
-			".worktreeinclude copied in; with --here the main checkout switches to the branch. The setup\n" +
-			"command of the repo's .cairn.toml runs once you approved it (asked on a terminal, or\n" +
-			"--approve-setup; remembered per project until the file changes). Then the task is recorded\n" +
-			"and gets a window with an agent pane.\n\n" +
-			"If anything fails, what was created is removed again (a worktree only when clean, the branch\n" +
-			"only without new commits) and what remains is reported. cairn undo does the same later.",
-		Args: cobra.ExactArgs(1),
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			title := strings.TrimSpace(args[0])
 			if title == "" || !task.ValidTitle(title) {
@@ -389,7 +381,7 @@ func newTaskNewCmd() *cobra.Command {
 			out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
 			a, ok := e.adapter(tool)
 			if !ok {
-				return fmt.Errorf("unknown tool %q (see: cairn agents doctor)", tool)
+				return fmt.Errorf("unknown tool %q (see: cairn agent doctor)", tool)
 			}
 			st, err := loadTaskSettings(e.dirs)
 			if err != nil {
@@ -852,7 +844,7 @@ func newTaskOpenCmd() *cobra.Command {
 				return err
 			}
 			if len(cs) == 0 {
-				return fmt.Errorf("task %s has no conversation; start one with: cairn agents new <tool> --task %s", t.Slug, t.Slug)
+				return fmt.Errorf("task %s has no conversation; start one with: cairn agent new <tool> --task %s", t.Slug, t.Slug)
 			}
 			// A bound conversation of the task, else the latest one is
 			// bound to the task's window again (unarchived).
@@ -893,10 +885,7 @@ func newTaskRecoverCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "recover",
 		Short: "Clean up after a task new that was interrupted (crash, kill)",
-		Long: "Removes the branch and worktree an interrupted task new made, under the usual rules: a\n" +
-			"worktree only when nothing in it is work, a branch only without new commits. --force also lets\n" +
-			"ignored files in the worktree go (they are listed). What remains is reported.",
-		Args: cobra.NoArgs,
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			e, err := loadAgents()
 			if err != nil {
@@ -1004,7 +993,7 @@ func (e *agentsEnv) archiveTaskConvs(cs []conv.Conversation, out io.Writer) {
 		}
 	}
 	if n > 0 {
-		_, _ = fmt.Fprintf(out, "archived %d conversation(s) of the task (cairn agents resume brings one back)\n", n)
+		_, _ = fmt.Fprintf(out, "archived %d conversation(s) of the task (cairn agent open brings one back)\n", n)
 	}
 }
 

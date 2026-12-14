@@ -33,7 +33,7 @@ func managedTarget(snap tmux.Snapshot, name string, configured bool) (tmux.Sessi
 		}
 	}
 	if configured {
-		return tmux.Session{}, false, fmt.Errorf("project %s has no live tmux session; start it with: cairn up", name)
+		return tmux.Session{}, false, fmt.Errorf("project %s has no live tmux session; start it with: cairn sync", name)
 	}
 	if s, err := capture.Find(snap, name); err == nil && s.Key != "" {
 		return s, true, nil
@@ -84,7 +84,7 @@ func captureDrift(cmd *cobra.Command, drv wsDriver, snap tmux.Snapshot, s tmux.S
 	}
 	def, ok := ws.Project(id)
 	if !ok {
-		return fmt.Errorf("tmux session %q carries the marker of project %s, which is not in the config; remove the markers with: cairn adopt --release %s",
+		return fmt.Errorf("tmux session %q carries the marker of project %s, which is not in the config; remove the markers with: cairn project import --release %s",
 			s.Name, id, id)
 	}
 	dirs, path, before, err := readProjectFile(id, write)
@@ -113,7 +113,7 @@ func captureDrift(cmd *cobra.Command, drv wsDriver, snap tmux.Snapshot, s tmux.S
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), warn)
 		if write && !force {
 			return fmt.Errorf("refusing to write: tmux listed lines cairn could not parse, so windows or panes may be missing from the capture; "+
-				"check the proposal (cairn capture %s) and re-run with --write --force to save it anyway", id)
+				"check the proposal (cairn project import %s --print) and re-run with --write --force to save it anyway", id)
 		}
 		notes = append([]string{note}, notes...)
 	}
@@ -144,7 +144,7 @@ func captureDrift(cmd *cobra.Command, drv wsDriver, snap tmux.Snapshot, s tmux.S
 	}
 	printDriftProposal(out, s, id, path, adds, f.before, f.after, notes)
 	if !write {
-		_, _ = fmt.Fprintf(out, "\n# keep it: cairn capture %s --write\n", id)
+		_, _ = fmt.Fprintf(out, "\n# keep it: cairn project import %s\n", id)
 		return nil
 	}
 	ctx := ctxOf(cmd)
@@ -169,7 +169,7 @@ func captureDrift(cmd *cobra.Command, drv wsDriver, snap tmux.Snapshot, s tmux.S
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), warn)
 	}
 	if now, err := wsRoot.ReadFile(path); err != nil || string(now) != string(f.before) {
-		return fmt.Errorf("%s changed while the proposal was shown; nothing was written, run cairn capture %s again", path, id)
+		return fmt.Errorf("%s changed while the proposal was shown; nothing was written, run cairn project import %s --print again", path, id)
 	}
 	if err := adopt.Apply(ctx, drv, snap, marks); err != nil {
 		return err
@@ -186,7 +186,7 @@ func captureDrift(cmd *cobra.Command, drv wsDriver, snap tmux.Snapshot, s tmux.S
 		}
 		return undoDriftMarks(ctx, drv, marks, id, err)
 	}
-	_, _ = fmt.Fprintf(out, "\nmarked %s, %s\nwrote %s\nRun: cairn plan %s\n",
+	_, _ = fmt.Fprintf(out, "\nmarked %s, %s\nwrote %s\nRun: cairn sync --plan %s\n",
 		ui.Plural(len(res.Project.Windows)-len(raw.Windows), "new window", "new windows"),
 		ui.Plural(len(res.Mapping), "new pane", "new panes"), path, id)
 	return nil
@@ -286,7 +286,7 @@ func syncDriftMarks(cmd *cobra.Command, s history.Store, e history.Event, origin
 	}
 	drv, err := newDriver(socketName(cmd))
 	if err != nil {
-		return fmt.Errorf("the config is changed, but the markers of cairn capture could not be brought in line (%v); check with: cairn plan --prune", err)
+		return fmt.Errorf("the config is changed, but the markers of cairn project import could --print not be brought in line (%v); check with: cairn sync --plan --prune", err)
 	}
 	unlock, err := lockApply(cmd)
 	if err != nil {
@@ -345,16 +345,16 @@ func syncDriftMarks(cmd *cobra.Command, s history.Store, e history.Event, origin
 		}
 	}
 	if removed > 0 {
-		_, _ = fmt.Fprintf(out, "removed %s cairn capture set; those windows and panes are made by hand again\n", ui.Plural(removed, "marker", "markers"))
+		_, _ = fmt.Fprintf(out, "removed %s cairn project import set --print; those windows and panes are made by hand again\n", ui.Plural(removed, "marker", "markers"))
 	}
 	if set > 0 {
 		_, _ = fmt.Fprintf(out, "set %s again\n", ui.Plural(set, "marker", "markers"))
 	}
 	if removed == 0 && set == 0 && origin == kindCaptureDrift {
-		_, _ = fmt.Fprintf(out, "none of the %d markers of cairn capture were found on this tmux server; nothing to change there\n", recorded)
+		_, _ = fmt.Fprintf(out, "none of the %d markers of cairn project import were --print found on this tmux server; nothing to change there\n", recorded)
 	}
 	if err := errors.Join(errs...); err != nil {
-		return fmt.Errorf("the config is changed, but bringing the markers of cairn capture in line failed: %w; check with: cairn plan --prune", err)
+		return fmt.Errorf("the config is changed, but bringing the markers of cairn project import in --print line failed: %w; check with: cairn sync --plan --prune", err)
 	}
 	return nil
 }
@@ -492,7 +492,7 @@ func undoDriftMarks(ctx context.Context, drv wsDriver, marks []adopt.Mark, id st
 		cause = fmt.Errorf("capture interrupted: %w", cause)
 	}
 	if err := adopt.Unmark(ctx, drv, marks); err != nil {
-		return fmt.Errorf("%w; removing the new markers failed (cairn plan %s lists them as not in the config): %v", cause, id, err)
+		return fmt.Errorf("%w; removing the new markers failed (cairn sync --plan %s lists them as not in the config): %v", cause, id, err)
 	}
 	return fmt.Errorf("%w; the new markers were removed again, nothing was captured", cause)
 }
@@ -559,7 +559,7 @@ func windowsText(p workspace.Project, ws ...workspace.Window) (string, bool) {
 // be rewritten, the whole new file is shown.
 func printDriftProposal(w io.Writer, s tmux.Session, id, path string, adds []string, before, after []byte, notes []string) {
 	st, styled := styleFor(w)
-	head := fmt.Sprintf("# cairn capture: made by hand in tmux session %q -> project %s (%s)", s.Name, id, path)
+	head := fmt.Sprintf("# cairn project import --print: made by hand in tmux session %q -> project %s (%s)", s.Name, id, path)
 	if styled {
 		head = st.Bold(head)
 	}

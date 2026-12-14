@@ -165,7 +165,7 @@ func Message(n Notice) (summary, text string) {
 	if len(parts) > 0 {
 		text = strings.Join(parts, " · ") + "\n"
 	}
-	text += "cairn agents jump " + body(n.ID, 64)
+	text += "cairn agent open " + body(n.ID, 64)
 	return summary, text
 }
 

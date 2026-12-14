@@ -1,0 +1,425 @@
+# Command details
+
+The `--help` of each command is short: a one-line summary, usage, flags and at most three
+examples. How a command works, its edge cases and what undo does are here, per command.
+The verb map (which old spelling became which) is in [migration.md](migration.md#new-verbs).
+
+## `cairn agent clean`
+
+Proposes archiving conversations that are empty (no user message at all), and with --older
+(30d, 12h) also those last active before that age. It never proposes one you curated (a name
+you gave, a project you chose with agent move, any tag, open and important included) or one
+that is running. It lists them and asks on a terminal; --yes archives without asking.
+Archiving is one history event: cairn undo (or agent open / unarchive) brings them back.
+Transcripts and the tools' own data are never touched.
+
+## `cairn agent doctor`
+
+Checks each tool without starting a conversation: the binary, its version,
+that the flags and subcommands the adapter uses are in its --help, that the
+list output parses and that the hook file is valid. Exit code 1 only on a fail.
+
+## `cairn agent fork`
+
+Fork a conversation with the tool's own fork (claude --fork-session, codex fork): the new
+conversation starts with the history of the old one and goes its own way. It is recorded
+as forked from the old one, in the same project, task and directory, in a new agent pane.
+A tool whose adapter declares no fork is refused; cairn never copies a conversation itself.
+
+cairn undo of this removes the pane binding only; the record stays listed.
+
+## `cairn agent import`
+
+Records the conversations of the configured tools not recorded yet (unnamed, stopped),
+names unnamed ones from the old session registry (--names, default
+~/.local/share/ai-sessions.tsv, when it exists; one recorded event) and gives a project
+to conversations without one from their cwd (the deepest project root, dir or pane cwd).
+--reassign re-derives the project of every conversation that way. Conversations of a task,
+bound to a pane, running, or whose project was chosen explicitly keep theirs. Names and
+projects change as one recorded event: cairn undo restores them.
+
+## `cairn agent ls`
+
+Lists conversations newest first (by the transcript's time): name or else the first prompt,
+tool, project, state and age. Archived conversations and those without a user prompt are
+hidden unless --all; --ids adds the id column. ◆ marks an important conversation, ◇ an open
+one (agent mark); --open and --important list only those (either, when both are given).
+--json lists the records in id order.
+
+## `cairn agent mark`
+
+Mark conversations: open is unfinished work, important is kept for good; agent clean never
+archives either. done clears open, none clears both, -open and -important clear one. The marks
+are the reserved tags open and important (agent tag shows them too). One undoable event.
+The marker is the last argument; put flags (--help) before the ids.
+
+## `cairn agent migrate-windows`
+
+Move the conversations bound in a project's old "agents" window into windows of their
+own ("✻ <name>"), in the project file and live: a running tool keeps running (its pane
+moves with tmux break-pane). The agents window goes from the file with its last
+conversation. One history event; cairn undo restores the file (the live windows stay).
+
+## `cairn agent new`
+
+Start a new conversation in a window of its own ("✻ <name>") in a project.
+
+Without --project the project is the one containing the current directory (its root
+or one of its dirs), and the tool starts in that directory. Inside tmux ($TMUX set)
+the tool starts at once, cairn applies the project (opening its session if needed)
+and switches the client to the new window, so a key binding can run it:
+    bind -n M-u run-shell -b -c "#{pane_current_path}" "cairn agent new claude --client '#{client_name}' >/dev/null"
+--no-switch (or CAIRN_NO_SWITCH=1, set in agent panes) leaves the client where it is;
+the tool still starts at once unless --now=false.
+
+cairn undo of this removes the pane binding only; the conversation record stays
+listed (unbound) until you archive or remove it.
+
+## `cairn agent open`
+
+Jump to a conversation's pane, opening one (and unarchiving) if needed.
+--no-switch (or CAIRN_NO_SWITCH=1, set in agent panes) opens and starts it but stays put.
+
+A conversation without a project (an imported one whose directory is in no project) is
+resumed in this terminal, in --cwd, else its known directory, else HOME. A --cwd (or
+known directory) inside a project's root attaches it to that project.
+
+## `cairn agent profile default`
+
+Writes default_profile under [agents] in the project file, keeping its comments, as
+one cairn history event (cairn undo reverts it). i_understand_the_risk is never set by
+a command: edit the project file (cairn project edit <id>) if you mean it.
+
+## `cairn agent quota`
+
+Shows each tool's plan limits as the tool itself last wrote them on this machine (no network):
+codex writes its rate limits (5-hour and weekly windows) into its session files; the newest one
+is read. A tool that keeps nothing cairn can read (claude, agy) is shown as unknown. The figures
+are as of the time shown; a window whose reset time has passed has started again since.
+
+## `cairn agent show`
+
+Prints the last --tail lines (1..200, default 20) of the conversation's transcript, read
+with its tool's history parser: each message split into lines, each line redacted and
+stripped of terminal control sequences, at most 64 KiB of text (the oldest lines go first).
+A conversation without a transcript prints a note and exits 0. It writes nothing.
+
+## `cairn agent switch`
+
+Move a conversation to another account of its tool. A tool running in a pane is
+stopped, and the same conversation is resumed in that pane on the new account (same
+directory, same profile). A conversation that is not running only records the
+account; its next resume uses it.
+
+## `cairn agent usage`
+
+Sums usage over all conversations, archived ones included, from ccusage (optional),
+asked once per conversation of a tool whose adapter sets usage = "ccusage"
+(`ccusage session --id <id> --json --offline`, no shell, 10 s each, 30 s in all; these
+flags are not verified against a real ccusage). Only a session with exactly the
+conversation's id counts. Dollar figures are estimates, not a bill. Without ccusage the
+usage is reported as unavailable with the reason; that is not an error.
+
+## `cairn agent watch`
+
+Polls the conversation records (no tmux, no tool is called) and runs notify-send when a
+conversation's state changes to waiting, done or failed. Only transitions notify: the first run
+only records the current states. The same state of one conversation notifies again only after
+agents.notify.min_interval, and at most agents.notify.max_per_minute go out per minute.
+agents.notify.enabled = false keeps it quiet. One watcher runs at a time.
+
+Run it in a terminal, or install the opt-in user unit: cairn agent watch install.
+
+## `cairn config adopt`
+
+Scan the AI tools' own files, read only, and list what the hub could adopt: per item its kind,
+id, location and one verdict (can adopt, already managed, literal secret, executable, conflict,
+unsupported, malformed). A literal secret is named by the environment variable to export, never
+shown. --show tool:kind.id prints one item, redacted. Scanning starts no program and writes nothing.
+
+Accepting (asked per item on a terminal, or --item tool:kind.id ... --yes) creates the item's
+source in the hub (hub.toml and the files below it, never overwriting one), records the bytes
+found as cairn's (managed.json) and one `config.adopt` history event; no tool file is opened for
+writing, and `cairn config diff` is empty for every adopted item afterwards. An executable item is
+shown in full and accepting it on a terminal also approves it; --yes never approves, so it is
+adopted untrusted (`cairn config trust <item>`). Same id with different content in two tools:
+choose one with --item tool:kind.id.
+An MCP server that passes secrets as env references (${VAR}, Codex env_vars or bearer_token_env_var)
+is not adopted: native expansion of references is not verified yet, so cairn renders it through the
+cairn config exec wrapper, which would change the tool's file. Declare it in hub.toml by hand
+([mcp.<id>] with env = { NAME = { env = "NAME" } }) and run cairn config apply instead.
+--project also scans a project's files (its CLAUDE.md, AGENTS.md, rules, skills ...); what is
+accepted there becomes that project's override: declared in hub/projects/<project>.toml, its files
+below hub/projects/<project>/, rendered into the project only.
+
+--from <path> makes the present content of an edited (or conflicting) target the hub's source:
+a block's sections, a file, a skill directory or an entry; refused where the mapping is not
+one-to-one (rules folded into Codex's AGENTS.md, a block shared by two tools).
+`cairn undo` takes either back. Exit codes: 0 done or nothing chosen, 1 error, 130 interrupted.
+
+## `cairn config apply`
+
+Write the hub's items into the AI tools' own config files, after showing the plan.
+
+What it writes: the target files named in the plan (a managed block in CLAUDE.md or AGENTS.md,
+skill directories, settings entries), only the bytes cairn owns; a file cairn did not create
+gets a managed block appended after asking. It also writes managed.json (ownership records,
+mode 0600, below the state directory) and one `config.apply` event in the history, so
+`cairn undo` restores the files. Nothing else is touched.
+
+The plan and its redacted diff are shown first, without any lock; then you confirm
+(`--yes` skips that question and accepts appending a block to a file cairn did not create,
+which the plan lists as "appends to your file"; it never trusts an executable, never overwrites
+and never prunes). Without a terminal and without --yes it refuses. Edited or missing targets are
+skipped unless named by --overwrite PATH, which the plan then lists as replacing your edits.
+Removing the output of every, or more than half of the, managed items needs --prune-all.
+Executable items (MCP server commands, hooks, plugins, snippets, settings that run a program)
+are written only once approved at exactly their content: on a terminal without --yes apply
+shows each one (its command line one argument per line, and its target) and asks; otherwise
+they stay untrusted and are skipped (`cairn config trust <item>`).
+An MCP server whose secrets need the wrapper is written as `cairn config exec --tool <tool>
+<item> -- <command>`; for Codex its env_vars also pass through what the wrapper needs (HOME,
+PATH, CLAUDE_CONFIG_DIR, CODEX_HOME, XDG_*, agent sockets). Wrapper entries written by an
+older cairn, or naming a cairn binary that moved, show `pending` once until the next apply.
+A target path (a file inside a skill directory also selects it) that matches nothing is an error.
+With --item, --tool or --target the output of items gone from the hub is not removed; only an
+unfiltered apply does that.
+Projects: items of a project override (hub/projects/<project>.toml) and of a repository's
+.cairn.toml [hub] are written into the project (its CLAUDE.md, AGENTS.md, .agents/ ...); --project
+narrows apply to the user items and that project's. A project file git tracks is asked about once
+(`--yes` accepts). A repository's items stay `proposed` and are never written until approved with
+`cairn config trust <item> --from-repo` (--yes never approves them). A target reached through a
+symlink is written only below a confighub.follow_roots entry (the real file; the link stays).
+
+Exit codes: 0 done or nothing to change, 1 error, 4 some target was skipped, 130 interrupted.
+
+## `cairn config diff`
+
+Show what `cairn config apply` would change in the AI tools' files: per target its state,
+the fix hint and a redacted diff (secrets are shown as references only).
+It writes nothing and starts no program. The argument is an item (skill.review) or a target path.
+Same as `cairn config apply --dry-run`. With --exit-code it exits 3 when any target differs.
+
+## `cairn config drift`
+
+Compare, read only, (a) the copies of each shared context section in the tools' files, and
+(b) per registered project, the tools' own context files (CLAUDE.md, AGENTS.md); a file that only
+imports the other (@AGENTS.md) is linked, not drift. Claude @path imports are followed when
+reading (5 levels, inside the project or the home; past that a warning). Diffs are redacted.
+It writes nothing and starts no program. With --exit-code it exits 3 when anything differs.
+
+## `cairn config exec`
+
+The command a tool runs for an MCP server whose env references it cannot expand itself:
+apply renders such a server as `cairn config exec --tool <tool> <item> -- <command> <args>`.
+exec checks that the command line is the hub item's and that the item's rendering for that tool
+is trusted at exactly its current content (refused when it changed since approval: run
+`cairn config trust <item>`), resolves its env values (environment variables, or the
+secret command: argv, no shell, 10 s), sets them in the server's environment and replaces
+itself with the server. No value is printed, logged or put on argv. Writes nothing; prints
+nothing on success (standard output belongs to the server). Exit code 1 when refused.
+
+## `cairn config explain`
+
+Show the effective value of a key and the layer that set it. Without a key every
+configuration key is listed. hub.<item> keys are explained one at a time, as text.
+
+## `cairn config release`
+
+Drop cairn's ownership of the output of one item: no file is changed, deleted or
+rewritten; the files and blocks stay as they are and cairn stops managing them.
+
+It writes managed.json and one `config.release` history event; `cairn undo` takes the
+records back. Asks first unless --yes; without a terminal it needs --yes.
+Exit codes: 0 done or nothing to release, 1 error, 130 interrupted.
+
+## `cairn config rm`
+
+Remove one item from the hub (its declaration is cut out of the hub.toml of the layer that
+holds it, every other byte stays) and bring the AI tools' files in line: files and skill
+directories cairn created are deleted, its managed blocks removed, output you adopted is only
+released, output you edited is skipped. This is explicit, so --prune-all is implied.
+
+It writes hub.toml, the target files, managed.json and one `config.rm` history event;
+`cairn undo` puts all of it back. Asks first unless --yes; without a terminal it needs --yes.
+Exit codes: 0 done, 1 error, 4 some target was skipped, 130 interrupted.
+
+## `cairn config trust`
+
+Approve what an executable hub item runs, per tool: for each of its tools the exact command
+line (one argument per line), the env and header names with what each refers to (never a
+value), the url, event and matcher and the target file are shown, and you answer. The approval
+is the sha256 of exactly that content, kept in trust.json (mode 0600, below the state
+directory): any change of the item, its target or its name needs a new approval, and apply
+renders the item only while it is approved. It always asks on a terminal; there is no --yes.
+
+It writes trust.json and one `config.trust` event in the history; `cairn undo` takes the
+approval back. `cairn config trust ls` lists the approvals, `cairn config untrust` revokes them.
+
+--from-repo approves an item a repository proposes in its .cairn.toml [hub] (shown as proposed,
+never rendered until then): the whole repo file is shown, every line quoted. An executable item
+is approved per tool at a hash that includes the repo file, so any change of the file makes it
+proposed again. Any other item approves the repo file itself (the store `cairn task` uses for
+its setup command, which that approval also covers). --project names the project when several
+repositories propose the item. The approval of the file is shared with `cairn task`: approving
+its setup command when a task is created also lets the repo's non-executable [hub] items render,
+and confighub has no untrust for it (edit the file, or the task trust store, to take it back).
+--preview prints what the prompt would show for each rendering and approves nothing: it
+needs no terminal, takes no lock and writes nothing. Values that look like secrets are
+hidden there (the prompt itself shows them exactly).
+Exit codes: 0 approved, already approved or nothing to approve; 1 answered no, not a
+terminal, or an error.
+
+## `cairn config trust ls`
+
+List trust.json: per approval its key (<layer>:<item>@<tool>), the start of its hash, and
+whether it approves what the hub renders now (current), an older content (stale: apply keeps
+the item untrusted until it is approved again) or an item the hub no longer has (gone).
+It writes nothing and starts no program.
+
+## `cairn config untrust`
+
+Revoke the approvals of one item (every layer and tool): apply then treats it as untrusted
+and renders nothing new for it, and `cairn config exec` refuses to start it. Files already
+written are not changed. It writes trust.json and one `config.trust` event; `cairn undo`
+gives the approvals back. Exit codes: 0 done or nothing to revoke, 1 error.
+
+
+## `cairn note confirm`
+
+Re-bases the stale anchors of a managed note (or only the --anchor ones) to the
+current HEAD. A moved anchor takes its new path, a deleted one is removed, an
+anchor without a baseline gets one. cairn undo reverts it.
+
+## `cairn note mcp`
+
+Serve notes to an agent as an MCP server over stdio: tools knowledge_search, knowledge_get,
+knowledge_list_stale and knowledge_notes_for_path. Read-only and redacted. By default an agent
+sees the notes of the project it was started in (its root or task worktree) plus notes without
+a project; --project P or --all widen or set that explicitly.
+
+Register it, e.g.: claude mcp add cairn-knowledge -- cairn note mcp
+
+## `cairn system event`
+
+Appends the event to <state>/agents/events/<id>.jsonl and updates the conversation's state.
+Kinds: working, waiting, idle, done, failed, stopped, ready, activity. Extra arguments are ignored.
+Always exits 0; problems are reported on stderr.
+
+## `cairn system tmux service install`
+
+Install and enable cairn-tmux.service and cairn-up.service for --socket
+(or $CAIRN_TMUX_SOCKET). Nothing is started now; they run at your next login.
+
+There is one set of units per user: installing for a different socket
+replaces the existing ones and needs --force or an interactive confirmation.
+Prefer an explicit --socket: its unit stops its own server with kill-server.
+On the default socket the unit never runs kill-server, but if it started the
+server itself (no tmux was running at login) stopping the unit or logging out
+ends that server and its sessions.
+
+The unit starts the server with your own tmux.conf (no -f) and only when no
+server with the session cairn-base is running yet, so restarting it or
+installing it beside a running server is harmless.
+
+## `cairn system tmux sync-env`
+
+Copy WAYLAND_DISPLAY, DISPLAY, XDG_SESSION_TYPE, XDG_CURRENT_DESKTOP and
+HYPRLAND_INSTANCE_SIGNATURE, those set in the systemd user manager (else in this
+process), into the tmux server's global environment. Panes created afterwards get
+them. cairn-tmux.service runs it at start; cairn sync does it too.
+
+## `cairn task finish`
+
+Shows every step first; nothing is ever implied, so exactly one mode is required.
+    --merge    merge the branch into its base locally (not undoable), then remove the worktree
+    and the merged branch.
+    --pr       push the branch and open a pull request with tasks.pr_tool (gh or glab; not
+    undoable), then remove the worktree; the branch stays.
+    --abandon  remove the worktree, and the branch when it has no commits beyond its base.
+The task's conversations are archived (cairn agent open brings one back).
+
+Nothing that holds work is removed: uncommitted, changed or ignored files in the worktree,
+or commits that exist nowhere else, make finish refuse and list them. --force --yes lets
+exactly the listed work go. A main checkout (--here task) is never cleaned: its uncommitted
+changes block the finish even with --force. Steps marked "not undoable" need --yes or a
+yes on a terminal.
+
+--dry-run prints the steps, what would be lost and why the finish would be refused (a running
+conversation, a missing pull request tool), then stops: it takes no lock, writes nothing and
+runs no git command that writes. It exits 0 even when the finish would be refused; --json
+prints the same as JSON with the files the task changed.
+
+## `cairn task new`
+
+Creates branch <tasks.branch_prefix>/<slug> from --from (default: what the project's checkout
+has checked out) and, with --worktree, a worktree under tasks.worktree_root with the files of
+.worktreeinclude copied in; with --here the main checkout switches to the branch. The setup
+command of the repo's .cairn.toml runs once you approved it (asked on a terminal, or
+--approve-setup; remembered per project until the file changes). Then the task is recorded
+and gets a window with an agent pane.
+
+If anything fails, what was created is removed again (a worktree only when clean, the branch
+only without new commits) and what remains is reported. cairn undo does the same later.
+
+## `cairn task record`
+
+A finished task has a draft record (shown by task finish, kept in <State>/agents/drafts).
+This checks the text against the quality gate (at most 120 words, at least 2 concrete
+references such as files, commits or commands, no TODO and no filler phrases; extend the
+filler list with tasks.gate_banned) and writes it to <knowledge.root>/<project>/<slug>.md
+only when every check passes, as a knowledge note of type record whose anchors (the files
+the text names) are taken at the task's finish commit. --edit opens the draft in $VISUAL/$EDITOR first;
+--text-file takes the text from FILE (- is standard input). Running it again redoes the
+record; the write is recorded in history, so cairn undo restores the previous one.
+
+## `cairn task recover`
+
+Removes the branch and worktree an interrupted task new made, under the usual rules: a
+worktree only when nothing in it is work, a branch only without new commits. --force also lets
+ignored files in the worktree go (they are listed). What remains is reported.
+
+## `cairn task review`
+
+Runs the viewer (--viewer, else tasks.diff_viewer; default "git diff") in the task's worktree
+(or the main checkout). The command is split on spaces and run directly, never by a shell.
+Arguments may contain {base} {branch} {range} {repo} {worktree}; each is replaced
+inside its argument. Without placeholders, git gets the range <base>...<branch> appended, and
+any other viewer (delta, less, ...) reads the diff on its input.
+
+## `cairn undo`
+
+Undo a config change (the latest one by default).
+
+Undoing a task new also removes its worktree (only when nothing in it is work) and its branch
+(only without new commits). --force lets ignored files in the worktree go as well (they are
+listed); with an already undone task new it retries that removal.
+
+Undoing a `config untrust` (or a `config rm` that revoked an approval) approves those items
+again at the content they were approved at: it names them and asks on a terminal, refuses
+without one (approval is never given by a script), and prints each approval it gave back.
+
+## `cairn web`
+
+Serves the dashboard on 127.0.0.1 until Ctrl-C and prints its URL with a per-launch token.
+A second cairn web prints the running server's URL instead. --listen beyond loopback needs
+--insecure-remote and is always read-only: there is no TLS.
+
+## `cairn task review`
+
+Runs the viewer (--viewer, else tasks.diff_viewer; default "git diff") in the task's worktree
+(or the main checkout). The command is split on spaces and run directly, never by a shell.
+Arguments may contain {base} {branch} {range} {repo} {worktree}; each is replaced
+inside its argument. Without placeholders, git gets the range <base>...<branch> appended, and
+any other viewer (delta, less, ...) reads the diff on its input.
+
+## `cairn status`
+
+Shows each active project's session and the agent conversations waiting or working.
+--tmux prints only the agent badge (`● 2 ◐ 1`: waiting in amber, working in muted grey, a red
+`!` first when a risky profile runs; empty when none) for a tmux status line: it reads cairn's
+records only, never tmux, and is fast enough (under 50 ms) for `#(cairn status --tmux)`.
+Add it beside the existing quota segment, for example:
+
+    set -g status-right '#(cairn status --tmux) #(ai_usage_report.py --tmux-right) %H:%M'
+

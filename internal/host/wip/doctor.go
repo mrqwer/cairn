@@ -137,7 +137,7 @@ func capRow(env CheckEnv) doctor.Result {
 	}
 	return doctor.Result{Status: doctor.Warn,
 		Evidence: "snapshots stopped (size cap reached): " + strings.Join(capped, ", "),
-		Fix:      "git -C " + capped[0] + " gc --prune=now after reviewing cairn wip list, or raise host.wip.size_cap"}
+		Fix:      "git -C " + capped[0] + " gc --prune=now after reviewing cairn wip ls, or raise host.wip.size_cap"}
 }
 
 func refspecRow(env CheckEnv) doctor.Result {

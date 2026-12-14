@@ -378,10 +378,7 @@ func newAgentsProfileDefaultCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "default [<profile>] --project <id>",
 		Short: "Set (or --clear) the profile a project's conversations use unless they name one (undoable)",
-		Long: "Writes default_profile under [agents] in the project file, keeping its comments, as\n" +
-			"one cairn history event (cairn undo reverts it). i_understand_the_risk is never set by\n" +
-			"a command: edit the project file (cairn project edit <id>) if you mean it.",
-		Args: cobra.MaximumNArgs(1),
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := ""
 			if len(args) == 1 {
@@ -411,7 +408,7 @@ func newAgentsProfileDefaultCmd() *cobra.Command {
 					return err
 				}
 				if _, ok := ps[name]; !ok {
-					return fmt.Errorf("unknown profile %q (see: cairn agents profile ls)", name)
+					return fmt.Errorf("unknown profile %q (see: cairn agent profile ls)", name)
 				}
 			}
 			unlock, err := lockApply(cmd)
@@ -495,13 +492,7 @@ func newAgentsUsageCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "usage",
 		Short: "Tokens and estimated cost per tool, project or task (from ccusage, if installed)",
-		Long: "Sums usage over all conversations, archived ones included, from ccusage (optional),\n" +
-			"asked once per conversation of a tool whose adapter sets usage = \"ccusage\"\n" +
-			"(`ccusage session --id <id> --json --offline`, no shell, 10 s each, 30 s in all; these\n" +
-			"flags are not verified against a real ccusage). Only a session with exactly the\n" +
-			"conversation's id counts. Dollar figures are estimates, not a bill. Without ccusage the\n" +
-			"usage is reported as unavailable with the reason; that is not an error.",
-		Args: cobra.NoArgs,
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			e, err := baseEnv()
 			if err != nil {

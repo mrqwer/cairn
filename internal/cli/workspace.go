@@ -300,17 +300,25 @@ func mayBeMidApply(c *cobra.Command) bool {
 	if c == nil {
 		return false
 	}
-	switch c.CommandPath() {
-	case "cairn up", "cairn apply", "cairn open", "cairn adopt", "cairn undo",
+	flag := func(name string) bool {
+		v, _ := c.Flags().GetBool(name)
+		return v
+	}
+	path, _ := currentSpelling(c) // old spellings count as their current one
+	switch path {
+	case "cairn sync":
+		return !flag("plan")
+	case "cairn open", "cairn undo", "cairn new",
 		"cairn history restore", "cairn config init", "cairn host apply", "cairn host uninstall", "cairn host repair",
 		"cairn config apply", "cairn config rm", "cairn config release", "cairn config adopt", "cairn config trust", "cairn config untrust",
-		"cairn tmux service install", "cairn tmux service uninstall", "cairn init",
-		"cairn agents new", "cairn agents resume", "cairn agents archive", "cairn agents rm",
+		"cairn system tmux service install", "cairn system tmux service uninstall", "cairn system init",
+		"cairn agent new", "cairn agent open", "cairn agent archive", "cairn agent rm",
 		"cairn task new", "cairn task open", "cairn task recover", "cairn task finish":
 		return true
-	case "cairn capture":
-		w, _ := c.Flags().GetBool("write")
-		return w
+	case "cairn project import":
+		return !flag("print") && !flag("list")
+	case "cairn project import --print":
+		return flag("write")
 	}
 	return false
 }

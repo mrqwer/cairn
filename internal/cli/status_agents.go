@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/ui"
@@ -26,15 +27,39 @@ func printStatusTmux(out, errOut io.Writer) {
 		_, _ = fmt.Fprintln(errOut, "cairn status:", err)
 		return
 	}
-	if b := st.Badge(); b != "" {
-		for _, r := range st.Risky {
-			if r.State == conv.StateWorking || r.State == conv.StateWaiting {
-				b = "! " + b
-				break
-			}
-		}
+	if b := tmuxBadge(st); b != "" {
 		_, _ = fmt.Fprintln(out, b)
 	}
+}
+
+// The owner's palette (spec ux-v2 §2.8) as tmux style codes.
+const (
+	tmuxWaiting = "#[fg=#f6c177]"
+	tmuxWorking = "#[fg=#777d85]"
+	tmuxRisk    = "#[fg=#eb6f92]"
+	tmuxReset   = "#[default]"
+)
+
+// tmuxBadge is "● 2 ◐ 1" (waiting, working) in the palette colours, "!"
+// first when a risky profile runs; "" when nobody waits or works.
+func tmuxBadge(st view.AgentsStatus) string {
+	var parts []string
+	if n := st.Counts[conv.StateWaiting]; n > 0 {
+		parts = append(parts, fmt.Sprintf("%s● %d%s", tmuxWaiting, n, tmuxReset))
+	}
+	if n := st.Counts[conv.StateWorking]; n > 0 {
+		parts = append(parts, fmt.Sprintf("%s◐ %d%s", tmuxWorking, n, tmuxReset))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	for _, r := range st.Risky {
+		if r.State == conv.StateWorking || r.State == conv.StateWaiting {
+			parts = append([]string{tmuxRisk + "!" + tmuxReset}, parts...)
+			break
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // printAgentsStatus appends the agent summary to the plain status; nothing

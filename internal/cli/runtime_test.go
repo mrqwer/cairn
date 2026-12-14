@@ -483,9 +483,9 @@ func TestPlanShowsMissingCwdNote(t *testing.T) {
 func TestResumeWithoutTerminalPrintsAttach(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
 	setAttachTTY(t, false)
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "arch")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "arch")
 	mustRun(t, "", "up")
-	out := mustRun(t, "", "--socket", "lab", "agents", "resume", "arch")
+	out := mustRun(t, "", "--socket", "lab", "agent", "open", "arch")
 	if fd.called("exec") || !strings.Contains(out, "attach with: tmux -L lab attach -t =demo\n") {
 		t.Fatalf("resume: %v\n%s", fd.calls, out)
 	}

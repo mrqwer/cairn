@@ -189,7 +189,7 @@ func TestPrepareArchiveForeignRefusedHintsAdopt(t *testing.T) {
 	put(t, s.Root.Resolved, "f.md", "# Foreign\n")
 	for _, v := range []string{VerbArchive, VerbUnarchive} {
 		_, err := s.Prepare(context.Background(), Change{Verb: v, Ref: "f.md"})
-		if !errors.Is(err, ErrForeign) || !strings.Contains(err.Error(), "run cairn knowledge adopt f.md first") {
+		if !errors.Is(err, ErrForeign) || !strings.Contains(err.Error(), "run cairn note adopt f.md first") {
 			t.Fatalf("%s: %v", v, err)
 		}
 	}

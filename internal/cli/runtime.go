@@ -128,7 +128,7 @@ func renderPlan(w io.Writer, ops []reconcile.Op) {
 	if !actionable(ops) {
 		msg := "nothing to do"
 		if slices.ContainsFunc(ops, func(op reconcile.Op) bool { return op.Kind == reconcile.KindReportDrift }) {
-			msg = "nothing to apply; what was made by hand stays as it is until cairn capture <project> --write keeps it"
+			msg = "nothing to apply; what was made by hand stays as it is until cairn project import <project> keeps it"
 		}
 		if styled {
 			_, _ = fmt.Fprintf(w, "\n %s\n", st.Green(msg))
@@ -215,7 +215,7 @@ func newWsPlanCmd() *cobra.Command {
 	var prune, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "plan [<project>]",
-		Short: "Show what cairn apply would change in tmux",
+		Short: "Show what cairn sync would change in tmux",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := prepare(cmd)
@@ -237,7 +237,7 @@ func newWsPlanCmd() *cobra.Command {
 			}
 			printLoadErrors(cmd.ErrOrStderr(), r.ws.LoadErrs)
 			if note != "" {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s; nothing to do (resume it: cairn project resume %s)\n", note, only)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s; nothing to do (resume it: cairn project unarchive %s)\n", note, only)
 				return nil
 			}
 			renderPlan(cmd.OutOrStdout(), ops)
@@ -249,7 +249,10 @@ func newWsPlanCmd() *cobra.Command {
 	return cmd
 }
 
-func newWsApplyCmd() *cobra.Command {
+// newWsApplyCmd is "cairn apply"; as sync (sync true) a run without a
+// terminal and without --yes applies what is not destructive and names the
+// rest instead of failing, as cairn up did.
+func newWsApplyCmd(sync bool) *cobra.Command {
 	var prune, yes bool
 	cmd := &cobra.Command{
 		Use:   "apply [<project>]",
@@ -272,7 +275,7 @@ func newWsApplyCmd() *cobra.Command {
 				return err
 			}
 			if note != "" {
-				_, _ = fmt.Fprintf(out, "%s; nothing to do (resume it: cairn project resume %s)\n", note, only)
+				_, _ = fmt.Fprintf(out, "%s; nothing to do (resume it: cairn project unarchive %s)\n", note, only)
 				return nil
 			}
 			printLoadErrors(cmd.ErrOrStderr(), r.ws.LoadErrs)
@@ -287,7 +290,10 @@ func newWsApplyCmd() *cobra.Command {
 			}
 			// Apply re-verifies every object before touching it (E13), so
 			// the gap between plan and confirmation is safe.
-			if destructive && !yes {
+			if destructive && !yes && sync && !interactive(cmd.InOrStdin()) {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "destructive changes skipped: they need a terminal or --yes")
+				ops = nonDestructive(ops)
+			} else if destructive && !yes {
 				if !interactive(cmd.InOrStdin()) {
 					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "destructive changes need confirmation: re-run with --yes")
 					return &ExitError{Code: 1}
@@ -339,7 +345,7 @@ func newWsUpCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if prune {
-				_, _ = fmt.Fprintln(out, "note: up never removes anything; to prune, run: cairn apply --prune")
+				_, _ = fmt.Fprintln(out, "note: up never removes anything; to prune, run: cairn sync --prune")
 			}
 			// Before any pane exists: the panes it creates get the display
 			// variables (clipboard), also in a server started by the unit
@@ -453,7 +459,7 @@ func newWsOpenCmd() *cobra.Command {
 			}
 			errOut := cmd.ErrOrStderr()
 			if p.Status != workspace.StatusActive {
-				_, _ = fmt.Fprintf(errOut, "project %s is %s; resume it first: cairn project resume %s\n", id, p.Status, id)
+				_, _ = fmt.Fprintf(errOut, "project %s is %s; resume it first: cairn project unarchive %s\n", id, p.Status, id)
 				return &ExitError{Code: 1}
 			}
 			socket := socketName(cmd)
@@ -487,7 +493,7 @@ func newWsOpenCmd() *cobra.Command {
 				return err
 			}
 			if !ok {
-				_, _ = fmt.Fprintf(errOut, "the session of %s was not found after apply; see: cairn plan %s\n", id, id)
+				_, _ = fmt.Fprintf(errOut, "the session of %s was not found after apply; see: cairn sync --plan %s\n", id, id)
 				return &ExitError{Code: 1}
 			}
 			return switchOrAttach(cmd, drv, socket, p.Session, sid)
@@ -561,9 +567,8 @@ func newWsStatusCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show the live state of every active project and agent conversation",
-		Long: "Shows each active project's session and the agent conversations waiting or working.\n" +
-			"--tmux prints only the agent badge (\"2 waiting · 3 working\", empty when none) for a tmux\n" +
-			"status line: it reads cairn's records only, never tmux, and is fast enough for #(cairn status --tmux).",
+		Example: "  cairn status\n" +
+			"  cairn status --tmux   # tmux status line: set -g status-right '#(cairn status --tmux) ...'",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if forTmux {
@@ -619,6 +624,6 @@ func newWsStatusCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
-	cmd.Flags().BoolVar(&forTmux, "tmux", false, "print only the agent badge for a tmux status line")
+	cmd.Flags().BoolVar(&forTmux, "tmux", false, "print only \"● waiting ◐ working\" in tmux colours for a status line (empty when quiet; records only, fast)")
 	return cmd
 }

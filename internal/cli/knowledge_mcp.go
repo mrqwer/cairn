@@ -21,12 +21,7 @@ func newKnowledgeMCPCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Serve notes to an agent over MCP (stdio, read-only)",
-		Long: "Serve notes to an agent as an MCP server over stdio: tools knowledge_search, knowledge_get,\n" +
-			"knowledge_list_stale and knowledge_notes_for_path. Read-only and redacted. By default an agent\n" +
-			"sees the notes of the project it was started in (its root or task worktree) plus notes without\n" +
-			"a project; --project P or --all widen or set that explicitly.\n\n" +
-			"Register it, e.g.: claude mcp add cairn-knowledge -- cairn knowledge mcp",
-		Args: cobra.NoArgs,
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if all && project != "" {
 				return errors.New("--project and --all are mutually exclusive")
@@ -61,7 +56,7 @@ func newKnowledgeMCPCmd() *cobra.Command {
 				}
 			}
 			log := cmd.ErrOrStderr()
-			_, _ = fmt.Fprintf(log, "cairn knowledge mcp: serving %s from %s (read-only)\n", ui.SafeLine(sc.String()), ui.SafeLine(e.Store.Root.Resolved))
+			_, _ = fmt.Fprintf(log, "cairn note mcp: serving %s from %s (read-only)\n", ui.SafeLine(sc.String()), ui.SafeLine(e.Store.Root.Resolved))
 			srv := &mcp.Server{Store: e.Store, Scope: sc, Version: Version, MinRefresh: 2 * time.Second, Log: log}
 			err = srv.Serve(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout())
 			if err != nil && cmd.Context().Err() != nil {

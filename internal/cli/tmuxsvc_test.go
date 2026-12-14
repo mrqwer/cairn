@@ -47,7 +47,7 @@ func TestTmuxServiceInstallUninstall(t *testing.T) {
 	unitDir := filepath.Join(dir, "config/systemd/user")
 	inv := filepath.Join(dir, "state/cairn/workspace/managed.json")
 
-	out, err := runHost(t, "y\n", "tmux", "service", "install")
+	out, err := runHost(t, "y\n", "system", "tmux", "service", "install")
 	if err != nil {
 		t.Fatalf("install: %v\n%s", err, out)
 	}
@@ -70,7 +70,7 @@ func TestTmuxServiceInstallUninstall(t *testing.T) {
 		}
 	}
 
-	out, err = runHost(t, "", "tmux", "service", "status")
+	out, err = runHost(t, "", "system", "tmux", "service", "status")
 	if err != nil {
 		t.Fatalf("status: %v\n%s", err, out)
 	}
@@ -78,7 +78,7 @@ func TestTmuxServiceInstallUninstall(t *testing.T) {
 		t.Errorf("status output %q", out)
 	}
 
-	if out, err = runHost(t, "y\n", "tmux", "service", "uninstall"); err != nil {
+	if out, err = runHost(t, "y\n", "system", "tmux", "service", "uninstall"); err != nil {
 		t.Fatalf("uninstall: %v\n%s", err, out)
 	}
 	for _, f := range []string{"cairn-tmux.service", "cairn-up.service"} {
@@ -90,7 +90,7 @@ func TestTmuxServiceInstallUninstall(t *testing.T) {
 
 func TestTmuxServiceInstallDeclined(t *testing.T) {
 	dir, r := svcEnv(t)
-	out, err := runHost(t, "n\n", "tmux", "service", "install")
+	out, err := runHost(t, "n\n", "system", "tmux", "service", "install")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -109,7 +109,7 @@ func TestTmuxServiceInstallDeclined(t *testing.T) {
 
 func TestTmuxServiceInstallYesWithSocket(t *testing.T) {
 	dir, _ := svcEnv(t)
-	if out, err := runHost(t, "", "tmux", "service", "install", "--yes", "--socket", "work"); err != nil {
+	if out, err := runHost(t, "", "system", "tmux", "service", "install", "--yes", "--socket", "work"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "config/systemd/user/cairn-up.service"))
@@ -125,7 +125,7 @@ func TestTmuxServiceRejectsUnsafeSelf(t *testing.T) {
 		t.Fatal(err)
 	}
 	exePath = func() (string, error) { return bad, nil }
-	if _, err := runHost(t, "", "tmux", "service", "install", "--yes"); err == nil {
+	if _, err := runHost(t, "", "system", "tmux", "service", "install", "--yes"); err == nil {
 		t.Error("unsafe self accepted")
 	}
 }
@@ -149,13 +149,13 @@ func TestTmuxServiceRoundTripPlan(t *testing.T) {
 		return out
 	}
 	before := snap()
-	if out, err := runHost(t, "", "tmux", "service", "install", "--yes"); err != nil {
+	if out, err := runHost(t, "", "system", "tmux", "service", "install", "--yes"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if mid := snap(); strings.Join(mid, "|") == strings.Join(before, "|") {
 		t.Error("plan unchanged after install")
 	}
-	if out, err := runHost(t, "", "tmux", "service", "uninstall", "--yes"); err != nil {
+	if out, err := runHost(t, "", "system", "tmux", "service", "uninstall", "--yes"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if after := snap(); strings.Join(after, "|") != strings.Join(before, "|") {
@@ -187,7 +187,7 @@ func TestTmuxServiceStatusOutput(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(unitDir, "cairn-tmux.service"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := runHost(t, "", "tmux", "service", "status")
+	out, err := runHost(t, "", "system", "tmux", "service", "status")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestTmuxServiceStatusOutput(t *testing.T) {
 func TestTmuxServiceUnsafeSocket(t *testing.T) {
 	_, r := svcEnv(t)
 	for _, sock := range []string{"a b", "a%b", "..", "a/b"} {
-		if _, err := runHost(t, "", "tmux", "service", "install", "--yes", "--socket", sock); err == nil {
+		if _, err := runHost(t, "", "system", "tmux", "service", "install", "--yes", "--socket", sock); err == nil {
 			t.Errorf("socket %q accepted", sock)
 		}
 	}
@@ -214,10 +214,10 @@ func TestTmuxServiceUnsafeSocket(t *testing.T) {
 
 func TestTmuxServiceUninstallDeclined(t *testing.T) {
 	dir, _ := svcEnv(t)
-	if out, err := runHost(t, "", "tmux", "service", "install", "--yes"); err != nil {
+	if out, err := runHost(t, "", "system", "tmux", "service", "install", "--yes"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	out, err := runHost(t, "n\n", "tmux", "service", "uninstall")
+	out, err := runHost(t, "n\n", "system", "tmux", "service", "uninstall")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -231,15 +231,15 @@ func TestTmuxServiceUninstallDeclined(t *testing.T) {
 func TestTmuxServiceSocketChange(t *testing.T) {
 	dir, _ := svcEnv(t)
 	up := filepath.Join(dir, "config/systemd/user/cairn-up.service")
-	if out, err := runHost(t, "", "tmux", "service", "install", "--yes", "--socket", "a"); err != nil {
+	if out, err := runHost(t, "", "system", "tmux", "service", "install", "--yes", "--socket", "a"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	// Same socket again: fine with --yes.
-	if out, err := runHost(t, "", "tmux", "service", "install", "--yes", "--socket", "a"); err != nil {
+	if out, err := runHost(t, "", "system", "tmux", "service", "install", "--yes", "--socket", "a"); err != nil {
 		t.Fatalf("same socket: %v\n%s", err, out)
 	}
 	// Different socket: --yes alone is refused, files unchanged.
-	out, err := runHost(t, "", "tmux", "service", "install", "--yes", "--socket", "b")
+	out, err := runHost(t, "", "system", "tmux", "service", "install", "--yes", "--socket", "b")
 	if err == nil || !strings.Contains(out, "replaces units for socket a") {
 		t.Fatalf("err=%v out=%s", err, out)
 	}
@@ -247,11 +247,11 @@ func TestTmuxServiceSocketChange(t *testing.T) {
 		t.Errorf("unit changed despite refusal: %s", b)
 	}
 	// Interactive confirmation is accepted.
-	if out, err := runHost(t, "y\n", "tmux", "service", "install", "--socket", "b"); err != nil {
+	if out, err := runHost(t, "y\n", "system", "tmux", "service", "install", "--socket", "b"); err != nil {
 		t.Fatalf("interactive: %v\n%s", err, out)
 	}
 	// And --force with --yes.
-	if out, err := runHost(t, "", "tmux", "service", "install", "--yes", "--force", "--socket", "a"); err != nil {
+	if out, err := runHost(t, "", "system", "tmux", "service", "install", "--yes", "--force", "--socket", "a"); err != nil {
 		t.Fatalf("force: %v\n%s", err, out)
 	}
 	if b, _ := os.ReadFile(up); !strings.Contains(string(b), "--socket a") {
@@ -264,14 +264,14 @@ func TestTmuxServiceSocketChange(t *testing.T) {
 func TestTmuxServiceInstallGraphical(t *testing.T) {
 	dir, r := svcEnv(t)
 	unit := filepath.Join(dir, "config/systemd/user/cairn-tmux.service")
-	mustRun(t, "", "tmux", "service", "install", "--yes")
+	mustRun(t, "", "system", "tmux", "service", "install", "--yes")
 	if b, _ := os.ReadFile(unit); !strings.Contains(string(b), "WantedBy=default.target") {
 		t.Fatalf("headless unit:\n%s", b)
 	}
 	r.Responses["systemctl --user list-units --type=target --state=active --plain --no-legend"] = execx.Response{
 		Out: []byte("basic.target loaded active active Basic System\ngraphical-session.target loaded active active Current graphical user session\n")}
 	r.Calls = nil
-	out := mustRun(t, "", "tmux", "service", "install", "--yes")
+	out := mustRun(t, "", "system", "tmux", "service", "install", "--yes")
 	b, _ := os.ReadFile(unit)
 	if !strings.Contains(string(b), "WantedBy=graphical-session.target") || !strings.Contains(string(b), "After=graphical-session.target") {
 		t.Fatalf("graphical unit:\n%s\n%s", b, out)
@@ -291,7 +291,7 @@ func TestTmuxServiceInstallGraphical(t *testing.T) {
 // tmux server.
 func TestTmuxSyncEnv(t *testing.T) {
 	_, fd := wsTestEnv(t)
-	out := mustRun(t, "", "tmux", "sync-env")
+	out := mustRun(t, "", "system", "tmux", "sync-env")
 	if !fd.called("SetEnvironment WAYLAND_DISPLAY wayland-test") || !strings.Contains(out, "WAYLAND_DISPLAY") {
 		t.Fatalf("calls %v\n%s", fd.calls, out)
 	}

@@ -15,8 +15,8 @@ import (
 // killed or restarted), and undo restores the file.
 func TestMigrateWindows(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "one")
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "two")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "one")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "two")
 	legacyAgents(t, dir)
 	path := filepath.Join(dir, "config/cairn/projects/demo.toml")
 	b, _ := os.ReadFile(path)
@@ -38,7 +38,7 @@ func TestMigrateWindows(t *testing.T) {
 		t.Fatalf("setup: panes %v", panes)
 	}
 	fd.calls = nil
-	out, err := runHost(t, "", "agents", "migrate-windows")
+	out, err := runHost(t, "", "agent", "migrate-windows")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -71,7 +71,7 @@ func TestMigrateWindows(t *testing.T) {
 	if plan := mustRun(t, "", "plan"); !strings.Contains(plan, "nothing to do") {
 		t.Fatalf("plan after migrate:\n%s", plan)
 	}
-	if again := mustRun(t, "", "agents", "migrate-windows", "--project", "demo"); !strings.Contains(again, "no conversation") {
+	if again := mustRun(t, "", "agent", "migrate-windows", "--project", "demo"); !strings.Contains(again, "no conversation") {
 		t.Fatalf("second run:\n%s", again)
 	}
 	mustRun(t, "", "undo")
@@ -83,18 +83,18 @@ func TestMigrateWindows(t *testing.T) {
 // Without a running session only the file changes.
 func TestMigrateWindowsConfigOnly(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "one")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "one")
 	legacyAgents(t, dir)
 	fd.calls = nil
-	out := mustRun(t, "", "agents", "migrate-windows", "--project", "demo")
-	if !strings.Contains(out, "cairn apply demo") || len(fd.mutations()) != 0 {
+	out := mustRun(t, "", "agent", "migrate-windows", "--project", "demo")
+	if !strings.Contains(out, "cairn sync demo") || len(fd.mutations()) != 0 {
 		t.Fatalf("out:\n%s\ncalls %v", out, fd.calls)
 	}
 	c := onlyConv(t, dir)
 	if c.Pane != convPane(c.ID) || !strings.Contains(projectText(t, dir), `name = "✻ one"`) {
 		t.Fatalf("record %+v\n%s", c, projectText(t, dir))
 	}
-	if _, err := runHost(t, "", "agents", "migrate-windows", "--project", "nope"); err == nil {
+	if _, err := runHost(t, "", "agent", "migrate-windows", "--project", "nope"); err == nil {
 		t.Fatal("unknown project accepted")
 	}
 }

@@ -27,17 +27,17 @@ var KnowledgeChips = []string{TabAll, knowledge.TypeDecision, knowledge.TypeRunb
 // Knowledge actions (spec §5.4).
 
 func confirmNoteAction(ref string) Action {
-	return Action{ID: "knowledge.confirm", Label: "Still true", Key: "", Argv: withArg([]string{"knowledge", "confirm"}, ref),
+	return Action{ID: "knowledge.confirm", Label: "Still true", Key: "", Argv: withArg([]string{"note", "confirm"}, ref),
 		Mode: ModeRun, Web: ModeConfirm}
 }
 
 func editNoteAction(ref string) Action {
-	return Action{ID: "knowledge.edit", Label: "Edit", Key: "e", Argv: withArg([]string{"knowledge", "edit"}, ref),
+	return Action{ID: "knowledge.edit", Label: "Edit", Key: "e", Argv: withArg([]string{"note", "edit"}, ref),
 		Mode: ModeHandoff, Web: ModeShow}
 }
 
 func archiveNoteAction(ref string) Action {
-	return Action{ID: "knowledge.archive", Label: "Archive", Key: "d", Argv: withArg([]string{"knowledge", "archive"}, ref),
+	return Action{ID: "knowledge.archive", Label: "Archive", Key: "d", Argv: withArg([]string{"note", "archive"}, ref),
 		Mode: ModeRun, Web: ModeConfirm}
 }
 
@@ -134,7 +134,7 @@ func knowledgeScreen(ctx context.Context, src Source, p Params) (Screen, error) 
 			return Screen{}, err
 		}
 		if err != nil {
-			s.Problems = append(s.Problems, Problem{Msg: Safe(err.Error()), Fix: "cairn knowledge ls", Crit: true})
+			s.Problems = append(s.Problems, Problem{Msg: Safe(err.Error()), Fix: "cairn note ls", Crit: true})
 			return s, nil
 		}
 		if stale == nil {

@@ -1,0 +1,23 @@
+cairn: declarative host and tooling management
+
+Usage:
+  cairn [command]
+
+Daily:
+  doctor      Show what is wrong (host, workspace, agents, knowledge, confighub, nvim); --all: every check
+  open        Start a project if needed and switch to (or attach) its session; no project: pick one
+  status      Show the live state of every active project and agent conversation
+  ui          Open the terminal UI; --tmux-binding prints the tmux popup key
+  undo        Undo a config change (the latest one by default)
+  web         Serve the dashboard on a loopback port; --url prints the running server's URL
+
+Nouns:
+  account     Several logged-in accounts per AI tool: add, list, log in, remove
+  agent       AI agent conversations: list, start, open, name, move, mark, archive, clean
+
+Flags:
+  -h, --help            help for cairn
+      --socket string   tmux server socket name (tmux -L); default $CAIRN_TMUX_SOCKET, else tmux's default server
+  -v, --version         version for cairn
+
+More: cairn system --help

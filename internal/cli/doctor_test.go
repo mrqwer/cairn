@@ -31,7 +31,7 @@ func TestDoctorNoChecks(t *testing.T) {
 	old := hostChecks
 	t.Cleanup(func() { hostChecks = old })
 	hostChecks = func(context.Context) ([]doctor.Check, error) { return nil, nil }
-	out, err := runDoctor(t, "doctor", "host")
+	out, err := runDoctor(t, "doctor", "host", "--all")
 	if err != nil || strings.TrimSpace(out) != "no checks registered" {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
@@ -54,9 +54,35 @@ func TestDoctorCritExitAndJSON(t *testing.T) {
 	if !strings.Contains(out, `"status": "CRIT"`) || !strings.Contains(out, `"fix": "fix it"`) {
 		t.Fatalf("out=%s", out)
 	}
-	out, _ = runDoctor(t, "doctor")
+	out, _ = runDoctor(t, "doctor", "--all")
 	if !strings.Contains(out, "CRIT  X  bad\n      fix: fix it\n") {
 		t.Fatalf("out=%q", out)
+	}
+}
+
+// TestDoctorProblemsOnly: plain cairn doctor prints the problems and one
+// summary line; --all prints every check.
+func TestDoctorProblemsOnly(t *testing.T) {
+	old, oldWS := hostChecks, workspaceChecks
+	t.Cleanup(func() { hostChecks, workspaceChecks = old, oldWS })
+	workspaceChecks = func(context.Context, string) ([]doctor.Check, error) { return nil, nil }
+	hostChecks = func(context.Context) ([]doctor.Check, error) {
+		return []doctor.Check{stubCheck{doctor.Result{ID: "a", Title: "Fine", Status: doctor.OK, Evidence: "good"}},
+			stubCheck{doctor.Result{ID: "b", Title: "Gone", Status: doctor.Skip, Evidence: "n/a"}},
+			stubCheck{doctor.Result{ID: "c", Title: "Odd", Status: doctor.Warn, Evidence: "hm", Fix: "do x"}}}, nil
+	}
+	out, err := runDoctor(t, "doctor", "host")
+	if err != nil || out != "warn  Odd  hm\n      fix: do x\n1 ok, 1 skipped\n" {
+		t.Fatalf("problems only: %q %v", out, err)
+	}
+	if out, _ := runDoctor(t, "doctor", "host", "--all"); !strings.Contains(out, "Fine") || !strings.Contains(out, "Gone") {
+		t.Fatalf("--all: %q", out)
+	}
+	hostChecks = func(context.Context) ([]doctor.Check, error) {
+		return []doctor.Check{stubCheck{doctor.Result{ID: "a", Title: "Fine", Status: doctor.OK}}}, nil
+	}
+	if out, err := runDoctor(t, "doctor", "host"); err != nil || out != "no problems · 1 ok, 0 skipped\n" {
+		t.Fatalf("quiet: %q %v", out, err)
 	}
 }
 
@@ -95,7 +121,7 @@ func TestDoctorWorkspaceIsReadOnly(t *testing.T) {
 	r := &roRunner{version: "3.4"}
 	stubWorkspaceEnv(t, r)
 
-	out, err := runDoctor(t, "doctor", "workspace", "--socket", "cairn-test-doc")
+	out, err := runDoctor(t, "doctor", "workspace", "--all", "--socket", "cairn-test-doc")
 	var ee *ExitError
 	if err != nil && !errors.As(err, &ee) {
 		t.Fatalf("err=%v\n%s", err, out)
@@ -105,7 +131,7 @@ func TestDoctorWorkspaceIsReadOnly(t *testing.T) {
 			t.Errorf("missing %q in\n%s", title, out)
 		}
 	}
-	if !strings.Contains(out, "1 project needs `cairn apply`") {
+	if !strings.Contains(out, "1 project needs `cairn sync`") {
 		t.Fatalf("empty server must read as drift, not error:\n%s", out)
 	}
 	if len(r.calls) == 0 {
@@ -141,7 +167,7 @@ func TestDoctorWorkspaceIsReadOnly(t *testing.T) {
 func TestDoctorWorkspaceMissingTmuxIsCrit(t *testing.T) {
 	wsTestEnv(t)
 	stubWorkspaceEnv(t, &roRunner{})
-	out, err := runDoctor(t, "doctor", "workspace")
+	out, err := runDoctor(t, "doctor", "workspace", "--all")
 	var ee *ExitError
 	if !errors.As(err, &ee) || ee.Code != 2 || !strings.Contains(out, "CRIT  tmux available") {
 		t.Fatalf("err=%v\n%s", err, out)
@@ -160,7 +186,7 @@ func TestDoctorWithoutArgRunsHostAndWorkspace(t *testing.T) {
 	if !strings.Contains(out, `"id": "h"`) || !strings.Contains(out, `"id": "workspace.tmux"`) {
 		t.Fatalf("%s", out)
 	}
-	out, _ = runDoctor(t, "doctor", "host")
+	out, _ = runDoctor(t, "doctor", "host", "--all")
 	if strings.Contains(out, "workspace") {
 		t.Fatalf("doctor host must not run workspace checks:\n%s", out)
 	}
@@ -178,7 +204,7 @@ func TestDoctorWorkspaceErrorsKeepHostResults(t *testing.T) {
 	workspaceChecks = func(context.Context, string) ([]doctor.Check, error) {
 		return nil, errors.New("projects dir unreadable")
 	}
-	out, err := runDoctor(t, "doctor")
+	out, err := runDoctor(t, "doctor", "--all")
 	var ee *ExitError
 	if !errors.As(err, &ee) || !strings.Contains(out, "HostCheck") || !strings.Contains(out, "projects dir unreadable") {
 		t.Fatalf("err=%v\n%s", err, out)
@@ -200,7 +226,7 @@ func TestDoctorWorkspaceSnapshotErrorIsAResult(t *testing.T) {
 	stubWorkspaceEnv(t, &roRunner{version: "3.4"})
 	r := &failSnap{roRunner{version: "3.4"}}
 	newTmuxClient = func(socket string) tmux.Client { return tmux.Client{R: r, Socket: socket} }
-	out, _ := runDoctor(t, "doctor", "workspace")
+	out, _ := runDoctor(t, "doctor", "workspace", "--all")
 	if !strings.Contains(out, "permission denied") || !strings.Contains(out, "Workspace config") {
 		t.Fatalf("%s", out)
 	}

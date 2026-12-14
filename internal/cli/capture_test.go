@@ -84,14 +84,14 @@ func TestCaptureWriteRecordsHistoryAndRefusesExisting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "Run: cairn plan web-copy") || !strings.Contains(out, path) {
+	if !strings.Contains(out, "Run: cairn sync --plan web-copy") || !strings.Contains(out, path) {
 		t.Fatalf("output:\n%s", out)
 	}
 	if !strings.Contains(string(data), `session = "web"`) || strings.HasPrefix(string(data), "#") {
 		t.Fatalf("file:\n%s", data)
 	}
 	// The live session keeps the name the managed one will get.
-	if !strings.Contains(out, `a live tmux session named "web" exists and is not managed by cairn; cairn will not touch it. Rename it (tmux rename-session -t =web <new>) before running cairn apply, or adopt it (cairn adopt web). Closing it would kill its running programs.`) {
+	if !strings.Contains(out, `a live tmux session named "web" exists and is not managed by cairn; cairn will not touch it. Rename it (tmux rename-session -t =web <new>) before running cairn sync, or adopt it (cairn project import web). Closing it would kill its running programs.`) {
 		t.Fatalf("no clash note:\n%s", out)
 	}
 	if probs := checkProjectData("web-copy", data, "/home/u"); len(probs) != 0 {
@@ -284,7 +284,7 @@ func TestCaptureRealTmuxRoundTrip(t *testing.T) {
 	}
 
 	out := mustRun(t, "", "--socket", socket, "capture", "b", "--id", "b-copy", "--write")
-	for _, want := range []string{`session = "b"`, `window work pane 2: running "sleep"`, `a live tmux session named "b" exists and is not managed by cairn`, "Run: cairn plan b-copy"} {
+	for _, want := range []string{`session = "b"`, `window work pane 2: running "sleep"`, `a live tmux session named "b" exists and is not managed by cairn`, "Run: cairn sync --plan b-copy"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("capture output lacks %q:\n%s", want, out)
 		}

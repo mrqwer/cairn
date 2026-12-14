@@ -106,7 +106,7 @@ func TestWipListShowRestoreBranch(t *testing.T) {
 	if out, err := runHost(t, "", "host", "wip-snapshot", "--run"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	out, err := runHost(t, "", "wip", "list", repo, "--json")
+	out, err := runHost(t, "", "wip", "ls", repo, "--json")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -120,7 +120,7 @@ func TestWipListShowRestoreBranch(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	id := js[0].Snapshots[0].ID
-	if out, err = runHost(t, "", "wip", "list", "--all"); err != nil || !strings.Contains(out, id) || !strings.Contains(out, repo) {
+	if out, err = runHost(t, "", "wip", "ls", "--all"); err != nil || !strings.Contains(out, id) || !strings.Contains(out, repo) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if out, err = runHost(t, "", "wip", "show", id, "--repo", repo); err != nil || !strings.Contains(out, "a.txt") {
@@ -150,7 +150,7 @@ func TestRestoreWorktreeNeedsPathsAndConfirm(t *testing.T) {
 	if out, err := runHost(t, "", "host", "wip-snapshot", "--run"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	out, _ := runHost(t, "", "wip", "list", repo, "--json")
+	out, _ := runHost(t, "", "wip", "ls", repo, "--json")
 	var js []struct {
 		Snapshots []struct{ ID string } `json:"snapshots"`
 	}
@@ -205,7 +205,7 @@ func TestRestoreWorktreeRefusesUnsavedThenDisplaces(t *testing.T) {
 	if out, err := runHost(t, "", "host", "wip-snapshot", "--run"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	out, _ := runHost(t, "", "wip", "list", repo, "--json")
+	out, _ := runHost(t, "", "wip", "ls", repo, "--json")
 	var js []struct {
 		Snapshots []struct{ ID string } `json:"snapshots"`
 	}
@@ -253,7 +253,7 @@ func TestWipRunSkipsWhileAnotherHoldsTheLock(t *testing.T) {
 	if out, err := runHost(t, "", "host", "wip-snapshot", "--run"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	out, err := runHost(t, "", "wip", "list", repo, "--json")
+	out, err := runHost(t, "", "wip", "ls", repo, "--json")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

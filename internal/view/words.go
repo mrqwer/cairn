@@ -14,7 +14,7 @@ import (
 const (
 	WorkspacesSubtitle = "One project is one tmux session, described in one small file."
 	WorkspacesEmpty    = "No projects yet. Add one: cairn project add <id> --root <dir>"
-	TriageEmpty        = "No conversations here · Tab: the next filter · cairn agents import finds old ones"
+	TriageEmpty        = "No conversations here · Tab: the next filter · cairn agent import finds old ones"
 	TriageSubtitle     = "Every conversation: put it in a project, name it, mark it, archive it"
 	HomeEmpty          = "No projects yet · : add one (cairn project add <id> --root <dir>) · ? keys"
 	NoDaily            = "no daily → /day"
@@ -30,9 +30,9 @@ const (
 	TasksSubtitle      = "Every AI agent session is a task with its own window, branch and history. After a reboot you resume it, you do not rebuild it."
 	TasksEmpty         = `No tasks. Start one: cairn task new "<what to do>"`
 	ConversationsEmpty = `No conversations. Start one with a task: cairn task new "<what to do>"`
-	UsageNotLoaded     = "Usage is loaded on demand: it runs ccusage, up to 30 s. Load it: cairn agents usage --by project"
+	UsageNotLoaded     = "Usage is loaded on demand: it runs ccusage, up to 30 s. Load it: cairn agent usage --by project"
 	UsageEmpty         = "No usage recorded yet."
-	SessionGone        = "Session is gone. Run cairn up first, then resume."
+	SessionGone        = "Session is gone. Run cairn sync first, then resume."
 	NoTranscript       = "No conversation yet."
 	ChangedFilesTitle  = "Changed files"
 	NoChangedFiles     = "No changed files."
@@ -113,7 +113,7 @@ const (
 	FixWorkspace = "cairn doctor workspace"
 	FixAgents    = "cairn doctor agents"
 	FixTmux      = "install tmux, then: cairn doctor workspace"
-	FixUsage     = "cairn agents usage --by project"
+	FixUsage     = "cairn agent usage --by project"
 	FixKnowledge = "cairn doctor knowledge"
 	FixConfig    = "cairn config doctor"
 	FixHost      = "cairn doctor host"

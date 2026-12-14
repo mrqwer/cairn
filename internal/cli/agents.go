@@ -236,7 +236,7 @@ func (e *agentsEnv) resolve(ref string) (conv.Conversation, error) {
 			return c, err
 		}
 	}
-	return conv.Conversation{}, fmt.Errorf("no conversation %q (see: cairn agents ls --archived)", ref)
+	return conv.Conversation{}, fmt.Errorf("no conversation %q (see: cairn agent ls --archived)", ref)
 }
 
 func convTitle(c conv.Conversation) string {
@@ -712,19 +712,51 @@ func jumpToPane(cmd *cobra.Command, project, key string) error {
 			}
 		}
 	}
-	return fmt.Errorf("pane %s is not running; see: cairn plan %s", key, project)
+	return fmt.Errorf("pane %s is not running; see: cairn sync --plan %s", key, project)
 }
 
+// newAgentsCmd is "cairn agent". Its help lists the daily verbs; the rest
+// are hidden and listed by "cairn agent more".
 func newAgentsCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "agents",
-		Short: "AI agent conversations: start, resume, list, find, import, name, tag, archive, remove, profiles, usage",
+		Use:   "agent",
+		Short: "AI agent conversations: list, start, open, name, move, mark, archive, clean",
 	}
-	cmd.AddCommand(newAgentsNewCmd(), newAgentsResumeCmd(), newAgentsLsCmd(), newAgentsNameCmd(), newAgentsShowCmd(),
-		newAgentsTagCmd(), newAgentsMoveCmd(), newAgentsMarkCmd(), newAgentsArchiveCmd(), newAgentsUnarchiveCmd(), newAgentsCleanCmd(), newAgentsRmCmd(), newAgentsPaneCmd(), newAgentsDoctorCmd(),
+	cmd.AddCommand(newAgentsNewCmd(), newAgentsOpenCmd(), newAgentsLsCmd(), newAgentsNameCmd(), newAgentsShowCmd(),
+		newAgentsTagCmd(), newAgentsMoveCmd(), newAgentsMarkCmd(), newAgentsArchiveCmd(), newAgentsUnarchiveCmd(), newAgentsCleanCmd(), newAgentsRmCmd(), silent(newAgentsPaneCmd()), newAgentsDoctorCmd(),
 		newAgentsImportCmd(), newAgentsFindCmd(), newAgentsIndexCmd(), newAgentsProfileCmd(), newAgentsUsageCmd(),
-		newAgentsWatchCmd(), newAgentsJumpCmd(), newAgentsForkCmd(), newAgentsQuotaCmd(), newAgentsSwitchCmd(),
-		newAgentsMigrateWindowsCmd())
+		newAgentsWatchCmd(), newAgentsForkCmd(), newAgentsQuotaCmd(), newAgentsSwitchCmd(),
+		newAgentsMigrateWindowsCmd(), newMoreCmd())
+	hideAllBut(cmd, "ls", "new", "open", "name", "move", "mark", "archive", "clean")
+	cmd.AddCommand(oldSpelling(newAgentsResumeCmd(), "resume", "open"), oldSpelling(newAgentsJumpCmd(), "jump", "open"))
+	return annotate(cmd, annFooter, "\nMore: cairn agent more --help")
+}
+
+// newAgentsOpenCmd is "agent open": go to a conversation's pane, opening
+// it if needed; without an argument the one waiting for you longest.
+func newAgentsOpenCmd() *cobra.Command {
+	cmd := renamed(newAgentsResumeCmd(), "open")
+	cmd.Use = "open [<id|name>] [--cwd DIR]"
+	cmd.Short = "Go to a conversation, opening its pane if needed; no argument: the one waiting longest"
+	cmd.Example = "  cairn agent open\n" +
+		"  cairn agent open \"fix login\"\n" +
+		"  cairn agent open 01J9 --cwd ~/src/api"
+	cmd.Args = cobra.MaximumNArgs(1)
+	resume := cmd.RunE
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			e, err := loadAgents()
+			if err != nil {
+				return err
+			}
+			c, err := e.longestWaiting()
+			if err != nil {
+				return err
+			}
+			args = []string{c.ID}
+		}
+		return resume(cmd, args)
+	}
 	return cmd
 }
 
@@ -801,16 +833,9 @@ func newAgentsNewCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "new <tool>",
 		Short: "Start a new conversation in a window of its own in a project",
-		Long: "Start a new conversation in a window of its own (\"✻ <name>\") in a project.\n\n" +
-			"Without --project the project is the one containing the current directory (its root\n" +
-			"or one of its dirs), and the tool starts in that directory. Inside tmux ($TMUX set)\n" +
-			"the tool starts at once, cairn applies the project (opening its session if needed)\n" +
-			"and switches the client to the new window, so a key binding can run it:\n" +
-			"  bind -n M-u run-shell -b -c \"#{pane_current_path}\" \"cairn agents new claude --client '#{client_name}' >/dev/null\"\n" +
-			"--no-switch (or CAIRN_NO_SWITCH=1, set in agent panes) leaves the client where it is;\n" +
-			"the tool still starts at once unless --now=false.\n\n" +
-			"cairn undo of this removes the pane binding only; the conversation record stays\n" +
-			"listed (unbound) until you archive or remove it.",
+		Example: "  cairn agent new claude\n" +
+			"  cairn agent new codex --project api --name \"fix login\"\n" +
+			"  bind -n M-u run-shell -b -c \"#{pane_current_path}\" \"cairn agent new claude --client '#{client_name}' >/dev/null\"",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, err := loadAgents()
@@ -947,7 +972,7 @@ func newAgentsNewCmd() *cobra.Command {
 			} else if !now {
 				_, _ = fmt.Fprintln(out, "the tool starts when you attach to the session (or use --now)")
 			} else if inTmux {
-				_, _ = fmt.Fprintf(out, "go to it with: cairn agents jump %s\n", c.ID)
+				_, _ = fmt.Fprintf(out, "go to it with: cairn agent open %s\n", c.ID)
 			}
 			return nil
 		},
@@ -956,10 +981,10 @@ func newAgentsNewCmd() *cobra.Command {
 	f.StringVar(&name, "name", "", "conversation name (default: <tool>-<id suffix>)")
 	f.StringVar(&project, "project", "", "project (default: the one containing the current directory)")
 	f.StringVar(&taskRef, "task", "", "task (id or slug): its project, worktree and window")
-	f.StringVar(&profileName, "profile", "", "profile (default: the task's, else the project's default_profile; see: cairn agents profile ls)")
+	f.StringVar(&profileName, "profile", "", "profile (default: the task's, else the project's default_profile; see: cairn agent profile ls)")
 	f.StringVar(&cwd, "cwd", "", "working directory of the tool (default: the current directory when the project comes from it, else the project root)")
 	f.BoolVar(&now, "now", false, "start the tool at once instead of on first attach (default inside tmux)")
-	f.StringVar(&acctFlag, "account", "", "account to run on (default: [agents.account] of the project, else of cairn.toml, else main; see: cairn accounts ls)")
+	f.StringVar(&acctFlag, "account", "", "account to run on (default: [agents.account] of the project, else of cairn.toml, else main; see: cairn account ls)")
 	addSwitchFlags(cmd)
 	return cmd
 }
@@ -987,12 +1012,7 @@ func newAgentsResumeCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "resume <id|name> [--cwd DIR]",
 		Short: "Jump to a conversation's pane, opening one (and unarchiving) if needed",
-		Long: "Jump to a conversation's pane, opening one (and unarchiving) if needed.\n" +
-			"--no-switch (or CAIRN_NO_SWITCH=1, set in agent panes) opens and starts it but stays put.\n\n" +
-			"A conversation without a project (an imported one whose directory is in no project) is\n" +
-			"resumed in this terminal, in --cwd, else its known directory, else HOME. A --cwd (or\n" +
-			"known directory) inside a project's root attaches it to that project.",
-		Args: cobra.ExactArgs(1),
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, err := loadAgents()
 			if err != nil {
@@ -1054,7 +1074,7 @@ func newAgentsResumeCmd() *cobra.Command {
 				}
 				if c.Project == "" {
 					_, _ = fmt.Fprintf(out, "%s has no project: resuming it %s in %s.\n"+
-						"To give it one: cairn project add <id> --root <dir> (a root holding %s), then cairn agents resume %s --cwd <dir in it>\n",
+						"To give it one: cairn project add <id> --root <dir> (a root holding %s), then cairn agent open %s --cwd <dir in it>\n",
 						convTitle(c), where, ui.SafeLine(here), ui.SafeLine(here), c.ID)
 				} else {
 					_, _ = fmt.Fprintf(out, "resuming %s %s in %s (its directory stays %s)\n",
@@ -1087,7 +1107,7 @@ func newAgentsResumeCmd() *cobra.Command {
 				return err
 			}
 			if noSwitch(cmd) {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "resumed %s in pane %s; go to it with: cairn agents jump %s\n", convTitle(c), key, c.ID)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "resumed %s in pane %s; go to it with: cairn agent open %s\n", convTitle(c), key, c.ID)
 				return nil
 			}
 			return jumpToPane(cmd, p.ID, key)
@@ -1161,11 +1181,9 @@ func newAgentsLsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ls",
 		Short: "List conversations, newest first",
-		Long: "Lists conversations newest first (by the transcript's time): name or else the first prompt,\n" +
-			"tool, project, state and age. Archived conversations and those without a user prompt are\n" +
-			"hidden unless --all; --ids adds the id column. ◆ marks an important conversation, ◇ an open\n" +
-			"one (agents mark); --open and --important list only those (either, when both are given).\n" +
-			"--json lists the records in id order.",
+		Example: "  cairn agent ls\n" +
+			"  cairn agent ls --project api --open\n" +
+			"  cairn agent ls --all --ids",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			e, err := loadAgents()
@@ -1232,13 +1250,7 @@ func newAgentsLsCmd() *cobra.Command {
 				if styled && c.Risk {
 					badge = st.Yellow(badge)
 				}
-				name := ui.SafeLine(c.Name)
-				if name == "" {
-					name = titles[c.ID].Title
-				}
-				if name == "" {
-					name = c.ID
-				}
+				name := view.ConvLabel(c, titles[c.ID].Title)
 				age := "-"
 				if t := at(c); !t.IsZero() {
 					age = view.Age(now.Sub(t))
@@ -1287,11 +1299,7 @@ func newAgentsShowCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "show <id|name>",
 		Short: "Show the last lines of a conversation's transcript (redacted)",
-		Long: "Prints the last --tail lines (1..200, default 20) of the conversation's transcript, read\n" +
-			"with its tool's history parser: each message split into lines, each line redacted and\n" +
-			"stripped of terminal control sequences, at most 64 KiB of text (the oldest lines go first).\n" +
-			"A conversation without a transcript prints a note and exits 0. It writes nothing.",
-		Args: cobra.ExactArgs(1),
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if tail < 1 || tail > view.MaxTailLines {
 				return fmt.Errorf("--tail must be 1..%d", view.MaxTailLines)
@@ -1333,7 +1341,9 @@ func newAgentsNameCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "name <id> [<name>]",
 		Short: "Name a conversation; without a name, suggest one from its first prompt",
-		Args:  cobra.RangeArgs(1, 2),
+		Example: "  cairn agent name 01J9 \"fix login\"\n" +
+			"  cairn agent name 01J9",
+		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, err := loadAgents()
 			if err != nil {
@@ -1368,7 +1378,7 @@ func newAgentsNameCmd() *cobra.Command {
 				}
 				_, _ = fmt.Fprintf(out, "suggested name: %s\npurpose: %s\n", name, purpose)
 				if !apply {
-					_, _ = fmt.Fprintf(out, "apply with: cairn agents name %s --apply\n", c.ID)
+					_, _ = fmt.Fprintf(out, "apply with: cairn agent name %s --apply\n", c.ID)
 					return nil
 				}
 			}

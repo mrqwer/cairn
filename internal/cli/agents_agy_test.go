@@ -62,7 +62,7 @@ func TestAgentsAgyImportFindShow(t *testing.T) {
 	tok := "gh" + "p_" + strings.Repeat("Ab1", 12)
 	writeAgyConversation(t, dir, nativeUUID(1), filepath.Join(dir, "sub"), findT0, "untangle the billing retry with "+tok, "billing retry untangled")
 
-	out := mustRun(t, "", "agents", "import", "--tool", "agy")
+	out := mustRun(t, "", "agent", "import", "--tool", "agy")
 	if !strings.Contains(out, "imported 1") || strings.Contains(out, "unsupported") {
 		t.Fatalf("import:\n%s", out)
 	}
@@ -70,21 +70,21 @@ func TestAgentsAgyImportFindShow(t *testing.T) {
 	if c.Tool != "agy" || c.NativeID != nativeUUID(1) || c.Project != "demo" || c.State != conv.StateStopped || c.TranscriptParser != "agy-history@1" || c.Name != "" {
 		t.Fatalf("record %+v", c)
 	}
-	if out := mustRun(t, "", "agents", "import"); !strings.Contains(out, "1 already recorded") || strings.Contains(out, "unsupported") {
+	if out := mustRun(t, "", "agent", "import"); !strings.Contains(out, "1 already recorded") || strings.Contains(out, "unsupported") {
 		t.Fatalf("second import:\n%s", out)
 	}
 
-	out = mustRun(t, "", "agents", "find", "billing", "untangle")
+	out = mustRun(t, "", "agent", "find", "billing", "untangle")
 	if !strings.Contains(out, "billing retry") || !strings.Contains(out, c.ID) || strings.Contains(out, tok) || strings.Contains(out, "skipped") {
 		t.Fatalf("find:\n%s", out)
 	}
 	for _, w := range []string{"zebra", "injected"} {
-		if out := mustRun(t, "", "agents", "find", w); !strings.Contains(out, "no matches") {
+		if out := mustRun(t, "", "agent", "find", w); !strings.Contains(out, "no matches") {
 			t.Fatalf("%s indexed:\n%s", w, out)
 		}
 	}
 
-	out = mustRun(t, "", "agents", "show", c.ID, "--tail", "5")
+	out = mustRun(t, "", "agent", "show", c.ID, "--tail", "5")
 	if out != "user  untangle the billing retry with [redacted]\nassistant  billing retry untangled\n" {
 		t.Fatalf("show:\n%q", out)
 	}
@@ -107,7 +107,7 @@ func TestAgentsResumeWithoutProject(t *testing.T) {
 		State: conv.StateStopped, StateSource: conv.SourceNative, CreatedAt: findT0, LastActivityAt: findT0})
 	c := onlyConv(t, dir)
 
-	out := mustRun(t, "", "agents", "resume", c.ID)
+	out := mustRun(t, "", "agent", "open", c.ID)
 	if !strings.Contains(out, "no project") || !strings.Contains(out, known) || !strings.Contains(out, "cairn project add") {
 		t.Fatalf("resume:\n%s", out)
 	}
@@ -117,7 +117,7 @@ func TestAgentsResumeWithoutProject(t *testing.T) {
 	}
 
 	other := t.TempDir()
-	out = mustRun(t, "", "agents", "resume", c.ID, "--cwd", other)
+	out = mustRun(t, "", "agent", "open", c.ID, "--cwd", other)
 	if !strings.Contains(out, other) || !strings.Contains(toolLog(t, tool), "PWD="+other) {
 		t.Fatalf("--cwd:\n%s", out)
 	}
@@ -128,7 +128,7 @@ func TestAgentsResumeWithoutProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustRun(t, "", "up")
-	mustRun(t, "", "agents", "resume", c.ID, "--cwd", sub)
+	mustRun(t, "", "agent", "open", c.ID, "--cwd", sub)
 	if got := onlyConv(t, dir); got.Project != "demo" || got.Cwd != sub {
 		t.Fatalf("not attached: %+v", got)
 	}
@@ -142,7 +142,7 @@ func TestAgentsResumeCwdKeepsRecordedDir(t *testing.T) {
 		LaunchArgv: []string{"fake"}, State: conv.StateStopped, StateSource: conv.SourceNative, CreatedAt: findT0, LastActivityAt: findT0})
 	c := onlyConv(t, dir)
 	other := t.TempDir()
-	out := mustRun(t, "", "agents", "resume", c.ID, "--cwd", other)
+	out := mustRun(t, "", "agent", "open", c.ID, "--cwd", other)
 	if !strings.Contains(out, other) || !strings.Contains(toolLog(t, tool), "PWD="+other) {
 		t.Fatalf("resume:\n%s\n%s", out, toolLog(t, tool))
 	}
@@ -175,7 +175,7 @@ func TestAgentsResumeWithoutProjectInTmux(t *testing.T) {
 	putConv(t, dir, conv.Conversation{ID: conv.NewID(findT0, nil), Tool: "fake", NativeID: nativeUUID(9), Cwd: known,
 		LaunchArgv: []string{"fake"}, State: conv.StateStopped, StateSource: conv.SourceNative, CreatedAt: findT0, LastActivityAt: findT0})
 	c := onlyConv(t, dir)
-	out := mustRun(t, "", "agents", "resume", c.ID)
+	out := mustRun(t, "", "agent", "open", c.ID)
 	if !strings.Contains(out, "new tmux window") || !strings.Contains(out, known) {
 		t.Fatalf("resume:\n%s", out)
 	}
@@ -213,7 +213,7 @@ func TestAgentsResumeTmuxEscapesFormats(t *testing.T) {
 	}
 	putConv(t, dir, conv.Conversation{ID: conv.NewID(findT0, nil), Tool: "fake", NativeID: nativeUUID(10), Cwd: odd,
 		LaunchArgv: []string{"fake"}, State: conv.StateStopped, StateSource: conv.SourceNative, CreatedAt: findT0, LastActivityAt: findT0})
-	mustRun(t, "", "agents", "resume", onlyConv(t, dir).ID)
+	mustRun(t, "", "agent", "open", onlyConv(t, dir).ID)
 	time.Sleep(300 * time.Millisecond)
 	for _, d := range []string{work, odd, dir} {
 		if _, err := os.Stat(filepath.Join(d, "PWNED")); err == nil {

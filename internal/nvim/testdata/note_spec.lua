@@ -9,16 +9,16 @@ T.write(note, "# Pool\n")
 T.respond("project which", { path = file, project = "api", root = dir, rel = "main.go", branch = "main", task = vim.NIL })
 
 -- An existing note: listed, picked, opened by its path.
-T.respond("knowledge ls", { hits = { { ref = "api/pool.md", title = "Pool", stale = true } }, skipped = {} })
-T.respond("knowledge show", note .. "\n")
+T.respond("note ls", { hits = { { ref = "api/pool.md", title = "Pool", stale = true } }, skipped = {} })
+T.respond("note show", note .. "\n")
 vim.cmd.edit(file)
 T.choose(1)
 vim.cmd("Cairn note")
 T.wait(function()
   return vim.api.nvim_buf_get_name(0) == note
 end, "note opened")
-T.eq({ "knowledge", "ls", "--anchor", file, "--json", "--limit", "200" }, T.calls_of("knowledge", "ls")[1], "ls argv")
-T.eq({ "knowledge", "show", "--path", "--", "api/pool.md" }, T.calls_of("knowledge", "show")[1], "show argv")
+T.eq({ "note", "ls", "--anchor", file, "--json", "--limit", "200" }, T.calls_of("note", "ls")[1], "ls argv")
+T.eq({ "note", "show", "--path", "--", "api/pool.md" }, T.calls_of("note", "show")[1], "show argv")
 T.eq({ "Pool  (api/pool.md, stale)", "New note…" }, T.shown, "note items")
 
 -- A new note on lines 3-5 and the symbol under the cursor; the title has
@@ -28,31 +28,31 @@ vim.api.nvim_win_set_cursor(0, { 3, 6 }) -- on "main"
 T.choose(2)
 local title = [[-it's "a"; test $(x)]]
 T.inputs = { title, "first line" }
-T.respond("knowledge add", { ref = "api/new.md" })
+T.respond("note add", { ref = "api/new.md" })
 cairn.note({ range = { 3, 5 }, sym = true })
 T.wait(function()
-  return #T.calls_of("knowledge", "add") == 1
+  return #T.calls_of("note", "add") == 1
 end, "knowledge add")
-T.eq({ "knowledge", "add", "--project", "api", "--anchor", "api:main.go#L3-5 sym=main", "--text-file", "-", "--json", "--", title },
-  T.calls_of("knowledge", "add")[1], "add argv")
+T.eq({ "note", "add", "--project", "api", "--anchor", "api:main.go#L3-5 sym=main", "--text-file", "-", "--json", "--", title },
+  T.calls_of("note", "add")[1], "add argv")
 T.eq("# " .. title .. "\n\nfirst line\n", T.read(T.fake .. "/stdin"), "add stdin")
 T.wait(function()
-  return #T.calls_of("knowledge", "show") == 2
+  return #T.calls_of("note", "show") == 2
 end, "the new note opened")
 T.eq(0, #T.notes, "no notification on success")
 
 -- The command form with a one-line range; no notes yet, so no picker.
-T.respond("knowledge ls", { hits = {}, skipped = {} })
+T.respond("note ls", { hits = {}, skipped = {} })
 T.inputs = { "One line", "body" }
 vim.cmd.edit(file)
 T.shown = nil
 vim.cmd("2Cairn note")
 T.wait(function()
-  return #T.calls_of("knowledge", "add") == 2 and #T.calls_of("knowledge", "show") == 3
+  return #T.calls_of("note", "add") == 2 and #T.calls_of("note", "show") == 3
 end, "second add and open")
 T.eq(nil, T.shown, "no picker without notes")
-T.eq("api:main.go#L2", T.calls_of("knowledge", "add")[2][6], "single-line anchor")
-T.eq({ "knowledge", "show", "--path", "--", "api/new.md" }, T.calls_of("knowledge", "show")[3], "opens the new note")
+T.eq("api:main.go#L2", T.calls_of("note", "add")[2][6], "single-line anchor")
+T.eq({ "note", "show", "--path", "--", "api/new.md" }, T.calls_of("note", "show")[3], "opens the new note")
 
 -- An empty first line saves nothing.
 T.inputs = { "Title", "" }
@@ -63,7 +63,7 @@ T.wait(function()
   return #T.notes > seen
 end, "empty note notice")
 T.ok(T.notes[#T.notes].msg:find("nothing saved", 1, true), "empty note refused")
-T.eq(2, #T.calls_of("knowledge", "add"), "nothing added")
+T.eq(2, #T.calls_of("note", "add"), "nothing added")
 
 -- A non-file buffer is refused without calling cairn.
 local before = #T.calls()

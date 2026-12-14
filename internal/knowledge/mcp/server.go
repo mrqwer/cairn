@@ -104,7 +104,7 @@ type Server struct {
 // can quote note content.
 func (s *Server) logf(format string, args ...any) {
 	if s.Log != nil {
-		_, _ = io.WriteString(s.Log, "cairn knowledge mcp: "+clean(fmt.Sprintf(format, args...))+"\n")
+		_, _ = io.WriteString(s.Log, "cairn note mcp: "+clean(fmt.Sprintf(format, args...))+"\n")
 	}
 }
 

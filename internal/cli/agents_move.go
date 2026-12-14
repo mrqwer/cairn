@@ -14,7 +14,9 @@ func newAgentsMoveCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "move <id|name>... --project <p|none>",
 		Short: "Put conversations in a project by hand (kept by later imports; undoable)",
-		Args:  cobra.MinimumNArgs(1),
+		Example: "  cairn agent move \"fix login\" --project api\n" +
+			"  cairn agent move 01J9 01JA --project none",
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if project == "" {
 				return fmt.Errorf("--project is required (a project id, or none)")

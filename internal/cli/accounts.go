@@ -63,7 +63,7 @@ func (e *agentsEnv) checkAccount(a adapter.Adapter, name string) error {
 		return err
 	}
 	if !r.Has(a.Name, name) {
-		return fmt.Errorf("unknown account %q of %s (see: cairn accounts ls; add it: cairn accounts add %s %s)", ui.SafeLine(name), a.Name, a.Name, ui.SafeLine(name))
+		return fmt.Errorf("unknown account %q of %s (see: cairn account ls; add it: cairn account add %s %s)", ui.SafeLine(name), a.Name, a.Name, ui.SafeLine(name))
 	}
 	return nil
 }
@@ -169,7 +169,7 @@ func newAccountsAddCmd() *cobra.Command {
 				return err
 			}
 			if r.Has(a.Name, name) {
-				return fmt.Errorf("%s already has an account %s (log in again: cairn accounts login %s %s)", a.Name, name, a.Name, name)
+				return fmt.Errorf("%s already has an account %s (log in again: cairn account login %s %s)", a.Name, name, a.Name, name)
 			}
 			dir := account.Dir(e.dirs, a.Name, name)
 			if fi, err := os.Lstat(dir); err == nil && fi.IsDir() {
@@ -193,7 +193,7 @@ func newAccountsAddCmd() *cobra.Command {
 			out := cmd.OutOrStdout()
 			_, _ = fmt.Fprintf(out, "added account %s of %s in %s\n", name, a.Name, dir)
 			if noLogin {
-				_, _ = fmt.Fprintf(out, "log in later: cairn accounts login %s %s\n", a.Name, name)
+				_, _ = fmt.Fprintf(out, "log in later: cairn account login %s %s\n", a.Name, name)
 				return nil
 			}
 			return runLogin(cmd, e, a, name)
@@ -332,14 +332,14 @@ func newAccountsRmCmd() *cobra.Command {
 				return err
 			}
 			if !r.Has(a.Name, name) {
-				return fmt.Errorf("unknown account %q of %s (see: cairn accounts ls)", ui.SafeLine(name), a.Name)
+				return fmt.Errorf("unknown account %q of %s (see: cairn account ls)", ui.SafeLine(name), a.Name)
 			}
 			running, err := e.runningOn(a.Name)
 			if err != nil {
 				return err
 			}
 			if n := running[name]; n > 0 {
-				return fmt.Errorf("%d conversation(s) are running on account %s of %s; stop them or switch them first (cairn agents switch <conv> --account <other>)", n, name, a.Name)
+				return fmt.Errorf("%d conversation(s) are running on account %s of %s; stop them or switch them first (cairn agent switch <conv> --account <other>)", n, name, a.Name)
 			}
 			dir := account.Dir(e.dirs, a.Name, name)
 			out := cmd.OutOrStdout()
@@ -385,11 +385,7 @@ func newAgentsSwitchCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "switch <id|name> --account NAME",
 		Short: "Move a conversation to another account and continue it in its pane",
-		Long: "Move a conversation to another account of its tool. A tool running in a pane is\n" +
-			"stopped, and the same conversation is resumed in that pane on the new account (same\n" +
-			"directory, same profile). A conversation that is not running only records the\n" +
-			"account; its next resume uses it.",
-		Args: cobra.ExactArgs(1),
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, err := loadAgents()
 			if err != nil {
@@ -404,7 +400,7 @@ func newAgentsSwitchCmd() *cobra.Command {
 				return err
 			}
 			if acct == "" {
-				return errors.New("--account is required (see: cairn accounts ls)")
+				return errors.New("--account is required (see: cairn account ls)")
 			}
 			if err := e.checkAccount(a, acct); err != nil {
 				return err
@@ -425,7 +421,7 @@ func newAgentsSwitchCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				_, _ = fmt.Fprintf(out, "%s is now on account %s of %s; it is not running (cairn agents resume %s)\n",
+				_, _ = fmt.Fprintf(out, "%s is now on account %s of %s; it is not running (cairn agent open %s)\n",
 					convTitle(c), acct, a.Name, c.ID)
 				return nil
 			}
@@ -436,7 +432,7 @@ func newAgentsSwitchCmd() *cobra.Command {
 			if c.NativeID == "" {
 				// A relaunch could only start a new conversation.
 				return fmt.Errorf("%s runs, but its %s id is not known yet, so it cannot be resumed on another account; "+
-					"wait until it is found (or run cairn agents import), then switch again", convTitle(c), a.Name)
+					"wait until it is found (or run cairn agent import), then switch again", convTitle(c), a.Name)
 			}
 			if err := agents.RequestSwitch(e.store, c.ID, acct); err != nil {
 				return err
@@ -488,7 +484,7 @@ func (e *agentsEnv) accountDefaultFindings() []agentsdoctor.Finding {
 					Detail: fmt.Sprintf("%s: [agents.account] names unknown tool %q", where, ui.SafeLine(t))})
 			case e.checkAccount(a, n) != nil:
 				out = append(out, agentsdoctor.Finding{Tool: "accounts", Check: "default", Level: agentsdoctor.LevelWarn,
-					Detail: fmt.Sprintf("%s: [agents.account] %s = %q is not an account of %s; launches there fail (cairn accounts ls)", where, t, ui.SafeLine(n), t)})
+					Detail: fmt.Sprintf("%s: [agents.account] %s = %q is not an account of %s; launches there fail (cairn account ls)", where, t, ui.SafeLine(n), t)})
 			}
 		}
 	}

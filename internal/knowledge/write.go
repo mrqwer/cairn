@@ -352,7 +352,7 @@ func (s Store) prepareExisting(ctx context.Context, c Change) (Edit, error) {
 	fm := ParseFrontmatter(before)
 	e := Edit{Verb: c.Verb, Ref: rel, Summary: c.Verb + " " + rel, Before: before, BeforeExists: true, After: before, AfterExists: true}
 	foreign := func() error {
-		return fmt.Errorf("%s: %w; run cairn knowledge adopt %s first", ui.SafeLine(rel), ErrForeign, ui.SafeLine(c.Ref))
+		return fmt.Errorf("%s: %w; run cairn note adopt %s first", ui.SafeLine(rel), ErrForeign, ui.SafeLine(c.Ref))
 	}
 	switch c.Verb {
 	case VerbEdit:
@@ -594,7 +594,7 @@ func (s Store) prepareConfirm(ctx context.Context, c Change) (Edit, error) {
 	}
 	fm := ParseFrontmatter(before)
 	if !isManaged(fm) {
-		return Edit{}, fmt.Errorf("%s: %w; run cairn knowledge adopt %s first", ui.SafeLine(rel), ErrForeign, ui.SafeLine(c.Ref))
+		return Edit{}, fmt.Errorf("%s: %w; run cairn note adopt %s first", ui.SafeLine(rel), ErrForeign, ui.SafeLine(c.Ref))
 	}
 	e := Edit{Verb: VerbConfirm, Ref: rel, Summary: "confirm " + rel, Before: before, BeforeExists: true, After: before, AfterExists: true}
 	ids := make([]string, len(s.Projects))

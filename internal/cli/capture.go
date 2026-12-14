@@ -28,40 +28,9 @@ func newCaptureCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "capture <tmux-session | project>",
 		Short: "Turn a live, unmanaged tmux session into a project config",
-		Long: "Read a live tmux session that cairn does not manage and print the project config\n" +
-			"that recreates it. With --write the config is saved (and recorded in history).\n" +
-			"tmux is only read, never changed.\n\n" +
-			"On a managed project (its id or its session name), print the windows and panes made by\n" +
-			"hand in its session that would be added to its config. With --write they are added\n" +
-			"(recorded in history) and marked as managed (cairn's @cairn_* user options only;\n" +
-			"nothing is restarted, moved or resized); on a terminal it asks first (--yes skips).\n" +
-			"cairn undo takes the config and those markers back.",
-		Args: cobra.MaximumNArgs(1),
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if list {
-				if len(args) > 0 || write || force || id != "" || root != "" {
-					return errors.New("--list takes no session name and no --write, --id or --root")
-				}
-				return captureList(cmd, asJSON)
-			}
-			if asJSON {
-				return errors.New("--json only applies with --list")
-			}
-			if len(args) != 1 {
-				return errors.New("capture needs a tmux session name (list them with: cairn capture --list)")
-			}
-			if id != "" {
-				if err := checkID(id); err != nil {
-					return err
-				}
-			}
-			if force && !write {
-				return errors.New("--force only applies with --write")
-			}
-			if yes && !write {
-				return errors.New("--yes only applies with --write")
-			}
-			return captureSession(cmd, args[0], id, root, write, force, yes)
+			return runCapture(cmd, args, id, root, write, list, force, asJSON, yes)
 		},
 	}
 	cmd.Flags().StringVar(&id, "id", "", "project id (default: the session name as a slug)")
@@ -74,6 +43,105 @@ func newCaptureCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&list, "all-unmanaged", false, "same as --list")
 	_ = cmd.Flags().MarkHidden("all-unmanaged")
 	return cmd
+}
+
+// runCapture is cairn capture (and cairn project import --print).
+func runCapture(cmd *cobra.Command, args []string, id, root string, write, list, force, asJSON, yes bool) error {
+	if list {
+		if len(args) > 0 || write || force || id != "" || root != "" {
+			return errors.New("--list takes no session name and no --write, --id or --root")
+		}
+		return captureList(cmd, asJSON)
+	}
+	if asJSON {
+		return errors.New("--json only applies with --list")
+	}
+	if len(args) != 1 {
+		return errors.New("capture needs a tmux session name (list them with: cairn project import --list)")
+	}
+	if id != "" {
+		if err := checkID(id); err != nil {
+			return err
+		}
+	}
+	if force && !write {
+		return errors.New("--force only applies with --write")
+	}
+	if yes && !write {
+		return errors.New("--yes only applies with --write")
+	}
+	return captureSession(cmd, args[0], id, root, write, force, yes)
+}
+
+// newProjectImportCmd is "cairn project import" (spec ux-v2 §6): adopt a
+// session cairn does not manage, or on a managed project keep the windows
+// and panes made by hand; --print only prints (what capture did).
+func newProjectImportCmd() *cobra.Command {
+	var id, root, release string
+	var printOnly, keep, dryRun, force, yes, list, asJSON bool
+	cmd := &cobra.Command{
+		Use:   "import <tmux-session | project> | --release <project> | --list",
+		Short: "Manage a live tmux session as a project without restarting it (on a project: keep what was made by hand)",
+		Example: "  cairn project import --list\n" +
+			"  cairn project import work --print\n" +
+			"  cairn project import work --id api --root ~/src/api",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			switch {
+			case list || printOnly:
+				if release != "" || dryRun || keep {
+					return errors.New("--list and --print take no --release, --dry-run or --keep")
+				}
+				return runCapture(cmd, args, id, root, false, list, force, asJSON, false)
+			case asJSON:
+				return errors.New("--json only applies with --list")
+			case release != "" || len(args) != 1:
+				if keep {
+					return errors.New("--keep needs the project")
+				}
+				return runSessionAdopt(cmd, args, id, root, release, dryRun, force)
+			}
+			managed, err := importsManaged(cmd, args[0], id, root)
+			if err != nil {
+				return err
+			}
+			if managed {
+				return runCapture(cmd, args, id, root, !dryRun, false, force, false, yes)
+			}
+			if keep || yes {
+				return fmt.Errorf("--keep and --yes apply to a managed project; %s is not one (import it without them)", args[0])
+			}
+			return runSessionAdopt(cmd, args, id, root, "", dryRun, force)
+		},
+	}
+	cmd.Flags().StringVar(&id, "id", "", "project id (default: the session name as a slug)")
+	cmd.Flags().StringVar(&root, "root", "", "project root (default: the directory most panes are in)")
+	cmd.Flags().BoolVar(&printOnly, "print", false, "only print the project config (or what was made by hand); change nothing")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the project and the markers; change nothing")
+	cmd.Flags().BoolVar(&force, "force", false, "import even though tmux listed lines cairn could not parse")
+	cmd.Flags().BoolVar(&keep, "keep", false, "the argument must be a managed project: keep what was made by hand in its session")
+	cmd.Flags().BoolVar(&yes, "yes", false, "on a managed project: do not ask on a terminal")
+	cmd.Flags().StringVar(&release, "release", "", "remove the markers of this project from its live session (the config stays)")
+	cmd.Flags().BoolVar(&list, "list", false, "list the live sessions cairn does not manage")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "with --list: print the sessions as JSON")
+	return cmd
+}
+
+// importsManaged reports whether name is a project cairn manages (its id
+// or its live session), as capture decides it.
+func importsManaged(cmd *cobra.Command, name, id, root string) (bool, error) {
+	configured := false
+	if id == "" && root == "" {
+		if ws, err := loadWorkspace(); err == nil {
+			_, configured = ws.Project(name)
+		}
+	}
+	_, snap, err := captureSnapshot(cmd)
+	if err != nil {
+		return false, err
+	}
+	_, ok, err := managedTarget(snap, name, configured)
+	return ok, err
 }
 
 func captureSnapshot(cmd *cobra.Command) (wsDriver, tmux.Snapshot, error) {
@@ -108,7 +176,7 @@ func captureList(cmd *cobra.Command, asJSON bool) error {
 	for _, s := range sessions {
 		_, _ = fmt.Fprintf(out, "%s %s %d\n", ui.Pad(s.Session, 24), ui.Pad(fmt.Sprint(s.Windows), 8), s.Panes)
 	}
-	hint := "capture one: cairn capture <session>"
+	hint := "capture one: cairn project import <session> --print"
 	if styled {
 		hint = st.Dim(hint)
 	}
@@ -126,10 +194,10 @@ func findSession(snap tmux.Snapshot, name string) (tmux.Session, error) {
 	msg := fmt.Sprintf("no tmux session named %q", name)
 	if alt := strings.NewReplacer(".", "_", ":", "_").Replace(name); alt != name {
 		if _, err := capture.Find(snap, alt); err == nil {
-			return s, fmt.Errorf("%s; tmux names it %q (it replaces '.' and ':' with '_'): cairn capture %s", msg, alt, alt)
+			return s, fmt.Errorf("%s; tmux names it %q (it replaces '.' and ':' with '_'): cairn project import %s --print", msg, alt, alt)
 		}
 	}
-	return s, fmt.Errorf("%s; list them with: cairn capture --list", msg)
+	return s, fmt.Errorf("%s; list them with: cairn project import --list", msg)
 }
 
 // resolveRoot makes a --root value absolute ("~/" expands to the home).
@@ -206,7 +274,7 @@ func captureSession(cmd *cobra.Command, name, id, root string, write, force, yes
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), warn)
 		if write && !force {
 			return fmt.Errorf("refusing to write: tmux listed lines cairn could not parse, so windows or panes may be missing from the capture; "+
-				"check the proposal (cairn capture %s) and re-run with --write --force to save it anyway", shellWord(name))
+				"check the proposal (cairn project import %s --print) and re-run with --write --force to save it anyway", shellWord(name))
 		}
 		notes = append([]string{note}, notes...)
 	}
@@ -225,7 +293,7 @@ func captureSession(cmd *cobra.Command, name, id, root string, write, force, yes
 	for _, other := range snap.Sessions {
 		if other.Name == sessName {
 			notes = append(notes, fmt.Sprintf("a live tmux session named %q exists and is not managed by cairn; cairn will not touch it. "+
-				"Rename it (tmux rename-session -t %s <new>) before running cairn apply, or adopt it (cairn adopt %s). "+
+				"Rename it (tmux rename-session -t %s <new>) before running cairn sync, or adopt it (cairn project import %s). "+
 				"Closing it would kill its running programs.", sessName, shellWord("="+sessName), shellWord(sessName)))
 			break
 		}
@@ -241,7 +309,7 @@ func captureSession(cmd *cobra.Command, name, id, root string, write, force, yes
 	out := cmd.OutOrStdout()
 	printProposal(out, "capture", s, p, data, notes)
 	if !write {
-		_, _ = fmt.Fprintf(out, "\n# save it with: cairn capture %s --id %s --write\n", shellWord(s.Name), p.ID)
+		_, _ = fmt.Fprintf(out, "\n# save it with: cairn project import %s --print --id %s --write\n", shellWord(s.Name), p.ID)
 		return nil
 	}
 	if err := wsRoot.MkdirAll(projectsDir(dirs), 0o755); err != nil {
@@ -257,7 +325,7 @@ func captureSession(cmd *cobra.Command, name, id, root string, write, force, yes
 		[]history.FileChange{{Path: path, After: data, AfterExists: true}}); err != nil {
 		return fmt.Errorf("project written to %s but not recorded in history: %w", path, err)
 	}
-	_, _ = fmt.Fprintf(out, "\nwrote %s\nRun: cairn plan %s\n", path, p.ID)
+	_, _ = fmt.Fprintf(out, "\nwrote %s\nRun: cairn sync --plan %s\n", path, p.ID)
 	return nil
 }
 

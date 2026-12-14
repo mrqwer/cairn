@@ -248,7 +248,7 @@ func TestHelpListsKeysAndCommands(t *testing.T) {
 
 	k, kc := open(t, dataFake(), view.ScreenKnowledge, true)
 	press(t, k, kc, typed("?")...)
-	contains(t, frame(k, 120, 40), "cairn knowledge edit api/pool.md", "cairn knowledge archive api/pool.md")
+	contains(t, frame(k, 120, 40), "cairn note edit api/pool.md", "cairn note archive api/pool.md")
 	// Typing searches the help.
 	press(t, k, kc, typed("palette")...)
 	b = frame(k, 120, 40)
@@ -526,8 +526,8 @@ func TestActionsShowOnlyInU1(t *testing.T) {
 	for _, k := range []struct {
 		keys []term.Key
 		cmd  string
-	}{{palette("apply api", false), "cairn apply api"}, {palette("plan api", false), "cairn plan api"},
-		{palette("run cairn up", false), "cairn up"}, {[]term.Key{key(term.KeyEnter)}, "cairn open api"},
+	}{{palette("apply api", false), "cairn sync api"}, {palette("plan api", false), "cairn sync api --plan"},
+		{palette("run cairn sync", false), "cairn sync"}, {[]term.Key{key(term.KeyEnter)}, "cairn open api"},
 		{typed("e"), "cairn project edit api"}} {
 		var e tui.Effect
 		for _, kk := range k.keys {
@@ -556,7 +556,7 @@ func TestActionsShowOnlyInU1(t *testing.T) {
 	// Panel rows have their own actions.
 	press(t, m, c, typed("G")...)
 	press(t, m, c, palette("adopt scratch", false)...)
-	contains(t, frame(m, 120, 40), "show: cairn adopt scratch")
+	contains(t, frame(m, 120, 40), "show: cairn project import scratch")
 	if f.Calls("Workspace") != before {
 		t.Fatalf("an action key read the source: %d → %d", before, f.Calls("Workspace"))
 	}
@@ -579,7 +579,7 @@ func TestLogRingBounded(t *testing.T) {
 	}
 	press(t, m, c, typed("L")...)
 	b := frame(m, 120, 40)
-	if got := strings.Count(b.Text(), "show: cairn plan api"); got != 7 { // the six log lines and the toast
+	if got := strings.Count(b.Text(), "show: cairn sync api --plan"); got != 7 { // the six log lines and the toast
 		t.Fatalf("log shows %d lines:\n%s", got, b.Text())
 	}
 }

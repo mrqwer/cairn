@@ -28,38 +28,9 @@ func newAdoptCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "adopt <tmux-session> | --release <project>",
 		Short: "Manage a live tmux session as a project without restarting it",
-		Long: "Capture a live tmux session that cairn does not manage (like cairn capture), mark its\n" +
-			"session, windows and panes as managed (cairn's @cairn_* user options only) and save the\n" +
-			"project config. The programs keep running; nothing is renamed, moved or resized.\n\n" +
-			"cairn undo removes the saved config only; cairn adopt --release <project> removes the\n" +
-			"markers again (the config stays).",
-		Args: cobra.MaximumNArgs(1),
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if !dryRunOnly(release, dryRun) {
-				unlock, err := lockApply(cmd)
-				if err != nil {
-					return err
-				}
-				defer unlock()
-			}
-			if release != "" {
-				if len(args) > 0 || id != "" || root != "" || dryRun || force {
-					return errors.New("--release takes only the project id: cairn adopt --release <project>")
-				}
-				if err := checkID(release); err != nil {
-					return err
-				}
-				return adoptRelease(cmd, release)
-			}
-			if len(args) != 1 {
-				return errors.New("adopt needs a tmux session name (list them with: cairn capture --list)")
-			}
-			if id != "" {
-				if err := checkID(id); err != nil {
-					return err
-				}
-			}
-			return adoptSession(cmd, args[0], id, root, dryRun, force)
+			return runSessionAdopt(cmd, args, id, root, release, dryRun, force)
 		},
 	}
 	cmd.Flags().StringVar(&id, "id", "", "project id (default: the session name as a slug)")
@@ -68,6 +39,36 @@ func newAdoptCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&force, "force", false, "adopt even though tmux listed lines cairn could not parse")
 	cmd.Flags().StringVar(&release, "release", "", "remove the markers of this project from its live session (the config stays)")
 	return cmd
+}
+
+// runSessionAdopt is cairn adopt (and cairn project import of a session cairn
+// does not manage).
+func runSessionAdopt(cmd *cobra.Command, args []string, id, root, release string, dryRun, force bool) error {
+	if !dryRunOnly(release, dryRun) {
+		unlock, err := lockApply(cmd)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+	if release != "" {
+		if len(args) > 0 || id != "" || root != "" || dryRun || force {
+			return errors.New("--release takes only the project id: cairn project import --release <project>")
+		}
+		if err := checkID(release); err != nil {
+			return err
+		}
+		return adoptRelease(cmd, release)
+	}
+	if len(args) != 1 {
+		return errors.New("adopt needs a tmux session name (list them with: cairn project import --list)")
+	}
+	if id != "" {
+		if err := checkID(id); err != nil {
+			return err
+		}
+	}
+	return adoptSession(cmd, args[0], id, root, dryRun, force)
 }
 
 // adoptSession runs the adoption. Order: everything is checked first
@@ -106,7 +107,7 @@ func adoptSession(cmd *cobra.Command, name, id, root string, dryRun, force bool)
 		return err
 	}
 	if s.Key != "" {
-		return fmt.Errorf("session %q is already managed by cairn (project %s); to adopt it again, release it first: cairn adopt --release %s", s.Name, s.Key, s.Key)
+		return fmt.Errorf("session %q is already managed by cairn (project %s); to adopt it again, release it first: cairn project import --release %s", s.Name, s.Key, s.Key)
 	}
 	isIdle := func(pid int) bool {
 		ok, err := drv.PaneIdle(pid)
@@ -121,7 +122,7 @@ func adoptSession(cmd *cobra.Command, name, id, root string, dryRun, force bool)
 	// --prune acting on whichever comes first.
 	for _, other := range adopt.Sessions(snap, p.ID) {
 		if other.ID != s.ID {
-			return fmt.Errorf("project id %q is already carried by the markers of tmux session %q; release it first (cairn adopt --release %s) or pick another --id",
+			return fmt.Errorf("project id %q is already carried by the markers of tmux session %q; release it first (cairn project import --release %s) or pick another --id",
 				p.ID, other.Name, p.ID)
 		}
 	}
@@ -134,7 +135,7 @@ func adoptSession(cmd *cobra.Command, name, id, root string, dryRun, force bool)
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), warn)
 		if !dryRun && !force {
 			return fmt.Errorf("refusing to adopt: tmux listed lines cairn could not parse, so windows or panes may be missing from the capture; "+
-				"check the proposal (cairn adopt %s --dry-run) and re-run with --force to adopt it anyway", shellWord(name))
+				"check the proposal (cairn project import %s --dry-run) and re-run with --force to adopt it anyway", shellWord(name))
 		}
 		notes = append([]string{note}, notes...)
 	}
@@ -161,7 +162,7 @@ func adoptSession(cmd *cobra.Command, name, id, root string, dryRun, force bool)
 	printProposal(out, "adopt", s, p, data, notes)
 	printMarks(out, marks)
 	if dryRun {
-		_, _ = fmt.Fprintf(out, "\n# dry run: nothing changed; adopt it with: cairn adopt %s --id %s\n", shellWord(s.Name), p.ID)
+		_, _ = fmt.Fprintf(out, "\n# dry run: nothing changed; adopt it with: cairn project import %s --id %s\n", shellWord(s.Name), p.ID)
 		return nil
 	}
 
@@ -174,7 +175,7 @@ func adoptSession(cmd *cobra.Command, name, id, root string, dryRun, force bool)
 			cause = fmt.Errorf("adopt interrupted: %w", cause)
 		}
 		if err := adopt.Unmark(ctx, drv, marks); err != nil {
-			return fmt.Errorf("%w; removing the markers again failed (remove them with: cairn adopt --release %s): %v", cause, p.ID, err)
+			return fmt.Errorf("%w; removing the markers again failed (remove them with: cairn project import --release %s): %v", cause, p.ID, err)
 		}
 		return fmt.Errorf("%w; the markers were removed again, nothing was adopted", cause)
 	}
@@ -218,7 +219,7 @@ func adoptSession(cmd *cobra.Command, name, id, root string, dryRun, force bool)
 	if err := adoptPlan(ctx, out, drv, p.ID); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(out, "\nRun: cairn plan %s\n", p.ID)
+	_, _ = fmt.Fprintf(out, "\nRun: cairn sync --plan %s\n", p.ID)
 	return nil
 }
 
@@ -288,7 +289,7 @@ func adoptRelease(cmd *cobra.Command, id string) error {
 	path := projectFile(ws.Dirs, id)
 	for _, s := range live {
 		if s.Name == p.Session {
-			_, _ = fmt.Fprintf(out, "the project config stays (%s); while the live session keeps the name %q, cairn plan reports a name clash\n",
+			_, _ = fmt.Fprintf(out, "the project config stays (%s); while the live session keeps the name %q, cairn sync --plan reports a name clash\n",
 				path, s.Name)
 			continue
 		}
@@ -303,7 +304,7 @@ func warnNewSession(w io.Writer, id, session, live string) {
 	if session == live {
 		return
 	}
-	msg := fmt.Sprintf("warning: project %s will create a NEW tmux session %q on cairn apply/up (the live session is named %q) — run cairn project archive %s or cairn undo first",
+	msg := fmt.Sprintf("warning: project %s will create a NEW tmux session %q on cairn sync/up (the live session is named %q) — run cairn project archive %s or cairn undo first",
 		id, session, live, id)
 	if st, styled := styleFor(w); styled {
 		msg = st.Yellow(msg)

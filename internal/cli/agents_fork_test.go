@@ -54,7 +54,7 @@ func forkParent(t *testing.T, dir, tool, native string) conv.Conversation {
 func TestForkRefusesWithoutCapability(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
 	forkParent(t, dir, "fake", forkParentNative)
-	out, err := runHost(t, "", "agents", "fork", "plan a")
+	out, err := runHost(t, "", "agent", "fork", "plan a")
 	if err == nil || !strings.Contains(err.Error(), "no native fork") {
 		t.Fatalf("fork of a tool without fork: %v\n%s", err, out)
 	}
@@ -67,7 +67,7 @@ func TestForkRefusesWithoutNativeID(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
 	writeForkAdapter(t, dir)
 	forkParent(t, dir, "forky", "")
-	_, err := runHost(t, "", "agents", "fork", "plan a")
+	_, err := runHost(t, "", "agent", "fork", "plan a")
 	if err == nil || !strings.Contains(err.Error(), "id is not known") {
 		t.Fatalf("fork without native id: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestForkRecordsLineage(t *testing.T) {
 	parent := forkParent(t, dir, "forky", forkParentNative)
 	mustRun(t, "", "up")
 	before := len(historyEvents(t))
-	out := mustRun(t, "", "agents", "fork", "plan a", "--name", "plan b")
+	out := mustRun(t, "", "agent", "fork", "plan a", "--name", "plan b")
 	l, err := testStore(dir).List(conv.Filter{})
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +115,7 @@ func TestForkRecordsLineage(t *testing.T) {
 		t.Fatalf("out:\n%s", out)
 	}
 	var rows []map[string]any
-	if err := json.Unmarshal([]byte(mustRun(t, "", "agents", "ls", "--json")), &rows); err != nil {
+	if err := json.Unmarshal([]byte(mustRun(t, "", "agent", "ls", "--json")), &rows); err != nil {
 		t.Fatal(err)
 	}
 	found := false
@@ -128,7 +128,7 @@ func TestForkRecordsLineage(t *testing.T) {
 		t.Fatalf("ls --json lacks forked_from: %v", rows)
 	}
 	// Default name.
-	mustRun(t, "", "agents", "fork", "plan a")
+	mustRun(t, "", "agent", "fork", "plan a")
 	if l, _ := testStore(dir).List(conv.Filter{}); len(l) != 3 {
 		t.Fatalf("second fork: %d records", len(l))
 	}
@@ -143,7 +143,7 @@ func TestForkDefaultNameOfUnnamedParent(t *testing.T) {
 	if _, err := testStore(dir).Update(p.ID, func(r *conv.Conversation) error { r.Name = ""; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	mustRun(t, "", "agents", "fork", p.ID)
+	mustRun(t, "", "agent", "fork", p.ID)
 	l, _ := testStore(dir).List(conv.Filter{})
 	for _, c := range l {
 		if c.ID == p.ID {
@@ -153,7 +153,7 @@ func TestForkDefaultNameOfUnnamedParent(t *testing.T) {
 			t.Fatalf("fork name %q, want %q", c.Name, want)
 		}
 	}
-	if _, err := runHost(t, "", "agents", "fork", p.ID, "--name", "-x"); err == nil {
+	if _, err := runHost(t, "", "agent", "fork", p.ID, "--name", "-x"); err == nil {
 		t.Fatal("a name starting with - accepted")
 	}
 }

@@ -272,7 +272,7 @@ func TestDoctorConfighubScope(t *testing.T) {
 	dir, bin := hubTestEnv(t)
 	testtool.Write(t, bin, testtool.Spec{Name: "claude", Version: "9.9.9"})
 	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), "version = 1\n")
-	out, err := runHost(t, "", "doctor", "confighub")
+	out, err := runHost(t, "", "doctor", "confighub", "--all")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -287,7 +287,7 @@ func TestDoctorConfighubScope(t *testing.T) {
 func TestPlainDoctorWithoutHubWritesNothing(t *testing.T) {
 	dir, _ := hubTestEnv(t)
 	before := snapshot(t, dir)
-	if out, err := runHost(t, "", "doctor", "confighub"); err != nil || !strings.Contains(out, "cairn config init") {
+	if out, err := runHost(t, "", "doctor", "confighub", "--all"); err != nil || !strings.Contains(out, "cairn config init") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	after := snapshot(t, dir)
