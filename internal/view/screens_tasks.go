@@ -147,7 +147,7 @@ func taskConvs(d TasksData, t task.Task) []conv.Conversation {
 			cs = append(cs, c)
 		}
 	}
-	sort.SliceStable(cs, func(i, j int) bool { return cs[i].LastActivityAt.After(cs[j].LastActivityAt) })
+	sort.SliceStable(cs, func(i, j int) bool { return d.LastActive(cs[i]).After(d.LastActive(cs[j])) })
 	return cs
 }
 
@@ -266,7 +266,7 @@ func taskDetail(ctx context.Context, src Source, d TasksData, t task.Task) (*Det
 	agent := ""
 	var names []string
 	for _, c := range cs {
-		names = append(names, Safe(ConvTitle(c))+" ("+d.States[c.ID]+")")
+		names = append(names, Safe(d.Label(c))+" ("+d.States[c.ID]+")")
 	}
 	if len(cs) > 0 {
 		agent = ui.SafeLine(cs[0].Tool)
@@ -298,7 +298,7 @@ func taskDetail(ctx context.Context, src Source, d TasksData, t task.Task) (*Det
 	if cancelled(err) {
 		return nil, err
 	}
-	sec := Section{Title: "Conversation " + Safe(ConvTitle(cs[0])), Code: true}
+	sec := Section{Title: "Conversation " + Safe(d.Label(cs[0])), Code: true}
 	switch {
 	case err != nil:
 		sec.Code = false
@@ -328,7 +328,7 @@ func conversationsTab(d TasksData, s Screen) Screen {
 		pill[t.ID] = TaskPillOf(d, t)
 	}
 	cs := append([]conv.Conversation(nil), d.Convs...)
-	sort.SliceStable(cs, func(i, j int) bool { return cs[i].LastActivityAt.After(cs[j].LastActivityAt) })
+	sort.SliceStable(cs, func(i, j int) bool { return d.LastActive(cs[i]).After(d.LastActive(cs[j])) })
 	for _, c := range cs {
 		if convArchived(d, c) {
 			continue
@@ -343,7 +343,7 @@ func conversationsTab(d TasksData, s Screen) Screen {
 		if c.Account != "" {
 			tool += "@" + c.Account
 		}
-		r := Row{ID: c.ID, Cells: []string{Safe(ConvTitle(c)), ui.SafeLine(tool), ui.SafeLine(c.Project), ui.SafeLine(tk), word},
+		r := Row{ID: c.ID, Cells: []string{Safe(d.Label(c)), ui.SafeLine(tool), ui.SafeLine(c.Project), ui.SafeLine(tk), word},
 			State: st, Actions: convActions(d, c, pill[c.Task])}
 		if d.AccountTools[c.Tool] {
 			r.Actions = append(r.Actions, switchAction(c.ID))

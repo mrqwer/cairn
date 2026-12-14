@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/agents/index"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/workspace"
 )
 
@@ -41,42 +43,102 @@ func legacyNames(path string) (map[[2]string]string, error) {
 	return out, sc.Err()
 }
 
-// importNames names the unnamed conversations found in the registry at
-// path (a name set in cairn is never replaced) and records it as one
-// history event; on a dry run nothing is written. It returns the names
-// given by conversation id.
-func (e *agentsEnv) importNames(path string, dryRun bool) (map[string]string, error) {
+// importCurated is the part of an import that changes existing records,
+// as one recorded event (undo restores names and projects): it names the
+// unnamed conversations found in the registry at path (a name set in
+// cairn, or an imported one the owner cleared, is never replaced) and,
+// with ws, re-derives projects from the cwd (see reassignable; without
+// all only for conversations without a project). tool limits both to one
+// tool. A dry run writes nothing and also matches created, the records
+// the import would add. It returns the names and the project moves by
+// conversation id.
+func (e *agentsEnv) importCurated(path, tool string, ws *wsState, all, dryRun bool, created []conv.Conversation) (map[string]string, map[string]index.ProjectMove, error) {
 	names, err := legacyNames(path)
-	if err != nil || len(names) == 0 {
-		return nil, err
-	}
-	cs, err := e.store.List(conv.Filter{Archived: true})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	named := map[string]string{}
-	var edits []fileEdit
+	cs, err := e.store.List(conv.Filter{Archived: true, Tool: tool})
+	if err != nil {
+		return nil, nil, err
+	}
+	if dryRun {
+		cs = append(cs, created...)
+	}
+	named, moved := map[string]string{}, map[string]index.ProjectMove{}
 	for _, c := range cs {
-		name, ok := names[[2]string{c.Tool, c.NativeID}]
-		if !ok || c.Name != "" {
-			continue
+		if name, ok := names[[2]string{c.Tool, c.NativeID}]; ok && c.Name == "" && !e.nameImported(c.ID) {
+			named[c.ID] = name
 		}
-		named[c.ID] = name
-		if dryRun {
-			continue
+		if ws != nil && reassignable(ws, c, all) {
+			if p, ok := projectOfDirIn(ws, c.Cwd, convPaths); ok && p.ID != c.Project {
+				moved[c.ID] = index.ProjectMove{From: c.Project, To: p.ID}
+			}
 		}
-		ed, err := e.curatedEdit(c.ID, func(cu *conv.Curated) { cu.Name = name })
+	}
+	if dryRun || len(named)+len(moved) == 0 {
+		return named, moved, nil
+	}
+	ids := make([]string, 0, len(named)+len(moved))
+	for _, c := range cs {
+		if _, ok := named[c.ID]; ok {
+			ids = append(ids, c.ID)
+		} else if _, ok := moved[c.ID]; ok {
+			ids = append(ids, c.ID)
+		}
+	}
+	var edits []fileEdit
+	for _, id := range ids {
+		mv, move := moved[id]
+		if move {
+			if err := e.pinProject(id, mv.From); err != nil {
+				return nil, nil, err
+			}
+		}
+		ed, err := e.curatedEdit(id, func(cu *conv.Curated) {
+			if name, ok := named[id]; ok {
+				cu.Name, cu.NameImported = name, true
+			}
+			if move {
+				to := mv.To
+				cu.Project = &to
+			}
+		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		edits = append(edits, ed)
 	}
-	if len(edits) > 0 {
-		if err := commitEdits(e.dirs, "agents.import-names", fmt.Sprintf("name %d conversations from %s", len(edits), path), edits); err != nil {
-			return nil, err
-		}
+	summary := fmt.Sprintf("import: name %d conversations from %s, move %d to a project", len(named), path, len(moved))
+	return named, moved, commitEdits(e.dirs, "agents.import", summary, edits)
+}
+
+// nameImported reports whether conversation id was named from the old
+// registry before.
+func (e *agentsEnv) nameImported(id string) bool {
+	b, ok, err := e.store.ReadCurated(id)
+	var cu conv.Curated
+	return err == nil && ok && cu.Decode(b) == nil && cu.NameImported
+}
+
+// pinProject writes the record's project (from) into the overlay of id
+// when the overlay holds none. It changes nothing visible; it makes the
+// overlay's state before a recorded project change name the old project,
+// so undo restores it even after a later record update copied the new one
+// into the record.
+func (e *agentsEnv) pinProject(id, from string) error {
+	if err := e.store.SeedCurated(id); err != nil {
+		return err
 	}
-	return named, nil
+	b, _, err := e.store.ReadCurated(id)
+	if err != nil {
+		return err
+	}
+	var cu conv.Curated
+	if err := cu.Decode(b); err != nil || cu.Project != nil {
+		return err
+	}
+	cu.Project = &from
+	return e.store.WriteCurated(id, cu)
 }
 
 // convPaths are the directories that make a conversation's cwd belong to
@@ -93,31 +155,18 @@ func convPaths(p workspace.Project) []string {
 	return out
 }
 
-// assignProjects re-derives the project of every conversation from its
-// cwd (the deepest root, dir or pane cwd wins). Without all, only
-// conversations without a project get one; with all, a derived project
-// replaces another. A task's conversation and a cwd no project holds keep
-// theirs. It returns the new projects by conversation id.
-func (e *agentsEnv) assignProjects(ws *wsState, all, dryRun bool) (map[string]string, error) {
-	moved := map[string]string{}
-	err := e.store.Txn(func(cs []conv.Conversation) ([]conv.Conversation, error) {
-		var out []conv.Conversation
-		for _, c := range cs {
-			if c.Cwd == "" || c.Task != "" || (c.Project != "" && !all) {
-				continue
-			}
-			p, ok := projectOfDirIn(ws, c.Cwd, convPaths)
-			if !ok || p.ID == c.Project {
-				continue
-			}
-			moved[c.ID] = p.ID
-			c.Project = p.ID
-			out = append(out, c)
-		}
-		if dryRun {
-			return nil, nil
-		}
-		return out, nil
-	})
-	return moved, err
+// reassignable reports whether an import may re-derive the project of c
+// from its cwd: not a task's conversation, not one whose project was
+// chosen explicitly, not one bound to a pane (resume goes to the pane's
+// project), not one whose tool runs or waits for a slot; without all,
+// only one without a project.
+func reassignable(ws *wsState, c conv.Conversation, all bool) bool {
+	if c.Cwd == "" || c.Task != "" || c.ProjectManual || (c.Project != "" && !all) {
+		return false
+	}
+	if c.State == conv.StateQueued || view.LiveState(view.StateOf(c)) {
+		return false
+	}
+	_, _, bound := view.BindingOf(ws, c.ID)
+	return !bound
 }

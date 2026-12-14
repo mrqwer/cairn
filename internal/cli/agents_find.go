@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -55,7 +56,9 @@ func newAgentsImportCmd() *cobra.Command {
 			"names unnamed ones from the old session registry (--names, default\n" +
 			"~/.local/share/ai-sessions.tsv, when it exists; one recorded event) and gives a project\n" +
 			"to conversations without one from their cwd (the deepest project root, dir or pane cwd).\n" +
-			"--reassign re-derives the project of every conversation that way.",
+			"--reassign re-derives the project of every conversation that way. Conversations of a task,\n" +
+			"bound to a pane, running, or whose project was chosen explicitly keep theirs. Names and\n" +
+			"projects change as one recorded event: cairn undo restores them.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			e, err := loadAgents()
@@ -84,13 +87,11 @@ func newAgentsImportCmd() *cobra.Command {
 			if names == "" {
 				names = filepath.Join(e.dirs.Home, ".local/share/ai-sessions.tsv")
 			}
-			if rep.Named, err = e.importNames(names, dryRun); err != nil {
-				return err
+			if wsErr != nil {
+				ws = nil
 			}
-			if wsErr == nil {
-				if rep.Reassigned, err = e.assignProjects(ws, reassign, dryRun); err != nil {
-					return err
-				}
+			if rep.Named, rep.Reassigned, err = e.importCurated(names, tool, ws, reassign, dryRun, rep.Created); err != nil {
+				return err
 			}
 			out := cmd.OutOrStdout()
 			if asJSON {
@@ -118,6 +119,19 @@ func newAgentsImportCmd() *cobra.Command {
 			}
 			if len(rep.Reassigned) > 0 || reassign {
 				_, _ = fmt.Fprintf(out, "%s %d conversations to a project\n", moved, len(rep.Reassigned))
+				ids := make([]string, 0, len(rep.Reassigned))
+				for id := range rep.Reassigned {
+					ids = append(ids, id)
+				}
+				sort.Strings(ids)
+				for _, id := range ids {
+					mv := rep.Reassigned[id]
+					from := mv.From
+					if from == "" {
+						from = "-"
+					}
+					_, _ = fmt.Fprintf(out, "  %s %s -> %s\n", ui.Pad(id, 26), ui.SafeLine(from), ui.SafeLine(mv.To))
+				}
 			}
 			printSkips(out, rep.Skipped)
 			if len(rep.Created) > 0 && !dryRun {

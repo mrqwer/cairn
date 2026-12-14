@@ -2,6 +2,7 @@ package index
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -16,9 +17,16 @@ import (
 // TitleMax is the most characters of a conversation title.
 const TitleMax = 60
 
-// Title is the title made of a first prompt: redacted, one line, at most
-// TitleMax characters.
-func Title(prompt string) string { return ui.Truncate(ui.SafeLine(Redact(prompt)), TitleMax) }
+// Title is the title made of a first prompt: redacted (also the values of
+// the adapter's history.secret_fields), one line, at most TitleMax
+// characters.
+func Title(prompt string, secretFields []string) string {
+	return ui.Truncate(ui.SafeLine(RedactFields(prompt, secretFields)), TitleMax)
+}
+
+// missRecheck is how long a conversation whose transcript was not found
+// is not looked for again (unless its record shows newer activity).
+const missRecheck = time.Hour
 
 // TitleInfo is what a conversation's transcript says about it: its title
 // (the first user prompt), the transcript's modification time and whether
@@ -32,12 +40,15 @@ type TitleInfo struct {
 // Titles derives TitleInfo from transcripts and caches it in File (a
 // JSON object by conversation id), so a list of hundreds of conversations
 // costs a stat each: a found title is never read again, a transcript
-// without a prompt only when its size or time changed. The cache is a
-// hint: unreadable, it is rebuilt.
+// without a prompt only when its size or time changed, and a missing
+// transcript is looked for again only after missRecheck or new activity
+// in the record. A transcript that fails to read is not cached. The cache
+// is a hint: unreadable, it is rebuilt. Now is the clock (nil: time.Now).
 type Titles struct {
 	File string
 	Root fsx.Root
 	Home string
+	Now  func() time.Time
 }
 
 type titleEntry struct {
@@ -47,6 +58,9 @@ type titleEntry struct {
 	MTime    time.Time `json:"mtime"`
 	Title    string    `json:"title,omitempty"`
 	NoPrompt bool      `json:"no_prompt,omitempty"`
+	// Missing: no transcript was found at Checked.
+	Missing bool      `json:"missing,omitempty"`
+	Checked time.Time `json:"checked,omitzero"`
 }
 
 // Lookup returns the TitleInfo of each conversation of cs whose transcript
@@ -61,6 +75,10 @@ func (t Titles) Lookup(as []adapter.Adapter, cs []conv.Conversation) map[string]
 		byName[a.Name] = a
 	}
 	parsers := Parsers()
+	now := time.Now()
+	if t.Now != nil {
+		now = t.Now()
+	}
 	out := map[string]TitleInfo{}
 	dirty := false
 	for _, c := range cs {
@@ -71,6 +89,9 @@ func (t Titles) Lookup(as []adapter.Adapter, cs []conv.Conversation) map[string]
 		ent, cached := cache[c.ID]
 		if cached && ent.Native != c.NativeID {
 			cached = false
+		}
+		if cached && ent.Missing && now.Sub(ent.Checked) < missRecheck && !c.LastActivityAt.After(ent.Checked) {
+			continue
 		}
 		path := c.TranscriptRef
 		if path == "" && cached {
@@ -87,16 +108,27 @@ func (t Titles) Lookup(as []adapter.Adapter, cs []conv.Conversation) map[string]
 			}
 		}
 		if fi == nil || !fi.Mode().IsRegular() {
+			if c.NativeID != "" {
+				cache[c.ID], dirty = titleEntry{Native: c.NativeID, Missing: true, Checked: now}, true
+			}
 			continue
 		}
-		fresh := cached && ent.Path == path && (ent.Title != "" || ent.Size == fi.Size() && ent.MTime.Equal(fi.ModTime()))
+		fresh := cached && !ent.Missing && ent.Path == path && (ent.Title != "" || ent.Size == fi.Size() && ent.MTime.Equal(fi.ModTime()))
 		if !fresh {
 			ent = titleEntry{Native: c.NativeID, Path: path, Size: fi.Size(), MTime: fi.ModTime()}
-			if p, err := ParserFor(parsers, a.History.Parser); err == nil {
-				if tr, _, err := readHead(p, path); err == nil {
-					ent.Title = Title(tr.FirstPrompt)
-				}
+			p, err := ParserFor(parsers, a.History.Parser)
+			var tr Transcript
+			if err == nil {
+				tr, _, err = readHead(p, path)
 			}
+			if err != nil && !errors.Is(err, ErrNoTranscript) {
+				// Unreadable (a symlink, no permission, an unknown parser):
+				// not "no prompt", and read again next time. A file without
+				// one transcript line has no prompt.
+				out[c.ID] = TitleInfo{LastActive: fi.ModTime().UTC()}
+				continue
+			}
+			ent.Title = Title(tr.FirstPrompt, a.History.SecretFields)
 			ent.NoPrompt = ent.Title == ""
 			cache[c.ID], dirty = ent, true
 		}

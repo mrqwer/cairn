@@ -47,10 +47,17 @@ type ImportReport struct {
 	Created  []conv.Conversation `json:"created"`
 	Existing int                 `json:"existing"`
 	Skipped  []Skip              `json:"skipped"`
-	// Named and Reassigned are the names and projects the import gave,
-	// by conversation id (the cli fills them).
-	Named      map[string]string `json:"named,omitempty"`
-	Reassigned map[string]string `json:"reassigned,omitempty"`
+	// Named and Reassigned are the names and project moves the import
+	// made, by conversation id (the cli fills them).
+	Named      map[string]string      `json:"named,omitempty"`
+	Reassigned map[string]ProjectMove `json:"reassigned,omitempty"`
+}
+
+// ProjectMove is a conversation's project before and after an import
+// re-derived it ("" is none).
+type ProjectMove struct {
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 // Import adopts the existing conversations of every adapter with a

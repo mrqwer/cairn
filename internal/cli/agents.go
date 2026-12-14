@@ -689,6 +689,7 @@ func newAgentsNewCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			manual := project != "" // an explicit project is never re-derived
 			var tk task.Task
 			if taskRef != "" {
 				ts, err := view.LoadTasks(envFor(e.dirs), cmd.ErrOrStderr())
@@ -740,7 +741,7 @@ func newAgentsNewCmd() *cobra.Command {
 				return err
 			}
 			t := time.Now().UTC()
-			c := conv.Conversation{ID: conv.NewID(t, nil), Tool: a.Name, Account: acct, Name: name, Project: p.ID, Task: tk.ID,
+			c := conv.Conversation{ID: conv.NewID(t, nil), Tool: a.Name, Account: acct, Name: name, Project: p.ID, ProjectManual: manual, Task: tk.ID,
 				Cwd: cwd, Profile: profileName, Risk: len(setup.risky) > 0, State: conv.StateStarting, CreatedAt: t, LastActivityAt: t}
 			if tk.ID != "" {
 				c.Worktree, c.Branch = tk.Repos[0].Worktree, tk.Repos[0].Branch
@@ -847,9 +848,19 @@ func newAgentsResumeCmd() *cobra.Command {
 					// Attach: the conversation now belongs to the project.
 					if c, err = e.store.Update(c.ID, func(r *conv.Conversation) error {
 						r.Project, r.Cwd = p.ID, dir
+						r.ProjectManual = r.ProjectManual || cwdFlag != ""
 						return nil
 					}); err != nil {
 						return err
+					}
+					// An overlay that holds a project (an import moved it)
+					// would hide the attach.
+					if b, ok, err := e.store.ReadCurated(c.ID); err == nil && ok {
+						var cu conv.Curated
+						if cu.Decode(b) == nil && cu.Project != nil {
+							cu.Project = &p.ID
+							_ = e.store.WriteCurated(c.ID, cu)
+						}
 					}
 				} else {
 					here = dir // this resume only; the record keeps its directory

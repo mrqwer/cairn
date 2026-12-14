@@ -70,7 +70,74 @@ func TestTitlesFromFirstPromptAndMtime(t *testing.T) {
 }
 
 func TestTitleIsRedactedAndOneLine(t *testing.T) {
-	if got := index.Title("use key sk-ant-api03-" + strings.Repeat("x", 40) + "\tnow"); strings.Contains(got, "xxxx") || strings.ContainsAny(got, "\t\n") {
+	if got := index.Title("use key sk-ant-api03-"+strings.Repeat("x", 40)+"\tnow", nil); strings.Contains(got, "xxxx") || strings.ContainsAny(got, "\t\n") {
 		t.Fatalf("title %q", got)
+	}
+}
+
+func TestTitleRedactsAdapterSecretFields(t *testing.T) {
+	if got := index.Title("vault_otp: declared-field-value please", []string{"vault_otp"}); strings.Contains(got, "declared-field-value") {
+		t.Fatalf("title %q", got)
+	}
+	e := newEnv(t)
+	p := e.writeClaude(t, uuid(1), "/w", t0, "vault_otp: declared-field-value", "ok")
+	a := claudeAdapter()
+	a.History.SecretFields = []string{"vault_otp"}
+	tt := index.Titles{File: filepath.Join(e.home, "cache/titles.json"), Root: fsx.Root{Dir: "/"}, Home: e.home}
+	got := tt.Lookup([]adapter.Adapter{a}, []conv.Conversation{{ID: "A", Tool: "claude", NativeID: uuid(1), TranscriptRef: p}})
+	if strings.Contains(got["A"].Title, "declared-field-value") || got["A"].Title == "" {
+		t.Fatalf("title %q", got["A"].Title)
+	}
+}
+
+// A transcript that fails to read (here a symlink, refused) is not "no
+// prompt" and is not cached: it is read again once it is readable.
+func TestTitlesUnreadableTranscriptIsNotNoPrompt(t *testing.T) {
+	e := newEnv(t)
+	real := e.writeClaude(t, uuid(1), "/w", t0, "the real prompt", "ok")
+	link := filepath.Join(e.home, "link.jsonl")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	tt := index.Titles{File: filepath.Join(e.home, "cache/titles.json"), Root: fsx.Root{Dir: "/"}, Home: e.home}
+	as := []adapter.Adapter{claudeAdapter()}
+	c := conv.Conversation{ID: "A", Tool: "claude", NativeID: uuid(1), TranscriptRef: link}
+	got := tt.Lookup(as, []conv.Conversation{c})
+	if a, ok := got["A"]; !ok || a.NoPrompt || a.Title != "" || a.LastActive.IsZero() {
+		t.Fatalf("unreadable: %+v %v", a, ok)
+	}
+	c.TranscriptRef = real
+	if a := tt.Lookup(as, []conv.Conversation{c})["A"]; a.Title != "the real prompt" {
+		t.Fatalf("readable again: %+v", a)
+	}
+}
+
+// A conversation without a transcript is looked for again only after an
+// hour or when its record shows newer activity.
+func TestTitlesMissingTranscriptIsCachedForAWhile(t *testing.T) {
+	e := newEnv(t)
+	now := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
+	tt := index.Titles{File: filepath.Join(e.home, "cache/titles.json"), Root: fsx.Root{Dir: "/"}, Home: e.home,
+		Now: func() time.Time { return now }}
+	as := []adapter.Adapter{claudeAdapter()}
+	c := conv.Conversation{ID: "A", Tool: "claude", NativeID: uuid(1), LastActivityAt: now.Add(-time.Hour)}
+	if got := tt.Lookup(as, []conv.Conversation{c}); len(got) != 0 {
+		t.Fatalf("no transcript yet: %+v", got)
+	}
+	e.writeClaude(t, uuid(1), "/w", t0, "late prompt", "ok")
+	now = now.Add(10 * time.Minute)
+	if got := tt.Lookup(as, []conv.Conversation{c}); len(got) != 0 {
+		t.Fatalf("looked for again within the hour: %+v", got)
+	}
+	c.LastActivityAt = now.Add(-time.Minute) // the record moved
+	if got := tt.Lookup(as, []conv.Conversation{c}); got["A"].Title != "late prompt" {
+		t.Fatalf("activity: %+v", got)
+	}
+	c2 := conv.Conversation{ID: "B", Tool: "claude", NativeID: uuid(2)}
+	tt.Lookup(as, []conv.Conversation{c2})
+	e.writeClaude(t, uuid(2), "/w", t0, "second", "ok")
+	now = now.Add(2 * time.Hour)
+	if got := tt.Lookup(as, []conv.Conversation{c2}); got["B"].Title != "second" {
+		t.Fatalf("after an hour: %+v", got)
 	}
 }

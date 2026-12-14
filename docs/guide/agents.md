@@ -312,7 +312,7 @@ and never fails), and `cairn doctor` includes them.
 ## Finding and importing conversations
 
 ```
-cairn agents import [--tool claude|codex|agy] [--dry-run]
+cairn agents import [--tool claude|codex|agy] [--dry-run] [--names FILE] [--reassign] [--json]
 cairn agents find login retry [--project api --tool claude --tag x --since 7d --archived --json] [--reindex]
 cairn agents index purge --project api      # delete its indexed text and keep it out
 cairn agents index include --project api    # index it again
@@ -323,6 +323,15 @@ cairn agents index include --project api    # index it again
 native id already recorded (or removed with `rm`) is not imported again. Imported conversations are
 unnamed, in state `stopped`, under the project whose root holds their working directory; `agents name`
 names them and `agents resume` opens them with the tool's resume command.
+
+`import` then names unnamed conversations from the old session registry (`--names`, default
+`~/.local/share/ai-sessions.tsv`) and gives a project to conversations without one, from their cwd
+(the deepest project root, dir or pane cwd). `--reassign` re-derives the project of every conversation.
+Conversations of a task, bound to a pane, running, or whose project was chosen explicitly (`agents new
+--project`, `resume --cwd`) keep theirs; a name cleared after an import is not given again. Names and
+project moves are one history event (`cairn undo` restores them); the output lists each move as
+`old -> new` (`--json`: `reassigned: {id: {from, to}}`). Titles and transcript times shown by `agents ls`
+are cached in `<Cache>/agents/titles.json` (0600), also by `cairn web`.
 
 `find` brings the index up to date (only transcripts whose size or time changed are read again), then
 shows the conversations whose name or text contains every word (case-insensitive, any script), most

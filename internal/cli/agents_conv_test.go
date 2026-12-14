@@ -132,12 +132,146 @@ cwd = "`+w+`/srv"
 		t.Fatalf("after import %v", p)
 	}
 	out := mustRun(t, "", "agents", "import", "--reassign")
-	if !strings.Contains(out, "reassigned 1") {
+	if !strings.Contains(out, "reassigned 1") || !strings.Contains(out, "01B") || !strings.Contains(out, "demo -> api") {
 		t.Fatalf("reassign:\n%s", out)
 	}
 	// The deepest path wins, a window's pane cwd included; no match keeps
 	// the project.
 	if p := projects(); p["01A"] != "api" || p["01B"] != "api" || p["01C"] != "demo" || p["01D"] != "demo" {
 		t.Fatalf("after reassign %v", p)
+	}
+	// A later record update (a hook) copies the overlay into the record;
+	// undo still restores the old project.
+	if _, err := testStore(dir).Update("01B", func(c *conv.Conversation) error { c.State = conv.StateDone; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	mustRun(t, "", "undo")
+	if p := projects(); p["01B"] != "demo" || p["01A"] != "api" {
+		t.Fatalf("after undo of reassign %v", p)
+	}
+	// And the fill of the first import is one event of its own.
+	mustRun(t, "", "undo")
+	if p := projects(); p["01A"] != "" || p["01C"] != "" || p["01B"] != "demo" {
+		t.Fatalf("after undo of the fill %v", p)
+	}
+}
+
+// --reassign keeps the project of conversations bound to a pane, running,
+// of a task or whose project was chosen explicitly; --json lists old and
+// new project.
+func TestAgentsImportReassignSkipsPinnedConversations(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	w := filepath.Join(dir, "w")
+	writeFile(t, filepath.Join(dir, "config/cairn/projects/api.toml"), `id = "api"
+root = "`+w+`/api"
+
+[[windows]]
+key = "agents"
+
+[[windows.panes]]
+role = "agent"
+agent = "01BOUND"
+`)
+	cwd := w + "/api/src"
+	putConvs(t, dir,
+		conv.Conversation{ID: "01FREE", Tool: "claude", NativeID: "a", Cwd: cwd, Project: "demo", State: conv.StateStopped},
+		conv.Conversation{ID: "01BOUND", Tool: "claude", NativeID: "b", Cwd: cwd, Project: "demo", State: conv.StateStopped},
+		conv.Conversation{ID: "01RUN", Tool: "claude", NativeID: "c", Cwd: cwd, Project: "demo", State: conv.StateWorking},
+		conv.Conversation{ID: "01QUEUE", Tool: "claude", NativeID: "d", Cwd: cwd, Project: "demo", State: conv.StateQueued},
+		conv.Conversation{ID: "01TASK", Tool: "claude", NativeID: "e", Cwd: cwd, Project: "demo", Task: "01T", State: conv.StateStopped},
+		conv.Conversation{ID: "01MAN", Tool: "claude", NativeID: "f", Cwd: cwd, Project: "demo", ProjectManual: true, State: conv.StateStopped},
+		conv.Conversation{ID: "01MANE", Tool: "claude", NativeID: "g", Cwd: cwd, ProjectManual: true, State: conv.StateStopped},
+	)
+	var rep struct {
+		Reassigned map[string]struct{ From, To string } `json:"reassigned"`
+	}
+	if err := json.Unmarshal([]byte(mustRun(t, "", "agents", "import", "--reassign", "--json")), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Reassigned) != 1 || rep.Reassigned["01FREE"].From != "demo" || rep.Reassigned["01FREE"].To != "api" {
+		t.Fatalf("reassigned %+v", rep.Reassigned)
+	}
+}
+
+// agents new --project marks the project as chosen.
+func TestAgentsNewProjectIsManual(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "d1")
+	if c := onlyConv(t, dir); !c.ProjectManual {
+		t.Fatalf("not manual: %+v", c)
+	}
+}
+
+// --tool limits names and project moves to that tool; a dry run counts the
+// names of conversations the same run would import.
+func TestAgentsImportToolAndDryRunScope(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	w := filepath.Join(dir, "w")
+	writeFile(t, filepath.Join(dir, "config/cairn/projects/api.toml"), `id = "api"
+root = "`+w+`/api"
+
+[[windows]]
+key = "srv"
+`)
+	putConvs(t, dir,
+		conv.Conversation{ID: "01A", Tool: "codex", NativeID: nativeUUID(1), Cwd: w + "/api", State: conv.StateStopped},
+		conv.Conversation{ID: "01B", Tool: "fake", NativeID: nativeUUID(2), Cwd: w + "/api", State: conv.StateStopped},
+	)
+	writeClaudeTranscript(t, dir, nativeUUID(3), dir, findT0, "hello", "ok")
+	writeFile(t, filepath.Join(dir, ".local/share/ai-sessions.tsv"), "codex one\tcodex\t/w\t"+nativeUUID(1)+"\t1\t\n"+
+		"fake two\tfake\t/w\t"+nativeUUID(2)+"\t1\t\n"+"new three\tclaude\t/w\t"+nativeUUID(3)+"\t1\t\n")
+	if out := mustRun(t, "", "agents", "import", "--dry-run"); !strings.Contains(out, "would import 1") || !strings.Contains(out, "would name 3") {
+		t.Fatalf("dry run:\n%s", out)
+	}
+	if out := mustRun(t, "", "agents", "import", "--tool", "fake"); !strings.Contains(out, "named 1") || !strings.Contains(out, "reassigned 1") {
+		t.Fatalf("--tool fake:\n%s", out)
+	}
+	l, _ := testStore(dir).List(conv.Filter{Archived: true})
+	for _, c := range l {
+		switch c.ID {
+		case "01A":
+			if c.Name != "" || c.Project != "" {
+				t.Fatalf("other tool changed: %+v", c)
+			}
+		case "01B":
+			if c.Name != "fake two" || c.Project != "api" {
+				t.Fatalf("fake not changed: %+v", c)
+			}
+		}
+	}
+}
+
+// A name the owner cleared after an import is not given again.
+func TestAgentsImportClearedNameStaysCleared(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	putConvs(t, dir, conv.Conversation{ID: "01A", Tool: "claude", NativeID: nativeUUID(1), State: conv.StateStopped})
+	writeFile(t, filepath.Join(dir, ".local/share/ai-sessions.tsv"), "old name\tclaude\t/w\t"+nativeUUID(1)+"\t1\t\n")
+	mustRun(t, "", "agents", "import")
+	if c := onlyConv(t, dir); c.Name != "old name" {
+		t.Fatalf("not named: %+v", c)
+	}
+	// No command clears a name yet; an overlay edit does (as the TUI or a
+	// later command would, through curatedEdit).
+	st := testStore(dir)
+	b, _, err := st.ReadCurated("01A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cu conv.Curated
+	if err := cu.Decode(b); err != nil || !cu.NameImported {
+		t.Fatalf("overlay %s: %v", b, err)
+	}
+	cu.Name = ""
+	if err := st.WriteCurated("01A", cu); err != nil {
+		t.Fatal(err)
+	}
+	if c := onlyConv(t, dir); c.Name != "" {
+		t.Fatalf("not cleared: %+v", c)
+	}
+	if out := mustRun(t, "", "agents", "import"); !strings.Contains(out, "named 0") {
+		t.Fatalf("named again:\n%s", out)
+	}
+	if c := onlyConv(t, dir); c.Name != "" {
+		t.Fatalf("name came back: %+v", c)
 	}
 }
