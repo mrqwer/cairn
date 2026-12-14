@@ -124,6 +124,9 @@ func TestRedactKeepsSessionNames(t *testing.T) {
 		"ok demo: session demo_2 created":             "ok demo: session demo_2 created",
 		"ok alpha: session cairn-e2e-12345 1 windows": "ok alpha: session cairn-e2e-12345 1 windows",
 		"session aB3dE5fG7hJ9kL1mN3pQ5rS7tU9":         "session [redacted]",
+		"session s3cr3tt0k3n1234":                     "session [redacted]",
+		"session npm_abc123def456ghi":                 "session [redacted]",
+		"session 0f8e7d6c5b4a39281706":                "session [redacted]",
 	} {
 		if got := index.Redact(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
@@ -135,10 +138,12 @@ func TestRedactKeepsSessionNames(t *testing.T) {
 // name, then a number) is a path, kept; a random segment is masked.
 func TestRedactKeepsNumberedPathSegments(t *testing.T) {
 	for in, want := range map[string]string{
-		"/tmp/TestWebShots2160995846/001/.claude": "/tmp/TestWebShots2160995846/001/.claude",
-		"/tmp/cairn-shots-2160995846/001/.claude": "/tmp/cairn-shots-2160995846/001/.claude",
-		"/tmp/go-build2160995846/b001/exe":        "/tmp/go-build2160995846/b001/exe",
-		"/srv/keys/aB3dE5fG7hJ9kL1mN3pQ/x":        "/srv/keys/[redacted]/x",
+		"/tmp/TestWebShots2160995846/001/.claude":     "/tmp/TestWebShots2160995846/001/.claude",
+		"/tmp/cairn-shots-2160995846/001/.claude":     "/tmp/cairn-shots-2160995846/001/.claude",
+		"/tmp/go-build2160995846/b001/exe":            "/tmp/go-build2160995846/b001/exe",
+		"/srv/keys/aB3dE5fG7hJ9kL1mN3pQ/x":            "/srv/keys/[redacted]/x",
+		"/srv/keys/AKIAabcdefghijk12345678/x":         "/srv/keys/[redacted]/x",
+		"/download/tokenabcdefghijklmnopqr9876543210": "/download/[redacted]",
 	} {
 		if got := index.Redact(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
