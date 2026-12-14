@@ -437,6 +437,53 @@ index, it says so and waits up to 30 s, then searches the index as it stands.
   not know (a custom adapter's, or a future version) is reported once and skipped; a tool without
   `history.locator` is not indexed. `agents doctor` reports per tool whether it is indexed (`history`). None of these is an error exit.
 
+## Triage
+
+With hundreds of imported conversations, triage decides by hand where each belongs and what to keep.
+Nothing in it deletes a transcript or a tool's own data, and every change is one `cairn undo` away.
+
+```
+cairn agents move <id|name>... --project api      # or --project none; later imports keep it
+cairn agents name <id> "fix login retry"
+cairn agents mark <id|name>... important           # open | important | done | none | -open | -important
+cairn agents ls --open --important                 # only the marked ones
+cairn agents archive <id|name>...                  # hide (and close the windows); one event
+cairn agents unarchive <id|name>...                # show again, no window opened
+cairn agents clean [--project p|none] [--older 30d] [--empty] [--yes]
+```
+
+- **Move.** A project chosen with `move` is sticky: `agents import --reassign` never changes it.
+- **Marks.** `open` is unfinished work, `important` is kept for good. They are the reserved tags `open`
+  and `important` (`agents tag` sees them too); `done` clears `open`, `none` clears both. Lists show
+  `◆` for important and `◇` for open; on home a project lists its marked conversations right after the
+  waiting and working ones, before the most recent.
+- **Clean.** Proposes archiving the conversations that are empty (no user prompt) or last active before
+  `--older`, and are not marked open or important and not running (a live state, or a tool holding the
+  conversation's lock). Without `--older` and `--empty` both apply, with `--older 30d`. It lists each one
+  (title, project, age, why) and asks on a terminal; without one it archives nothing unless `--yes`. The
+  archive is one history event: `cairn undo` brings them all back, `agents unarchive` or `agents resume`
+  one by one. `agents rm` is unchanged and is never part of triage.
+- **Titles.** A conversation's title is its first real prompt: claude's "This session is being continued
+  from a previous conversation" summary is skipped, and pasted or artifact wrappers (`<pasted_content>`,
+  `<artifact-content-authored-by-others/>`) in front of the text are dropped. Titles cached before this
+  rule are derived again once.
+
+Every command takes many ids or names. In the terminal UI, `g a` (or `:` then `triage`) opens the
+**triage view**: one row per conversation (marks · name or title · tool · project or `—` · state · age),
+newest first, with the selected one's first prompt and last messages beside or below. `Tab` goes
+through the quick filters: all, the current project (the one selected when you opened it), unassigned,
+open, important, archived; `/` filters by any column. `Space` selects rows; the keys act on the
+selection, else on the current row:
+
+| Key | Does |
+|---|---|
+| `Enter` | resume the conversation |
+| `m` | move to a project (pick it from the list, or none) |
+| `r` | rename |
+| `*` · `o` | toggle important · open (when every target has it, it is cleared) |
+| `d` · `u` | archive (asks y/N) · unarchive |
+| `?` | help |
+
 ## Profiles and safety
 
 ```toml
