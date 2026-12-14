@@ -27,7 +27,11 @@ func ConvTitles(e Env, cs []conv.Conversation) map[string]index.TitleInfo {
 // its summary, else "<tool> conversation". It is one safe line.
 func ConvLabel(c conv.Conversation, title string) string {
 	summary, _, _ := strings.Cut(c.Summary, "\n")
-	for _, s := range []string{c.Name, title, c.Purpose, summary} {
+	name := c.Name
+	if IsAutoName(c) && title != "" {
+		name = "" // the default <tool>-<id suffix> name yields to the real title
+	}
+	for _, s := range []string{name, title, c.Purpose, summary} {
 		if s = strings.TrimSpace(ui.SafeLine(s)); s != "" {
 			return s
 		}
@@ -36,6 +40,12 @@ func ConvLabel(c conv.Conversation, title string) string {
 		return ui.SafeLine(c.Tool) + " conversation"
 	}
 	return "conversation"
+}
+
+// IsAutoName reports whether c's name is the default cairn gives a new
+// conversation: "<tool>-" and the last six characters of its id, lowercased.
+func IsAutoName(c conv.Conversation) bool {
+	return len(c.ID) >= 6 && c.Tool != "" && c.Name == c.Tool+"-"+strings.ToLower(c.ID[len(c.ID)-6:])
 }
 
 // Label is ConvLabel with the title d holds for c.

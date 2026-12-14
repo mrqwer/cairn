@@ -23,6 +23,10 @@ func TestConvLabelPrefersNameThenTitle(t *testing.T) {
 		{conv.Conversation{Tool: "codex", Summary: "first\nsecond"}, "", "first"},
 		{conv.Conversation{Tool: "codex"}, "  ", "codex conversation"},
 		{conv.Conversation{}, "", "conversation"},
+		// the default name cairn gives a new conversation yields to its title
+		{conv.Conversation{ID: "01KABCDEFG3X9ZA0", Tool: "claude", Name: "claude-3x9za0"}, "fix login", "fix login"},
+		{conv.Conversation{ID: "01KABCDEFG3X9ZA0", Tool: "claude", Name: "claude-3x9za0"}, "", "claude-3x9za0"},
+		{conv.Conversation{ID: "01KABCDEFG3X9ZA0", Tool: "claude", Name: "my-name"}, "fix login", "my-name"},
 	}
 	for _, tc := range cases {
 		if got := view.ConvLabel(tc.c, tc.title); got != tc.want {
