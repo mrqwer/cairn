@@ -5,7 +5,7 @@
       · draft the cover letter for the gate…  claude    idle        0s                                                  
       ○ refactor nvim config                  codex     stopped     1h                                                  
  ───────────────────────────────────────────────────────────────────────────────────────────────── preview (ctrl-/) ─── 
- 2 conversations without a project · l / h open and close the list · cairn agents ls                                    
+ 2 conversations without a project · l / h open and close the list · cairn agent ls                                     
                                                                                                                         
                                                                                                                         
                                                                                                                         

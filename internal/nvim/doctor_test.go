@@ -82,7 +82,7 @@ func TestDoctorNvimMissingSkips(t *testing.T) {
 
 func TestDoctorPluginNotInstalledSkips(t *testing.T) {
 	e := newEnv(t)
-	expect(t, e.run(), doctor.Skip, "nvim 0.13.0 · plugin not installed (optional)", "cairn nvim install")
+	expect(t, e.run(), doctor.Skip, "nvim 0.13.0 · plugin not installed (optional)", "cairn system nvim install")
 }
 
 func TestDoctorOutdatedWarns(t *testing.T) {
@@ -92,7 +92,7 @@ func TestDoctorOutdatedWarns(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(Dir(e.dirs), "lua/cairn/cli.lua"), []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, e.run(), doctor.Warn, "older than this cairn", "cairn nvim install")
+	expect(t, e.run(), doctor.Warn, "older than this cairn", "cairn system nvim install")
 }
 
 func TestDoctorOldNeovimWarns(t *testing.T) {

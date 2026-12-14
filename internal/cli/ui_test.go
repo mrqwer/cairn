@@ -40,28 +40,16 @@ func TestRootNoArgsHelpWhenNotTTY(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cairn: %v\n%s", err, errOut)
 	}
-	// The help as it was before cairn ui existed (captured from that
-	// binary), with only the new commands' lines (ui, web, nvim, accounts) added.
-	golden, err := os.ReadFile(filepath.Join("testdata", "root_help_before_ui.txt"))
+	// The main help: the daily set only, one screen, a pointer to the rest.
+	golden, err := os.ReadFile(filepath.Join("testdata", "root_help.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var kept []string
-	for _, l := range strings.SplitAfter(out, "\n") {
-		if !strings.HasPrefix(l, "  ui  ") && !strings.HasPrefix(l, "  web  ") && !strings.HasPrefix(l, "  nvim  ") && !strings.HasPrefix(l, "  accounts  ") {
-			kept = append(kept, l)
-		}
+	if out != string(golden) {
+		t.Fatalf("cairn without a terminal is not the main help\n got:\n%s\nwant:\n%s", out, golden)
 	}
-	if got := strings.Join(kept, ""); got != string(golden) {
-		t.Fatalf("cairn without a terminal is not today's help\n got:\n%s\nwant:\n%s", got, golden)
-	}
-	for _, want := range []string{"Usage:\n", "  cairn [command]\n", "Available Commands:", "  ui          ", "  web         ", "Flags:"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("help lacks %q:\n%s", want, out)
-		}
-	}
-	if strings.Contains(out, "cairn [flags]") {
-		t.Errorf("help gained a usage line:\n%s", out)
+	if n := strings.Count(out, "\n"); n > 24 {
+		t.Errorf("main help is %d lines, more than one screen", n)
 	}
 	if len(*runs) != 0 {
 		t.Fatalf("TUI ran without a terminal: %+v", *runs)
@@ -169,7 +157,7 @@ func TestUINeedsTerminal(t *testing.T) {
 	}
 	// On a dumb terminal plain cairn is the help, as without one.
 	out, errOut, err = runSplit(t)
-	if err != nil || errOut != "" || !strings.Contains(out, "Available Commands:") {
+	if err != nil || errOut != "" || !strings.Contains(out, "More: cairn system --help") {
 		t.Fatalf("TERM=dumb root: %v %q\n%s", err, errOut, out)
 	}
 }

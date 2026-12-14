@@ -75,7 +75,7 @@ func findingOf(fs []agentsdoctor.Finding, tool, check string) (agentsdoctor.Find
 func TestAgentsDoctorOKExitsZero(t *testing.T) {
 	dir, _ := wsTestEnv(t)
 	writeProbeAdapter(t, dir, testtool.Spec{Version: "probe 1.0", Help: doctorHelp, ListJSON: `[]`})
-	out, _, err := runSplit(t, "agents", "doctor", "--json")
+	out, _, err := runSplit(t, "agent", "doctor", "--json")
 	if exitCode(err) != 0 {
 		t.Fatalf("exit %v\n%s", err, out)
 	}
@@ -95,7 +95,7 @@ func TestAgentsDoctorOKExitsZero(t *testing.T) {
 func TestAgentsDoctorFailExitsOne(t *testing.T) {
 	dir, _ := wsTestEnv(t)
 	writeProbeAdapter(t, dir, testtool.Spec{Version: "probe 1.0", Help: doctorHelp, ListJSON: `nope`})
-	out, _, err := runSplit(t, "agents", "doctor", "--tool", "probe", "--json")
+	out, _, err := runSplit(t, "agent", "doctor", "--tool", "probe", "--json")
 	if exitCode(err) != 1 {
 		t.Fatalf("want exit 1, got %v\n%s", err, out)
 	}
@@ -113,7 +113,7 @@ func TestAgentsDoctorFailExitsOne(t *testing.T) {
 func TestAgentsDoctorWarnExitsZeroAndPrintsText(t *testing.T) {
 	dir, _ := wsTestEnv(t)
 	writeProbeAdapter(t, dir, testtool.Spec{Version: "probe 2.0", Help: strings.Replace(doctorHelp, "  --model <m>\n", "", 1), ListJSON: `[]`})
-	out, _, err := runSplit(t, "agents", "doctor", "--tool", "probe")
+	out, _, err := runSplit(t, "agent", "doctor", "--tool", "probe")
 	if exitCode(err) != 0 {
 		t.Fatalf("a warning must not fail: %v\n%s", err, out)
 	}
@@ -124,7 +124,7 @@ func TestAgentsDoctorWarnExitsZeroAndPrintsText(t *testing.T) {
 
 func TestAgentsDoctorUnknownTool(t *testing.T) {
 	wsTestEnv(t)
-	_, _, err := runSplit(t, "agents", "doctor", "--tool", "nope")
+	_, _, err := runSplit(t, "agent", "doctor", "--tool", "nope")
 	if err == nil || !strings.Contains(err.Error(), `unknown tool "nope"`) {
 		t.Fatalf("err %v", err)
 	}
@@ -139,7 +139,7 @@ func TestAgentsDoctorBrokenAdapterFails(t *testing.T) {
 	if err := os.WriteFile(p, []byte("name = \"bad\"\nbogus = 1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, _, err := runSplit(t, "agents", "doctor", "--json")
+	out, _, err := runSplit(t, "agent", "doctor", "--json")
 	if exitCode(err) != 1 {
 		t.Fatalf("want exit 1, got %v\n%s", err, out)
 	}
@@ -193,7 +193,7 @@ func TestDoctorScopesRunAgentsOnlyWhenAsked(t *testing.T) {
 	}
 	stubWorkspaceEnv(t, &roRunner{version: "3.4"})
 	for _, scope := range []string{"host", "workspace"} {
-		if out, _ := runDoctor(t, "doctor", scope); strings.Contains(out, "AgentX") || calls != 0 {
+		if out, _ := runDoctor(t, "doctor", scope, "--all"); strings.Contains(out, "AgentX") || calls != 0 {
 			t.Fatalf("doctor %s ran agent probes:\n%s", scope, out)
 		}
 	}
@@ -208,7 +208,7 @@ func TestAgentsDoctorProbeEnvIsMinimal(t *testing.T) {
 	dir, _ := wsTestEnv(t)
 	t.Setenv("CAIRN_PROBE_SECRET", "s3cret")
 	bin := writeProbeAdapter(t, dir, testtool.Spec{Version: "probe 1.0", Help: doctorHelp, ListJSON: `[]`})
-	if out, _, err := runSplit(t, "agents", "doctor", "--tool", "probe"); err != nil {
+	if out, _, err := runSplit(t, "agent", "doctor", "--tool", "probe"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	data, err := os.ReadFile(bin + ".log")

@@ -214,7 +214,7 @@ func RunPane(ctx context.Context, env PaneEnv, id string) error {
 	}
 	a, ok := env.Adapter(c.Tool)
 	if !ok {
-		env.printf("%s: no adapter for tool %q (see cairn agents doctor)\n", title(c), c.Tool)
+		env.printf("%s: no adapter for tool %q (see cairn agent doctor)\n", title(c), c.Tool)
 		return menu(env, c, false)
 	}
 	env.printf("%s\n", header(c))
@@ -324,7 +324,7 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) (_ c
 	if c.ForkPendingSince != nil && c.NativeID == "" {
 		var ok bool
 		if c, ok = retryForkDiscovery(ctx, env, a, c); !ok {
-			env.printf("%s: fork created but id unknown; run cairn agents import to find it (it is not forked again)\n", title(c))
+			env.printf("%s: fork created but id unknown; run cairn agent import to find it (it is not forked again)\n", title(c))
 			return c, false
 		}
 	}
@@ -402,7 +402,7 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) (_ c
 	}
 	if forking && disc != nil {
 		if u, ok, _ := env.Store.Get(id); ok && u.ForkPendingSince != nil {
-			env.printf("%s: fork created but id unknown; run cairn agents import to find it (it is not forked again)\n", title(c))
+			env.printf("%s: fork created but id unknown; run cairn agent import to find it (it is not forked again)\n", title(c))
 		}
 	}
 	status := code

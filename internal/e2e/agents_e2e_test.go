@@ -109,7 +109,7 @@ fork = ["`+tool+`", "fork", "{id}", "{new_id}"]
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-	if len(lines) != 1 || !strings.Contains(lines[0], "cairn: three finished") || !strings.Contains(lines[0], "cairn agents jump "+id) {
+	if len(lines) != 1 || !strings.Contains(lines[0], "cairn: three finished") || !strings.Contains(lines[0], "cairn agent open "+id) {
 		t.Fatalf("notifications: %q", lines)
 	}
 

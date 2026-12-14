@@ -159,7 +159,7 @@ var hubBasesFn = hubHistoryBases
 
 // historyStore is the config history. Undo may write project files, the
 // curated overlays of agent conversations (names, tags, archive, removal)
-// and knowledge notes; for config.* events only, also the AI tools' config
+// and knowledge notes; for accounts.default events also cairn.toml; for config.* events only, also the AI tools' config
 // files below their bases and the hub layers' hub.toml (KindRoots, loaded
 // only by undo and restore), and then only paths a currently enabled
 // target produces (KindGuards); config.* events are undone per entry.
@@ -183,8 +183,10 @@ func historyStoreCtx(ctx context.Context, d xdg.Dirs) history.Store {
 	// take the confighub lock, then the knowledge lock (the fixed order; both
 	// with a bounded wait) and release them in reverse.
 	h := history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots, Confined: kroots,
-		Origin:    view.OriginFromEnv(os.Getenv),
-		KindRoots: map[string]history.RootsFunc{"config.": func() ([]string, error) { return hubBasesFn(d) }},
+		Origin: view.OriginFromEnv(os.Getenv),
+		KindRoots: map[string]history.RootsFunc{"config.": func() ([]string, error) { return hubBasesFn(d) },
+			// account default without --project writes cairn.toml.
+			"accounts.default": func() ([]string, error) { return []string{d.Config}, nil }},
 		Lock: func() (func(), error) {
 			releaseHub, err := confighub.WriterLockCtx(ctx, d, historyLockWait)()
 			if err != nil {
@@ -200,6 +202,14 @@ func historyStoreCtx(ctx context.Context, d xdg.Dirs) history.Store {
 	h.KindGuards = map[string]history.GuardFunc{"config.": func() func(string) error {
 		e, ds, _ := hubHistoryEnv(d)
 		return func(p string) error { return confighub.CheckUndoPath(e, ds, p) }
+	}, "accounts.default": func() func(string) error {
+		// Of the config directory only cairn.toml and the project files.
+		return func(p string) error {
+			if _, ok := strings.CutPrefix(p, projectsDir(d)+"/"); ok || p == filepath.Join(d.Config, "cairn.toml") {
+				return nil
+			}
+			return fmt.Errorf("%s: an account default writes only cairn.toml and project files", p)
+		}
 	}}
 	hook := configUndoHook
 	if hook == nil {
@@ -300,17 +310,25 @@ func mayBeMidApply(c *cobra.Command) bool {
 	if c == nil {
 		return false
 	}
-	switch c.CommandPath() {
-	case "cairn up", "cairn apply", "cairn open", "cairn adopt", "cairn undo",
+	flag := func(name string) bool {
+		v, _ := c.Flags().GetBool(name)
+		return v
+	}
+	path, _ := currentSpelling(c) // old spellings count as their current one
+	switch path {
+	case "cairn sync":
+		return !flag("plan")
+	case "cairn open", "cairn undo", "cairn new",
 		"cairn history restore", "cairn config init", "cairn host apply", "cairn host uninstall", "cairn host repair",
 		"cairn config apply", "cairn config rm", "cairn config release", "cairn config adopt", "cairn config trust", "cairn config untrust",
-		"cairn tmux service install", "cairn tmux service uninstall", "cairn init",
-		"cairn agents new", "cairn agents resume", "cairn agents archive", "cairn agents rm",
+		"cairn system tmux service install", "cairn system tmux service uninstall", "cairn system init",
+		"cairn agent new", "cairn agent open", "cairn agent archive", "cairn agent rm",
 		"cairn task new", "cairn task open", "cairn task recover", "cairn task finish":
 		return true
-	case "cairn capture":
-		w, _ := c.Flags().GetBool("write")
-		return w
+	case "cairn project import":
+		return !flag("print") && !flag("list")
+	case "cairn project import --keep": // capture --write
+		return true
 	}
 	return false
 }

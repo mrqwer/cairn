@@ -71,7 +71,7 @@ func TestWatchFirstRunSeedsWithoutNotifying(t *testing.T) {
 	if err := testStore(dir).Put(watchConv("B1", conv.StateDone)); err != nil {
 		t.Fatal(err)
 	}
-	mustRun(t, "", "agents", "watch", "--once")
+	mustRun(t, "", "agent", "watch", "--once")
 	if c := notifyCalls(t, log); len(c) != 0 {
 		t.Fatalf("first run notified: %q", c)
 	}
@@ -86,18 +86,18 @@ func TestWatchNotifiesWaitingDoneFailed(t *testing.T) {
 	for _, id := range []string{"A1", "B1", "C1", "D1"} {
 		putLive(t, testStore(dir), watchConv(id, conv.StateWorking), true)
 	}
-	mustRun(t, "", "agents", "watch", "--once")
+	mustRun(t, "", "agent", "watch", "--once")
 	setState(t, dir, "A1", conv.StateWaiting)
 	setState(t, dir, "B1", conv.StateDone)
 	setState(t, dir, "C1", conv.StateFailed)
 	setState(t, dir, "D1", conv.StateIdle)
-	out := mustRun(t, "", "agents", "watch", "--once")
+	out := mustRun(t, "", "agent", "watch", "--once")
 	calls := notifyCalls(t, log)
 	if len(calls) != 3 {
 		t.Fatalf("want 3 notifications, got %q\n%s", calls, out)
 	}
 	all := strings.Join(calls, "\n")
-	for _, want := range []string{"name A1 is waiting for you", "Claude needs your permission", "cairn agents jump A1",
+	for _, want := range []string{"name A1 is waiting for you", "Claude needs your permission", "cairn agent open A1",
 		"name B1 finished", "name C1 failed", "--urgency=critical", "--app-name=cairn"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("notifications lack %q:\n%s", want, all)
@@ -106,7 +106,7 @@ func TestWatchNotifiesWaitingDoneFailed(t *testing.T) {
 	if strings.Contains(all, "D1") {
 		t.Errorf("idle notified:\n%s", all)
 	}
-	mustRun(t, "", "agents", "watch", "--once")
+	mustRun(t, "", "agent", "watch", "--once")
 	if n := len(notifyCalls(t, log)); n != 3 {
 		t.Fatalf("repeat run notified again: %d calls", n)
 	}
@@ -120,9 +120,9 @@ func TestWatchDeadLockCountsAsStopped(t *testing.T) {
 	if err := testStore(dir).Put(watchConv("A1", conv.StateWorking)); err != nil {
 		t.Fatal(err)
 	}
-	mustRun(t, "", "agents", "watch", "--once")
+	mustRun(t, "", "agent", "watch", "--once")
 	setState(t, dir, "A1", conv.StateWaiting)
-	mustRun(t, "", "agents", "watch", "--once")
+	mustRun(t, "", "agent", "watch", "--once")
 	if c := notifyCalls(t, log); len(c) != 0 {
 		t.Fatalf("dead conversation notified: %q", c)
 	}
@@ -139,9 +139,9 @@ func TestWatchDisabledByConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	putLive(t, testStore(dir), watchConv("A1", conv.StateWorking), true)
-	mustRun(t, "", "agents", "watch", "--once")
+	mustRun(t, "", "agent", "watch", "--once")
 	setState(t, dir, "A1", conv.StateWaiting)
-	out := mustRun(t, "", "agents", "watch", "--once")
+	out := mustRun(t, "", "agent", "watch", "--once")
 	if c := notifyCalls(t, log); len(c) != 0 {
 		t.Fatalf("disabled but notified: %q", c)
 	}
@@ -158,7 +158,7 @@ func TestWatchSingleInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unlock()
-	out, err := runHost(t, "", "agents", "watch", "--once")
+	out, err := runHost(t, "", "agent", "watch", "--once")
 	if err == nil || !strings.Contains(err.Error()+out, "already running") {
 		t.Fatalf("second watcher ran: %v\n%s", err, out)
 	}
@@ -168,9 +168,9 @@ func TestWatchNoNotifySend(t *testing.T) {
 	dir := hostTestEnv(t)
 	// TestMain makes notify-send not found.
 	putLive(t, testStore(dir), watchConv("A1", conv.StateWorking), true)
-	mustRun(t, "", "agents", "watch", "--once")
+	mustRun(t, "", "agent", "watch", "--once")
 	setState(t, dir, "A1", conv.StateWaiting)
-	out := mustRun(t, "", "agents", "watch", "--once")
+	out := mustRun(t, "", "agent", "watch", "--once")
 	if !strings.Contains(out, "notify-send") {
 		t.Fatalf("missing notify-send not reported:\n%s", out)
 	}
@@ -182,7 +182,7 @@ func TestWatchInstallUninstall(t *testing.T) {
 	r.Responses["systemctl --user enable cairn-agents-watch.service"] = execx.Response{}
 	r.Responses["systemctl --user disable cairn-agents-watch.service"] = execx.Response{}
 	unit := filepath.Join(dir, "config/systemd/user/cairn-agents-watch.service")
-	out := mustRun(t, "", "agents", "watch", "install", "--yes")
+	out := mustRun(t, "", "agent", "watch", "install", "--yes")
 	b, err := os.ReadFile(unit)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -205,7 +205,7 @@ func TestWatchInstallUninstall(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "state/cairn/workspace/managed.json")); err == nil {
 		t.Fatal("watch install wrote the tmux service inventory")
 	}
-	mustRun(t, "", "agents", "watch", "uninstall", "--yes")
+	mustRun(t, "", "agent", "watch", "uninstall", "--yes")
 	if _, err := os.Stat(unit); !os.IsNotExist(err) {
 		t.Fatalf("unit left after uninstall: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestWatchInstallUninstall(t *testing.T) {
 func TestWatchInstallDeclined(t *testing.T) {
 	dir, r := svcEnv(t)
 	r.Responses["systemctl --user is-enabled cairn-agents-watch.service"] = execx.Response{Out: []byte("disabled\n")}
-	out := mustRun(t, "n\n", "agents", "watch", "install")
+	out := mustRun(t, "n\n", "agent", "watch", "install")
 	if _, err := os.Stat(filepath.Join(dir, "config/systemd/user/cairn-agents-watch.service")); err == nil {
 		t.Error("unit written despite decline")
 	}
@@ -226,9 +226,9 @@ func TestWatchInstallDeclined(t *testing.T) {
 func TestJumpSelectsPane(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
 	mustRun(t, "", "up")
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "one")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "one")
 	c := onlyConv(t, dir)
-	mustRun(t, "", "agents", "jump", "one")
+	mustRun(t, "", "agent", "open", "one")
 	p := fd.pane(c.Pane)
 	if p == nil || !fd.called("SelectPane "+p.id) || !fd.called("exec tmux attach-session") {
 		t.Fatalf("calls %v", fd.calls)
@@ -238,12 +238,12 @@ func TestJumpSelectsPane(t *testing.T) {
 func TestJumpNextWaiting(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
 	mustRun(t, "", "up")
-	out, err := runHost(t, "", "agents", "jump")
+	out, err := runHost(t, "", "agent", "open")
 	if err == nil || !strings.Contains(err.Error(), "no conversation is waiting") {
 		t.Fatalf("nothing waiting: %v\n%s", err, out)
 	}
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "old")
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "new")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "old")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "new")
 	cs, err := testStore(dir).List(conv.Filter{})
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +267,7 @@ func TestJumpNextWaiting(t *testing.T) {
 		t.Cleanup(rel)
 		byName[c.Name] = c
 	}
-	mustRun(t, "", "agents", "jump")
+	mustRun(t, "", "agent", "open")
 	want := fd.pane(byName["old"].Pane)
 	if want == nil || !fd.called("SelectPane "+want.id) {
 		t.Fatalf("did not jump to the one waiting longest: %v", fd.calls)
@@ -279,8 +279,8 @@ func TestJumpUnbound(t *testing.T) {
 	if err := testStore(dir).Put(watchConv("A1", conv.StateStopped)); err != nil {
 		t.Fatal(err)
 	}
-	_, err := runHost(t, "", "agents", "jump", "A1")
-	if err == nil || !strings.Contains(err.Error(), "cairn agents resume") {
+	_, err := runHost(t, "", "agents", "jump", "A1") // the old jump never opens a pane
+	if err == nil || !strings.Contains(err.Error(), "cairn agent open") {
 		t.Fatalf("unbound: %v", err)
 	}
 }
@@ -303,9 +303,9 @@ func TestWatchBadConfigFailsClosed(t *testing.T) {
 	log := fakeNotifySend(t)
 	putLive(t, testStore(dir), watchConv("A1", conv.StateWorking), true)
 	writeUserConfig(t, dir, "[agents.notify]\nmax_per_minute = -1\n")
-	out := mustRun(t, "", "agents", "watch", "--once")
+	out := mustRun(t, "", "agent", "watch", "--once")
 	setState(t, dir, "A1", conv.StateWaiting)
-	out += mustRun(t, "", "agents", "watch", "--once")
+	out += mustRun(t, "", "agent", "watch", "--once")
 	if c := notifyCalls(t, log); len(c) != 0 {
 		t.Fatalf("invalid config notified: %q", c)
 	}

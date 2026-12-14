@@ -97,12 +97,12 @@ function M.tasks()
 end
 
 function M.agents()
-  cli.json({ "agents", "ls", "--json" }, {}, function(rows)
+  cli.json({ "agent", "ls", "--json" }, {}, function(rows)
     if not rows then
       return
     end
     if #rows == 0 then
-      return notify("cairn: no conversations; start one with: cairn agents new <tool>")
+      return notify("cairn: no conversations; start one with: cairn agent new <tool>")
     end
     vim.ui.select(rows, {
       prompt = "cairn conversation",
@@ -115,7 +115,7 @@ function M.agents()
         return
       end
       -- In a terminal, without a timeout: resume may start the tool here.
-      cli.term({ "agents", "resume", "--", c.id })
+      cli.term({ "agent", "open", "--", c.id })
     end)
   end)
 end
@@ -179,7 +179,7 @@ end
 -- Notes --------------------------------------------------------------------
 
 local function open_note(ref)
-  cli.run({ "knowledge", "show", "--path", "--", ref }, {}, function(ok, out)
+  cli.run({ "note", "show", "--path", "--", ref }, {}, function(ok, out)
     if ok and vim.trim(out) ~= "" then
       vim.cmd.edit(vim.fn.fnameescape(vim.trim(out)))
     end
@@ -202,7 +202,7 @@ local function new_note(w, range, sym)
       if sym and sym ~= "" then
         anchor = anchor .. " sym=" .. sym
       end
-      local args = { "knowledge", "add", "--project", w.project, "--anchor", anchor, "--text-file", "-", "--json", "--", title }
+      local args = { "note", "add", "--project", w.project, "--anchor", anchor, "--text-file", "-", "--json", "--", title }
       cli.json(args, { stdin = "# " .. title .. "\n\n" .. line .. "\n" }, function(res)
         if res and res.ref then
           open_note(res.ref)
@@ -230,7 +230,7 @@ function M.note(o)
     if (w.project or "") == "" then
       return notify("cairn: no project contains " .. file, WARN)
     end
-    cli.json({ "knowledge", "ls", "--anchor", w.path, "--json", "--limit", "200" }, {}, function(res)
+    cli.json({ "note", "ls", "--anchor", w.path, "--json", "--limit", "200" }, {}, function(res)
       if not res then
         return
       end
@@ -279,10 +279,10 @@ local function scratch(name, text)
   vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = buf, nowait = true })
 end
 
---- cairn plan <project of the current buffer>, shown in a scratch buffer.
+--- cairn sync --plan <project of the current buffer>, shown in a scratch buffer.
 function M.plan()
   current_project(function(p)
-    local args = { "plan", "--", p }
+    local args = { "sync", "--plan", "--", p }
     cli.run(args, { quiet = true }, function(ok, out, err)
       local text = ok and out or vim.trim(vim.trim(out) .. "\n" .. err)
       if vim.trim(text) == "" then
@@ -296,22 +296,22 @@ function M.plan()
   end)
 end
 
---- cairn apply <project of the current buffer> (never --prune), in a
+--- cairn sync <project of the current buffer> (never --prune), in a
 --- terminal buffer without a timeout.
 function M.apply()
   current_project(function(p)
-    cli.term({ "apply", "--", p })
+    cli.term({ "sync", "--", p })
   end)
 end
 
---- cairn agents new <tool> in Neovim's current directory: inside tmux the
+--- cairn agent new <tool> in Neovim's current directory: inside tmux the
 --- tool starts at once in a new window of the project and the client
 --- switches to it. Map <leader>tu to :Cairn agent claude and so on. No
 --- timeout: a first new may open the whole session. No terminal either: it
 --- needs no input, and the client moves to the new window anyway.
 ---@param tool string
 function M.agent(tool)
-  cli.run({ "agents", "new", "--", tool }, { timeout = false }, function(ok, out)
+  cli.run({ "agent", "new", "--", tool }, { timeout = false }, function(ok, out)
     if ok then
       notify(vim.trim(out))
     end

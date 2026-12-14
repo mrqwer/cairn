@@ -61,7 +61,7 @@ func wipRepo(path string) (wip.Repo, error) {
 
 func newWipCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "wip", Short: "List, show and restore WIP snapshots of uncommitted work"}
-	cmd.AddCommand(newWipListCmd(), newWipShowCmd(), newWipRestoreCmd())
+	cmd.AddCommand(renamed(newWipListCmd(), "ls"), newWipShowCmd(), newWipRestoreCmd(), oldSpelling(newWipListCmd(), "list", "ls"))
 	return cmd
 }
 

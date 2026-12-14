@@ -442,7 +442,7 @@ func TestTaskLsAndOpen(t *testing.T) {
 	}
 	// open with the binding gone re-creates the pane in the task window.
 	c := listConvs(t, dir)[0]
-	mustRun(t, "", "agents", "archive", c.ID)
+	mustRun(t, "", "agent", "archive", c.ID)
 	if strings.Contains(apiProjectText(t, dir), "task-fix-login") {
 		t.Fatal("archive kept the window")
 	}
@@ -458,7 +458,7 @@ func TestTaskLsAndOpen(t *testing.T) {
 func TestAgentsNewForTaskUsesItsWindowAndWorktree(t *testing.T) {
 	dir, _, _ := taskTestEnv(t)
 	mustRun(t, "", "task", "new", "Pair", "--project", "api", "--tool", "fake", "--worktree")
-	mustRun(t, "", "agents", "new", "fake", "--task", "pair", "--name", "reviewer")
+	mustRun(t, "", "agent", "new", "fake", "--task", "pair", "--name", "reviewer")
 	wt := filepath.Join(dir, "state/cairn/worktrees/api/pair")
 	var rv conv.Conversation
 	for _, c := range listConvs(t, dir) {
@@ -481,7 +481,7 @@ func TestAgentsNewQueuedPrintsPosition(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rel()
-	out := mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "later")
+	out := mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "later")
 	if !strings.Contains(out, "queued") || !strings.Contains(out, "position 1") {
 		t.Fatalf("out:\n%s", out)
 	}
@@ -581,7 +581,7 @@ func TestConcurrentNewSameTitleGetsTwoBranches(t *testing.T) {
 
 func TestArchiveTakesWaitingPaneOutOfQueue(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "waiter")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "waiter")
 	c := onlyConv(t, dir)
 	if _, err := testStore(dir).Update(c.ID, func(r *conv.Conversation) error { r.State = conv.StateQueued; return nil }); err != nil {
 		t.Fatal(err)
@@ -592,12 +592,12 @@ func TestArchiveTakesWaitingPaneOutOfQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rel()
-	mustRun(t, "", "agents", "archive", c.ID)
+	mustRun(t, "", "agent", "archive", c.ID)
 	if got := onlyConv(t, dir); got.ArchivedAt == nil || got.State != conv.StateStopped {
 		t.Fatalf("after archive %+v", got)
 	}
 	// A conversation whose tool runs is still refused.
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "busy")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "busy")
 	var busy conv.Conversation
 	for _, x := range listConvs(t, dir) {
 		if x.Name == "busy" {
@@ -612,7 +612,7 @@ func TestArchiveTakesWaitingPaneOutOfQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rel2()
-	if _, err := runHost(t, "", "agents", "archive", busy.ID); err == nil || !strings.Contains(err.Error(), "in use") {
+	if _, err := runHost(t, "", "agent", "archive", busy.ID); err == nil || !strings.Contains(err.Error(), "in use") {
 		t.Fatalf("running tool archived: %v", err)
 	}
 }

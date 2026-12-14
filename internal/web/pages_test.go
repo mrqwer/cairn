@@ -296,7 +296,7 @@ func TestReadOnlyActionsAreCommandBlocks(t *testing.T) {
 	}
 	// Rows that open no detail carry their own commands.
 	_, body = l.get(t, "/workspaces")
-	if !strings.Contains(body, "<code>cairn adopt scratch</code>") || !strings.Contains(body, "<code>cairn capture scratch</code>") {
+	if !strings.Contains(body, "<code>cairn project import scratch</code>") || !strings.Contains(body, "<code>cairn project import scratch --print</code>") {
 		t.Errorf("unmanaged session commands missing")
 	}
 }

@@ -131,20 +131,20 @@ func TestInterruptMessageOnlyForApplyingCommands(t *testing.T) {
 func TestRecordedUnitWithMissingFileNeedsConfirmation(t *testing.T) {
 	dir, _ := svcEnv(t)
 	unit := filepath.Join(dir, "config/systemd/user/cairn-tmux.service")
-	if out, err := runHost(t, "", "tmux", "service", "install", "--yes", "--socket", "a"); err != nil {
+	if out, err := runHost(t, "", "system", "tmux", "service", "install", "--yes", "--socket", "a"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if err := os.Remove(unit); err != nil {
 		t.Fatal(err)
 	}
-	out, err := runHost(t, "", "tmux", "service", "install", "--yes", "--socket", "a")
+	out, err := runHost(t, "", "system", "tmux", "service", "install", "--yes", "--socket", "a")
 	if err == nil || !strings.Contains(err.Error(), "unknown") || !strings.Contains(out, "socket is unknown") {
 		t.Fatalf("err=%v out=%s", err, out)
 	}
 	if _, err := os.Stat(unit); err == nil {
 		t.Error("unit rewritten despite the refusal")
 	}
-	if out, err := runHost(t, "y\n", "tmux", "service", "install", "--socket", "a"); err != nil {
+	if out, err := runHost(t, "y\n", "system", "tmux", "service", "install", "--socket", "a"); err != nil {
 		t.Fatalf("interactive: %v\n%s", err, out)
 	}
 	if _, err := os.Stat(unit); err != nil {
@@ -153,7 +153,7 @@ func TestRecordedUnitWithMissingFileNeedsConfirmation(t *testing.T) {
 	if err := os.Remove(unit); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := runHost(t, "", "tmux", "service", "install", "--yes", "--force", "--socket", "a"); err != nil {
+	if out, err := runHost(t, "", "system", "tmux", "service", "install", "--yes", "--force", "--socket", "a"); err != nil {
 		t.Fatalf("force: %v\n%s", err, out)
 	}
 }

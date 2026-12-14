@@ -147,7 +147,7 @@ func TestRebootResume(t *testing.T) {
 
 	start()
 	mustRun(t, "", "--socket", socket, "up")
-	mustRun(t, "", "--socket", socket, "agents", "new", "fake", "--project", "demo", "--name", "reboot me", "--now")
+	mustRun(t, "", "--socket", socket, "agent", "new", "fake", "--project", "demo", "--name", "reboot me", "--now")
 	c := onlyConv(t, dir)
 	waitFor(t, "the first start", 10*time.Second, func() bool { return len(starts()) == 1 })
 	if got := starts()[0]; got != "start "+c.NativeID {
@@ -213,8 +213,8 @@ func TestUndoRmRealTmuxKeepsIdentity(t *testing.T) {
 		t.Fatalf("start test server: %v: %s", err, out)
 	}
 	// Two conversations in the legacy agents window.
-	mustRun(t, "", "--socket", socket, "agents", "new", "fake", "--project", "demo", "--name", "one")
-	mustRun(t, "", "--socket", socket, "agents", "new", "fake", "--project", "demo", "--name", "two")
+	mustRun(t, "", "--socket", socket, "agent", "new", "fake", "--project", "demo", "--name", "one")
+	mustRun(t, "", "--socket", socket, "agent", "new", "fake", "--project", "demo", "--name", "two")
 	legacyAgents(t, dir)
 	mustRun(t, "", "--socket", socket, "up")
 	ids := map[string]string{}
@@ -222,7 +222,7 @@ func TestUndoRmRealTmuxKeepsIdentity(t *testing.T) {
 	for _, c := range l {
 		ids[c.Name] = c.ID
 	}
-	mustRun(t, "", "--socket", socket, "agents", "rm", "one")
+	mustRun(t, "", "--socket", socket, "agent", "rm", "one")
 	mustRun(t, "", "--socket", socket, "undo")
 	mustRun(t, "", "--socket", socket, "up")
 	out, err := tm("list-panes", "-a", "-F", "#{@cairn_p} #{@cairn_agent}")
@@ -275,8 +275,8 @@ func TestJumpRealTmux(t *testing.T) {
 		t.Fatalf("start test server: %v: %s", err, out)
 	}
 	mustRun(t, "", "--socket", socket, "up")
-	mustRun(t, "", "--socket", socket, "agents", "new", "fake", "--project", "demo", "--name", "one")
-	mustRun(t, "", "--socket", socket, "agents", "new", "fake", "--project", "demo", "--name", "two")
+	mustRun(t, "", "--socket", socket, "agent", "new", "fake", "--project", "demo", "--name", "one")
+	mustRun(t, "", "--socket", socket, "agent", "new", "fake", "--project", "demo", "--name", "two")
 	// Move away: the first window, and the other agent pane.
 	if out, err := tm("select-window", "-t", "=demo:^"); err != nil {
 		t.Fatalf("select-window: %v: %s", err, out)
@@ -299,11 +299,11 @@ func TestJumpRealTmux(t *testing.T) {
 	if active() == convPane(ids["one"]) {
 		t.Fatalf("setup: already on the target pane")
 	}
-	mustRun(t, "", "--socket", socket, "agents", "jump", "one")
+	mustRun(t, "", "--socket", socket, "agent", "open", "one")
 	if got := active(); got != convPane(ids["one"]) {
 		t.Fatalf("active pane %q after jump, want %s", got, convPane(ids["one"]))
 	}
-	mustRun(t, "", "--socket", socket, "agents", "jump", "two")
+	mustRun(t, "", "--socket", socket, "agent", "open", "two")
 	if got := active(); got != convPane(ids["two"]) {
 		t.Fatalf("active pane %q after jump, want %s", got, convPane(ids["two"]))
 	}
@@ -345,8 +345,8 @@ func TestMigrateWindowsRealTmux(t *testing.T) {
 	if out, err := tm("-f", "/dev/null", "new-session", "-d", "-s", "cairn-test-holder"); err != nil {
 		t.Fatalf("start test server: %v: %s", err, out)
 	}
-	mustRun(t, "", "--socket", socket, "agents", "new", "fake", "--project", "demo", "--name", "one")
-	mustRun(t, "", "--socket", socket, "agents", "new", "fake", "--project", "demo", "--name", "two")
+	mustRun(t, "", "--socket", socket, "agent", "new", "fake", "--project", "demo", "--name", "one")
+	mustRun(t, "", "--socket", socket, "agent", "new", "fake", "--project", "demo", "--name", "two")
 	legacyAgents(t, dir)
 	mustRun(t, "", "--socket", socket, "up")
 	panes := func() map[string]string { // agent → "pane pid key window-key window-name"
@@ -366,7 +366,7 @@ func TestMigrateWindowsRealTmux(t *testing.T) {
 	if len(before) != 2 {
 		t.Fatalf("setup: %v", before)
 	}
-	mustRun(t, "", "--socket", socket, "agents", "migrate-windows")
+	mustRun(t, "", "--socket", socket, "agent", "migrate-windows")
 	after := panes()
 	l, _ := testStore(dir).List(conv.Filter{})
 	for _, c := range l {

@@ -159,7 +159,7 @@ func TestCorpusWebJob(t *testing.T) {
 		_, page := l.get(t, entry(id))
 		checkBody(t, entry(id)+" after the job", page)
 	}
-	if b, err := os.ReadFile(filepath.Join(f.dir, "ran")); err != nil || !strings.Contains(string(b), "apply project-00") {
+	if b, err := os.ReadFile(filepath.Join(f.dir, "ran")); err != nil || !strings.Contains(string(b), "sync project-00 --yes") {
 		t.Fatalf("ran %q (%v)", b, err)
 	}
 }

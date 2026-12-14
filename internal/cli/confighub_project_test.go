@@ -107,13 +107,12 @@ func TestConfigTrustFromRepoShowsWholeFile(t *testing.T) {
 
 func TestConfigAdoptProjectCreatesOverride(t *testing.T) {
 	dir, repo := projectHubEnv(t)
-	out, err := runHost(t, "", "config", "adopt", "--help")
-	if err != nil || strings.Contains(out, "stay unsupported") || !strings.Contains(out, "projects/<project>.toml") {
-		t.Fatalf("help: %v\n%s", err, out)
+	if out := guideSection(t, "cairn config adopt"); strings.Contains(out, "stay unsupported") || !strings.Contains(out, "projects/<project>.toml") {
+		t.Fatalf("details:\n%s", out)
 	}
 	hubPut(t, filepath.Join(repo, "CLAUDE.md"), "# hand written\n")
 	setTTY(t, false)
-	out, err = runHost(t, "", "config", "adopt", "--project", "p1", "--tool", "claude", "--item", "claude:context.claude-project", "--yes")
+	out, err := runHost(t, "", "config", "adopt", "--project", "p1", "--tool", "claude", "--item", "claude:context.claude-project", "--yes")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

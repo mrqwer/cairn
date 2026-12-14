@@ -171,7 +171,7 @@ func NoteAction(project string) Action {
 // preview is the same command without --yes, which lists them and
 // changes nothing.
 func CleanAction(project string) Action {
-	argv := []string{"agents", "clean"}
+	argv := []string{"agent", "clean"}
 	if project != "" {
 		argv = append(argv, "--project="+project)
 	}
@@ -198,11 +198,11 @@ const (
 func AccountAction(id, tool, name, project string) Action {
 	switch id {
 	case ActionAccountAdd:
-		return Action{ID: id, Label: "Add account", Argv: []string{"accounts", "add", tool, name, "--no-login"}, Mode: ModeRun, Web: ModeConfirm}
+		return Action{ID: id, Label: "Add account", Argv: []string{"account", "add", tool, name, "--no-login"}, Mode: ModeRun, Web: ModeConfirm}
 	case ActionAccountLogin:
-		return Action{ID: id, Label: "Log in", Argv: []string{"accounts", "login", tool, name}, Mode: ModeHandoff, Web: ModeConfirm}
+		return Action{ID: id, Label: "Log in", Argv: []string{"account", "login", tool, name}, Mode: ModeHandoff, Web: ModeConfirm}
 	}
-	argv := []string{"accounts", "default", tool, name}
+	argv := []string{"account", "default", tool, name}
 	if project != "" {
 		argv = append(argv, "--project", project)
 	}

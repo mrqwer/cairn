@@ -145,5 +145,5 @@ func FixCommand(s knowledge.Summary) string {
 			verb = "edit"
 		}
 	}
-	return "cairn knowledge " + verb + " " + QuoteArgv([]string{s.Ref})
+	return "cairn note " + verb + " " + QuoteArgv([]string{s.Ref})
 }

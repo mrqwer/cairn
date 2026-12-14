@@ -319,7 +319,7 @@ func TestCaptureKeepsHandMadeWindow(t *testing.T) {
 	e.tmux("new-window", "-t", "gateway", "-n", "logs", "-c", e.root)
 	e.tmux("split-window", "-t", "gateway:0", "-h", "-c", e.root)
 	out := e.cairn("plan", "gateway")
-	contains(t, out, "report-drift", `window "logs"`, "cairn capture gateway")
+	contains(t, out, "report-drift", `window "logs"`, "cairn project import gateway --print")
 	if strings.Contains(out, "nothing to do") {
 		t.Fatalf("plan ignores the hand-made window:\n%s", out)
 	}
@@ -378,14 +378,14 @@ func TestDoctorWorkspaceReadOnly(t *testing.T) {
 	e := newEnv(t)
 	e.cairn("project", "add", "demo", "--root", e.root, "--template", "dev")
 	e.useSleepEditor("demo")
-	e.cairn("apply", "--yes")
+	e.cairn("sync", "--yes")
 	e.tmux("new-session", "-d", "-s", "foreign", "-c", e.root)
 	snap := func() string {
 		return e.tmux("list-panes", "-a", "-F", "#{session_id} #{window_id} #{pane_id} #{pane_pid} #{pane_width}x#{pane_height} #{@cairn_p}") +
 			e.tmux("list-sessions", "-F", "#{session_id} #{session_name} #{@cairn_s}")
 	}
 	before := snap()
-	out, err := e.cmd(binPath, "doctor", "workspace")
+	out, err := e.cmd(binPath, "doctor", "workspace", "--all")
 	if err != nil {
 		t.Fatalf("doctor workspace: %v\n%s", err, out)
 	}

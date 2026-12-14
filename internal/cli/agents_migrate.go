@@ -18,11 +18,7 @@ func newAgentsMigrateWindowsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "migrate-windows [--project p]",
 		Short: "Move conversations from a project's old agents window into windows of their own",
-		Long: "Move the conversations bound in a project's old \"agents\" window into windows of their\n" +
-			"own (\"✻ <name>\"), in the project file and live: a running tool keeps running (its pane\n" +
-			"moves with tmux break-pane). The agents window goes from the file with its last\n" +
-			"conversation. One history event; cairn undo restores the file (the live windows stay).",
-		Args: cobra.NoArgs,
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			e, err := loadAgents()
 			if err != nil {
@@ -97,11 +93,11 @@ func newAgentsMigrateWindowsCmd() *cobra.Command {
 				live := map[string]bool{}
 				if derr == nil {
 					if live, err = migrateLive(ctxOf(cmd), d, ws2, pid, moved[pid], e.labelOf); err != nil {
-						return fmt.Errorf("%s: config moved, live windows: %w (see: cairn plan %s)", pid, err, pid)
+						return fmt.Errorf("%s: config moved, live windows: %w (see: cairn sync --plan %s)", pid, err, pid)
 					}
 				}
 				for _, id := range moved[pid] {
-					how := "its window opens with: cairn apply " + pid
+					how := "its window opens with: cairn sync " + pid
 					if live[id] {
 						how = "moved live, the tool keeps running"
 					}

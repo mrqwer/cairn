@@ -19,7 +19,7 @@ func showConv(t *testing.T, dir, native string) {
 
 func agentsShowJSON(t *testing.T, args ...string) view.TailJSON {
 	t.Helper()
-	o, e, err := runSplit(t, append([]string{"agents", "show"}, args...)...)
+	o, e, err := runSplit(t, append([]string{"agent", "show"}, args...)...)
 	if err != nil {
 		t.Fatalf("%v\n%s%s", err, o, e)
 	}
@@ -37,7 +37,7 @@ func TestAgentsShowTailRedactsAndStrips(t *testing.T) {
 		"token "+tok+" here", "\x1b[31mred\x1b[0m and \x1b]52;c;aGVsbG8=\x07copied")
 	showConv(t, dir, nativeUUID(7))
 	for _, args := range [][]string{{"show me"}, {"show me", "--json"}} {
-		o, e, err := runSplit(t, append([]string{"agents", "show"}, args...)...)
+		o, e, err := runSplit(t, append([]string{"agent", "show"}, args...)...)
 		if err != nil {
 			t.Fatalf("%v\n%s", err, e)
 		}
@@ -50,7 +50,7 @@ func TestAgentsShowTailRedactsAndStrips(t *testing.T) {
 			t.Fatalf("%v:\n%s", args, o)
 		}
 	}
-	if o := mustRun(t, "", "agents", "show", "show me"); o != "user  token [redacted] here\nassistant  red and copied\n" {
+	if o := mustRun(t, "", "agent", "show", "show me"); o != "user  token [redacted] here\nassistant  red and copied\n" {
 		t.Fatalf("text mode:\n%q", o)
 	}
 }
@@ -87,7 +87,7 @@ func TestAgentsShowTailBounds(t *testing.T) {
 		t.Fatalf("%d lines, first %+v", len(tj.Lines), tj.Lines[0])
 	}
 	for _, n := range []string{"0", "201"} {
-		if _, err := runHost(t, "", "agents", "show", "show me", "--tail", n); err == nil || err.Error() != "--tail must be 1..200" {
+		if _, err := runHost(t, "", "agent", "show", "show me", "--tail", n); err == nil || err.Error() != "--tail must be 1..200" {
 			t.Fatalf("--tail %s: %v", n, err)
 		}
 	}
@@ -100,11 +100,11 @@ func TestAgentsShowNoTranscript(t *testing.T) {
 	if len(tj.Lines) != 0 || tj.Note != "no transcript known for show me" || tj.ID != "01JS0000000000000000000SH1" {
 		t.Fatalf("%+v", tj)
 	}
-	o, _, _ := runSplit(t, "agents", "show", "show me", "--json")
+	o, _, _ := runSplit(t, "agent", "show", "show me", "--json")
 	if !strings.Contains(o, `"lines": []`) {
 		t.Fatalf("lines not []:\n%s", o)
 	}
-	if o := mustRun(t, "", "agents", "show", "show me"); o != "no transcript known for show me\n" {
+	if o := mustRun(t, "", "agent", "show", "show me"); o != "no transcript known for show me\n" {
 		t.Fatalf("%q", o)
 	}
 }

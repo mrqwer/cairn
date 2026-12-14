@@ -34,13 +34,10 @@ func webServicePort(dirs xdg.Dirs) (int, error) {
 func newWebSvcInstallCmd() *cobra.Command {
 	var yes, force bool
 	cmd := &cobra.Command{
-		Use:   "install",
-		Short: "Install, enable and start cairn-web.service (127.0.0.1, port ui.web.port or 7878)",
-		Long: `Install cairn-web.service: cairn web on 127.0.0.1 at ui.web.port (7878 when it
-is 0), for --socket (or $CAIRN_TMUX_SOCKET), restarted when it fails, its
-token kept in <state>/web/token so open pages stay signed in across
-restarts. It is enabled and (re)started now. cairn web --url prints its URL.`,
-		Args: cobra.NoArgs,
+		Use:     "install",
+		Short:   "Install, enable and start cairn-web.service (127.0.0.1, port ui.web.port or 7878)",
+		Example: "  cairn web service install --yes\n  cairn web --url",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			self, err := selfPath()
 			if err != nil {

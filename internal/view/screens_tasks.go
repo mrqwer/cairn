@@ -85,7 +85,7 @@ const (
 )
 
 func switchAction(convID string) Action {
-	return Action{ID: ActionSwitch, Label: "Switch account", Key: "a", Argv: withArg([]string{"agents", "switch"}, convID), Mode: ModeRun, Web: ModeShow}
+	return Action{ID: ActionSwitch, Label: "Switch account", Key: "a", Argv: withArg([]string{"agent", "switch"}, convID), Mode: ModeRun, Web: ModeShow}
 }
 
 func newTaskAction() Action {
@@ -100,7 +100,7 @@ func taskOpenAction(slug string) Action {
 const ActionResume = "agents.resume"
 
 func resumeAction(convID string) Action {
-	return Action{ID: ActionResume, Label: "Resume conversation", Key: "", Argv: withArg([]string{"agents", "resume"}, convID), Mode: ModeRun, Web: ModeConfirm}
+	return Action{ID: ActionResume, Label: "Resume conversation", Key: "", Argv: withArg([]string{"agent", "open"}, convID), Mode: ModeRun, Web: ModeConfirm}
 }
 
 func reviewAction(slug string) Action {
@@ -121,7 +121,7 @@ func recordAction(slug string) Action {
 }
 
 func archiveAction(convID string) Action {
-	return Action{ID: "agents.archive", Label: "Archive conversation", Key: "d", Argv: withArg([]string{"agents", "archive"}, convID), Mode: ModeRun, Web: ModeConfirm}
+	return Action{ID: "agents.archive", Label: "Archive conversation", Key: "d", Argv: withArg([]string{"agent", "archive"}, convID), Mode: ModeRun, Web: ModeConfirm}
 }
 
 // convArchived reports an archived conversation.

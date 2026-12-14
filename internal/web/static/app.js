@@ -139,7 +139,7 @@ async function loadJobs() {
     renderDock();
   } catch (e) { /* the stream retries */ }
 }
-// loadAccounts reads cairn accounts ls --json (through the server) at
+// loadAccounts reads cairn account ls --json (through the server) at
 // most every 3 s; a login being waited for ends when its account shows
 // logged in.
 let accountsBusy = false;
@@ -188,7 +188,7 @@ const HINT = {
   'agents.clean': 'архивирует пустые разговоры · archive empty conversations',
   'ws.plan': 'показывает, что изменит apply · show what apply would change',
   'ws.apply': 'приводит tmux к конфигу · make tmux match the config',
-  'ws.up': 'поднимает все проекты · bring every project up',
+  'ws.up': 'приводит все проекты к конфигу · sync every project with its config',
   'history.undo': 'отменяет изменение · undo a recorded change',
   doctor: 'проверяет систему · check what needs attention',
   'agents.switch': 'продолжает на другом аккаунте · continue on another account',
@@ -206,7 +206,8 @@ function hintOf(cmd) {
   if (w.includes('note') && w[0] === 'open') id = 'note.open';
   else if (noun === 'agents' && w[1] === 'mark') id = w.includes('important') || w.includes('-important') ? 'agents.mark.important' : 'agents.mark.open';
   else if (noun) id = noun + '.' + ({ open: 'resume', rename: 'name', jump: 'resume' }[w[1]] || w[1]);
-  else id = { open: 'ws.open', plan: 'ws.plan', apply: 'ws.apply', up: 'ws.up', sync: 'ws.apply', undo: 'history.undo', doctor: 'doctor' }[w[0]];
+  else if (w[0] === 'sync') id = w.includes('plan') ? 'ws.plan' : w.length > 1 ? 'ws.apply' : 'ws.up';
+  else id = { open: 'ws.open', plan: 'ws.plan', apply: 'ws.apply', up: 'ws.up', undo: 'history.undo', doctor: 'doctor' }[w[0]];
   return HINT[id] || '';
 }
 function convObject(cs) {
@@ -242,34 +243,34 @@ function actionsFor() {
   const pid = curProject();
   if (ts.length) {
     const live = ts.filter((c) => !c.archived), arch = ts.filter((c) => c.archived);
-    if (ts.length === 1 && !ts[0].archived) add('Enter', 'resume · ' + convObject(ts), () => act('agents.resume', { conv: ts[0].id }, ts), '', 'cairn agents resume');
-    if (ts.length === 1) add('r', 'rename · ' + convObject(ts), () => rename(ts[0]), '', 'cairn agents name');
-    if (ts.length === 1 && ts[0].accounts) add('a', 'continue on account… · ' + convObject(ts), () => switchAccount(ts[0]), '', 'cairn agents switch');
-    add('m', 'move to project · ' + convObject(ts), () => moveTo(ts), '', 'cairn agents move');
+    if (ts.length === 1 && !ts[0].archived) add('Enter', 'resume · ' + convObject(ts), () => act('agents.resume', { conv: ts[0].id }, ts), '', 'cairn agent resume');
+    if (ts.length === 1) add('r', 'rename · ' + convObject(ts), () => rename(ts[0]), '', 'cairn agent name');
+    if (ts.length === 1 && ts[0].accounts) add('a', 'continue on account… · ' + convObject(ts), () => switchAccount(ts[0]), '', 'cairn agent switch');
+    add('m', 'move to project · ' + convObject(ts), () => moveTo(ts), '', 'cairn agent move');
     const allImp = ts.every((c) => c.important), allOpen = ts.every((c) => c.open);
-    add('*', (allImp ? 'unmark important · ' : 'mark important · ') + convObject(ts), () => act('agents.mark.important', { convs: ids(ts) }, ts), '', 'cairn agents mark');
-    add('o', (allOpen ? 'mark done · ' : 'mark open · ') + convObject(ts), () => act('agents.mark.open', { convs: ids(ts) }, ts), '', 'cairn agents mark');
-    if (live.length) add('d', 'archive · ' + convObject(live), () => act('agents.archive', { convs: ids(live) }, live), 'danger', 'cairn agents archive');
-    if (arch.length) add('u', 'unarchive · ' + convObject(arch), () => act('agents.unarchive', { convs: ids(arch) }, arch), '', 'cairn agents unarchive');
+    add('*', (allImp ? 'unmark important · ' : 'mark important · ') + convObject(ts), () => act('agents.mark.important', { convs: ids(ts) }, ts), '', 'cairn agent mark');
+    add('o', (allOpen ? 'mark done · ' : 'mark open · ') + convObject(ts), () => act('agents.mark.open', { convs: ids(ts) }, ts), '', 'cairn agent mark');
+    if (live.length) add('d', 'archive · ' + convObject(live), () => act('agents.archive', { convs: ids(live) }, live), 'danger', 'cairn agent archive');
+    if (arch.length) add('u', 'unarchive · ' + convObject(arch), () => act('agents.unarchive', { convs: ids(arch) }, arch), '', 'cairn agent unarchive');
   }
   if (pid) {
     if (r && r.kind === 'project' || S.route.view === 'project') add('Enter', 'open project · ' + pid, () => act('ws.open', { project: pid }), '', 'cairn open ' + pid);
-    for (const [k, tool] of newTools()) add('n ' + k, 'new ' + tool + ' conversation · ' + pid, () => act('agents.new', { project: pid, tool }), '', 'cairn agents new ' + tool);
+    for (const [k, tool] of newTools()) add('n ' + k, 'new ' + tool + ' conversation · ' + pid, () => act('agents.new', { project: pid, tool }), '', 'cairn agent new ' + tool);
     add('N', 'open note · ' + pid, () => act('note.open', { project: pid }), '', 'cairn open ' + pid + ' --note');
-    add('', 'plan · ' + pid, () => act('ws.plan', { project: pid }), '', 'cairn plan ' + pid);
-    add('', 'apply · ' + pid, () => act('ws.apply', { project: pid }), 'danger', 'cairn apply ' + pid);
-    add('', 'clean empty conversations · ' + pid, () => act('agents.clean', { project: pid }), 'danger', 'cairn agents clean --project=' + pid);
+    add('', 'plan · ' + pid, () => act('ws.plan', { project: pid }), '', 'cairn sync ' + pid + ' --plan');
+    add('', 'apply · ' + pid, () => act('ws.apply', { project: pid }), 'danger', 'cairn sync ' + pid);
+    add('', 'clean empty conversations · ' + pid, () => act('agents.clean', { project: pid }), 'danger', 'cairn agent clean --project=' + pid);
   }
-  add('', 'clean empty conversations · everywhere', () => act('agents.clean', {}), 'danger', 'cairn agents clean');
-  add('', 'bring every project up', () => act('ws.up', {}), 'danger', 'cairn up');
+  add('', 'clean empty conversations · everywhere', () => act('agents.clean', {}), 'danger', 'cairn agent clean');
+  add('', 'sync every project (start what is missing)', () => act('ws.up', {}), 'danger', 'cairn sync');
   add('', 'undo the last change', undoLast, 'danger', 'cairn undo');
   add('g d', 'doctor', () => act('doctor', {}), '', 'cairn doctor');
   add('g w', 'go: home', () => go('#/'));
   add('g a', 'go: conversations', () => go('#/conversations/all'));
   add('g h', 'go: history', () => go('#/history'));
   add('g u', 'go: accounts', () => go('#/accounts'));
-  add('', 'add account', addAccount, '', 'cairn accounts add');
-  if (pid) add('', 'default account · ' + pid, () => defaultAccount(pid), '', 'cairn accounts default');
+  add('', 'add account', addAccount, '', 'cairn account add');
+  if (pid) add('', 'default account · ' + pid, () => defaultAccount(pid), '', 'cairn account default');
   add('L', 'toggle the command dock', toggleDock);
   add('?', 'help', help);
   return out;
@@ -392,7 +393,7 @@ async function login(tool, name) {
   whenDone(job, (j) => {
     if (j.code !== 0) return;
     S.logins.set(tool + '/' + name, { tool, name });
-    toast('info', 'complete the login in tmux window "login ' + name + '"', 'cairn accounts login ' + tool + ' ' + name);
+    toast('info', 'complete the login in tmux window "login ' + name + '"', 'cairn account login ' + tool + ' ' + name);
     loadAccounts(true);
   });
 }
@@ -696,7 +697,7 @@ function headOf() {
   return h('div', { class: 'head' }, h('div', {}, h('div', { class: 'title' }, 'Home'),
     h('div', { class: 'facts' }, h('span', {}, h('b', {}, d.projects.length), ' projects'), h('span', {}, h('b', {}, d.convs.filter((c) => !c.archived).length), ' conversations'),
       busy ? h('span', {}, h('b', { class: 'info' }, busy), ' working') : null)),
-  h('div', { class: 'actions' }, btn('Up', 'play', '', () => act('ws.up', {}), 'danger'), btn('Doctor', 'pulse', 'g d', () => act('doctor', {}))));
+  h('div', { class: 'actions' }, btn('Sync', 'play', '', () => act('ws.up', {}), 'danger'), btn('Doctor', 'pulse', 'g d', () => act('doctor', {}))));
 }
 function btn(label, ic, key, fn, cls) {
   const b = h('button', { class: 'btn ' + (cls || ''), onclick: fn, title: HINT[label] || '' }, ic ? icon(ic) : null, label, key ? h('span', { class: 'kbd' }, key) : null);
@@ -880,7 +881,7 @@ function emptyText() {
   if (r.view === 'home') {
     const cmd = 'cairn project add <id> --root <dir>';
     return [h('div', { class: 'big' }, 'No projects yet'), h('p', {}, 'A project is a directory and its tmux session. Add the first one:'),
-      h('div', { class: 'cmdbox' }, h('span', {}, '$ ' + cmd), copyBtn(cmd)), h('p', { class: 'muted' }, 'or take over a running tmux session: cairn adopt <session> · ? shows the keys')];
+      h('div', { class: 'cmdbox' }, h('span', {}, '$ ' + cmd), copyBtn(cmd)), h('p', { class: 'muted' }, 'or take over a running tmux session: cairn project import <session> · ? shows the keys')];
   }
   if (r.tab === 'archived') return [h('div', { class: 'big' }, 'Nothing archived'), 'd archives a conversation; u brings it back'];
   if (r.view === 'accounts') return S.accounts && S.accounts.error ? [h('div', { class: 'big crit' }, 'Cannot list the accounts'), S.accounts.error]

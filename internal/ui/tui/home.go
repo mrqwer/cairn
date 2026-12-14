@@ -866,7 +866,7 @@ func (m *Model) previewLines(it homeItem, w int) []line {
 	}
 	if hp.Changes > 0 {
 		out = append(out, line{label("drift:"), {view.DriftLine(hp.Changes), m.tone(view.ToneWarn)},
-			{"  cairn plan " + clean(hp.ID), m.th.muted}})
+			{"  cairn sync " + clean(hp.ID) + " --plan", m.th.muted}})
 	}
 	if len(hp.Convs) > 0 {
 		last := hp.Convs[0]

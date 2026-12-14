@@ -119,7 +119,7 @@ func TestHomeEnterGoesThere(t *testing.T) {
 	}
 	contains(t, frame(m, 120, 40), "the login form loops")
 	e = keys(t, m, c, key(term.KeyEnter))
-	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agents", "resume", "01C1"}) {
+	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "open", "01C1"}) {
 		t.Fatalf("Enter on a conversation: %+v", e.Run)
 	}
 	// h collapses back onto the project.
@@ -176,7 +176,7 @@ func TestHomeVerbKeys(t *testing.T) {
 	// n then u, c, i: a new conversation in the project.
 	for _, k := range []struct{ key, tool string }{{"nu", "claude"}, {"nc", "codex"}, {"ni", "agy"}} {
 		e := keys(t, m, c, typed(k.key)...)
-		want := []string{"agents", "new", k.tool, "--project=api", "--now"}
+		want := []string{"agent", "new", k.tool, "--project=api", "--now"}
 		if e.Run == nil || !slices.Equal(e.Run.Argv, want) || e.Run.Mode != view.ModeRun {
 			t.Fatalf("%s: %+v, want %q", k.key, e.Run, want)
 		}
@@ -200,20 +200,20 @@ func TestHomeVerbKeys(t *testing.T) {
 	if e := keys(t, m, c, typed("d")...); e.Run != nil {
 		t.Fatalf("d ran without asking: %+v", e.Run)
 	}
-	contains(t, frame(m, 120, 40), `Archive conversation "login" (claude · api)?  [y/N]  cairn agents archive 01C1`)
+	contains(t, frame(m, 120, 40), `Archive conversation "login" (claude · api)?  [y/N]  cairn agent archive 01C1`)
 	if e := keys(t, m, c, typed("n")...); e.Run != nil {
 		t.Fatal("n confirmed the archive")
 	}
 	keys(t, m, c, typed("d")...)
 	e := keys(t, m, c, typed("y")...)
-	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agents", "archive", "01C1"}) {
+	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "archive", "01C1"}) {
 		t.Fatalf("d y: %+v", e.Run)
 	}
 	keys(t, m, c, typed("r")...)
 	contains(t, frame(m, 120, 40), view.FormRename)
 	m.Key(term.Key{Code: term.KeyPaste, Paste: "-login fix"})
 	e = keys(t, m, c, key(term.KeyEnter))
-	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agents", "name", "--", "01C1", "-login fix"}) {
+	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "name", "--", "01C1", "-login fix"}) {
 		t.Fatalf("rename: %+v", e.Run)
 	}
 	keys(t, m, c, typed("a")...)
@@ -231,7 +231,7 @@ func TestHomePreviewToggleAndPalette(t *testing.T) {
 
 	// The palette lists the actions with their command; Enter runs one.
 	keys(t, m, c, key(term.KeyCtrlP))
-	contains(t, frame(m, 120, 40), "plan · api", "cairn plan api", "show doctor", "g d     cairn doctor")
+	contains(t, frame(m, 120, 40), "plan · api", "cairn sync api --plan", "show doctor", "g d     cairn doctor")
 	keys(t, m, c, typed("show doctor")...)
 	keys(t, m, c, key(term.KeyEnter))
 	if navCurrent(frame(m, 120, 40)) != "Doctor" {
@@ -376,7 +376,7 @@ func TestHomeGoThereInPopup(t *testing.T) {
 		run(t, m, c, m.Init())
 		keys(t, m, c, typed("ljjj")...)
 		e := keys(t, m, c, key(term.KeyEnter))
-		if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agents", "resume", "01C1"}) {
+		if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "open", "01C1"}) {
 			t.Fatalf("Enter on a conversation: %+v", e.Run)
 		}
 		m.JobStarted(1, e.Run.Argv)
@@ -473,7 +473,7 @@ func TestHomePickRanks(t *testing.T) {
 	if s := selected(t, b); !strings.Contains(s, "fix the salary") {
 		t.Fatalf("salary selects %q:\n%s", s, b.Text())
 	}
-	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agents", "resume", "01A1"}) {
+	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "open", "01A1"}) {
 		t.Fatalf("salary Enter: %+v", e.Run)
 	}
 

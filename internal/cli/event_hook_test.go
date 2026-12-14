@@ -76,9 +76,9 @@ Notification = "waiting"
 		t.Fatal(err)
 	}
 	addProject(t, "demo", dir)
-	mustRun(t, "", "agents", "new", "hooky", "--project", "demo", "--name", "hooked")
+	mustRun(t, "", "agent", "new", "hooky", "--project", "demo", "--name", "hooked")
 	c := onlyConv(t, dir)
-	if o, err := runHost(t, "", "agents", "pane", c.ID, "--now"); err != nil {
+	if o, err := runHost(t, "", "agent", "pane", c.ID, "--now"); err != nil {
 		t.Fatalf("pane: %v\n%s", err, o)
 	}
 	read := func(name string) conv.Conversation {

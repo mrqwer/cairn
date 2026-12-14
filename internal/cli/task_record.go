@@ -109,15 +109,7 @@ func newTaskRecordCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "record <id|slug> [--edit | --text-file FILE]",
 		Short: "Check and save the finish record of a finished task",
-		Long: "A finished task has a draft record (shown by task finish, kept in <State>/agents/drafts).\n" +
-			"This checks the text against the quality gate (at most 120 words, at least 2 concrete\n" +
-			"references such as files, commits or commands, no TODO and no filler phrases; extend the\n" +
-			"filler list with tasks.gate_banned) and writes it to <knowledge.root>/<project>/<slug>.md\n" +
-			"only when every check passes, as a knowledge note of type record whose anchors (the files\n" +
-			"the text names) are taken at the task's finish commit. --edit opens the draft in $VISUAL/$EDITOR first;\n" +
-			"--text-file takes the text from FILE (- is standard input). Running it again redoes the\n" +
-			"record; the write is recorded in history, so cairn undo restores the previous one.",
-		Args: cobra.ExactArgs(1),
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if edit && cmd.Flags().Changed("text-file") {
 				return errors.New("use either --edit or --text-file")

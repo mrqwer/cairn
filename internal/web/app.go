@@ -438,7 +438,7 @@ func (s *Server) uiCancel(w http.ResponseWriter, r *http.Request) {
 	}{j.ID})
 }
 
-// uiAccount is one account as cairn accounts ls --json prints it.
+// uiAccount is one account as cairn account ls --json prints it.
 type uiAccount struct {
 	Tool     string   `json:"tool"`
 	Name     string   `json:"name"`
@@ -450,9 +450,9 @@ type uiAccount struct {
 }
 
 // accountsArgv is the read-only command the Accounts view shows.
-var accountsArgv = []string{"accounts", "ls", "--json"}
+var accountsArgv = []string{"account", "ls", "--json"}
 
-// uiAccounts answers GET /ui/accounts: cairn accounts ls --json (the
+// uiAccounts answers GET /ui/accounts: cairn account ls --json (the
 // same binary, read-only), every string a safe line, with its command.
 func (s *Server) uiAccounts(w http.ResponseWriter, r *http.Request) {
 	if s.d.Runner == nil {
@@ -471,7 +471,7 @@ func (s *Server) uiAccounts(w http.ResponseWriter, r *http.Request) {
 		err = errors.New(line(string(out)))
 	}
 	if err != nil {
-		jsonError(w, http.StatusBadGateway, "cairn accounts ls --json: "+view.Safe(err.Error()), "cairn accounts ls")
+		jsonError(w, http.StatusBadGateway, "cairn "+view.QuoteArgv(accountsArgv)+": "+view.Safe(err.Error()), "cairn account ls")
 		return
 	}
 	for i := range as {

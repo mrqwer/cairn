@@ -40,22 +40,22 @@ func TestCountStatusStaleUnknown(t *testing.T) {
 
 func TestFixCommandEditForUnreadableAnchor(t *testing.T) {
 	s := knowledge.Summary{Ref: "demo/pool.md", Anchors: anchors(knowledge.StateChanged)}
-	if got := FixCommand(s); got != "cairn knowledge confirm demo/pool.md" {
+	if got := FixCommand(s); got != "cairn note confirm demo/pool.md" {
 		t.Fatalf("changed anchor: %q", got)
 	}
 	for _, why := range []string{"unreadable anchor", "unknown project gone", "no project"} {
 		s.Anchors = []knowledge.AnchorState{{Target: "x", State: knowledge.StateUnknown, Why: why}}
-		if got := FixCommand(s); got != "cairn knowledge edit demo/pool.md" {
+		if got := FixCommand(s); got != "cairn note edit demo/pool.md" {
 			t.Fatalf("why %q: %q", why, got)
 		}
 	}
 	// A fresh anchor never asks for an edit, whatever its note says.
 	s.Anchors = []knowledge.AnchorState{{Target: "x", State: knowledge.StateFresh, Why: "unreadable anchor"},
 		{Target: "y", State: knowledge.StateMoved}}
-	if got := FixCommand(s); got != "cairn knowledge confirm demo/pool.md" {
+	if got := FixCommand(s); got != "cairn note confirm demo/pool.md" {
 		t.Fatalf("fresh unreadable: %q", got)
 	}
-	if got := FixCommand(knowledge.Summary{Ref: "a b.md"}); got != `cairn knowledge confirm "a b.md"` {
+	if got := FixCommand(knowledge.Summary{Ref: "a b.md"}); got != `cairn note confirm "a b.md"` {
 		t.Fatalf("quoting: %q", got)
 	}
 }

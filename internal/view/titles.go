@@ -36,9 +36,9 @@ func ConvLabel(c conv.Conversation, title string) string {
 			return s
 		}
 	}
-	short := ""
-	if len(c.ID) >= 6 { // an untitled one is told apart by its id's end
-		short = " " + strings.ToLower(c.ID[len(c.ID)-6:])
+	short := "" // an untitled one is told apart by its id's end
+	if id := c.ID[max(0, len(c.ID)-6):]; id != "" {
+		short = " " + strings.ToLower(id)
 	}
 	if c.Tool != "" {
 		return ui.SafeLine(c.Tool) + " conversation" + short

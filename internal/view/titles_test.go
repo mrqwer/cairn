@@ -48,7 +48,7 @@ func TestConversationsTabUsesTitles(t *testing.T) {
 		Titles: map[string]index.TitleInfo{"01B": {Title: "fix the login flow", LastActive: t0.Add(2 * time.Hour)}},
 	}
 	s := load(t, &viewtest.Fake{TasksData: d}, view.ScreenTasks, view.Params{Tab: "conversations"})
-	if len(s.Rows) != 2 || s.Rows[0].Cells[0] != "fix the login flow" || s.Rows[1].Cells[0] != "claude conversation" {
+	if len(s.Rows) != 2 || s.Rows[0].Cells[0] != "fix the login flow" || s.Rows[1].Cells[0] != "claude conversation 01a" {
 		t.Fatalf("rows %+v", s.Rows)
 	}
 }

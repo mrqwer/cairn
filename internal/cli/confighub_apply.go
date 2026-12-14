@@ -351,11 +351,7 @@ func newConfigDiffCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "diff [item|path]",
 		Short: "Show what `config apply` would change (writes nothing)",
-		Long: "Show what `cairn config apply` would change in the AI tools' files: per target its state,\n" +
-			"the fix hint and a redacted diff (secrets are shown as references only).\n" +
-			"It writes nothing and starts no program. The argument is an item (skill.review) or a target path.\n" +
-			"Same as `cairn config apply --dry-run`. With --exit-code it exits 3 when any target differs.",
-		Args: cobra.MaximumNArgs(1),
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var item string
 			if len(args) == 1 {
@@ -374,38 +370,8 @@ func newConfigApplyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "apply",
 		Short: "Write the hub's items into the AI tools' config files",
-		Long: "Write the hub's items into the AI tools' own config files, after showing the plan.\n\n" +
-			"What it writes: the target files named in the plan (a managed block in CLAUDE.md or AGENTS.md,\n" +
-			"skill directories, settings entries), only the bytes cairn owns; a file cairn did not create\n" +
-			"gets a managed block appended after asking. It also writes managed.json (ownership records,\n" +
-			"mode 0600, below the state directory) and one `config.apply` event in the history, so\n" +
-			"`cairn undo` restores the files. Nothing else is touched.\n\n" +
-			"The plan and its redacted diff are shown first, without any lock; then you confirm\n" +
-			"(`--yes` skips that question and accepts appending a block to a file cairn did not create,\n" +
-			"which the plan lists as \"appends to your file\"; it never trusts an executable, never overwrites\n" +
-			"and never prunes). Without a terminal and without --yes it refuses. Edited or missing targets are\n" +
-			"skipped unless named by --overwrite PATH, which the plan then lists as replacing your edits.\n" +
-			"Removing the output of every, or more than half of the, managed items needs --prune-all.\n" +
-			"Executable items (MCP server commands, hooks, plugins, snippets, settings that run a program)\n" +
-			"are written only once approved at exactly their content: on a terminal without --yes apply\n" +
-			"shows each one (its command line one argument per line, and its target) and asks; otherwise\n" +
-			"they stay untrusted and are skipped (`cairn config trust <item>`).\n" +
-			"An MCP server whose secrets need the wrapper is written as `cairn config exec --tool <tool>\n" +
-			"<item> -- <command>`; for Codex its env_vars also pass through what the wrapper needs (HOME,\n" +
-			"PATH, CLAUDE_CONFIG_DIR, CODEX_HOME, XDG_*, agent sockets). Wrapper entries written by an\n" +
-			"older cairn, or naming a cairn binary that moved, show `pending` once until the next apply.\n" +
-			"A target path (a file inside a skill directory also selects it) that matches nothing is an error.\n" +
-			"With --item, --tool or --target the output of items gone from the hub is not removed; only an\n" +
-			"unfiltered apply does that.\n" +
-			"Projects: items of a project override (hub/projects/<project>.toml) and of a repository's\n" +
-			".cairn.toml [hub] are written into the project (its CLAUDE.md, AGENTS.md, .agents/ ...); --project\n" +
-			"narrows apply to the user items and that project's. A project file git tracks is asked about once\n" +
-			"(`--yes` accepts). A repository's items stay `proposed` and are never written until approved with\n" +
-			"`cairn config trust <item> --from-repo` (--yes never approves them). A target reached through a\n" +
-			"symlink is written only below a confighub.follow_roots entry (the real file; the link stays).\n\n" +
-			"Exit codes: 0 done or nothing to change, 1 error, 4 some target was skipped, 130 interrupted.",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return runApply(cmd, &o, "") },
+		Args:  cobra.NoArgs,
+		RunE:  func(cmd *cobra.Command, _ []string) error { return runApply(cmd, &o, "") },
 	}
 	o.flags(cmd, true)
 	return cmd
@@ -583,14 +549,7 @@ func newConfigRmCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "rm <item>",
 		Short: "Remove an item from the hub and the output cairn wrote for it",
-		Long: "Remove one item from the hub (its declaration is cut out of the hub.toml of the layer that\n" +
-			"holds it, every other byte stays) and bring the AI tools' files in line: files and skill\n" +
-			"directories cairn created are deleted, its managed blocks removed, output you adopted is only\n" +
-			"released, output you edited is skipped. This is explicit, so --prune-all is implied.\n\n" +
-			"It writes hub.toml, the target files, managed.json and one `config.rm` history event;\n" +
-			"`cairn undo` puts all of it back. Asks first unless --yes; without a terminal it needs --yes.\n" +
-			"Exit codes: 0 done, 1 error, 4 some target was skipped, 130 interrupted.",
-		Args: cobra.ExactArgs(1),
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := ctxOf(cmd)
 			he, err := loadHub(cmd)
@@ -648,12 +607,7 @@ func newConfigReleaseCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "release <item>",
 		Short: "Stop managing an item's output and leave its bytes as they are",
-		Long: "Drop cairn's ownership of the output of one item: no file is changed, deleted or\n" +
-			"rewritten; the files and blocks stay as they are and cairn stops managing them.\n\n" +
-			"It writes managed.json and one `config.release` history event; `cairn undo` takes the\n" +
-			"records back. Asks first unless --yes; without a terminal it needs --yes.\n" +
-			"Exit codes: 0 done or nothing to release, 1 error, 130 interrupted.",
-		Args: cobra.ExactArgs(1),
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := ctxOf(cmd)
 			he, err := loadHub(cmd)
@@ -756,14 +710,6 @@ func newConfigExecCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "exec --tool <tool> [--scope project:<id>] <item> -- <command> [args...]",
 		Short: "Start an MCP server with its secret references resolved (the wrapper apply renders)",
-		Long: "The command a tool runs for an MCP server whose env references it cannot expand itself:\n" +
-			"apply renders such a server as `cairn config exec --tool <tool> <item> -- <command> <args>`.\n" +
-			"exec checks that the command line is the hub item's and that the item's rendering for that tool\n" +
-			"is trusted at exactly its current content (refused when it changed since approval: run\n" +
-			"`cairn config trust <item>`), resolves its env values (environment variables, or the\n" +
-			"secret command: argv, no shell, 10 s), sets them in the server's environment and replaces\n" +
-			"itself with the server. No value is printed, logged or put on argv. Writes nothing; prints\n" +
-			"nothing on success (standard output belongs to the server). Exit code 1 when refused.",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if dash := cmd.ArgsLenAtDash(); dash != 1 || len(args) < 2 {
 				return errors.New("usage: cairn config exec --tool <tool> <item> -- <command> [args...]")

@@ -17,11 +17,7 @@ func newAgentsQuotaCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "quota",
 		Short: "Plan limits and how much of them is used, where a tool writes them locally",
-		Long: "Shows each tool's plan limits as the tool itself last wrote them on this machine (no network):\n" +
-			"codex writes its rate limits (5-hour and weekly windows) into its session files; the newest one\n" +
-			"is read. A tool that keeps nothing cairn can read (claude, agy) is shown as unknown. The figures\n" +
-			"are as of the time shown; a window whose reset time has passed has started again since.",
-		Args: cobra.NoArgs,
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			e, err := loadAgents()
 			if err != nil {

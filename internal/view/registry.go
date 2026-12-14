@@ -66,7 +66,7 @@ func RegistryMismatches(registry []byte, home string, ps []workspace.Project) ([
 		switch {
 		case p == nil && sess != "":
 			out = append(out, fmt.Sprintf("registry project %s (tmux session %s) has no cairn project — fix: cairn project add %s --root <dir>, "+
-				"or cairn adopt %s when its session runs", id, sess, sess, sess))
+				"or cairn project import %s when its session runs", id, sess, sess, sess))
 		case p == nil:
 			out = append(out, fmt.Sprintf("registry project %s has no cairn project — fix: cairn project add %s --root <dir>", id, id))
 		case e.Session != "" && p.Session != e.Session:

@@ -182,7 +182,7 @@ func TestRecordLegacyRootAndOldEvents(t *testing.T) {
 	if err := commitEdits(d, "task.record", "record task fix-login", []fileEdit{{path: legacy, after: []byte(old), afterExists: true, perm: 0o644}}); err != nil {
 		t.Fatal(err)
 	}
-	if out := mustRun(t, "", "knowledge", "ls", "--type", "record"); !strings.Contains(out, "fix-login") {
+	if out := mustRun(t, "", "note", "ls", "--type", "record"); !strings.Contains(out, "fix-login") {
 		t.Fatalf("legacy record not listed:\n%s", out)
 	}
 	mustRun(t, goodRecord+"Decision: keep the cookie.\n", "task", "record", "fix-login", "--text-file", "-")

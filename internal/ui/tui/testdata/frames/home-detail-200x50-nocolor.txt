@@ -4,7 +4,7 @@
       ▫ logs                                  window    missing                                                        │ git:  main · 2 files changed                                                   
       ● login                                 claude    waiting     2m                                                 │        M internal/auth/login.go                                                
       ○ older                                 codex     stopped     1h                                                 │       ?? notes.txt                                                             
-  ▸ web  1/1   ◐ cache 14m                                                          dev                                │ drift:  2 changes to apply  cairn plan api                                     
+  ▸ web  1/1   ◐ cache 14m                                                          dev                                │ drift:  2 changes to apply  cairn sync api --plan                              
                                                                                                                        │ last conversation:  "login" 2m ago                                             
                                                                                                                        │ root:  /src/api                                                                
                                                                                                                        │                                                                                

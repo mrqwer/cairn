@@ -171,16 +171,16 @@ func TriageActions(cur HomeConv, targets []HomeConv) []Action {
 		}
 	}
 	with := func(words ...string) []string { return append(append([]string(nil), words...), ids...) }
-	imp := Action{ID: ActionImportant, Label: "Mark important", Key: "*", Argv: append(with("agents", "mark"), conv.MarkImportant), Mode: ModeRun, Web: ModeShow}
+	imp := Action{ID: ActionImportant, Label: "Mark important", Key: "*", Argv: append(with("agent", "mark"), conv.MarkImportant), Mode: ModeRun, Web: ModeShow}
 	if allImp {
-		imp.Label, imp.Argv = "Unmark important", append(with("agents", "mark"), "-"+conv.MarkImportant)
+		imp.Label, imp.Argv = "Unmark important", append(with("agent", "mark"), "-"+conv.MarkImportant)
 	}
-	open := Action{ID: ActionOpen, Label: "Mark open", Key: "o", Argv: append(with("agents", "mark"), conv.MarkOpen), Mode: ModeRun, Web: ModeShow}
+	open := Action{ID: ActionOpen, Label: "Mark open", Key: "o", Argv: append(with("agent", "mark"), conv.MarkOpen), Mode: ModeRun, Web: ModeShow}
 	if allOpen {
-		open.Label, open.Argv = "Mark done", append(with("agents", "mark"), "done")
+		open.Label, open.Argv = "Mark done", append(with("agent", "mark"), "done")
 	}
 	as := []Action{resumeAction(cur.ID), RenameAction(cur.ID),
-		{ID: ActionMove, Label: "Move to project", Key: "m", Argv: with("agents", "move"), Mode: ModeRun, Web: ModeShow}, imp, open}
+		{ID: ActionMove, Label: "Move to project", Key: "m", Argv: with("agent", "move"), Mode: ModeRun, Web: ModeShow}, imp, open}
 	// Archive and unarchive name only the targets they change (an
 	// archived one keeps its archive time).
 	if len(live) > 0 {
@@ -188,10 +188,10 @@ func TriageActions(cur HomeConv, targets []HomeConv) []Action {
 		if len(live) > 1 {
 			label = "Archive"
 		}
-		as = append(as, Action{ID: ActionArchive, Label: label, Key: "d", Argv: append([]string{"agents", "archive"}, live...), Mode: ModeRun, Web: ModeConfirm})
+		as = append(as, Action{ID: ActionArchive, Label: label, Key: "d", Argv: append([]string{"agent", "archive"}, live...), Mode: ModeRun, Web: ModeConfirm})
 	}
 	if len(arch) > 0 {
-		as = append(as, Action{ID: ActionUnarchive, Label: "Unarchive", Key: "u", Argv: append([]string{"agents", "unarchive"}, arch...), Mode: ModeRun, Web: ModeShow})
+		as = append(as, Action{ID: ActionUnarchive, Label: "Unarchive", Key: "u", Argv: append([]string{"agent", "unarchive"}, arch...), Mode: ModeRun, Web: ModeShow})
 	}
 	return as
 }

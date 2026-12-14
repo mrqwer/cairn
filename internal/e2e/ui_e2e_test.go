@@ -123,10 +123,10 @@ func TestUIRunPlanAndHandoff(t *testing.T) {
 	}
 	e.startUI("VISUAL= EDITOR=" + editor)
 
-	// The palette's "plan · demo" runs cairn plan demo in the background:
+	// The palette's "plan · demo" runs cairn sync demo --plan in the background:
 	// the log (L) shows the command, its output and the exit word.
 	e.tmux("send-keys", "-t", "ui", "L", ":", "plan demo", "Enter")
-	e.waitPane("the plan in the command log", []string{"$ cairn plan demo", "exit 0: done"})
+	e.waitPane("the plan in the command log", []string{"$ cairn sync demo --plan", "exit 0: done"})
 
 	// e hands the terminal to cairn project edit demo: the editor's
 	// question is on the main screen, its answer is typed there, then a key

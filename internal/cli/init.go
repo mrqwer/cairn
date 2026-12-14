@@ -32,7 +32,7 @@ func tomlString(s string) (string, bool) {
 // defaults and returns the keys it set.
 func initHostConfig(sys detect.System, def *config.Config) (string, []string) {
 	var b strings.Builder
-	b.WriteString("# cairn configuration, created by `cairn init --host` from detected values.\n")
+	b.WriteString("# cairn configuration, created by `cairn system init --host` from detected values.\n")
 	b.WriteString("# Only values that differ from the built-in defaults are set here.\n")
 	var keys []string
 	if swap, ok := sleep.SelectSwap(config.Sleep{}, sys); ok && swap.Path != def.Host.Sleep.HibernationSwap.Path {

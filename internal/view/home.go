@@ -78,7 +78,7 @@ type HomeProject struct {
 	Running     bool
 	Live, Total int
 	State       State
-	Changes     int // what apply would change (cairn plan)
+	Changes     int // what apply would change (cairn sync --plan)
 	Windows     []HomeWindow
 	Convs       []HomeConv // by relevance: waiting, working, then the most recent
 	Git         *GitInfo
@@ -298,7 +298,7 @@ func loadHome(ctx context.Context, src Source, fetch bool) (Screen, []HomeConv, 
 		return s, nil, err
 	}
 	if terr != nil {
-		s.Problems = append(s.Problems, Problem{Msg: Safe(terr.Error()), Fix: "cairn agents ls"})
+		s.Problems = append(s.Problems, Problem{Msg: Safe(terr.Error()), Fix: "cairn agent ls"})
 		td = nil
 	}
 	if wd.SnapErr != nil {

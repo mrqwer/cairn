@@ -30,15 +30,15 @@ T.ok(T.shown[1]:find("fix-login", 1, true), "task item shows slug")
 -- agents: resume through the CLI, in a terminal buffer without a timeout
 -- (the tool may start there and run for long).
 cairn.setup({ timeout = 100 })
-T.respond("agents ls", { { id = "01JW00000000000000000000W1", name = "fix login", tool = "claude", project = "api", state = "waiting" } })
-T.respond("agents resume", "switched to api\n", nil, nil, 0.5)
+T.respond("agent ls", { { id = "01JW00000000000000000000W1", name = "fix login", tool = "claude", project = "api", state = "waiting" } })
+T.respond("agent open", "switched to api\n", nil, nil, 0.5)
 cairn.agents()
-local resume = { "agents", "resume", "--", "01JW00000000000000000000W1" }
+local resume = { "agent", "open", "--", "01JW00000000000000000000W1" }
 T.wait(function()
   local text = T.term_text(resume)
   return text and text:find("switched to api", 1, true)
 end, "resume output in a terminal buffer")
-T.eq({ resume }, T.calls_of("agents", "resume"), "resume argv")
+T.eq({ resume }, T.calls_of("agent", "open"), "resume argv")
 T.eq(0, #T.notes, "no timeout, no error")
 cairn.setup({ timeout = 10000 })
 
@@ -46,4 +46,4 @@ cairn.setup({ timeout = 10000 })
 T.choose(nil)
 cairn.agents()
 vim.wait(200)
-T.eq(1, #T.calls_of("agents", "resume"), "cancel runs nothing")
+T.eq(1, #T.calls_of("agent", "open"), "cancel runs nothing")

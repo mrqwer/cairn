@@ -58,11 +58,7 @@ func newTmuxSyncEnvCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "sync-env",
 		Short: "Copy the graphical session's display variables into the tmux server (clipboard in panes)",
-		Long: "Copy WAYLAND_DISPLAY, DISPLAY, XDG_SESSION_TYPE, XDG_CURRENT_DESKTOP and\n" +
-			"HYPRLAND_INSTANCE_SIGNATURE, those set in the systemd user manager (else in this\n" +
-			"process), into the tmux server's global environment. Panes created afterwards get\n" +
-			"them. cairn-tmux.service runs it at start; cairn up does it too.",
-		Args: cobra.NoArgs,
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			drv, err := newDriver(socketName(cmd))
 			if err != nil {
@@ -191,20 +187,7 @@ func newSvcInstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install",
 		Short: "Install and enable cairn-tmux.service and cairn-up.service (nothing is started)",
-		Long: `Install and enable cairn-tmux.service and cairn-up.service for --socket
-(or $CAIRN_TMUX_SOCKET). Nothing is started now; they run at your next login.
-
-There is one set of units per user: installing for a different socket
-replaces the existing ones and needs --force or an interactive confirmation.
-Prefer an explicit --socket: its unit stops its own server with kill-server.
-On the default socket the unit never runs kill-server, but if it started the
-server itself (no tmux was running at login) stopping the unit or logging out
-ends that server and its sessions.
-
-The unit starts the server with your own tmux.conf (no -f) and only when no
-server with the session cairn-base is running yet, so restarting it or
-installing it beside a running server is harmless.`,
-		Args: cobra.NoArgs,
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			self, err := selfPath()
 			if err != nil {

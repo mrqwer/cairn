@@ -232,7 +232,7 @@ type jsonCase struct {
 // timestamps and ids made at run time, nothing else.
 var volatile = map[string][]string{
 	// The id of a record import would create is new on every run.
-	"agents_import": {"/created/*/id"},
+	"agent_import": {"/created/*/id"},
 	// The approval hash covers the rendering's target path, which is under
 	// the fixture's temp root: it differs on every run.
 	"config_trust_ls": {"/*/hash"},
@@ -254,9 +254,9 @@ func jsonCases() []jsonCase {
 	return []jsonCase{
 		// Reads.
 		{name: "status", args: []string{"status", "--json"}},
-		{name: "plan", args: []string{"plan", "--json"}},
-		{name: "plan_demo", args: []string{"plan", "demo", "--json"}},
-		{name: "agents_ls", args: []string{"agents", "ls", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+		{name: "sync_plan", args: []string{"sync", "--plan", "--json"}},
+		{name: "sync_plan_demo", args: []string{"sync", "demo", "--plan", "--json"}},
+		{name: "agent_ls", args: []string{"agent", "ls", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
 			// The working conversation is bound to an agent pane of demo,
 			// so its pane is not empty.
@@ -272,17 +272,17 @@ func jsonCases() []jsonCase {
 			}
 			writeFile(t, file, string(b))
 		}},
-		{name: "agents_ls_archived", args: []string{"agents", "ls", "--archived", "--json"}},
-		{name: "agents_find", args: []string{"agents", "find", "login", "--archived", "--json"}},
-		{name: "agents_import", args: []string{"agents", "import", "--dry-run", "--json"}},
-		{name: "agents_doctor", args: []string{"agents", "doctor", "--json"}},
-		{name: "agents_profile_ls", args: []string{"agents", "profile", "ls", "--json"}},
-		{name: "agents_usage_by_project", args: []string{"agents", "usage", "--by", "project", "--json"}},
+		{name: "agent_ls_archived", args: []string{"agent", "ls", "--archived", "--json"}},
+		{name: "agent_find", args: []string{"agent", "find", "login", "--archived", "--json"}},
+		{name: "agent_import", args: []string{"agent", "import", "--dry-run", "--json"}},
+		{name: "agent_doctor", args: []string{"agent", "doctor", "--json"}},
+		{name: "agent_profile_ls", args: []string{"agent", "profile", "ls", "--json"}},
+		{name: "agent_usage_by_project", args: []string{"agent", "usage", "--by", "project", "--json"}},
 		{name: "task_ls", args: []string{"task", "ls", "--json"}},
-		{name: "knowledge_find", args: []string{"knowledge", "find", "login", "--json"}},
-		{name: "knowledge_ls", args: []string{"knowledge", "ls", "--json"}},
-		{name: "knowledge_show", args: []string{"knowledge", "show", "demo/pool", "--json"}},
-		{name: "knowledge_status", args: []string{"knowledge", "status", "--json"}},
+		{name: "note_find", args: []string{"note", "find", "login", "--json"}},
+		{name: "note_ls", args: []string{"note", "ls", "--json"}},
+		{name: "note_show", args: []string{"note", "show", "demo/pool", "--json"}},
+		{name: "note_status", args: []string{"note", "status", "--json"}},
 		{name: "config_show", args: []string{"config", "show", "--json"}},
 		{name: "config_status", args: []string{"config", "status", "--json"}},
 		{name: "config_diff", args: []string{"config", "diff", "--json"}},
@@ -326,7 +326,8 @@ func jsonCases() []jsonCase {
 		{name: "host_plan", args: []string{"host", "plan", "--json"}, setup: jsonHostStubs},
 		{name: "host_disk-clean", args: []string{"host", "disk-clean", "--json"}, setup: jsonDiskStubs},
 		{name: "host_backup_run", args: []string{"host", "backup", "run", "--json"}},
-		{name: "wip_list", args: []string{"wip", "list", "--all", "--json"}},
+		{name: "wip_ls", args: []string{"wip", "ls", "--all", "--json"}},
+		{name: "account_ls", args: []string{"account", "ls", "--json"}},
 		{name: "project_ls", args: []string{"project", "ls", "--all", "--json"}},
 		{name: "project_which", args: []string{"project", "which", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
@@ -338,14 +339,13 @@ func jsonCases() []jsonCase {
 			}
 			t.Chdir(wt)
 		}},
-		{name: "capture_list", args: []string{"capture", "--list", "--json"}},
-		{name: "tmux_service_status", args: []string{"tmux", "service", "status", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+		{name: "project_import_list", args: []string{"project", "import", "--list", "--json"}},
+		{name: "system_tmux_service_status", args: []string{"system", "tmux", "service", "status", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
 			writeFile(t, filepath.Join(f.dir, "config/systemd/user/cairn-tmux.service"), "[Unit]\n")
 		}},
 		{name: "web_service_status", args: []string{"web", "service", "status", "--json"}},
-		{name: "accounts_ls", args: []string{"accounts", "ls", "--json"}},
-		{name: "agents_show", args: []string{"agents", "show", "fix login", "--json"}},
+		{name: "agent_show", args: []string{"agent", "show", "fix login", "--json"}},
 		{name: "config_trust_preview", args: []string{"config", "trust", "mcp.srv", "--preview", "--json"}},
 		{name: "task_finish_dry_run_merge", args: []string{"task", "finish", "fix-login", "--merge", "--dry-run", "--json"}, setup: jsonGitTask},
 		{name: "config_explain_all", args: []string{"config", "explain", "--json"}, setup: func(t *testing.T, f *jsonFix) {
@@ -377,23 +377,23 @@ func jsonCases() []jsonCase {
 			}
 		}},
 		{name: "config_adopt_items_yes", args: []string{"config", "adopt", "--item", "codex:mcp.fs", "--yes", "--json"}},
-		{name: "knowledge_add", args: []string{"knowledge", "add", "Retry budget", "--project", "demo", "--type", "decision",
+		{name: "note_add", args: []string{"note", "add", "Retry budget", "--project", "demo", "--type", "decision",
 			"--text-file", "-", "--json"}, stdin: "Three retries, then fail.\n"},
-		{name: "knowledge_edit", args: []string{"knowledge", "edit", "foreign", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+		{name: "note_edit", args: []string{"note", "edit", "foreign", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
 			fakeEditor(t, func(p string) error { return os.WriteFile(p, []byte("# Foreign note\nedited\n"), 0o644) })
 		}},
-		{name: "knowledge_rm_yes", args: []string{"knowledge", "rm", "foreign", "--yes", "--json"}},
-		{name: "knowledge_adopt_yes", args: []string{"knowledge", "adopt", "foreign", "--yes", "--json"}},
-		{name: "knowledge_confirm", args: []string{"knowledge", "confirm", "demo/anchored", "--json"}},
-		{name: "knowledge_archive", args: []string{"knowledge", "archive", "demo/pool", "--json"}},
-		{name: "knowledge_unarchive", args: []string{"knowledge", "unarchive", "demo/pool", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+		{name: "note_rm_yes", args: []string{"note", "rm", "foreign", "--yes", "--json"}},
+		{name: "note_adopt_yes", args: []string{"note", "adopt", "foreign", "--yes", "--json"}},
+		{name: "note_confirm", args: []string{"note", "confirm", "demo/anchored", "--json"}},
+		{name: "note_archive", args: []string{"note", "archive", "demo/pool", "--json"}},
+		{name: "note_unarchive", args: []string{"note", "unarchive", "demo/pool", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
-			mustRun(t, "", "knowledge", "archive", "demo/pool")
+			mustRun(t, "", "note", "archive", "demo/pool")
 		}},
 		// Last: the codex session it writes would be imported by the
 		// agents cases above.
-		{name: "agents_quota", args: []string{"agents", "quota", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+		{name: "agent_quota", args: []string{"agent", "quota", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
 			writeFile(t, filepath.Join(f.dir, ".codex/sessions/2026/11/20/rollout-2026-11-20T09-00-00-"+nativeUUID(5)+".jsonl"),
 				`{"timestamp":"2026-11-20T09:30:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":`+
@@ -692,6 +692,9 @@ func TestJSONGoldenCoversEveryFlag(t *testing.T) {
 	n := 0
 	var walk func(c *cobra.Command)
 	walk = func(c *cobra.Command) {
+		if _, old := c.Annotations[annNow]; old {
+			return
+		}
 		if c.Flags().Lookup("json") != nil {
 			n++
 			if !covered[c.CommandPath()] {

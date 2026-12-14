@@ -63,9 +63,9 @@ func TestAppActionRunsTheCommandShown(t *testing.T) {
 	f.write(t, "run", "ok")
 	l := startActions(t, Options{}, dataFake(), f)
 	for _, c := range []struct{ id, q, cmd string }{
-		{view.ActionImportant, "convs=01C1%2C01C3", "cairn agents mark 01C1 01C3 important"},
-		{view.ActionMove, "convs=01C1&project=web", "cairn agents move 01C1 --project=web"},
-		{view.ActionRename, "conv=01C1&name=new+name", `cairn agents name 01C1 "new name"`},
+		{view.ActionImportant, "convs=01C1%2C01C3", "cairn agent mark 01C1 01C3 important"},
+		{view.ActionMove, "convs=01C1&project=web", "cairn agent move 01C1 --project=web"},
+		{view.ActionRename, "conv=01C1&name=new+name", `cairn agent name 01C1 "new name"`},
 		{"ws.open", "project=api", "cairn open api"},
 	} {
 		doc := appPreview(t, l, c.id, c.q)
@@ -85,7 +85,7 @@ func TestAppActionRunsTheCommandShown(t *testing.T) {
 		}
 	}
 	runs := f.runs()
-	want := []string{"agents mark 01C1 01C3 important", "agents move 01C1 --project=web", "agents name 01C1 new name", "open api"}
+	want := []string{"agent mark 01C1 01C3 important", "agent move 01C1 --project=web", "agent name 01C1 new name", "open api"}
 	if !slices.Equal(runs, want) {
 		t.Fatalf("ran %q, want %q", runs, want)
 	}
@@ -127,11 +127,11 @@ func TestAppActionsPreviewTheirArgv(t *testing.T) {
 	f := newFakeCLI(t)
 	l := startActions(t, Options{}, dataFake(), f)
 	want := map[string]string{
-		view.ActionNewConv:        "cairn agents new claude --project=api --now",
-		view.ActionSwitch:         "cairn agents switch 01C1 --account=work",
-		view.ActionAccountAdd:     "cairn accounts add claude work --no-login",
-		view.ActionAccountLogin:   "cairn accounts login claude work",
-		view.ActionAccountDefault: "cairn accounts default claude work --project api",
+		view.ActionNewConv:        "cairn agent new claude --project=api --now",
+		view.ActionSwitch:         "cairn agent switch 01C1 --account=work",
+		view.ActionAccountAdd:     "cairn account add claude work --no-login",
+		view.ActionAccountLogin:   "cairn account login claude work",
+		view.ActionAccountDefault: "cairn account default claude work --project api",
 	}
 	for id, cmd := range want {
 		if doc := appPreview(t, l, id, appActions[id]); doc.Command != cmd || doc.Digest == "" {
@@ -211,7 +211,7 @@ func TestAppBulkParams(t *testing.T) {
 	}
 }
 
-// TestAppAccounts: GET /ui/accounts is cairn accounts ls --json, run
+// TestAppAccounts: GET /ui/accounts is cairn account ls --json, run
 // read-only, with its command; a bad answer is 502 naming the command.
 func TestAppAccounts(t *testing.T) {
 	f := newFakeCLI(t)
@@ -223,15 +223,15 @@ func TestAppAccounts(t *testing.T) {
 		Command  string      `json:"command"`
 		Accounts []uiAccount `json:"accounts"`
 	}
-	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &doc) != nil || doc.Command != "cairn accounts ls --json" ||
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &doc) != nil || doc.Command != "cairn account ls --json" ||
 		len(doc.Accounts) != 2 || doc.Accounts[0].Running != 2 || strings.Contains(doc.Accounts[1].Name, "\x1b") || doc.Accounts[1].Projects[0] != "api" {
 		t.Fatalf("%d %s", resp.StatusCode, body)
 	}
-	if ran := f.ran(); ran[len(ran)-1] != "accounts ls --json" {
+	if ran := f.ran(); ran[len(ran)-1] != "account ls --json" {
 		t.Fatalf("ran %v", ran)
 	}
 	f.write(t, "preview", "nope")
-	if resp, body := l.get(t, "/ui/accounts"); resp.StatusCode != http.StatusBadGateway || !strings.Contains(body, "accounts ls --json") {
+	if resp, body := l.get(t, "/ui/accounts"); resp.StatusCode != http.StatusBadGateway || !strings.Contains(body, "account ls --json") {
 		t.Fatalf("bad answer: %d %s", resp.StatusCode, body)
 	}
 }

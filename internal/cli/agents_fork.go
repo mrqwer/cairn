@@ -20,12 +20,7 @@ func newAgentsForkCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "fork <id|name>",
 		Short: "Fork a conversation with the tool's own fork, in a new pane of its project",
-		Long: "Fork a conversation with the tool's own fork (claude --fork-session, codex fork): the new\n" +
-			"conversation starts with the history of the old one and goes its own way. It is recorded\n" +
-			"as forked from the old one, in the same project, task and directory, in a new agent pane.\n" +
-			"A tool whose adapter declares no fork is refused; cairn never copies a conversation itself.\n\n" +
-			"cairn undo of this removes the pane binding only; the record stays listed.",
-		Args: cobra.ExactArgs(1),
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, err := loadAgents()
 			if err != nil {
@@ -37,7 +32,7 @@ func newAgentsForkCmd() *cobra.Command {
 			}
 			a, ok := e.adapter(parent.Tool)
 			if !ok {
-				return fmt.Errorf("no adapter for tool %q (see: cairn agents doctor)", parent.Tool)
+				return fmt.Errorf("no adapter for tool %q (see: cairn agent doctor)", parent.Tool)
 			}
 			if !a.Capabilities.Fork {
 				return fmt.Errorf("%s has no native fork (its adapter declares none); cairn does not copy conversations itself", a.Name)
@@ -51,7 +46,7 @@ func newAgentsForkCmd() *cobra.Command {
 			case !agents.ShouldResume(wsRoot, e.dirs.Home, a, parent):
 				return fmt.Errorf("%s cannot be forked: %s has not saved it yet (it has no transcript)", title, a.Name)
 			case parent.Project == "":
-				return fmt.Errorf("%s has no project; resume it in one first (cairn agents resume %s --cwd <dir>)", title, parent.ID)
+				return fmt.Errorf("%s has no project; resume it in one first (cairn agent open %s --cwd <dir>)", title, parent.ID)
 			}
 			if err := checkProfileFlag(profileName); err != nil {
 				return err

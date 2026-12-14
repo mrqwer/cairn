@@ -68,7 +68,7 @@ func TestStatusTmuxFormat(t *testing.T) {
 	putLive(t, s, conv.Conversation{ID: "01H", State: conv.StateWorking, ArchivedAt: &arch}, true)
 	putLive(t, s, conv.Conversation{ID: "01I", State: conv.StateStopped}, false)
 	out, _, err = runSplit(t, "status", "--tmux")
-	if err != nil || out != "2 waiting · 3 working\n" {
+	if err != nil || out != "#[fg=#f6c177]● 2#[fg=default] #[fg=#777d85]◐ 3#[fg=default]\n" {
 		t.Fatalf("got %q %v", out, err)
 	}
 	putLive(t, s, conv.Conversation{ID: "01J", State: conv.StateWorking}, true)
@@ -78,7 +78,7 @@ func TestStatusTmuxFormat(t *testing.T) {
 	if err := s.Put(conv.Conversation{ID: "01C", Tool: "fake", State: conv.StateIdle}); err != nil {
 		t.Fatal(err)
 	}
-	if out, _, _ = runSplit(t, "status", "--tmux"); out != "4 working\n" {
+	if out, _, _ = runSplit(t, "status", "--tmux"); out != "#[fg=#777d85]◐ 4#[fg=default]\n" {
 		t.Fatalf("got %q", out)
 	}
 }
@@ -171,7 +171,7 @@ func TestStatusTmuxFast(t *testing.T) {
 		start := time.Now()
 		out, _, err := runSplit(t, "status", "--tmux")
 		d := time.Since(start)
-		if err != nil || out != "50 waiting · 50 working\n" {
+		if err != nil || out != "#[fg=#f6c177]● 50#[fg=default] #[fg=#777d85]◐ 50#[fg=default]\n" {
 			t.Fatalf("got %q %v", out, err)
 		}
 		best = min(best, d)
@@ -231,7 +231,7 @@ func TestStatusTmuxAfterManyEvents(t *testing.T) {
 		start := time.Now()
 		out, _, err := runSplit(t, "status", "--tmux")
 		best = min(best, time.Since(start))
-		if err != nil || out != "10 working\n" {
+		if err != nil || out != "#[fg=#777d85]◐ 10#[fg=default]\n" {
 			t.Fatalf("got %q %v", out, err)
 		}
 	}

@@ -57,12 +57,7 @@ func newTaskReviewCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "review <id|slug>",
 		Short: "Show the task's change in the diff viewer and mark the task as in review",
-		Long: "Runs the viewer (--viewer, else tasks.diff_viewer; default \"git diff\") in the task's worktree\n" +
-			"(or the main checkout). The command is split on spaces and run directly, never by a shell.\n" +
-			"Arguments may contain " + viewerPlaceholders + "; each is replaced\n" +
-			"inside its argument. Without placeholders, git gets the range <base>...<branch> appended, and\n" +
-			"any other viewer (delta, less, ...) reads the diff on its input.",
-		Args: cobra.ExactArgs(1),
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, err := loadAgents()
 			if err != nil {
@@ -113,7 +108,7 @@ func newTaskReviewCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&viewer, "viewer", "", "diff viewer command for this run (split on spaces, no shell)")
+	cmd.Flags().StringVar(&viewer, "viewer", "", "diff viewer command for this run (split on spaces, no shell; may hold "+viewerPlaceholders+")")
 	return cmd
 }
 
@@ -170,23 +165,7 @@ func newTaskFinishCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "finish <id|slug> --merge | --pr | --abandon",
 		Short: "Finish a task: merge it, open a pull request, or abandon it",
-		Long: "Shows every step first; nothing is ever implied, so exactly one mode is required.\n" +
-			"  --merge    merge the branch into its base locally (not undoable), then remove the worktree\n" +
-			"             and the merged branch.\n" +
-			"  --pr       push the branch and open a pull request with tasks.pr_tool (gh or glab; not\n" +
-			"             undoable), then remove the worktree; the branch stays.\n" +
-			"  --abandon  remove the worktree, and the branch when it has no commits beyond its base.\n" +
-			"The task's conversations are archived (cairn agents resume brings one back).\n\n" +
-			"Nothing that holds work is removed: uncommitted, changed or ignored files in the worktree,\n" +
-			"or commits that exist nowhere else, make finish refuse and list them. --force --yes lets\n" +
-			"exactly the listed work go. A main checkout (--here task) is never cleaned: its uncommitted\n" +
-			"changes block the finish even with --force. Steps marked \"not undoable\" need --yes or a\n" +
-			"yes on a terminal.\n\n" +
-			"--dry-run prints the steps, what would be lost and why the finish would be refused (a running\n" +
-			"conversation, a missing pull request tool), then stops: it takes no lock, writes nothing and\n" +
-			"runs no git command that writes. It exits 0 even when the finish would be refused; --json\n" +
-			"prints the same as JSON with the files the task changed.",
-		Args: cobra.ExactArgs(1),
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			mode, n := "", 0
 			for _, m := range []struct {
@@ -648,7 +627,7 @@ func (e *agentsEnv) archiveFinished(cmd *cobra.Command, t task.Task, cs []conv.C
 		n++
 	}
 	if n > 0 {
-		_, _ = fmt.Fprintf(out, "archived %d conversation(s) of the task (cairn agents resume brings one back)\n", n)
+		_, _ = fmt.Fprintf(out, "archived %d conversation(s) of the task (cairn agent open brings one back)\n", n)
 	}
 }
 

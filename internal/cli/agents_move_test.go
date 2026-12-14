@@ -27,15 +27,15 @@ root = "`+w+`/api"
 		}
 		return m
 	}
-	mustRun(t, "", "agents", "move", "01A", "01B", "--project", "demo")
+	mustRun(t, "", "agent", "move", "01A", "01B", "--project", "demo")
 	if p := projects(); p["01A"] != "demo" || p["01B"] != "demo" {
 		t.Fatalf("after move %v", p)
 	}
-	mustRun(t, "", "agents", "import", "--reassign")
+	mustRun(t, "", "agent", "import", "--reassign")
 	if p := projects(); p["01A"] != "demo" {
 		t.Fatalf("reassign overrode a manual move: %v", p)
 	}
-	mustRun(t, "", "agents", "move", "01B", "--project", "none")
+	mustRun(t, "", "agent", "move", "01B", "--project", "none")
 	if p := projects(); p["01B"] != "" {
 		t.Fatalf("move to none %v", p)
 	}
@@ -44,7 +44,7 @@ root = "`+w+`/api"
 	if p := projects(); p["01A"] != "" || p["01B"] != "" {
 		t.Fatalf("after undo %v", p)
 	}
-	if _, err := runHost(t, "", "agents", "move", "01A", "--project", "nope"); err == nil {
+	if _, err := runHost(t, "", "agent", "move", "01A", "--project", "nope"); err == nil {
 		t.Fatal("unknown project accepted")
 	}
 }

@@ -76,7 +76,9 @@ func newAgentsArchiveCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "archive <id|name>...",
 		Short: "Hide conversations and remove their panes (resumable, undoable)",
-		Args:  cobra.MinimumNArgs(1),
+		Example: "  cairn agent archive \"fix login\"\n" +
+			"  cairn agent archive 01J9 01JA",
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, err := loadAgents()
 			if err != nil {
@@ -99,7 +101,7 @@ func newAgentsArchiveCmd() *cobra.Command {
 				return err
 			}
 			for _, c := range cs {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "archived %s (cairn agents resume %s brings it back; cairn undo reverts)\n", convTitle(c), c.ID)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "archived %s (cairn agent open %s brings it back; cairn undo reverts)\n", convTitle(c), c.ID)
 			}
 			return nil
 		},
@@ -164,10 +166,9 @@ func newAgentsMarkCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mark <id|name>... open|important|done|none|-open|-important",
 		Short: "Mark conversations open (unfinished) or important (keep); done clears open, none both (undoable)",
-		Long: "Mark conversations: open is unfinished work, important is kept for good; agents clean never\n" +
-			"archives either. done clears open, none clears both, -open and -important clear one. The marks\n" +
-			"are the reserved tags open and important (agents tag shows them too). One undoable event.\n" +
-			"The marker is the last argument; put flags (--help) before the ids.",
+		Example: "  cairn agent mark \"fix login\" open\n" +
+			"  cairn agent mark 01J9 important\n" +
+			"  cairn agent mark 01J9 done",
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			marker := args[len(args)-1]
@@ -260,12 +261,9 @@ func newAgentsCleanCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "clean [--project p|none] [--older 30d] [--empty] [--yes]",
 		Short: "Archive (never delete) empty conversations, or with --older old ones, that you did not curate",
-		Long: "Proposes archiving conversations that are empty (no user message at all), and with --older\n" +
-			"(30d, 12h) also those last active before that age. It never proposes one you curated (a name\n" +
-			"you gave, a project you chose with agents move, any tag, open and important included) or one\n" +
-			"that is running. It lists them and asks on a terminal; --yes archives without asking.\n" +
-			"Archiving is one history event: cairn undo (or agents resume / unarchive) brings them back.\n" +
-			"Transcripts and the tools' own data are never touched.",
+		Example: "  cairn agent clean\n" +
+			"  cairn agent clean --older 30d --project api\n" +
+			"  cairn agent clean --yes",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if older == "" {

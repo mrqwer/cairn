@@ -273,6 +273,6 @@ func TestBrowserRunsAPlanAction(t *testing.T) {
 	c.call("Page.navigate", map[string]any{"url": base + "/#/project/demo"})
 	c.waitEval("the app's project", `[...document.querySelectorAll(".head .btn")].some(b => b.textContent.startsWith("Plan"))`)
 	c.eval(`[...document.querySelectorAll(".head .btn")].find(b => b.textContent.startsWith("Plan")).click(); "ok"`)
-	c.waitEval("the plan in the Commands panel", `[...document.querySelectorAll(".task.done")].some(r => r.textContent.includes("$ cairn plan demo")) && document.querySelector(".dock .out").textContent.includes("exit 0")`)
+	c.waitEval("the plan in the Commands panel", `[...document.querySelectorAll(".task.done")].some(r => r.textContent.includes("$ cairn sync demo --plan")) && document.querySelector(".dock .out").textContent.includes("exit 0")`)
 	assertDefaultUntouched(t, before, hadDefault)
 }

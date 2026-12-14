@@ -22,14 +22,14 @@ Needs Go, tmux 3.2+ and a Linux user session. Full guide: [docs/guide/workspace.
 go build -o cairn ./cmd/cairn          # then put it on PATH
 mkdir -p ~/code/api                    # the project root must exist
 cairn project add api --root ~/code/api --template dev
-cairn up                               # create every project's session
+cairn sync                               # create every project's session
 cairn open api                         # switch to it
 cairn doctor workspace                 # read-only health check
 ```
 
 Try it without touching your tmux: add `--socket try` to every command. The project config stays
 afterwards, so remove the trial project (`cairn project archive api`, then `cairn project rm api`)
-and run `tmux -L try kill-server`; otherwise a later bare `cairn up` or cairn-up.service builds it
+and run `tmux -L try kill-server`; otherwise a later bare `cairn sync` or cairn-up.service builds it
 on your default server.
 
 ## Why

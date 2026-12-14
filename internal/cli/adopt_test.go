@@ -51,7 +51,7 @@ func TestAdoptMarksSessionWritesConfigAndPlansNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# cairn adopt: tmux session \"web\" -> project web", "nothing to do", "Run: cairn plan web", path,
+	for _, want := range []string{"# cairn adopt: tmux session \"web\" -> project web", "nothing to do", "Run: cairn sync --plan web", path,
 		"marked session web: 1 session, 2 windows, 3 panes"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("output lacks %q:\n%s", want, out)
@@ -434,7 +434,7 @@ func TestAdoptRealTmux(t *testing.T) {
 	before := snapDemo()
 
 	out := mustRun(t, "", "--socket", socket, "adopt", "demo")
-	if !strings.Contains(out, "nothing to do") || !strings.Contains(out, "Run: cairn plan demo") {
+	if !strings.Contains(out, "nothing to do") || !strings.Contains(out, "Run: cairn sync --plan demo") {
 		t.Fatalf("adopt:\n%s", out)
 	}
 	after := snapDemo()
@@ -528,7 +528,7 @@ func TestUndoOfAdoptionHintsRelease(t *testing.T) {
 	root, fd := wsTestEnv(t)
 	fd.live = liveSnapshot()
 	mustRun(t, "", "adopt", "web", "--root", root)
-	if out := mustRun(t, "", "undo"); !strings.Contains(out, "markers on the live session remain; run: cairn adopt --release web") {
+	if out := mustRun(t, "", "undo"); !strings.Contains(out, "markers on the live session remain; run: cairn project import --release web") {
 		t.Fatalf("undo:\n%s", out)
 	}
 	mustRun(t, "", "project", "add", "demo", "--root", root)
@@ -544,7 +544,7 @@ func TestAdoptRollbackFailureLeavesReleasableSession(t *testing.T) {
 	fd.live = liveSnapshot()
 	fd.failOption, fd.failUnset = "%3", "%2"
 	_, _, err := runSplit(t, "adopt", "web", "--root", root)
-	if err == nil || !strings.Contains(err.Error(), "cairn adopt --release web") {
+	if err == nil || !strings.Contains(err.Error(), "cairn project import --release web") {
 		t.Fatalf("err %v", err)
 	}
 	if m := liveMarkers(fd.live); !slices.Contains(m, "$1=web") {
@@ -590,7 +590,7 @@ func TestAdoptReleaseWarnsAboutSessionNameMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `warning: project web will create a NEW tmux session "other" on cairn apply/up (the live session is named "web") — run cairn project archive web or cairn undo first`
+	want := `warning: project web will create a NEW tmux session "other" on cairn sync/up (the live session is named "web") — run cairn project archive web or cairn undo first`
 	if !strings.Contains(stderr, want) || strings.Contains(stdout+stderr, "name clash") {
 		t.Fatalf("stdout:\n%s\nstderr:\n%s", stdout, stderr)
 	}
@@ -618,7 +618,7 @@ func TestAdoptHistoryFailureWithStuckConfigWarns(t *testing.T) {
 	if m := liveMarkers(fd.live); !slices.Equal(m, apiOnly) {
 		t.Fatalf("markers %v", m)
 	}
-	if !strings.Contains(stderr, `warning: project mine will create a NEW tmux session "mine" on cairn apply/up (the live session is named "my proj")`) {
+	if !strings.Contains(stderr, `warning: project mine will create a NEW tmux session "mine" on cairn sync/up (the live session is named "my proj")`) {
 		t.Fatalf("stderr:\n%s", stderr)
 	}
 }

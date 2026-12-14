@@ -280,3 +280,4 @@ table.mini td:nth-child(3){width:60px}table.mini td:nth-child(4){width:70px}tabl
 .needs .nh:hover{color:var(--accent)}
 .glyphs{display:inline-flex;gap:8px;font-family:var(--mono);font-size:11px;letter-spacing:0}
 .spin.sm{width:8px;height:8px;border-width:1.5px}
+@media (max-width:1366px){table.mini td:nth-child(3){display:none}}

@@ -32,7 +32,7 @@ git clone <cairn repository> ~/src/cairn && cd ~/src/cairn
 go build -o ~/.local/bin/cairn ./cmd/cairn      # or: just build && just install (to /usr/local/bin, sudo)
 ```
 
-**Check:** `cairn version`, then `cairn doctor` (read-only; a missing optional part is a `warn`
+**Check:** `cairn --version`, then `cairn doctor` (read-only; a missing optional part is a `warn`
 or `skip`, not an error).
 **Undo:** `rm ~/.local/bin/cairn`.
 
@@ -40,7 +40,7 @@ or `skip`, not an error).
 
 cairn works with no config file at all. Two optional starts:
 
-- **Host values** (only if you will use the host module, step 8): `cairn init --host` writes
+- **Host values** (only if you will use the host module, step 8): `cairn system init --host` writes
   `~/.config/cairn/cairn.toml` with the detected hibernation swap. It never overwrites an existing
   file and applies nothing.
 - **Settings from an example profile** (`profiles/examples/` in the repository). Try the whole
@@ -54,7 +54,7 @@ cairn works with no config file at all. Two optional starts:
   ```
 
   Do not copy the example's `projects/`: step 3 creates your projects from your live sessions,
-  and an example project would show up in `cairn plan` and `cairn project ls`. If `init --host`
+  and an example project would show up in `cairn sync --plan` and `cairn project ls`. If `init --host`
   already wrote a `cairn.toml`, `cp -n` keeps it: merge the example's lines by hand.
 
 **Check:** `cairn config validate` prints `configuration ok`; `cairn config explain` lists every
@@ -64,39 +64,39 @@ key and the layer that set it.
 ## 3. Adopt your sessions, one at a time (live: tmux user options only)
 
 ```
-cairn capture --list                 # live sessions cairn does not manage
-cairn adopt api --dry-run            # the project config and the markers it would set
-cairn adopt api                      # writes projects/api.toml, sets @cairn_* options on the session
-cairn plan api                       # must print: nothing to do
+cairn project import --list                 # live sessions cairn does not manage
+cairn project import api --dry-run            # the project config and the markers it would set
+cairn project import api                      # writes projects/api.toml, sets @cairn_* options on the session
+cairn sync api --plan                       # must print: nothing to do
 ```
 
-`adopt` keeps every program running; nothing is renamed, moved, resized or restarted. It only
+`project import` keeps every program running; nothing is renamed, moved, resized or restarted. It only
 sets cairn's `@cairn_*` user options on the session, its windows and panes. Pass `--root DIR`
 when the guess (the directory most panes are in) is wrong, `--id` for another project id.
 A busy pane (an editor, a server) is recorded as a plain shell: after adopting, set its `run`
-and `role` with `cairn project edit api`, then `cairn plan api` shows the difference.
+and `role` with `cairn project edit api`, then `cairn sync api --plan` shows the difference.
 
 Do one session, live with it for a while, then the next. Sessions that exist only to hold one AI
 tool (`claude-api`, `codex-api`): do not adopt them; import their conversations instead (step 6).
 
-**Check:** `cairn plan <id>` prints `nothing to do`; `cairn project ls` shows the project
+**Check:** `cairn sync <id> --plan` prints `nothing to do`; `cairn project ls` shows the project
 `running`; `tmux ls | wc -l` is unchanged.
-**Undo:** `cairn adopt --release <id>` (removes the markers; programs untouched), then
+**Undo:** `cairn project import --release <id>` (removes the markers; programs untouched), then
 `cairn undo` (removes the saved config; `cairn history` shows which event it reverts).
 
 ## 4. The tmux service (live: systemd --user units)
 
-So the server survives logout and your projects come back after a reboot (`cairn up` rebuilds
+So the server survives logout and your projects come back after a reboot (`cairn sync` rebuilds
 the sessions from config; it never replays old processes):
 
 ```
-cairn tmux service install           # your default server; or --socket NAME for a separate one
-cairn tmux service status
+cairn system tmux service install           # your default server; or --socket NAME for a separate one
+cairn system tmux service status
 ```
 
 `install` writes and enables `cairn-tmux.service` and `cairn-up.service` in your user systemd;
 nothing starts until the next login. Then the unit adds one empty session, `cairn-base`, to the
-server (starting the server with your own `tmux.conf` if none runs) and `cairn up` creates the
+server (starting the server with your own `tmux.conf` if none runs) and `cairn sync` creates the
 sessions of active projects that are not running; running ones are left alone. On the default
 socket the unit never runs `kill-server`, but if it started the server itself, stopping the unit
 or logging out ends that server.
@@ -104,11 +104,11 @@ or logging out ends that server.
 Install it from your desktop session: the units then start after `graphical-session.target`, and
 the display variables (`WAYLAND_DISPLAY`, `DISPLAY`, ...) are copied into the tmux server, so the
 clipboard works in its panes (see the workspace guide). Units installed by an older cairn are
-fixed by running `cairn tmux service install --yes` again. Installed that way, the units start only with a desktop login: a login over SSH or a text console does not restore the workspaces, and re-running install from such a login switches them back to `default.target`.
+fixed by running `cairn system tmux service install --yes` again. Installed that way, the units start only with a desktop login: a login over SSH or a text console does not restore the workspaces, and re-running install from such a login switches them back to `default.target`.
 
-**Check:** `cairn tmux service status`; after the next login `tmux ls` shows `cairn-base`,
-`cairn plan` prints `nothing to do` and `cairn doctor workspace` is all `ok`.
-**Undo:** `cairn tmux service uninstall` (disables the units and removes exactly the files cairn
+**Check:** `cairn system tmux service status`; after the next login `tmux ls` shows `cairn-base`,
+`cairn sync --plan` prints `nothing to do` and `cairn doctor workspace` is all `ok`.
+**Undo:** `cairn system tmux service uninstall` (disables the units and removes exactly the files cairn
 recorded), then `tmux kill-session -t cairn-base` if you do not want the holder session.
 
 ### The web UI as a service (optional)
@@ -141,28 +141,28 @@ the hub, does `cairn config apply` write (**live**: it shows the plan and asks f
 **Check:** `cairn config status` shows adopted items `in-sync`; `cairn config diff` is empty.
 **Undo:** `cairn undo` (reverts the adopt event; the tool files were never changed).
 
-## 6. Your AI conversations: agents import (records only)
+## 6. Your AI conversations: agent import (records only)
 
 ```
-cairn agents doctor                  # which tools are installed and indexable
-cairn agents import --tool claude --dry-run
-cairn agents import --tool claude
-cairn agents import --tool codex --dry-run && cairn agents import --tool codex
-cairn agents import --tool agy --dry-run && cairn agents import --tool agy
-cairn agents find <words>            # search them; open one with: cairn agents resume <id>
+cairn agent doctor                  # which tools are installed and indexable
+cairn agent import --tool claude --dry-run
+cairn agent import --tool claude
+cairn agent import --tool codex --dry-run && cairn agent import --tool codex
+cairn agent import --tool agy --dry-run && cairn agent import --tool agy
+cairn agent find <words>            # search them; open one with: cairn agent open <id>
 ```
 
 `import` creates cairn records only, never touches transcripts or project files, and is safe to
 run again. A conversation whose directory lies inside a project root belongs to that project;
-`cairn agents resume <id>` opens it in a window of its own (`✻ <name>`) in that project's session. When a per-tool session
+`cairn agent open <id>` opens it in a window of its own (`✻ <name>`) in that project's session. When a per-tool session
 (`claude-api`) has nothing left you need, close it yourself.
 
 Project files made before conversations had windows of their own keep an `agents` window; move its
-conversations out with `cairn agents migrate-windows` (running tools keep running; see
+conversations out with `cairn agent migrate-windows` (running tools keep running; see
 `docs/guide/agents.md`).
 
-**Check:** `cairn agents ls` lists the imported conversations as `stopped`.
-**Undo:** `cairn agents rm <id>` per conversation (undoable; never pass `--native` or
+**Check:** `cairn agent ls` lists the imported conversations as `stopped`.
+**Undo:** `cairn agent rm <id>` per conversation (undoable; never pass `--native` or
 `--transcript`, those delete the tool's own data).
 
 ## 7. Replace popups and scripts, one key at a time (live: your tmux.conf)
@@ -174,11 +174,11 @@ while. Your old script stays on disk until you no longer want it.
 |---|---|---|
 | Alt-p: fzf project switcher script | the picker: home in filter mode, type, `Enter` switches | `bind -n M-p display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui --pick --popup"` |
 | Alt-n: open the project's note | Knowledge screen; inside Neovim, `:Cairn note` opens the note anchored to the current file (see `docs/guide/nvim.md`) | `bind -n M-n display-popup -E -w 85% -h 85% -d "#{pane_current_path}" "cairn ui --screen knowledge"` |
-| Alt-u / Alt-c / Alt-i: a session per AI tool and project, a tab per conversation | a new conversation in a window of its own (`✻ <name>`) in this project's session; the tool starts at once and the client switches to it | `bind -n M-u run-shell -b -c "#{pane_current_path}" "cairn agents new claude --client '#{client_name}' >/dev/null"` (same with `codex` on M-c, `agy` on M-i: the tool is `agy` in cairn, not `antigravity`) |
+| Alt-u / Alt-c / Alt-i: a session per AI tool and project, a tab per conversation | a new conversation in a window of its own (`✻ <name>`) in this project's session; the tool starts at once and the client switches to it | `bind -n M-u run-shell -b -c "#{pane_current_path}" "cairn agent new claude --client '#{client_name}' >/dev/null"` (same with `codex` on M-c, `agy` on M-i: the tool is `agy` in cairn, not `antigravity`) |
 | Neovim `<leader>tu` / `<leader>tc` / `<leader>ti`: a new conversation from the editor | `:Cairn agent claude` (`codex`, `agy`) from Neovim's directory, same result as Alt-u | in your Neovim config: `vim.keymap.set("n", "<leader>tu", "<cmd>Cairn agent claude<cr>")` (see `docs/guide/nvim.md`) |
-| Alt-f: cross-tool session picker script | Tasks screen, Conversations tab (`/` filters, `R` resumes); or `cairn agents find` | `bind -n M-f display-popup -E -w 90% -h 85% "cairn ui --screen tasks"` |
-| Alt-q: usage report script | `cairn agents usage` (tokens and estimated cost) and `cairn agents quota` (plan limits as the tool last wrote them; codex only, others show unknown) | `bind -n M-q display-popup -E -w 70% -h 60% "cairn agents usage --by project \| less -R"` |
-| status-right usage script | who is waiting or working | `set -g status-right "#(cairn status --tmux) "` |
+| Alt-f: cross-tool session picker script | Tasks screen, Conversations tab (`/` filters, `R` resumes); or `cairn agent find` | `bind -n M-f display-popup -E -w 90% -h 85% "cairn ui --screen tasks"` |
+| Alt-q: usage report script | `cairn agent usage` (tokens and estimated cost) and `cairn agent quota` (plan limits as the tool last wrote them; codex only, others show unknown) | `bind -n M-q display-popup -E -w 70% -h 60% "cairn agent usage --by project \| less -R"` |
+| status-right usage script | who is waiting or working, beside the script (keep it) | `set -g status-right "#(cairn status --tmux)   #(ai_usage_report.py --tmux-right '#{session_name}') "` (your line with the badge prepended) |
 | (none) | the whole terminal UI | the line `cairn ui --tmux-binding` prints |
 | Alt-g lazygit, Alt-t scratch shell, Alt-l pane to lnav, C-g pane history search, vim-tmux-navigator | no cairn equivalent | keep as they are |
 
@@ -212,7 +212,7 @@ cairn host disk-watch                # free space on each real filesystem
 cairn host backup init <name>        # after adding a [[host.backup.target]]: password and repository
 cairn host backup run                # what each target would back up
 cairn host backup verify             # the check and sample restore that would run
-cairn wip list                       # WIP snapshots of the current repository
+cairn wip ls                       # WIP snapshots of the current repository
 cairn wip restore <id>               # a snapshot into a new branch
 ```
 
@@ -241,7 +241,7 @@ that runs a save script; `tmux source-file ~/.tmux.conf`. Delete the scripts onl
 longer want them (they are in the backup).
 
 **Check:** reboot (or log out and in); `tmux ls` shows your projects and `cairn-base`,
-`cairn plan` prints `nothing to do`, `cairn doctor workspace` is all `ok`.
+`cairn sync --plan` prints `nothing to do`, `cairn doctor workspace` is all `ok`.
 **Undo:** `cp $B/tmux.conf ~/.tmux.conf`, copy the scripts back from `$B`, then
 `tmux source-file ~/.tmux.conf`. Note that the full uninstall below removes
 `~/.local/share/cairn`: move `$B` elsewhere first if you still want it.
@@ -255,8 +255,8 @@ In reverse order of what you did; each line is optional:
 # 8: cairn host uninstall
 # 7: cp ~/.tmux.conf.before-cairn ~/.tmux.conf && tmux source-file ~/.tmux.conf
 # 5: cairn config rm <item> for items cairn wrote; cairn config release <item> to keep the bytes
-# 4: cairn web service uninstall; cairn tmux service uninstall
-# 3: cairn adopt --release <id> for each project (sessions keep running)
+# 4: cairn web service uninstall; cairn system tmux service uninstall
+# 3: cairn project import --release <id> for each project (sessions keep running)
 rm -r ~/.config/cairn ~/.local/state/cairn ~/.local/share/cairn ~/.cache/cairn
 rm ~/.local/bin/cairn
 ```
@@ -266,3 +266,28 @@ cairn's state. There is no single `cairn uninstall` command yet.
 
 **Check:** `tmux ls` matches `~/tmux-sessions.before-cairn` (minus sessions you closed
 yourself); `systemctl --user list-unit-files 'cairn-*'` lists nothing; `cairn` is not found.
+
+## New verbs
+
+cairn's commands were renamed to a few daily verbs and singular nouns. Every old spelling still
+works as a hidden alias; run from a terminal it prints one line on stderr naming the new one
+(scripts, tmux bindings, hooks and `--json` output get no note). Update your scripts at your pace.
+
+| Old | New |
+|---|---|
+| `cairn up`, `cairn apply` | `cairn sync` |
+| `cairn plan` | `cairn sync --plan` |
+| `cairn adopt <session>` | `cairn project import <session>` |
+| `cairn capture <session>` (`--list`) | `cairn project import <session> --print` (`cairn project import --list`) |
+| `cairn capture <project> --write` | `cairn project import <project> --keep` |
+| `cairn agents …`, `agents jump`, `agents resume` | `cairn agent …`, `agent open` |
+| `cairn accounts …` | `cairn account …` |
+| `cairn knowledge …`, `cairn kb …` | `cairn note …` |
+| `cairn project resume` | `cairn project unarchive` |
+| `cairn wip list` | `cairn wip ls` |
+| `cairn event`, `nvim`, `tmux`, `init` | `cairn system event`, `system nvim`, `system tmux`, `system init` |
+| `cairn version` | `cairn --version` |
+
+`cairn --help` shows only the daily set (open, ui, web, status, undo, doctor, agent, account);
+`cairn agent --help` its eight daily verbs, `cairn agent more` the rest, and
+`cairn system --help` every other command.

@@ -40,8 +40,8 @@ doctor / accounts, `L` the Commands panel, `Ctrl-/` the preview. Right-click a r
 
 ## Actions from the browser
 
-Destructive actions (archive, clean, apply, up, undo) ask first, naming the items and showing the
-command; clean shows its proposal (`cairn agents clean` without `--yes`) before it archives
+Destructive actions (archive, clean, sync, undo) ask first, naming the items and showing the
+command; clean shows its proposal (`cairn agent clean` without `--yes`) before it archives
 anything. Commands that need a terminal reach your tmux instead, since the service has none:
 
 - open a project or resume a conversation switches the tmux client you used last to it;
@@ -52,12 +52,12 @@ With no tmux client attached they print what to run.
 
 ## Accounts
 
-The Accounts page lists every account per tool (`cairn accounts ls --json`): logged in or not,
+The Accounts page lists every account per tool (`cairn account ls --json`): logged in or not,
 conversations running on it, where it is the default. **Add account** runs
-`cairn accounts add <tool> <name> --no-login`, then `cairn accounts login <tool> <name>`, which
+`cairn account add <tool> <name> --no-login`, then `cairn account login <tool> <name>`, which
 opens the tool's login in a tmux window; the page shows "waiting for login…" until the account is
-logged in. **Account** on a project sets its default (`cairn accounts default <tool> <name>
---project <id>`); `a` on a conversation continues it on another account (`cairn agents switch`).
+logged in. **Account** on a project sets its default (`cairn account default <tool> <name>
+--project <id>`); `a` on a conversation continues it on another account (`cairn agent switch`).
 
 ## Theme
 

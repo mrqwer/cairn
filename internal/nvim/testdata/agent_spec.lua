@@ -1,16 +1,16 @@
 local cairn = require("cairn")
 cairn.setup()
 
--- :Cairn agent <tool> runs cairn agents new <tool> in Neovim's directory.
+-- :Cairn agent <tool> runs cairn agent new <tool> in Neovim's directory.
 local dir = T.tmp .. "/src/api"
 vim.fn.mkdir(dir, "p")
 vim.cmd.cd(dir)
-T.respond("agents new", "created agent claude-abc123 (01J, claude) in api, pane api/agent-01j/1\n")
+T.respond("agent new", "created agent claude-abc123 (01J, claude) in api, pane api/agent-01j/1\n")
 vim.cmd("Cairn agent claude")
 T.wait(function()
-  return #T.calls_of("agents", "new") == 1
+  return #T.calls_of("agent", "new") == 1
 end, "agents new")
-T.eq({ "agents", "new", "--", "claude" }, T.calls_of("agents", "new")[1], "argv")
+T.eq({ "agent", "new", "--", "claude" }, T.calls_of("agent", "new")[1], "argv")
 T.wait(function()
   return #T.notes == 1
 end, "notified")
@@ -22,7 +22,7 @@ T.eq(dir, vim.fn.resolve(T.read(T.fake .. "/cwd") and vim.trim(T.read(T.fake .. 
 -- timeout.
 T.notes = {}
 cairn.setup({ timeout = 100 })
-T.respond("agents new", "created agent codex-def456\n", nil, nil, 0.4)
+T.respond("agent new", "created agent codex-def456\n", nil, nil, 0.4)
 vim.cmd("Cairn agent codex")
 T.wait(function()
   return #T.notes == 1

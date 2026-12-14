@@ -20,13 +20,13 @@ func TestDoctorVerdictWord(t *testing.T) {
 	for i, c := range cases {
 		var rs []view.DoctorResult
 		for _, st := range c.statuses {
-			rs = append(rs, view.DoctorResult{ID: "workspace.x", Title: "X", Status: st, Fix: "cairn up"})
+			rs = append(rs, view.DoctorResult{ID: "workspace.x", Title: "X", Status: st, Fix: "cairn sync"})
 		}
 		s := load(t, &viewtest.Fake{DoctorRes: rs}, view.ScreenDoctor, view.Params{Fetch: true})
 		if s.Header == nil || *s.Header != c.want {
 			t.Errorf("case %d: header %+v", i, s.Header)
 		}
-		if len(s.Rows) != len(rs) || s.Rows[0].Sub != "fix: cairn up" {
+		if len(s.Rows) != len(rs) || s.Rows[0].Sub != "fix: cairn sync" {
 			t.Errorf("case %d: rows %+v", i, s.Rows)
 		}
 	}

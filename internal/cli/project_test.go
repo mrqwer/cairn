@@ -189,7 +189,7 @@ func TestProjectArchiveRmUndoChain(t *testing.T) {
 	}
 
 	out = mustRun(t, "", "undo")
-	if !strings.Contains(out, "Run: cairn apply") {
+	if !strings.Contains(out, "Run: cairn sync") {
 		t.Fatalf("undo output:\n%s", out)
 	}
 	if got, _ := os.ReadFile(path); string(got) != string(data) {
@@ -239,7 +239,7 @@ func TestUndoConflictSuggestsRestore(t *testing.T) {
 
 	id := histEvents(t)[0].ID
 	out = mustRun(t, "", "history", "restore", id)
-	if !strings.Contains(out, "Run: cairn apply") {
+	if !strings.Contains(out, "Run: cairn sync") {
 		t.Fatalf("restore:\n%s", out)
 	}
 	if got, _ := os.ReadFile(path); !strings.Contains(string(got), `id = "demo"`) {

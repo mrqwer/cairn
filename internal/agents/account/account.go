@@ -339,13 +339,13 @@ func Check(a adapter.Adapter, home, name, dir string) []agentsdoctor.Finding {
 	fi, err := os.Lstat(dir)
 	if err != nil || !fi.IsDir() {
 		return []agentsdoctor.Finding{f("account-dir", agentsdoctor.LevelWarn,
-			dir+" is missing; it is made on the next launch (then log in: cairn accounts login "+a.Name+" "+name+")")}
+			dir+" is missing; it is made on the next launch (then log in: cairn account login "+a.Name+" "+name+")")}
 	}
 	out := []agentsdoctor.Finding{f("account-dir", agentsdoctor.LevelOK, dir)}
 	if LoggedIn(a, dir) {
 		out = append(out, f("account-login", agentsdoctor.LevelOK, "logged in"))
 	} else {
-		out = append(out, f("account-login", agentsdoctor.LevelWarn, "not logged in: cairn accounts login "+a.Name+" "+name))
+		out = append(out, f("account-login", agentsdoctor.LevelWarn, "not logged in: cairn account login "+a.Name+" "+name))
 	}
 	base := Base(a, home)
 	names, err := sharedNames(a, base)
@@ -360,7 +360,7 @@ func Check(a adapter.Adapter, home, name, dir string) []agentsdoctor.Finding {
 	}
 	if len(missing) > 0 {
 		out = append(out, f("account-links", agentsdoctor.LevelWarn, "not linked: "+strings.Join(missing, ", ")+
-			" (cairn accounts ls links them; so does the next launch)"))
+			" (cairn account ls links them; so does the next launch)"))
 	} else {
 		out = append(out, f("account-links", agentsdoctor.LevelOK, fmt.Sprintf("%d entries of %s linked", len(names), base)))
 	}
