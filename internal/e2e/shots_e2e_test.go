@@ -22,11 +22,12 @@ import (
 )
 
 // TestWebShots renders the app in headless chromium for the visual review
-// (CAIRN_WEB_SHOTS=<dir>; skipped otherwise): home, a project, the
-// conversations with a selection, a confirm dialog, the command panel
-// with a finished and a running command, the accounts, the help, the
-// empty state, at 1440×900, 1920×1080 and 1280×720. It also checks the
-// first load of ~300 conversations stays fast.
+// (CAIRN_WEB_SHOTS=<dir>; skipped otherwise): home (and its compact
+// rows), a project, the conversations with a selection, a confirm dialog,
+// the command panel with a running, a finished and a failed command, the
+// accounts and their add dialog, the palette, the help, the empty state,
+// each at 1280×720, 1440×900 and 1920×1080. It also checks the first load
+// of ~300 conversations stays fast.
 func TestWebShots(t *testing.T) {
 	out := os.Getenv("CAIRN_WEB_SHOTS")
 	if out == "" {
@@ -109,6 +110,14 @@ func TestWebShots(t *testing.T) {
 		c.eval(`location.hash = ` + jsString(hash) + `; "ok"`)
 		time.Sleep(300 * time.Millisecond)
 	}
+	// shots takes name at the three sizes, then goes back to 1440×900.
+	shots := func(name string) {
+		for _, wh := range [][2]int{{1280, 720}, {1440, 900}, {1920, 1080}} {
+			size(wh[0], wh[1])
+			shot(fmt.Sprintf("%s-%dx%d", name, wh[0], wh[1]))
+		}
+		size(1440, 900)
+	}
 	ready := `!!document.querySelector('.app') && !document.querySelector('.skel') && document.querySelectorAll('tbody tr').length > 0`
 	size(1440, 900)
 	start := time.Now()
@@ -118,26 +127,24 @@ func TestWebShots(t *testing.T) {
 	var timing string
 	timing = c.eval(`JSON.stringify(performance.getEntriesByType('paint').map(p => [p.name, Math.round(p.startTime)]))`)
 	t.Logf("paint: %s", timing)
-	shot("home-1440x900")
-	size(1920, 1080)
-	shot("home-1920x1080")
-	size(1280, 720)
-	shot("home-1280x720")
-	size(1440, 900)
+	shots("home")
+	// The compact rows: the top bar's toggle, remembered across a reload.
+	c.eval(`document.querySelector('.top .density').click(); "ok"`)
+	c.call("Page.reload", nil)
+	c.waitEval("the compact home", ready+` && document.documentElement.dataset.density === 'compact'`)
+	shots("home-compact")
+	c.eval(`document.querySelector('.top .density').click(); "ok"`)
 
 	nav("#/project/gateway")
 	c.waitEval("the project", `document.body.textContent.includes('Следующий шаг')`)
-	shot("project-1440x900")
+	shots("project")
 
 	nav("#/conversations/all")
 	c.waitEval("the conversations", ready)
 	ids := c.eval(`[...document.querySelectorAll('tbody tr[data-key^="c:"]')].slice(1,4).map(r => r.dataset.key.slice(2)).join(',')`)
 	nav("#/conversations/all?sel=" + ids)
 	c.waitEval("the selection", `document.querySelectorAll('tbody tr.picked').length === 3`)
-	shot("conversations-selection-1440x900")
-	size(1280, 720)
-	shot("conversations-selection-1280x720")
-	size(1440, 900)
+	shots("conversations-selection")
 	// A job this tab did not start on the selection (doctor, g d) leaves
 	// the selection alone.
 	for _, k := range []string{"g", "d"} {
@@ -159,7 +166,7 @@ func TestWebShots(t *testing.T) {
 	c.waitEval("the blank page", `location.href === "about:blank"`)
 	c.call("Page.navigate", map[string]any{"url": base + "/#/conversations/all?sel=" + ids + "&do=agents.archive"})
 	c.waitEval("the question from a fresh page", `!!document.querySelector('.modal') && document.querySelectorAll('tbody tr.picked').length === 3 && document.querySelector('.modal header').textContent.includes('3 conversations')`)
-	shot("confirm-archive-1440x900")
+	shots("confirm-archive")
 	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
 	if n := c.eval(`String([...document.querySelectorAll('.task')].filter(r => r.textContent.includes(' agent archive ') && !r.textContent.includes('not run')).length)`); n != "0" {
 		t.Fatalf("the link ran without the question: %s", n)
@@ -177,30 +184,50 @@ func TestWebShots(t *testing.T) {
 	c.eval(`document.querySelector('.modal footer .primary').click(); "ok"`)
 	c.waitEval("sync running", `document.querySelectorAll('.task.running').length > 0`)
 	time.Sleep(1200 * time.Millisecond)
-	shot("tasks-running-and-done-1440x900")
+	shots("tasks-running-and-done")
 	lock()
 	c.waitEval("sync to end", `document.querySelectorAll('.task.running').length === 0`)
-	c.eval(`document.querySelector('.task.done') && document.querySelector('.task.done').click(); "ok"`)
-	shot("tasks-output-1440x900")
+	// A command that fails: the DevLog note of a project that has none
+	// (cairn open accounting --note exits 1 and names the fix).
+	nav("#/project/accounting")
+	c.waitEval("the accounting project", `[...document.querySelectorAll(".head .btn")].some(b => b.textContent.startsWith("Plan"))`)
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'N', bubbles: true})); "ok"`)
+	c.waitEval("the failed command", `[...document.querySelectorAll('.task.done')].some(r => r.textContent.includes(' open accounting --note'))`)
+	c.eval(`[...document.querySelectorAll('.task.done')].find(r => r.textContent.includes(' open accounting --note')).click(); "ok"`)
+	nav("#/")
+	time.Sleep(800 * time.Millisecond)
+	shots("tasks-output")
+	c.eval(`document.querySelectorAll('.toast').forEach(t => t.remove()); "ok"`)
+	nav("#/")
 
 	nav("#/accounts")
 	c.waitEval("the accounts", `document.body.innerText.includes('work')`)
-	shot("accounts-1440x900")
+	shots("accounts")
 	c.eval(`[...document.querySelectorAll('.head .btn')].find(b => b.textContent.startsWith('Add account')).click(); "ok"`)
 	c.waitEval("the account form", `!!document.querySelector('.modal .form')`)
-	shot("accounts-add-1440x900")
+	shots("accounts-add")
 	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
 
 	nav("#/")
 	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: '?', bubbles: true})); "ok"`)
 	c.waitEval("the help", `!!document.querySelector('.modal')`)
-	shot("help-1440x900")
+	shots("help")
 	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
 
 	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: ':', bubbles: true})); "ok"`)
 	c.waitEval("the palette", `!!document.querySelector('.modal')`)
-	shot("palette-1440x900")
+	shots("palette")
 	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
+
+	// The context menu of a conversation row.
+	nav("#/conversations/all")
+	c.waitEval("the conversations again", ready)
+	c.eval(`(() => { const r = document.querySelectorAll('tbody tr[data-key^="c:"]')[2].getBoundingClientRect();
+		document.querySelectorAll('tbody tr[data-key^="c:"]')[2].dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, clientX: r.left + 260, clientY: r.top + 20})); return "ok" })()`)
+	c.waitEval("the menu", `!!document.querySelector('.menu')`)
+	shot("menu-1440x900")
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
+	c.waitEval("the menu to close", `!document.querySelector('.menu')`)
 
 	// Two keys in a row on a selection: the second waits for the first
 	// (no "busy"), both run, and the selection ends once they succeed.
@@ -229,7 +256,7 @@ func TestWebShots(t *testing.T) {
 	eline, _ := bufio.NewReader(eout).ReadString('\n')
 	c.call("Page.navigate", map[string]any{"url": tokenURL(t, esrv.Env, empty.home, strings.TrimSpace(eline))})
 	c.waitEval("the empty app", `!!document.querySelector('.app') && !document.querySelector('.skel') && !!document.querySelector('.empty')`)
-	shot("empty-1440x900")
+	shots("empty")
 	assertDefaultUntouched(t, before, hadDefault)
 }
 
