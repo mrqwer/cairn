@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"bufio"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -21,13 +22,20 @@ import (
 	"github.com/mrqwer/cairn/internal/fsx"
 )
 
+// layoutAudit is the JS that lists what looks crooked on the page.
+//
+//go:embed testdata/layout_audit.js
+var layoutAudit string
+
 // TestWebShots renders the app in headless chromium for the visual review
 // (CAIRN_WEB_SHOTS=<dir>; skipped otherwise): home (and its compact
 // rows), a project, the conversations with a selection, a confirm dialog,
 // the command panel with a running, a finished and a failed command, the
 // accounts and their add dialog, the palette, the help, the empty state,
-// each at 1280×720, 1440×900 and 1920×1080. It also checks the first load
-// of ~300 conversations stays fast.
+// each at 1280×720, 1440×900 and 1920×1080. Each shot is audited
+// (testdata/layout_audit.js): content spilling out of its box without an
+// ellipsis, overlapping siblings, colours off the palette fail the test.
+// It also checks the first load of ~300 conversations stays fast.
 func TestWebShots(t *testing.T) {
 	out := os.Getenv("CAIRN_WEB_SHOTS")
 	if out == "" {
@@ -92,8 +100,16 @@ func TestWebShots(t *testing.T) {
 	size := func(w, h int) {
 		c.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": w, "height": h, "deviceScaleFactor": 1, "mobile": false})
 	}
+	var crooked []string
 	shot := func(name string) {
 		time.Sleep(400 * time.Millisecond) // transitions settle
+		var found []string
+		if err := json.Unmarshal([]byte(c.eval(layoutAudit)), &found); err != nil {
+			t.Fatalf("%s: the layout audit: %v", name, err)
+		}
+		for _, f := range found {
+			crooked = append(crooked, name+": "+f)
+		}
 		var r struct {
 			Data string `json:"data"`
 		}
@@ -127,6 +143,16 @@ func TestWebShots(t *testing.T) {
 	var timing string
 	timing = c.eval(`JSON.stringify(performance.getEntriesByType('paint').map(p => [p.name, Math.round(p.startTime)]))`)
 	t.Logf("paint: %s", timing)
+	// The audit sees what it must: a purple text, a box its text spills
+	// out of, two boxes on each other.
+	c.eval(`(() => { const d = document.createElement('div'); d.id = 'bad'; d.style.cssText = 'position:fixed;left:0;top:0;z-index:99';
+		const a = document.createElement('div'); a.style.cssText = 'color:#c4a7e7;width:40px;white-space:nowrap'; a.textContent = 'a long purple line';
+		const b = document.createElement('div'); b.style.cssText = 'height:20px;margin-top:-10px;width:40px'; b.textContent = 'x';
+		d.append(a, b); document.body.append(d); return "ok" })()`)
+	if got := c.eval(layoutAudit); !strings.Contains(got, "off-palette color") || !strings.Contains(got, "spills sideways") || !strings.Contains(got, "overlaps") {
+		t.Fatalf("the layout audit misses planted faults: %s", got)
+	}
+	c.eval(`document.getElementById('bad').remove(); "ok"`)
 	shots("home")
 	// The compact rows: the top bar's toggle, remembered across a reload.
 	c.eval(`document.querySelector('.top .density').click(); "ok"`)
@@ -258,6 +284,10 @@ func TestWebShots(t *testing.T) {
 	c.waitEval("the empty app", `!!document.querySelector('.app') && !document.querySelector('.skel') && !!document.querySelector('.empty')`)
 	shots("empty")
 	assertDefaultUntouched(t, before, hadDefault)
+	if len(crooked) > 0 {
+		_ = os.WriteFile(filepath.Join(out, "audit.txt"), []byte(strings.Join(crooked, "\n")+"\n"), 0o644)
+		t.Errorf("the layout audit found %d crooked spots:\n%s", len(crooked), strings.Join(crooked, "\n"))
+	}
 }
 
 func jsString(s string) string { b, _ := json.Marshal(s); return string(b) }
