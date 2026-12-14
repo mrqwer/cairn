@@ -620,7 +620,7 @@ func attachLine(socket, session string) string {
 }
 
 func newWsStatusCmd() *cobra.Command {
-	var asJSON, forTmux bool
+	var asJSON, forTmux, withUsage bool
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show the live state of every active project and agent conversation",
@@ -629,7 +629,7 @@ func newWsStatusCmd() *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if forTmux {
-				printStatusTmux(cmd.OutOrStdout(), cmd.ErrOrStderr())
+				printStatusTmux(cmd.OutOrStdout(), cmd.ErrOrStderr(), withUsage)
 				return nil
 			}
 			r, err := prepareRead(cmd)
@@ -682,5 +682,6 @@ func newWsStatusCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
 	cmd.Flags().BoolVar(&forTmux, "tmux", false, "print only \"● waiting ◐ working\" in tmux colours for a status line (empty when quiet; records only, fast)")
+	cmd.Flags().BoolVar(&withUsage, "usage", false, "with --tmux: add the fullest plan window of any account (\"claude@work 92%\", from the usage cache)")
 	return cmd
 }

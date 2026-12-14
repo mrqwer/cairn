@@ -20,6 +20,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/agents/task"
+	"github.com/mrqwer/cairn/internal/agents/usage"
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/confighub"
 	"github.com/mrqwer/cairn/internal/detect"
@@ -28,6 +29,7 @@ import (
 	"github.com/mrqwer/cairn/internal/plan"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/workspace"
+	"github.com/mrqwer/cairn/internal/xdg"
 )
 
 // The JSON golden corpus (U0 gate): every --json output of the CLI, captured
@@ -328,6 +330,22 @@ func jsonCases() []jsonCase {
 		{name: "host_backup_run", args: []string{"host", "backup", "run", "--json"}},
 		{name: "wip_ls", args: []string{"wip", "ls", "--all", "--json"}},
 		{name: "account_ls", args: []string{"account", "ls", "--json"}},
+		{name: "account_usage", args: []string{"account", "usage", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			// An old cache: shown as it is, a refresh asked (not run here).
+			old := usageSpawn
+			t.Cleanup(func() { usageSpawn = old })
+			usageSpawn = func() {}
+			at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+			r := usage.Report{UpdatedAt: at, Accounts: []usage.Account{
+				{Tool: "claude", Name: "main", Email: "me@example.com", Plan: "max", State: usage.StateOK, FetchedAt: at, TokensToday: 1200, Tokens7d: 9000,
+					Windows: []usage.Window{{Label: "5h", Percent: 92, ResetsAt: at.Add(2 * time.Hour)}, {Label: "7d", Percent: 40}}},
+				{Tool: "codex", Name: "main", State: usage.StateExpired, Note: "login expired — cairn account login codex main", Windows: []usage.Window{}},
+			}}
+			if err := usage.Save(xdg.Dirs{State: filepath.Join(f.dir, "state/cairn")}, r); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{name: "project_ls", args: []string{"project", "ls", "--all", "--json"}},
 		{name: "project_which", args: []string{"project", "which", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()

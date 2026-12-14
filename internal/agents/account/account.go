@@ -2,8 +2,10 @@
 // accounts §4): an account is a directory passed to the tool in its
 // config-dir variable, holding the tool's private login entries and a
 // symlink to every other top-level entry of the tool's base dir, so history
-// and settings are shared. cairn never opens a private file: it only checks
-// whether one exists. The one exception is the adapter's account.copy.
+// and settings are shared. This package never opens a private file: it
+// only checks whether one exists. The one exception is the adapter's
+// account.copy (package usage reads a login in-process for the plan
+// limits).
 package account
 
 import (

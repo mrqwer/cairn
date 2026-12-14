@@ -29,6 +29,12 @@ type Adapter struct {
 	// "" (the tool exposes none) or "codex-rollout@1" (the rate limits
 	// codex writes into its newest session file).
 	Quota string `toml:"quota"`
+	// Limits is where cairn account usage asks for the plan limits of each
+	// account: "" (none), "claude-oauth@1" (the endpoint the tool's /usage
+	// asks, with the account's token), "codex-app-server@1" (the tool's
+	// app-server on the account) or "agy-language-server@1" (the local API
+	// of the running tool).
+	Limits string `toml:"limits"`
 	// RiskyFlags are arguments that skip the tool's permission checks or
 	// sandbox, as "--flag", "--flag value", "-f value" or "-c key=value"
 	// (matched in every spelling); a profile or command using one needs

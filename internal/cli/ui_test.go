@@ -81,7 +81,8 @@ func TestUITmuxBindingLine(t *testing.T) {
 		t.Fatalf("%v %s", err, errOut)
 	}
 	want := `bind-key C display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui --popup"` + "\n" +
-		`bind-key -n M-p display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui --pick --popup"` + "\n"
+		`bind-key -n M-p display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui --pick --popup"` + "\n" +
+		`bind-key -n M-q display-popup -E -w 84 -h 80% "cairn account usage --popup"` + "\n"
 	if out != want {
 		t.Fatalf("got %q\nwant %q", out, want)
 	}
