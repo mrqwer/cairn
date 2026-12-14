@@ -88,6 +88,11 @@ logged in. **Account** on a project sets its default (`cairn account default <to
 Dark by default, in the owner palette. `ui.web.theme = "auto"` follows the browser's light / dark
 preference.
 
+The top bar holds the filter and icon buttons (each with a tooltip naming its key): row density,
+the preview (`Ctrl-/`), the Commands panel (`L`), the palette (`:`) and the keys (`?`). Rows are
+comfortable (44 px) by default; the density button switches to compact (32 px) and the browser
+remembers the choice. Drag the top edge of the Commands panel to resize it.
+
 ## Security
 
 Loopback only; a token per launch (or the kept one); actions need the page's own origin, a

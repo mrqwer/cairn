@@ -28,42 +28,155 @@ function h(tag, props, ...kids) {
   }
   return el;
 }
+// The icon set: one 24 px grid, 1.75 stroke, round caps (hand-drawn for
+// cairn). Sizes come from the CSS (.ic: 20 px; 24 in the top bar and the
+// rail, 16 in tables). Tool marks are generic shapes, not vendor logos.
 const ICONS = {
-  mark: 'M8 1 15 13H1z',
-  home: 'M2 7 8 2l6 5v7H10V10H6v4H2z',
-  chat: 'M2 3h12v8H6l-3 3v-3H2z',
-  folder: 'M1 3h5l1 2h8v8H1z',
-  search: 'M7 2a5 5 0 1 0 0 10A5 5 0 0 0 7 2zm3.5 8.5L15 15',
-  term: 'M2 3h12v10H2zM4 6l2 2-2 2M8 10h4',
-  play: 'M5 3v10l8-5z',
-  plus: 'M8 3v10M3 8h10',
-  note: 'M3 2h7l3 3v9H3zM10 2v3h3M5 8h6M5 11h6',
-  list: 'M2 4h12M2 8h12M2 12h12',
-  history: 'M8 2a6 6 0 1 0 6 6M8 5v3l2 2M2 2v4h4',
-  pulse: 'M1 8h3l2-5 3 10 2-5h4',
-  archive: 'M1 3h14v3H1zM2 6h12v8H2zM6 9h4',
-  star: 'M8 1.5 10 6l4.5.4-3.4 3 1 4.6L8 11.6 3.9 14l1-4.6-3.4-3L6 6z',
-  copy: 'M5 5h8v9H5zM3 11V2h8',
-  chevron: 'M6 3l5 5-5 5',
-  help: 'M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zM6 6a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5M8 11.5v.5',
-  cmd: 'M6 6V4.5A1.5 1.5 0 1 0 4.5 6H11.5A1.5 1.5 0 1 0 10 4.5V11.5A1.5 1.5 0 1 0 11.5 10H4.5A1.5 1.5 0 1 0 6 11.5Z',
-  key: 'M10 2a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM7 9l-5 5M4 12l2 2M11 6h.01',
-  user: 'M8 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM2.5 14c.8-2.8 3-4 5.5-4s4.7 1.2 5.5 4',
+  home: 'M3.5 10.5 12 3.5l8.5 7V19a1.5 1.5 0 0 1-1.5 1.5h-4.5v-6h-5v6H5A1.5 1.5 0 0 1 3.5 19z',
+  chat: 'M20.5 11.5a8 8 0 0 1-11.7 7.1L4 20l1.4-4.5a8 8 0 1 1 15.1-4zM8.5 11.5h.01M12.5 11.5h.01M16.5 11.5h.01',
+  folder: 'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z',
+  folderPlus: 'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5zM12 11v6M9 14h6',
+  move: 'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5zM8.5 14h7M13 11.5l2.5 2.5-2.5 2.5',
+  users: 'M15.5 20v-1.5a3.5 3.5 0 0 0-3.5-3.5H7a3.5 3.5 0 0 0-3.5 3.5V20M9.5 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM20.5 20v-1.5a3.5 3.5 0 0 0-2.6-3.4M15.5 4.6a3.5 3.5 0 0 1 0 6.8',
+  user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5c.9-3.4 3.9-5.5 7.5-5.5s6.6 2.1 7.5 5.5',
+  history: 'M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5M3.5 4v4.5H8M12 7.5V12l3 2',
+  pulse: 'M2.5 12h4l2.5-6.5 5 13 2.5-6.5h5',
+  layers: 'M12 3.5 2.5 8.25 12 13l9.5-4.75zM2.5 12.25 12 17l9.5-4.75M2.5 16.25 12 21l9.5-4.75',
+  search: 'M10.5 17.5a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20.5 20.5l-5-5',
+  cmd: 'M9 9V6.75A2.25 2.25 0 1 0 6.75 9h10.5A2.25 2.25 0 1 0 15 6.75v10.5A2.25 2.25 0 1 0 17.25 15H6.75A2.25 2.25 0 1 0 9 17.25z',
+  help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.6 9.3a2.5 2.5 0 0 1 4.9.7c0 1.7-2.5 2.2-2.5 3.8M12 17h.01',
+  play: 'M7.5 4.8v14.4a.8.8 0 0 0 1.2.7l11.3-7.2a.8.8 0 0 0 0-1.4L8.7 4.1a.8.8 0 0 0-1.2.7z',
+  plus: 'M12 5v14M5 12h14',
+  note: 'M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8zM14 3v5h5M8.5 13h7M8.5 17h5',
+  plan: 'M9 5H6.5A1.5 1.5 0 0 0 5 6.5v13A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-13A1.5 1.5 0 0 0 17.5 5H15M9 3.5h6v3H9zM8.5 12l1.5 1.5 2.5-2.5M14 12.5h2M8.5 17h7.5',
+  apply: 'M4 17.5l6-5.5-6-5.5M12 19h8',
+  term: 'M4.5 4h15A1.5 1.5 0 0 1 21 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5v-13A1.5 1.5 0 0 1 4.5 4zM7 9l3 3-3 3M12.5 15h4.5',
+  sync: 'M20 11a8 8 0 0 0-14.3-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.3l1.7-1.8M20 20v-4.5h-4.5',
+  archive: 'M3.5 4h17v4h-17zM5 8v10.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V8M10 12h4',
+  unarchive: 'M3.5 4h17v4h-17zM5 8v10.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V8M12 17v-5.5M9.5 14 12 11.5l2.5 2.5',
+  star: 'M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.8L12 16.9l-5.25 2.7 1-5.8L3.5 9.7l5.9-.9z',
+  flag: 'M5 21V4.5M5 4.5h11.5l-2.25 4 2.25 4H5',
+  copy: 'M9.5 9h9A1.5 1.5 0 0 1 20 10.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 8 19.5v-9A1.5 1.5 0 0 1 9.5 9zM16 9V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  x: 'M6.5 6.5l11 11M17.5 6.5l-11 11',
+  chevR: 'M9.5 5.5 16 12l-6.5 6.5',
+  chevD: 'M5.5 9.5 12 16l6.5-6.5',
+  chevU: 'M5.5 14.5 12 8l6.5 6.5',
+  alert: 'M10.3 4.3 2.8 17.5A2 2 0 0 0 4.5 20.5h15a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0zM12 9.5v4M12 17h.01',
+  info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5.5M12 7.5h.01',
+  okc: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12.5l2.75 2.75L16 10',
+  xc: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.5 2',
+  dash: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12h7',
+  eye: 'M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  branch: 'M6.5 4v11M6.5 20.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17.5 8.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17.5 8.5c0 4.5-4 6-10.5 7.4',
+  win: 'M4.5 4h15A1.5 1.5 0 0 1 21 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5v-13A1.5 1.5 0 0 1 4.5 4zM3 8.5h18M6.5 6.25h.01M9 6.25h.01',
+  key: 'M7.5 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM11.5 12H21M17.5 12v3.5M20.5 12v2.5',
+  login: 'M10 17l5-5-5-5M15 12H3.5M14.5 3.5h4A1.5 1.5 0 0 1 20 5v14a1.5 1.5 0 0 1-1.5 1.5h-4',
+  pencil: 'M15.5 4.5a2.1 2.1 0 0 1 3 3L8 18l-4 1.5L5.5 15.5z',
+  sliders: 'M4 6.5h9M17 6.5h3M4 12h3M11 12h9M4 17.5h11M19 17.5h1M15 4.5v4M9 10v4M17 15.5v4',
+  undo: 'M9 14.5 4 9.5l5-5M4 9.5h10.5a5.5 5.5 0 0 1 0 11H11',
+  stop: 'M7 6h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z',
+  clean: 'M19.5 20.5h-10L4.6 15.6a1.5 1.5 0 0 1 0-2.1L13.4 4.7a1.5 1.5 0 0 1 2.1 0l4.9 4.9a1.5 1.5 0 0 1 0 2.1L11.5 20.5M8 11l6 6',
+  bell: 'M6 16.5V11a6 6 0 1 1 12 0v5.5l1.5 2h-15zM10 21a2.2 2.2 0 0 0 4 0',
+  pause: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM10 9v6M14 9v6',
+  off: 'M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16z',
+  target: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM12 12.5a.5.5 0 1 0 0-1 .5.5 0 0 0 0 1z',
+  rows: 'M5 4h14a1.5 1.5 0 0 1 1.5 1.5v4A1.5 1.5 0 0 1 19 11H5a1.5 1.5 0 0 1-1.5-1.5v-4A1.5 1.5 0 0 1 5 4zM5 13h14a1.5 1.5 0 0 1 1.5 1.5v4A1.5 1.5 0 0 1 19 20H5a1.5 1.5 0 0 1-1.5-1.5v-4A1.5 1.5 0 0 1 5 13z',
+  rowsTight: 'M5 3.5h14a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1zM5 10.5h14a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-1a1 1 0 0 1 1-1zM5 15.5h14a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z',
+  panel: 'M4.5 4h15A1.5 1.5 0 0 1 21 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5v-13A1.5 1.5 0 0 1 4.5 4zM14.5 4v16',
+  link: 'M14 4h6v6M20 4l-9 9M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10',
+  // tools: claude a four-point sparkle, codex a pair of brackets with a
+  // slash, agy a lift (two chevrons up); any other tool a small robot.
+  claude: 'M12 2.5c.7 4.9 4.6 8.8 9.5 9.5-4.9.7-8.8 4.6-9.5 9.5-.7-4.9-4.6-8.8-9.5-9.5 4.9-.7 8.8-4.6 9.5-9.5z',
+  codex: 'M8 7 3.5 12 8 17M16 7l4.5 5-4.5 5M13.5 4.5l-3 15',
+  agy: 'M5.5 12.5 12 6l6.5 6.5M5.5 19 12 12.5l6.5 6.5',
+  bot: 'M6 8.5h12a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18v-8A1.5 1.5 0 0 1 6 8.5zM12 8.5V5M12 5h.01M9.5 13.5v1M14.5 13.5v1',
 };
-function icon(name) {
+// icon is an inline SVG of the set; cls adds classes (sm, lg, a tone).
+function icon(name, cls) {
   const s = document.createElementNS(SVGNS, 'svg');
-  s.setAttribute('viewBox', '0 0 16 16');
+  s.setAttribute('viewBox', '0 0 24 24');
   s.setAttribute('aria-hidden', 'true');
+  s.setAttribute('focusable', 'false');
+  s.setAttribute('class', 'ic' + (cls ? ' ' + cls : ''));
   const p = document.createElementNS(SVGNS, 'path');
-  p.setAttribute('d', ICONS[name] || '');
-  p.setAttribute('fill', name === 'mark' || name === 'play' || name === 'star' ? 'currentColor' : 'none');
-  p.setAttribute('stroke', 'currentColor');
-  p.setAttribute('stroke-width', '1.4');
-  p.setAttribute('stroke-linejoin', 'round');
-  p.setAttribute('stroke-linecap', 'round');
+  p.setAttribute('d', ICONS[name] || ICONS.dash);
   s.append(p);
   return s;
 }
+// mark is cairn's own mark: three stacked stones.
+function mark() {
+  const s = document.createElementNS(SVGNS, 'svg');
+  s.setAttribute('viewBox', '0 0 32 32');
+  s.setAttribute('aria-hidden', 'true');
+  s.setAttribute('class', 'mark');
+  for (const [cy, rx, ry, op] of [[25.5, 12, 4.5, 1], [16.5, 8.5, 3.8, 0.78], [8.8, 5, 3.2, 0.56]]) {
+    const e = document.createElementNS(SVGNS, 'ellipse');
+    e.setAttribute('cx', '16');
+    e.setAttribute('cy', String(cy));
+    e.setAttribute('rx', String(rx));
+    e.setAttribute('ry', String(ry));
+    e.setAttribute('opacity', String(op));
+    s.append(e);
+  }
+  return s;
+}
+const TOOL_ICON = { claude: 'claude', codex: 'codex', agy: 'agy', antigravity: 'agy' };
+// toolMark is a tool's mark (an icon with the tool's own colour) and,
+// unless bare, its name.
+function toolMark(tool, bare) {
+  const ic = icon(TOOL_ICON[tool] || 'bot', 'tool t-' + (TOOL_ICON[tool] || 'other'));
+  return bare ? h('span', { class: 'tm', 'data-tip': tool }, ic) : h('span', { class: 'tm' }, ic, h('span', {}, tool));
+}
+// The conversation states: an icon and a tone each (spec: shown with a
+// coloured pill plus an icon, never only a glyph).
+const STATE_ICON = { waiting: 'bell', idle: 'pause', stopped: 'off' };
+function stateIcon(c) {
+  if (c.state === 'working' || c.state === 'starting') return h('span', { class: 'spin' + (c.state === 'starting' ? ' dashed' : ''), role: 'img', 'aria-label': c.state });
+  return icon(STATE_ICON[c.state] || 'off', c.tone);
+}
+// statePill is a conversation's state: a pill when it asks for attention
+// (waiting, working), quiet text with its icon otherwise.
+function statePill(c) {
+  const loud = c.state === 'waiting' || c.state === 'working' || c.state === 'starting';
+  return h('span', { class: 'pill st ' + (loud ? c.tone : 'quiet ' + c.tone) }, stateIcon(c), h('span', {}, c.state));
+}
+// tip gives el a tooltip (and, when it shows no text, its accessible name).
+function tip(el, text, named) {
+  el.setAttribute('data-tip', text);
+  if (named) el.setAttribute('aria-label', text.replace(/ \(.*\)$/, ''));
+  return el;
+}
+// iconBtn is an icon-only button: a tooltip with its key, an aria-label.
+function iconBtn(name, label, fn, key, cls) {
+  const b = h('button', { class: 'iconbtn ' + (cls || ''), type: 'button', onclick: fn }, icon(name));
+  return tip(b, label + (key ? ' (' + key + ')' : ''), true);
+}
+// The tooltip: one floating element for every [data-tip], shown after a
+// short hover or at once on keyboard focus, kept inside the window.
+let TIP = null, tipT = 0;
+function showTip(el) {
+  if (!TIP) { TIP = h('div', { class: 'tip', role: 'tooltip' }); document.body.append(TIP); }
+  TIP.textContent = el.getAttribute('data-tip');
+  const r = el.getBoundingClientRect();
+  TIP.classList.add('on');
+  const w = TIP.offsetWidth, ht = TIP.offsetHeight;
+  let top = r.bottom + 8;
+  if (top + ht > innerHeight - 8) top = r.top - ht - 8;
+  TIP.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
+  TIP.style.top = top + 'px';
+}
+function hideTip() { clearTimeout(tipT); if (TIP) TIP.classList.remove('on'); }
+document.addEventListener('mouseover', (e) => {
+  const el = e.target.closest && e.target.closest('[data-tip]');
+  clearTimeout(tipT);
+  if (!el) { hideTip(); return; }
+  tipT = setTimeout(() => { if (el.isConnected) showTip(el); }, 450);
+});
+document.addEventListener('focusin', (e) => { const el = e.target.closest && e.target.closest('[data-tip]'); if (el && el.matches(':focus-visible')) showTip(el); else hideTip(); });
+document.addEventListener('focusout', hideTip);
+document.addEventListener('mousedown', hideTip, true);
 function replace(el, ...kids) { el.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false)); }
 
 // ---------- time ----------
@@ -271,7 +384,7 @@ function curProject() {
 // global ones, as the palette and the context menu list them.
 function actionsFor() {
   const out = [];
-  const add = (key, label, fn, cls, cli) => out.push({ key, label, fn, cls, cli });
+  const add = (key, label, fn, cls, cli, ic) => out.push({ key, label, fn, cls, cli, icon: ic || ICON_OF[key] || 'chevR' });
   const r = curRow();
   const ts = targets();
   const pid = curProject();
@@ -292,25 +405,38 @@ function actionsFor() {
     for (const [k, tool] of newTools()) add('n ' + k, 'new ' + tool + ' conversation · ' + pid, () => act('agents.new', { project: pid, tool }), '', 'cairn agent new ' + tool);
     add('N', 'open note · ' + pid, () => act('note.open', { project: pid }), '', 'cairn open ' + pid + ' --note');
     add('e', 'edit project config · ' + pid, () => act('ws.edit', { project: pid }), '', 'cairn project edit ' + pid);
-    add('', 'plan · ' + pid, () => act('ws.plan', { project: pid }), '', 'cairn sync ' + pid + ' --plan');
-    add('', 'apply · ' + pid, () => act('ws.apply', { project: pid }), 'danger', 'cairn sync ' + pid);
-    add('', 'clean empty conversations · ' + pid, () => act('agents.clean', { project: pid }), 'danger', 'cairn agent clean --project=' + pid);
+    add('', 'plan · ' + pid, () => act('ws.plan', { project: pid }), '', 'cairn sync ' + pid + ' --plan', 'plan');
+    add('', 'apply · ' + pid, () => act('ws.apply', { project: pid }), 'danger', 'cairn sync ' + pid, 'apply');
+    add('', 'clean empty conversations · ' + pid, () => act('agents.clean', { project: pid }), 'danger', 'cairn agent clean --project=' + pid, 'clean');
   }
-  add('', 'clean empty conversations · everywhere', () => act('agents.clean', {}), 'danger', 'cairn agent clean');
-  add('', 'sync every project (start what is missing)', () => act('ws.up', {}), 'danger', 'cairn sync');
-  add('', 'undo the last change', undoLast, 'danger', 'cairn undo');
+  add('', 'clean empty conversations · everywhere', () => act('agents.clean', {}), 'danger', 'cairn agent clean', 'clean');
+  add('', 'sync every project (start what is missing)', () => act('ws.up', {}), 'danger', 'cairn sync', 'sync');
+  add('', 'undo the last change', undoLast, 'danger', 'cairn undo', 'undo');
   add('g d', 'doctor', () => act('doctor', {}), '', 'cairn doctor');
-  add('g w', 'go: home', () => go('#/'));
-  add('g a', 'go: conversations', () => go('#/conversations/all'));
-  add('g h', 'go: history', () => go('#/history'));
-  add('g u', 'go: accounts', () => go('#/accounts'));
-  add('', 'add account', addAccount, '', 'cairn account add');
-  if (pid) add('', 'default account · ' + pid, () => defaultAccount(pid), '', 'cairn account default');
-  add('L', 'toggle the command dock', toggleDock);
+  add('g w', 'go: home', () => go('#/'), '', '', 'home');
+  add('g a', 'go: conversations', () => go('#/conversations/all'), '', '', 'chat');
+  add('g h', 'go: history', () => go('#/history'), '', '', 'history');
+  add('g u', 'go: accounts', () => go('#/accounts'), '', '', 'users');
+  add('', 'add account', addAccount, '', 'cairn account add', 'user');
+  if (pid) add('', 'default account · ' + pid, () => defaultAccount(pid), '', 'cairn account default', 'key');
+  add('', DENSE() ? 'comfortable rows' : 'compact rows', toggleDensity, '', '', DENSE() ? 'rows' : 'rowsTight');
+  add('L', 'toggle the Commands panel', toggleDock, '', '', 'term');
   add('?', 'help', help);
   return out;
 }
 const ids = (cs) => cs.map((c) => c.id).join(',');
+// ICON_OF is the icon of an action by its key.
+const ICON_OF = { Enter: 'play', r: 'pencil', a: 'key', m: 'move', '*': 'star', o: 'flag', d: 'archive', u: 'unarchive', 'n u': 'claude', 'n c': 'codex', 'n i': 'agy',
+  N: 'note', e: 'sliders', 'g d': 'pulse', '?': 'help', L: 'term' };
+// The row density: comfortable (44 px) or compact (32 px), remembered.
+const DENSE = () => document.documentElement.dataset.density === 'compact';
+function setDensity(compact) {
+  document.documentElement.dataset.density = compact ? 'compact' : 'comfortable';
+  store.setItem('cairn.density', compact ? 'compact' : 'comfortable');
+  const b = TOP && TOP.querySelector('.density');
+  if (b) { replace(b, icon(compact ? 'rowsTight' : 'rows')); tip(b, compact ? 'Comfortable rows' : 'Compact rows', true); b.setAttribute('aria-pressed', String(compact)); }
+}
+function toggleDensity() { setDensity(!DENSE()); }
 function newTools() {
   const tools = (S.data && S.data.tools) || [];
   const pick = (names) => names.find((n) => tools.includes(n));
@@ -486,10 +612,10 @@ function switchAccount(c) {
     (a) => act('agents.switch', { conv: c.id, account: a.name }, [c]));
 }
 // form asks for fields (a choice or a text with a pattern), then done(values).
-function form(title, fields, done) {
+function form(title, fields, done, ic) {
   const inputs = fields.map((f) => f.choices ? h('select', { 'aria-label': f.label }, f.choices.map((c) => h('option', { value: c }, c)))
-    : h('input', { 'aria-label': f.label, placeholder: f.placeholder || '', spellcheck: 'false' }));
-  const err = h('p', { class: 'crit' });
+    : h('input', { 'aria-label': f.label, placeholder: f.placeholder || '', spellcheck: 'false', autocomplete: 'off' }));
+  const err = h('p', { class: 'ferr crit', role: 'alert' });
   const ok = () => {
     const v = {};
     for (let i = 0; i < fields.length; i++) {
@@ -502,22 +628,30 @@ function form(title, fields, done) {
     }
     closeOverlay(v);
   };
-  const m = h('div', { class: 'modal', role: 'dialog' }, h('header', {}, title), h('div', { class: 'mb form' }, fields.map((f, i) => h('label', {}, h('span', {}, f.label), inputs[i])), err),
-    h('footer', {}, h('button', { class: 'btn', onclick: () => closeOverlay() }, 'Cancel', h('span', { class: 'kbd' }, 'Esc')), h('button', { class: 'btn primary', onclick: ok }, 'OK', h('span', { class: 'kbd' }, 'Enter'))));
+  const m = dialog(title, ic || 'plus', [h('div', { class: 'form' }, fields.map((f, i) => h('label', {}, h('span', {}, f.label), inputs[i], f.hint ? h('small', {}, f.hint) : null)), err)],
+    [h('button', { class: 'btn', onclick: () => closeOverlay() }, 'Cancel', h('span', { class: 'kbd' }, 'Esc')), h('button', { class: 'btn primary', onclick: ok }, 'Continue', h('span', { class: 'kbd' }, 'Enter'))]);
   m.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); ok(); } });
   overlay(m, (v) => v && done(v));
   (inputs.find((i) => i.tagName === 'INPUT') || inputs[0]).focus();
 }
+// card is a titled panel: an icon, a title, an optional count, its body.
+function card(ic, title, body, cls, extra) {
+  return h('section', { class: 'card ' + (cls || '') }, h('h3', {}, icon(ic), h('span', {}, title), extra || null), body);
+}
 // summary is the project overview's cards: the DevLog note, git, windows.
 function summary(p) {
   if (!p) return null;
-  const note = p.note ? h('div', { class: 'card' }, h('h3', {}, 'Сейчас · ' + p.note.name), p.note.now.length ? p.note.now.map((l) => h('p', {}, l)) : h('p', { class: 'muted' }, '—'),
-    h('h3', {}, 'Следующий шаг'), p.note.next.length ? p.note.next.map((l) => h('p', {}, l)) : h('p', { class: 'muted' }, '—'))
-    : h('div', { class: 'card' }, h('h3', {}, 'DevLog note'), h('p', { class: 'muted' }, 'none: note = "~/DevLog/…md" in the project file'));
-  const git = h('div', { class: 'card' }, h('h3', {}, 'git'), p.git ? [h('p', { class: 'mono' }, p.git.branch + (p.git.changed ? ' · ' + p.git.changed + ' changed' : ' · clean')),
-    p.git.lines.length ? h('pre', { class: 'pre small' }, p.git.lines.slice(0, 5).join('\n')) : null] : h('p', { class: 'muted' }, 'not a repository'));
-  const wins = h('div', { class: 'card' }, h('h3', {}, 'windows ' + p.live + '/' + p.total), p.windows.length ? p.windows.slice(0, 6).map((w) => h('p', { class: 'mono' }, h('span', { class: 'dot inline ' + (w.live ? 'ok' : '') }), ' ' + w.key))
-    : h('p', { class: 'muted' }, 'none'));
+  const lines = (xs) => xs.length ? xs.map((l) => h('p', {}, l)) : h('p', { class: 'muted' }, '—');
+  const note = p.note ? card('note', 'DevLog · ' + p.note.name, h('div', { class: 'callouts' },
+    h('div', { class: 'callout' }, h('b', {}, icon('target', 'sm'), 'Сейчас'), lines(p.note.now)),
+    h('div', { class: 'callout next' }, h('b', {}, icon('chevR', 'sm'), 'Следующий шаг'), lines(p.note.next))), 'wide')
+    : card('note', 'DevLog note', h('p', { class: 'muted' }, 'none: note = "~/DevLog/…md" in the project file'), 'wide');
+  const git = card('branch', 'Git', p.git ? [h('div', { class: 'stat' }, h('span', { class: 'mono strong' }, p.git.branch),
+    h('span', { class: 'pill ' + (p.git.changed ? 'warn' : 'ok') }, p.git.changed ? p.git.changed + ' changed' : 'clean')),
+  p.git.lines.length ? h('pre', { class: 'pre small' }, p.git.lines.slice(0, 5).join('\n')) : null] : h('p', { class: 'muted' }, 'not a repository'));
+  const wins = card('win', 'Windows', p.windows.length ? h('ul', { class: 'wins' }, p.windows.slice(0, 6).map((w) => h('li', {}, h('span', { class: 'dot ' + (w.live ? 'ok' : '') }), h('span', { class: 'mono' }, w.key),
+    h('span', { class: 'muted' }, w.live ? 'live' : 'not running'))), p.windows.length > 6 ? h('li', { class: 'muted' }, '+' + (p.windows.length - 6) + ' more') : null)
+    : h('p', { class: 'muted' }, 'none'), '', h('span', { class: 'count' }, p.live + '/' + p.total));
   return h('div', { class: 'summary' }, note, git, wins);
 }
 
@@ -664,7 +798,7 @@ function move(n) {
 const app = document.getElementById('app');
 let TOP, RAIL, MAIN, DOCK, TOASTS, FILTER;
 function shell() {
-  FILTER = h('input', { type: 'search', placeholder: 'Filter', 'aria-label': 'filter', spellcheck: 'false',
+  FILTER = h('input', { type: 'search', placeholder: 'Filter', 'aria-label': 'filter', spellcheck: 'false', autocomplete: 'off',
     oninput: () => { S.filter = FILTER.value; renderMain(); }, onkeydown: filterKey });
   TOP = h('header', { class: 'top' });
   RAIL = h('nav', { class: 'rail', 'aria-label': 'projects' });
@@ -673,11 +807,20 @@ function shell() {
   TOASTS = h('div', { class: 'toasts', 'aria-live': 'polite' });
   replace(app, TOP, RAIL, MAIN, DOCK);
   document.body.append(TOASTS);
-  replace(TOP, h('a', { class: 'brand', href: '#/' }, icon('mark'), 'cairn'), h('div', { class: 'strip' }), h('div', { class: 'grow' }),
-    h('label', { class: 'search' }, icon('search'), FILTER), h('span', { class: 'kbd', title: 'filter' }, '/'),
-    h('button', { class: 'iconbtn', title: 'command palette (: or Ctrl-P)', onclick: palette }, icon('cmd')),
-    h('button', { class: 'iconbtn', title: 'help (?)', onclick: help }, icon('help')), h('span', { class: 'clock' }));
+  const density = iconBtn('rows', 'Compact rows', toggleDensity, '', 'density');
+  replace(TOP, h('a', { class: 'brand', href: '#/', 'aria-label': 'cairn home' }, mark(), h('span', {}, 'cairn')), h('div', { class: 'strip' }), h('div', { class: 'grow' }),
+    h('label', { class: 'search' }, icon('search'), FILTER, tip(h('span', { class: 'kbd' }, '/'), 'Filter as you type (/)')),
+    h('div', { class: 'tools' }, density, iconBtn('panel', 'Preview', togglePreview, 'Ctrl-/'), iconBtn('term', 'Commands panel', toggleDock, 'L'),
+      iconBtn('cmd', 'Command palette', palette, ': or Ctrl-P'), iconBtn('help', 'Keys and help', help, '?')),
+    h('span', { class: 'clock', 'aria-label': 'time' }));
   setDockHeight();
+}
+function togglePreview() {
+  S.preview = !S.preview;
+  store.setItem('cairn.preview', S.preview ? '1' : '0');
+  S.mainKey = '';
+  S.slide = true;
+  renderMain();
 }
 function render() {
   renderTop();
@@ -685,21 +828,44 @@ function render() {
   renderMain();
   renderDock();
 }
+// PART_ICON picks an icon for a part of the top strip by its words.
+function partIcon(p) {
+  const t = p.text;
+  if (/waiting/.test(t)) return icon('bell');
+  if (/working/.test(t)) return h('span', { class: 'spin sm' });
+  if (/MUST|daily|\/day/.test(t)) return icon('target');
+  if (/drift/.test(t)) return icon('sync');
+  if (/doctor/.test(t)) return icon('pulse');
+  if (/quiet/.test(t)) return icon('check');
+  return icon(p.tone === 'crit' ? 'alert' : 'info');
+}
 function renderTop() {
   const strip = TOP.querySelector('.strip');
   const d = S.data;
-  if (!d) { replace(strip, h('span', { class: 'part muted' }, S.offline ? 'reconnecting…' : 'loading…')); return; }
-  const parts = d.now.length ? d.now.map((p) => h('span', { class: 'part ' + p.tone }, p.text)) : [h('span', { class: 'part ok' }, 'all quiet')];
-  if (READONLY) parts.unshift(h('span', { class: 'part warn' }, 'read-only'));
-  if (S.offline) parts.unshift(h('span', { class: 'part warn', title: 'the live updates stopped; the page reconnects by itself' }, h('span', { class: 'spin' }), 'reconnecting…'));
+  if (!d) { replace(strip, h('span', { class: 'part idle' }, h('span', { class: 'spin sm' }), S.offline ? 'reconnecting…' : 'loading…')); return; }
+  const parts = (d.now.length ? d.now : [{ text: 'all quiet', tone: 'ok' }]).map((p) => h('span', { class: 'part ' + p.tone }, partIcon(p), h('span', {}, p.text.replace(/^[●◐◌○·◆◇▲△!✗✓]\s*/u, ''))));
+  if (READONLY) parts.unshift(h('span', { class: 'part warn' }, icon('eye'), 'read-only'));
+  if (S.offline) parts.unshift(tip(h('span', { class: 'part warn' }, h('span', { class: 'spin sm' }), 'reconnecting…'), 'the live updates stopped; the page reconnects by itself'));
   replace(strip, parts);
 }
-function railItem(hash, iconName, name, right, on) {
-  return h('a', { class: 'ritem' + (on ? ' on' : ''), href: hash }, iconName ? icon(iconName) : null, h('span', { class: 'name' }, name), right);
+function railItem(hash, ic, name, right, on) {
+  return h('a', { class: 'ritem' + (on ? ' on' : ''), href: hash, 'aria-current': on ? 'page' : null }, ic, h('span', { class: 'name' }, name), right);
+}
+// avatar is a project's badge: its initial on a tinted square, with a dot
+// of its state.
+function avatar(id, tone, big) {
+  let n = 0;
+  for (const ch of id) n = (n * 31 + ch.charCodeAt(0)) >>> 0;
+  return h('span', { class: 'av h' + (n % 6) + (big ? ' lg' : ''), 'aria-hidden': 'true' }, (id[0] || '?').toUpperCase(), h('span', { class: 'dot ' + tone }));
 }
 function railSig() {
   return JSON.stringify([viewKey(), S.data && S.data.projects.map((p) => [p.id, p.state.tone, p.convs.length]), S.data && S.data.convs.length,
     S.accounts && S.accounts.accounts.map((a) => a.name + a.logged_in)]);
+}
+// count is a small number chip; tone colours it, ic adds an icon.
+function count(n, tone, ic, tipText) {
+  const el = h('span', { class: 'count ' + (tone || '') }, ic || null, String(n));
+  return tipText ? tip(el, tipText) : el;
 }
 let lastRail = '';
 function renderRail() {
@@ -708,96 +874,96 @@ function renderRail() {
   if (sig === lastRail) return;
   lastRail = sig;
   const r = S.route;
-  if (!d) { replace(RAIL, h('h4', {}, 'cairn')); return; }
+  if (!d) { replace(RAIL, [0, 1, 2, 3, 4, 5].map(() => h('div', { class: 'ritem skelr' }, h('span', { class: 'sk av' }), h('span', { class: 'sk' })))); return; }
   const live = d.convs.filter((c) => !c.archived);
   const waiting = live.filter((c) => c.state === 'waiting').length;
   const items = [
-    railItem('#/', 'home', 'Home', h('span', { class: 'count' }, d.projects.length), r.view === 'home'),
-    railItem('#/conversations/all', 'chat', 'Conversations', h('span', { class: 'count' + (waiting ? ' warn' : '') }, waiting ? '● ' + waiting : live.length), r.view === 'convs'),
+    railItem('#/', icon('home'), 'Home', count(d.projects.length), r.view === 'home'),
+    railItem('#/conversations/all', icon('chat'), 'Conversations', waiting ? count(waiting, 'warn', icon('bell'), waiting + ' waiting for you') : count(live.length), r.view === 'convs'),
     d.projects.length ? h('h4', {}, 'Projects') : null,
   ].filter(Boolean);
   for (const p of d.projects) {
     const cs = p.convs.map(convOf).filter(Boolean);
     const nw = cs.filter((c) => !c.archived && c.state === 'waiting').length, nk = cs.filter((c) => !c.archived && c.state === 'working').length;
-    const badge = h('span', { class: 'glyphs' }, nw ? h('span', { class: 'warn', title: nw + ' waiting' }, '● ' + nw) : null,
-      nk ? h('span', { class: 'info', title: nk + ' working' }, h('span', { class: 'spin sm' }), ' ' + nk) : null);
-    items.push(railItem('#/project/' + encodeURIComponent(p.id), null, p.id, badge, r.view === 'project' && r.id === p.id));
-    items[items.length - 1].prepend(h('span', { class: 'dot ' + p.state.tone, title: p.state.text }));
+    const badge = h('span', { class: 'badges' }, nw ? count(nw, 'warn', icon('bell'), nw + ' waiting') : null, nk ? count(nk, 'info', h('span', { class: 'spin xs' }), nk + ' working') : null);
+    items.push(tip(railItem('#/project/' + encodeURIComponent(p.id), avatar(p.id, p.state.tone), p.id, badge, r.view === 'project' && r.id === p.id), p.id + ' · ' + p.state.text));
   }
   const accts = (S.accounts && S.accounts.accounts) || [];
   const out = accts.filter((a) => !a.logged_in).length;
-  items.push(h('h4', {}, 'System'), railItem('#/accounts', 'user', 'Accounts', h('span', { class: 'count' + (out ? ' warn' : '') }, accts.length ? (out ? out + ' out' : accts.length) : ''), r.view === 'accounts'),
-    railItem('#/history', 'history', 'History', null, r.view === 'history'),
-    h('a', { class: 'ritem', href: '#', onclick: (e) => { e.preventDefault(); act('doctor', {}); } }, icon('pulse'), h('span', { class: 'name' }, 'Doctor')),
-    h('a', { class: 'ritem', href: '/workspaces' }, icon('list'), h('span', { class: 'name' }, 'Classic pages')));
+  items.push(h('h4', {}, 'System'), railItem('#/accounts', icon('users'), 'Accounts', accts.length ? (out ? count(out + ' out', 'warn', null, out + ' not logged in') : count(accts.length)) : null, r.view === 'accounts'),
+    railItem('#/history', icon('history'), 'History', null, r.view === 'history'),
+    h('a', { class: 'ritem', href: '#', onclick: (e) => { e.preventDefault(); act('doctor', {}); } }, icon('pulse'), h('span', { class: 'name' }, 'Doctor'), h('span', { class: 'kbd' }, 'g d')),
+    h('a', { class: 'ritem', href: '/workspaces' }, icon('layers'), h('span', { class: 'name' }, 'Classic pages'), icon('link', 'sm muted')));
   replace(RAIL, items);
 }
 
+// head is a page header: crumbs, the title (an icon or avatar first), a
+// one-line summary, the actions on the right.
+function head(crumb, lead, title, facts, actions, pill, cls) {
+  return h('div', { class: 'head ' + (cls || '') }, h('div', { class: 'hl' }, crumb ? h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Home'), icon('chevR', 'sm'), h('span', {}, crumb)) : null,
+    h('h1', { class: 'title' }, lead, h('span', {}, title), pill || null), facts ? h('div', { class: 'facts' }, facts) : null), h('div', { class: 'actions' }, actions));
+}
+const fact = (n, word, tone) => h('span', {}, h('b', { class: tone || '' }, String(n)), ' ' + word);
 function headOf() {
   const r = S.route;
   const d = S.data;
   if (r.view === 'project') {
     const p = projectOf(r.id);
-    if (!p) return h('div', { class: 'head' }, h('div', {}, h('div', { class: 'title' }, 'No project ' + r.id)));
-    const facts = [h('span', {}, 'state ', h('b', { class: p.state.tone }, p.state.text)), h('span', {}, 'windows ', h('b', {}, p.live + '/' + p.total)),
-      h('span', {}, 'conversations ', h('b', {}, p.convs.length))];
-    if (p.git) facts.push(h('span', {}, 'git ', h('b', {}, p.git.branch + (p.git.changed ? '*' : ''))));
-    if (p.changes) facts.push(h('span', {}, 'plan ', h('b', { class: 'warn' }, p.changes + ' changes')));
-    for (const a of projectAccounts(p.id)) facts.push(h('span', {}, a.tool + ' account ', h('b', {}, a.name)));
+    if (!p) return head(r.id, icon('folder'), 'No project ' + r.id, null, []);
+    const facts = [h('span', {}, icon('win', 'sm'), h('b', {}, p.live + '/' + p.total), ' windows live'), h('span', {}, icon('chat', 'sm'), h('b', {}, p.convs.length), ' conversations')];
+    if (p.git) facts.push(h('span', { class: 'mono' }, icon('branch', 'sm'), h('b', {}, p.git.branch), p.git.changed ? h('span', { class: 'warn' }, ' · ' + p.git.changed + ' changed') : ''));
+    if (p.changes) facts.push(h('span', {}, icon('plan', 'sm'), 'plan ', h('b', { class: 'warn' }, p.changes + ' changes')));
+    for (const a of projectAccounts(p.id)) facts.push(h('span', {}, icon('key', 'sm'), a.tool + ' account ', h('b', {}, a.name)));
     const btns = [btn('Open', 'play', 'Enter', () => act('ws.open', { project: p.id }), 'primary')];
-    for (const [k, tool] of newTools()) btns.push(btn(tool, 'plus', 'n ' + k, () => act('agents.new', { project: p.id, tool })));
+    const news = newTools().map(([k, tool]) => btn(tool, TOOL_ICON[tool] || 'bot', 'n ' + k, () => act('agents.new', { project: p.id, tool }), 'tool'));
+    if (news.length) btns.push(h('div', { class: 'group', role: 'group', 'aria-label': 'new conversation' }, news));
     if (p.note) btns.push(btn('Note', 'note', 'N', () => act('note.open', { project: p.id })));
-    btns.push(btn('Plan', 'list', '', () => act('ws.plan', { project: p.id })));
-    if (S.accounts && S.accounts.accounts.length) btns.push(btn('Account', 'user', '', () => defaultAccount(p.id)));
-    const ap = btn(p.changes ? 'Apply ' + p.changes : 'Apply', 'term', '', () => act('ws.apply', { project: p.id }), 'danger');
+    btns.push(btn('Plan', 'plan', '', () => act('ws.plan', { project: p.id })));
+    if (S.accounts && S.accounts.accounts.length) btns.push(btn('Account', 'key', '', () => defaultAccount(p.id)));
+    const ap = btn(p.changes ? 'Apply ' + p.changes : 'Apply', 'apply', '', () => act('ws.apply', { project: p.id }), 'danger');
     if (!p.changes) ap.disabled = true;
     btns.push(ap);
-    return h('div', { class: 'head' }, h('div', {}, h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Home'), ' / ', p.id),
-      h('div', { class: 'title' }, h('span', { class: 'dot ' + p.state.tone }), p.id), h('div', { class: 'facts' }, facts)), h('div', { class: 'actions' }, btns));
+    return head(p.id, avatar(p.id, p.state.tone, true), p.id, facts, btns, h('span', { class: 'pill ' + p.state.tone }, h('span', { class: 'dot ' + p.state.tone }), p.state.text), 'stack');
   }
   if (r.view === 'convs') {
-    const live = d.convs.filter((c) => !c.archived).length;
-    return h('div', { class: 'head' }, h('div', {}, h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Home'), ' / conversations'),
-      h('div', { class: 'title' }, 'Conversations'), h('div', { class: 'facts' }, h('span', {}, h('b', {}, live), ' live'),
-        h('span', {}, h('b', {}, d.convs.length - live), ' archived'))),
-      h('div', { class: 'actions' }, btn('Clean empty', 'archive', '', () => act('agents.clean', {}), 'danger')));
+    const live = d.convs.filter((c) => !c.archived);
+    const w = live.filter((c) => c.state === 'waiting').length, k = live.filter((c) => c.state === 'working').length;
+    return head('Conversations', icon('chat', 'lead'), 'Conversations', [fact(live.length, 'live'), w ? fact(w, 'waiting', 'warn') : null, k ? fact(k, 'working', 'info') : null, fact(d.convs.length - live.length, 'archived')],
+      [btn('Clean empty', 'clean', '', () => act('agents.clean', {}), 'danger')]);
   }
   if (r.view === 'accounts') {
     const as = (S.accounts && S.accounts.accounts) || [];
     const tools = [...new Set(as.map((a) => a.tool))];
-    return h('div', { class: 'head' }, h('div', {}, h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Home'), ' / accounts'),
-      h('div', { class: 'title' }, 'Accounts'), h('div', { class: 'facts' }, h('span', {}, h('b', {}, as.length), ' accounts'), h('span', {}, h('b', {}, tools.length), ' tools'),
-        h('span', {}, h('b', {}, as.filter((a) => a.logged_in).length), ' logged in'), S.accounts && S.accounts.command ? h('span', { class: 'mono' }, '$ ' + S.accounts.command) : null)),
-    h('div', { class: 'actions' }, btn('Add account', 'plus', '', addAccount, 'primary')));
+    const out = as.filter((a) => !a.logged_in).length;
+    return head('Accounts', icon('users', 'lead'), 'Accounts', [fact(as.length, 'accounts'), fact(tools.length, 'tools'), fact(as.length - out, 'logged in', as.length - out ? 'ok' : ''), out ? fact(out, 'logged out', 'warn') : null,
+      S.accounts && S.accounts.command ? h('span', { class: 'mono' }, '$ ' + S.accounts.command) : null], [btn('Add account', 'plus', '', addAccount, 'primary')]);
   }
   if (r.view === 'history') {
-    return h('div', { class: 'head' }, h('div', {}, h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Home'), ' / history'),
-      h('div', { class: 'title' }, 'History'), h('div', { class: 'facts' }, 'every change cairn recorded; undo takes one back')),
-    h('div', { class: 'actions' }, btn('Undo last', 'history', '', undoLast, 'danger')));
+    return head('History', icon('history', 'lead'), 'History', [h('span', {}, 'every change cairn recorded; undo takes one back')], [btn('Undo last', 'undo', '', undoLast, 'danger')]);
   }
-  const busy = d.convs.filter((c) => c.state === 'working').length;
-  return h('div', { class: 'head' }, h('div', {}, h('div', { class: 'title' }, 'Home'),
-    h('div', { class: 'facts' }, h('span', {}, h('b', {}, d.projects.length), ' projects'), h('span', {}, h('b', {}, d.convs.filter((c) => !c.archived).length), ' conversations'),
-      busy ? h('span', {}, h('b', { class: 'info' }, busy), ' working') : null)),
-  h('div', { class: 'actions' }, btn('Sync', 'play', '', () => act('ws.up', {}), 'danger'), btn('Doctor', 'pulse', 'g d', () => act('doctor', {}))));
+  const live = d.convs.filter((c) => !c.archived);
+  const busy = live.filter((c) => c.state === 'working').length, wait = live.filter((c) => c.state === 'waiting').length;
+  return head(null, icon('home', 'lead'), 'Home', [fact(d.projects.length, d.projects.length === 1 ? 'project' : 'projects'), fact(live.length, 'conversations'),
+    wait ? fact(wait, 'waiting', 'warn') : null, busy ? fact(busy, 'working', 'info') : null],
+  [btn('Sync', 'sync', '', () => act('ws.up', {}), 'danger'), btn('Doctor', 'pulse', 'g d', () => act('doctor', {}))]);
 }
 function btn(label, ic, key, fn, cls) {
-  const b = h('button', { class: 'btn ' + (cls || ''), onclick: fn, title: HINT[label] || '' }, ic ? icon(ic) : null, label, key ? h('span', { class: 'kbd' }, key) : null);
+  const b = h('button', { class: 'btn ' + (cls || ''), type: 'button', onclick: fn }, ic ? icon(ic, cls === 'tool' ? 'tool t-' + ic : '') : null, label, key ? h('span', { class: 'kbd' }, key) : null);
   if (READONLY) b.disabled = true;
   return b;
 }
 function tabsOf() {
   const r = S.route;
+  const tab = (on, label, n, ic, fn) => h('button', { class: 'tab' + (on ? ' on' : ''), role: 'tab', 'aria-selected': String(on), onclick: fn }, ic ? icon(ic) : null, label, n !== undefined && n !== null ? h('span', { class: 'count' }, n) : null);
   if (r.view === 'convs') {
     const pid = lastProject();
-    return h('div', { class: 'tabs', role: 'tablist' }, TABS.map(([t, label]) => h('button', { class: 'tab' + (r.tab === t ? ' on' : ''), role: 'tab',
-      onclick: () => go('#/conversations/' + t) }, t === 'project' ? 'project ' + pid : label, h('span', { class: 'count' }, tabCount(t, pid)))));
+    const ic = { all: 'chat', project: 'folder', unassigned: 'dash', open: 'flag', important: 'star', archived: 'archive' };
+    return h('div', { class: 'tabs', role: 'tablist' }, TABS.map(([t, label]) => tab(r.tab === t, t === 'project' ? 'project ' + pid : label, tabCount(t, pid), ic[t], () => go('#/conversations/' + t))));
   }
   if (r.view === 'project') {
     const p = projectOf(r.id);
-    const tabs = [['overview', 'Overview'], ['conversations', 'Conversations', p && p.convs.length], ['windows', 'Windows', p && p.total], ['git', 'Git'], ['note', 'Note'], ['history', 'History']];
-    return h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([t, label, n]) => h('button', { class: 'tab' + (r.tab === t ? ' on' : ''), role: 'tab',
-      onclick: () => go('#/project/' + encodeURIComponent(r.id) + '/' + t) }, label, n !== undefined ? h('span', { class: 'count' }, n) : null)));
+    const tabs = [['overview', 'Overview', null, 'home'], ['conversations', 'Conversations', p && p.convs.length, 'chat'], ['windows', 'Windows', p && p.total, 'win'], ['git', 'Git', null, 'branch'], ['note', 'Note', null, 'note'], ['history', 'History', null, 'history']];
+    return h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([t, label, n, ic]) => tab(r.tab === t, label, n, ic, () => go('#/project/' + encodeURIComponent(r.id) + '/' + t))));
   }
   return null;
 }
@@ -806,68 +972,78 @@ function tabsOf() {
 function columns() {
   const v = S.route.view;
   if (v === 'home') return homeCols().cols;
-  if (S.route.tab === 'windows') return [['', 'g'], ['Window', 'name'], ['State', 'state', '120px']];
-  if (v === 'accounts') return [['', 'g'], ['Account', 'name', '200px'], ['Tool', 'tool', '96px'], ['Logged in', 'state', '104px'], ['Running', 'num', '80px'], ['Default for', 'projects']];
-  if (v === 'project') return [['', 'g'], ['', 'g'], ['Conversation', 'label'], ['Tool', 'tool', '88px'], ['State', 'state', '96px'], ['Age', 'age', '64px']];
-  return [['', 'g'], ['', 'g'], ['Conversation', 'label'], ['Tool', 'tool', '88px'], ['Project', 'project', '130px'], ['State', 'state', '96px'], ['Age', 'age', '64px']];
+  if (S.route.tab === 'windows') return [['', 'g'], ['Window', 'name'], ['State', 'state', '160px']];
+  if (v === 'accounts') return [['', 'g'], ['Account', 'name', '200px'], ['Tool', 'tool', '120px'], ['Status', 'state', '180px'], ['Running', 'num', '96px'], ['Default for', 'projects']];
+  if (v === 'project') return [['', 'g'], ['', 'g'], ['Conversation', 'label'], ['Tool', 'tool', '112px'], ['State', 'state', '128px'], ['Age', 'age', '72px']];
+  return [['', 'g'], ['', 'g'], ['Conversation', 'label'], ['Tool', 'tool', '112px'], ['Project', 'project', '150px'], ['State', 'state', '128px'], ['Age', 'age', '72px']];
 }
 // homeCols are the home's columns: Conversations takes the rest (at least
 // half the table); git, note and plan only when a project has one; up to
 // three conversations per row when the table is wide.
 function homeCols() {
   const ps = (S.data && S.data.projects) || [];
-  const f = { git: ps.some((p) => p.git), note: ps.some((p) => p.note), plan: ps.some((p) => p.changes) };
-  const cols = [['', 'g'], ['Project', 'name', '152px'], ['Win', 'num', '48px'], ['Conversations', 'convs']];
-  if (f.git) cols.push(['Git', 'git', '104px']);
-  if (f.note) cols.push(['Note', 'note', '140px']);
-  if (f.plan) cols.push(['Plan', 'num', '44px']);
   const w = LIST && LIST.clientWidth ? LIST.clientWidth : innerWidth * 0.55;
-  return { cols, f, chips: w > 1000 ? 3 : 2, sig: JSON.stringify([f, w > 1000]) };
+  const f = { git: ps.some((p) => p.git), note: ps.some((p) => p.note) && w > 640, plan: ps.some((p) => p.changes) };
+  const cols = [['', 'g'], ['Project', 'name', w > 760 ? '200px' : '168px'], ['Windows', 'num', '88px'], ['Conversations', 'convs']];
+  if (f.git) cols.push(['Git', 'git', '120px']);
+  if (f.note) cols.push(['Note', 'note', w > 900 ? '168px' : '56px']);
+  if (f.plan) cols.push(['Plan', 'num', '64px']);
+  // As many conversation chips as the column holds at a readable width.
+  const rest = w - 44 - cols.reduce((n, c) => n + (parseInt(c[2], 10) || 0), 0);
+  const chips = rest > 780 ? 3 : rest > 500 ? 2 : 1;
+  return { cols, f, wide: w > 900, chips, sig: JSON.stringify([f, chips, w > 900, w > 760]) };
 }
+// chip is one conversation on a home row: state, label, tool, age.
+function chip(x) {
+  return tip(h('span', { class: 'cv ' + x.tone }, stateIcon(x), h('span', { class: 'lab' }, x.label), toolMark(x.tool, true), h('span', { class: 'age' }, age(x.at))),
+    (x.title || x.label) + ' · ' + x.tool + ' · ' + x.state);
+}
+function chev(open) { return h('span', { class: 'chev' + (open ? ' open' : '') }, icon('chevR', 'sm')); }
 function rowCells(r) {
   const c = r.conv;
   if (r.kind === 'project') {
     const p = r.p;
-    const chev = h('span', { class: 'chev' + (S.open.has(r.key) ? ' open' : '') }, '▸');
     const hc = homeCols();
     const cs = p.convs.map(convOf).filter((x) => x && !x.archived).slice(0, hc.chips);
-    const cells = [h('td', { class: 'g' }, h('span', { class: 'dot ' + p.state.tone, title: p.state.text })),
-      h('td', { class: 'strong' }, chev, ' ', p.id),
-      h('td', { class: 'num' }, p.live + '/' + p.total),
-      h('td', {}, cs.length ? h('div', { class: 'cvs' }, cs.map((x) => h('span', { class: 'cv', title: (x.title || x.label) + ' · ' + x.tool + ' · ' + x.state }, glyph(x), h('span', { class: 'lab' }, x.label), h('span', { class: 'age' }, age(x.at))))) : '')];
-    if (hc.f.git) cells.push(h('td', { class: 'mono' }, p.git ? [p.git.branch, p.git.changed ? h('span', { class: 'warn' }, '*') : ''] : ''));
-    if (hc.f.note) cells.push(h('td', {}, p.note ? h('span', { class: 'info', title: p.note.path }, '↗ ' + p.note.name) : ''));
-    if (hc.f.plan) cells.push(h('td', { class: 'num' }, p.changes ? h('span', { class: 'warn' }, p.changes) : ''));
+    const cells = [h('td', { class: 'g' }, chev(S.open.has(r.key))),
+      h('td', { class: 'pname' }, h('div', { class: 'pn' }, avatar(p.id, p.state.tone), h('span', { class: 'strong lab' }, p.id))),
+      h('td', { class: 'num' }, h('span', { class: 'wins-n' + (p.live < p.total ? ' warn' : '') }, p.live + '/' + p.total)),
+      h('td', {}, cs.length ? h('div', { class: 'cvs' }, cs.map(chip)) : h('span', { class: 'faint' }, 'no conversations'))];
+    if (hc.f.git) cells.push(h('td', { class: 'mono' }, p.git ? h('span', { class: 'gitb' }, icon('branch', 'sm'), h('span', { class: 'lab' }, p.git.branch), p.git.changed ? tip(h('span', { class: 'warn' }, '*'), p.git.changed + ' changed') : '') : h('span', { class: 'faint' }, '—')));
+    if (hc.f.note) cells.push(h('td', {}, p.note ? tip(h('span', { class: 'notel' }, icon('note', 'sm'), hc.wide ? h('span', { class: 'lab' }, p.note.name) : null), p.note.path) : ''));
+    if (hc.f.plan) cells.push(h('td', { class: 'num' }, p.changes ? h('span', { class: 'pill warn' }, p.changes) : ''));
     return cells;
   }
   if (r.kind === 'group') {
-    return [h('td', { class: 'g muted' }, ''), h('td', { class: 'muted', colspan: homeCols().cols.length - 1 }, h('span', { class: 'chev' + (S.open.has(r.key) ? ' open' : '') }, '▸'), ' unassigned (' + r.n + ')')];
+    return [h('td', { class: 'g' }, chev(S.open.has(r.key))), h('td', { class: 'muted', colspan: homeCols().cols.length - 1 }, h('div', { class: 'pn' }, h('span', { class: 'av ghost' }, icon('dash', 'sm')), h('span', {}, 'unassigned'), h('span', { class: 'count' }, r.n)))];
   }
   if (r.kind === 'account') {
     const a = r.a;
     // projects lists every project launching on it (the default's too).
     const where = a.default ? ['default' + (a.projects.length ? ' · ' + a.projects.length + ' projects' : '')] : a.projects;
-    return [h('td', { class: 'g' }, h('span', { class: 'dot ' + (a.logged_in ? 'ok' : 'warn') })), h('td', { class: 'strong' }, a.name),
-      h('td', { class: 'muted' }, a.tool), h('td', { class: a.logged_in ? 'ok' : 'warn' }, a.logged_in ? 'yes' : S.logins.has(r.id) ? 'waiting for login…' : 'no'),
-      h('td', { class: 'num' }, a.running || ''), h('td', {}, where.length ? where.join(', ') : h('span', { class: 'faint' }, '—'))];
+    const st = a.logged_in ? h('span', { class: 'pill ok' }, icon('okc'), 'logged in') : S.logins.has(r.id) ? h('span', { class: 'pill info' }, h('span', { class: 'spin xs' }), 'waiting for login…') : h('span', { class: 'pill warn' }, icon('alert'), 'logged out');
+    return [h('td', { class: 'g' }, icon('user', 'muted')), h('td', { class: 'strong' }, a.name, a.default ? h('span', { class: 'tag' }, 'default') : null),
+      h('td', {}, toolMark(a.tool)), h('td', {}, st),
+      h('td', { class: 'num' }, a.running ? h('span', { class: 'pill info' }, a.running + ' running') : h('span', { class: 'faint' }, '—')), h('td', {}, where.length ? where.join(', ') : h('span', { class: 'faint' }, '—'))];
   }
   if (r.kind === 'window') {
-    const cells = [h('td', { class: 'g' }, h('span', { class: 'dot ' + (r.w.live ? 'ok' : '') })), h('td', { class: 'mono' }, '▢ ' + r.w.key)];
-    if (S.route.view === 'home') cells.push(h('td', { colspan: homeCols().cols.length - 2, class: r.w.live ? 'ok' : 'muted' }, r.w.live ? 'live' : 'not running'));
-    else cells.push(h('td', { class: r.w.live ? 'ok' : 'muted' }, r.w.live ? 'live' : 'not running'));
+    const live = h('span', { class: 'pill st ' + (r.w.live ? 'ok' : 'quiet idle') }, icon(r.w.live ? 'okc' : 'off'), r.w.live ? 'live' : 'not running');
+    const cells = [h('td', { class: 'g' }, icon('win', 'muted')), h('td', { class: 'mono' }, r.w.key)];
+    if (S.route.view === 'home') cells.push(h('td', { colspan: homeCols().cols.length - 2 }, live));
+    else cells.push(h('td', {}, live));
     return cells;
   }
   if (S.route.view === 'home') {
-    return [h('td', { class: 'g' }, glyph(c)), h('td', { title: c.title || c.label }, labelCell(c)), h('td', { class: 'num' }, c.tool),
+    return [h('td', { class: 'g' }, stateIcon(c)), h('td', { title: c.title || c.label }, labelCell(c)), h('td', {}, toolMark(c.tool)),
       h('td', { colspan: homeCols().cols.length - 3 }, h('div', { class: 'sub' }, h('span', { class: 'muted lab' }, c.title && c.title !== c.label ? c.title : ''),
-        h('span', { class: c.tone }, c.state), h('span', { class: 'age' }, age(c.at))))];
+        statePill(c), h('span', { class: 'age' }, age(c.at))))];
   }
-  return [h('td', { class: 'g' }, h('span', { class: 'check', role: 'checkbox', 'aria-checked': String(S.picked.has(c.id)), onclick: (e) => { e.stopPropagation(); togglePick(c.id); } })),
-    h('td', { class: 'g' }, glyph(c)), h('td', { class: 'strong', title: c.title || '' }, labelCell(c)), h('td', { class: 'muted' }, c.tool),
-    S.route.view === 'project' ? null : h('td', {}, c.project || h('span', { class: 'faint' }, '—')), h('td', { class: c.tone }, c.state), h('td', { class: 'age' }, age(c.at))].filter(Boolean);
+  return [h('td', { class: 'g' }, h('span', { class: 'check', role: 'checkbox', tabindex: '-1', 'aria-label': 'select', 'aria-checked': String(S.picked.has(c.id)), onclick: (e) => { e.stopPropagation(); togglePick(c.id); } }, icon('check'))),
+    h('td', { class: 'g' }, stateIcon(c)), h('td', { class: 'strong', title: c.title || '' }, labelCell(c)), h('td', {}, toolMark(c.tool)),
+    S.route.view === 'project' ? null : h('td', {}, c.project ? h('span', { class: 'proj' }, icon('folder', 'sm'), c.project) : h('span', { class: 'faint' }, '—')), h('td', {}, statePill(c)), h('td', { class: 'age' }, age(c.at))].filter(Boolean);
 }
-function glyph(c) { return c.state === 'working' ? h('span', { class: 'spin', title: 'working' }) : h('span', { class: c.tone, title: c.state }, c.glyph || '·'); }
-function acct(c) { return c.account && c.account !== 'main' ? h('span', { class: 'acct', title: 'account' }, c.account) : null; }
+function glyph(c) { return stateIcon(c); }
+function acct(c) { return c.account && c.account !== 'main' ? tip(h('span', { class: 'acct' }, icon('key', 'xs'), c.account), 'account ' + c.account) : null; }
 // labelCell is a conversation's label (cut with an ellipsis) then its
 // marks and account chip, which stay whole.
 function labelCell(c, noMarks) { return h('div', { class: 'lc' }, h('span', { class: 'lab' }, c.label), noMarks ? null : marks(c), acct(c)); }
@@ -877,7 +1053,10 @@ function pathText(p) {
   String(p || '').split('/').forEach((seg, i, all) => { out.push(seg + (i < all.length - 1 ? '/' : '')); if (i < all.length - 1) out.push(h('wbr')); });
   return h('span', { class: 'mono path', title: p }, out);
 }
-function marks(c) { const m = (c.important ? ' ◆' : '') + (c.open ? ' ◇' : ''); return m ? h('span', { class: 'marks' }, m) : null; }
+function marks(c) {
+  if (!c.important && !c.open) return null;
+  return h('span', { class: 'marks' }, c.important ? tip(icon('star', 'xs imp'), 'important') : null, c.open ? tip(icon('flag', 'xs opn'), 'open (unfinished)') : null);
+}
 function sigOf(r) {
   const c = r.conv;
   if (r.kind === 'account') return JSON.stringify([r.a, S.logins.has(r.id)]);
@@ -908,25 +1087,29 @@ function renderMain() {
 function buildMain(key) {
   S.mainKey = key;
   ROWMAP = new Map();
+  S.built = Date.now();
   const r = S.route;
   const wantPreview = r.view === 'home' || r.view === 'convs' || r.view === 'accounts' || (r.view === 'project' && (r.tab === 'overview' || r.tab === 'conversations'));
   LIST = h('div', { class: 'listwrap', tabindex: '-1' });
-  PREVIEW = h('aside', { class: 'preview pv', 'aria-label': 'preview' });
+  PREVIEW = h('aside', { class: 'preview pv' + (S.slide ? ' slide' : ''), 'aria-label': 'preview' });
+  S.slide = false;
   const body = h('div', { class: 'body' + (S.preview && wantPreview ? '' : ' nopreview') }, LIST, wantPreview ? PREVIEW : null);
-  const probs = S.data.problems.length ? h('div', { class: 'problems' }, S.data.problems.map((p) => h('div', {}, p.msg, p.fix ? h('span', { class: 'muted mono' }, '  fix: ' + p.fix) : null))) : null;
-  replace(MAIN, headOf(), r.view === 'home' ? h('div', { class: 'needslot' }) : null, tabsOf(), probs, r.view === 'project' && r.tab === 'overview' ? summary(projectOf(r.id)) : null, h('div', { class: 'bulkslot' }), body);
+  const probs = S.data.problems.length ? h('div', { class: 'problems', role: 'status' }, icon('alert', 'warn'), h('div', {}, S.data.problems.map((p) => h('div', {}, p.msg, p.fix ? h('span', { class: 'muted mono' }, '  fix: ' + p.fix) : null)))) : null;
+  replace(MAIN, h('div', { class: 'page' }, headOf(), r.view === 'home' ? h('div', { class: 'needslot' }) : null, tabsOf(), probs, r.view === 'project' && r.tab === 'overview' ? summary(projectOf(r.id)) : null, h('div', { class: 'bulkslot' })), body);
   if (r.view === 'history' || (r.view === 'project' && ['git', 'note', 'history'].includes(r.tab))) return;
   const cols = columns();
   const sortable = r.view !== 'home' && r.tab !== 'windows';
   const thead = h('thead', {}, h('tr', {}, cols.map(([label, cls, w]) => {
-    const th = h('th', { class: cls + (sortable && S.sort.key === cls ? ' sorted' + (S.sort.asc ? ' asc' : '') : '') }, label);
+    const sorted = sortable && S.sort.key === cls;
+    const th = h('th', { class: cls + (sorted ? ' sorted' + (S.sort.asc ? ' asc' : '') : '') + (sortable && SORTS[cls] ? ' sortable' : ''), 'aria-sort': sorted ? (S.sort.asc ? 'ascending' : 'descending') : null },
+      h('span', {}, label), sorted ? icon(S.sort.asc ? 'chevU' : 'chevD', 'xs') : null);
     if (w) th.style.width = w;
-    if (cls === 'g') th.style.width = '28px';
+    if (cls === 'g') th.style.width = 'var(--gcol)';
     if (sortable && SORTS[cls]) th.addEventListener('click', () => { S.sort = { key: cls, asc: S.sort.key === cls ? !S.sort.asc : false }; S.mainKey = ''; renderMain(); });
     return th;
   })));
   TBODY = h('tbody', {});
-  LIST.append(h('table', {}, thead, TBODY));
+  LIST.append(h('table', { class: 'grid' }, thead, TBODY));
 }
 function patchRows() {
   const keep = new Set();
@@ -934,18 +1117,21 @@ function patchRows() {
   const body = MAIN.querySelector('.body');
   if (body) body.classList.toggle('none', !ROWS.length && !S.filter);
   if (!ROWS.length) {
-    replace(TBODY, h('tr', {}, h('td', { colspan: 7, class: 'empty' }, emptyText())));
+    replace(TBODY, h('tr', {}, h('td', { colspan: 7, class: 'empty' }, emptyState())));
     ROWMAP.clear();
     return;
   }
   const emptyRow = TBODY.querySelector('td.empty');
   if (emptyRow) emptyRow.parentNode.remove();
+  // Rows that arrive after the view was built fade in; rows that changed
+  // flash softly; nothing jumps.
+  const settled = Date.now() - (S.built || 0) > 400;
   for (const r of ROWS) {
     keep.add(r.key);
     const sig = sigOf(r);
     let e = ROWMAP.get(r.key);
     if (!e) {
-      const tr = h('tr', { class: 'row', 'data-key': r.key, onclick: (ev) => rowClick(ev, r.key), ondblclick: () => enter(),
+      const tr = h('tr', { class: 'row' + (settled ? ' enter' : ''), 'data-key': r.key, onclick: (ev) => rowClick(ev, r.key), ondblclick: () => enter(),
         oncontextmenu: (ev) => { ev.preventDefault(); setCur(r.key); menu(ev.clientX, ev.clientY); } });
       e = { tr, sig: '' };
       ROWMAP.set(r.key, e);
@@ -953,6 +1139,7 @@ function patchRows() {
     if (e.sig !== sig) {
       replace(e.tr, rowCells(r));
       e.tr.classList.toggle('child', !!r.child);
+      e.tr.classList.toggle('prow', r.kind === 'project' || r.kind === 'group');
       if (e.sig && S.fresh && r.conv && S.fresh.has(r.conv.id)) { e.tr.classList.remove('fresh'); void e.tr.offsetWidth; e.tr.classList.add('fresh'); }
       e.sig = sig;
     }
@@ -966,23 +1153,38 @@ function patchRows() {
   S.fresh = null;
   markCur(false);
 }
-function emptyText() {
+// empty is an empty state: an icon, a title, a line, one action.
+function empty(ic, title, text, action, cls) {
+  return h('div', { class: 'empty ' + (cls || '') }, h('div', { class: 'eic' }, icon(ic)), h('div', { class: 'big' }, title), text ? h('p', {}, text) : null, action || null);
+}
+function emptyState() {
   const r = S.route;
-  if (S.filter) return [h('div', { class: 'big' }, 'Nothing matches "' + S.filter + '"'), 'Esc clears the filter'];
+  if (S.filter) return empty('search', 'Nothing matches "' + S.filter + '"', 'Each word matches inside one field: a label, a tool, a project, a state.',
+    h('button', { class: 'btn', onclick: () => { FILTER.value = ''; S.filter = ''; renderMain(); } }, icon('x'), 'Clear the filter', h('span', { class: 'kbd' }, 'Esc')));
   if (r.view === 'home') {
     const cmd = 'cairn project add <id> --root <dir>';
-    return [h('div', { class: 'big' }, 'No projects yet'), h('p', {}, 'A project is a directory and its tmux session. Add the first one:'),
-      h('div', { class: 'cmdbox' }, h('span', {}, '$ ' + cmd), copyBtn(cmd)), h('p', { class: 'muted' }, 'or take over a running tmux session: cairn project import <session> · ? shows the keys')];
+    return empty('folderPlus', 'No projects yet', 'A project is a directory and its tmux session. Add the first one from a terminal:',
+      [h('div', { class: 'cmdbox' }, h('span', { class: 'pr' }, '$'), h('span', {}, cmd), copyBtn(cmd)), h('p', { class: 'muted small' }, 'or take over a running tmux session: cairn project import <session> · ? shows the keys')]);
   }
-  if (r.tab === 'archived') return [h('div', { class: 'big' }, 'Nothing archived'), 'd archives a conversation; u brings it back'];
-  if (r.view === 'accounts') return S.accounts && S.accounts.error ? [h('div', { class: 'big crit' }, 'Cannot list the accounts'), S.accounts.error]
-    : [h('div', { class: 'big' }, S.accounts ? 'No accounts' : 'Loading the accounts…'), 'Add account logs a second claude or codex in, beside main'];
-  return [h('div', { class: 'big' }, 'No conversations here'), newTools().length ? 'n then u / c / i starts one in the selected project' : ''];
+  if (r.tab === 'archived') return empty('archive', 'Nothing archived', 'd archives a conversation; u brings it back.');
+  if (r.view === 'accounts') return S.accounts && S.accounts.error ? empty('alert', 'Cannot list the accounts', S.accounts.error, null, 'crit')
+    : S.accounts ? empty('users', 'No accounts', 'Add account logs a second claude or codex in, beside main.', btn('Add account', 'plus', '', addAccount, 'primary'))
+      : empty('users', 'Loading the accounts…', '');
+  const pid = curProject() || (r.view === 'project' ? r.id : '');
+  const t = newTools()[0];
+  return empty('chat', 'No conversations here', t ? 'n then u / c / i starts one in the selected project.' : '',
+    t && pid && !READONLY ? btn('New ' + t[1] + ' conversation', t[1] === 'claude' ? 'claude' : TOOL_ICON[t[1]] || 'bot', 'n ' + t[0], () => act('agents.new', { project: pid, tool: t[1] }), 'primary') : null);
 }
+// skeleton is the first paint: the page's shape, shimmering, until the
+// state arrives.
 function skeleton() {
+  const bar = (w, cls) => { const b = h('span', { class: 'sk ' + (cls || '') }); b.style.width = w + '%'; return b; };
   const rows = [];
-  for (let i = 0; i < 10; i++) rows.push(h('tr', { class: 'skel' }, [0, 1, 2, 3].map(() => h('td', {}, h('span', {})))));
-  replace(MAIN, h('div', { class: 'head' }, h('div', { class: 'title' }, 'Home')), h('div', { class: 'body' }, h('div', { class: 'listwrap' }, h('table', {}, h('tbody', {}, rows)))));
+  const ws = ['60', '45', '70', '35', '55', '65', '40', '50', '58', '42'];
+  for (let i = 0; i < 10; i++) rows.push(h('tr', { class: 'skel' }, h('td', { class: 'g' }, bar('100', 'dot')), h('td', {}, bar('70')), h('td', {}, bar('40')), h('td', {}, bar(ws[i])), h('td', {}, bar('50'))));
+  replace(MAIN, h('div', { class: 'page' }, h('div', { class: 'head' }, h('div', { class: 'hl' }, h('h1', { class: 'title' }, icon('home', 'lead'), h('span', {}, 'Home')), h('div', { class: 'facts' }, bar('30', 'line')))),
+    h('div', { class: 'needs' }, [0, 1, 2, 3].map(() => h('div', { class: 'need skc' }, bar('40', 'line'), bar('80', 'line'), bar('55', 'line'))))),
+  h('div', { class: 'body' }, h('div', { class: 'listwrap' }, h('table', { class: 'grid' }, h('tbody', {}, rows)))));
 }
 function markCur(scroll) {
   const cur = curRow();
@@ -1011,22 +1213,29 @@ function toggleOpen(r, want) {
   renderMain();
 }
 // renderNeeds is the home's "needs you" strip: waiting, then working, then
-// open-marked conversations of every project; a click goes to the row.
+// open-marked conversations of every project, as cards on one line (as
+// many as fit; the rest behind "+n"); a click goes to the row.
 function renderNeeds() {
   const slot = MAIN.querySelector('.needslot');
   if (!slot) return;
   const rank = (c) => (c.state === 'waiting' ? 0 : c.state === 'working' ? 1 : 2);
   const cs = S.data.convs.map((c) => convOf(c.id)).filter((c) => c && !c.archived && (c.state === 'waiting' || c.state === 'working' || c.open))
     .sort((a, b) => rank(a) - rank(b) || b.at - a.at);
-  const urgent = cs.filter((c) => rank(c) < 2).length;
-  const sig = JSON.stringify(cs.map((c) => [c.id, c.state, c.label, age(c.at)]));
+  const wdt = slot.clientWidth || MAIN.clientWidth - 48;
+  const fit = Math.max(1, Math.floor((wdt + 12) / (236 + 12)));
+  const show = cs.length > fit ? cs.slice(0, fit - 1) : cs;
+  const sig = JSON.stringify([fit, cs.length, show.map((c) => [c.id, c.state, c.label, age(c.at)])]);
   if (slot.dataset.sig === sig) return;
   slot.dataset.sig = sig;
   if (!cs.length) { replace(slot); return; }
-  const show = cs.slice(0, Math.max(urgent, 4));
-  replace(slot, h('div', { class: 'needs' }, h('a', { class: 'nh', href: '#/conversations/open', title: 'waiting, working, then marked open' }, 'Needs you · ' + cs.length), show.map((c) => h('button', { class: 'need ' + c.tone, title: (c.title || c.label) + ' · ' + c.tool,
-    onclick: () => goConv(c) }, glyph(c), h('span', { class: 'lab' }, c.label), h('span', { class: 'muted' }, c.project || 'unassigned'), h('span', { class: 'age' }, age(c.at)))),
-  cs.length > show.length ? h('a', { class: 'more', href: '#/conversations/open' }, '+' + (cs.length - show.length)) : null));
+  const nw = cs.filter((c) => c.state === 'waiting').length, nk = cs.filter((c) => c.state === 'working').length;
+  const sub = [nw ? nw + ' waiting' : '', nk ? nk + ' working' : '', cs.length - nw - nk ? cs.length - nw - nk + ' open' : ''].filter(Boolean).join(' · ');
+  replace(slot, h('div', { class: 'nh' }, h('a', { href: '#/conversations/open' }, 'Needs you'), h('span', { class: 'muted' }, sub)),
+    h('div', { class: 'needs' }, show.map((c) => tip(h('button', { class: 'need ' + c.tone, type: 'button', onclick: () => goConv(c) },
+      h('div', { class: 'nt' }, statePill(c), h('span', { class: 'age' }, age(c.at))),
+      h('div', { class: 'nl' }, c.label),
+      h('div', { class: 'nf' }, h('span', { class: 'proj' }, icon(c.project ? 'folder' : 'dash', 'sm'), c.project || 'unassigned'), toolMark(c.tool))), (c.title || c.label) + ' · ' + c.tool)),
+    cs.length > show.length ? h('a', { class: 'need more', href: '#/conversations/open' }, h('span', { class: 'big' }, '+' + (cs.length - show.length)), h('span', { class: 'muted' }, 'more in Conversations'), icon('chevR')) : null));
 }
 // goConv selects conversation c on the home (its project expanded).
 function goConv(c) {
@@ -1039,12 +1248,13 @@ function renderBulk() {
   if (!slot) return;
   if (!S.picked.size || S.route.view === 'home') { replace(slot); return; }
   const cs = [...S.picked].map(convOf).filter(Boolean);
-  replace(slot, h('div', { class: 'bulk' }, h('b', {}, cs.length + ' selected'),
-    btn('Move', 'folder', 'm', () => moveTo(cs)), btn('Important', 'star', '*', () => act('agents.mark.important', { convs: ids(cs) }, cs)),
-    btn('Open', 'chat', 'o', () => act('agents.mark.open', { convs: ids(cs) }, cs)),
+  const had = slot.firstChild;
+  replace(slot, h('div', { class: 'bulk' + (had ? '' : ' in') }, h('span', { class: 'sel' }, icon('check', 'sm'), h('b', {}, cs.length + ' selected')),
+    btn('Move', 'move', 'm', () => moveTo(cs)), btn('Important', 'star', '*', () => act('agents.mark.important', { convs: ids(cs) }, cs)),
+    btn('Open', 'flag', 'o', () => act('agents.mark.open', { convs: ids(cs) }, cs)),
     btn('Archive', 'archive', 'd', () => { const l = cs.filter((c) => !c.archived); if (l.length) act('agents.archive', { convs: ids(l) }, l); }, 'danger'),
-    btn('Unarchive', 'history', 'u', () => { const a = cs.filter((c) => c.archived); if (a.length) act('agents.unarchive', { convs: ids(a) }, a); }),
-    h('span', { class: 'grow' }), h('button', { class: 'btn', onclick: () => { S.picked.clear(); renderMain(); } }, 'Clear', h('span', { class: 'kbd' }, 'x'))));
+    btn('Unarchive', 'unarchive', 'u', () => { const a = cs.filter((c) => c.archived); if (a.length) act('agents.unarchive', { convs: ids(a) }, a); }),
+    h('span', { class: 'grow' }), h('button', { class: 'btn ghost', type: 'button', onclick: () => { S.picked.clear(); renderMain(); } }, icon('x'), 'Clear', h('span', { class: 'kbd' }, 'x'))));
 }
 
 // panels without rows: git, note, history
@@ -1052,23 +1262,23 @@ function renderPanel() {
   const r = S.route;
   let body;
   if (r.view === 'history' || r.tab === 'history') {
-    if (!S.history) { loadHistory(); body = h('div', { class: 'empty' }, 'loading…'); } else if (S.history.error) body = h('div', { class: 'empty crit' }, S.history.error);
+    if (!S.history) { loadHistory(); body = empty('history', 'Loading the history…', ''); } else if (S.history.error) body = empty('alert', 'Cannot read the history', S.history.error, null, 'crit');
     else {
       let evs = S.history.events || [];
       if (r.view === 'project') evs = evs.filter((e) => JSON.stringify(e).includes(r.id));
       const ws = words();
       evs = evs.filter((e) => matches([e.summary, e.kind, e.origin, e.id], ws));
-      body = evs.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, 'Event'), h('th', {}, 'Change'), h('th', {}, 'Kind'), h('th', { class: 'age' }, 'When'), h('th', {}, ''))),
-        h('tbody', {}, evs.map((e) => h('tr', { class: 'row' + (e.undone ? ' gone' : '') }, h('td', { class: 'mono' }, e.id), h('td', { title: e.summary }, e.summary),
+      const th = (t, cls, w) => { const x = h('th', { class: cls || '' }, t); if (w) x.style.width = w; return x; };
+      body = evs.length ? h('table', { class: 'grid' }, h('thead', {}, h('tr', {}, th('', 'g', 'var(--gcol)'), th('Event', 'num', '96px'), th('Change'), th('Kind', '', '220px'), th('When', 'age', '80px'), th('', '', '112px'))),
+        h('tbody', {}, evs.map((e) => h('tr', { class: 'row' + (e.undone ? ' gone' : '') }, h('td', { class: 'g' }, icon(e.undone ? 'undo' : 'history', 'muted')), h('td', { class: 'mono muted' }, e.id), h('td', { title: e.summary }, e.summary),
           h('td', { class: 'mono muted' }, e.kind + (e.origin ? ' · ' + e.origin : '')), h('td', { class: 'age' }, age(Date.parse(e.ts))),
-          h('td', {}, e.undone ? h('span', { class: 'muted' }, 'undone') : btn('Undo', '', '', () => act('history.undo', { event: e.id }), 'danger'))))))
-        : h('div', { class: 'empty' }, h('div', { class: 'big' }, 'No recorded changes'), 'every change cairn makes lands here');
+          h('td', { class: 'act' }, e.undone ? h('span', { class: 'pill quiet idle' }, 'undone') : btn('Undo', 'undo', '', () => act('history.undo', { event: e.id }), 'danger sm'))))))
+        : empty('history', 'No recorded changes', 'Every change cairn makes lands here, and undo takes it back.');
     }
   } else if (r.tab === 'git') {
     const p = projectOf(r.id);
-    body = h('div', { class: 'cards' }, h('div', { class: 'card' }, h('h3', {}, 'git status · ' + (p && p.root)),
-      p && p.git ? [h('div', { class: 'kv' }, h('span', {}, 'branch'), h('span', { class: 'mono' }, p.git.branch), h('span', {}, 'changed'), h('span', {}, p.git.changed + ' files')),
-        p.git.lines.length ? h('pre', { class: 'pre' }, p.git.lines.join('\n')) : h('p', { class: 'muted' }, 'clean')] : h('p', { class: 'muted' }, 'not a git repository')));
+    body = h('div', { class: 'cards' }, card('branch', 'git status', p && p.git ? [h('div', { class: 'stat' }, h('span', { class: 'mono strong' }, p.git.branch), h('span', { class: 'pill ' + (p.git.changed ? 'warn' : 'ok') }, p.git.changed ? p.git.changed + ' files changed' : 'clean')),
+      h('p', { class: 'mono muted small' }, p.root), p.git.lines.length ? h('pre', { class: 'pre' }, p.git.lines.join('\n')) : null] : empty('branch', 'Not a git repository', p ? p.root : ''), 'wide'));
   } else {
     const p = projectOf(r.id);
     body = h('div', { class: 'cards' }, noteCard(p));
@@ -1079,57 +1289,60 @@ function renderPanel() {
 // convList is the project's live conversations, most relevant first.
 function convList(p) {
   const cs = p.convs.map(convOf).filter((c) => c && !c.archived);
-  if (!cs.length) return [h('h3', {}, 'conversations'), h('p', { class: 'muted' }, 'none · n then u / c / i starts one')];
-  return [h('h3', {}, 'conversations · ' + cs.length), h('table', { class: 'mini' }, h('tbody', {}, cs.slice(0, 14).map((c) => h('tr', { class: 'row', onclick: () => goConv(c), title: c.title || c.label },
-    h('td', { class: 'g' }, glyph(c)), h('td', {}, labelCell(c, true)), h('td', { class: 'muted' }, c.tool), h('td', { class: c.tone }, c.state), h('td', { class: 'age' }, age(c.at)))))),
-  cs.length > 14 ? h('p', { class: 'muted' }, '+' + (cs.length - 14) + ' more in Conversations') : null];
+  if (!cs.length) return [h('h3', {}, icon('chat', 'sm'), 'Conversations'), h('p', { class: 'muted' }, 'none · n then u / c / i starts one')];
+  return [h('h3', {}, icon('chat', 'sm'), 'Conversations', h('span', { class: 'count' }, cs.length)), h('div', { class: 'mini' }, cs.slice(0, 14).map((c) => tip(h('button', { class: 'mrow', type: 'button', onclick: () => goConv(c) },
+    stateIcon(c), h('span', { class: 'lab' }, labelCell(c, true)), toolMark(c.tool, true), h('span', { class: 'st ' + c.tone }, c.state), h('span', { class: 'age' }, age(c.at))), c.title || c.label))),
+  cs.length > 14 ? h('a', { class: 'morelink', href: '#/project/' + encodeURIComponent(p.id) + '/conversations' }, '+' + (cs.length - 14) + ' more in Conversations', icon('chevR', 'sm')) : null];
 }
 function noteCard(p) {
-  if (!p || !p.note) return h('div', { class: 'card' }, h('h3', {}, 'DevLog note'), h('p', { class: 'muted' }, 'No note for this project: set note = "~/DevLog/…md" in its config, or devlog_note in 99_System/system/project_registry.json.'));
-  return h('div', { class: 'card' }, h('h3', {}, 'DevLog · ' + p.note.name),
-    h('div', { class: 'callout' }, h('b', {}, 'Сейчас'), p.note.now.length ? p.note.now.map((l) => h('p', {}, l)) : h('p', { class: 'muted' }, '—')),
-    h('div', { class: 'callout next' }, h('b', {}, 'Следующий шаг'), p.note.next.length ? p.note.next.map((l) => h('p', {}, l)) : h('p', { class: 'muted' }, '—')),
-    h('p', { class: 'mono muted' }, p.note.path), btn('Open in editor', 'note', 'N', () => act('note.open', { project: p.id })));
+  if (!p || !p.note) return card('note', 'DevLog note', empty('note', 'No note for this project', 'Set note = "~/DevLog/…md" in its config, or devlog_note in 99_System/system/project_registry.json.'), 'wide');
+  const lines = (xs) => xs.length ? xs.map((l) => h('p', {}, l)) : h('p', { class: 'muted' }, '—');
+  return card('note', 'DevLog · ' + p.note.name, [h('div', { class: 'callouts' }, h('div', { class: 'callout' }, h('b', {}, icon('target', 'sm'), 'Сейчас'), lines(p.note.now)),
+    h('div', { class: 'callout next' }, h('b', {}, icon('chevR', 'sm'), 'Следующий шаг'), lines(p.note.next))),
+  h('div', { class: 'cardfoot' }, h('span', { class: 'mono muted small' }, p.note.path), btn('Open in editor', 'note', 'N', () => act('note.open', { project: p.id })))], 'wide');
 }
+// kv is the preview's facts: pairs of a name and a value.
+function kv(...pairs) { return h('div', { class: 'kv' }, pairs.filter(Boolean).flatMap(([k, v]) => [h('span', {}, k), v instanceof Node ? v : h('span', {}, v)])); }
+function pvHead(lead, title, pill) { return h('div', { class: 'pvh' }, lead, h('div', { class: 'big' }, title), pill || null); }
 let tailWant = '';
 function renderPreview() {
   if (!PREVIEW || !PREVIEW.isConnected) return;
   const r = curRow();
-  if (!r) { replace(PREVIEW, h('p', { class: 'muted' }, 'Nothing selected')); return; }
+  if (!r) { replace(PREVIEW, empty('eye', 'Nothing selected', 'j k move; the preview follows the cursor.', null, 'small')); return; }
   if (r.kind === 'project' || (r.kind === 'window' && S.route.view !== 'project')) {
     const p = projectOf(r.kind === 'project' ? r.id : r.project);
-    replace(PREVIEW, h('div', { class: 'big' }, p.id), h('div', { class: 'kv' }, h('span', {}, 'root'), pathText(p.root),
-      h('span', {}, 'state'), h('span', { class: p.state.tone }, p.state.text), h('span', {}, 'windows'), h('span', {}, p.live + ' of ' + p.total + ' live'),
-      h('span', {}, 'git'), h('span', { class: 'mono' }, p.git ? p.git.branch + ' · ' + p.git.changed + ' changed' : '—')),
-    p.note ? [h('h3', {}, 'Сейчас'), p.note.now.length ? p.note.now.map((l) => h('p', {}, l)) : h('p', { class: 'muted' }, '—'),
-      h('h3', {}, 'Следующий шаг'), p.note.next.length ? p.note.next.map((l) => h('p', {}, l)) : h('p', { class: 'muted' }, '—')] : null,
-    p.git && p.git.lines.length ? [h('h3', {}, 'changes'), h('pre', { class: 'pre' }, p.git.lines.slice(0, 12).join('\n'))] : null,
-    convList(p));
+    const lines = (xs) => xs.length ? xs.map((l) => h('p', {}, l)) : h('p', { class: 'muted' }, '—');
+    replace(PREVIEW, pvHead(avatar(p.id, p.state.tone, true), p.id, h('span', { class: 'pill ' + p.state.tone }, p.state.text)),
+      kv(['root', pathText(p.root)], ['windows', p.live + ' of ' + p.total + ' live'], ['git', h('span', { class: 'mono' }, p.git ? p.git.branch + ' · ' + (p.git.changed ? p.git.changed + ' changed' : 'clean') : '—')]),
+      p.note ? h('div', { class: 'callouts' }, h('div', { class: 'callout' }, h('b', {}, icon('target', 'sm'), 'Сейчас'), lines(p.note.now)),
+        h('div', { class: 'callout next' }, h('b', {}, icon('chevR', 'sm'), 'Следующий шаг'), lines(p.note.next))) : null,
+      p.git && p.git.lines.length ? [h('h3', {}, icon('branch', 'sm'), 'Changes'), h('pre', { class: 'pre' }, p.git.lines.slice(0, 12).join('\n'))] : null,
+      convList(p));
     return;
   }
   if (r.kind === 'account') {
     const a = r.a;
     const live = S.data.convs.filter((c) => !c.archived && c.tool === a.tool && (c.account || 'main') === a.name);
-    replace(PREVIEW, h('div', { class: 'big' }, a.tool + ' · ' + a.name), h('div', { class: 'kv' }, h('span', {}, 'logged in'), h('span', { class: a.logged_in ? 'ok' : 'warn' }, a.logged_in ? 'yes' : 'no'),
-      h('span', {}, 'running'), h('span', {}, String(a.running)), h('span', {}, 'default'), h('span', {}, a.default ? 'yes, where a project names none' : '—'),
-      h('span', {}, 'projects'), h('span', {}, a.projects.join(', ') || '—'), h('span', {}, 'directory'), pathText(a.dir)),
-    h('div', { class: 'pvbtns' }, btn(a.logged_in ? 'Log in again' : 'Log in', 'key', '', () => login(a.tool, a.name), a.logged_in ? '' : 'primary'),
-      a.default ? null : btn('Default everywhere', 'user', '', () => act('accounts.default', { tool: a.tool, account: a.name }))),
-    h('h3', {}, 'conversations on it · ' + live.length), live.length ? live.slice(0, 8).map((c) => h('p', { class: 'line' }, glyph(c), ' ', c.label, h('span', { class: 'muted' }, ' · ' + (c.project || 'unassigned') + ' · ' + age(c.at))))
+    replace(PREVIEW, pvHead(h('span', { class: 'av tool' }, icon(TOOL_ICON[a.tool] || 'bot', 'tool t-' + (TOOL_ICON[a.tool] || 'other'))), a.tool + ' · ' + a.name,
+      h('span', { class: 'pill ' + (a.logged_in ? 'ok' : 'warn') }, a.logged_in ? 'logged in' : 'logged out')),
+    kv(['running', String(a.running)], ['default', a.default ? 'yes, where a project names none' : '—'], ['projects', a.projects.join(', ') || '—'], ['directory', pathText(a.dir)]),
+    h('div', { class: 'pvbtns' }, btn(a.logged_in ? 'Log in again' : 'Log in', 'login', '', () => login(a.tool, a.name), a.logged_in ? '' : 'primary'),
+      a.default ? null : btn('Default everywhere', 'key', '', () => act('accounts.default', { tool: a.tool, account: a.name }))),
+    h('h3', {}, icon('chat', 'sm'), 'Conversations on it', h('span', { class: 'count' }, live.length)), live.length ? h('div', { class: 'mini' }, live.slice(0, 8).map((c) => h('div', { class: 'mrow' }, stateIcon(c), h('span', { class: 'lab' }, c.label), h('span', { class: 'muted' }, c.project || 'unassigned'), h('span', { class: 'age' }, age(c.at)))))
       : h('p', { class: 'muted' }, 'none'), live.length > 8 ? h('p', { class: 'muted' }, '+' + (live.length - 8) + ' more') : null);
     return;
   }
-  if (r.kind === 'group') { replace(PREVIEW, h('div', { class: 'big' }, 'Unassigned'), h('p', { class: 'muted' }, r.n + ' conversations without a project; m puts one in a project.')); return; }
-  if (r.kind === 'window') { replace(PREVIEW, h('div', { class: 'big' }, r.w.key), h('p', {}, r.w.live ? 'live' : 'not running')); return; }
+  if (r.kind === 'group') { replace(PREVIEW, pvHead(h('span', { class: 'av ghost lg' }, icon('dash')), 'Unassigned'), h('p', { class: 'muted' }, r.n + ' conversations without a project; m puts one in a project.')); return; }
+  if (r.kind === 'window') { replace(PREVIEW, pvHead(h('span', { class: 'av ghost lg' }, icon('win')), r.w.key), h('p', {}, r.w.live ? 'live' : 'not running')); return; }
   const c = r.conv;
-  const head = [h('div', { class: 'big' }, c.label), h('div', { class: 'kv' }, h('span', {}, 'tool'), h('span', {}, c.tool), h('span', {}, 'project'), h('span', {}, c.project || 'unassigned'),
-    h('span', {}, 'state'), h('span', { class: c.tone }, c.state), h('span', {}, 'last active'), h('span', {}, age(c.at) + ' ago'),
-    c.task ? [h('span', {}, 'task'), h('span', { class: 'mono' }, c.task)] : null, h('span', {}, 'id'), h('span', { class: 'mono muted' }, c.id)),
-  c.title && c.title !== c.label ? [h('h3', {}, 'first prompt'), h('p', {}, c.title)] : null, h('h3', {}, 'transcript')];
+  const head = [pvHead(h('span', { class: 'av tool lg' }, icon(TOOL_ICON[c.tool] || 'bot', 'tool t-' + (TOOL_ICON[c.tool] || 'other'))), c.label, statePill(c)),
+    kv(['tool', toolMark(c.tool)], ['project', c.project ? h('span', { class: 'proj' }, icon('folder', 'sm'), c.project) : 'unassigned'], ['last active', age(c.at) + ' ago'],
+      c.account ? ['account', c.account] : null, c.task ? ['task', h('span', { class: 'mono' }, c.task)] : null, ['id', h('span', { class: 'mono muted' }, c.id)]),
+    c.title && c.title !== c.label ? [h('h3', {}, icon('chat', 'sm'), 'First prompt'), h('p', { class: 'quote' }, c.title)] : null, h('h3', {}, icon('term', 'sm'), 'Transcript')];
   const want = c.id + '@' + c.at;
   const t = S.tails.get(c.id);
-  replace(PREVIEW, head, t && t.lines ? h('div', { class: 'tail' }, t.lines.length ? t.lines.map((l) => h('div', {}, h('span', { class: l.role === 'user' ? 'u' : 'a' }, l.role === 'user' ? '› ' : '  '), l.text)) : h('span', { class: 'muted' }, 'no messages yet'))
-    : h('p', { class: 'muted' }, t && t.error ? t.error : 'loading…'));
+  replace(PREVIEW, head, t && t.lines ? h('div', { class: 'tail' }, t.lines.length ? t.lines.map((l) => h('div', { class: l.role === 'user' ? 'u' : 'a' }, h('span', { class: 'who' }, l.role === 'user' ? 'you' : c.tool), h('span', {}, l.text))) : h('span', { class: 'muted' }, 'no messages yet'))
+    : h('div', { class: 'tail' }, t && t.error ? h('p', { class: 'crit' }, t.error) : [h('span', { class: 'sk line' }), h('span', { class: 'sk line' }), h('span', { class: 'sk line short' })]));
   if (tailWant !== want && (!t || t.want !== want)) {
     tailWant = want;
     clearTimeout(renderPreview.timer);
@@ -1140,7 +1353,7 @@ function renderPreview() {
 
 // ---------- command dock ----------
 function setDockHeight() {
-  const hpx = S.dockOpen && entries().length ? S.dockH : 32;
+  const hpx = S.dockOpen && entries().length ? S.dockH : 40;
   document.documentElement.style.setProperty('--dock', hpx + 'px');
   DOCK.classList.toggle('closed', !S.dockOpen);
 }
@@ -1150,20 +1363,28 @@ function entries() {
   const ps = S.pend.map((p) => ({ key: p.key, command: p.command, started: p.started, ended: p.ended, state: p.state, pend: p }));
   return js.concat(ps).sort((a, b) => b.started - a.started);
 }
-function statusIcon(st) {
-  if (st === 'running' || st === 'starting') return h('span', { class: 'spin' });
-  if (st === 'preview') return h('span', { class: 'info', title: 'shown before it runs' }, '◌');
-  if (st === 'queued' || st === 'waiting') return h('span', { class: 'muted', title: st === 'queued' ? 'waits for the action before it' : 'waits for the running command' }, '…');
-  if (st === 'ok') return h('span', { class: 'ok' }, '✓');
-  if (st === 'cancelled') return h('span', { class: 'muted' }, '–');
-  return h('span', { class: st === 'warn' ? 'warn' : 'crit' }, '✗');
+// STATUS is each command state's pill: its word, tone and icon.
+const STATUS = {
+  running: ['running', 'info'], starting: ['starting', 'info'], waiting: ['waiting', 'idle', 'clock'], queued: ['queued', 'idle', 'clock'],
+  preview: ['preview', 'idle', 'eye'], ok: ['done', 'ok', 'check'], cancelled: ['cancelled', 'idle', 'dash'], failed: ['not run', 'crit', 'x'],
+  warn: ['warning', 'warn', 'alert'], crit: ['failed', 'crit', 'x'],
+};
+function statusPill(st) {
+  const [word, tone, ic] = STATUS[st] || STATUS.crit;
+  const tips = { preview: 'shown before it runs', queued: 'waits for the action before it', waiting: 'waits for the running command' };
+  const el = h('span', { class: 'pill sp ' + tone }, ic ? icon(ic) : h('span', { class: 'spin xs' }), h('span', {}, word));
+  return tips[st] ? tip(el, tips[st]) : el;
 }
-function copyBtn(text) {
-  const b = h('button', { class: 'copy', title: 'copy the command', onclick: (e) => {
+function copyBtn(text, label) {
+  const b = h('button', { class: 'copy', type: 'button', onclick: (e) => {
     e.stopPropagation();
-    navigator.clipboard.writeText(text).then(() => { b.textContent = 'copied'; setTimeout(() => { b.textContent = 'copy'; }, 1200); }, () => toast('warn', 'the browser refused the clipboard'));
-  } }, 'copy');
-  return b;
+    navigator.clipboard.writeText(text).then(() => {
+      b.classList.add('done');
+      replace(b, icon('check'), label ? 'copied' : null);
+      setTimeout(() => { b.classList.remove('done'); replace(b, icon('copy'), label ? 'copy' : null); }, 1200);
+    }, () => toast('warn', 'the browser refused the clipboard'));
+  } }, icon('copy'), label ? 'copy' : null);
+  return tip(b, 'Copy the command', !label);
 }
 // took is the Took cell: a run's duration; the state of one not run.
 function took(e) {
@@ -1191,7 +1412,7 @@ function renderDock() {
   const sel = es.find((e) => e.key === S.dockSel) || es[0];
   const sig = JSON.stringify([S.dockOpen, es.map((e) => [e.key, e.state, e.command, e.ended, e.job && e.job.lines.length, e.pend && e.pend.msg]), sel && sel.key]);
   if (sig === lastDock) {
-    for (const td of DOCK.querySelectorAll('td.took[data-k]')) {
+    for (const td of DOCK.querySelectorAll('[data-k]')) {
       const e = es.find((x) => String(x.key) === td.dataset.k);
       if (e && live(e)) td.textContent = took(e);
     }
@@ -1199,36 +1420,39 @@ function renderDock() {
   }
   if (dockSelecting()) { dockHeld = true; return; }
   lastDock = sig;
-  const grip = h('div', { class: 'grip', onmousedown: dragDock, title: 'drag to resize' });
+  const grip = h('div', { class: 'grip', onmousedown: dragDock, role: 'separator', 'aria-orientation': 'horizontal', 'aria-label': 'resize the Commands panel' });
   const queued = es.filter((e) => e.state === 'queued').length;
-  const bar = h('div', { class: 'dockbar', onclick: toggleDock }, h('span', { class: 'chev' + (S.dockOpen ? ' open' : '') }, '▸'), h('b', {}, 'Commands'),
-    h('span', { class: 'muted' }, es.length ? es.length + (running ? ' · ' + running + ' running' : '') + (queued ? ' · ' + queued + ' queued' : '') : 'every action shows here the cairn command it runs'),
-    h('span', { class: 'grow' }), h('span', { class: 'kbd' }, 'L'));
+  const failed = es.filter((e) => e.state === 'crit' || e.state === 'failed').length;
+  const toggle = iconBtn(S.dockOpen ? 'chevD' : 'chevU', S.dockOpen ? 'Hide the Commands panel' : 'Show the Commands panel', (e) => { e.stopPropagation(); toggleDock(); }, 'L', 'sm');
+  const bar = h('div', { class: 'dockbar', onclick: toggleDock }, icon('term'), h('b', {}, 'Commands'),
+    es.length ? h('span', { class: 'count' }, es.length) : null,
+    running ? h('span', { class: 'pill sp info' }, h('span', { class: 'spin xs' }), running + ' running') : null,
+    queued ? h('span', { class: 'pill sp idle' }, icon('clock'), queued + ' queued') : null,
+    failed ? h('span', { class: 'pill sp crit' }, icon('x'), failed + ' failed') : null,
+    h('span', { class: 'muted hint' }, es.length ? '' : 'every action shows here the cairn command it runs'),
+    h('span', { class: 'grow' }), toggle);
   DOCK.classList.toggle('idle', !es.length);
   setDockHeight();
   if (!S.dockOpen || !es.length) { replace(DOCK, grip, bar); return; }
-  const rows = es.map((e) => h('tr', { class: 'row task ' + (live(e) ? 'running' : e.job ? 'done' : e.state) + (sel && e.key === sel.key ? ' cur' : ''), onclick: () => { S.dockSel = e.key; renderDock(); } },
-    h('td', { class: 'g' }, statusIcon(e.state)), h('td', { class: 'cmd', title: e.command }, h('div', { class: 'argv' }, h('span', {}, '$ ' + e.command), copyBtn(e.command)), hintOf(e.command) ? h('div', { class: 'hint' }, hintOf(e.command)) : null),
-    h('td', { class: 'age took', 'data-k': String(e.key) }, took(e)), h('td', { class: 'age' }, clockOf(e.started))));
-  const table = h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'g' }), h('th', {}, 'Command'), h('th', { class: 'age' }, 'Took'), h('th', { class: 'age' }, 'At'))), h('tbody', {}, rows));
-  table.querySelectorAll('th')[0].style.width = '28px';
-  table.querySelectorAll('th')[2].style.width = '72px';
-  table.querySelectorAll('th')[3].style.width = '76px';
+  const rows = es.map((e) => h('li', { class: 'row task ' + (live(e) ? 'running' : e.job ? 'done' : e.state) + (sel && e.key === sel.key ? ' cur' : ''), tabindex: '0',
+    onclick: () => { S.dockSel = e.key; renderDock(); }, onkeydown: (ev) => { if (ev.key === 'Enter') { ev.stopPropagation(); S.dockSel = e.key; renderDock(); } } },
+    statusPill(e.state), h('div', { class: 'cmd', title: e.command }, h('div', { class: 'argv' }, h('span', {}, '$ ' + e.command)), hintOf(e.command) ? h('div', { class: 'hint' }, hintOf(e.command)) : null),
+    h('div', { class: 'when' }, h('span', { class: 'took', 'data-k': String(e.key) }, took(e)), h('span', { class: 'at' }, clockOf(e.started)))));
   let out;
   if (!sel) out = h('div', { class: 'out muted' }, 'Run an action (Enter, a key or a button): its exact cairn command appears here before it runs, then its output.');
   else {
     const lines = sel.job ? sel.job.lines : [];
     const pendText = { preview: 'shown before it runs', starting: 'starting…', queued: 'queued: runs after the action before it', cancelled: 'cancelled: not run', failed: 'not run' };
-    const exit = sel.job && sel.job.done ? h('div', { class: 'exit ' + sel.job.tone }, 'exit ' + sel.job.code + ': ' + sel.job.word + ' · ' + dur(sel.job.started, sel.job.ended))
-      : sel.pend ? h('div', { class: 'exit ' + (sel.state === 'failed' ? 'crit' : 'muted') }, (pendText[sel.state] || sel.state) + (sel.pend.msg ? ': ' + sel.pend.msg : ''))
-        : h('div', { class: 'exit info' }, 'running… ', sel.job ? h('button', { class: 'copy', onclick: () => postForm('/ui/jobs/' + sel.job.id + '/cancel', {}).catch((e) => toast('crit', e.message)) }, 'cancel') : null);
-    out = h('div', { class: 'out' }, h('div', { class: 'cmdline' }, h('span', {}, '$ ' + sel.command), copyBtn(sel.command)),
-      lines.length ? lines.join('\n') : h('span', { class: 'muted' }, sel.job ? (sel.job.done ? 'no output' : 'waiting for output…') : ''), sel.job && sel.job.truncated ? h('div', { class: 'warn' }, 'output truncated') : null, exit);
+    const exit = sel.job && sel.job.done ? h('div', { class: 'exit' }, h('span', { class: 'pill sp ' + sel.job.tone }, icon(sel.job.code === 0 ? 'check' : sel.job.tone === 'warn' ? 'alert' : 'x'), 'exit ' + sel.job.code + ': ' + sel.job.word), h('span', { class: 'muted' }, dur(sel.job.started, sel.job.ended)))
+      : sel.pend ? h('div', { class: 'exit' }, h('span', { class: 'pill sp ' + (sel.state === 'failed' ? 'crit' : 'idle') }, (pendText[sel.state] || sel.state) + (sel.pend.msg ? ': ' + sel.pend.msg : '')))
+        : h('div', { class: 'exit' }, h('span', { class: 'pill sp info' }, h('span', { class: 'spin xs' }), 'running…'), sel.job ? h('button', { class: 'btn sm danger', type: 'button', onclick: () => postForm('/ui/jobs/' + sel.job.id + '/cancel', {}).catch((e) => toast('crit', e.message)) }, icon('stop'), 'cancel') : null);
+    out = h('div', { class: 'out' }, h('div', { class: 'cmdline' }, h('span', { class: 'pr' }, '$'), h('span', { class: 'c' }, sel.command.replace(/^/, '')), copyBtn(sel.command, true)),
+      h('div', { class: 'lines' }, lines.length ? lines.join('\n') : h('span', { class: 'muted' }, sel.job ? (sel.job.done ? 'no output' : 'waiting for output…') : '')), sel.job && sel.job.truncated ? h('div', { class: 'warn' }, 'output truncated') : null, exit);
   }
   const keepScroll = DOCK.querySelector('.out');
   const atEnd = keepScroll && keepScroll.scrollTop + keepScroll.clientHeight >= keepScroll.scrollHeight - 4;
   const jobsScroll = DOCK.querySelector('.jobs') ? DOCK.querySelector('.jobs').scrollTop : 0;
-  replace(DOCK, grip, bar, h('div', { class: 'dockbody' }, h('div', { class: 'jobs' }, table), out));
+  replace(DOCK, grip, bar, h('div', { class: 'dockbody' }, h('ul', { class: 'jobs', 'aria-label': 'commands' }, rows), out));
   DOCK.querySelector('.jobs').scrollTop = jobsScroll;
   const nout = DOCK.querySelector('.out');
   if (atEnd || !keepScroll) nout.scrollTop = nout.scrollHeight;
@@ -1237,8 +1461,9 @@ function renderDock() {
 function dragDock(e) {
   e.preventDefault();
   const y0 = e.clientY, h0 = S.dockH;
-  const mv = (ev) => { S.dockH = Math.max(96, Math.min(window.innerHeight - 160, h0 + y0 - ev.clientY)); setDockHeight(); };
-  const up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); store.setItem('cairn.dockH', S.dockH); };
+  document.documentElement.classList.add('dragging');
+  const mv = (ev) => { S.dockH = Math.max(120, Math.min(window.innerHeight - 200, h0 + y0 - ev.clientY)); setDockHeight(); };
+  const up = () => { document.documentElement.classList.remove('dragging'); removeEventListener('mousemove', mv); removeEventListener('mouseup', up); store.setItem('cairn.dockH', S.dockH); };
   addEventListener('mousemove', mv);
   addEventListener('mouseup', up);
 }
@@ -1247,8 +1472,9 @@ function dragDock(e) {
 let OVER = null;
 function overlay(node, onclose) {
   closeOverlay();
+  hideTip();
   const scrim = h('div', { class: 'scrim', onmousedown: (e) => { if (e.target === scrim) closeOverlay(); } }, node);
-  OVER = { scrim, onclose };
+  OVER = { scrim, onclose, focus: document.activeElement };
   document.body.append(scrim);
 }
 function closeOverlay(val) {
@@ -1256,89 +1482,119 @@ function closeOverlay(val) {
   const o = OVER;
   OVER = null;
   o.scrim.remove();
+  if (o.focus && o.focus.isConnected && o.focus.focus) o.focus.focus({ preventScroll: true });
   if (o.onclose) o.onclose(val);
+}
+// dialog is a centred modal: an icon and a title with a close button,
+// the body, the buttons (secondary first, the primary last).
+function dialog(title, ic, body, buttons, cls) {
+  return h('div', { class: 'modal ' + (cls || ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    h('header', {}, h('span', { class: 'hic ' + (cls || '') }, icon(ic)), h('span', { class: 'ht' }, title), iconBtn('x', 'Close', () => closeOverlay(), 'Esc', 'sm close')),
+    h('div', { class: 'mb' }, body), buttons ? h('footer', {}, buttons) : null);
 }
 function confirmRun(doc, items) {
   return new Promise((resolve) => {
-    const names = items && items.length ? h('ul', { class: 'names' }, items.slice(0, 8).map((c) => h('li', {}, '"' + c.label + '" ', h('span', { class: 'muted' }, c.tool + ' · ' + (c.project || 'unassigned')))),
+    const names = items && items.length ? h('ul', { class: 'names' }, items.slice(0, 8).map((c) => h('li', {}, stateIcon(c), h('span', { class: 'lab' }, c.label), toolMark(c.tool), h('span', { class: 'muted' }, c.project || 'unassigned'))),
       items.length > 8 ? h('li', { class: 'muted' }, '+' + (items.length - 8) + ' more') : null) : null;
-    const slug = doc.confirmSlug ? h('input', { placeholder: doc.confirmSlug, 'aria-label': doc.confirmSlug }) : null;
-    const run = h('button', { class: 'btn ' + (doc.destructive ? 'danger primary' : 'primary'), onclick: () => closeOverlay(slug ? slug.value || null : true) }, 'Run', h('span', { class: 'kbd' }, 'Enter'));
+    const slug = doc.confirmSlug ? h('input', { placeholder: doc.confirmSlug, 'aria-label': doc.confirmSlug, autocomplete: 'off', spellcheck: 'false' }) : null;
+    const run = h('button', { class: 'btn ' + (doc.destructive ? 'danger primary' : 'primary'), type: 'button', onclick: () => closeOverlay(slug ? slug.value || null : true) }, icon(doc.destructive ? 'alert' : 'play'), 'Run', h('span', { class: 'kbd' }, 'Enter'));
     if (doc.refuse) run.disabled = true;
-    const m = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true' }, h('header', {}, (doc.label || doc.id) + (items && items.length === 1 ? ' ' + convObject(items) : items && items.length ? ' ' + items.length + ' conversations' : '') + '?'),
-      h('div', { class: 'mb' }, names, h('div', { class: 'cmd' }, h('span', {}, '$ ' + doc.command), copyBtn(doc.command)),
-        hintOf(doc.command) ? h('p', { class: 'muted' }, hintOf(doc.command)) : null,
-        doc.refuse ? h('p', { class: 'crit' }, doc.refuse, ' — run it in a terminal.') : null,
-        doc.preview ? [h('p', { class: 'muted' }, 'preview: ', h('span', { class: 'mono' }, doc.previewCmd)), h('pre', { class: 'pre' }, doc.preview)] : null, slug),
-      h('footer', {}, h('button', { class: 'btn', onclick: () => closeOverlay(false) }, 'Cancel', h('span', { class: 'kbd' }, 'Esc')), run));
+    const title = (doc.label || doc.id) + (items && items.length === 1 ? ' ' + convObject(items) : items && items.length ? ' ' + items.length + ' conversations' : '') + '?';
+    const m = dialog(title, doc.destructive ? 'alert' : 'term', [names, h('div', { class: 'cmd' }, h('span', { class: 'pr' }, '$'), h('span', { class: 'c' }, doc.command), copyBtn(doc.command)),
+      hintOf(doc.command) ? h('p', { class: 'muted' }, hintOf(doc.command)) : null,
+      doc.refuse ? h('p', { class: 'crit' }, icon('alert', 'sm'), doc.refuse, ' — run it in a terminal.') : null,
+      doc.preview ? [h('p', { class: 'muted' }, 'preview: ', h('span', { class: 'mono' }, doc.previewCmd)), h('pre', { class: 'pre' }, doc.preview)] : null, slug],
+    [h('button', { class: 'btn', type: 'button', onclick: () => closeOverlay(false) }, 'Cancel', h('span', { class: 'kbd' }, 'Esc')), run], doc.destructive ? 'danger' : '');
     overlay(m, (v) => resolve(v || false));
     (slug || run).focus();
   });
 }
 function ask(title, value, label, done) {
-  const inp = h('input', { value, 'aria-label': label });
-  const m = h('div', { class: 'modal', role: 'dialog' }, h('header', {}, title), h('div', { class: 'mb' }, inp),
-    h('footer', {}, h('button', { class: 'btn', onclick: () => closeOverlay() }, 'Cancel'), h('button', { class: 'btn primary', onclick: () => closeOverlay(inp.value.trim()) }, 'OK', h('span', { class: 'kbd' }, 'Enter'))));
+  const inp = h('input', { value, 'aria-label': label, autocomplete: 'off', spellcheck: 'false' });
+  const m = dialog(title, 'pencil', [h('label', { class: 'field' }, h('span', {}, label), inp)],
+    [h('button', { class: 'btn', type: 'button', onclick: () => closeOverlay() }, 'Cancel', h('span', { class: 'kbd' }, 'Esc')), h('button', { class: 'btn primary', type: 'button', onclick: () => closeOverlay(inp.value.trim()) }, 'Save', h('span', { class: 'kbd' }, 'Enter'))]);
   overlay(m, (v) => v && done(v));
   inp.focus();
   inp.select();
 }
 // pick is a filtered list: Enter picks, Esc closes.
 function pick(title, items, done, cls) {
-  const inp = h('input', { placeholder: title, 'aria-label': title });
-  const list = h('div', { class: 'palist' });
+  const inp = h('input', { placeholder: title, 'aria-label': title, autocomplete: 'off', spellcheck: 'false' });
+  const list = h('div', { class: 'palist', role: 'listbox' });
   let sel = 0, shown = items;
   const draw = () => {
     const ws = inp.value.toLowerCase().split(/\s+/).filter(Boolean);
     shown = items.filter((it) => matches([it.label, it.right], ws));
     sel = Math.min(sel, Math.max(0, shown.length - 1));
-    replace(list, shown.map((it, i) => h('div', { class: 'pitem' + (i === sel ? ' on' : '') + (it.cls ? ' ' + it.cls : ''), onmousedown: (e) => { e.preventDefault(); closeOverlay(it); } },
-      h('span', { class: 'l' }, it.label), it.right ? h('span', { class: 'r' }, it.right) : null, it.key ? h('span', { class: 'kbd' }, it.key) : null)));
+    replace(list, shown.length ? shown.map((it, i) => h('div', { class: 'pitem' + (i === sel ? ' on' : '') + (it.cls ? ' ' + it.cls : ''), role: 'option', 'aria-selected': String(i === sel),
+      onmousemove: () => { if (sel !== i) { sel = i; for (const [j, el] of [...list.children].entries()) el.classList.toggle('on', j === i); } },
+      onmousedown: (e) => { e.preventDefault(); closeOverlay(it); } },
+    icon(it.icon || 'chevR'), h('span', { class: 'l' }, it.label), it.right ? h('span', { class: 'r' }, it.right) : null, it.key ? h('span', { class: 'kbd' }, it.key) : null))
+      : h('div', { class: 'pnone' }, 'Nothing matches'));
     const on = list.querySelector('.on');
     if (on) on.scrollIntoView({ block: 'nearest' });
   };
   inp.addEventListener('input', () => { sel = 0; draw(); });
   inp.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) { sel++; draw(); e.preventDefault(); }
+    if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) { sel = Math.min(sel + 1, shown.length - 1); draw(); e.preventDefault(); }
     if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) { sel = Math.max(0, sel - 1); draw(); e.preventDefault(); }
     if (e.key === 'Enter') { e.preventDefault(); closeOverlay(shown[sel]); }
   });
-  overlay(h('div', { class: 'modal pal ' + (cls || '') }, inp, list), (it) => it && done(it.value !== undefined ? it.value : it));
+  const foot = h('div', { class: 'palfoot' }, h('span', {}, h('span', { class: 'kbd' }, '↑'), h('span', { class: 'kbd' }, '↓'), ' move'), h('span', {}, h('span', { class: 'kbd' }, 'Enter'), ' run'), h('span', {}, h('span', { class: 'kbd' }, 'Esc'), ' close'));
+  overlay(h('div', { class: 'modal pal ' + (cls || ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('div', { class: 'palin' }, icon('search'), inp), list, foot), (it) => it && done(it.value !== undefined ? it.value : it));
   draw();
   inp.focus();
 }
 function palette() {
-  pick('Type an action', actionsFor().map((a) => ({ label: a.label, right: a.cli || '', key: a.key, value: a, cls: a.cls })), (a) => a.fn());
+  pick('Type an action or a command', actionsFor().map((a) => ({ label: a.label, right: a.cli || '', key: a.key, value: a, cls: a.cls, icon: a.icon })), (a) => a.fn());
 }
 function menu(x, y) {
   closeOverlay();
-  const items = actionsFor().filter((a) => !a.label.startsWith('go:') && a.key !== '?' && a.key !== 'L').slice(0, 12);
-  const m = h('div', { class: 'menu', role: 'menu' }, items.map((a) => h('div', { class: 'pitem ' + (a.cls || ''), role: 'menuitem', onmousedown: (e) => { e.preventDefault(); m.remove(); a.fn(); } },
-    h('span', {}, a.label), a.key ? h('span', { class: 'r' }, a.key) : null)));
+  hideTip();
+  const old = document.querySelector('.menu');
+  if (old) old.remove();
+  const items = actionsFor().filter((a) => !a.label.startsWith('go:') && a.key !== '?' && a.key !== 'L' && a.icon !== 'rows' && a.icon !== 'rowsTight').slice(0, 12);
+  const m = h('div', { class: 'menu', role: 'menu' });
+  let group = '';
+  for (const a of items) {
+    const g = a.cls === 'danger' ? 'd' : a.label.includes('everywhere') || a.label.startsWith('sync') || a.label.startsWith('undo') || a.key === 'g d' ? 'g' : 'a';
+    if (group && g !== group) m.append(h('div', { class: 'sep', role: 'separator' }));
+    group = g;
+    const [verb, ...obj] = a.label.split(' · ');
+    m.append(h('div', { class: 'pitem ' + (a.cls || ''), role: 'menuitem', tabindex: '-1', onmousedown: (e) => { e.preventDefault(); m.remove(); a.fn(); } },
+      icon(a.icon || 'chevR'), h('span', { class: 'l' }, verb, obj.length ? h('span', { class: 'muted' }, ' · ' + obj.join(' · ')) : null), a.key ? h('span', { class: 'kbd' }, a.key) : null));
+  }
   document.body.append(m);
-  m.style.left = Math.min(x, innerWidth - m.offsetWidth - 8) + 'px';
-  m.style.top = Math.min(y, innerHeight - m.offsetHeight - 8) + 'px';
-  const off = (e) => { if (!m.contains(e.target)) { m.remove(); removeEventListener('mousedown', off, true); } };
+  m.style.left = Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8)) + 'px';
+  m.style.top = Math.max(8, Math.min(y, innerHeight - m.offsetHeight - 8)) + 'px';
+  const off = (e) => { if (!m.contains(e.target)) { m.remove(); removeEventListener('mousedown', off, true); removeEventListener('keydown', esc, true); } };
+  const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); m.remove(); removeEventListener('mousedown', off, true); removeEventListener('keydown', esc, true); } };
   addEventListener('mousedown', off, true);
+  addEventListener('keydown', esc, true);
 }
 function help() {
   const keys = (S.data && S.data.keys) || [];
-  const inp = h('input', { placeholder: 'search the keys', 'aria-label': 'search the keys' });
+  const inp = h('input', { placeholder: 'Search the keys', 'aria-label': 'search the keys', autocomplete: 'off', spellcheck: 'false' });
   const grid = h('div', { class: 'help' });
   const draw = () => {
     const ws = inp.value.toLowerCase().split(/\s+/).filter(Boolean);
-    replace(grid, keys.filter((k) => matches([k.key, k.label], ws)).flatMap((k) => [h('span', { class: 'k' }, k.key), h('span', {}, k.label)]));
+    const ks = keys.filter((k) => matches([k.key, k.label], ws));
+    replace(grid, ks.length ? ks.map((k) => h('div', { class: 'hk' }, h('span', { class: 'k' }, k.key.split(/\s+/).filter(Boolean).map((x, i) => (x === '/' && i > 0 ? h('span', { class: 'or' }, '/') : h('span', { class: 'kbd' }, x)))), h('span', {}, k.label)))
+      : h('p', { class: 'muted' }, 'No key matches'));
   };
   inp.addEventListener('input', draw);
-  overlay(h('div', { class: 'modal' }, h('header', {}, 'Keys — the same as the terminal UI'), h('div', { class: 'mb' }, inp, grid,
-    h('p', { class: 'muted' }, 'Web: right-click a row for its actions; Shift/Ctrl-click selects in the conversations view; the Commands dock shows every command it runs.'))));
+  overlay(dialog('Keys — the same as the terminal UI', 'help', [h('div', { class: 'palin' }, icon('search'), inp), grid,
+    h('p', { class: 'muted small' }, 'Web: right-click a row for its actions; Shift/Ctrl-click selects in the conversations view; the Commands panel shows every command it runs.')], null, 'wide keys'));
   draw();
   inp.focus();
 }
+const TOAST_ICON = { ok: 'okc', warn: 'alert', crit: 'xc', info: 'info' };
 function toast(tone, text, sub) {
-  const t = h('div', { class: 'toast ' + tone, role: 'status' }, text, sub ? h('span', { class: 'mono' }, '$ ' + sub) : null);
+  text = String(text).replace(/^[✓✗] /, '');
+  const t = h('div', { class: 'toast ' + tone, role: 'status' }, icon(TOAST_ICON[tone] || 'info'), h('div', { class: 'tb' }, h('div', {}, text), sub ? h('span', { class: 'mono' }, '$ ' + sub) : null),
+    iconBtn('x', 'Dismiss', () => t.remove(), '', 'sm'));
   TOASTS.append(t);
-  setTimeout(() => t.remove(), tone === 'crit' ? 9000 : 4500);
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 200); }, tone === 'crit' ? 9000 : 4500);
 }
 
 // ---------- keys (view.KeyMap) ----------
@@ -1455,6 +1711,7 @@ function onRoute() {
   }
 }
 shell();
+setDensity(store.getItem('cairn.density') === 'compact');
 addEventListener('hashchange', onRoute);
 let resizeT = 0;
 addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (S.data) renderMain(); }, 120); });
