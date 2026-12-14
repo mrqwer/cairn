@@ -2,22 +2,22 @@
 
 ## Quickstart
 
-1. Check the tools: `cairn agents doctor` (a tool that is not installed is a skip, not a failure).
+1. Check the tools: `cairn agent doctor` (a tool that is not installed is a skip, not a failure).
 2. Optionally define profiles in `~/.config/cairn/agents/profiles.toml` and pick a project default:
-   `cairn agents profile default careful --project api`.
-3. Start a conversation: `cairn agents new claude --project api --name "fix login" [--profile careful]`.
-4. Open it: `cairn open api` (the tool starts on first attach), or later `cairn agents resume "fix login"`.
-5. See who needs you: `cairn agents ls`, `cairn status` (`!` marks a conversation with risky flags).
+   `cairn agent profile default careful --project api`.
+3. Start a conversation: `cairn agent new claude --project api --name "fix login" [--profile careful]`.
+4. Open it: `cairn open api` (the tool starts on first attach), or later `cairn agent open "fix login"`.
+5. See who needs you: `cairn agent ls`, `cairn status` (`!` marks a conversation with risky flags).
 6. Work in a task: `cairn task new "Fix login" --worktree`, then `cairn task review fix-login`.
 7. Finish it: `cairn task finish fix-login --merge` (or `--pr`, `--abandon`), then
    `cairn task record fix-login --edit` (the record is a note, see the [knowledge guide](knowledge.md)).
-8. Find old work: `cairn agents import`, then `cairn agents find login retry`.
-9. See what it cost: `cairn agents usage --by project` (estimates; needs the optional `ccusage`), and
-   how much of your plan is left: `cairn agents quota`.
-10. Get told when an agent needs you: `cairn agents watch` (or `cairn agents watch install` once), then
-    `cairn agents jump` to go to it.
-11. Run on several logged-in accounts: `cairn accounts add claude work`, then
-    `cairn agents switch "fix login" --account work` when one hits its limit (see [Accounts](#accounts)).
+8. Find old work: `cairn agent import`, then `cairn agent find login retry`.
+9. See what it cost: `cairn agent usage --by project` (estimates; needs the optional `ccusage`), and
+   how much of your plan is left: `cairn agent quota`.
+10. Get told when an agent needs you: `cairn agent watch` (or `cairn agent watch install` once), then
+    `cairn agent open` to go to it.
+11. Run on several logged-in accounts: `cairn account add claude work`, then
+    `cairn agent switch "fix login" --account work` when one hits its limit (see [Accounts](#accounts)).
 
 Tools are described by adapters (`claude`, `codex`, `agy` built in; your own or overrides in
 `~/.config/cairn/tools/<name>.toml`). Records are an append-only file,
@@ -26,21 +26,21 @@ Tools are described by adapters (`claude`, `codex`, `agy` built in; your own or 
 ## Conversations in panes
 
 ```
-cairn agents new claude --project api --name "fix login"
-cairn agents ls
-cairn agents resume "fix login"
+cairn agent new claude --project api --name "fix login"
+cairn agent ls
+cairn agent open "fix login"
 ```
 
 Each conversation gets a window of its own in the project's session, after the configured windows,
-named `✻ <name>` (an unnamed one `✻ <tool>-<id suffix>`; `cairn agents name` renames the window too).
+named `✻ <name>` (an unnamed one `✻ <tool>-<id suffix>`; `cairn agent name` renames the window too).
 `new`, `resume` of a conversation without a pane, and `fork` add one; `switch` keeps it. The binding is
 kept in the project file (a `[[windows]]` table with key `agent-<id>` and one agent pane), so after a
-reboot `cairn up` recreates one window per conversation that was open (not archived), and the tool
+reboot `cairn sync` recreates one window per conversation that was open (not archived), and the tool
 resumes on the first attach. `archive`, `rm`, and `x`/`a` in the pane's menu close the window (refused
 while the tool runs, as before). A conversation of a task still goes to the task's window.
 
-`plan` and `apply` treat these windows as the agents layer's and never prune one. One still open after
-its binding went (an undone `new`) shows in `plan` as a `note-conv-window` line naming it; close it with
+`sync --plan` and `sync` treat these windows as the agents layer's and never prune one. One still open after
+its binding went (an undone `new`) shows in `sync --plan` as a `note-conv-window` line naming it; close it with
 `x` in its menu or `tmux kill-window -t <id>`. Window keys starting with `agent-` are reserved for these
 windows: a `[[windows]]` table of your own with such a key is a config error.
 
@@ -49,11 +49,11 @@ Outside tmux the tool starts the first time the session is attached, or at once 
 and the tool starts in that directory.
 
 Run inside tmux (`$TMUX` set: a shell in a pane, a key binding), `new` starts the tool at once, applies
-the project (it opens the session and creates any missing configured window, as `cairn apply <project>`
+the project (it opens the session and creates any missing configured window, as `cairn sync <project>`
 would) and switches the client to the new window. `resume` switches too. To stay where you are:
 
 - `--no-switch`: the window is made and the tool starts (`--now=false` makes it wait for an attach);
-  `new` prints `cairn agents jump <id>` to go there later.
+  `new` prints `cairn agent open <id>` to go there later.
 - `CAIRN_NO_SWITCH=1` does the same for every `new` and `resume`. Agent panes export it to their tool,
   so an agent or a script running in a pane never moves your client.
 
@@ -63,9 +63,9 @@ before it creates anything and says so; `--no-switch` works there.
 Key bindings for `~/.tmux.conf` (cairn does not write it):
 
 ```
-bind -n M-u run-shell -b -c "#{pane_current_path}" "cairn agents new claude --client '#{client_name}' >/dev/null"
-bind -n M-c run-shell -b -c "#{pane_current_path}" "cairn agents new codex --client '#{client_name}' >/dev/null"
-bind -n M-i run-shell -b -c "#{pane_current_path}" "cairn agents new agy --client '#{client_name}' >/dev/null"
+bind -n M-u run-shell -b -c "#{pane_current_path}" "cairn agent new claude --client '#{client_name}' >/dev/null"
+bind -n M-c run-shell -b -c "#{pane_current_path}" "cairn agent new codex --client '#{client_name}' >/dev/null"
+bind -n M-i run-shell -b -c "#{pane_current_path}" "cairn agent new agy --client '#{client_name}' >/dev/null"
 ```
 
 tmux expands `#{client_name}` when the key is pressed, so `--client` switches the terminal you pressed
@@ -78,19 +78,19 @@ that still has that window keeps working: its conversations stay there (resume, 
 work as before) and only new ones get their own windows. To move them:
 
 ```
-cairn agents migrate-windows [--project api]
+cairn agent migrate-windows [--project api]
 ```
 
 It moves every conversation of the `agents` window into a window of its own, in the project file and
 live: a running tool keeps running (tmux `break-pane` moves its pane). The `agents` window leaves the
 file with its last conversation; comments in the file stay. It is one history event: `cairn undo`
-restores the file, but the moved windows stay as they are (close them, then `cairn apply`).
+restores the file, but the moved windows stay as they are (close them, then `cairn sync`).
 
 A project with `dirs` (see the workspace guide) gives the tool its other directories at every launch,
 resume, fork and switch: the adapter's `add_dir` (`add_dir = ["--add-dir", "{dir}"]` in the built-in
 claude, codex and agy) is rendered once per existing dir and passed with the profile flags, at
 `{profile_args...}`. A tool without `add_dir`, or a command without `{profile_args...}`, gets none.
-`agents doctor` checks the flag against the tool's help like the others.
+`agent doctor` checks the flag against the tool's help like the others.
 
 ## Live state
 
@@ -101,7 +101,7 @@ you (a permission prompt, or input).
   never read or changed.
   - claude: a settings file `~/.local/state/cairn/agents/hooks/<id>.json` (0600) given with `--settings`.
   - codex: `-c notify=[...]`. This replaces a `notify` program from your codex config for that process.
-  - The hooks run `cairn event --conversation <id> --kind <kind>`. It appends to
+  - The hooks run `cairn system event --conversation <id> --kind <kind>`. It appends to
     `~/.local/state/cairn/agents/events/<id>.jsonl` and updates the record. It always exits 0 and prints
     nothing to stdout, so a hook never breaks the tool.
 - **From observation.** Tools without hooks (agy), or with hooks that never fire, get a lower-confidence
@@ -119,13 +119,14 @@ back to `working`.
 ```
 cairn status            # projects, then "agents: 2 waiting · 3 working" and who waits
 cairn status --json     # adds "agents": {"counts": {...}, "waiting": [...]}
-cairn status --tmux     # just "2 waiting · 3 working", empty when nobody waits or works
+cairn status --tmux     # just "● 2 ◐ 3" (waiting, working) in the palette colours, empty when quiet
 ```
 
-`--tmux` reads cairn's records only and never calls tmux, so it is fast enough for the status line:
+`--tmux` reads cairn's records only and never calls tmux (under 50 ms), so it is fast enough for the
+status line. Add it beside what is already there, for example your quota script:
 
 ```
-set -g status-right '#(cairn status --tmux)'
+set -g status-right '#(cairn status --tmux) #(ai_usage_report.py --tmux-right) %H:%M'
 ```
 
 A conversation whose tool is not running (after a crash or reboot) is counted as stopped.
@@ -133,16 +134,16 @@ A conversation whose tool is not running (after a crash or reboot) is counted as
 ## Notifications and jump
 
 ```
-cairn agents watch                 # runs until stopped; Ctrl-C ends it
-cairn agents watch --once          # check once (from a timer or a script)
-cairn agents jump                  # go to the conversation waiting for you longest
-cairn agents jump "fix login"      # go to this conversation's pane
+cairn agent watch                 # runs until stopped; Ctrl-C ends it
+cairn agent watch --once          # check once (from a timer or a script)
+cairn agent open                  # go to the conversation waiting for you longest
+cairn agent open "fix login"      # go to this conversation's pane
 ```
 
 `watch` reads the conversation records every 2 seconds (`--interval`) and runs `notify-send` when a
 conversation's state changes to `waiting` (it needs your input or permission), `done` or `failed`. It
 never calls tmux or a tool. The notification names the conversation, its project, why it waits, and the
-`cairn agents jump <id>` that takes you there; `failed` is sent as critical.
+`cairn agent open <id>` that takes you there; `failed` is sent as critical.
 
 - **Transitions only.** The first run only records the current states, so starting `watch` after a reboot
   does not repeat old news. What it has seen is kept in `~/.local/state/cairn/agents/notify.json`.
@@ -169,18 +170,18 @@ max_per_minute = 6
 To run it in the background, install the opt-in user unit:
 
 ```
-cairn agents watch install         # writes and enables cairn-agents-watch.service (nothing is started)
+cairn agent watch install         # writes and enables cairn-agents-watch.service (nothing is started)
 systemctl --user start cairn-agents-watch.service
-cairn agents watch uninstall       # disables it and removes exactly the file cairn wrote
+cairn agent watch uninstall       # disables it and removes exactly the file cairn wrote
 ```
 
-The unit runs `cairn agents watch` and restarts it if it fails. Its file is recorded in its own inventory
-(`~/.local/state/cairn/agents/managed.json`), so `cairn tmux service uninstall` does not touch it.
+The unit runs `cairn agent watch` and restarts it if it fails. Its file is recorded in its own inventory
+(`~/.local/state/cairn/agents/managed.json`), so `cairn system tmux service uninstall` does not touch it.
 
 `jump` selects the conversation's pane and switches your tmux client to its session (outside tmux it
 attaches, or prints the attach command when there is no terminal). Without an argument it picks the
 waiting conversation (tool running) that has waited longest. A conversation without a pane is refused
-with the `cairn agents resume` that opens one. Run it from a shell in tmux; a ready-made key binding is not
+with the `cairn agent open` that opens one. Run it from a shell in tmux; a ready-made key binding is not
 provided yet (one through `run-shell` or `display-popup` is not verified).
 
 Not built: quiet hours and a per-project mute.
@@ -188,12 +189,12 @@ Not built: quiet hours and a per-project mute.
 ## Forking a conversation
 
 ```
-cairn agents fork "fix login" --name "fix login, plan b" [--now] [--profile p]
+cairn agent fork "fix login" --name "fix login, plan b" [--now] [--profile p]
 ```
 
 `fork` starts a new conversation from the history of an existing one, with the tool's own fork, in a new
 window of its own (a task's conversation: the task's window) in the same project, task, directory and branch. The new record keeps its lineage:
-`forked_from` (cairn's id of the original, shown by `agents ls --json`) and the tool's id it was forked
+`forked_from` (cairn's id of the original, shown by `agent ls --json`) and the tool's id it was forked
 from. The first launch runs the adapter's `fork` command; later launches resume the fork's own id.
 
 - claude: `claude --resume <id> --fork-session --session-id <new id> --name <name>`; the new id is
@@ -201,7 +202,7 @@ from. The first launch runs the adapter's `fork` command; later launches resume 
 - codex: `codex fork -- <id>`; the new id is discovered after launch, as for a start. **Not yet verified
   against a real codex fork.** When the new id is not found, the fork is marked pending
   (`fork_pending_since`): the next launch looks for it again instead of forking a second time, and if it
-  is still not found it says `fork created but id unknown; run cairn agents import`.
+  is still not found it says `fork created but id unknown; run cairn agent import`.
 - agy, and any tool whose adapter does not set `capabilities.fork`: refused (`agy has no native fork`).
   cairn never copies a conversation itself.
 
@@ -216,7 +217,7 @@ cairn task new "Fix login" --worktree     # branch task/fix-login + worktree + w
 cairn task new "Quick fix" --here         # branch in the main checkout, no worktree
 cairn task ls [--project p] [--status open] [--json]
 cairn task open fix-login                 # jump to the task's window (re-creating its pane if needed)
-cairn agents new codex --task fix-login   # a second agent on the same task, in the same window
+cairn agent new codex --task fix-login   # a second agent on the same task, in the same window
 ```
 
 - Without `--worktree`/`--here`, `tasks.default_isolation` decides (`ask` asks on a terminal and
@@ -302,7 +303,7 @@ when the quality gate passes: at most 120 words, at least 2 distinct concrete re
 seamless, leverage, cutting-edge, state-of-the-art, best practices, plus `tasks.gate_banned`).
 Each check is printed as pass or fail. The record is a managed knowledge note (`cairn: 1`, `id`,
 `title`, `type: record`, `project`, `task`, `conversations`, `anchors`), found by
-`cairn knowledge find` and `ls`. Its anchors are the files the text names, taken at the task's
+`cairn note find` and `ls`. Its anchors are the files the text names, taken at the task's
 finish commit: `task finish` stores it in the task as `finish_commit` (the commit the base points
 at after `--merge`, the pushed branch tip for `--pr`). For a task finished before that field
 existed, `task record` uses the branch tip while the branch exists, else the HEAD of the base
@@ -311,7 +312,7 @@ project's primary repository. A file the text names that does not exist at that 
 `not anchored` and left out. When no baseline can be taken at all (the project is not registered,
 the task lives in a repository other than the project's primary one, the repository has no
 commits, git fails) the record is still written: the anchors are kept as
-bare paths, listed as `unbaselined`, and show as `unknown` until `cairn knowledge confirm`.
+bare paths, listed as `unbaselined`, and show as `unknown` until `cairn note confirm`.
 
 Run `task record` again to redo it: the redo resets the record's `type` (record), `title` (the
 task's title) and body, and keeps its `id`, its `created` time and keys you added yourself; the write is a `knowledge.record` event in history, so `cairn undo` restores the previous
@@ -330,11 +331,11 @@ any prompt or editor waits.
 At most `agents.max_running` (default 4, 0 = no limit) tools run at once: conversations in
 `starting`, `working` or `waiting` whose pane runs the tool. A further start is `queued` and its
 pane shows its position; when a running agent goes idle, finishes or stops, the oldest waiting one
-starts. `cairn agents archive`/`rm` take a waiting pane out of the queue.
+starts. `cairn agent archive`/`rm` take a waiting pane out of the queue.
 
 ## Checking the installed tools
 
-`cairn agents doctor [--tool <name>] [--json]` checks each tool against its adapter without starting a
+`cairn agent doctor [--tool <name>] [--json]` checks each tool against its adapter without starting a
 conversation. It runs only three kinds of command:
 
 - the version check, and only if it has a `--version`, `-v`, `-V` or `version` argument;
@@ -363,30 +364,30 @@ and never fails), and `cairn doctor` includes them.
 ## Finding and importing conversations
 
 ```
-cairn agents import [--tool claude|codex|agy] [--dry-run] [--names FILE] [--reassign] [--json]
-cairn agents find login retry [--project api --tool claude --tag x --since 7d --archived --json] [--reindex]
-cairn agents index purge --project api      # delete its indexed text and keep it out
-cairn agents index include --project api    # index it again
+cairn agent import [--tool claude|codex|agy] [--dry-run] [--names FILE] [--reassign] [--json]
+cairn agent find login retry [--project api --tool claude --tag x --since 7d --archived --json] [--reindex]
+cairn agent index purge --project api      # delete its indexed text and keep it out
+cairn agent index include --project api    # index it again
 ```
 
 `import` adopts the conversations a tool already has on disk (found through the adapter's
 `history.locator`). It creates records only, never touches project files, and is safe to run again: a
 native id already recorded (or removed with `rm`) is not imported again. Imported conversations are
-unnamed, in state `stopped`, under the project whose root holds their working directory; `agents name`
-names them and `agents resume` opens them with the tool's resume command.
+unnamed, in state `stopped`, under the project whose root holds their working directory; `agent name`
+names them and `agent open` opens them with the tool's resume command.
 
 `import` then names unnamed conversations from the old session registry (`--names`, default
 `~/.local/share/ai-sessions.tsv`) and gives a project to conversations without one, from their cwd
 (the deepest project root, dir or pane cwd). `--reassign` re-derives the project of every conversation.
-Conversations of a task, bound to a pane, running, or whose project was chosen explicitly (`agents new
+Conversations of a task, bound to a pane, running, or whose project was chosen explicitly (`agent new
 --project`, `resume --cwd`) keep theirs; a name cleared after an import is not given again. Names and
 project moves are one history event (`cairn undo` restores them); the output lists each move as
-`old -> new` (`--json`: `reassigned: {id: {from, to}}`). Titles and transcript times shown by `agents ls`
+`old -> new` (`--json`: `reassigned: {id: {from, to}}`). Titles and transcript times shown by `agent ls`
 are cached in `<Cache>/agents/titles.json` (0600), also by `cairn web`.
 
 `find` brings the index up to date (only transcripts whose size or time changed are read again), then
 shows the conversations whose name or text contains every word (case-insensitive, any script), most
-recently active first. Open a hit with `cairn agents resume <id>`. When another `find` is updating the
+recently active first. Open a hit with `cairn agent open <id>`. When another `find` is updating the
 index, it says so and waits up to 30 s, then searches the index as it stands.
 
 - **Index:** `<State>/agents/index/`, directory 0700, one text file per conversation plus
@@ -404,12 +405,12 @@ index, it says so and waits up to 30 s, then searches the index as it stands.
   untruncated copy). The text is the user's request (`<USER_REQUEST>`, without the metadata and settings
   agy adds) and the model's responses; thinking, tool calls and output, system and ephemeral messages and
   the subagent reports agy passes as responses are left out. agy has no names, so imported conversations
-  are unnamed until `agents name`. The working directory comes from `history.jsonl` (the conversation's
+  are unnamed until `agent name`. The working directory comes from `history.jsonl` (the conversation's
   `workspace`), else `cache/last_conversations.json`; without either the conversation is imported without
-  a project. `agents resume` runs `agy --conversation <id>`; `show --tail` merges both files like the index,
+  a project. `agent open` runs `agy --conversation <id>`; `show --tail` merges both files like the index,
   and the index re-reads a conversation when either file changes. A conversation started from cairn is
   identified from agy's `cache/last_conversations.json` (the adapter's `state_file`).
-- **No project:** `agents resume <id> [--cwd DIR]` on a conversation without a project resumes it in
+- **No project:** `agent open <id> [--cwd DIR]` on a conversation without a project resumes it in
   `--cwd`, else its known directory, else your home directory, and says where: inside tmux in a new window
   of the current session, otherwise in this terminal. On a conversation with a project, `--cwd` does the
   same for this one resume and leaves its recorded directory unchanged.
@@ -435,7 +436,7 @@ index, it says so and waits up to 30 s, then searches the index as it stands.
   held in memory (its session id, directory and time are still read). A file that is not a transcript,
   a symlink, or over 256 MiB is listed under "skipped" with the reason. A tool whose parser cairn does
   not know (a custom adapter's, or a future version) is reported once and skipped; a tool without
-  `history.locator` is not indexed. `agents doctor` reports per tool whether it is indexed (`history`). None of these is an error exit.
+  `history.locator` is not indexed. `agent doctor` reports per tool whether it is indexed (`history`). None of these is an error exit.
 
 ## Triage
 
@@ -443,20 +444,20 @@ With hundreds of imported conversations, triage decides by hand where each belon
 Nothing in it deletes a transcript or a tool's own data, and every change is one `cairn undo` away.
 
 ```
-cairn agents move <id|name>... --project api      # or --project none; later imports keep it
-cairn agents name <id> "fix login retry"
-cairn agents mark <id|name>... important           # open | important | done | none | -open | -important
-cairn agents ls --open --important                 # only the marked ones
-cairn agents archive <id|name>...                  # hide (and close the windows); one event
-cairn agents unarchive <id|name>...                # show again, no window opened
-cairn agents clean [--project p|none] [--older 30d [--empty]] [--yes]
+cairn agent move <id|name>... --project api      # or --project none; later imports keep it
+cairn agent name <id> "fix login retry"
+cairn agent mark <id|name>... important           # open | important | done | none | -open | -important
+cairn agent ls --open --important                 # only the marked ones
+cairn agent archive <id|name>...                  # hide (and close the windows); one event
+cairn agent unarchive <id|name>...                # show again, no window opened
+cairn agent clean [--project p|none] [--older 30d [--empty]] [--yes]
 ```
 
-- **Move.** A project chosen with `move` is sticky: `agents import --reassign` never changes it. A
+- **Move.** A project chosen with `move` is sticky: `agent import --reassign` never changes it. A
   conversation of a task is skipped (one `skipped …` line each; its project follows the task); the
   others move.
 - **Marks.** `open` is unfinished work, `important` is kept for good. They are the reserved tags `open`
-  and `important` (`agents tag` sees them too); `done` clears `open`, `none` clears both. Lists show
+  and `important` (`agent tag` sees them too); `done` clears `open`, `none` clears both. Lists show
   `◆` for important and `◇` for open; on home a project lists its marked conversations right after the
   waiting and working ones, before the most recent.
 - **Clean.** By default proposes archiving only the empty conversations (no user message at all).
@@ -465,8 +466,8 @@ cairn agents clean [--project p|none] [--older 30d [--empty]] [--yes]
   marks included) or one that is running (a live state, or a tool holding the conversation's lock).
   An unknown `--project` or an age of zero is refused. It lists each one (title, project, age, why) and
   asks on a terminal; without one it archives nothing unless `--yes`. The archive is one history event
-  naming the first few: `cairn undo` brings them all back, `agents unarchive` or `agents resume` one by
-  one. Archiving an archived conversation again keeps its first archive time. `agents rm` is unchanged
+  naming the first few: `cairn undo` brings them all back, `agent unarchive` or `agent open` one by
+  one. Archiving an archived conversation again keeps its first archive time. `agent rm` is unchanged
   and is never part of triage.
 - **Titles.** A conversation's title is its first real prompt: claude's "This session is being continued
   from a previous conversation" summary is skipped, and pasted or artifact wrappers (`<pasted_content>`,
@@ -514,23 +515,23 @@ permission_mode = "on-request"
 ```
 
 - The file was `~/.config/cairn/profiles.toml` before; that path is still read when the new one is
-  missing, and `agents doctor` says to move it. (`~/.config/cairn/profiles/<name>.toml` are config
+  missing, and `agent doctor` says to move it. (`~/.config/cairn/profiles/<name>.toml` are config
   layers, a different thing.)
 - Keys: `model`, `effort`, `permission_mode`, `sandbox`, `mcp_set`. Each adapter maps a key to its
   tool's flags (`[profile_flags]`) and may list the values the tool takes (`[profile_values]`; claude
   `permission_mode`: acceptEdits, auto, bypassPermissions, default, dontAsk, manual, plan; codex
   `permission_mode`: untrusted, on-failure, on-request, never; codex `sandbox`: read-only,
   workspace-write, danger-full-access). Tools take different values, so put tool-specific ones in
-  `[profiles.<name>.<tool>]`. A value a tool does not take stops `agents new` and `task new` before
+  `[profiles.<name>.<tool>]`. A value a tool does not take stops `agent new` and `task new` before
   anything is created. A key a tool cannot express is reported and left out. An unknown key, a
-  non-string value or a value starting with `-` keeps that profile from loading (`cairn agents profile
-  ls` and `cairn agents doctor` show why).
+  non-string value or a value starting with `-` keeps that profile from loading (`cairn agent profile
+  ls` and `cairn agent doctor` show why).
 - The profile of a launch is the conversation's `--profile`, else its task's (`task new --profile`),
-  else the project's `default_profile` (`cairn agents profile default <name> --project p`, undoable;
+  else the project's `default_profile` (`cairn agent profile default <name> --project p`, undoable;
   `--clear` removes it). It is resolved again at each launch; when the task file cannot be read, the
   pane says so, and a launch that would then be risky is refused.
 - A sandbox flag is passed only when the profile sets `sandbox`. Otherwise the tool's own config
-  decides (codex: `sandbox_mode` in `~/.codex/config.toml`, and its per-project trust). `agents doctor`
+  decides (codex: `sandbox_mode` in `~/.codex/config.toml`, and its per-project trust). `agent doctor`
   shows that setting and warns when it is `danger-full-access`.
 - Flags that skip permission checks or the sandbox are refused unless the project file says so itself.
   They are the adapter's `risky_flags` plus the known ones (any `--dangerously-*`,
@@ -544,8 +545,8 @@ permission_mode = "on-request"
   ```
 
   There is no global switch and no command sets it (edit the file: `cairn project edit api`). Removing
-  it stops the next launch. `agents ls` marks such conversations with `!`; `status` (and
-  `status --tmux`) shows the mark while their tool runs; `agents doctor` lists every project that
+  it stops the next launch. `agent ls` marks such conversations with `!`; `status` (and
+  `status --tmux`) shows the mark while their tool runs; `agent doctor` lists every project that
   allows them.
 
 ## Accounts
@@ -555,10 +556,10 @@ of them, and when an account hits its limit mid-task, one command continues the 
 another.
 
 ```
-cairn accounts add claude work          # makes the account, then runs `claude /login` in this terminal
-cairn accounts ls                       # TOOL NAME LOGGED-IN RUNNING DIR
-cairn agents new claude --project api --account work
-cairn agents switch "fix login" --account main
+cairn account add claude work          # makes the account, then runs `claude /login` in this terminal
+cairn account ls                       # TOOL NAME LOGGED-IN RUNNING DIR
+cairn agent new claude --project api --account work
+cairn agent switch "fix login" --account main
 ```
 
 - An account is a directory, `~/.local/share/cairn/accounts/<tool>/<name>/`, passed to the tool in its
@@ -591,7 +592,7 @@ cairn agents switch "fix login" --account main
   `~/.config/cairn/accounts/accounts.json`; `accounts add` over a directory left behind says it reuses
   it.
 - Default account per tool, the project's own winning over the global one (missing: `main`; an
-  unknown account stops the launch, and `agents doctor` reports it):
+  unknown account stops the launch, and `agent doctor` reports it):
 
   ```toml
   # cairn.toml, or a project file
@@ -600,28 +601,28 @@ cairn agents switch "fix login" --account main
   codex = "main"
   ```
 
-- `agents new --account`, `task new` and a fork (the original's account) record the account on the
-  conversation; every resume and relaunch uses the recorded one. `agents ls` has an ACCOUNT column;
+- `agent new --account`, `task new` and a fork (the original's account) record the account on the
+  conversation; every resume and relaunch uses the recorded one. `agent ls` has an ACCOUNT column;
   `cairn ui` shows it as `claude@work`, and `A` on a conversation of a tool with accounts asks for an
   account and runs `switch`.
-- `agents switch <conv> --account NAME`: when the tool runs in a pane, cairn asks that pane to stop it,
+- `agent switch <conv> --account NAME`: when the tool runs in a pane, cairn asks that pane to stop it,
   records the account and resumes the same conversation in the same pane on the new account (same
   directory, same profile). The tool runs in its own process group; the whole group gets SIGTERM, then
   SIGKILL after 10 s, and the resume waits until no process of it is left (a wrapper's child
   included), so one conversation never runs twice. A running conversation whose tool id is not known
   yet (codex before it is found) is refused: a relaunch could only start a new one. When it is not
-  running, only the account is recorded; the next `agents resume` uses it. The same account is a
+  running, only the account is recorded; the next `agent open` uses it. The same account is a
   no-op. There is no automatic switch on a limit.
-- History is shared, so `agents import` and `agents find` see every account's conversations, and a
-  conversation started on one account resumes on any other. `agents quota` reads the shared codex
+- History is shared, so `agent import` and `agent find` see every account's conversations, and a
+  conversation started on one account resumes on any other. `agent quota` reads the shared codex
   sessions, so it shows the limits of whichever account wrote last, not one per account.
-- `agents doctor` checks each account: its directory, whether it is logged in, missing links (warn;
+- `agent doctor` checks each account: its directory, whether it is logged in, missing links (warn;
   `accounts ls` or the next launch makes them), real entries where a link belongs (not shared), links
   pointing outside the base dir and private entries that are links; and every `[agents.account]`.
 
 ## Usage
 
-`cairn agents usage [--by tool|project|task] [--json]` sums tokens and cost over all conversations of
+`cairn agent usage [--by tool|project|task] [--json]` sums tokens and cost over all conversations of
 tools whose adapter sets `usage = "ccusage"` (claude). It asks `ccusage` (optional) once per
 conversation: `ccusage session --id <id> --json --offline`, no shell, 10 s each and 30 s in all,
 at most 1 MiB of output. **These ccusage flags are not verified against a real install.** Only a
@@ -632,7 +633,7 @@ one-line reason, and a failed or unreadable run is also a warning. Without `ccus
 ## Quota
 
 ```
-cairn agents quota [--tool codex] [--json]
+cairn agent quota [--tool codex] [--json]
 ```
 
 `quota` shows each tool's plan limits as the tool itself last wrote them on this machine. Nothing is asked

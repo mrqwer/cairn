@@ -138,8 +138,8 @@ touched, and nothing is pushed.
 
 ```
 cairn host wip-snapshot                    # which repositories would be snapshotted
-cairn wip list                             # snapshots of this repository, newest first
-cairn wip list --all                       # every repository under the roots
+cairn wip ls                             # snapshots of this repository, newest first
+cairn wip ls --all                       # every repository under the roots
 cairn wip show 1a2b3c4d5e6f                # what it changed against its HEAD
 cairn wip restore 1a2b3c4d5e6f             # into a new branch wip/restore-<id>
 cairn wip restore 1a2b3c4d5e6f src/a.go --worktree   # paths into the working tree; asks first

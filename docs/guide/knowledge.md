@@ -12,19 +12,19 @@ any editor works. When the code a note is anchored to changes, cairn marks the n
    root = "~/notes"          # absolute or ~/; must exist
    ```
    Check with `cairn config explain knowledge.root`.
-2. Write a note: `cairn knowledge add "pgxpool max 20" --type decision --project api`
+2. Write a note: `cairn note add "pgxpool max 20" --type decision --project api`
    (opens `$EDITOR`; `--text-file FILE` or `-` takes the body instead). `kb` is short for `knowledge`.
 3. Link it to code: add `--anchor api:internal/db/pool.go#L12-40` (repeatable), or later
-   `cairn knowledge adopt` / edit the `anchors:` list. `#L12-40` and a directory are optional.
-4. See what went stale: `cairn knowledge status`. When all is true it prints one line,
+   `cairn note adopt` / edit the `anchors:` list. `#L12-40` and a directory are optional.
+4. See what went stale: `cairn note status`. When all is true it prints one line,
    `notes 1 · stale 0 · unknown 0 · skipped 0`. After the code changed it also lists the note:
    ```
    notes 1 · stale 1 · unknown 0 · skipped 0
    api/pgxpool-max-20.md  api:internal/db/pool.go  changed  21 lines changed in L12-40 across 1 commits since 11d98d4
-     fix: cairn knowledge confirm api/pgxpool-max-20.md
+     fix: cairn note confirm api/pgxpool-max-20.md
    ```
-5. Say a note is still true: `cairn knowledge confirm api/pgxpool-max-20`.
-6. Search: `cairn knowledge find pool connections` (every word must match), `ls`, `show <note>`.
+5. Say a note is still true: `cairn note confirm api/pgxpool-max-20`.
+6. Search: `cairn note find pool connections` (every word must match), `ls`, `show <note>`.
 7. Give it to your agents: see MCP below.
 
 A finished task writes its record here too (`cairn task record`, see the [agents guide](agents.md)).
@@ -37,7 +37,7 @@ the root, with or without `.md`.
 - **Managed** notes start with `cairn: 1` (plus `id`, `title`, `type`, `project`, `tags`,
   `anchors`, ...). cairn changes only its own keys; the rest of the file stays byte for byte.
 - **Foreign** notes (no `cairn: 1`) are read, found and may be edited or deleted, never rewritten
-  behind your back. `cairn knowledge adopt <note>` makes one managed.
+  behind your back. `cairn note adopt <note>` makes one managed.
 - Types: `decision`, `runbook`, `how-to`, `record`, `incident`, `note`.
 - `archive` / `unarchive` hide a managed note from find, ls, status and MCP.
 
@@ -47,7 +47,7 @@ moves files itself.
 
 ## Anchors and states
 
-`cairn knowledge status` compares each anchor with `HEAD` of the project's main checkout.
+`cairn note status` compares each anchor with `HEAD` of the project's main checkout.
 
 | State | Meaning | Stale |
 |---|---|---|
@@ -82,7 +82,7 @@ secrets out of notes.
 ## Search index
 
 The index is a cache under `~/.cache/cairn/knowledge/` and is rebuilt any time
-(`cairn knowledge reindex`). It holds redacted text only. Never indexed:
+(`cairn note reindex`). It holds redacted text only. Never indexed:
 
 - secrets: private keys, tokens (`ghp_`, `sk-`, `AKIA`...), passwords, URL credentials are masked
   in the index and in every search or MCP result. Your note files themselves are not changed, and
@@ -100,14 +100,14 @@ of the redaction, which runs in parallel); later ones take well under a second.
 
 ## MCP: let agents read your notes
 
-`cairn knowledge mcp` serves four read-only tools over stdio: `knowledge_search`, `knowledge_get`,
+`cairn note mcp` serves four read-only tools over stdio: `knowledge_search`, `knowledge_get`,
 `knowledge_list_stale`, `knowledge_notes_for_path`. Everything is redacted and marked as untrusted
 text. Agents cannot write notes.
 
 Claude Code:
 
 ```
-claude mcp add cairn-knowledge -- cairn knowledge mcp
+claude mcp add cairn-knowledge -- cairn note mcp
 ```
 
 Codex, in `~/.codex/config.toml`:
@@ -122,7 +122,7 @@ Scope: the agent sees the notes of the project it was started in (its root or ta
 notes without a project. `--project api` fixes it, `--all` serves every project:
 
 ```
-claude mcp add cairn-knowledge -- cairn knowledge mcp --project api
+claude mcp add cairn-knowledge -- cairn note mcp --project api
 ```
 
 Remove it with `claude mcp remove cairn-knowledge`, or delete the Codex block. `cairn` must be on
