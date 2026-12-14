@@ -46,7 +46,7 @@ const ICONS = {
   copy: 'M5 5h8v9H5zM3 11V2h8',
   chevron: 'M6 3l5 5-5 5',
   help: 'M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zM6 6a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5M8 11.5v.5',
-  cmd: 'M4 4h8v8H4zM4 1v3M12 1v3M4 12v3M12 12v3',
+  cmd: 'M6 6V4.5A1.5 1.5 0 1 0 4.5 6H11.5A1.5 1.5 0 1 0 10 4.5V11.5A1.5 1.5 0 1 0 11.5 10H4.5A1.5 1.5 0 1 0 6 11.5Z',
   key: 'M10 2a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM7 9l-5 5M4 12l2 2M11 6h.01',
   user: 'M8 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM2.5 14c.8-2.8 3-4 5.5-4s4.7 1.2 5.5 4',
 };
@@ -88,7 +88,7 @@ const S = {
   filter: '', preview: store.getItem('cairn.preview') !== '0', dockOpen: store.getItem('cairn.dock') !== '0',
   dockH: +store.getItem('cairn.dockH') || 200, dockSel: null, sort: { key: 'age', asc: false }, tails: new Map(),
   history: null, prefix: null, mainKey: '', optimistic: new Map(), seen: new Map(),
-  accounts: null, accountsAt: 0, logins: new Map(), after: new Map(),
+  accounts: null, accountsAt: 0, logins: new Map(), after: new Map(), dropOpt: [], curIdx: {}, offline: false,
 };
 
 // ---------- server ----------
@@ -104,11 +104,18 @@ async function postForm(path, fields) {
   if (!r.ok) throw new Error(body.error || r.statusText);
   return body;
 }
-let stateTimer = 0;
+let stateTimer = 0, stateSeq = 0;
 function refreshSoon(ms) { clearTimeout(stateTimer); stateTimer = setTimeout(loadState, ms === undefined ? 150 : ms); }
+// loadState numbers its requests: an older answer arriving after a newer
+// one is dropped. Optimistic rows stay until a state asked for after
+// their job ended (S.dropOpt) arrives.
 async function loadState() {
+  const n = ++stateSeq;
+  const drop = S.dropOpt;
+  S.dropOpt = [];
   try {
     const d = await getJSON('/ui/state');
+    if (n !== stateSeq) { S.dropOpt.push(...drop); return; }
     const fresh = new Set();
     for (const c of d.convs) {
       const old = S.convs.get(c.id);
@@ -116,13 +123,14 @@ async function loadState() {
     }
     S.data = d;
     S.convs = new Map(d.convs.map((c) => [c.id, c]));
-    S.optimistic.clear();
+    for (const id of drop) S.optimistic.delete(id);
     S.fresh = fresh;
     if (S.route.view === 'history' || S.route.tab === 'history') loadHistory();
     if (S.route.view === 'accounts' || S.route.view === 'project' || S.accounts === null) loadAccounts();
     render();
   } catch (e) {
-    toast('crit', 'cannot load: ' + e.message);
+    S.dropOpt.push(...drop);
+    if (n === stateSeq) toast('crit', 'cannot load: ' + e.message);
   }
 }
 let jobsTimer = 0;
@@ -165,12 +173,30 @@ setInterval(() => { if (S.logins.size) loadAccounts(true); }, 3000);
 async function loadHistory() {
   try { S.history = await getJSON('/ui/history'); render(); } catch (e) { S.history = { error: e.message }; render(); }
 }
+// connect follows the event stream. The browser retries a dropped
+// stream by itself, but a non-200 answer (503 at the server's cap, 401
+// after a token change) or the server's "closed" ends it for good: then
+// it reconnects here, waiting 1, 2, 4 … 30 s, and the top strip says
+// "reconnecting…" until a stream opens.
+let backoff = 1000;
+function setOffline(v) {
+  if (S.offline === v) return;
+  S.offline = v;
+  renderTop();
+}
 function connect() {
   const es = new EventSource('/events?screen=home');
+  const again = () => {
+    es.close();
+    setOffline(true);
+    setTimeout(connect, backoff);
+    backoff = Math.min(backoff * 2, 30000);
+  };
   es.addEventListener('changed', () => refreshSoon());
   es.addEventListener('job', () => jobsSoon());
-  es.addEventListener('closed', () => { es.close(); setTimeout(connect, 3000); });
-  es.onopen = () => { refreshSoon(0); jobsSoon(); };
+  es.addEventListener('closed', again);
+  es.onerror = () => { if (es.readyState === EventSource.CLOSED) again(); else setOffline(true); };
+  es.onopen = () => { backoff = 1000; setOffline(false); refreshSoon(0); jobsSoon(); };
 }
 
 // ---------- the actions (the terminal UI's keys) ----------
@@ -196,14 +222,18 @@ const HINT = {
   'accounts.login': 'вход в аккаунт в окне tmux · log in, in a tmux window',
   'accounts.default': 'аккаунт по умолчанию · default account',
   'accounts.ls': 'список аккаунтов · list the accounts',
+  'ws.edit': 'открывает конфиг проекта в $EDITOR (окно tmux) · edit the project config in $EDITOR, in a tmux window',
 };
 // hintOf is the one-line hint of a command line ("cairn <verb> …"): its
 // verbs, singular or plural noun (CLI v2 renames them), map to an action.
 function hintOf(cmd) {
-  const w = cmd.split(' ').slice(1).map((x) => x.replace(/^--/, ''));
+  let w = cmd.split(' ').slice(1);
+  if (w[0] === '--socket') w = w.slice(2);
+  w = w.map((x) => x.replace(/^--/, ''));
   const noun = { agent: 'agents', agents: 'agents', account: 'accounts', accounts: 'accounts', knowledge: 'note' }[w[0]];
   let id;
   if (w.includes('note') && w[0] === 'open') id = 'note.open';
+  else if (w[0] === 'project' && w[1] === 'edit') id = 'ws.edit';
   else if (noun === 'agents' && w[1] === 'mark') id = w.includes('important') || w.includes('-important') ? 'agents.mark.important' : 'agents.mark.open';
   else if (noun) id = noun + '.' + ({ open: 'resume', rename: 'name', jump: 'resume' }[w[1]] || w[1]);
   else if (w[0] === 'sync') id = w.includes('plan') ? 'ws.plan' : w.length > 1 ? 'ws.apply' : 'ws.up';
@@ -257,6 +287,7 @@ function actionsFor() {
     if (r && r.kind === 'project' || S.route.view === 'project') add('Enter', 'open project · ' + pid, () => act('ws.open', { project: pid }), '', 'cairn open ' + pid);
     for (const [k, tool] of newTools()) add('n ' + k, 'new ' + tool + ' conversation · ' + pid, () => act('agents.new', { project: pid, tool }), '', 'cairn agent new ' + tool);
     add('N', 'open note · ' + pid, () => act('note.open', { project: pid }), '', 'cairn open ' + pid + ' --note');
+    add('e', 'edit project config · ' + pid, () => act('ws.edit', { project: pid }), '', 'cairn project edit ' + pid);
     add('', 'plan · ' + pid, () => act('ws.plan', { project: pid }), '', 'cairn sync ' + pid + ' --plan');
     add('', 'apply · ' + pid, () => act('ws.apply', { project: pid }), 'danger', 'cairn sync ' + pid);
     add('', 'clean empty conversations · ' + pid, () => act('agents.clean', { project: pid }), 'danger', 'cairn agent clean --project=' + pid);
@@ -283,49 +314,77 @@ function newTools() {
 }
 
 // act previews action id with params (the server builds the argv), shows
-// the command in the dock, asks when it destroys or has a preview, then
-// runs it. items are the conversations it acts on (named in the question,
-// updated at once and put back if it fails).
-async function act(id, params, items) {
-  if (READONLY) { toast('warn', 'read-only: this server refuses actions'); return; }
-  const q = new URLSearchParams(params).toString();
-  const pend = { key: 'p' + Date.now() + Math.random(), id, command: '…', started: Date.now(), state: 'preview' };
+// the command in the dock, asks when it destroys or has a preview (or
+// opt.ask: a link started it), then runs it. items are the conversations
+// it acts on (named in the question, updated at once and put back if it
+// fails). Actions of this tab run one after another: a second key while
+// one runs waits in the queue, shown in the Commands panel, instead of
+// being refused. The promise is the job once it started (null if not).
+let chain = Promise.resolve();
+function act(id, params, items, opt) {
+  if (READONLY) { toast('warn', 'read-only: this server refuses actions'); return Promise.resolve(null); }
+  // The selection is cleared when this action, made on it, succeeds.
+  const fromPick = !!(items && items.length && S.picked.size && items.every((c) => S.picked.has(c.id)));
+  const pend = { key: 'p' + Date.now() + Math.random(), id, command: '…', started: Date.now(), state: 'queued' };
   S.pend.push(pend);
   S.dockSel = pend.key;
   renderDock();
+  const started = chain.then(() => runAct(pend, id, params, items, { ...(opt || {}), fromPick }));
+  chain = started.then((job) => (job && !job.done ? new Promise((res) => afterJob(job.id, res)) : null)).catch(() => null);
+  return started;
+}
+async function runAct(pend, id, params, items, opt) {
+  pend.state = 'preview';
+  pend.started = Date.now();
+  renderDock();
+  const q = new URLSearchParams(params).toString();
   let doc;
   try {
     doc = await getJSON('/ui/action/' + id + (q ? '?' + q : ''));
   } catch (e) {
     pendEnd(pend, 'failed', e.message);
-    return;
+    return null;
   }
   pend.command = doc.command || id;
   renderDock();
-  if (doc.refuse || doc.destructive || doc.preview || doc.confirmSlug) {
+  if (opt.ask || doc.refuse || doc.destructive || doc.preview || doc.confirmSlug) {
     const ok = await confirmRun(doc, items);
-    if (!ok) { pendEnd(pend, 'cancelled', ''); return; }
+    if (!ok) { pendEnd(pend, 'cancelled', ''); return null; }
     if (typeof ok === 'string') params = { ...params, confirm: ok };
   }
-  optimistic(id, items);
+  const mine = optimistic(id, items);
   pend.state = 'starting';
   renderDock();
-  try {
-    const job = await postForm('/ui/action/' + id, { ...params, digest: doc.digest });
-    S.pend = S.pend.filter((p) => p !== pend);
-    S.seen.set(job.id, job.done);
-    S.dockSel = job.id;
-    S.jobs = S.jobs.filter((j) => j.id !== job.id).concat([job]);
-    if (!S.dockOpen) toggleDock();
-    renderDock();
-    jobsSoon();
-    return job;
-  } catch (e) {
-    S.optimistic.clear();
-    render();
-    pendEnd(pend, 'failed', e.message);
+  // Another tab's job may hold the runner: wait for it (up to 2 min).
+  for (let tries = 0; ; tries++) {
+    try {
+      const job = await postForm('/ui/action/' + id, { ...params, digest: doc.digest });
+      S.pend = S.pend.filter((p) => p !== pend);
+      S.seen.set(job.id, job.done);
+      S.dockSel = job.id;
+      S.jobs = S.jobs.filter((j) => j.id !== job.id).concat([job]);
+      afterJob(job.id, (j) => {
+        S.dropOpt.push(...mine);
+        if (j.code === 0 && opt.fromPick) { for (const c of items) S.picked.delete(c.id); renderMain(); }
+      });
+      if (!S.dockOpen) toggleDock();
+      renderDock();
+      jobsSoon();
+      return job;
+    } catch (e) {
+      if (/^busy\b/.test(e.message) && tries < 160) {
+        pend.state = 'waiting';
+        pend.msg = e.message;
+        renderDock();
+        await new Promise((res) => setTimeout(res, 750));
+        continue;
+      }
+      for (const id of mine) S.optimistic.delete(id);
+      render();
+      pendEnd(pend, 'failed', e.message);
+      return null;
+    }
   }
-  return null;
 }
 function pendEnd(pend, state, msg) {
   pend.state = state;
@@ -335,25 +394,30 @@ function pendEnd(pend, state, msg) {
   renderDock();
   setTimeout(() => { S.pend = S.pend.filter((p) => p !== pend); renderDock(); }, state === 'failed' ? 30000 : 4000);
 }
+// afterJob runs fn(job) when job id ends (as loadJobs sees it end).
+function afterJob(id, fn) {
+  if (!S.after.has(id)) S.after.set(id, []);
+  S.after.get(id).push(fn);
+}
 function jobDone(j) {
   const tone = j.code === 0 ? 'ok' : j.tone === 'warn' ? 'warn' : 'crit';
   if (j.code !== 0 || !S.dockOpen) toast(tone, (j.code === 0 ? '✓ ' : '✗ ') + j.word + ' · ' + dur(j.started, j.ended), j.command);
-  if (j.code === 0) S.picked.clear();
-  const then = S.after.get(j.id);
+  const then = S.after.get(j.id) || [];
   S.after.delete(j.id);
-  if (then) then(j);
-  if (/^cairn accounts? /.test(j.command)) loadAccounts(true);
+  for (const fn of then) fn(j);
+  if (/^cairn (--socket \S+ )?accounts? /.test(j.command)) loadAccounts(true);
   refreshSoon(0);
 }
 // whenDone runs fn(job) once job id ended (at once when it has).
 function whenDone(job, fn) {
   if (!job) return;
-  if (job.done) fn(job); else S.after.set(job.id, fn);
+  if (job.done) fn(job); else afterJob(job.id, fn);
 }
-// optimistic shows the expected result of a conversation action before
-// the next state arrives (which replaces it either way).
+// optimistic shows the expected result of a conversation action until
+// the state after its job arrives; it returns the ids it changed.
 function optimistic(id, items) {
-  if (!items) return;
+  const mine = [];
+  if (!items) return mine;
   for (const c of items) {
     const o = { ...c };
     if (id === 'agents.archive') o.archived = true;
@@ -362,8 +426,10 @@ function optimistic(id, items) {
     else if (id === 'agents.mark.open') o.open = !items.every((x) => x.open);
     else continue;
     S.optimistic.set(c.id, o);
+    mine.push(c.id);
   }
   render();
+  return mine;
 }
 const convOf = (id) => S.optimistic.get(id) || S.convs.get(id);
 async function undoLast() {
@@ -561,12 +627,23 @@ function rowsNow() {
 const projectOf = (id) => S.data && S.data.projects.find((p) => p.id === id);
 function lastProject() { return S.lastProject || (S.data && S.data.projects[0] && S.data.projects[0].id) || ''; }
 let ROWS = [];
+// curRow is the cursor's row; when that row left the view (archived in
+// "all"), the row now at its place, like the terminal UI.
 function curRow() {
-  const k = S.cur[viewKey()];
-  return ROWS.find((r) => r.key === k) || ROWS[0];
+  const vk = viewKey();
+  const i = ROWS.findIndex((r) => r.key === S.cur[vk]);
+  if (i >= 0) { S.curIdx[vk] = i; return ROWS[i]; }
+  if (S.cur[vk] !== undefined && ROWS.length) {
+    const r = ROWS[Math.min(S.curIdx[vk] || 0, ROWS.length - 1)];
+    S.cur[vk] = r.key;
+    return r;
+  }
+  return ROWS[0];
 }
 function setCur(key, scroll) {
   S.cur[viewKey()] = key;
+  const ci = ROWS.findIndex((x) => x.key === key);
+  if (ci >= 0) S.curIdx[viewKey()] = ci;
   const r = ROWS.find((x) => x.key === key);
   if (r && (r.project || r.kind === 'project')) S.lastProject = r.kind === 'project' ? r.id : r.project || S.lastProject;
   markCur(scroll);
@@ -607,9 +684,10 @@ function render() {
 function renderTop() {
   const strip = TOP.querySelector('.strip');
   const d = S.data;
-  if (!d) { replace(strip, h('span', { class: 'part muted' }, 'loading…')); return; }
+  if (!d) { replace(strip, h('span', { class: 'part muted' }, S.offline ? 'reconnecting…' : 'loading…')); return; }
   const parts = d.now.length ? d.now.map((p) => h('span', { class: 'part ' + p.tone }, p.text)) : [h('span', { class: 'part ok' }, 'all quiet')];
   if (READONLY) parts.unshift(h('span', { class: 'part warn' }, 'read-only'));
+  if (S.offline) parts.unshift(h('span', { class: 'part warn', title: 'the live updates stopped; the page reconnects by itself' }, h('span', { class: 'spin' }), 'reconnecting…'));
   replace(strip, parts);
 }
 function railItem(hash, iconName, name, right, on) {
@@ -776,16 +854,25 @@ function rowCells(r) {
     return cells;
   }
   if (S.route.view === 'home') {
-    return [h('td', { class: 'g' }, glyph(c)), h('td', { title: c.title || c.label }, c.label, marks(c), acct(c)), h('td', { class: 'num' }, c.tool),
+    return [h('td', { class: 'g' }, glyph(c)), h('td', { title: c.title || c.label }, labelCell(c)), h('td', { class: 'num' }, c.tool),
       h('td', { colspan: homeCols().cols.length - 3 }, h('div', { class: 'sub' }, h('span', { class: 'muted lab' }, c.title && c.title !== c.label ? c.title : ''),
         h('span', { class: c.tone }, c.state), h('span', { class: 'age' }, age(c.at))))];
   }
   return [h('td', { class: 'g' }, h('span', { class: 'check', role: 'checkbox', 'aria-checked': String(S.picked.has(c.id)), onclick: (e) => { e.stopPropagation(); togglePick(c.id); } })),
-    h('td', { class: 'g' }, glyph(c)), h('td', { class: 'strong', title: c.title || '' }, c.label, marks(c), acct(c)), h('td', { class: 'muted' }, c.tool),
+    h('td', { class: 'g' }, glyph(c)), h('td', { class: 'strong', title: c.title || '' }, labelCell(c)), h('td', { class: 'muted' }, c.tool),
     S.route.view === 'project' ? null : h('td', {}, c.project || h('span', { class: 'faint' }, '—')), h('td', { class: c.tone }, c.state), h('td', { class: 'age' }, age(c.at))].filter(Boolean);
 }
 function glyph(c) { return c.state === 'working' ? h('span', { class: 'spin', title: 'working' }) : h('span', { class: c.tone, title: c.state }, c.glyph || '·'); }
 function acct(c) { return c.account && c.account !== 'main' ? h('span', { class: 'acct', title: 'account' }, c.account) : null; }
+// labelCell is a conversation's label (cut with an ellipsis) then its
+// marks and account chip, which stay whole.
+function labelCell(c, noMarks) { return h('div', { class: 'lc' }, h('span', { class: 'lab' }, c.label), noMarks ? null : marks(c), acct(c)); }
+// pathText is a path that wraps only after a "/" (a <wbr> after each).
+function pathText(p) {
+  const out = [];
+  String(p || '').split('/').forEach((seg, i, all) => { out.push(seg + (i < all.length - 1 ? '/' : '')); if (i < all.length - 1) out.push(h('wbr')); });
+  return h('span', { class: 'mono path', title: p }, out);
+}
 function marks(c) { const m = (c.important ? ' ◆' : '') + (c.open ? ' ◇' : ''); return m ? h('span', { class: 'marks' }, m) : null; }
 function sigOf(r) {
   const c = r.conv;
@@ -990,7 +1077,7 @@ function convList(p) {
   const cs = p.convs.map(convOf).filter((c) => c && !c.archived);
   if (!cs.length) return [h('h3', {}, 'conversations'), h('p', { class: 'muted' }, 'none · n then u / c / i starts one')];
   return [h('h3', {}, 'conversations · ' + cs.length), h('table', { class: 'mini' }, h('tbody', {}, cs.slice(0, 14).map((c) => h('tr', { class: 'row', onclick: () => goConv(c), title: c.title || c.label },
-    h('td', { class: 'g' }, glyph(c)), h('td', {}, c.label, acct(c)), h('td', { class: 'muted' }, c.tool), h('td', { class: c.tone }, c.state), h('td', { class: 'age' }, age(c.at)))))),
+    h('td', { class: 'g' }, glyph(c)), h('td', {}, labelCell(c, true)), h('td', { class: 'muted' }, c.tool), h('td', { class: c.tone }, c.state), h('td', { class: 'age' }, age(c.at)))))),
   cs.length > 14 ? h('p', { class: 'muted' }, '+' + (cs.length - 14) + ' more in Conversations') : null];
 }
 function noteCard(p) {
@@ -1007,7 +1094,7 @@ function renderPreview() {
   if (!r) { replace(PREVIEW, h('p', { class: 'muted' }, 'Nothing selected')); return; }
   if (r.kind === 'project' || (r.kind === 'window' && S.route.view !== 'project')) {
     const p = projectOf(r.kind === 'project' ? r.id : r.project);
-    replace(PREVIEW, h('div', { class: 'big' }, p.id), h('div', { class: 'kv' }, h('span', {}, 'root'), h('span', { class: 'mono' }, p.root),
+    replace(PREVIEW, h('div', { class: 'big' }, p.id), h('div', { class: 'kv' }, h('span', {}, 'root'), pathText(p.root),
       h('span', {}, 'state'), h('span', { class: p.state.tone }, p.state.text), h('span', {}, 'windows'), h('span', {}, p.live + ' of ' + p.total + ' live'),
       h('span', {}, 'git'), h('span', { class: 'mono' }, p.git ? p.git.branch + ' · ' + p.git.changed + ' changed' : '—')),
     p.note ? [h('h3', {}, 'Сейчас'), p.note.now.length ? p.note.now.map((l) => h('p', {}, l)) : h('p', { class: 'muted' }, '—'),
@@ -1021,7 +1108,7 @@ function renderPreview() {
     const live = S.data.convs.filter((c) => !c.archived && c.tool === a.tool && (c.account || 'main') === a.name);
     replace(PREVIEW, h('div', { class: 'big' }, a.tool + ' · ' + a.name), h('div', { class: 'kv' }, h('span', {}, 'logged in'), h('span', { class: a.logged_in ? 'ok' : 'warn' }, a.logged_in ? 'yes' : 'no'),
       h('span', {}, 'running'), h('span', {}, String(a.running)), h('span', {}, 'default'), h('span', {}, a.default ? 'yes, where a project names none' : '—'),
-      h('span', {}, 'projects'), h('span', {}, a.projects.join(', ') || '—'), h('span', {}, 'directory'), h('span', { class: 'mono' }, a.dir)),
+      h('span', {}, 'projects'), h('span', {}, a.projects.join(', ') || '—'), h('span', {}, 'directory'), pathText(a.dir)),
     h('div', { class: 'pvbtns' }, btn(a.logged_in ? 'Log in again' : 'Log in', 'key', '', () => login(a.tool, a.name), a.logged_in ? '' : 'primary'),
       a.default ? null : btn('Default everywhere', 'user', '', () => act('accounts.default', { tool: a.tool, account: a.name }))),
     h('h3', {}, 'conversations on it · ' + live.length), live.length ? live.slice(0, 8).map((c) => h('p', { class: 'line' }, glyph(c), ' ', c.label, h('span', { class: 'muted' }, ' · ' + (c.project || 'unassigned') + ' · ' + age(c.at))))
@@ -1062,6 +1149,7 @@ function entries() {
 function statusIcon(st) {
   if (st === 'running' || st === 'starting') return h('span', { class: 'spin' });
   if (st === 'preview') return h('span', { class: 'info', title: 'shown before it runs' }, '◌');
+  if (st === 'queued' || st === 'waiting') return h('span', { class: 'muted', title: st === 'queued' ? 'waits for the action before it' : 'waits for the running command' }, '…');
   if (st === 'ok') return h('span', { class: 'ok' }, '✓');
   if (st === 'cancelled') return h('span', { class: 'muted' }, '–');
   return h('span', { class: st === 'warn' ? 'warn' : 'crit' }, '✗');
@@ -1073,25 +1161,51 @@ function copyBtn(text) {
   } }, 'copy');
   return b;
 }
-let lastDock = '';
+// took is the Took cell: a run's duration; the state of one not run.
+function took(e) {
+  if (e.state === 'preview') return 'preview';
+  if (e.state === 'queued') return 'queued';
+  if (e.state === 'waiting') return 'waiting';
+  if (e.state === 'cancelled' || e.state === 'failed') return 'not run';
+  return dur(e.started, e.ended);
+}
+const live = (e) => e.state === 'running' || e.state === 'starting' || e.state === 'waiting';
+// renderDock rebuilds the panel only when what it shows changed (not the
+// ticking durations, which are updated in place), and never while the
+// user has text selected in it: the rebuild waits until the selection
+// ends.
+let lastDock = '', dockHeld = false;
+function dockSelecting() {
+  const sel = document.getSelection();
+  return !!(sel && !sel.isCollapsed && sel.anchorNode && DOCK.contains(sel.anchorNode));
+}
+document.addEventListener('selectionchange', () => { if (dockHeld && !dockSelecting()) { dockHeld = false; renderDock(); } });
 function renderDock() {
   const es = entries();
-  const running = es.filter((e) => e.state === 'running' || e.state === 'starting').length;
+  const running = es.filter(live).length;
   if (S.dockSel === null && es.length) S.dockSel = es[0].key;
   const sel = es.find((e) => e.key === S.dockSel) || es[0];
-  const sig = JSON.stringify([S.dockOpen, es.map((e) => [e.key, e.state, e.command, e.ended, e.job && e.job.lines.length, Math.floor((Date.now() - e.started) / 1000)]), sel && sel.key]);
-  if (sig === lastDock) return;
+  const sig = JSON.stringify([S.dockOpen, es.map((e) => [e.key, e.state, e.command, e.ended, e.job && e.job.lines.length, e.pend && e.pend.msg]), sel && sel.key]);
+  if (sig === lastDock) {
+    for (const td of DOCK.querySelectorAll('td.took[data-k]')) {
+      const e = es.find((x) => String(x.key) === td.dataset.k);
+      if (e && live(e)) td.textContent = took(e);
+    }
+    return;
+  }
+  if (dockSelecting()) { dockHeld = true; return; }
   lastDock = sig;
   const grip = h('div', { class: 'grip', onmousedown: dragDock, title: 'drag to resize' });
+  const queued = es.filter((e) => e.state === 'queued').length;
   const bar = h('div', { class: 'dockbar', onclick: toggleDock }, h('span', { class: 'chev' + (S.dockOpen ? ' open' : '') }, '▸'), h('b', {}, 'Commands'),
-    h('span', { class: 'muted' }, es.length ? es.length + (running ? ' · ' + running + ' running' : '') : 'every action shows here the cairn command it runs'),
+    h('span', { class: 'muted' }, es.length ? es.length + (running ? ' · ' + running + ' running' : '') + (queued ? ' · ' + queued + ' queued' : '') : 'every action shows here the cairn command it runs'),
     h('span', { class: 'grow' }), h('span', { class: 'kbd' }, 'L'));
   DOCK.classList.toggle('idle', !es.length);
   setDockHeight();
   if (!S.dockOpen || !es.length) { replace(DOCK, grip, bar); return; }
-  const rows = es.map((e) => h('tr', { class: 'row task ' + (e.state === 'running' || e.state === 'starting' ? 'running' : e.job ? 'done' : e.state) + (sel && e.key === sel.key ? ' cur' : ''), onclick: () => { S.dockSel = e.key; renderDock(); } },
+  const rows = es.map((e) => h('tr', { class: 'row task ' + (live(e) ? 'running' : e.job ? 'done' : e.state) + (sel && e.key === sel.key ? ' cur' : ''), onclick: () => { S.dockSel = e.key; renderDock(); } },
     h('td', { class: 'g' }, statusIcon(e.state)), h('td', { class: 'cmd', title: e.command }, h('div', { class: 'argv' }, h('span', {}, '$ ' + e.command), copyBtn(e.command)), hintOf(e.command) ? h('div', { class: 'hint' }, hintOf(e.command)) : null),
-    h('td', { class: 'age' }, e.state === 'preview' ? 'preview' : dur(e.started, e.ended)), h('td', { class: 'age' }, clockOf(e.started))));
+    h('td', { class: 'age took', 'data-k': String(e.key) }, took(e)), h('td', { class: 'age' }, clockOf(e.started))));
   const table = h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'g' }), h('th', {}, 'Command'), h('th', { class: 'age' }, 'Took'), h('th', { class: 'age' }, 'At'))), h('tbody', {}, rows));
   table.querySelectorAll('th')[0].style.width = '28px';
   table.querySelectorAll('th')[2].style.width = '72px';
@@ -1100,17 +1214,21 @@ function renderDock() {
   if (!sel) out = h('div', { class: 'out muted' }, 'Run an action (Enter, a key or a button): its exact cairn command appears here before it runs, then its output.');
   else {
     const lines = sel.job ? sel.job.lines : [];
+    const pendText = { preview: 'shown before it runs', starting: 'starting…', queued: 'queued: runs after the action before it', cancelled: 'cancelled: not run', failed: 'not run' };
     const exit = sel.job && sel.job.done ? h('div', { class: 'exit ' + sel.job.tone }, 'exit ' + sel.job.code + ': ' + sel.job.word + ' · ' + dur(sel.job.started, sel.job.ended))
-      : sel.pend ? h('div', { class: 'exit ' + (sel.state === 'failed' ? 'crit' : 'muted') }, sel.state === 'preview' ? 'shown before it runs' : sel.state === 'starting' ? 'starting…' : sel.state + (sel.pend.msg ? ': ' + sel.pend.msg : ''))
+      : sel.pend ? h('div', { class: 'exit ' + (sel.state === 'failed' ? 'crit' : 'muted') }, (pendText[sel.state] || sel.state) + (sel.pend.msg ? ': ' + sel.pend.msg : ''))
         : h('div', { class: 'exit info' }, 'running… ', sel.job ? h('button', { class: 'copy', onclick: () => postForm('/ui/jobs/' + sel.job.id + '/cancel', {}).catch((e) => toast('crit', e.message)) }, 'cancel') : null);
     out = h('div', { class: 'out' }, h('div', { class: 'cmdline' }, h('span', {}, '$ ' + sel.command), copyBtn(sel.command)),
       lines.length ? lines.join('\n') : h('span', { class: 'muted' }, sel.job ? (sel.job.done ? 'no output' : 'waiting for output…') : ''), sel.job && sel.job.truncated ? h('div', { class: 'warn' }, 'output truncated') : null, exit);
   }
   const keepScroll = DOCK.querySelector('.out');
   const atEnd = keepScroll && keepScroll.scrollTop + keepScroll.clientHeight >= keepScroll.scrollHeight - 4;
+  const jobsScroll = DOCK.querySelector('.jobs') ? DOCK.querySelector('.jobs').scrollTop : 0;
   replace(DOCK, grip, bar, h('div', { class: 'dockbody' }, h('div', { class: 'jobs' }, table), out));
+  DOCK.querySelector('.jobs').scrollTop = jobsScroll;
   const nout = DOCK.querySelector('.out');
   if (atEnd || !keepScroll) nout.scrollTop = nout.scrollHeight;
+  else nout.scrollTop = keepScroll.scrollTop;
 }
 function dragDock(e) {
   e.preventDefault();
@@ -1284,7 +1402,7 @@ function onKey(e) {
     ' ': () => { if (r && r.conv && S.route.view !== 'home') { togglePick(r.conv.id); move(1); } },
     x: () => { S.picked.clear(); renderMain(); },
     a: () => { if (ts.length === 1 && ts[0].accounts) switchAccount(ts[0]); else if (ts.length === 1) toast('warn', ts[0].tool + ' has no accounts'); },
-    e: () => { const p = curProject(); if (p) toast('info', 'edit the project in a terminal', 'cairn project edit ' + p); },
+    e: () => { const p = curProject(); if (p) act('ws.edit', { project: p }); },
     ':': palette, '?': help, L: toggleDock,
     J: () => { if (PREVIEW) PREVIEW.scrollBy(0, 80); }, K: () => { if (PREVIEW) PREVIEW.scrollBy(0, -80); },
     q: back, Escape: () => { if (S.picked.size) { S.picked.clear(); renderMain(); } else if (S.filter) { FILTER.value = ''; S.filter = ''; renderMain(); } else back(); },
@@ -1316,8 +1434,8 @@ function onRoute() {
   S.mainKey = '';
   lastRail = '';
   render();
-  // A link may name a selection and an action: it opens the question,
-  // never runs without it (#/conversations/all?sel=a,b&do=agents.archive).
+  // A link may name a selection and an action: it always opens the
+  // question, never runs without it (#/conversations/all?sel=a,b&do=agents.archive).
   const qs = S.route.qs;
   if (S.data && qs.get('sel')) {
     for (const id of qs.get('sel').split(',')) if (S.convs.has(id)) S.picked.add(id);
@@ -1329,7 +1447,7 @@ function onRoute() {
     S.didLink = true;
     const id = qs.get('do');
     const cs = targets().filter((c) => (id === 'agents.archive' ? !c.archived : true));
-    if (cs.length) act(id, { convs: ids(cs) }, cs);
+    if (cs.length) act(id, { convs: ids(cs) }, cs, { ask: true });
   }
 }
 shell();

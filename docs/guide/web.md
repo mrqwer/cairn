@@ -2,7 +2,9 @@
 
 `cairn web` is the same cairn in a browser: the home (projects with their conversations), the
 conversations (triage), each project, the accounts, history — and a **Commands** panel that shows
-the exact `cairn …` command of every action before it runs, then its output, exit status and time.
+the exact `cairn …` command of every action before it runs, then its output, exit status and time
+(with `--socket NAME` in front when the server runs on another tmux server, so a copied line acts
+on the same one).
 Nothing in the page has its own logic for an action: it runs the `cairn` binary with that argv,
 the same one the terminal UI runs for the same key. Copy any line from the panel into a terminal
 and it does the same thing.
@@ -11,7 +13,7 @@ and it does the same thing.
 
 ```
 cairn web service install     # writes, enables and starts cairn-web.service (127.0.0.1)
-cairn web --url               # prints its URL (with the token): open it once, the cookie stays
+cairn web --url               # prints its URL with the token: open it once, the cookie stays
 cairn web service status
 cairn web service uninstall   # stops it, disables it, removes exactly the file cairn wrote
 ```
@@ -23,11 +25,25 @@ desktop session (it then starts after `graphical-session.target`), with `--socke
 workspace runs on another tmux server. Its inventory is its own: removing it never touches
 `cairn-tmux.service`.
 
+`cairn web` never prints the token: its output (the service's goes to the journal) is the address
+and a pointer to `cairn web --url`, which reads it from the 0600 runtime file. The kept token file
+is used only when it is a regular file of yours with mode 0600 in a 0700 directory, never through
+a symlink; otherwise `cairn web` refuses it and names it (remove it and a new one is made).
+
+The unit sets `UMask=0077` (the files it writes are private) and `NoNewPrivileges=yes`; it has no
+`PrivateTmp`, which would hide the tmux socket. When the service is the first thing to start your
+tmux server, that server (and its panes) get the systemd user manager's environment: `PATH`,
+`EDITOR`, `DISPLAY` as `systemctl --user show-environment` lists them, and the 0077 umask until a
+login shell sets its own. Start tmux from your terminal first, or set them with
+`systemctl --user import-environment`.
+
 ## Live
 
 Every page follows the event stream: a change made anywhere (the CLI, the terminal UI, tmux,
 another tab) shows within about two seconds, without a reload. Rows are patched in place; the
-selection and the filter stay on the same items.
+selection and the filter stay on the same items, and the selection is cleared only when an action
+this tab made on it succeeds. When the stream stops (the server restarts, refuses it), the top
+strip says "reconnecting…" and the page tries again after 1, 2, 4 … 30 seconds.
 
 ## Keys (the terminal UI's)
 
@@ -36,7 +52,7 @@ selection and the filter stay on the same items.
 note, `r` rename, `a` continue on another account, `d` archive, `m` move to a project, `* o` mark
 important / open, `u` unarchive, `Space` select (conversations), `x` clear, `:` or `Ctrl-P` the
 palette (every action with its command), `?` the keys, `g a|h|d|u` conversations / history /
-doctor / accounts, `L` the Commands panel, `Ctrl-/` the preview. Right-click a row for its actions.
+doctor / accounts, `L` the Commands panel, `Ctrl-/` the preview, `e` edit the project's config. Right-click a row for its actions.
 
 ## Actions from the browser
 
@@ -46,9 +62,16 @@ anything. Commands that need a terminal reach your tmux instead, since the servi
 
 - open a project or resume a conversation switches the tmux client you used last to it;
 - `N` (`cairn open <project> --note`) opens the note in a new window of that client;
+- `e` (`cairn project edit <project>`) opens the project's config in `$EDITOR` in a new window
+  `edit <project>` of that client;
 - an account login opens in a new window `login <name>` of that client.
 
 With no tmux client attached they print what to run.
+
+A tab runs its actions one after another: a key pressed while one runs is queued (shown as
+"queued" in the Commands panel) and runs when the one before it ends, and one waiting for another
+tab's command shows "waiting". A link that names a selection and an action
+(`#/conversations/all?sel=<ids>&do=<action>`) always asks first.
 
 ## Accounts
 

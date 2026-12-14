@@ -79,7 +79,7 @@ func TestWebShots(t *testing.T) {
 		}
 	})
 	line, _ := bufio.NewReader(stdout).ReadString('\n')
-	printed := strings.TrimSpace(line)
+	printed := tokenURL(t, e.environ(), e.home, strings.TrimSpace(line))
 	u, err := url.Parse(printed)
 	if err != nil || u.Host == "" {
 		t.Fatalf("printed %q", printed)
@@ -138,6 +138,16 @@ func TestWebShots(t *testing.T) {
 	size(1280, 720)
 	shot("conversations-selection-1280x720")
 	size(1440, 900)
+	// A job this tab did not start on the selection (doctor, g d) leaves
+	// the selection alone.
+	for _, k := range []string{"g", "d"} {
+		c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: ` + jsString(k) + `, bubbles: true})); "ok"`)
+	}
+	c.waitEval("doctor from the conversations", `document.querySelectorAll('.task.done').length > 0`)
+	time.Sleep(500 * time.Millisecond)
+	if n := c.eval(`String(document.querySelectorAll('tbody tr.picked').length)`); n != "3" {
+		t.Fatalf("an unrelated job cleared the selection: %s picked", n)
+	}
 
 	nav("#/")
 	nav("#/conversations/all?sel=" + ids + "&do=agents.archive")
@@ -182,6 +192,21 @@ func TestWebShots(t *testing.T) {
 	shot("palette-1440x900")
 	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
 
+	// Two keys in a row on a selection: the second waits for the first
+	// (no "busy"), both run, and the selection ends once they succeed.
+	nav("#/")
+	nav("#/conversations/all?sel=" + ids)
+	c.waitEval("the selection again", `document.querySelectorAll('tbody tr.picked').length === 3`)
+	marks := c.eval(`String([...document.querySelectorAll('.task.done')].filter(r => r.textContent.includes(' agent mark ')).length)`)
+	for _, k := range []string{"*", "o"} {
+		c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: ` + jsString(k) + `, bubbles: true})); "ok"`)
+	}
+	c.waitEval("both marks to run", `[...document.querySelectorAll('.task.done')].filter(r => r.textContent.includes(' agent mark ')).length === `+marks+` + 2`)
+	c.waitEval("the selection to end", `document.querySelectorAll('tbody tr.picked').length === 0`)
+	if n := c.eval(`String(document.querySelectorAll('.toast.crit').length)`); n != "0" {
+		t.Fatalf("a queued action failed: %s", c.eval(`document.querySelector('.toast.crit').textContent`))
+	}
+
 	// The empty state: a home with no projects and no conversations.
 	empty := newEnv(t)
 	esrv := exec.Command(binPath, "web", "--no-open", "--port", "0")
@@ -192,7 +217,7 @@ func TestWebShots(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = esrv.Process.Signal(os.Interrupt); _ = esrv.Wait() })
 	eline, _ := bufio.NewReader(eout).ReadString('\n')
-	c.call("Page.navigate", map[string]any{"url": strings.TrimSpace(eline)})
+	c.call("Page.navigate", map[string]any{"url": tokenURL(t, esrv.Env, empty.home, strings.TrimSpace(eline))})
 	c.waitEval("the empty app", `!!document.querySelector('.app') && !document.querySelector('.skel') && !!document.querySelector('.empty')`)
 	shot("empty-1440x900")
 	assertDefaultUntouched(t, before, hadDefault)

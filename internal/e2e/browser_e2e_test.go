@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -175,15 +176,20 @@ func startChromium(t *testing.T) string {
 	prof := t.TempDir()
 	c := exec.Command(bin, "--headless=new", "--remote-debugging-port=0", "--user-data-dir="+prof, "--no-first-run",
 		"--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking", "about:blank")
-	c.Env = append(os.Environ(), "HOME="+prof)
+	// Its own process group, killed whole (a renderer left behind writes
+	// into the profile while it is removed), and its temporary socket
+	// directories inside the profile, removed with it.
+	c.Env = append(os.Environ(), "HOME="+prof, "TMPDIR="+prof)
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
 	go func() { _ = c.Wait(); close(done) }()
 	t.Cleanup(func() {
-		_ = c.Process.Kill()
+		_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
 		<-done
+		time.Sleep(100 * time.Millisecond) // the group's other processes exit
 	})
 	var port string
 	waitFor(t, "chromium's DevTools port", func() bool {
@@ -252,7 +258,7 @@ func TestBrowserRunsAPlanAction(t *testing.T) {
 		}
 	})
 	line, _ := bufio.NewReader(stdout).ReadString('\n')
-	printed := strings.TrimSpace(line)
+	printed := tokenURL(t, e.environ(), e.home, strings.TrimSpace(line))
 	u, err := url.Parse(printed)
 	if err != nil || u.Host == "" {
 		t.Fatalf("printed %q", printed)
@@ -269,10 +275,14 @@ func TestBrowserRunsAPlanAction(t *testing.T) {
 	c.waitEval("the job page", `/^\/jobs\/[1-9][0-9]*$/.test(location.pathname)`)
 	c.waitEval("the job to finish", `document.readyState === "complete" && !document.querySelector('[data-running="1"]') && /Job [0-9]+ done/.test(document.body.innerText) && document.body.innerText.includes("ok demo")`)
 	// The app: the same plan from the project's Plan button, its command
-	// shown in the Commands panel, its POST accepted from the page itself.
+	// shown in the Commands panel (with the server's --socket, so a copied
+	// line acts on the same tmux), its POST accepted from the page itself.
 	c.call("Page.navigate", map[string]any{"url": base + "/#/project/demo"})
 	c.waitEval("the app's project", `[...document.querySelectorAll(".head .btn")].some(b => b.textContent.startsWith("Plan"))`)
 	c.eval(`[...document.querySelectorAll(".head .btn")].find(b => b.textContent.startsWith("Plan")).click(); "ok"`)
-	c.waitEval("the plan in the Commands panel", `[...document.querySelectorAll(".task.done")].some(r => r.textContent.includes("$ cairn sync demo --plan")) && document.querySelector(".dock .out").textContent.includes("exit 0")`)
+	c.waitEval("the plan in the Commands panel", `[...document.querySelectorAll(".task.done")].some(r => /\$ cairn --socket \S+ sync demo --plan/.test(r.textContent)) && document.querySelector(".dock .out").textContent.includes("exit 0")`)
+	// The server goes away: the page says so and keeps trying.
+	_ = srv.Process.Signal(os.Interrupt)
+	c.waitEval("the reconnecting part", `[...document.querySelectorAll(".top .part")].some(p => p.textContent.includes("reconnecting"))`)
 	assertDefaultUntouched(t, before, hadDefault)
 }

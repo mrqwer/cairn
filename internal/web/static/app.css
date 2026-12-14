@@ -281,3 +281,16 @@ table.mini td:nth-child(3){width:60px}table.mini td:nth-child(4){width:70px}tabl
 .glyphs{display:inline-flex;gap:8px;font-family:var(--mono);font-size:11px;letter-spacing:0}
 .spin.sm{width:8px;height:8px;border-width:1.5px}
 @media (max-width:1366px){table.mini td:nth-child(3){display:none}}
+/* review round 1: the checkbox cell has no padding to clip; labels cut
+   before their chips; paths wrap after a "/"; ids in a command wrap at
+   spaces; the clock sits on the icons' centre line */
+td.g{padding:0;text-overflow:clip}
+.lc{display:flex;align-items:center;min-width:0;gap:0}
+.lc .lab{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lc .marks,.lc .acct{flex:none}
+.kv span.path,.path{overflow-wrap:break-word;word-break:normal}
+.modal .cmd{word-break:normal;overflow-wrap:anywhere}
+.modal .names{margin:0 0 8px}
+.clock{display:inline-flex;align-items:center;height:28px;line-height:1}
+:root{--mono:'JetBrains Mono',ui-monospace,'SFMono-Regular',Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace}
+.lc .marks{margin-left:4px}
