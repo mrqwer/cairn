@@ -547,3 +547,30 @@ func TestIntegrationInstantExitManyWindows(t *testing.T) {
 		}
 	}
 }
+
+// BreakPane keeps the new window in the pane's own session, not in the
+// session tmux considers current (the caller's, or the most recent one).
+func TestIntegrationBreakPaneStaysInItsSession(t *testing.T) {
+	c := testServer(t, true)
+	ctx := ctxT(t)
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("tmux", append([]string{"-L", c.Socket}, args...)...)
+		cmd.Env = cleanEnv(os.Environ())
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("new-session", "-d", "-s", "proj")
+	pane := run("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", "proj:")
+	run("new-session", "-d", "-s", "other") // now the most recent session
+	wid, err := c.BreakPane(ctx, pane, "✻ x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := run("display-message", "-p", "-t", wid, "#{session_name}"); got != "proj" {
+		t.Fatalf("window %s went to session %q, want proj", wid, got)
+	}
+}

@@ -436,7 +436,13 @@ func (c Client) RenameWindow(ctx context.Context, id, name string) error {
 // session named name (taken literally), without selecting it; the only
 // pane of a window moves with its window. It returns the window id.
 func (c Client) BreakPane(ctx context.Context, paneID, name string) (string, error) {
-	out, err := c.output(ctx, "break-pane", "-d", "-P", "-F", "#{window_id}", "-s", paneID, "-n", escFormat(name))
+	// Without -t, tmux puts the new window in the CALLER's current session
+	// (e.g. the one cairn was run from), not in the pane's own session.
+	sess, err := c.output(ctx, "display-message", "-p", "-t", paneID, "#{session_id}")
+	if err != nil {
+		return "", err
+	}
+	out, err := c.output(ctx, "break-pane", "-d", "-P", "-F", "#{window_id}", "-s", paneID, "-t", strings.TrimSpace(sess)+":", "-n", escFormat(name))
 	if err != nil {
 		return "", err
 	}
