@@ -89,6 +89,9 @@ func (p Project) Validate() []FieldError {
 			add(wk+".key", "duplicate window key %q", w.Key)
 		}
 		seen[w.Key] = true
+		if IsConvWindow(w.Key) && (len(w.Panes) != 1 || w.Panes[0].Role != RoleAgent) {
+			add(wk+".key", "%q: keys starting with %q are reserved for a conversation's own window (one agent pane); rename the window", w.Key, ConvWindowPrefix)
+		}
 		ctl(wk+".key", w.Key)
 		ctl(wk+".name", w.Name)
 		if len(w.Panes) == 0 {

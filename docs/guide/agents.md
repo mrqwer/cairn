@@ -31,9 +31,60 @@ cairn agents ls
 cairn agents resume "fix login"
 ```
 
-`new` adds a pane to the project's `agents` window. The tool starts the first time the session is
-attached (or at once with `--now`). After a reboot `cairn up` recreates the pane; the tool resumes on
-the first attach.
+Each conversation gets a window of its own in the project's session, after the configured windows,
+named `✻ <name>` (an unnamed one `✻ <tool>-<id suffix>`; `cairn agents name` renames the window too).
+`new`, `resume` of a conversation without a pane, and `fork` add one; `switch` keeps it. The binding is
+kept in the project file (a `[[windows]]` table with key `agent-<id>` and one agent pane), so after a
+reboot `cairn up` recreates one window per conversation that was open (not archived), and the tool
+resumes on the first attach. `archive`, `rm`, and `x`/`a` in the pane's menu close the window (refused
+while the tool runs, as before). A conversation of a task still goes to the task's window.
+
+`plan` and `apply` treat these windows as the agents layer's and never prune one. One still open after
+its binding went (an undone `new`) shows in `plan` as a `note-conv-window` line naming it; close it with
+`x` in its menu or `tmux kill-window -t <id>`. Window keys starting with `agent-` are reserved for these
+windows: a `[[windows]]` table of your own with such a key is a config error.
+
+Outside tmux the tool starts the first time the session is attached, or at once with `--now`. Without
+`--project` the project is the one containing the current directory (its root or one of its `dirs`)
+and the tool starts in that directory.
+
+Run inside tmux (`$TMUX` set: a shell in a pane, a key binding), `new` starts the tool at once, applies
+the project (it opens the session and creates any missing configured window, as `cairn apply <project>`
+would) and switches the client to the new window. `resume` switches too. To stay where you are:
+
+- `--no-switch`: the window is made and the tool starts (`--now=false` makes it wait for an attach);
+  `new` prints `cairn agents jump <id>` to go there later.
+- `CAIRN_NO_SWITCH=1` does the same for every `new` and `resume`. Agent panes export it to their tool,
+  so an agent or a script running in a pane never moves your client.
+
+Inside another tmux server than cairn's (`--socket`, `CAIRN_TMUX_SOCKET`), a switching `new` stops
+before it creates anything and says so; `--no-switch` works there.
+
+Key bindings for `~/.tmux.conf` (cairn does not write it):
+
+```
+bind -n M-u run-shell -b -c "#{pane_current_path}" "cairn agents new claude --client '#{client_name}' >/dev/null"
+bind -n M-c run-shell -b -c "#{pane_current_path}" "cairn agents new codex --client '#{client_name}' >/dev/null"
+bind -n M-i run-shell -b -c "#{pane_current_path}" "cairn agents new agy --client '#{client_name}' >/dev/null"
+```
+
+tmux expands `#{client_name}` when the key is pressed, so `--client` switches the terminal you pressed
+it in, even with two clients on one session. `>/dev/null` hides the "created agent" line; an error
+still shows. The tool is `agy` in cairn (an older script may call it `antigravity`). In Neovim,
+`:Cairn agent claude` does the same from Neovim's directory (see the [Neovim guide](nvim.md)).
+
+**Older configs.** Before this, `new` added a pane to one `agents` window per project. A project file
+that still has that window keeps working: its conversations stay there (resume, jump, archive and rm
+work as before) and only new ones get their own windows. To move them:
+
+```
+cairn agents migrate-windows [--project api]
+```
+
+It moves every conversation of the `agents` window into a window of its own, in the project file and
+live: a running tool keeps running (tmux `break-pane` moves its pane). The `agents` window leaves the
+file with its last conversation; comments in the file stay. It is one history event: `cairn undo`
+restores the file, but the moved windows stay as they are (close them, then `cairn apply`).
 
 A project with `dirs` (see the workspace guide) gives the tool its other directories at every launch,
 resume, fork and switch: the adapter's `add_dir` (`add_dir = ["--add-dir", "{dir}"]` in the built-in
@@ -141,7 +192,7 @@ cairn agents fork "fix login" --name "fix login, plan b" [--now] [--profile p]
 ```
 
 `fork` starts a new conversation from the history of an existing one, with the tool's own fork, in a new
-agent pane of the same project (and task, directory and branch). The new record keeps its lineage:
+window of its own (a task's conversation: the task's window) in the same project, task, directory and branch. The new record keeps its lineage:
 `forked_from` (cairn's id of the original, shown by `agents ls --json`) and the tool's id it was forked
 from. The first launch runs the adapter's `fork` command; later launches resume the fork's own id.
 

@@ -304,6 +304,20 @@ function M.apply()
   end)
 end
 
+--- cairn agents new <tool> in Neovim's current directory: inside tmux the
+--- tool starts at once in a new window of the project and the client
+--- switches to it. Map <leader>tu to :Cairn agent claude and so on. No
+--- timeout: a first new may open the whole session. No terminal either: it
+--- needs no input, and the client moves to the new window anyway.
+---@param tool string
+function M.agent(tool)
+  cli.run({ "agents", "new", "--", tool }, { timeout = false }, function(ok, out)
+    if ok then
+      notify(vim.trim(out))
+    end
+  end)
+end
+
 -- Setup --------------------------------------------------------------------
 
 local function state_home()
@@ -354,20 +368,28 @@ function M.setup(opts)
     local sub = a.fargs[1]
     if sub == "note" then
       M.note({ range = a.range > 0 and { a.line1, a.line2 } or nil, sym = a.fargs[2] == "sym" })
+    elseif sub == "agent" then
+      if a.fargs[2] == nil then
+        return notify("usage: :Cairn agent claude|codex|agy (or another tool)", WARN)
+      end
+      M.agent(a.fargs[2])
     elseif vim.tbl_contains(verbs, sub) then
       M[sub]()
     else
-      notify("usage: :Cairn " .. table.concat(verbs, "|"), WARN)
+      notify("usage: :Cairn " .. table.concat(verbs, "|") .. "|agent <tool>", WARN)
     end
   end, {
     nargs = "+",
     range = true,
-    desc = "cairn: projects, tasks, agents, note [sym], plan, apply",
+    desc = "cairn: projects, tasks, agents, agent <tool>, note [sym], plan, apply",
     complete = function(_, line)
       if line:match("Cairn%s+note%s+") then
         return { "sym" }
       end
-      return verbs
+      if line:match("Cairn%s+agent%s+") then
+        return { "claude", "codex", "agy" }
+      end
+      return vim.list_extend(vim.deepcopy(verbs), { "agent" })
     end,
   })
   local group = vim.api.nvim_create_augroup("cairn", { clear = true })

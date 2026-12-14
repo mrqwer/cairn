@@ -43,11 +43,13 @@ type wsDriver interface {
 	RespawnPane(ctx context.Context, paneID string, argv []string) error
 	SwapPanes(ctx context.Context, paneA, paneB string) error
 	KillWindow(ctx context.Context, id string) error
+	RenameWindow(ctx context.Context, id, name string) error
+	BreakPane(ctx context.Context, paneID, name string) (windowID string, err error)
 	KillPane(ctx context.Context, id string) error
 	PaneIdle(pid int) (bool, error)
 	SessionIDByKey(ctx context.Context, key string) (string, bool, error)
 	SocketPath(ctx context.Context) (string, error)
-	SwitchClientHere(ctx context.Context, sessionID, tmuxEnv, tmuxPane string) error
+	SwitchClientHere(ctx context.Context, sessionID, client, tmuxEnv, tmuxPane string) error
 	SelectPane(ctx context.Context, paneID string) error
 	SetEnvironment(ctx context.Context, name, value string) error
 }

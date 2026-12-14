@@ -13,6 +13,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/agents/testtool"
 	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/workspace"
 )
 
 const testSelf = "/opt/cairn/bin/cairn"
@@ -101,7 +102,7 @@ func TestNewCreatesRecordAndPane(t *testing.T) {
 	before := len(historyEvents(t))
 	out := mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "fix login")
 	c := onlyConv(t, dir)
-	if c.Name != "fix login" || c.Tool != "fake" || c.Project != "demo" || c.Cwd != dir || c.Pane != "demo/agents/1" {
+	if c.Name != "fix login" || c.Tool != "fake" || c.Project != "demo" || c.Cwd != dir || c.Pane != convPane(c.ID) {
 		t.Fatalf("record %+v", c)
 	}
 	if len(c.NativeID) != 36 || c.State != conv.StateStarting {
@@ -115,19 +116,239 @@ func TestNewCreatesRecordAndPane(t *testing.T) {
 		t.Fatalf("history %+v", evs)
 	}
 	if !fd.called("NewWindow ") {
-		t.Fatalf("agents window not created: %v", fd.calls)
+		t.Fatalf("conversation window not created: %v", fd.calls)
 	}
-	p := fd.pane("demo/agents/1")
+	p := fd.pane(convPane(c.ID))
 	if p == nil || !slices.Equal(p.argv, []string{testSelf, "agents", "pane", c.ID}) {
 		t.Fatalf("pane %+v\ncalls %v", p, fd.calls)
+	}
+	if w := fd.windowOf(convPane(c.ID)); w == nil || w.name != "✻ fix login" {
+		t.Fatalf("window %+v", w)
 	}
 	if !strings.Contains(out, "fix login") {
 		t.Fatalf("out:\n%s", out)
 	}
-	// A second agent splits the same window.
+	// A second agent gets a window of its own, after the first.
 	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "second")
-	if fd.pane("demo/agents/2") == nil || !fd.called("SplitPane ") {
+	var second conv.Conversation
+	l, _ := testStore(dir).List(conv.Filter{})
+	for _, x := range l {
+		if x.Name == "second" {
+			second = x
+		}
+	}
+	if fd.pane(convPane(second.ID)) == nil || fd.called("SplitPane ") {
 		t.Fatalf("second pane: %v", fd.calls)
+	}
+	ws := fd.session(t, "demo").windows
+	if n := len(ws); n < 3 || ws[n-1].name != "✻ second" || ws[n-2].name != "✻ fix login" {
+		t.Fatalf("windows %+v", ws)
+	}
+}
+
+// convPane is the pane key of conversation id in its own window of demo.
+func convPane(id string) string {
+	return "demo/agent-" + strings.ToLower(id) + "/1"
+}
+
+// legacyAgents moves every agent pane of demo's conversation windows into
+// one "agents" window, as configs made before conversation windows have
+// them, and records the new pane keys.
+func legacyAgents(t *testing.T, dir string) {
+	t.Helper()
+	path := filepath.Join(dir, "config/cairn/projects/demo.toml")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := workspace.Decode(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	var keep []workspace.Window
+	for _, w := range p.Windows {
+		if !workspace.IsConvWindow(w.Key) {
+			keep = append(keep, w)
+			continue
+		}
+		for _, pn := range w.Panes {
+			ids = append(ids, pn.Agent)
+		}
+	}
+	p.Windows = keep
+	for _, id := range ids {
+		p.AddAgentPane(id)
+	}
+	out, err := workspace.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, out, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		key, _ := p.AgentPaneKey(id)
+		if _, err := testStore(dir).Update(id, func(c *conv.Conversation) error { c.Pane = key; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A conversation's window goes with it: archive and rm close it.
+func TestArchiveAndRmCloseConversationWindow(t *testing.T) {
+	dir, fd, _ := agentsTestEnv(t)
+	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "one")
+	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "two")
+	legacyAgents(t, dir)
+	mustRun(t, "", "up")
+	ids := map[string]string{}
+	l, _ := testStore(dir).List(conv.Filter{})
+	for _, c := range l {
+		ids[c.Name] = c.ID
+	}
+	mustRun(t, "", "agents", "archive", "one")
+	mustRun(t, "", "agents", "rm", "two")
+	for _, id := range ids {
+		if fd.windowOf(convPane(id)) != nil || fd.pane(convPane(id)) != nil {
+			t.Fatalf("window of %s still open: %v", id, fd.calls)
+		}
+		if strings.Contains(projectText(t, dir), id) {
+			t.Fatalf("still bound:\n%s", projectText(t, dir))
+		}
+	}
+	if out := mustRun(t, "", "plan", "demo"); !strings.Contains(out, "nothing to do") {
+		t.Fatalf("plan:\n%s", out)
+	}
+}
+
+// Naming a conversation renames its window, in the config and live.
+func TestNameRenamesConversationWindow(t *testing.T) {
+	dir, fd, _ := agentsTestEnv(t)
+	mustRun(t, "", "up")
+	mustRun(t, "", "agents", "new", "fake", "--project", "demo")
+	c := onlyConv(t, dir)
+	if w := fd.windowOf(convPane(c.ID)); w == nil || w.name != "✻ "+c.Name {
+		t.Fatalf("window before: %+v", w)
+	}
+	mustRun(t, "", "agents", "name", c.ID, "fix login")
+	if !strings.Contains(projectText(t, dir), `name = "✻ fix login"`) {
+		t.Fatalf("config:\n%s", projectText(t, dir))
+	}
+	if w := fd.windowOf(convPane(c.ID)); w == nil || w.name != "✻ fix login" {
+		t.Fatalf("live window not renamed: %+v %v", w, fd.calls)
+	}
+	mustRun(t, "", "undo")
+	if strings.Contains(projectText(t, dir), "fix login") {
+		t.Fatalf("undo kept the window name:\n%s", projectText(t, dir))
+	}
+}
+
+// Without --project, new takes the project and directory of the current
+// directory (a project dir counts); inside tmux it starts the tool at once
+// and switches the client to the new window.
+func TestNewFromCwdInTmux(t *testing.T) {
+	dir, fd, _ := agentsTestEnv(t)
+	sub := filepath.Join(dir, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	t.Setenv("TMUX", "/tmp/tmux-0/lab,1,0")
+	t.Setenv("TMUX_PANE", "%0")
+	fd.socketPath = "/tmp/tmux-0/lab"
+	mustRun(t, "", "--socket", "lab", "agents", "new", "fake")
+	c := onlyConv(t, dir)
+	if c.Project != "demo" || c.Cwd != sub {
+		t.Fatalf("record %+v", c)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "state/cairn/agents/start", c.ID)); err != nil {
+		t.Fatalf("no immediate start: %v", err)
+	}
+	p := fd.pane(convPane(c.ID))
+	if p == nil || !fd.called("SelectPane "+p.id) || !fd.called("SwitchClientHere "+fd.session(t, "demo").id) {
+		t.Fatalf("no switch to the new window: %v", fd.calls)
+	}
+	// --now=false keeps the lazy start.
+	mustRun(t, "", "--socket", "lab", "agents", "new", "fake", "--name", "lazy", "--now=false")
+	l, _ := testStore(dir).List(conv.Filter{})
+	for _, x := range l {
+		if x.Name == "lazy" {
+			if _, err := os.Stat(filepath.Join(dir, "state/cairn/agents/start", x.ID)); err == nil {
+				t.Fatal("--now=false started the tool")
+			}
+		}
+	}
+}
+
+// --no-switch, CAIRN_NO_SWITCH=1 (agent panes) and a client of another
+// tmux server never move a client; --client names the one to switch.
+func TestNewSwitchOptOutsAndClient(t *testing.T) {
+	dir, fd, _ := agentsTestEnv(t)
+	t.Setenv("TMUX", "/tmp/tmux-0/lab,1,0")
+	t.Setenv("TMUX_PANE", "%0")
+	fd.socketPath = "/tmp/tmux-0/lab"
+	started := func(name string) bool {
+		l, _ := testStore(dir).List(conv.Filter{})
+		for _, x := range l {
+			if x.Name == name {
+				_, err := os.Stat(filepath.Join(dir, "state/cairn/agents/start", x.ID))
+				return err == nil
+			}
+		}
+		t.Fatalf("no conversation %s", name)
+		return false
+	}
+	// --no-switch: the session opens and the tool starts, the client stays.
+	out := mustRun(t, "", "--socket", "lab", "agents", "new", "fake", "--project", "demo", "--name", "quiet", "--no-switch")
+	if fd.called("SwitchClientHere") || fd.called("SelectPane") || !fd.called("NewSession") || !started("quiet") {
+		t.Fatalf("calls %v", fd.calls)
+	}
+	if !strings.Contains(out, "cairn agents jump ") {
+		t.Fatalf("out:\n%s", out)
+	}
+	// From an agent pane: the same without the flag.
+	t.Setenv("CAIRN_NO_SWITCH", "1")
+	mustRun(t, "", "--socket", "lab", "agents", "new", "fake", "--project", "demo", "--name", "from-agent")
+	if fd.called("SwitchClientHere") || !started("from-agent") {
+		t.Fatalf("calls %v", fd.calls)
+	}
+	t.Setenv("CAIRN_NO_SWITCH", "")
+	// --client switches that client.
+	mustRun(t, "", "--socket", "lab", "agents", "new", "fake", "--project", "demo", "--name", "bound", "--client", "/dev/pts/3")
+	if !fd.called("SwitchClientHere " + fd.session(t, "demo").id + " -c /dev/pts/3 ") {
+		t.Fatalf("calls %v", fd.calls)
+	}
+	// Inside another tmux server: refused before anything is made.
+	fd.socketPath = "/tmp/tmux-0/other"
+	before, _ := testStore(dir).List(conv.Filter{})
+	cfg := projectText(t, dir)
+	fd.calls = nil
+	out, err := runHost(t, "", "--socket", "lab", "agents", "new", "fake", "--project", "demo", "--name", "nope")
+	if err == nil || !strings.Contains(out+err.Error(), "another tmux server") || !strings.Contains(out+err.Error(), "--no-switch") {
+		t.Fatalf("err %v out:\n%s", err, out)
+	}
+	if after, _ := testStore(dir).List(conv.Filter{}); len(after) != len(before) || projectText(t, dir) != cfg || !slices.Equal(fd.mutations(), []string{"SocketPath"}) {
+		t.Fatalf("something was made: %d→%d convs, calls %v", len(before), len(after), fd.calls)
+	}
+	// --no-switch works there.
+	mustRun(t, "", "--socket", "lab", "agents", "new", "fake", "--project", "demo", "--name", "elsewhere", "--no-switch")
+}
+
+// resume --no-switch opens and starts the conversation but stays put.
+func TestResumeNoSwitch(t *testing.T) {
+	dir, fd, _ := agentsTestEnv(t)
+	mustRun(t, "", "up")
+	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "one")
+	c := onlyConv(t, dir)
+	t.Setenv("TMUX", "/tmp/tmux-0/lab,1,0")
+	fd.socketPath = "/tmp/tmux-0/lab"
+	out := mustRun(t, "", "--socket", "lab", "agents", "resume", c.ID, "--no-switch")
+	if fd.called("SwitchClientHere") || !strings.Contains(out, "cairn agents jump "+c.ID) {
+		t.Fatalf("calls %v out:\n%s", fd.calls, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "state/cairn/agents/start", c.ID)); err != nil {
+		t.Fatalf("not started: %v", err)
 	}
 }
 
@@ -387,9 +608,11 @@ func TestArchiveHidesAndResumeRestores(t *testing.T) {
 
 func TestRmUnbindsLivePaneAndRekeys(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
-	mustRun(t, "", "up")
+	// Two conversations in the legacy agents window.
 	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "one")
 	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "two")
+	legacyAgents(t, dir)
+	mustRun(t, "", "up")
 	// Ids made in the same millisecond do not sort by creation: pick by name.
 	l, _ := testStore(dir).List(conv.Filter{})
 	first, second := l[0], l[1]
@@ -459,9 +682,10 @@ func agentsByKey(fd *fakeDriver) map[string]string {
 // configured pane running its own conversation.
 func TestUndoRmKeepsPanesOnTheirConversations(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
-	mustRun(t, "", "up")
 	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "one")
 	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "two")
+	legacyAgents(t, dir)
+	mustRun(t, "", "up")
 	ids := map[string]string{}
 	l, _ := testStore(dir).List(conv.Filter{})
 	for _, c := range l {
@@ -551,7 +775,7 @@ func TestLsPaneAfterUndo(t *testing.T) {
 	if err := json.Unmarshal([]byte(mustRun(t, "", "agents", "ls", "--json")), &js); err != nil {
 		t.Fatal(err)
 	}
-	if len(js) != 1 || js[0]["pane"] != "demo/agents/1" {
+	if len(js) != 1 || js[0]["pane"] != convPane(c.ID) {
 		t.Fatalf("ls %v", js)
 	}
 }
@@ -582,5 +806,14 @@ func TestBindingEditsKeepComments(t *testing.T) {
 	}
 	if got := projectText(t, dir); got != orig {
 		t.Fatalf("after removing both agents the file differs:\n--- got\n%s\n--- want\n%s", got, orig)
+	}
+}
+
+func TestConvLabelFallback(t *testing.T) {
+	if got := convLabel(conv.Conversation{Tool: "codex", ID: "01JABCDEFGHJKMNPQRSTVWXYZ0"}); got != "codex-vwxyz0" {
+		t.Fatalf("label %q", got)
+	}
+	if got := convLabel(conv.Conversation{Tool: "codex", ID: "01J", Name: "fix\x1blogin"}); strings.ContainsRune(got, 0x1b) {
+		t.Fatalf("label %q", got)
 	}
 }

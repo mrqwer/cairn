@@ -27,19 +27,22 @@ func TestSocketPath(t *testing.T) {
 
 func TestSwitchClientHereArgs(t *testing.T) {
 	ctx := context.Background()
-	f := &execx.FakeRunner{Responses: map[string]execx.Response{"tmux -u -L s switch-client -t $4": {}}}
-	if err := (Client{R: f, Socket: "s"}).SwitchClientHere(ctx, "$4", "/tmp/tmux-1/s,10,0", "%2"); err != nil {
+	f := &execx.FakeRunner{Responses: map[string]execx.Response{"tmux -u -L s switch-client -t $4": {}, "tmux -u -L s switch-client -c /dev/pts/3 -t $4": {}}}
+	if err := (Client{R: f, Socket: "s"}).SwitchClientHere(ctx, "$4", "", "/tmp/tmux-1/s,10,0", "%2"); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.Calls) != 1 {
+	if err := (Client{R: f, Socket: "s"}).SwitchClientHere(ctx, "$4", "/dev/pts/3", "/tmp/tmux-1/s,10,0", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Calls) != 2 {
 		t.Fatalf("calls %v", f.Calls)
 	}
 	for _, bad := range []struct{ id, env string }{{"demo", "/tmp/tmux-1/s,10,0"}, {"$4", ""}} {
-		if err := (Client{R: f, Socket: "s"}).SwitchClientHere(ctx, bad.id, bad.env, ""); err == nil {
+		if err := (Client{R: f, Socket: "s"}).SwitchClientHere(ctx, bad.id, "", bad.env, ""); err == nil {
 			t.Fatalf("accepted %+v", bad)
 		}
 	}
-	if len(f.Calls) != 1 {
+	if len(f.Calls) != 2 {
 		t.Fatalf("refused calls ran: %v", f.Calls)
 	}
 }

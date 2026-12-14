@@ -427,6 +427,26 @@ func (c Client) KillWindow(ctx context.Context, id string) error {
 	return c.run(ctx, "kill-window", "-t", id)
 }
 
+// RenameWindow names window id name (taken literally, not as a format).
+func (c Client) RenameWindow(ctx context.Context, id, name string) error {
+	return c.run(ctx, "rename-window", "-t", id, "--", escFormat(name))
+}
+
+// BreakPane moves pane paneID, process and all, into a new window of its
+// session named name (taken literally), without selecting it; the only
+// pane of a window moves with its window. It returns the window id.
+func (c Client) BreakPane(ctx context.Context, paneID, name string) (string, error) {
+	out, err := c.output(ctx, "break-pane", "-d", "-P", "-F", "#{window_id}", "-s", paneID, "-n", escFormat(name))
+	if err != nil {
+		return "", err
+	}
+	id, err := ids(out, 1)
+	if err != nil {
+		return "", err
+	}
+	return id[0], nil
+}
+
 // KillPane kills pane id.
 func (c Client) KillPane(ctx context.Context, id string) error {
 	return c.run(ctx, "kill-pane", "-t", id)
