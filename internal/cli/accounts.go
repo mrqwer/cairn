@@ -143,7 +143,7 @@ func newAccountsCmd() *cobra.Command {
 		Use:   "accounts",
 		Short: "Several logged-in accounts per AI tool: add, list, log in, set the default, remove",
 	}
-	cmd.AddCommand(newAccountsAddCmd(), newAccountsLsCmd(), newAccountsLoginCmd(), newAccountsRmCmd(), newAccountsDefaultCmd())
+	cmd.AddCommand(newAccountsAddCmd(), newAccountsLsCmd(), newAccountsLoginCmd(), newAccountsRmCmd(), newAccountsDefaultCmd(), newAccountsUsageCmd())
 	return cmd
 }
 

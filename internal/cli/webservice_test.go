@@ -37,7 +37,8 @@ func TestWebServiceInstallStatusUninstall(t *testing.T) {
 		t.Fatalf("install: %v\n%s", err, out)
 	}
 	b, err := os.ReadFile(unit)
-	if err != nil || !strings.Contains(string(b), "web --no-open --keep-token --port 7878\n") || !strings.Contains(string(b), "Restart=on-failure") {
+	if err != nil || !strings.Contains(string(b), "web --no-open --keep-token --port 7878\n") || !strings.Contains(string(b), "Restart=on-failure") ||
+		!strings.Contains(string(b), "Environment=\"PATH="+os.Getenv("PATH")+"\"\n") {
 		t.Fatalf("unit: %v\n%s", err, b)
 	}
 	if !strings.Contains(out, "127.0.0.1:7878") {

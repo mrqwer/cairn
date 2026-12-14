@@ -19,8 +19,30 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/agents/usage"
 	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/xdg"
 )
+
+// writeUsageFixture writes a fresh usage cache: claude main near its
+// 5-hour limit, claude work low, codex main logged out.
+func writeUsageFixture(t *testing.T, home string) {
+	t.Helper()
+	now := time.Now()
+	w := func(l string, p float64, in time.Duration) usage.Window {
+		return usage.Window{Label: l, Percent: p, ResetsAt: now.Add(in)}
+	}
+	r := usage.Report{UpdatedAt: now, Accounts: []usage.Account{
+		{Tool: "claude", Name: "main", Email: "me@example.com", Plan: "max", State: usage.StateOK, FetchedAt: now, Running: 2, TokensToday: 1200000, Tokens7d: 8400000,
+			Windows: []usage.Window{w("5h", 92, 134*time.Minute), w("7d", 45, 99*time.Hour), w("7d Opus", 71, 99*time.Hour)}},
+		{Tool: "claude", Name: "work", Email: "work@example.com", Plan: "team", State: usage.StateOK, FetchedAt: now,
+			Windows: []usage.Window{w("5h", 12, 134*time.Minute), w("7d", 30, 99*time.Hour)}},
+		{Tool: "codex", Name: "main", State: usage.StateLoggedOut, Note: "not logged in — cairn account login codex main", Windows: []usage.Window{}},
+	}}
+	if err := usage.Save(xdg.Dirs{State: filepath.Join(home, "state", "cairn")}, r); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // layoutAudit is the JS that lists what looks crooked on the page.
 //
@@ -226,8 +248,21 @@ func TestWebShots(t *testing.T) {
 	c.eval(`document.querySelectorAll('.toast').forEach(t => t.remove()); "ok"`)
 	nav("#/")
 
+	// The plan usage: a cache the web's refresher made is replaced by
+	// fixture figures (no tool is asked in a test); a reload reads them.
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(e.home, "state", "cairn", "usage.json")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the web server made no usage cache")
+		}
+	}
+	writeUsageFixture(t, e.home)
+	c.call("Page.reload", nil)
+	c.waitEval("the app again", ready)
 	nav("#/accounts")
-	c.waitEval("the accounts", `document.body.innerText.includes('work')`)
+	c.waitEval("the accounts", `document.body.innerText.includes('work') && !!document.querySelector('.meter') && !!document.querySelector('.uchip .part.crit')`)
 	shots("accounts")
 	c.eval(`[...document.querySelectorAll('.head .btn')].find(b => b.textContent.startsWith('Add account')).click(); "ok"`)
 	c.waitEval("the account form", `!!document.querySelector('.modal .form')`)

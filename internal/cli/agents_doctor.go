@@ -168,5 +168,8 @@ var agentsChecks = func(ctx context.Context) ([]doctor.Check, error) {
 		id, title := "agents."+f.Tool+"."+f.Check, "Agent tool "+f.Tool+" "+f.Check
 		checks = append(checks, check{id, title, func(context.Context) doctor.Result { return r }})
 	}
+	if e, err := loadAgents(); err == nil {
+		checks = append(checks, webPathCheck(e))
+	}
 	return checks, nil
 }
