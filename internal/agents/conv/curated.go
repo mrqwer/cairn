@@ -31,6 +31,9 @@ type Curated struct {
 	// registry: a later import does not name it again (a name the owner
 	// cleared stays cleared).
 	NameImported bool `json:"name_imported,omitempty"`
+	// ProjectManual marks a project the owner chose (agents move): an
+	// import never re-derives it.
+	ProjectManual bool `json:"project_manual,omitempty"`
 }
 
 // CuratedOf returns the curated fields of c.
@@ -43,6 +46,7 @@ func (cu Curated) apply(c *Conversation) {
 	if cu.Project != nil {
 		c.Project = *cu.Project
 	}
+	c.ProjectManual = c.ProjectManual || cu.ProjectManual
 }
 
 // Encode renders the overlay file content.

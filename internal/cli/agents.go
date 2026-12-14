@@ -678,7 +678,7 @@ func newAgentsCmd() *cobra.Command {
 		Short: "AI agent conversations: start, resume, list, find, import, name, tag, archive, remove, profiles, usage",
 	}
 	cmd.AddCommand(newAgentsNewCmd(), newAgentsResumeCmd(), newAgentsLsCmd(), newAgentsNameCmd(), newAgentsShowCmd(),
-		newAgentsTagCmd(), newAgentsArchiveCmd(), newAgentsRmCmd(), newAgentsPaneCmd(), newAgentsDoctorCmd(),
+		newAgentsTagCmd(), newAgentsMoveCmd(), newAgentsArchiveCmd(), newAgentsRmCmd(), newAgentsPaneCmd(), newAgentsDoctorCmd(),
 		newAgentsImportCmd(), newAgentsFindCmd(), newAgentsIndexCmd(), newAgentsProfileCmd(), newAgentsUsageCmd(),
 		newAgentsWatchCmd(), newAgentsJumpCmd(), newAgentsForkCmd(), newAgentsQuotaCmd(), newAgentsSwitchCmd(),
 		newAgentsMigrateWindowsCmd())
