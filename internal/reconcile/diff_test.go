@@ -1,6 +1,7 @@
 package reconcile
 
 import (
+	"slices"
 	"fmt"
 	"strings"
 	"testing"
@@ -433,6 +434,32 @@ func TestDesired(t *testing.T) {
 	}
 	if !Desired(devProject("demo"), NewSize, func(string) bool { return false }).RootMissing {
 		t.Error("root missing not detected")
+	}
+}
+
+// A pane with run and no restart policy continues with a shell after the
+// program: the argv is wrapped and the pane does not remain on exit.
+// Service, agent and restart panes keep remain-on-exit and their argv.
+func TestDesiredShellFallback(t *testing.T) {
+	p := workspace.Project{ID: "demo", Root: "/home/u/demo", Windows: []workspace.Window{{Key: "w", Panes: []workspace.Pane{
+		{Role: workspace.RoleEditor, Run: []string{"nvim", "a b.txt"}},
+		{Role: workspace.RoleCommand, Run: []string{"make watch"}, Split: "h"},
+		{Role: workspace.RoleService, Run: []string{"go", "run", "."}, Split: "h"},
+		{Role: workspace.RoleEditor, Run: []string{"nvim"}, Restart: workspace.RestartAlways, Split: "h"},
+	}}}}
+	p.ApplyDefaults("/home/u")
+	ps := Desired(p, NewSize, allRoots).Windows[0].Panes
+	if got := ps[0].Spec.Argv; ps[0].Spec.RemainOnExit || !slices.Equal(got, ShellFallback([]string{"nvim", "a b.txt"})) ||
+		got[0] != "/bin/sh" || !slices.Equal(got[len(got)-2:], []string{"nvim", "a b.txt"}) {
+		t.Errorf("editor %+v", ps[0].Spec)
+	}
+	if got := ps[1].Spec.Argv; ps[1].Spec.RemainOnExit || got[0] != "/bin/sh" || got[len(got)-1] != "make watch" {
+		t.Errorf("command %+v", ps[1].Spec)
+	}
+	for _, dp := range ps[2:] {
+		if !dp.Spec.RemainOnExit || dp.Spec.Argv[0] == "/bin/sh" {
+			t.Errorf("pane %s must keep its argv and remain on exit: %+v", dp.Key, dp.Spec)
+		}
 	}
 }
 

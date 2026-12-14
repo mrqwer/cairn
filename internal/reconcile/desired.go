@@ -101,7 +101,8 @@ func (d DesiredProject) window(k string) (DesiredWindow, bool) {
 }
 
 // Desired computes the target state of a defaulted project: per window the
-// tmux specs (markers, cwd, argv, remain-on-exit for panes with a command),
+// tmux specs (markers, cwd, argv wrapped by ShellFallback or remain-on-exit
+// for panes with a command),
 // the layout tree and its layout string for size. rootExists nil checks the
 // real filesystem.
 func Desired(p workspace.Project, size layout.Size, rootExists func(string) bool) DesiredProject {
@@ -140,7 +141,14 @@ func Desired(p workspace.Project, size layout.Size, rootExists func(string) bool
 				dp.Split, dp.From, dp.Size = "", 0, 0
 			}
 			dp.Spec.Key = dp.Key
-			dp.Spec.RemainOnExit = len(dp.Spec.Argv) > 0
+			// A program with a restart policy, a service or an agent
+			// leaves its dead pane for apply; any other continues with
+			// the shell, as when typed in one.
+			if len(argv) > 0 && pn.Role != workspace.RoleAgent && pn.Role != workspace.RoleService && pn.Restart == workspace.RestartNever {
+				dp.Spec.Argv = ShellFallback(argv)
+			} else {
+				dp.Spec.RemainOnExit = len(argv) > 0
+			}
 			dw.Panes = append(dw.Panes, dp)
 		}
 		name := w.Name
@@ -159,6 +167,19 @@ func Desired(p workspace.Project, size layout.Size, rootExists func(string) bool
 		d.Windows = append(d.Windows, dw)
 	}
 	return d
+}
+
+// ShellFallback wraps argv so that the pane runs $SHELL (else /bin/sh) in
+// the same directory once the program exits. The program runs as a job
+// (set -m) so it owns the terminal: Ctrl-C reaches only it and tmux shows
+// it as the pane's current command. A single element is a shell string,
+// as tmux takes it; more run as an argv, never re-parsed.
+func ShellFallback(argv []string) []string {
+	run := `"$@"`
+	if len(argv) == 1 {
+		run = `eval "$1"`
+	}
+	return append([]string{"/bin/sh", "-c", "set -m; " + run + `; exec "${SHELL:-/bin/sh}"`, "sh"}, argv...)
 }
 
 // dirExists reports whether path is an existing directory.

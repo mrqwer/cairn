@@ -48,7 +48,7 @@ func TestNewSessionArgs(t *testing.T) {
 	c := Client{R: f, Socket: "s"}
 	sid, wid, pid, err := c.NewSession(context.Background(), "demo", 0, 0, WindowSpec{
 		Key: "demo/editor", Name: "editor",
-		PaneSpec: PaneSpec{
+		PaneSpec: PaneSpec{RemainOnExit: true,
 			Key: "demo/editor/1", Cwd: "/home/u/demo",
 			Argv: []string{"sh", "-c", `echo "a b" $HOME`},
 			Env:  map[string]string{"B": "2", "A": "1"},
@@ -127,7 +127,7 @@ func TestUserValuesEscaped(t *testing.T) {
 	okCalls(f, want)
 	_, _, _, err := Client{R: f}.NewSession(context.Background(), "s#1;", 0, 0, WindowSpec{
 		Key: "demo/main", Name: "a#{x};",
-		PaneSpec: PaneSpec{Key: "demo/main/1", Cwd: "/home/u/c#p;", Env: map[string]string{"K": "#v;"},
+		PaneSpec: PaneSpec{RemainOnExit: true, Key: "demo/main/1", Cwd: "/home/u/c#p;", Env: map[string]string{"K": "#v;"},
 			Argv: []string{"sh", "-c", "echo hi;", "#{x}"}},
 	})
 	if err != nil {
@@ -150,7 +150,7 @@ func TestKeyAndArgvValidation(t *testing.T) {
 			t.Errorf("NewWindow key %q accepted", key)
 		}
 	}
-	bad := PaneSpec{Key: "demo/a/1", Argv: []string{"echo", ""}}
+	bad := PaneSpec{RemainOnExit: true, Key: "demo/a/1", Argv: []string{"echo", ""}}
 	if _, _, _, err := c.NewSession(ctx, "demo", 0, 0, WindowSpec{Key: "demo/a", Name: "a", PaneSpec: bad}); err == nil {
 		t.Error("empty argv element accepted by NewSession")
 	}
@@ -200,7 +200,7 @@ func TestNewWindowArgs(t *testing.T) {
 	okCalls(f, want[1:])
 	wid, pid, err := Client{R: f, Socket: "s"}.NewWindow(context.Background(), "$3", WindowSpec{
 		Key: "demo/logs", Name: "logs",
-		PaneSpec: PaneSpec{Key: "demo/logs/1", Cwd: "/home/u/demo", Argv: []string{"tail", "-f", "log.txt"}},
+		PaneSpec: PaneSpec{RemainOnExit: true, Key: "demo/logs/1", Cwd: "/home/u/demo", Argv: []string{"tail", "-f", "log.txt"}},
 	})
 	if err != nil || wid != "@2" || pid != "%4" {
 		t.Fatalf("%q %q %v", wid, pid, err)
@@ -221,7 +221,7 @@ func TestSingleElementRunIsShellString(t *testing.T) {
 	f := fake(map[string]string{strings.Join(want[0], " "): "%10\n"})
 	okCalls(f, want[1:])
 	id, err := Client{R: f, Socket: "s"}.SplitPane(context.Background(), "%9", "v", 30,
-		PaneSpec{Key: "demo/editor/2", Cwd: "/home/u/demo", Argv: []string{"npm run dev && echo 'done'"}})
+		PaneSpec{RemainOnExit: true, Key: "demo/editor/2", Cwd: "/home/u/demo", Argv: []string{"npm run dev && echo 'done'"}})
 	if err != nil || id != "%10" {
 		t.Fatalf("%q %v", id, err)
 	}
@@ -450,7 +450,7 @@ func (r *failRespawn) did(sub string) bool {
 func TestNewWindowRespawnFailureRemovesWindow(t *testing.T) {
 	r := &failRespawn{failAt: "respawn-pane"}
 	wid, pid, err := Client{R: r}.NewWindow(context.Background(), "$3", WindowSpec{Key: "demo/logs", Name: "logs",
-		PaneSpec: PaneSpec{Key: "demo/logs/1", Argv: []string{"tail", "-f", "x"}}})
+		PaneSpec: PaneSpec{RemainOnExit: true, Key: "demo/logs/1", Argv: []string{"tail", "-f", "x"}}})
 	if !errors.Is(err, errBoom) || wid != "" || pid != "" {
 		t.Fatalf("%q %q %v", wid, pid, err)
 	}
@@ -461,7 +461,7 @@ func TestNewWindowRespawnFailureRemovesWindow(t *testing.T) {
 
 func TestSplitPaneRespawnFailureRemovesPane(t *testing.T) {
 	r := &failRespawn{failAt: "respawn-pane"}
-	id, err := Client{R: r}.SplitPane(context.Background(), "%9", "h", 50, PaneSpec{Key: "demo/w/2", Argv: []string{"tail"}})
+	id, err := Client{R: r}.SplitPane(context.Background(), "%9", "h", 50, PaneSpec{RemainOnExit: true, Key: "demo/w/2", Argv: []string{"tail"}})
 	if !errors.Is(err, errBoom) || id != "" {
 		t.Fatalf("%q %v", id, err)
 	}
@@ -481,7 +481,7 @@ func TestCancelBeforeStartStillStartsCommand(t *testing.T) {
 		}
 	}}
 	_, _, err := Client{R: r}.NewWindow(ctx, "$3", WindowSpec{Key: "demo/logs", Name: "logs",
-		PaneSpec: PaneSpec{Key: "demo/logs/1", Argv: []string{"tail"}}})
+		PaneSpec: PaneSpec{RemainOnExit: true, Key: "demo/logs/1", Argv: []string{"tail"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -495,7 +495,7 @@ func TestCancelBeforeStartStillStartsCommand(t *testing.T) {
 			cancel2()
 		}
 	}}
-	if _, err := (Client{R: r2}).SplitPane(ctx2, "%9", "h", 50, PaneSpec{Key: "demo/w/2", Argv: []string{"tail"}}); err != nil {
+	if _, err := (Client{R: r2}).SplitPane(ctx2, "%9", "h", 50, PaneSpec{RemainOnExit: true, Key: "demo/w/2", Argv: []string{"tail"}}); err != nil {
 		t.Fatal(err)
 	}
 	if !r2.did("respawn-pane -k -t %10") {
@@ -658,7 +658,7 @@ func TestCancelBetweenCreationAndMarkingStillMarks(t *testing.T) {
 		}
 	}}
 	wid, pid, err := Client{R: r}.NewWindow(ctx, "$3", WindowSpec{Key: "demo/logs", Name: "logs",
-		PaneSpec: PaneSpec{Key: "demo/logs/1", Argv: []string{"tail"}}})
+		PaneSpec: PaneSpec{RemainOnExit: true, Key: "demo/logs/1", Argv: []string{"tail"}}})
 	if err != nil || wid != "@2" || pid != "%4" {
 		t.Fatalf("%q %q %v", wid, pid, err)
 	}
@@ -678,7 +678,7 @@ func TestCancelBetweenCreationAndMarkingStillMarks(t *testing.T) {
 			cancel2()
 		}
 	}}
-	id, err := Client{R: r2}.SplitPane(ctx2, "%9", "h", 50, PaneSpec{Key: "demo/w/2", Argv: []string{"tail"}})
+	id, err := Client{R: r2}.SplitPane(ctx2, "%9", "h", 50, PaneSpec{RemainOnExit: true, Key: "demo/w/2", Argv: []string{"tail"}})
 	if err != nil || id != "%10" {
 		t.Fatalf("%q %v", id, err)
 	}
@@ -690,7 +690,7 @@ func TestCancelBetweenCreationAndMarkingStillMarks(t *testing.T) {
 func TestMarkerFailureRemovesNewWindowAndPane(t *testing.T) {
 	r := &failRespawn{failAt: "@cairn_p"}
 	wid, pid, err := Client{R: r}.NewWindow(context.Background(), "$3", WindowSpec{Key: "demo/logs", Name: "logs",
-		PaneSpec: PaneSpec{Key: "demo/logs/1", Argv: []string{"tail"}}})
+		PaneSpec: PaneSpec{RemainOnExit: true, Key: "demo/logs/1", Argv: []string{"tail"}}})
 	if !errors.Is(err, errBoom) || wid != "" || pid != "" || !r.did("kill-window -t @2") {
 		t.Fatalf("%q %q %v %q", wid, pid, err, r.calls)
 	}
