@@ -1,11 +1,16 @@
 package cli
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -45,6 +50,7 @@ func newWebCmd() *cobra.Command {
 	var (
 		o              web.Options
 		noOpen, urlOut bool
+		keepToken      bool
 	)
 	cmd := &cobra.Command{
 		Use:   "web [--port N] [--no-open] [--read-only] [--listen ADDR --insecure-remote] | --url",
@@ -53,6 +59,15 @@ func newWebCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if urlOut && cmd.Flags().NFlag() > 1 {
 				return errors.New("--url takes no other flag")
+			}
+			if keepToken {
+				dirs, err := xdg.Resolve(os.Getenv)
+				if err != nil {
+					return err
+				}
+				if o.Token, err = keptToken(dirs); err != nil {
+					return err
+				}
 			}
 			return runWeb(cmd, o, noOpen, urlOut)
 		},
@@ -64,6 +79,8 @@ func newWebCmd() *cobra.Command {
 	f.StringVar(&o.Listen, "listen", "", "IP address to listen on (default 127.0.0.1; beyond loopback needs --insecure-remote)")
 	f.BoolVar(&o.InsecureRemote, "insecure-remote", false, "allow --listen beyond loopback: read-only, no TLS")
 	f.BoolVar(&urlOut, "url", false, "print the running server's URL and exit")
+	f.BoolVar(&keepToken, "keep-token", false, "keep the token across restarts (in <state>/web/token): the service's open pages stay signed in")
+	cmd.AddCommand(newWebServiceCmd())
 	return cmd
 }
 
@@ -98,18 +115,25 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 		if err := sameFlags(cmd, o, ri); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintln(out, ri.URL())
+		shown := ri.Addr() + view.WebAddrHint
+		if urlOut {
+			shown = ri.URL()
+		}
+		_, err := fmt.Fprintln(out, shown)
 		return err
 	}
 	if urlOut {
 		_, _ = fmt.Fprintln(errOut, view.WebNotRunning)
 		return &ExitError{Code: 1}
 	}
-	if !cmd.Flags().Changed("port") {
-		if o.Port, err = configWebPort(dirs); err != nil {
-			return err
-		}
+	port, theme, err := configWeb(dirs)
+	if err != nil {
+		return err
 	}
+	if !cmd.Flags().Changed("port") {
+		o.Port = port
+	}
+	o.Theme = theme
 	e, err := viewEnv(cmd)
 	if err != nil {
 		return err
@@ -136,9 +160,11 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 	defer func() { _ = web.RemoveRuntime(dirs, mine) }()
 	unlock()
 	locked = false
-	// The terminal gets the token URL; the browser launcher, whose argv
-	// every local user can read, gets a single-use code that expires.
-	if _, err := fmt.Fprintln(out, s.URL()); err != nil {
+	// The token is never printed: a service's stdout is the journal, and
+	// a kept token never rotates. The address is, with where the URL is
+	// (cairn web --url reads the 0600 runtime file); the browser launcher,
+	// whose argv every local user can read, gets a single-use code.
+	if _, err := fmt.Fprintln(out, s.Addr()+view.WebAddrHint); err != nil {
 		_ = ln.Close()
 		return err
 	}
@@ -173,19 +199,60 @@ func sameFlags(cmd *cobra.Command, o web.Options, ri web.RuntimeInfo) error {
 	return nil
 }
 
-// configWebPort is ui.web.port, refused when out of range.
-func configWebPort(dirs xdg.Dirs) (int, error) {
+// configWeb is ui.web.port and ui.web.theme, refused when invalid.
+func configWeb(dirs xdg.Dirs) (int, string, error) {
 	if err := config.CheckEnv(os.Environ()); err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	cfg, _, err := config.Load(fsx.Root{Dir: "/"}, dirs, os.Getenv)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	for _, fe := range cfg.Validate() {
-		if fe.Key == "ui.web.port" {
-			return 0, fe
+		if fe.Key == "ui.web.port" || fe.Key == "ui.web.theme" {
+			return 0, "", fe
 		}
 	}
-	return cfg.UI.Web.Port, nil
+	return cfg.UI.Web.Port, cfg.UI.Web.Theme, nil
+}
+
+// keptToken is the token kept in <state>/web/token, made once: a
+// regular 0600 file of this user in a 0700 directory, never followed
+// through a symlink, written atomically. A file that fails those checks
+// is refused, naming it.
+func keptToken(dirs xdg.Dirs) (string, error) {
+	dir := filepath.Join(dirs.State, "web")
+	path := filepath.Join(dir, "token")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if fi, err := os.Lstat(dir); err != nil {
+		return "", err
+	} else if st, ok := fi.Sys().(*syscall.Stat_t); !fi.IsDir() || !ok || int(st.Uid) != os.Getuid() {
+		return "", fmt.Errorf("cairn web will not keep its token in %s: it must be a directory of yours, not a link", dir)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", err
+	}
+	b, ok, err := web.ReadPrivate(path, 4<<10)
+	if err != nil {
+		return "", err
+	}
+	if ok {
+		if t := strings.TrimSpace(string(b)); len(t) >= 32 {
+			return t, nil
+		}
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return "", fmt.Errorf("cairn web will not use the token file %s: it must be a regular file of yours with mode 0600 "+
+			"holding a token; remove it and a new one is made", path)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	var r [32]byte
+	if _, err := rand.Read(r[:]); err != nil {
+		return "", err
+	}
+	t := base64.RawURLEncoding.EncodeToString(r[:])
+	return t, fsx.Root{Dir: "/"}.WriteAtomic(path, []byte(t+"\n"), 0o600)
 }

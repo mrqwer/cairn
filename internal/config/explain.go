@@ -70,6 +70,8 @@ func (c *Config) Value(key string) (string, bool) {
 		return strconv.Itoa(c.Agents.Notify.MaxPerMinute), true
 	case "ui.web.port":
 		return strconv.Itoa(c.UI.Web.Port), true
+	case "ui.web.theme":
+		return c.UI.Web.Theme, true
 	}
 	return c.hygieneValue(key)
 }

@@ -182,6 +182,11 @@ func TestRealSourceDevLog(t *testing.T) {
 	if g, err := src.GitStatus(context.Background(), h.Dir); err != nil || g.Branch != "" {
 		t.Errorf("git outside a repository = %+v, %v", g, err)
 	}
+	own := filepath.Join(h.Dir, "own.md")
+	h.WriteFile(own, cockpitNote)
+	if c, _ := src.Cockpit(context.Background(), workspace.Project{ID: "api", Session: "api", Note: own}); c.Path != own || c.Name != "own" {
+		t.Errorf("the config's note wins over the registry: %+v", c)
+	}
 	h.Env.DevLog = filepath.Join(h.Dir, "missing")
 	if c, err := h.Source().Cockpit(context.Background(), workspace.Project{ID: "api"}); err != nil || c.Path != "" {
 		t.Errorf("missing vault: %+v, %v", c, err)
@@ -208,5 +213,16 @@ func TestHomeLeavesOutAgentWindows(t *testing.T) {
 		if strings.HasPrefix(w.Key, workspace.ConvWindowPrefix) {
 			t.Errorf("tree lists %s", w.Key)
 		}
+	}
+}
+
+// TestHomeLiveWindowsByMarker: tmux marks a window "<project>/<window>";
+// the home counts it as the config's window live.
+func TestHomeLiveWindowsByMarker(t *testing.T) {
+	f := homeFake()
+	f.WS.Snap.Sessions[0].Windows = []tmux.Window{{Key: "api/code"}, {Key: "api/run"}}
+	h := view.BuildHome(&f.WS, nil)
+	if p := h.Projects[0]; p.Live != 2 || !p.Windows[0].Live || !p.Windows[1].Live {
+		t.Fatalf("live %d %+v", p.Live, p.Windows)
 	}
 }

@@ -728,7 +728,7 @@ func (m *Model) openNote() Effect {
 	case hp.Note == nil:
 		m.footer, m.warn = view.NoNote, true
 	default:
-		m.note("$ " + "$EDITOR " + hp.Note.Path)
+		m.note("$ " + ui.SafeLine(view.QuoteArgv(append(editorWords(), hp.Note.Path))))
 		return Effect{Edit: hp.Note.Path}
 	}
 	return Effect{}

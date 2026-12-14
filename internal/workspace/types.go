@@ -75,7 +75,10 @@ type Project struct {
 	// Dirs are more directories of the project beside Root ("~/" is home,
 	// a relative path is against Root): agents launched in the project
 	// may use them, and a directory inside one belongs to the project.
-	Dirs    []string      `toml:"dirs"`
+	Dirs []string `toml:"dirs"`
+	// Note is the project's DevLog cockpit note ("~/" is home); empty:
+	// the DevLog registry's devlog_note for the project (spec ux-v2 §8).
+	Note    string        `toml:"note"`
 	Session string        `toml:"session"`
 	Status  string        `toml:"status"`
 	Tags    []string      `toml:"tags"`
@@ -149,6 +152,9 @@ func (p *Project) ApplyDefaults(home string) {
 		p.Root = home
 	} else if strings.HasPrefix(p.Root, "~/") {
 		p.Root = filepath.Join(home, p.Root[2:])
+	}
+	if strings.HasPrefix(p.Note, "~/") {
+		p.Note = filepath.Join(home, p.Note[2:])
 	}
 	for i, d := range p.Dirs {
 		switch {

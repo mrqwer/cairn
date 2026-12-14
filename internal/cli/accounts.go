@@ -315,6 +315,20 @@ func newAccountsLoginCmd() *cobra.Command {
 					return err
 				}
 			}
+			if noTerminal() {
+				// A cairn web job: the login (a terminal UI, a browser
+				// sign-in) runs in a new window of the owner's tmux.
+				self, err := selfPath()
+				if err != nil {
+					return err
+				}
+				ok, err := handoffWindow(cmd, socketName(cmd), "login "+args[1], e.dirs.Home, nil, []string{self, "account", "login", args[0], args[1]})
+				if err != nil || ok {
+					return err
+				}
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "the login needs a terminal and no tmux client is attached; run: cairn account login %s %s\n", args[0], args[1])
+				return &ExitError{Code: 1}
+			}
 			return runLogin(cmd, e, a, args[1])
 		},
 	}

@@ -42,7 +42,16 @@ const (
 	ParamTitle
 	// ParamChoice is one of the spec's Choices.
 	ParamChoice
+	// ParamConvs is 1–maxConvs exact conversation ids, separated by
+	// commas, each once.
+	ParamConvs
+	// ParamSlug is a tool or account name (view.CheckID); the command
+	// checks that it exists.
+	ParamSlug
 )
+
+// maxConvs bounds the conversations one bulk action names.
+const maxConvs = 500
 
 // ParamSpec is one parameter an action takes.
 type ParamSpec struct {
@@ -50,6 +59,8 @@ type ParamSpec struct {
 	Kind     ParamKind
 	Optional bool
 	Choices  []string
+	// None lets a project parameter be "none" (no project).
+	None bool
 }
 
 // MissingError is ValidateParams' answer when every parameter given is
@@ -136,6 +147,9 @@ func checkParam(ctx context.Context, ps ParamSpec, v string, src view.Source) (s
 	}
 	switch ps.Kind {
 	case ParamProject:
+		if ps.None && v == "none" {
+			return v, nil
+		}
 		if err := view.CheckID(v); err != nil {
 			return "", err
 		}
@@ -165,6 +179,23 @@ func checkParam(ctx context.Context, ps ParamSpec, v string, src view.Source) (s
 		if !slices.ContainsFunc(d.Convs, func(c conv.Conversation) bool { return c.ID == v }) {
 			return "", errors.New("no conversation has exactly this id")
 		}
+	case ParamConvs:
+		ids := strings.Split(v, ",")
+		if len(ids) > maxConvs {
+			return "", fmt.Errorf("at most %d conversations", maxConvs)
+		}
+		d, err := src.Tasks(ctx)
+		if err != nil {
+			return "", err
+		}
+		seen := map[string]bool{}
+		for _, id := range ids {
+			if id == "" || seen[id] || strings.HasPrefix(id, "-") ||
+				!slices.ContainsFunc(d.Convs, func(c conv.Conversation) bool { return c.ID == id }) {
+				return "", errors.New("want exact conversation ids, each once, separated by commas")
+			}
+			seen[id] = true
+		}
 	case ParamNote:
 		ref, err := knowledge.NormRef(v)
 		if err != nil {
@@ -181,6 +212,10 @@ func checkParam(ctx context.Context, ps ParamSpec, v string, src view.Source) (s
 	case ParamEvent:
 		if !eventRE.MatchString(v) {
 			return "", errors.New("want six digits")
+		}
+	case ParamSlug:
+		if err := view.CheckID(v); err != nil {
+			return "", err
 		}
 	case ParamChoice:
 		if !slices.Contains(ps.Choices, v) {

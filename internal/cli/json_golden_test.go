@@ -344,6 +344,7 @@ func jsonCases() []jsonCase {
 			t.Helper()
 			writeFile(t, filepath.Join(f.dir, "config/systemd/user/cairn-tmux.service"), "[Unit]\n")
 		}},
+		{name: "web_service_status", args: []string{"web", "service", "status", "--json"}},
 		{name: "agent_show", args: []string{"agent", "show", "fix login", "--json"}},
 		{name: "config_trust_preview", args: []string{"config", "trust", "mcp.srv", "--preview", "--json"}},
 		{name: "task_finish_dry_run_merge", args: []string{"task", "finish", "fix-login", "--merge", "--dry-run", "--json"}, setup: jsonGitTask},

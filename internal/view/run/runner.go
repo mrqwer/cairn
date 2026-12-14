@@ -57,6 +57,7 @@ type Job struct {
 	ID        int
 	Argv      []string
 	Started   time.Time
+	Ended     time.Time // zero while it runs
 	Done      bool
 	Code      int
 	Lines     []string
@@ -227,7 +228,7 @@ func (r *Runner) watch(ctx context.Context, job *Job, cmd *exec.Cmd, pr *os.File
 	r.settle(pgid, readDone, pr)
 	code := exitCode(cmd.ProcessState)
 	r.mu.Lock()
-	job.Done, job.Code = true, code
+	job.Done, job.Code, job.Ended = true, code, time.Now()
 	r.running, r.busy = nil, nil
 	r.mu.Unlock()
 	r.publish(JobEvent{Job: job.ID, Done: true, Code: code})
@@ -405,6 +406,20 @@ func (r *Runner) publish(ev JobEvent) {
 		default:
 		}
 	}
+}
+
+// Socket is the tmux socket the runner's commands use ("" the default).
+func (r *Runner) Socket() string { return r.socket }
+
+// Jobs are snapshots of the last 20 jobs, oldest first.
+func (r *Runner) Jobs() []*Job {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]*Job, len(r.jobs))
+	for i, j := range r.jobs {
+		out[i] = j.snapshot()
+	}
+	return out
 }
 
 // Job is a snapshot of one of the last 20 jobs.

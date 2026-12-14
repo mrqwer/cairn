@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -456,11 +457,18 @@ func newWsUpCmd() *cobra.Command {
 }
 
 func newWsOpenCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "open [project]",
+	var note bool
+	cmd := &cobra.Command{
+		Use:   "open [project] [--note]",
 		Short: "Start a project if needed and switch to (or attach) its session; no project: pick one",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if note {
+				if len(args) == 0 {
+					return errors.New("--note needs a project: cairn open <project> --note")
+				}
+				return openNote(cmd, args[0])
+			}
 			if len(args) == 0 { // the picker: home in filter mode
 				return runUI(cmd, "", "", uiFlags{pick: true})
 			}
@@ -520,6 +528,8 @@ func newWsOpenCmd() *cobra.Command {
 			return switchOrAttach(cmd, drv, socket, p.Session, sid)
 		},
 	}
+	cmd.Flags().BoolVar(&note, "note", false, "open the project's DevLog note in the editor instead")
+	return cmd
 }
 
 // switchOrAttach brings the user to session sid. Inside tmux: never nest
@@ -549,7 +559,20 @@ func switchOrAttach(cmd *cobra.Command, drv wsDriver, socket, session, sid strin
 		return err
 	}
 	if !attachTTY() {
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "attach with: %s\n", attachLine(socket, session))
+		// No terminal (a cairn web job): the owner's tmux client used
+		// last shows the session, when one is attached.
+		c := handoffTmux(socket)
+		client, _, err := c.LastClient(ctx)
+		if err == nil {
+			if err = c.SwitchClient(ctx, client, sid); err == nil {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "switched tmux client %s to %s\n", ui.SafeLine(client), session)
+				return err
+			}
+		}
+		if err != nil && !errors.Is(err, tmux.ErrNoClient) {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "cannot switch a tmux client: %v\n", err)
+		}
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "attach with: %s\n", attachLine(socket, session))
 		return err
 	}
 	return execProcess(tmux.AttachCommand(socket, sid))

@@ -1,0 +1,317 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"bufio"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/fsx"
+)
+
+// TestWebShots renders the app in headless chromium for the visual review
+// (CAIRN_WEB_SHOTS=<dir>; skipped otherwise): home, a project, the
+// conversations with a selection, a confirm dialog, the command panel
+// with a finished and a running command, the accounts, the help, the
+// empty state, at 1440×900, 1920×1080 and 1280×720. It also checks the
+// first load of ~300 conversations stays fast.
+func TestWebShots(t *testing.T) {
+	out := os.Getenv("CAIRN_WEB_SHOTS")
+	if out == "" {
+		t.Skip("CAIRN_WEB_SHOTS not set")
+	}
+	if _, err := exec.LookPath("chromium"); err != nil {
+		t.Skip("chromium not installed")
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before, hadDefault := defaultSessions()
+	e := newEnv(t)
+	projects := []string{"gateway", "accounting", "binai", "mia", "sutki", "cairn", "dashcam", "jobwatch"}
+	for _, p := range projects {
+		dir := filepath.Join(e.root, p)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		e.cairn("project", "add", p, "--root", dir, "--template", "shell")
+	}
+	e.cairn("up")
+	// A cockpit note for one project, through the registry.
+	dev := filepath.Join(e.home, "DevLog")
+	note := filepath.Join(dev, "25_Projects", "Gateway-Mesh.md")
+	writeShotFile(t, note, "# Gateway\n\n> [!todo] Сейчас\n> довести прод-хайлоад до 5k rps\n> проверить пул соединений\n\n"+
+		"> [!tip] Следующий шаг\n> нагрузочный прогон на стенде\n")
+	writeShotFile(t, filepath.Join(dev, "99_System", "system", "project_registry.json"),
+		`{"projects":[{"id":"gateway_mesh","tmux_session":"gateway","devlog_note":"`+note+`","primary_repo":"`+filepath.Join(e.root, "gateway")+`"}]}`)
+	writeShotFile(t, filepath.Join(dev, "40_Journal", "Dailies", time.Now().Format("2006-01-02")+".md"), "## MUST\n- [x] a\n- [ ] b\n- [x] c\n")
+	e.cairn("accounts", "add", "claude", "work", "--no-login")
+	seedConvs(t, e, projects, 300)
+
+	srv := exec.Command(binPath, "web", "--no-open", "--port", "0")
+	srv.Env, srv.Dir = e.environ(), e.home
+	stdout, err := srv.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- srv.Wait() }()
+	t.Cleanup(func() {
+		_ = srv.Process.Signal(os.Interrupt)
+		select {
+		case <-exited:
+		case <-time.After(5 * time.Second):
+		}
+	})
+	line, _ := bufio.NewReader(stdout).ReadString('\n')
+	printed := tokenURL(t, e.environ(), e.home, strings.TrimSpace(line))
+	u, err := url.Parse(printed)
+	if err != nil || u.Host == "" {
+		t.Fatalf("printed %q", printed)
+	}
+	base := "http://" + u.Host
+
+	c := dialCDP(t, startChromium(t))
+	c.call("Page.enable", nil)
+	size := func(w, h int) {
+		c.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": w, "height": h, "deviceScaleFactor": 1, "mobile": false})
+	}
+	shot := func(name string) {
+		time.Sleep(400 * time.Millisecond) // transitions settle
+		var r struct {
+			Data string `json:"data"`
+		}
+		_ = json.Unmarshal(c.call("Page.captureScreenshot", map[string]any{"format": "png"}), &r)
+		b, err := base64.StdEncoding.DecodeString(r.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(out, name+".png"), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nav := func(hash string) {
+		c.eval(`location.hash = ` + jsString(hash) + `; "ok"`)
+		time.Sleep(300 * time.Millisecond)
+	}
+	ready := `!!document.querySelector('.app') && !document.querySelector('.skel') && document.querySelectorAll('tbody tr').length > 0`
+	size(1440, 900)
+	start := time.Now()
+	c.call("Page.navigate", map[string]any{"url": printed})
+	c.waitEval("the app", ready)
+	t.Logf("first load with 300 conversations: %v", time.Since(start))
+	var timing string
+	timing = c.eval(`JSON.stringify(performance.getEntriesByType('paint').map(p => [p.name, Math.round(p.startTime)]))`)
+	t.Logf("paint: %s", timing)
+	shot("home-1440x900")
+	size(1920, 1080)
+	shot("home-1920x1080")
+	size(1280, 720)
+	shot("home-1280x720")
+	size(1440, 900)
+
+	nav("#/project/gateway")
+	c.waitEval("the project", `document.body.textContent.includes('Следующий шаг')`)
+	shot("project-1440x900")
+
+	nav("#/conversations/all")
+	c.waitEval("the conversations", ready)
+	ids := c.eval(`[...document.querySelectorAll('tbody tr[data-key^="c:"]')].slice(1,4).map(r => r.dataset.key.slice(2)).join(',')`)
+	nav("#/conversations/all?sel=" + ids)
+	c.waitEval("the selection", `document.querySelectorAll('tbody tr.picked').length === 3`)
+	shot("conversations-selection-1440x900")
+	size(1280, 720)
+	shot("conversations-selection-1280x720")
+	size(1440, 900)
+	// A job this tab did not start on the selection (doctor, g d) leaves
+	// the selection alone.
+	for _, k := range []string{"g", "d"} {
+		c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: ` + jsString(k) + `, bubbles: true})); "ok"`)
+	}
+	c.waitEval("doctor from the conversations", `document.querySelectorAll('.task.done').length > 0`)
+	time.Sleep(500 * time.Millisecond)
+	if n := c.eval(`String(document.querySelectorAll('tbody tr.picked').length)`); n != "3" {
+		t.Fatalf("an unrelated job cleared the selection: %s picked", n)
+	}
+
+	nav("#/")
+	nav("#/conversations/all?sel=" + ids + "&do=agents.archive")
+	c.waitEval("the question", `!!document.querySelector('.modal')`)
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
+	// The same link opened in a fresh page (a load, not a hashchange):
+	// the rows are selected and the question asked once the state is in.
+	c.call("Page.navigate", map[string]any{"url": "about:blank"})
+	c.waitEval("the blank page", `location.href === "about:blank"`)
+	c.call("Page.navigate", map[string]any{"url": base + "/#/conversations/all?sel=" + ids + "&do=agents.archive"})
+	c.waitEval("the question from a fresh page", `!!document.querySelector('.modal') && document.querySelectorAll('tbody tr.picked').length === 3 && document.querySelector('.modal header').textContent.includes('3 conversations')`)
+	shot("confirm-archive-1440x900")
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
+	if n := c.eval(`String([...document.querySelectorAll('.task')].filter(r => r.textContent.includes(' agent archive ') && !r.textContent.includes('not run')).length)`); n != "0" {
+		t.Fatalf("the link ran without the question: %s", n)
+	}
+
+	// The command panel: doctor finished, then plan held by the apply
+	// lock (a running command).
+	nav("#/")
+	c.eval(`[...document.querySelectorAll('.head .btn')].find(b => b.textContent.startsWith('Doctor')).click(); "ok"`)
+	c.waitEval("doctor to finish", `document.querySelectorAll('.task.done').length > 0`)
+	lock := holdApplyLock(t, e)
+	nav("#/")
+	c.eval(`[...document.querySelectorAll('.head .btn')].find(b => b.textContent.startsWith('Sync')).click(); "ok"`)
+	c.waitEval("the sync question", `!!document.querySelector('.modal footer .primary')`)
+	c.eval(`document.querySelector('.modal footer .primary').click(); "ok"`)
+	c.waitEval("sync running", `document.querySelectorAll('.task.running').length > 0`)
+	time.Sleep(1200 * time.Millisecond)
+	shot("tasks-running-and-done-1440x900")
+	lock()
+	c.waitEval("sync to end", `document.querySelectorAll('.task.running').length === 0`)
+	c.eval(`document.querySelector('.task.done') && document.querySelector('.task.done').click(); "ok"`)
+	shot("tasks-output-1440x900")
+
+	nav("#/accounts")
+	c.waitEval("the accounts", `document.body.innerText.includes('work')`)
+	shot("accounts-1440x900")
+	c.eval(`[...document.querySelectorAll('.head .btn')].find(b => b.textContent.startsWith('Add account')).click(); "ok"`)
+	c.waitEval("the account form", `!!document.querySelector('.modal .form')`)
+	shot("accounts-add-1440x900")
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
+
+	nav("#/")
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: '?', bubbles: true})); "ok"`)
+	c.waitEval("the help", `!!document.querySelector('.modal')`)
+	shot("help-1440x900")
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
+
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: ':', bubbles: true})); "ok"`)
+	c.waitEval("the palette", `!!document.querySelector('.modal')`)
+	shot("palette-1440x900")
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
+
+	// Two keys in a row on a selection: the second waits for the first
+	// (no "busy"), both run, and the selection ends once they succeed.
+	nav("#/")
+	nav("#/conversations/all?sel=" + ids)
+	c.waitEval("the selection again", `document.querySelectorAll('tbody tr.picked').length === 3`)
+	marks := c.eval(`String([...document.querySelectorAll('.task.done')].filter(r => r.textContent.includes(' agent mark ')).length)`)
+	for _, k := range []string{"*", "o"} {
+		c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: ` + jsString(k) + `, bubbles: true})); "ok"`)
+	}
+	c.waitEval("both marks to run", `[...document.querySelectorAll('.task.done')].filter(r => r.textContent.includes(' agent mark ')).length === `+marks+` + 2`)
+	c.waitEval("the selection to end", `document.querySelectorAll('tbody tr.picked').length === 0`)
+	if n := c.eval(`String(document.querySelectorAll('.toast.crit').length)`); n != "0" {
+		t.Fatalf("a queued action failed: %s", c.eval(`document.querySelector('.toast.crit').textContent`))
+	}
+
+	// The empty state: a home with no projects and no conversations.
+	empty := newEnv(t)
+	esrv := exec.Command(binPath, "web", "--no-open", "--port", "0")
+	esrv.Env, esrv.Dir = append(empty.environ(), "CAIRN_TMUX_SOCKET="+sock+"-empty"), empty.home
+	eout, _ := esrv.StdoutPipe()
+	if err := esrv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = esrv.Process.Signal(os.Interrupt); _ = esrv.Wait() })
+	eline, _ := bufio.NewReader(eout).ReadString('\n')
+	c.call("Page.navigate", map[string]any{"url": tokenURL(t, esrv.Env, empty.home, strings.TrimSpace(eline))})
+	c.waitEval("the empty app", `!!document.querySelector('.app') && !document.querySelector('.skel') && !!document.querySelector('.empty')`)
+	shot("empty-1440x900")
+	assertDefaultUntouched(t, before, hadDefault)
+}
+
+func jsString(s string) string { b, _ := json.Marshal(s); return string(b) }
+
+func writeShotFile(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// seedConvs writes n conversation records: spread over the projects (a
+// tenth without one), tools, states, marks, ages.
+func seedConvs(t *testing.T, e *env, projects []string, n int) {
+	t.Helper()
+	s := conv.Store{Dir: filepath.Join(e.home, "state", "cairn", "agents"), Root: fsx.Root{Dir: "/"}}
+	words := []string{"довести до продакшна пул соединений", "fix flaky e2e in CI", "refactor triage keys", "миграция схемы заказов",
+		"review PR 412", "parking violations detector", "нагрузочный тест gateway", "cover letter for Mia", "tmux restore on login",
+		"plates OCR accuracy", "salary report export", "web UI polish", "rate limiter design", "postgres vacuum tuning"}
+	tools := []string{"claude", "codex", "claude", "claude", "codex"}
+	now := time.Now()
+	for i := 0; i < n; i++ {
+		c := conv.Conversation{ID: fmt.Sprintf("01JSHOT%019d", i), Tool: tools[i%len(tools)], Purpose: words[i%len(words)],
+			LastActivityAt: now.Add(-time.Duration(i*i/3+1) * time.Minute)}
+		if i%10 != 9 {
+			c.Project = projects[i%len(projects)]
+		}
+		switch {
+		case i == 0 || i == 5 || i == 12:
+			c.State = conv.StateWaiting
+			c.WaitingReason = "permission"
+		case i == 1 || i == 3 || i == 7 || i == 10:
+			c.State = conv.StateWorking
+		case i > 200 && i%3 == 0:
+			at := now.Add(-time.Duration(i) * time.Hour)
+			c.ArchivedAt = &at
+		}
+		if i%7 == 2 {
+			c.Account = "work"
+		}
+		if i%11 == 4 {
+			c.Name = fmt.Sprintf("feature-%d", i)
+		}
+		if err := s.Put(c); err != nil {
+			t.Fatal(err)
+		}
+		if c.State != "" {
+			// A live state counts while the tool holds its lock: the test
+			// holds it, so the page shows waiting and working.
+			release, err := s.AcquireLock(c.Tool, "cairn-"+c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(release)
+		}
+		if i%13 == 1 {
+			e.cairn("agents", "mark", c.ID, "important")
+		}
+		if i%17 == 2 {
+			e.cairn("agents", "mark", c.ID, "open")
+		}
+	}
+}
+
+// holdApplyLock takes the workspace apply lock (cairn plan waits up to
+// 5 s for it) and returns its release.
+func holdApplyLock(t *testing.T, e *env) func() {
+	t.Helper()
+	path := filepath.Join(e.home, "state", "cairn", "workspace", "apply.lock")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	return func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }
+}

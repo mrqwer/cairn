@@ -205,7 +205,10 @@ func (b *broker) focus() (view.ScreenID, bool) {
 		if s.screen == view.ScreenTasks && s.detail {
 			return view.ScreenTasks, true
 		}
-		if s.screen == view.ScreenWorkspaces {
+		switch {
+		case s.screen == view.ScreenHome: // the app: home reports workspaces too
+			active = view.ScreenHome
+		case s.screen == view.ScreenWorkspaces && active == "":
 			active = view.ScreenWorkspaces
 		}
 	}
@@ -325,6 +328,9 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 	_ = rc.SetWriteDeadline(time.Time{})
 	q := r.URL.Query()
 	screen, _ := screenOf(q.Get("screen"))
+	if q.Get("screen") == string(view.ScreenHome) {
+		screen = view.ScreenHome
+	}
 	ch, unsubscribe := s.events.SubscribeOn(r.Context(), screen, q.Get("detail") == "1")
 	defer unsubscribe()
 	hb, stopHB := s.events.tick(heartbeatEvery)

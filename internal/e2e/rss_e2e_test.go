@@ -124,6 +124,7 @@ func TestUIWebRSS(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("cairn web printed no URL")
 	}
+	printed = tokenURL(t, e.environ(), e.home, printed)
 	u, err := url.Parse(printed)
 	if err != nil {
 		t.Fatal(err)

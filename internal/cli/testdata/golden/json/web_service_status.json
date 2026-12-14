@@ -1,0 +1,8 @@
+[
+  {
+    "unit": "cairn-web.service",
+    "file": false,
+    "enabled": "disabled",
+    "active": "disabled"
+  }
+]

@@ -162,11 +162,7 @@ func (m *Model) typeText(f *field, s string) {
 func (f *form) argv() []string {
 	if !f.newTask {
 		if f.arg {
-			argv, v := append([]string(nil), f.act.Argv...), strings.TrimSpace(f.fields[0].value)
-			if strings.HasPrefix(v, "-") && !slices.Contains(argv, "--") && len(argv) > 0 {
-				argv = append(append(argv[:len(argv)-1:len(argv)-1], "--"), f.act.Argv[len(argv)-1])
-			}
-			return append(argv, v)
+			return f.act.WithArg(strings.TrimSpace(f.fields[0].value)).Argv
 		}
 		if f.fields[0].text {
 			return f.act.WithFlag("--account=" + f.fields[0].value).Argv

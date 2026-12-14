@@ -197,10 +197,10 @@ func undoRegrantsUnchecked(id string) string {
 const (
 	// WebOpenURL is the whole page answered to a request without the
 	// launch token: it says where the token is and nothing else.
-	WebOpenURL = "Open the URL printed by cairn web"
+	WebOpenURL = "Open the URL printed by cairn web --url"
 	// WebWrongHost answers a request whose Host is not this server's own
 	// (DNS rebinding).
-	WebWrongHost = "This address is not cairn web's own. Open the URL printed by cairn web"
+	WebWrongHost = "This address is not cairn web's own. Open the URL printed by cairn web --url"
 	// WebBusy answers a request beyond the concurrency limit.
 	WebBusy = "cairn web is busy; try again in a moment"
 	// WebTooLarge answers a request body over the limit.
@@ -216,6 +216,10 @@ const (
 	WebNotFound = "No such page"
 	// WebNotRunning is cairn web --url when no server runs.
 	WebNotRunning = "cairn web is not running"
+	// WebAddrHint follows the address cairn web prints when it starts or
+	// finds a server running: the token is never printed there (a service's
+	// stdout is the journal), only by cairn web --url.
+	WebAddrHint = "  (the URL with its token: cairn web --url)"
 	// WebRemoteWarning is printed when cairn web listens beyond loopback.
 	WebRemoteWarning = "warning: cairn web listens on %s without TLS: the token crosses the network in clear; it runs read-only"
 	// WebRemoteRefused refuses a non-loopback address without the flag.

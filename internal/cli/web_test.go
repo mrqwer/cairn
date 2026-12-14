@@ -117,7 +117,7 @@ func serveWeb(t *testing.T, args ...string) *served {
 			t.Fatalf("cairn web ended: %v\n%s%s", err, s.out, s.err)
 		default:
 		}
-		if ri, ok, _ := web.ReadRuntime(d); ok && ri.PID == os.Getpid() && strings.Contains(s.out.String(), ri.URL()) {
+		if ri, ok, _ := web.ReadRuntime(d); ok && ri.PID == os.Getpid() && strings.Contains(s.out.String(), ri.Addr()+view.WebAddrHint) {
 			s.ri = ri
 			return s
 		}
@@ -151,7 +151,8 @@ func TestRuntimeFile0600AndSecondInstancePrintsURL(t *testing.T) {
 	if di, _ := os.Stat(d.Runtime); di.Mode().Perm() != 0o700 {
 		t.Fatalf("runtime dir %v", di.Mode())
 	}
-	if s.out.String() != s.ri.URL()+"\n" || !strings.HasPrefix(s.ri.URL(), "http://127.0.0.1:") || s.ri.Listen != "127.0.0.1" {
+	if s.out.String() != s.ri.Addr()+view.WebAddrHint+"\n" || strings.Contains(s.out.String(), s.ri.Token) ||
+		!strings.HasPrefix(s.ri.URL(), "http://127.0.0.1:") || s.ri.Listen != "127.0.0.1" {
 		t.Fatalf("printed %q, file %+v", s.out, s.ri)
 	}
 	if len(urls()) != 0 {
@@ -167,11 +168,15 @@ func TestRuntimeFile0600AndSecondInstancePrintsURL(t *testing.T) {
 	if resp.StatusCode != http.StatusSeeOther || len(resp.Cookies()) != 1 {
 		t.Fatalf("%d %v", resp.StatusCode, resp.Header)
 	}
-	// A second launch prints the running URL and exits 0 without serving
-	// or opening anything; so does --url.
+	// A second launch prints the running address and exits 0 without
+	// serving or opening anything; --url prints the URL with the token.
 	for _, args := range [][]string{{"web"}, {"web", "--no-open"}, {"web", "--port", strconv.Itoa(s.ri.Port)}, {"web", "--url"}} {
 		out, errOut, err := runSplit(t, args...)
-		if err != nil || out != s.ri.URL()+"\n" || errOut != "" {
+		want := s.ri.Addr() + view.WebAddrHint + "\n"
+		if args[len(args)-1] == "--url" {
+			want = s.ri.URL() + "\n"
+		}
+		if err != nil || out != want || errOut != "" {
 			t.Fatalf("%v: %v %q %q", args, err, out, errOut)
 		}
 	}
@@ -434,8 +439,8 @@ func TestLauncherArgvHasNoToken(t *testing.T) {
 	if !strings.HasPrefix(lines[1], base) || len(lines[1]) <= len(base) {
 		t.Fatalf("launch URL %q", lines[1])
 	}
-	// The terminal still gets the token URL.
-	if s.out.String() != s.ri.URL()+"\n" {
+	// The terminal gets the address, never the token.
+	if s.out.String() != s.ri.Addr()+view.WebAddrHint+"\n" {
 		t.Fatalf("printed %q", s.out)
 	}
 	// The code opens a session once.
@@ -473,7 +478,7 @@ func TestSecondLaunchWithOtherFlagsRefused(t *testing.T) {
 	}
 	for _, args := range [][]string{{"--listen", "127.0.0.1"}, {"--port", p}, {"--port", p, "--listen", "127.0.0.1"}} {
 		out, _, err := runSplit(t, append([]string{"web", "--no-open"}, args...)...)
-		if err != nil || out != s.ri.URL()+"\n" {
+		if err != nil || out != s.ri.Addr()+view.WebAddrHint+"\n" {
 			t.Errorf("%v: %v %q", args, err, out)
 		}
 	}
@@ -482,7 +487,7 @@ func TestSecondLaunchWithOtherFlagsRefused(t *testing.T) {
 	if !ro.ri.ReadOnly {
 		t.Fatalf("runtime file %+v", ro.ri)
 	}
-	if out, _, err := runSplit(t, "web", "--read-only"); err != nil || out != ro.ri.URL()+"\n" {
+	if out, _, err := runSplit(t, "web", "--read-only"); err != nil || out != ro.ri.Addr()+view.WebAddrHint+"\n" {
 		t.Fatalf("same flags: %v %q", err, out)
 	}
 	if _, _, err := runSplit(t, "web", "--read-only=false"); err == nil || !strings.Contains(err.Error(), "read-only: yes") {
@@ -516,7 +521,7 @@ func TestConcurrentLaunchesServeOnce(t *testing.T) {
 		t.Fatal("both launches serve")
 	}
 	ri, ok, _ := web.ReadRuntime(webDirs(t))
-	if first.err != nil || !ok || first.out.String() != ri.URL()+"\n" {
+	if first.err != nil || !ok || first.out.String() != ri.Addr()+view.WebAddrHint+"\n" {
 		t.Fatalf("second launch: %v %q %+v", first.err, first.out, ri)
 	}
 	select {

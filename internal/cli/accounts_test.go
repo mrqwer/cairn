@@ -484,6 +484,32 @@ func TestAgentsDoctorChecksAccounts(t *testing.T) {
 	}
 }
 
+// TestAccountsLoginWithoutTerminalOpensATmuxWindow: run by cairn web (no
+// terminal, not in tmux), the login goes to a new window of the owner's
+// tmux client; with no client it fails naming the terminal command.
+func TestAccountsLoginWithoutTerminalOpensATmuxWindow(t *testing.T) {
+	_, tool := accountsTestEnv(t)
+	t.Setenv("TMUX", "")
+	setAttachTTY(t, false)
+	mustRun(t, "", "account", "add", "fake", "work", "--no-login")
+	self := filepath.Join(t.TempDir(), "cairn")
+	writeFile(t, self, "x")
+	oldExe := exePath
+	t.Cleanup(func() { exePath = oldExe })
+	exePath = func() (string, error) { return self, nil }
+	h := setHandoff(t, "/dev/pts/4")
+	out := mustRun(t, "", "account", "login", "fake", "work")
+	if len(h.calls) != 1 || !strings.HasPrefix(h.calls[0], "window $9 login work ") || !strings.HasSuffix(h.calls[0], " account login fake work") ||
+		!strings.Contains(out, `opened in tmux window "login work"`) || toolLog(t, tool) != "" {
+		t.Fatalf("calls %v\n%s", h.calls, out)
+	}
+	setHandoff(t, "")
+	_, errOut, err := runSplit(t, "account", "login", "fake", "work")
+	if err == nil || !strings.Contains(errOut, "run: cairn account login fake work") {
+		t.Fatalf("no client: %v\n%s", err, errOut)
+	}
+}
+
 // account default edits [agents.account] in place (comments kept), one
 // undoable event each; ls --json reports who launches on which account.
 func TestAccountsDefaultAndLsJSON(t *testing.T) {

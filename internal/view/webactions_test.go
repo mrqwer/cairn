@@ -5,6 +5,9 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
+
+	"github.com/mrqwer/cairn/internal/agents/conv"
 
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/view/viewtest"
@@ -48,10 +51,57 @@ func TestWebActionArgv(t *testing.T) {
 			t.Errorf("%s: id %q web %q argv %q preview %q", c.id, a.ID, a.Web, a.WebArgv(), a.Preview)
 		}
 	}
-	for _, id := range []string{"config.trust", "config.adopt", "history.restore", "ws.open", "host.apply", "ws.prune", "", "ws.up "} {
+	for _, id := range []string{"config.trust", "config.adopt", "history.restore", "host.apply", "ws.prune", "", "ws.up "} {
 		if _, err := view.WebAction(context.Background(), src, id, nil); !errors.Is(err, view.ErrNotWebAction) {
 			t.Errorf("%q: %v", id, err)
 		}
+	}
+}
+
+// TestWebActionHomeAndTriage: the home and triage actions run from the
+// web are the argv the terminal UI runs for the same key, made runnable
+// after the page showed them; bulk ones act on every conversation named.
+func TestWebActionHomeAndTriage(t *testing.T) {
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	arch := now
+	src := &viewtest.Fake{TasksData: view.TasksData{Convs: []conv.Conversation{
+		{ID: "01C1", Tool: "claude", Project: "api", LastActivityAt: now},
+		{ID: "01C2", Tool: "codex", LastActivityAt: now.Add(-time.Hour)},
+		{ID: "01C3", Tool: "claude", ArchivedAt: &arch},
+	}}}
+	cases := []struct {
+		id      string
+		p       map[string]string
+		argv    []string
+		preview []string
+	}{
+		{"agents.name", map[string]string{"conv": "01C1", "name": "-login"}, []string{"agent", "name", "--", "01C1", "-login"}, nil},
+		{"agents.move", map[string]string{"convs": "01C1,01C2", "project": "web"}, []string{"agent", "move", "01C1", "01C2", "--project=web"}, nil},
+		{"agents.move", map[string]string{"convs": "01C2", "project": "none"}, []string{"agent", "move", "01C2", "--project=none"}, nil},
+		{"agents.mark.important", map[string]string{"convs": "01C1"}, []string{"agent", "mark", "01C1", "important"}, nil},
+		{"agents.mark.open", map[string]string{"convs": "01C1,01C2"}, []string{"agent", "mark", "01C1", "01C2", "open"}, nil},
+		{"agents.unarchive", map[string]string{"convs": "01C1,01C3"}, []string{"agent", "unarchive", "01C3"}, nil},
+		{"agents.archive", map[string]string{"convs": "01C1,01C3,01C2"}, []string{"agent", "archive", "01C1", "01C2"}, nil},
+		{"agents.new", map[string]string{"project": "api", "tool": "codex"}, []string{"agent", "new", "codex", "--project=api", "--now"}, nil},
+		{"ws.open", map[string]string{"project": "api"}, []string{"open", "api"}, nil},
+		{"ws.plan", map[string]string{"project": "api"}, []string{"sync", "api", "--plan"}, nil},
+		{"note.open", map[string]string{"project": "api"}, []string{"open", "api", "--note"}, nil},
+		{"agents.clean", map[string]string{}, []string{"agent", "clean", "--yes"}, []string{"agent", "clean"}},
+		{"agents.clean", map[string]string{"project": "none"}, []string{"agent", "clean", "--project=none", "--yes"}, []string{"agent", "clean", "--project=none"}},
+		{"doctor", nil, []string{"doctor"}, nil},
+	}
+	for _, c := range cases {
+		a, err := view.WebAction(context.Background(), src, c.id, c.p)
+		if err != nil {
+			t.Errorf("%s: %v", c.id, err)
+			continue
+		}
+		if a.ID != c.id || !slices.Equal(a.WebArgv(), c.argv) || !slices.Equal(a.Preview, c.preview) {
+			t.Errorf("%s %v: id %q argv %q preview %q", c.id, c.p, a.ID, a.WebArgv(), a.Preview)
+		}
+	}
+	if a, err := view.WebAction(context.Background(), src, "agents.unarchive", map[string]string{"convs": "01C1"}); err != nil || a.WebArgv() != nil {
+		t.Errorf("unarchive of a live conversation: %v %q", err, a.WebArgv())
 	}
 }
 

@@ -63,6 +63,7 @@ type HomeConv struct {
 	Open, Important bool
 	Archived        bool
 	Task            string // the task it belongs to (its project follows the task)
+	Account         string // the account it runs on ("" is main)
 }
 
 // HomeWindow is one window of a project: its key and whether it runs.
@@ -205,7 +206,9 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 		hp := HomeProject{ID: ui.SafeLine(p.ID), Root: ui.SafeLine(p.Root), Running: running}
 		live := map[string]bool{}
 		for _, win := range s.Windows {
-			live[win.Key] = true
+			// The window marker is "<project>/<window>"; the config's key
+			// is the window part.
+			live[strings.TrimPrefix(win.Key, p.ID+"/")] = true
 		}
 		for _, win := range p.Windows {
 			if strings.HasPrefix(win.Key, workspace.ConvWindowPrefix) {
@@ -255,6 +258,19 @@ func sortConvs(cs []HomeConv) []HomeConv {
 // homeScreen loads the home view: the workspace and the tasks always, the
 // extras (git status, cockpit notes, today's daily) with p.Fetch.
 func homeScreen(ctx context.Context, src Source, p Params) (Screen, error) {
+	s, _, err := loadHome(ctx, src, p.Fetch)
+	return s, err
+}
+
+// LoadHome is the home view with its extras, as the web's app shows it,
+// and every conversation (archived ones too, newest first: AllConvs);
+// the conversations are nil when the agent records cannot be read (the
+// screen's problems say so).
+func LoadHome(ctx context.Context, src Source) (Screen, []HomeConv, error) {
+	return loadHome(ctx, src, true)
+}
+
+func loadHome(ctx context.Context, src Source, fetch bool) (Screen, []HomeConv, error) {
 	s := Screen{ID: ScreenHome, Title: ScreenHome.Title(), LoadedAt: src.Now()}
 	var (
 		wd *WorkspaceData
@@ -275,10 +291,11 @@ func homeScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 	}()
 	wg.Wait()
 	if cancelled(werr) || cancelled(terr) || ctx.Err() != nil {
-		return Screen{}, ctx.Err()
+		return Screen{}, nil, ctx.Err()
 	}
 	if werr != nil {
-		return failed(s, werr, FixWorkspace)
+		s, err := failed(s, werr, FixWorkspace)
+		return s, nil, err
 	}
 	if terr != nil {
 		s.Problems = append(s.Problems, Problem{Msg: Safe(terr.Error()), Fix: "cairn agent ls"})
@@ -287,18 +304,22 @@ func homeScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 	if wd.SnapErr != nil {
 		s.Problems = append(s.Problems, tmuxProblem(wd.SnapErr))
 	}
+	var all []HomeConv
+	if td != nil {
+		all = AllConvs(*td)
+	}
 	h := BuildHome(wd, td)
-	if p.Fetch {
+	if fetch {
 		loadExtras(ctx, src, wd.WS, &h)
 		if err := ctx.Err(); err != nil {
-			return Screen{}, err
+			return Screen{}, nil, err
 		}
 	}
 	if len(h.Projects) == 0 {
 		s.Empty = HomeEmpty
 	}
 	s.Home = &h
-	return s, nil
+	return s, all, nil
 }
 
 // gitAtOnce bounds the git statuses one home load runs side by side.
@@ -540,18 +561,27 @@ func (s realSource) GitStatus(ctx context.Context, dir string) (GitInfo, error) 
 	return ParseGitStatus(out), nil
 }
 
-func (s realSource) Cockpit(_ context.Context, p workspace.Project) (Cockpit, error) {
-	dir := s.e.DevLogDir()
-	reg, _, err := s.e.Root.ReadFileBeneath(dir, registryPath, maxNote)
-	if err != nil {
-		return Cockpit{}, nil // no registry: no note
-	}
-	path := RegistryNote(reg, p)
+// NotePath is project p's DevLog note: its config key note, else the
+// registry's devlog_note for it ("~/" is home); "" when neither names one.
+func (e Env) NotePath(p workspace.Project) string {
+	path := p.Note
 	if path == "" {
-		return Cockpit{}, nil
+		reg, _, err := e.Root.ReadFileBeneath(e.DevLogDir(), registryPath, maxNote)
+		if err != nil {
+			return "" // no registry: no note
+		}
+		path = RegistryNote(reg, p)
 	}
 	if strings.HasPrefix(path, "~/") {
-		path = filepath.Join(s.e.Dirs.Home, path[2:])
+		path = filepath.Join(e.Dirs.Home, path[2:])
+	}
+	return path
+}
+
+func (s realSource) Cockpit(_ context.Context, p workspace.Project) (Cockpit, error) {
+	path := s.e.NotePath(p)
+	if path == "" {
+		return Cockpit{}, nil
 	}
 	c := Cockpit{Path: path, Name: strings.TrimSuffix(filepath.Base(path), ".md")}
 	b, _, err := s.e.Root.ReadFileBeneath(filepath.Dir(path), filepath.Base(path), maxNote)

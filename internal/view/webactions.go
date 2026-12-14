@@ -3,6 +3,8 @@ package view
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/mrqwer/cairn/internal/ui"
 )
@@ -38,7 +40,22 @@ func WebAction(ctx context.Context, src Source, id string, p map[string]string) 
 	case ActionFinish:
 		return finishAction(p["task"]).WithFlag("--" + p["mode"]), nil
 	case "agents.archive":
-		return archiveAction(p["conv"]), nil
+		if p["convs"] == "" && p["conv"] == "" {
+			return Action{ID: id, Label: "Archive conversation", Disabled: NoConversation}, nil
+		}
+		if p["convs"] == "" {
+			return archiveAction(p["conv"]), nil
+		}
+		ts, err := convTargets(ctx, src, p)
+		if err != nil {
+			return Action{}, err
+		}
+		for _, a := range TriageActions(ts[0], ts) {
+			if a.ID == id {
+				return a, nil
+			}
+		}
+		return Action{ID: id, Label: "Archive", Disabled: NothingToArchive}, nil
 	case "knowledge.confirm":
 		return confirmNoteAction(p["note"]), nil
 	case "knowledge.archive":
@@ -47,6 +64,44 @@ func WebAction(ctx context.Context, src Source, id string, p map[string]string) 
 		return configApplyAction(p["item"]), nil
 	case "config.untrust":
 		return configUntrustAction(p["item"]), nil
+	case ActionRename:
+		return webRun(RenameAction(p["conv"]).WithArg(p["name"])), nil
+	case ActionMove, ActionImportant, ActionOpen, ActionUnarchive:
+		ts, err := convTargets(ctx, src, p)
+		if err != nil {
+			return Action{}, err
+		}
+		for _, a := range TriageActions(ts[0], ts) {
+			if a.ID == id {
+				if id == ActionMove {
+					to := p["project"]
+					if to == "none" {
+						to = ""
+					}
+					a = MoveTo(a, to)
+				}
+				return webRun(a), nil
+			}
+		}
+		return Action{ID: id, Label: "Unarchive", Disabled: NothingArchived}, nil
+	case ActionNewConv:
+		return webRun(NewConvAction(p["project"], p["tool"])), nil
+	case "ws.open":
+		return webRun(openAction(p["project"])), nil
+	case "ws.plan":
+		return webRun(planAction(p["project"])), nil
+	case ActionNote:
+		return webRun(NoteAction(p["project"])), nil
+	case ActionClean:
+		return CleanAction(p["project"]), nil
+	case ActionDoctor:
+		return webRun(DoctorAction()), nil
+	case "ws.edit":
+		return webRun(editAction(p["project"])), nil
+	case ActionSwitch:
+		return webRun(switchAction(p["conv"]).WithFlag("--account=" + p["account"])), nil
+	case ActionAccountAdd, ActionAccountLogin, ActionAccountDefault:
+		return webRun(AccountAction(id, p["tool"], p["account"], p["project"])), nil
 	case "history.undo":
 		ev := p["event"]
 		regrants, err := src.Regrants(ctx, []string{ev})
@@ -64,4 +119,94 @@ func WebAction(ctx context.Context, src Source, id string, p map[string]string) 
 func (a Action) WithNewTask(project, tool, checkout, title string) Action {
 	a.Argv = append(append([]string(nil), a.Argv...), "--project", project, "--tool", tool, checkout, "--", ui.SafeLine(title))
 	return a
+}
+
+// webRun is a, which the terminal UI runs at once (a key, no question),
+// as the web runs it: after the page showed its command (ModeConfirm).
+func webRun(a Action) Action {
+	a.Web = ModeConfirm
+	return a
+}
+
+// NothingToArchive: a bulk archive whose targets are all archived.
+const NothingToArchive = "every one of these conversations is archived already"
+
+// convTargets are the conversations of p["convs"] (ids separated by
+// commas, the caller checked them) or p["conv"], as the triage view holds
+// them (marks, archived), in the order given.
+func convTargets(ctx context.Context, src Source, p map[string]string) ([]HomeConv, error) {
+	ids := strings.Split(p["convs"], ",")
+	if p["convs"] == "" {
+		ids = []string{p["conv"]}
+	}
+	d, err := src.Tasks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	all := AllConvs(d)
+	var out []HomeConv
+	for _, id := range ids {
+		if i := slices.IndexFunc(all, func(c HomeConv) bool { return c.ID == id }); i >= 0 {
+			out = append(out, all[i])
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no such conversation")
+	}
+	return out, nil
+}
+
+// Action ids of the web's home: clean, doctor.
+const (
+	ActionClean  = "agents.clean"
+	ActionDoctor = "doctor"
+)
+
+// NoteAction opens project's DevLog note (cairn open --note): in a tmux
+// popup inside tmux, in $EDITOR on a terminal, else it prints the path.
+func NoteAction(project string) Action {
+	return Action{ID: ActionNote, Label: "Open note", Key: "N", Argv: argThen([]string{"open"}, project, "--note"), Mode: ModeHandoff, Web: ModeShow}
+}
+
+// CleanAction archives (never deletes) the empty conversations nobody
+// curated, of project ("" every one, "none" those without one): its
+// preview is the same command without --yes, which lists them and
+// changes nothing.
+func CleanAction(project string) Action {
+	argv := []string{"agent", "clean"}
+	if project != "" {
+		argv = append(argv, "--project="+project)
+	}
+	return Action{ID: ActionClean, Label: "Clean empty conversations", Argv: argv, Mode: ModeRun, Web: ModeConfirm, Yes: true,
+		Preview: append([]string(nil), argv...)}
+}
+
+// DoctorAction runs cairn doctor: problems only.
+func DoctorAction() Action {
+	return Action{ID: ActionDoctor, Label: "Doctor", Argv: []string{"doctor"}, Mode: ModeRead, Web: ModeRead}
+}
+
+// The account actions of the web's Accounts view.
+const (
+	ActionAccountAdd     = "accounts.add"
+	ActionAccountLogin   = "accounts.login"
+	ActionAccountDefault = "accounts.default"
+)
+
+// AccountAction is account id of tool: add it (without the login, which
+// needs a terminal: accounts.login runs it next, in a tmux window when
+// the command has none), log in again, or make it the tool's default in
+// project ("" everywhere).
+func AccountAction(id, tool, name, project string) Action {
+	switch id {
+	case ActionAccountAdd:
+		return Action{ID: id, Label: "Add account", Argv: []string{"account", "add", tool, name, "--no-login"}, Mode: ModeRun, Web: ModeConfirm}
+	case ActionAccountLogin:
+		return Action{ID: id, Label: "Log in", Argv: []string{"account", "login", tool, name}, Mode: ModeHandoff, Web: ModeConfirm}
+	}
+	argv := []string{"account", "default", tool, name}
+	if project != "" {
+		argv = append(argv, "--project", project)
+	}
+	return Action{ID: ActionAccountDefault, Label: "Default account", Argv: argv, Mode: ModeRun, Web: ModeConfirm}
 }

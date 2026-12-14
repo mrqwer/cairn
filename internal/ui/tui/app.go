@@ -310,16 +310,19 @@ func (a *app) edit(path string) error {
 	return nil
 }
 
+// editorWords are $VISUAL, else $EDITOR, else vi, split on spaces.
+func editorWords() []string {
+	for _, k := range []string{"VISUAL", "EDITOR"} {
+		if f := strings.Fields(os.Getenv(k)); len(f) > 0 {
+			return f
+		}
+	}
+	return []string{"vi"}
+}
+
 // runEditor runs $VISUAL, else $EDITOR, else vi on path, on tty.
 func runEditor(path string, tty *os.File) error {
-	ed := os.Getenv("VISUAL")
-	if ed == "" {
-		ed = os.Getenv("EDITOR")
-	}
-	if ed == "" {
-		ed = "vi"
-	}
-	args := append(strings.Fields(ed), path)
+	args := append(editorWords(), path)
 	cmd := exec.Command(args[0], args[1:]...)
 	if tty != nil {
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
