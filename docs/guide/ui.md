@@ -58,13 +58,14 @@ The strip names the tmux server when it is not the default (`--socket`, `CAIRN_T
 keeps it running as a user service, and the [web guide](web.md) covers the app (home, triage,
 accounts, the Commands panel with the exact command of every action). Flags: `--port N` (default
 `ui.web.port`, `0` picks a free port; `ui.web.theme` is `dark` or `auto`), `--no-open`, `--read-only`, `--listen ADDR
---insecure-remote`. `cairn web --url` prints the URL of the running server; a second `cairn web`
-does the same instead of starting another one.
+--insecure-remote`. `cairn web --url` prints the URL of the running server with its token; a
+second `cairn web` prints its address instead of starting another one.
 
-It prints a URL with the token (`/?t=…`) and opens the browser on a one-time launch code
-(`/?c=…`, single use, valid 60 seconds), so the token never sits in the browser launcher's
-command line or in your history. Either one sets a cookie and redirects to a clean URL. Open the
-printed URL again if the browser loses it. Scripts can send `Authorization: Bearer <token>` to
+`cairn web` prints its address, never the token (a service's output is the journal), and opens
+the browser on a one-time launch code (`/?c=…`, single use, valid 60 seconds), so the token never
+sits in the browser launcher's command line or in your history. `cairn web --url` prints the URL
+with the token (`/?t=…`). Either one sets a cookie and redirects to a clean URL. Open
+`cairn web --url`'s URL again if the browser loses it. Scripts can send `Authorization: Bearer <token>` to
 `/api/v1/{status, plan, tasks, conversations, usage, knowledge, config/status, config/diff,
 history, doctor, host/plan, settings}`: the same JSON as the CLI's `--json`.
 
@@ -88,7 +89,7 @@ would cross the network in clear.
 ## Security, in short
 
 1. It listens on loopback only, with a new random token per launch, kept in a 0600 file
-   (`$XDG_RUNTIME_DIR/cairn/web.json`); without the token you get "Open the URL printed by cairn web".
+   (`$XDG_RUNTIME_DIR/cairn/web.json`); without the token you get "Open the URL printed by cairn web --url".
 2. Other websites in your browser cannot use it: the Host header must be its own address, and
    every action needs its own origin and a CSRF field; pages cannot be framed.
 3. Everything shown comes from data as text: escaped in HTML, stripped of terminal escapes in the

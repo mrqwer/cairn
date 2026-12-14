@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -50,28 +51,12 @@ func RuntimePath(d xdg.Dirs) string { return filepath.Join(d.Runtime, "web.json"
 // user, oversized, corrupt, without pid or port) is stale: (_, false, nil),
 // and the next launch replaces it.
 func ReadRuntime(d xdg.Dirs) (RuntimeInfo, bool, error) {
-	f, err := os.OpenFile(RuntimePath(d), os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ELOOP) {
-		return RuntimeInfo{}, false, nil
-	}
-	if err != nil {
-		return RuntimeInfo{}, false, err
-	}
-	defer func() { _ = f.Close() }()
-	fi, err := f.Stat()
-	if err != nil {
-		return RuntimeInfo{}, false, err
-	}
-	st, ok := fi.Sys().(*unix.Stat_t)
-	if !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 || fi.Size() > maxRuntimeFile || (ok && int(st.Uid) != os.Getuid()) {
-		return RuntimeInfo{}, false, nil
-	}
-	b, err := io.ReadAll(io.LimitReader(f, maxRuntimeFile+1))
-	if err != nil {
+	b, ok, err := ReadPrivate(RuntimePath(d), maxRuntimeFile)
+	if err != nil || !ok {
 		return RuntimeInfo{}, false, err
 	}
 	var ri RuntimeInfo
-	if len(b) > maxRuntimeFile || json.Unmarshal(b, &ri) != nil || ri.PID <= 0 || ri.Port <= 0 || ri.Port > 65535 || ri.Token == "" {
+	if json.Unmarshal(b, &ri) != nil || ri.PID <= 0 || ri.Port <= 0 || ri.Port > 65535 || ri.Token == "" {
 		return RuntimeInfo{}, false, nil
 	}
 	return ri, true, nil
@@ -192,4 +177,35 @@ func dialHost(listen string) string {
 		return "127.0.0.1"
 	}
 	return listen
+}
+
+// ReadPrivate reads path when it is a regular file (never a symlink),
+// mode exactly 0600, owned by this user and at most max bytes. A missing
+// file or a symlink is (nil, false, nil); a file that fails the checks is
+// (nil, false, nil) too, and the caller decides (replace or refuse).
+func ReadPrivate(path string, max int64) ([]byte, bool, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ELOOP) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 || fi.Size() > max || !ok || int(st.Uid) != os.Getuid() {
+		return nil, false, nil
+	}
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if int64(len(b)) > max {
+		return nil, false, nil
+	}
+	return b, true, nil
 }

@@ -1,13 +1,16 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/web"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -105,4 +108,95 @@ func xdgDirsFor(t *testing.T) xdg.Dirs {
 		t.Fatal(err)
 	}
 	return d
+}
+
+// TestKeptTokenRefusesUntrustedFiles: a 0644 file, a symlink or a file
+// without a token is refused, never used; the directory is made 0700.
+func TestKeptTokenRefusesUntrustedFiles(t *testing.T) {
+	dir := hostTestEnv(t)
+	dirs := xdgDirsFor(t)
+	path := filepath.Join(dir, "state/cairn/web/token")
+	good, err := keptToken(dirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if tok, err := keptToken(dirs); err == nil || tok != "" || !strings.Contains(err.Error(), path) {
+		t.Fatalf("0644 file: %q %v", tok, err)
+	}
+	if st, _ := os.Stat(filepath.Dir(path)); st.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode %v", st.Mode())
+	}
+	other := filepath.Join(dir, "elsewhere")
+	writeFile(t, other, good+"\n")
+	if err := os.Chmod(other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, path); err != nil {
+		t.Fatal(err)
+	}
+	if tok, err := keptToken(dirs); err == nil || tok != "" {
+		t.Fatalf("symlink: %q %v", tok, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, "short\n")
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keptToken(dirs); err == nil {
+		t.Fatal("a file without a token was used")
+	}
+	// The directory itself a symlink: refused.
+	if err := os.RemoveAll(filepath.Dir(path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Dir(path)); err != nil {
+		t.Fatal(err)
+	}
+	if tok, err := keptToken(dirs); err == nil || tok != "" {
+		t.Fatalf("linked directory: %q %v", tok, err)
+	}
+}
+
+// TestKeepTokenNeverPrinted: cairn web --keep-token (the service) prints
+// its address and points to cairn web --url, never the token.
+func TestKeepTokenNeverPrinted(t *testing.T) {
+	hostTestEnv(t)
+	recordBrowser(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := NewRootCmd()
+	out := &webBuf{}
+	cmd.SetOut(out)
+	cmd.SetErr(&webBuf{})
+	cmd.SetArgs([]string{"web", "--no-open", "--keep-token", "--port", "0"})
+	done := make(chan error, 1)
+	go func() { done <- cmd.ExecuteContext(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Log(err)
+		}
+	})
+	d := webDirs(t)
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if ri, ok, _ := web.ReadRuntime(d); ok && strings.Contains(out.String(), "cairn web --url") {
+			if strings.Contains(out.String(), ri.Token) || strings.Contains(out.String(), "?t=") {
+				t.Fatalf("token printed: %s", out)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("no address printed: %s", out)
 }

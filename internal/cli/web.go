@@ -115,7 +115,11 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 		if err := sameFlags(cmd, o, ri); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintln(out, ri.URL())
+		shown := ri.Addr() + view.WebAddrHint
+		if urlOut {
+			shown = ri.URL()
+		}
+		_, err := fmt.Fprintln(out, shown)
 		return err
 	}
 	if urlOut {
@@ -156,9 +160,11 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 	defer func() { _ = web.RemoveRuntime(dirs, mine) }()
 	unlock()
 	locked = false
-	// The terminal gets the token URL; the browser launcher, whose argv
-	// every local user can read, gets a single-use code that expires.
-	if _, err := fmt.Fprintln(out, s.URL()); err != nil {
+	// The token is never printed: a service's stdout is the journal, and
+	// a kept token never rotates. The address is, with where the URL is
+	// (cairn web --url reads the 0600 runtime file); the browser launcher,
+	// whose argv every local user can read, gets a single-use code.
+	if _, err := fmt.Fprintln(out, s.Addr()+view.WebAddrHint); err != nil {
 		_ = ln.Close()
 		return err
 	}
@@ -210,23 +216,43 @@ func configWeb(dirs xdg.Dirs) (int, string, error) {
 	return cfg.UI.Web.Port, cfg.UI.Web.Theme, nil
 }
 
-// keptToken is the token kept in <state>/web/token (0600), made once.
+// keptToken is the token kept in <state>/web/token, made once: a
+// regular 0600 file of this user in a 0700 directory, never followed
+// through a symlink, written atomically. A file that fails those checks
+// is refused, naming it.
 func keptToken(dirs xdg.Dirs) (string, error) {
-	path := filepath.Join(dirs.State, "web", "token")
-	if b, err := os.ReadFile(path); err == nil {
+	dir := filepath.Join(dirs.State, "web")
+	path := filepath.Join(dir, "token")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if fi, err := os.Lstat(dir); err != nil {
+		return "", err
+	} else if st, ok := fi.Sys().(*syscall.Stat_t); !fi.IsDir() || !ok || int(st.Uid) != os.Getuid() {
+		return "", fmt.Errorf("cairn web will not keep its token in %s: it must be a directory of yours, not a link", dir)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", err
+	}
+	b, ok, err := web.ReadPrivate(path, 4<<10)
+	if err != nil {
+		return "", err
+	}
+	if ok {
 		if t := strings.TrimSpace(string(b)); len(t) >= 32 {
 			return t, nil
 		}
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return "", fmt.Errorf("cairn web will not use the token file %s: it must be a regular file of yours with mode 0600 "+
+			"holding a token; remove it and a new one is made", path)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
+	var r [32]byte
+	if _, err := rand.Read(r[:]); err != nil {
 		return "", err
 	}
-	t := base64.RawURLEncoding.EncodeToString(b[:])
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return "", err
-	}
-	return t, os.WriteFile(path, []byte(t+"\n"), 0o600)
+	t := base64.RawURLEncoding.EncodeToString(r[:])
+	return t, fsx.Root{Dir: "/"}.WriteAtomic(path, []byte(t+"\n"), 0o600)
 }

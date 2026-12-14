@@ -35,6 +35,20 @@ func webEnv(t *testing.T) (*env, []string) {
 }
 
 // run runs the binary with environ and returns stdout, stderr and the error.
+// tokenURL checks that the line cairn web printed has no token, and
+// returns the URL with it, from cairn web --url.
+func tokenURL(t *testing.T, environ []string, dir, printed string) string {
+	t.Helper()
+	if strings.Contains(printed, "t=") || !strings.Contains(printed, "cairn web --url") {
+		t.Fatalf("cairn web printed %q", printed)
+	}
+	out, errOut, err := runWith(t, environ, dir, "web", "--url")
+	if err != nil {
+		t.Fatalf("cairn web --url: %v\n%s", err, errOut)
+	}
+	return strings.TrimSpace(out)
+}
+
 func runWith(t *testing.T, environ []string, dir string, args ...string) (string, string, error) {
 	t.Helper()
 	c := exec.Command(binPath, args...)
@@ -94,6 +108,7 @@ func TestWebReadOnlyFlow(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatalf("cairn web printed no URL; stderr:\n%s", srvErr.String())
 	}
+	printed = tokenURL(t, environ, e.home, printed)
 	u, err := url.Parse(printed)
 	if err != nil || u.Scheme != "http" || u.Query().Get("t") == "" || !strings.HasPrefix(u.Host, "127.0.0.1:") {
 		t.Fatalf("printed %q", printed)
@@ -219,10 +234,15 @@ func TestWebReadOnlyFlow(t *testing.T) {
 		}
 	}
 
-	// A second cairn web, and cairn web --url, print the running URL.
+	// A second cairn web prints the running address, cairn web --url the URL.
 	for _, args := range [][]string{{"web", "--no-open"}, {"web", "--url"}} {
 		out, errOut, err := runWith(t, environ, e.home, args...)
-		if err != nil || strings.TrimSpace(out) != printed {
+		addr, _, _ := strings.Cut(printed, "/?")
+		ok := strings.TrimSpace(out) == printed
+		if args[1] != "--url" {
+			ok = strings.HasPrefix(out, addr+" ") && !strings.Contains(out, "t=") && strings.Contains(out, "cairn web --url")
+		}
+		if err != nil || !ok {
 			t.Fatalf("cairn %v: %v %q, want %q\n%s", args, err, out, printed, errOut)
 		}
 	}

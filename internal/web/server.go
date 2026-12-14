@@ -215,6 +215,9 @@ func (s *Server) bound(port int) {
 // http://127.0.0.1:<port>/?t=<token>.
 func (s *Server) URL() string { return baseURL(s.bind, s.port) + "/?t=" + s.token }
 
+// Addr is the server's address without the token.
+func (s *Server) Addr() string { return baseURL(s.bind, s.port) }
+
 // LaunchURL is the address handed to the browser launcher:
 // http://127.0.0.1:<port>/?c=<code>, with a new single-use code that
 // expires launchCodeTTL from now. A launcher's argv is readable by every

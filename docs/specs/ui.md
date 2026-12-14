@@ -393,7 +393,7 @@ manages the user's secrets-adjacent config; the effort is bounded and goldens pi
 - **Token:** 32 random bytes, base64url, per launch. `/?t=<token>` sets cookie `cairn_<port>`
   (HttpOnly, SameSite=Strict, Path=/) and redirects 303 to strip it from the URL; API clients
   may send `Authorization: Bearer <token>`. Compared in constant time. Missing or wrong: 401
-  with a page saying "Open the URL printed by cairn web", nothing else.
+  with a page saying "Open the URL printed by cairn web --url", nothing else.
 - **Launch code. Ruling:** the token URL is only printed to the terminal (and by `--url`).
   The browser launcher gets `/?c=<code>` instead: 32 random bytes, single use, valid 60 s;
   redeeming it sets the same cookie and redirects 303 to `/`. A launcher's argv is readable by
