@@ -37,7 +37,7 @@ const (
 	HelpClose         = "Esc closes help"
 	FooterFilter      = "filter"
 	FooterSearch      = "search"
-	PickKeys          = "type to pick · Enter open · Esc clear"
+	PickKeys          = "type to pick · Enter go · Esc clear"
 	FooterHelp        = "? help"
 	FooterMore        = "more below"
 	MoreBelow         = "… more: scroll down to load"
@@ -58,11 +58,15 @@ const (
 	PaletteTitle      = "Actions"
 	PaletteKeys       = "type to filter · ↑ ↓ move · Enter run · Esc close"
 	HelpKeys          = "type to search · Esc closes"
-	PrefixG           = "g: g top · d doctor · h history · t tasks · k knowledge · c config · s settings · o host · w workspaces"
+	PrefixG           = "g: g top · d doctor · h history · t tasks · k knowledge · c config · s settings · o host · w workspaces · a triage"
 	PrefixN           = "n: u claude · c codex · i agy"
 	NoProject         = "select a project first"
 	NoNote            = "no DevLog note for this project (99_System/system/project_registry.json)"
 	NoConversation    = "select a conversation first"
+	NothingArchived   = "nothing archived here: u unarchives an archived conversation"
+	FooterSelect      = "select"
+	MoveTitle         = "move to project"
+	MoveNone          = "none (no project)"
 	ServerLabel       = "server"
 	MoreKey           = "n"
 	NowLoading        = "loading…"
@@ -112,6 +116,8 @@ func RefreshCommand(id ScreenID, tab string) string {
 		return FixDoctor
 	case ScreenSettings:
 		return FixSettings
+	case ScreenTriage:
+		return "cairn agents ls --all"
 	}
 	return ""
 }

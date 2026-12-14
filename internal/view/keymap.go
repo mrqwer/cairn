@@ -20,9 +20,13 @@ var KeyMap = []KeyHelp{
 	{"r", "rename the conversation"},
 	{"a", "switch the conversation's account"},
 	{"d", "archive (asks y/N; cairn undo brings it back)"},
+	{"Space", "triage: select a conversation (the keys below act on all selected)"},
+	{"m", "triage: move to a project (pick it)"},
+	{"* o", "triage: mark important / open (again: clear)"},
+	{"u", "triage: unarchive"},
 	{"e", "edit the project config"},
 	{": Ctrl-P", "command palette: every action and its command"},
-	{"g d h t k c s o w", "jump: doctor history tasks knowledge config settings host workspaces"},
+	{"g d h t k c s o w a", "jump: doctor history tasks knowledge config settings host workspaces triage"},
 	{"Tab Shift-Tab", "next / previous tab of a screen"},
 	{"J K", "scroll the preview or detail"},
 	{"Ctrl-L", "refresh now"},
@@ -33,15 +37,19 @@ var KeyMap = []KeyHelp{
 
 // MapKeys are the printable keys the map binds outside the filter (/
 // starts the filter; other letters do nothing there).
-const MapKeys = "jkgGlhnNradeLJKq?:/"
+const MapKeys = "jkgGlhnNradeLJKq?:/mou*"
 
 // ActionKeys are, per key, the actions that may carry it: the verb the
 // key means on every view.
 var ActionKeys = map[string][]string{
 	"e": {"ws.edit", "knowledge.edit"},
-	"d": {"agents.archive", "knowledge.archive"},
+	"d": {ActionArchive, "knowledge.archive"},
 	"a": {ActionSwitch},
 	"r": {ActionRename},
+	"m": {ActionMove},
+	"*": {ActionImportant},
+	"o": {ActionOpen},
+	"u": {ActionUnarchive},
 }
 
 // KeyAllowed reports whether action id may carry key: "" always, else a
@@ -81,6 +89,7 @@ var Jumps = []struct {
 }{
 	{'d', ScreenDoctor}, {'h', ScreenHistory}, {'t', ScreenTasks}, {'k', ScreenKnowledge},
 	{'c', ScreenConfig}, {'s', ScreenSettings}, {'o', ScreenHost}, {'w', ScreenWorkspaces},
+	{'a', ScreenTriage},
 }
 
 // JumpTo is the screen g key opens.

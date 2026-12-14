@@ -158,6 +158,8 @@ func (id ScreenID) Title() string {
 	switch id {
 	case ScreenHome:
 		return "Home"
+	case ScreenTriage:
+		return "Triage"
 	case ScreenWorkspaces:
 		return "Workspaces"
 	case ScreenTasks:
@@ -180,7 +182,7 @@ func (id ScreenID) Title() string {
 
 // ParseScreen is the screen named s (its id, any case).
 func ParseScreen(s string) (ScreenID, error) {
-	for _, id := range append([]ScreenID{ScreenHome}, Screens...) {
+	for _, id := range append([]ScreenID{ScreenHome, ScreenTriage}, Screens...) {
 		if strings.EqualFold(s, string(id)) {
 			return id, nil
 		}
@@ -295,6 +297,8 @@ type Screen struct {
 	StaleCount *int
 	// Home is the home view's data (ScreenHome only).
 	Home *Home
+	// Triage is the triage view's data (ScreenTriage only).
+	Triage *Triage
 }
 
 // Load builds screen id from src. A source error becomes a screen with a
@@ -311,6 +315,8 @@ func Load(ctx context.Context, src Source, id ScreenID, p Params) (Screen, error
 	switch id {
 	case ScreenHome:
 		s, err = homeScreen(ctx, src, p)
+	case ScreenTriage:
+		s, err = triageScreen(ctx, src, p)
 	case ScreenWorkspaces:
 		s, err = workspacesScreen(ctx, src, p)
 	case ScreenTasks:

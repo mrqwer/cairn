@@ -57,6 +57,11 @@ type HomeConv struct {
 	At                              time.Time
 	Live, Bound                     bool
 	Accounts                        bool // its tool has accounts (a switches)
+	// Title is the first prompt (the preview shows it when the label is
+	// a name); Open and Important are its marks (agents mark).
+	Title           string
+	Open, Important bool
+	Archived        bool
 }
 
 // HomeWindow is one window of a project: its key and whether it runs.
@@ -139,16 +144,18 @@ func ConvGlyph(state string) (string, Tone) {
 	return "○", ToneIdle
 }
 
-// convRank orders conversations on a home row: waiting, working, then the
-// rest.
-func convRank(state string) int {
-	switch state {
-	case conv.StateWaiting:
+// convRank orders conversations on a home row: waiting, working, those
+// marked important or open, then the rest.
+func convRank(c HomeConv) int {
+	switch {
+	case c.State == conv.StateWaiting:
 		return 0
-	case conv.StateWorking:
+	case c.State == conv.StateWorking:
 		return 1
+	case c.Important || c.Open:
+		return 2
 	}
-	return 2
+	return 3
 }
 
 // BuildHome is the home view of the workspace w and the tasks t (either
@@ -179,7 +186,8 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 			}
 			_, _, bound := BindingOf(w.WS, c.ID)
 			convs[c.Project] = append(convs[c.Project], HomeConv{ID: c.ID, Label: t.Label(c), Tool: ui.SafeLine(c.Tool), Project: ui.SafeLine(c.Project),
-				State: state, At: t.LastActive(c), Live: LiveState(state), Bound: bound, Accounts: t.AccountTools[c.Tool]})
+				State: state, At: t.LastActive(c), Live: LiveState(state), Bound: bound, Accounts: t.AccountTools[c.Tool],
+				Title: t.Titles[c.ID].Title, Open: conv.Open(c), Important: conv.Important(c)})
 			switch state {
 			case conv.StateWaiting:
 				h.Waiting++
@@ -228,11 +236,11 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 	return h
 }
 
-// sortConvs orders the conversations of a row: waiting, working, then the
-// most recent; ties by id, so a refresh keeps the order.
+// sortConvs orders the conversations of a row: waiting, working, marked,
+// then the most recent; ties by id, so a refresh keeps the order.
 func sortConvs(cs []HomeConv) []HomeConv {
 	slices.SortStableFunc(cs, func(a, b HomeConv) int {
-		if ra, rb := convRank(a.State), convRank(b.State); ra != rb {
+		if ra, rb := convRank(a), convRank(b); ra != rb {
 			return ra - rb
 		}
 		if c := b.At.Compare(a.At); c != 0 {
