@@ -53,18 +53,18 @@ func ProjectState(p workspace.Project, ops []reconcile.Op, running bool) State {
 // Workspaces actions (spec §5.2).
 
 func upAction() Action {
-	return Action{ID: "ws.up", Label: "Run cairn up", Key: "u", Argv: []string{"up"}, Mode: ModeRun, Web: ModeConfirm,
+	return Action{ID: "ws.up", Label: "Run cairn up", Key: "", Argv: []string{"up"}, Mode: ModeRun, Web: ModeConfirm,
 		Preview: []string{"plan", "--json"}}
 }
 
 func planAction(id string) Action {
-	return Action{ID: "ws.plan", Label: "Plan", Key: "p", Argv: withArg([]string{"plan"}, id), Mode: ModeRead, Web: ModeRead}
+	return Action{ID: "ws.plan", Label: "Plan", Key: "", Argv: withArg([]string{"plan"}, id), Mode: ModeRead, Web: ModeRead}
 }
 
 // applyAction applies project id's n changes; with tmux unreadable
 // (known false) what apply would change is unknown, and it says so.
 func applyAction(id string, n int, known bool) Action {
-	a := Action{ID: "ws.apply", Label: "Apply", Key: "a", Argv: withArg([]string{"apply"}, id), Mode: ModeRun, Web: ModeConfirm,
+	a := Action{ID: "ws.apply", Label: "Apply", Key: "", Argv: withArg([]string{"apply"}, id), Mode: ModeRun, Web: ModeConfirm,
 		Preview: argThen([]string{"plan"}, id, "--json"), Yes: true}
 	switch {
 	case !known:
@@ -78,7 +78,7 @@ func applyAction(id string, n int, known bool) Action {
 }
 
 func openAction(id string) Action {
-	return Action{ID: "ws.open", Label: "Open in terminal", Key: "o", Argv: withArg([]string{"open"}, id), Mode: ModeExec, Web: ModeShow}
+	return Action{ID: "ws.open", Label: "Open in terminal", Key: "", Argv: withArg([]string{"open"}, id), Mode: ModeExec, Web: ModeShow}
 }
 
 func editAction(id string) Action {
@@ -86,11 +86,11 @@ func editAction(id string) Action {
 }
 
 func adoptAction(session string) Action {
-	return Action{ID: "ws.adopt", Label: "Adopt", Key: "A", Argv: withArg([]string{"adopt"}, session), Mode: ModeHandoff, Web: ModeShow}
+	return Action{ID: "ws.adopt", Label: "Adopt", Key: "", Argv: withArg([]string{"adopt"}, session), Mode: ModeHandoff, Web: ModeShow}
 }
 
 func captureAction(session string) Action {
-	return Action{ID: "ws.capture", Label: "Capture config", Key: "C", Argv: withArg([]string{"capture"}, session), Mode: ModeRun, Web: ModeRead}
+	return Action{ID: "ws.capture", Label: "Capture config", Key: "", Argv: withArg([]string{"capture"}, session), Mode: ModeRun, Web: ModeRead}
 }
 
 // keepAction adds what was made by hand in project id's session to its
@@ -98,7 +98,7 @@ func captureAction(session string) Action {
 // over, where capture shows the proposal and asks; the web shows the
 // proposal (its preview) and runs it after the confirmation.
 func keepAction(id string) Action {
-	return Action{ID: "ws.keep", Label: "Keep what was made by hand", Key: "c", Argv: append(withArg([]string{"capture"}, id), "--write"),
+	return Action{ID: "ws.keep", Label: "Keep what was made by hand", Key: "", Argv: append(withArg([]string{"capture"}, id), "--write"),
 		Mode: ModeHandoff, Web: ModeConfirm, Preview: withArg([]string{"capture"}, id)}
 }
 

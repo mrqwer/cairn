@@ -2,6 +2,7 @@ package tui
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/mrqwer/cairn/internal/ui"
@@ -42,29 +43,57 @@ func clean(s string) string { return blanks.Replace(ui.SafeText(s)) }
 // cleanCode keeps a code line's indentation: tabs become four spaces.
 func cleanCode(s string) string { return codeTabs.Replace(ui.SafeText(s)) }
 
-// tone is the style of a tone: ok green, warn yellow, crit red, info blue,
-// idle dim; without colour only the words remain.
-func (m *Model) tone(t view.Tone) term.Style {
-	if !m.o.Color {
-		return term.Style{}
+// theme is the owner's palette (spec ux-v2 §2.8): truecolor values that
+// carry their ANSI fallback (the terminal layer picks), or plain styles
+// without colour.
+type theme struct {
+	text, muted, strong, border, sel term.Style
+	ok, warn, crit, info             term.Style
+	color                            bool
+}
+
+// The palette.
+var (
+	cText   = term.RGB(0xc5c7cb, term.Default)
+	cMuted  = term.RGB(0x777d85, term.BrightBlack)
+	cBorder = term.RGB(0x353535, term.BrightBlack)
+	cAccent = term.RGB(0x7fa7bd, term.Blue)
+	cOK     = term.RGB(0x8fc98a, term.Green)
+	cWarn   = term.RGB(0xf6c177, term.Yellow)
+	cCrit   = term.RGB(0xeb6f92, term.Red)
+	cSelBG  = term.RGB(0x303030, term.BrightBlack)
+	cSelFG  = term.RGB(0xe0e0e0, term.BrightWhite)
+)
+
+func newTheme(color bool) theme {
+	if !color { // NO_COLOR: words, bold and reverse only
+		return theme{strong: bold, sel: term.Style{Reverse: true, Bold: true}}
 	}
+	return theme{color: true, text: term.Style{FG: cText}, muted: term.Style{FG: cMuted}, strong: term.Style{FG: cText, Bold: true},
+		border: term.Style{FG: cBorder}, sel: term.Style{FG: cSelFG, BG: cSelBG, Bold: true},
+		ok: term.Style{FG: cOK}, warn: term.Style{FG: cWarn}, crit: term.Style{FG: cCrit}, info: term.Style{FG: cAccent}}
+}
+
+// tone is the style of a tone: ok green, warn amber, crit red, info the
+// accent, idle muted; without colour only the words remain.
+func (m *Model) tone(t view.Tone) term.Style {
 	switch t {
 	case view.ToneOK:
-		return term.Style{FG: term.Green}
+		return m.th.ok
 	case view.ToneWarn:
-		return term.Style{FG: term.Yellow}
+		return m.th.warn
 	case view.ToneCrit:
-		return term.Style{FG: term.Red}
+		return m.th.crit
 	case view.ToneInfo:
-		return term.Style{FG: term.Blue}
+		return m.th.info
 	case view.ToneIdle:
-		return term.Style{Dim: true}
+		return m.th.muted
 	}
 	return term.Style{}
 }
 
 // dim is muted text (plain without colour).
-func (m *Model) dim() term.Style { return term.Style{Dim: m.o.Color} }
+func (m *Model) dim() term.Style { return m.th.muted }
 
 var bold = term.Style{Bold: true}
 
@@ -93,9 +122,33 @@ func width(l line) int {
 	return n
 }
 
-// Draw draws the frame into b, sized as the terminal is. Below 80×24 only
-// the sentence asking for a bigger window is drawn; everything typed so
-// far is kept for when it grows again.
+func itoa(n int) string { return strconv.Itoa(n) }
+
+// drawRow draws list line l at row y between the gutter x0 and x1: a
+// selected line on the selection colours (reverse without colour), with
+// the bar in the gutter.
+func (m *Model) drawRow(b *term.Buffer, x0, x1, y int, l line, sel bool) {
+	x := x0 + 1
+	if sel {
+		b.Fill(x, y, x1-x, 1, m.th.sel)
+		b.Put(x0, y, bar, withBold(m.tone(view.ToneInfo)))
+		l = append(line(nil), l...)
+		for i := range l {
+			st := m.th.sel
+			if fg := l[i].st.FG; fg != term.Default && fg != cMuted && fg != cText {
+				st.FG = fg // a state keeps its colour
+			}
+			l[i].st = st
+		}
+	}
+	putLine(b, x, y, x1, l)
+}
+
+// Draw draws the frame into b, sized as the terminal is: the strip, the
+// view (home or an admin screen) or an overlay (help, palette, form), the
+// log when L opened it, and the footer. Below 80×24 only the sentence
+// asking for a bigger window is drawn; everything typed so far is kept
+// for when it grows again.
 func (m *Model) Draw(b *term.Buffer) {
 	b.Fill(0, 0, b.W, b.H, term.Style{})
 	if b.W < minW || b.H < minH {
@@ -103,151 +156,114 @@ func (m *Model) Draw(b *term.Buffer) {
 		b.Put(max((b.W-ui.Width(msg))/2, 0), b.H/2, msg, bold)
 		return
 	}
-	m.drawNav(b)
-	m.drawNow(b)
-	m.drawTitle(b)
-	b.Put(1, 3, strings.Repeat("─", b.W-2), m.dim())
+	m.wide = b.W >= splitAt
+	m.drawStrip(b)
 	foot := b.H - 1
-	if m.mode == modeHelp {
-		m.drawHelp(b, 4, foot)
-		m.drawFooter(b, foot)
-		return
-	}
 	end := foot
 	if m.logOn {
 		end = foot - logRows - 1
 		m.drawLog(b, end)
 	}
-	if m.mode == modeForm {
-		m.drawForm(b, 4, end)
-	} else {
-		m.drawBody(b, 4, end)
+	switch {
+	case m.mode == modeHelp:
+		m.drawHelp(b, 1, end)
+	case m.mode == modePalette:
+		m.drawPalette(b, 1, end)
+	case m.mode == modeForm:
+		m.drawForm(b, 1, end)
+	case m.id() == view.ScreenHome:
+		m.drawHome(b, 1, end)
+	default:
+		m.drawBody(b, 1, end)
 	}
 	m.drawFooter(b, foot)
 }
 
-// drawNav is row 0: cairn, the screens with the current one reversed, and
-// a non-default tmux server. When the names do not fit, only the current
-// screen keeps its name.
-func (m *Model) drawNav(b *term.Buffer) {
-	entries := func(short bool) line {
-		l := line{{"cairn", bold}, {"  ", term.Style{}}}
-		for i, id := range view.Screens {
-			if i > 0 {
-				l = append(l, seg{" ", term.Style{}})
-			}
-			n := string(rune('1' + i))
-			switch {
-			case i == m.cur:
-				l = append(l, seg{n + " " + id.Title(), term.Style{Reverse: true}})
-			case short:
-				l = append(l, seg{n, m.dim()})
-			default:
-				l = append(l, seg{n + " " + id.Title(), term.Style{}})
-			}
-		}
-		if m.o.Server != "" {
-			l = append(l, seg{" · " + view.ServerLabel + " " + clean(m.o.Server), m.dim()})
-		}
-		return l
-	}
-	l := entries(false)
-	if width(l) > b.W-2 {
-		l = entries(true)
-	}
-	putLine(b, 1, 0, b.W-1, l)
-}
-
-// drawNow is row 1: the Now line, each part in its tone.
-func (m *Model) drawNow(b *term.Buffer) {
-	if !m.nowSet { // not "all quiet" before anything was checked
-		put(b, 1, 1, b.W-1, view.NowLoading, m.dim())
-		return
-	}
-	if len(m.now.Parts) == 0 {
-		put(b, 1, 1, b.W-1, m.now.String(), m.tone(view.ToneOK))
-		return
-	}
-	var l line
-	for i, p := range m.now.Parts {
-		if i > 0 {
-			l = append(l, seg{" · ", m.dim()})
-		}
-		l = append(l, seg{clean(p.Text), m.tone(p.Tone)})
-	}
-	putLine(b, 1, 1, b.W-1, l)
-}
-
-// drawTitle is row 2: title, subtitle (dim), and on the right the screen's
-// header pill and "as of" when a refresh failed.
-func (m *Model) drawTitle(b *term.Buffer) {
+// drawStrip is row 0: cairn (and the admin screen with its tabs), what
+// needs the user, a non-default tmux server, and the clock on the right.
+func (m *Model) drawStrip(b *term.Buffer) {
+	l := line{{"cairn", m.th.strong}}
 	p := m.pane()
-	title, sub := m.id().Title(), ""
-	var right line
-	if s := p.s; s != nil {
-		if s.Title != "" {
-			title = clean(s.Title)
-		}
-		sub = clean(s.Subtitle)
-		if s.Header != nil {
-			right = append(right, seg{dot + clean(s.Header.Label), m.tone(s.Header.State.Tone)})
-		}
-		if !p.staleAt.IsZero() && m.id() == view.ScreenKnowledge {
-			if len(right) > 0 {
-				right = append(right, seg{"  ", term.Style{}})
+	if m.id() != view.ScreenHome {
+		l = append(l, seg{" › ", m.th.muted}, seg{m.id().Title(), m.th.strong})
+		if p.s != nil && len(p.s.Tabs) > 0 && m.id() != view.ScreenWorkspaces {
+			l = append(l, seg{"  ", term.Style{}})
+			for i, t := range p.s.Tabs {
+				if i > 0 {
+					l = append(l, seg{" · ", m.th.muted})
+				}
+				st := m.th.muted
+				if t == p.s.Tab {
+					st = term.Style{Bold: true, Underline: true, FG: m.th.text.FG}
+				}
+				l = append(l, seg{clean(t), st})
 			}
-			right = append(right, seg{view.StaleAsOf(p.staleAt), m.dim()})
+		}
+		if p.s != nil && p.s.Header != nil {
+			l = append(l, seg{"  " + dot + clean(p.s.Header.Label), m.tone(p.s.Header.State.Tone)})
+		}
+		if p.s != nil && !p.staleAt.IsZero() && m.id() == view.ScreenKnowledge {
+			l = append(l, seg{"  " + view.StaleAsOf(p.staleAt), m.th.muted})
 		}
 		if p.asOf {
-			if len(right) > 0 {
-				right = append(right, seg{"  ", term.Style{}})
-			}
-			right = append(right, seg{view.AsOf(p.at), m.tone(view.ToneWarn)})
+			l = append(l, seg{"  " + view.AsOf(p.at), m.tone(view.ToneWarn)})
 		}
+	} else if p.asOf {
+		l = append(l, seg{"  " + view.AsOf(p.at), m.tone(view.ToneWarn)})
 	}
-	x1 := b.W - 1
-	if len(right) > 0 {
-		x1 = b.W - 1 - width(right)
-		putLine(b, x1, 2, b.W-1, right)
-		x1 -= gap
+	for _, pt := range view.StripLine(m.home(), m.nowIn, m.o.Now()).Parts {
+		l = append(l, seg{" · ", m.th.muted}, seg{clean(pt.Text), m.tone(pt.Tone)})
 	}
-	x := put(b, 1, 2, x1, title, bold)
-	if sub != "" {
-		put(b, x+gap, 2, x1, sub, m.dim())
+	if m.o.Server != "" {
+		l = append(l, seg{" · " + view.ServerLabel + " " + clean(m.o.Server), m.th.muted})
 	}
+	clock := m.o.Now().Format("15:04")
+	x1 := b.W - 1 - ui.Width(clock) - gap
+	putLine(b, 1, 0, x1, l)
+	b.Put(b.W-1-ui.Width(clock), 0, clock, m.th.muted)
 }
 
 // drawLog draws the command log from row y: a rule with its title, then
 // its last lines.
 func (m *Model) drawLog(b *term.Buffer, y int) {
-	head := "── " + view.CommandLogTitle + " "
-	x := b.Put(1, y, head, m.dim()) + 1
-	b.Put(x, y, strings.Repeat("─", max(b.W-1-x, 0)), m.dim())
+	head := "── " + view.CommandLogTitle + " (L) "
+	x := b.Put(1, y, head, m.th.border) + 1
+	b.Put(x, y, strings.Repeat("─", max(b.W-1-x, 0)), m.th.border)
 	ls := m.log.Lines()
 	ls = ls[max(len(ls)-logRows, 0):]
 	for i, l := range ls {
 		put(b, 1, y+1+i, b.W-1, clean(l), term.Style{})
 	}
+	if len(ls) == 0 {
+		put(b, 1, y+1, b.W-1, view.LogEmpty, m.th.muted)
+	}
 }
 
 // drawFooter is the last row: the filter line while it is typed, a
-// message after an action key, else the keys of the selection and, right
-// aligned, the default action's command.
+// question (y/N, quit), a message after a key or the last log line (a
+// toast), a running job, else the keys that matter here.
 func (m *Model) drawFooter(b *term.Buffer, y int) {
+	warn := withBold(m.tone(view.ToneWarn))
 	switch {
 	case m.mode == modeFilter: // the end of a long input, where the cursor is
-		text, room := "/"+m.input, b.W-3
+		text, room := "/"+m.pane().filter, b.W/2
 		if ui.Width(text) > room {
 			text = "…" + tail(text, room-1)
 		}
 		x := put(b, 1, y, b.W-2, text, bold)
 		b.Put(x, y, " ", term.Style{Reverse: true})
+		put(b, x+gap, y, b.W-1, view.FilterKeys, m.th.muted)
+		return
+	case m.mode == modeConfirm && m.confirm != nil:
+		put(b, 1, y, b.W-1, clean(view.ConfirmAsk(*m.confirm)), warn)
+		return
+	case m.prefix != 0:
+		put(b, 1, y, b.W-1, prefixHint(m.prefix), m.th.muted)
 		return
 	case m.footer != "":
 		st := bold
 		if m.warn {
-			st = m.tone(view.ToneWarn)
-			st.Bold = true
+			st = warn
 		}
 		put(b, 1, y, b.W-1, m.footer, st)
 		return
@@ -255,97 +271,59 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 	if text, ask := m.busyFooter(); text != "" {
 		st := bold
 		if ask {
-			st = m.tone(view.ToneWarn)
-			st.Bold = true
+			st = warn
 		}
 		put(b, 1, y, b.W-1, clean(text), st)
 		return
 	}
-	if m.mode == modeForm {
-		return // the form shows its keys
+	if m.toast != "" {
+		put(b, 1, y, b.W-1, clean(m.toast), m.th.muted)
+		return
 	}
+	if m.mode == modeForm || m.mode == modePalette || m.mode == modeHelp {
+		return // the overlay shows its keys
+	}
+	var es []line
+	add := func(k, label string) { es = append(es, line{{k, bold}, {" " + label, m.th.muted}}) }
 	acts := m.actions()
-	right := ""
-	if a, ok := defaultAction(acts); ok {
-		right = clean(a.Command())
+	if a, ok := view.GoAction(acts); ok {
+		add("Enter", strings.ToLower(clean(a.Label)))
+	} else if m.id() != view.ScreenHome && m.pane().s != nil && len(m.items(m.pane())) > 0 {
+		add("Enter", view.FooterOpen)
 	}
-	// The screen's own keys first, as the spec's frame shows them.
-	var own, rest []view.Action
+	if m.id() == view.ScreenHome {
+		add("l/h", view.FooterExpand)
+		if _, ok := m.selProject(); ok {
+			add("n", view.FooterNew)
+		}
+	}
 	for _, a := range acts {
-		if p := m.pane(); p.s != nil && slices.ContainsFunc(p.s.Actions, func(s view.Action) bool { return s.ID == a.ID }) {
-			own = append(own, a)
-		} else {
-			rest = append(rest, a)
+		if a.Key != "" && a.Disabled == "" {
+			add(clean(a.Key), strings.ToLower(clean(a.Label)))
 		}
 	}
-	var entries []line
-	for _, a := range append(own, rest...) {
-		e := line{{clean(a.Key), bold}, {" " + clean(a.Label), term.Style{}}}
-		if a.Disabled != "" { // a word, not only a colour (§7)
-			e = line{{clean(a.Key), m.dim()}, {" " + clean(a.Label) + " " + view.NotAvailable, m.dim()}}
-		}
-		entries = append(entries, e)
+	add(":", view.FooterPalette)
+	add("?", view.FooterHelpWord)
+	if m.id() != view.ScreenHome {
+		add("q", view.FooterBack)
 	}
-	for _, k := range m.viewKeys() {
-		entries = append(entries, line{{k.Key, bold}, {" " + k.Label, term.Style{}}})
+	// Whole keys only, the palette and help always: those that do not fit
+	// are in the palette.
+	tailN := 2
+	if m.id() != view.ScreenHome {
+		tailN = 3
 	}
-	hints := []string{view.FooterFilter, view.FooterHelp}
-	if m.id() == view.ScreenKnowledge {
-		hints[0] = view.FooterSearch
-	}
-	if p := m.pane(); p.s != nil && p.s.More {
-		hints = append([]string{view.FooterMore}, hints...)
-	}
-	var hl line
-	for _, h := range hints {
-		hl = append(hl, seg{" · ", m.dim()}, seg{h, m.dim()})
-	}
-	x1 := b.W - 1
-	if right != "" {
-		rw := min(ui.Width(right), b.W/2)
-		x1 = b.W - 1 - rw
-		put(b, x1, y, b.W-1, right, term.Style{})
-		x1 -= gap
-	}
-	// Whole keys only: those that do not fit are in help.
-	avail := x1 - 1 - width(hl)
-	var l line
-	for i, e := range entries {
-		sep := line{}
-		if i > 0 {
-			sep = line{{" · ", m.dim()}}
-		}
-		more := 0
-		if i < len(entries)-1 {
-			more = ui.Width(" · …")
-		}
-		if width(l)+width(sep)+width(e)+more > avail {
-			l = append(l, seg{" · …", m.dim()})
+	keep := es[len(es)-tailN:]
+	room := b.W - 2 - width(joinKeys(keep, m.th.muted)) - 5
+	var head []line
+	for _, e := range es[:len(es)-tailN] {
+		if width(joinKeys(append(head, e), m.th.muted)) > room {
+			head = append(head, line{{"…", m.th.muted}})
 			break
 		}
-		l = append(append(l, sep...), e...)
+		head = append(head, e)
 	}
-	if len(l) == 0 {
-		hl = hl[1:]
-	}
-	x := putLine(b, 1, y, x1, l)
-	putLine(b, x, y, x1, hl)
-}
-
-// defaultAction is the command shown on the right of the footer: the first
-// enabled action that changes something, else the first enabled one.
-func defaultAction(as []view.Action) (view.Action, bool) {
-	for _, a := range as {
-		if a.Disabled == "" && a.Mode != view.ModeRead {
-			return a, true
-		}
-	}
-	for _, a := range as {
-		if a.Disabled == "" {
-			return a, true
-		}
-	}
-	return view.Action{}, false
+	putLine(b, 1, y, b.W-1, joinKeys(append(head, keep...), m.th.muted))
 }
 
 // drawBody draws rows y0..y1-1: the list and, from 120 columns, the detail
@@ -360,13 +338,14 @@ func (m *Model) drawBody(b *term.Buffer, y0, y1 int) {
 		return
 	}
 	detail := m.hasDetail(p)
-	m.split = b.W >= splitAt && detail
+	beside := b.W >= splitAt && m.preview >= 0
+	m.split = beside && detail
 	switch {
-	case b.W >= splitAt && detail:
+	case beside && detail:
 		split := (b.W - 1) * 55 / 100
 		m.drawList(b, 0, split, y0, y1)
 		for y := y0; y < y1; y++ {
-			b.Put(split, y, "│", m.dim())
+			b.Put(split, y, "│", m.th.border)
 		}
 		m.drawDetail(b, split+2, b.W-1, y0, y1)
 	case p.detail && detail:
@@ -411,27 +390,13 @@ func (m *Model) drawList(b *term.Buffer, x0, x1, y0, y1 int) {
 			y++
 		}
 	}
-	if len(s.Tabs) > 0 && m.id() != view.ScreenWorkspaces {
-		var l line
-		for i, t := range s.Tabs {
-			if i > 0 {
-				l = append(l, seg{" · ", m.dim()})
-			}
-			st := term.Style{}
-			if t == s.Tab {
-				st = term.Style{Bold: true, Underline: true}
-			}
-			l = append(l, seg{clean(t), st})
-		}
-		head(l)
-	}
 	switch {
-	case p.filter != "":
+	case p.filter != "" && m.mode != modeFilter:
 		head(line{{"/" + clean(p.filter), bold}})
 	case p.p.Query != "":
 		head(line{{"/" + clean(p.p.Query), bold}})
 	}
-	for _, pr := range s.Problems {
+	for _, pr := range m.screenProblems() {
 		for _, l := range m.problemLines(pr, x1-x) {
 			head(l)
 		}
@@ -467,7 +432,7 @@ func (m *Model) drawList(b *term.Buffer, x0, x1, y0, y1 int) {
 		n += len(pr)
 	}
 	if s.More {
-		ls = append(ls, listLine{l: line{{view.FooterMore, m.dim()}}, item: -1})
+		ls = append(ls, listLine{l: line{{view.MoreBelow, m.dim()}}, item: -1})
 	}
 	h := y1 - y
 	m.listH = max(h, 1)
@@ -477,14 +442,7 @@ func (m *Model) drawList(b *term.Buffer, x0, x1, y0, y1 int) {
 		if y >= y1 {
 			break
 		}
-		if ll.sel {
-			b.Fill(x, y, x1-x, 1, term.Style{Reverse: true})
-			b.Put(x0, y, bar, bold)
-			for i := range ll.l {
-				ll.l[i].st.Reverse = true
-			}
-		}
-		putLine(b, x, y, x1, ll.l)
+		m.drawRow(b, x0, x1, y, ll.l, ll.sel)
 		y++
 	}
 }
@@ -688,10 +646,12 @@ func (m *Model) rowLines(rows []view.Row, ws []int, first, w, sel int) []listLin
 			}
 			l = append(l, seg{"  " + dot + clean(pl.Label), m.tone(pl.State.Tone)})
 		}
-		out = append(out, listLine{l: l, item: item, sel: item == sel})
-		if r.Sub != "" {
-			out = append(out, listLine{l: line{{"  " + ui.Truncate(clean(r.Sub), w-2), m.dim()}}, item: item, sel: item == sel})
+		if r.Sub != "" { // one row per item: the sub line follows, muted
+			if room := w - width(l) - gap; room > 8 {
+				l = append(l, seg{"  " + ui.Truncate(clean(r.Sub), room), m.dim()})
+			}
 		}
+		out = append(out, listLine{l: l, item: item, sel: item == sel})
 	}
 	return out
 }
@@ -821,4 +781,30 @@ func tail(s string, n int) string {
 		}
 	}
 	return ""
+}
+
+// withBold is st in bold.
+func withBold(st term.Style) term.Style {
+	st.Bold = true
+	return st
+}
+
+// screenProblems are the problems of the screen on display.
+func (m *Model) screenProblems() []view.Problem {
+	if p := m.pane(); p.s != nil {
+		return p.s.Problems
+	}
+	return nil
+}
+
+// joinKeys is the footer's key entries joined by " · ".
+func joinKeys(es []line, sep term.Style) line {
+	var l line
+	for i, e := range es {
+		if i > 0 {
+			l = append(l, seg{" · ", sep})
+		}
+		l = append(l, e...)
+	}
+	return l
 }

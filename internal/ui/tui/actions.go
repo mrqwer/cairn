@@ -100,6 +100,9 @@ func (m *Model) runAction(a view.Action) Effect {
 	case view.ActionSwitch:
 		m.openSwitch(a)
 		return Effect{}
+	case view.ActionRename:
+		m.openRename(a)
+		return Effect{}
 	}
 	return m.dispatch(a)
 }
@@ -132,7 +135,7 @@ func (m *Model) dispatch(a view.Action) Effect {
 // command and the footer says it runs.
 func (m *Model) JobStarted(id int, argv []string) {
 	m.job = &jobRef{id: id, argv: append([]string(nil), argv...)}
-	m.log.Add(run.CommandLine(argv))
+	m.note(run.CommandLine(argv))
 }
 
 // JobEvent is a line or the end of a job (from Runner.Subscribe). Events
@@ -143,10 +146,10 @@ func (m *Model) JobEvent(ev run.JobEvent) bool {
 		return false
 	}
 	if !ev.Done {
-		m.log.Add(ev.Line) // sanitised and redacted by the runner
+		m.note(ev.Line) // sanitised and redacted by the runner
 		return false
 	}
-	m.log.Add(run.ExitLine(ev.Code))
+	m.note(run.ExitLine(ev.Code))
 	m.job = nil
 	if m.mode == modeQuit {
 		m.mode = modeNormal
@@ -155,18 +158,18 @@ func (m *Model) JobEvent(ev run.JobEvent) bool {
 }
 
 // Started logs the command a handoff or exec is about to run.
-func (m *Model) Started(argv []string) { m.log.Add(run.CommandLine(argv)) }
+func (m *Model) Started(argv []string) { m.note(run.CommandLine(argv)) }
 
 // Ended logs how a handoff (or a failed exec, or a job that could not
 // start) ended: the exit word, or the error, which the footer shows too.
 func (m *Model) Ended(code int, err error) {
 	if err != nil {
 		msg := view.Safe(err.Error())
-		m.log.Add(msg)
+		m.note(msg)
 		m.footer, m.warn = msg, true
 		return
 	}
-	m.log.Add(run.ExitLine(code))
+	m.note(run.ExitLine(code))
 }
 
 // Failed is an action that could not start: its command and why.
@@ -233,4 +236,10 @@ func safeTitle(s string) string {
 		return s
 	}
 	return ui.SafeText(strings.ReplaceAll(strings.ReplaceAll(s, "\n", " "), "\t", " "))
+}
+
+// note adds a line to the command log and shows it as the toast.
+func (m *Model) note(l string) {
+	m.log.Add(l)
+	m.toast, m.toastAt = l, m.o.Now()
 }

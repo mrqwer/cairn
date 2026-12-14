@@ -11,6 +11,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/knowledge"
 	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/internal/workspace"
 )
 
 // Fake is a view.Source returning its fields. Each method's error field,
@@ -62,6 +63,11 @@ type Fake struct {
 	DoctorErr   error
 	SettingList []view.SettingJSON
 	SettingsErr error
+	GitByDir    map[string]view.GitInfo // project root → git status
+	GitErr      error
+	Cockpits    map[string]view.Cockpit // project id → cockpit note
+	DailyNote   view.Daily
+	DailyErr    error
 
 	Block map[string]chan struct{}
 
@@ -277,4 +283,25 @@ func (f *Fake) Settings(ctx context.Context) ([]view.SettingJSON, error) {
 		return nil, err
 	}
 	return f.SettingList, f.SettingsErr
+}
+
+func (f *Fake) GitStatus(ctx context.Context, dir string) (view.GitInfo, error) {
+	if err := f.enter(ctx, "GitStatus"); err != nil {
+		return view.GitInfo{}, err
+	}
+	return f.GitByDir[dir], f.GitErr
+}
+
+func (f *Fake) Cockpit(ctx context.Context, p workspace.Project) (view.Cockpit, error) {
+	if err := f.enter(ctx, "Cockpit"); err != nil {
+		return view.Cockpit{}, err
+	}
+	return f.Cockpits[p.ID], nil
+}
+
+func (f *Fake) Daily(ctx context.Context) (view.Daily, error) {
+	if err := f.enter(ctx, "Daily"); err != nil {
+		return view.Daily{}, err
+	}
+	return f.DailyNote, f.DailyErr
 }

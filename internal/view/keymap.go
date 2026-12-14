@@ -1,0 +1,216 @@
+package view
+
+import "strings"
+
+// The one key map of every view (spec ux-v2 §4). A screen's action may
+// carry a key only when the key means the same verb here (ActionKeys);
+// every other action is reached through the command palette, so typed
+// letters filter the list.
+
+// KeyMap is the shared key map, in help order.
+var KeyMap = []KeyHelp{
+	{"Enter", "go there: open the project, resume the conversation"},
+	{"j k ↓ ↑", "move"},
+	{"g g  G", "top / bottom"},
+	{"Ctrl-D Ctrl-U", "half a page down / up"},
+	{"type  /", "filter (fuzzy); Esc clears, a second Esc closes"},
+	{"l → / h ←", "expand / collapse"},
+	{"Ctrl-/", "toggle the preview"},
+	{"n u / n c / n i", "new conversation: claude / codex / agy"},
+	{"N", "open the project's DevLog note in $EDITOR"},
+	{"r", "rename the conversation"},
+	{"a", "switch the conversation's account"},
+	{"d", "archive (asks y/N; cairn undo brings it back)"},
+	{"e", "edit the project config"},
+	{": Ctrl-P", "command palette: every action and its command"},
+	{"g d h t k c s o w", "jump: doctor history tasks knowledge config settings host workspaces"},
+	{"Tab Shift-Tab", "next / previous tab of a screen"},
+	{"J K", "scroll the preview or detail"},
+	{"Ctrl-L", "refresh now"},
+	{"L", "command log"},
+	{"?", "help (type to search)"},
+	{"q Esc", "back; on home, close"},
+}
+
+// MapKeys are the printable keys the map binds outside the filter: every
+// other printable key starts the filter.
+const MapKeys = "jkgGlhnNradeLJKq?:/"
+
+// ActionKeys are, per key, the actions that may carry it: the verb the
+// key means on every view.
+var ActionKeys = map[string][]string{
+	"e": {"ws.edit", "knowledge.edit"},
+	"d": {"agents.archive", "knowledge.archive"},
+	"a": {ActionSwitch},
+	"r": {ActionRename},
+}
+
+// KeyAllowed reports whether action id may carry key: "" always, else a
+// key of the map that means its verb.
+func KeyAllowed(key, id string) bool {
+	if key == "" {
+		return true
+	}
+	for _, a := range ActionKeys[key] {
+		if a == id {
+			return true
+		}
+	}
+	return false
+}
+
+// GoActions are the actions Enter runs on a row ("go there"), in the
+// order they are looked for.
+var GoActions = []string{"ws.open", "task.open", "agents.resume"}
+
+// GoAction is the action Enter runs among as.
+func GoAction(as []Action) (Action, bool) {
+	for _, id := range GoActions {
+		for _, a := range as {
+			if a.ID == id && a.Disabled == "" {
+				return a, true
+			}
+		}
+	}
+	return Action{}, false
+}
+
+// Jumps are the g-jumps: g then the key opens the screen.
+var Jumps = []struct {
+	Key    rune
+	Screen ScreenID
+}{
+	{'d', ScreenDoctor}, {'h', ScreenHistory}, {'t', ScreenTasks}, {'k', ScreenKnowledge},
+	{'c', ScreenConfig}, {'s', ScreenSettings}, {'o', ScreenHost}, {'w', ScreenWorkspaces},
+}
+
+// JumpTo is the screen g key opens.
+func JumpTo(key rune) (ScreenID, bool) {
+	for _, j := range Jumps {
+		if j.Key == key {
+			return j.Screen, true
+		}
+	}
+	return "", false
+}
+
+// JumpKey is the g-jump of screen id ("" for none).
+func JumpKey(id ScreenID) string {
+	for _, j := range Jumps {
+		if j.Screen == id {
+			return "g " + string(j.Key)
+		}
+	}
+	return ""
+}
+
+// NewTools are the tools n asks for: the key after n, mirroring the
+// owner's M-u, M-c and M-i.
+var NewTools = []struct {
+	Key   rune
+	Tools []string
+}{{'u', []string{"claude"}}, {'c', []string{"codex"}}, {'i', []string{"agy", "antigravity"}}}
+
+// NewTool is the tool of key among the tools there are ("" when none).
+func NewTool(key rune, tools []string) string {
+	for _, nt := range NewTools {
+		if nt.Key != key {
+			continue
+		}
+		for _, t := range nt.Tools {
+			for _, have := range tools {
+				if have == t {
+					return t
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// Action ids of the home view.
+const (
+	ActionRename  = "agents.name"
+	ActionNewConv = "agents.new"
+	ActionNote    = "note.open"
+)
+
+// RenameAction renames conversation id: a form asks for the name.
+func RenameAction(id string) Action {
+	return Action{ID: ActionRename, Label: "Rename conversation", Key: "r", Argv: withArg([]string{"agents", "name"}, id),
+		Mode: ModeRun, Web: ModeShow}
+}
+
+// NewConvAction starts a conversation of tool in project.
+func NewConvAction(project, tool string) Action {
+	return Action{ID: ActionNewConv, Label: "New " + tool + " conversation", Argv: []string{"agents", "new", tool, "--project=" + project, "--now"},
+		Mode: ModeRun, Web: ModeShow}
+}
+
+// ProjectActions are the actions of project id on the home view: go
+// there (Enter), edit its config (e), plan, apply.
+func ProjectActions(id string, changes int, known bool) []Action {
+	return []Action{openAction(id), editAction(id), planAction(id), applyAction(id, changes, known)}
+}
+
+// ConvActions are the actions of a home conversation: resume (Enter, it
+// jumps to a live pane), rename (r), switch account (a, when its tool
+// has accounts), archive (d).
+func ConvActions(c HomeConv) []Action {
+	as := []Action{resumeAction(c.ID), RenameAction(c.ID)}
+	if c.Accounts {
+		as = append(as, switchAction(c.ID))
+	}
+	return append(as, archiveAction(c.ID))
+}
+
+// Confirms reports an action that asks y/N before it runs from a key or
+// the palette: what the web confirms and runs in the background, but
+// not a "go there".
+func Confirms(a Action) bool {
+	if a.Mode != ModeRun || a.Web != ModeConfirm {
+		return false
+	}
+	for _, id := range GoActions {
+		if a.ID == id {
+			return false
+		}
+	}
+	return true
+}
+
+// ConfirmAsk is the question before a run: "Archive conversation? cairn
+// agents archive 01… [y/N]".
+func ConfirmAsk(a Action) string { return a.Label + "? " + a.Command() + "  [y/N]" }
+
+// PaletteLabel is an action as the palette lists it: "verb object".
+func PaletteLabel(a Action, object string) string {
+	l := a.Label
+	if l != "" {
+		l = strings.ToLower(l[:1]) + l[1:]
+	}
+	if object == "" {
+		return l
+	}
+	return l + " · " + object
+}
+
+// PaletteAction is an action the palette offers on every view, with the
+// object its label names.
+type PaletteAction struct {
+	Action
+	Object string
+}
+
+// GlobalActions are the palette's actions that need no selection: bring
+// every project up, start a task, apply the agent config and the host
+// settings, adopt agent config made by hand.
+func GlobalActions() []PaletteAction {
+	return []PaletteAction{
+		{upAction(), ""},
+		{newTaskAction(), ""},
+		{configApplyAction(""), "agent config"},
+		{configAdoptAction(), "agent config"},
+		{hostApplyAction(), "host settings"},
+	}
+}

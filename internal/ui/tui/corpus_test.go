@@ -60,7 +60,7 @@ func TestCorpusTUIFrames(t *testing.T) {
 	fx := viewtest.NewFixture(t, viewtest.Small)
 	src := fx.Source()
 	var seen strings.Builder
-	for _, id := range view.Screens {
+	for _, id := range append([]view.ScreenID{view.ScreenHome}, view.Screens...) {
 		for _, color := range []bool{true, false} {
 			m, c := open(t, src, id, color)
 			name := fmt.Sprintf("%s color=%v", id, color)
@@ -72,9 +72,9 @@ func TestCorpusTUIFrames(t *testing.T) {
 				}
 			}
 			drawAll("list")
-			press(t, m, c, term.Key{Code: term.KeyRune, Rune: 'r'})
+			press(t, m, c, key(term.KeyCtrlL))
 			drawAll("refreshed")
-			press(t, m, c, key(term.KeyEnter))
+			press(t, m, c, term.Key{Code: term.KeyRune, Rune: 'l'})
 			for i := range 16 {
 				drawAll(fmt.Sprintf("detail %d", i))
 				if id == view.ScreenWorkspaces {
@@ -86,13 +86,13 @@ func TestCorpusTUIFrames(t *testing.T) {
 				drawAll(fmt.Sprintf("detail %d scrolled", i))
 				press(t, m, c, key(term.KeyDown))
 			}
-			press(t, m, c, key(term.KeyEsc))
+			press(t, m, c, term.Key{Code: term.KeyRune, Rune: 'h'})
 			for i := range 4 {
-				press(t, m, c, term.Key{Code: term.KeyRune, Rune: ']'}, term.Key{Code: term.KeyRune, Rune: 'r'})
+				press(t, m, c, key(term.KeyTab), key(term.KeyCtrlL))
 				drawAll(fmt.Sprintf("tab %d", i))
-				press(t, m, c, key(term.KeyEnter))
+				press(t, m, c, term.Key{Code: term.KeyRune, Rune: 'l'})
 				drawAll(fmt.Sprintf("tab %d detail", i))
-				press(t, m, c, key(term.KeyEsc))
+				press(t, m, c, term.Key{Code: term.KeyRune, Rune: 'h'})
 			}
 			press(t, m, c, term.Key{Code: term.KeyRune, Rune: '?'})
 			drawAll("help")

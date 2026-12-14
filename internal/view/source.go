@@ -64,6 +64,13 @@ type Source interface {
 	// Doctor runs the probes of scope: only when asked (Params.Fetch).
 	Doctor(ctx context.Context, scope string) ([]DoctorResult, error)
 	Settings(ctx context.Context) ([]SettingJSON, error)
+	// GitStatus is the short git status of dir (read-only git; a dir that
+	// is no repository has none).
+	GitStatus(ctx context.Context, dir string) (GitInfo, error)
+	// Cockpit is project p's DevLog cockpit note (none: no Path).
+	Cockpit(ctx context.Context, p workspace.Project) (Cockpit, error)
+	// Daily is today's DevLog daily (none: not Found).
+	Daily(ctx context.Context) (Daily, error)
 	Now() time.Time
 }
 

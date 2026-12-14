@@ -89,13 +89,13 @@ func TestWorkspaceActionsArgvAndModes(t *testing.T) {
 		mode, web    view.Mode
 		preview      string
 	}{
-		{"ws.up", "u", "cairn up", view.ModeRun, view.ModeConfirm, "plan --json"},
-		{"ws.plan", "p", "cairn plan api", view.ModeRead, view.ModeRead, ""},
-		{"ws.apply", "a", "cairn apply api", view.ModeRun, view.ModeConfirm, "plan api --json"},
-		{"ws.open", "o", "cairn open api", view.ModeExec, view.ModeShow, ""},
+		{"ws.up", "", "cairn up", view.ModeRun, view.ModeConfirm, "plan --json"},
+		{"ws.plan", "", "cairn plan api", view.ModeRead, view.ModeRead, ""},
+		{"ws.apply", "", "cairn apply api", view.ModeRun, view.ModeConfirm, "plan api --json"},
+		{"ws.open", "", "cairn open api", view.ModeExec, view.ModeShow, ""},
 		{"ws.edit", "e", "cairn project edit api", view.ModeHandoff, view.ModeShow, ""},
-		{"ws.adopt", "A", "cairn adopt scratch", view.ModeHandoff, view.ModeShow, ""},
-		{"ws.capture", "C", "cairn capture scratch", view.ModeRun, view.ModeRead, ""},
+		{"ws.adopt", "", "cairn adopt scratch", view.ModeHandoff, view.ModeShow, ""},
+		{"ws.capture", "", "cairn capture scratch", view.ModeRun, view.ModeRead, ""},
 	}
 	for _, w := range want {
 		a, ok := actionByID(all, w.id)
@@ -303,7 +303,7 @@ func TestWorkspacesHandMadeDrift(t *testing.T) {
 	for _, as := range [][]view.Action{s.Rows[0].Actions, s.Panels[0].Rows[0].Actions, s.Detail.Actions} {
 		a, ok := actionByID(as, "ws.keep")
 		if !ok || a.Command() != "cairn capture api --write" || a.Mode != view.ModeHandoff || a.Web != view.ModeConfirm ||
-			strings.Join(a.Preview, " ") != "capture api" || a.Key != "c" {
+			strings.Join(a.Preview, " ") != "capture api" || a.Key != "" {
 			t.Fatalf("keep action %+v in %+v", a, as)
 		}
 	}

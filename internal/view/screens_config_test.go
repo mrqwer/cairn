@@ -61,7 +61,7 @@ func hubFixture() view.HubState {
 func TestTrustActionWebShowWithPreview(t *testing.T) {
 	s := load(t, &viewtest.Fake{HubData: hubFixture()}, view.ScreenConfig, view.Params{ID: "mcp.srv"})
 	a, ok := actionByID(s.Rows[0].Actions, "config.trust")
-	if !ok || a.Key != "T" || a.Command() != "cairn config trust mcp.srv" || a.Mode != view.ModeHandoff || a.Web != view.ModeShow ||
+	if !ok || a.Key != "" || a.Command() != "cairn config trust mcp.srv" || a.Mode != view.ModeHandoff || a.Web != view.ModeShow ||
 		strings.Join(a.Preview, " ") != "config trust mcp.srv --preview --json" {
 		t.Fatalf("trust %+v %v", a, ok)
 	}
@@ -72,11 +72,11 @@ func TestTrustActionWebShowWithPreview(t *testing.T) {
 		t.Fatalf("an untrusted item offers untrust: %+v", s.Rows[0].Actions)
 	}
 	d, ok := actionByID(s.Rows[0].Actions, "config.diff")
-	if !ok || d.Command() != "cairn config diff mcp.srv" || d.Mode != view.ModeRead || d.Web != view.ModeRead || d.Key != "d" {
+	if !ok || d.Command() != "cairn config diff mcp.srv" || d.Mode != view.ModeRead || d.Web != view.ModeRead || d.Key != "" {
 		t.Fatalf("diff %+v", d)
 	}
 	ad, ok := actionByID(s.Actions, "config.adopt")
-	if !ok || ad.Command() != "cairn config adopt" || ad.Mode != view.ModeHandoff || ad.Web != view.ModeShow || ad.Key != "A" {
+	if !ok || ad.Command() != "cairn config adopt" || ad.Mode != view.ModeHandoff || ad.Web != view.ModeShow || ad.Key != "" {
 		t.Fatalf("adopt %+v", ad)
 	}
 	// Detail: per rendering the target, ownership, trusted, the diff, the fix.
@@ -105,7 +105,7 @@ func TestTrustActionWebShowWithPreview(t *testing.T) {
 	h.Report.Items[0].Renderings[0].Trusted, h.Report.Items[0].Renderings[0].State = true, "pending"
 	s = load(t, &viewtest.Fake{HubData: h}, view.ScreenConfig, view.Params{})
 	u, ok := actionByID(s.Rows[0].Actions, "config.untrust")
-	if !ok || u.Command() != "cairn config untrust mcp.srv" || u.Mode != view.ModeRun || u.Web != view.ModeConfirm || u.Key != "x" {
+	if !ok || u.Command() != "cairn config untrust mcp.srv" || u.Mode != view.ModeRun || u.Web != view.ModeConfirm || u.Key != "" {
 		t.Fatalf("untrust %+v %v", u, ok)
 	}
 }
@@ -113,7 +113,7 @@ func TestTrustActionWebShowWithPreview(t *testing.T) {
 func TestConfigApplyWebConfirmHasYes(t *testing.T) {
 	s := load(t, &viewtest.Fake{HubData: hubFixture()}, view.ScreenConfig, view.Params{})
 	a, ok := actionByID(s.Rows[0].Actions, "config.apply")
-	if !ok || a.Key != "a" || a.Mode != view.ModeHandoff || a.Web != view.ModeConfirm {
+	if !ok || a.Key != "" || a.Mode != view.ModeHandoff || a.Web != view.ModeConfirm {
 		t.Fatalf("apply %+v", a)
 	}
 	if a.Command() != "cairn config apply --item mcp.srv" || strings.Join(a.Preview, " ") != "config diff mcp.srv --json" {

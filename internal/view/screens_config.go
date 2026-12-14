@@ -46,31 +46,31 @@ func toneRank(t Tone) int {
 // ref), which never starts with "-".
 
 func configDiffAction(item string) Action {
-	return Action{ID: "config.diff", Label: "Diff", Key: "d", Argv: withArg([]string{"config", "diff"}, item), Mode: ModeRead, Web: ModeRead}
+	return Action{ID: "config.diff", Label: "Diff", Key: "", Argv: withArg([]string{"config", "diff"}, item), Mode: ModeRead, Web: ModeRead}
 }
 
 // configApplyAction applies item, or every item when item is "".
 func configApplyAction(item string) Action {
 	if item == "" {
-		return Action{ID: "config.apply", Label: "Apply", Key: "a", Argv: []string{"config", "apply"},
+		return Action{ID: "config.apply", Label: "Apply", Key: "", Argv: []string{"config", "apply"},
 			Mode: ModeHandoff, Web: ModeConfirm, Preview: []string{"config", "diff", "--json"}, Yes: true}
 	}
-	return Action{ID: "config.apply", Label: "Apply", Key: "a", Argv: []string{"config", "apply", "--item", item},
+	return Action{ID: "config.apply", Label: "Apply", Key: "", Argv: []string{"config", "apply", "--item", item},
 		Mode: ModeHandoff, Web: ModeConfirm, Preview: argThen([]string{"config", "diff"}, item, "--json"), Yes: true}
 }
 
 func configTrustAction(item string) Action {
-	return Action{ID: "config.trust", Label: "Trust", Key: "T", Argv: withArg([]string{"config", "trust"}, item),
+	return Action{ID: "config.trust", Label: "Trust", Key: "", Argv: withArg([]string{"config", "trust"}, item),
 		Mode: ModeHandoff, Web: ModeShow, Preview: argThen([]string{"config", "trust"}, item, "--preview", "--json")}
 }
 
 func configUntrustAction(item string) Action {
-	return Action{ID: "config.untrust", Label: "Untrust", Key: "x", Argv: withArg([]string{"config", "untrust"}, item),
+	return Action{ID: "config.untrust", Label: "Untrust", Key: "", Argv: withArg([]string{"config", "untrust"}, item),
 		Mode: ModeRun, Web: ModeConfirm}
 }
 
 func configAdoptAction() Action {
-	return Action{ID: "config.adopt", Label: "Adopt", Key: "A", Argv: []string{"config", "adopt"}, Mode: ModeHandoff, Web: ModeShow}
+	return Action{ID: "config.adopt", Label: "Adopt", Key: "", Argv: []string{"config", "adopt"}, Mode: ModeHandoff, Web: ModeShow}
 }
 
 // itemActions are the keys of item it: diff and apply always, trust when a

@@ -89,13 +89,13 @@ func TestTaskActionsArgvAndModes(t *testing.T) {
 		id, key, cmd string
 		mode, web    view.Mode
 	}{
-		{"task.new", "n", "cairn task new", view.ModeHandoff, view.ModeConfirm},
-		{"task.open", "o", "cairn task open fix-login", view.ModeExec, view.ModeShow},
-		{"agents.resume", "R", "cairn agents resume 01C1", view.ModeRun, view.ModeConfirm},
-		{"task.review", "v", "cairn task review fix-login", view.ModeHandoff, view.ModeShow},
-		{"task.finish", "f", "cairn task finish fix-login", view.ModeHandoff, view.ModeConfirm},
-		{"task.record", "w", "cairn task record fix-login --edit", view.ModeHandoff, view.ModeShow},
-		{"agents.archive", "x", "cairn agents archive 01C1", view.ModeRun, view.ModeConfirm},
+		{"task.new", "", "cairn task new", view.ModeHandoff, view.ModeConfirm},
+		{"task.open", "", "cairn task open fix-login", view.ModeExec, view.ModeShow},
+		{"agents.resume", "", "cairn agents resume 01C1", view.ModeRun, view.ModeConfirm},
+		{"task.review", "", "cairn task review fix-login", view.ModeHandoff, view.ModeShow},
+		{"task.finish", "", "cairn task finish fix-login", view.ModeHandoff, view.ModeConfirm},
+		{"task.record", "", "cairn task record fix-login --edit", view.ModeHandoff, view.ModeShow},
+		{"agents.archive", "d", "cairn agents archive 01C1", view.ModeRun, view.ModeConfirm},
 	}
 	for _, w := range want {
 		a, ok := actionByID(all, w.id)
@@ -249,7 +249,7 @@ func TestConversationsShowAccountAndSwitchKey(t *testing.T) {
 		t.Fatalf("tool cells %q %q", r.Cells, s.Rows[1].Cells)
 	}
 	a, ok := actionByID(r.Actions, view.ActionSwitch)
-	if !ok || a.Key != "A" || strings.Join(a.Argv, " ") != "agents switch "+r.ID || a.WithFlag("--account=x").Argv[3] != "--account=x" {
+	if !ok || a.Key != "a" || strings.Join(a.Argv, " ") != "agents switch "+r.ID || a.WithFlag("--account=x").Argv[3] != "--account=x" {
 		t.Fatalf("switch %+v", a)
 	}
 	for _, row := range s.Rows {

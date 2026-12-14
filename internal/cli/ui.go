@@ -54,14 +54,14 @@ func newUICmd() *cobra.Command {
 			return runUI(cmd, start, project)
 		},
 	}
-	cmd.Flags().StringVar(&screen, "screen", "", "screen to open on (workspaces, tasks, knowledge, config, host, history, doctor, settings)")
+	cmd.Flags().StringVar(&screen, "screen", "", "screen to open on (home, workspaces, tasks, knowledge, config, host, history, doctor, settings)")
 	cmd.Flags().StringVar(&project, "project", "", "open the Workspaces detail of this project")
 	cmd.Flags().BoolVar(&binding, "tmux-binding", false, "print the tmux.conf line that opens cairn ui in a popup, and exit")
 	return cmd
 }
 
-// runUI opens the TUI on start ("": Tasks when an agent waits, else
-// Workspaces), or on the Workspaces detail of project. The project is
+// runUI opens the TUI on start ("": the home view), or on the Workspaces
+// detail of project. The project is
 // checked first; then a terminal is required (not TERM=dumb).
 func runUI(cmd *cobra.Command, start view.ScreenID, project string) error {
 	e, err := viewEnv(cmd)

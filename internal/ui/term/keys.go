@@ -32,6 +32,12 @@ const (
 	KeyCtrlC
 	KeyCtrlZ
 	KeyCtrlL
+	KeyCtrlD
+	KeyCtrlU
+	KeyCtrlP
+	KeyCtrlN
+	KeyCtrlR
+	KeyCtrlSlash
 	KeyPaste
 )
 
@@ -310,6 +316,18 @@ func plainKey(b []byte) (Key, int, bool) {
 		return Key{Code: KeyCtrlZ}, 1, true
 	case 0x0c:
 		return Key{Code: KeyCtrlL}, 1, true
+	case 0x04:
+		return Key{Code: KeyCtrlD}, 1, true
+	case 0x15:
+		return Key{Code: KeyCtrlU}, 1, true
+	case 0x10:
+		return Key{Code: KeyCtrlP}, 1, true
+	case 0x0e:
+		return Key{Code: KeyCtrlN}, 1, true
+	case 0x12:
+		return Key{Code: KeyCtrlR}, 1, true
+	case 0x1f: // Ctrl-/ (and Ctrl-_) on most terminals
+		return Key{Code: KeyCtrlSlash}, 1, true
 	default:
 		if c < 0x20 {
 			return Key{}, 1, false

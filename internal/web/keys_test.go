@@ -113,7 +113,9 @@ func TestHelpListsWebKeysAndActionKeys(t *testing.T) {
 	if strings.Contains(help, "Tab") {
 		t.Errorf("help offers Tab, the browser's focus key:\n%s", help)
 	}
-	for _, key := range []string{"u", "R"} {
+	// The shared key map (view.KeyMap) keys a note's edit and archive.
+	_, body = l.get(t, "/knowledge/api%2Fpool.md")
+	for _, key := range []string{"e", "d"} {
 		if !strings.Contains(body, `<li data-action-key="`+key+`">`) {
 			t.Errorf("action %s has no key hook", key)
 		}

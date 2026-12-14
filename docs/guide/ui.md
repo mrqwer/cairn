@@ -1,52 +1,48 @@
 # Terminal UI and web dashboard guide
 
-Both surfaces are the CLI with a screen: every key and button runs a `cairn` command, and the
-footer (or the command block) shows which one. Nothing in them is missing from the CLI.
+Both surfaces are the CLI with a screen: every key and button runs a `cairn` command, and `?` or
+the palette shows which one. Nothing in them is missing from the CLI.
 
-| You want to | You do | What happens |
-|---|---|---|
-| See what needs you | `cairn` (or `prefix C` in tmux) | opens on Tasks if an agent waits, else Workspaces |
-| Act on it | select, press the key shown in the footer | footer shows `cairn task open fix-login`; it runs |
-| Something risky | `f` on a task | the UI hands the terminal to `cairn task finish …`; its own prompt asks |
-| Look around in a browser | `cairn web` | prints `http://127.0.0.1:<port>/?t=…`, opens `/?c=<one-time code>`; same screens |
-| Go back | `cairn undo` (`u` on History) | the last change is reverted, as in the CLI |
+## Terminal UI cheat sheet
 
-## Terminal UI
+`cairn` on a terminal (or `prefix C` in tmux) opens the home view; `cairn ui --screen S` opens
+another screen, `--project P` a project's detail. It needs 80×24. As a tmux popup:
+`cairn ui --tmux-binding` prints the line for your `tmux.conf` (cairn never edits it).
 
-`cairn` on a terminal opens it; `cairn ui [--screen S] [--project P]` picks the screen
-(`workspaces`, `tasks`, `knowledge`, `config`, `host`, `history`, `doctor`, `settings`). Without a
-terminal, `cairn` prints help as before. It needs at least 80×24.
+**Home** is one row per project: live/total windows, its newest 1–2 conversations (`●` waiting,
+`◐` working, `·` idle, `○` stopped, with their age), git branch (`*` = uncommitted changes) and the
+DevLog note. The top strip counts waiting and working agents, config drift, the doctor's verdict
+and today's MUST items (`today 2/3 MUST`, or `no daily → /day`). The preview below shows the
+note's `Сейчас` / `Следующий шаг`, git status and the last conversation; on a conversation, the
+end of its transcript. It refreshes by itself: records every second, tmux every 2 s, git and the
+DevLog every 15 s.
 
-As a tmux popup: `cairn ui --tmux-binding` prints the line to add to your `tmux.conf` (cairn never
-edits it):
+| Key | Does |
+|---|---|
+| `Enter` | go there: switch to the project's session (closes the popup), resume the conversation |
+| `j` `k` `↑` `↓`, `gg` `G`, `Ctrl-D` `Ctrl-U` | move; top / bottom; half a page |
+| `l` `→` / `h` `←` | expand a project into windows and conversations / collapse; open / close a detail |
+| any other letter, or `/` | filter (fuzzy; `Esc` clears) |
+| `n u` / `n c` / `n i` | new claude / codex / agy conversation in the project |
+| `N` | open the project's DevLog note in `$EDITOR` |
+| `r` · `a` · `d` | rename · switch account · archive (asks y/N; `cairn undo` brings it back) |
+| `e` | edit the project config (on Knowledge: the note) |
+| `:` or `Ctrl-P` | palette: every action as "verb object" with its `cairn` command on the right |
+| `g d` `h` `t` `k` `c` `s` `o` `w` | jump to Doctor, History, Tasks, Knowledge, agent Config, Settings, hOst, Workspaces |
+| `Tab` `Shift-Tab` | next / previous tab (Tasks: Tasks, Conversations, Usage; a project's windows) |
+| `J` `K` | scroll the preview or detail |
+| `Ctrl-/` | toggle the preview (on by default from 120 columns) |
+| `Ctrl-L` | refresh now; also what runs usage, staleness and the doctor probes |
+| `L` | command log: the last 200 commands with output and exit word (else a one-line toast) |
+| `?` | help; type to search it |
+| `q` `Esc` | back; on home, close. `Ctrl-C` quits (asks while a command runs) |
 
-```
-bind-key C display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui"
-```
-
-Keys (`?` lists them with the command behind each, on every screen):
-
-- `1`–`8` or `Tab`/`Shift-Tab` screens; `[` `]` tabs (Tasks: Tasks, Conversations, Usage).
-- `j` `k` `↑` `↓` move, `g` `G` top/bottom, `PgUp` `PgDn`; `Enter` detail, `Esc`/`h` back,
-  `J` `K` scroll the detail; `t` shows a project's TOML.
-- `/` filters the list (on Knowledge it runs `knowledge find`); `r` refreshes, and is what runs
-  usage, staleness and the doctor probes (never on a timer).
-- `L` the command log (the last 200 commands with their output and exit word); `q` or `Ctrl-C`
-  quits (asks first while a command runs; `Ctrl-C` then stops it after the current step).
-- Actions, shown in the footer for the selection: Workspaces `u` up, `p` plan, `a` apply, `o` open,
-  `e` edit, `A` adopt, `C` capture; Tasks `n` new, `o` open, `R` resume, `v` review, `f` finish, `w`
-  record, `x` archive; Knowledge `c` still true, `e` edit, `z` archive; Agent config `d` diff,
-  `a` apply, `T` trust, `x` untrust, `A` adopt; Host `a` apply; History `u` undo, `R` restore.
-
-Each action runs one of four ways:
-
-- **run**: in the background; the output goes to the command log (`up`, `apply`, `undo`, …).
-- **handoff**: the UI gives the terminal to the command and comes back when it ends. Anything that
-  asks (finish, trust, edit, host apply with `sudo`) asks in its own prompt, exactly as in a shell.
-- **exec**: `open` replaces the UI, so the popup closes and the client switches.
-- **show**: the command is printed for you to run (used where the surface cannot run it).
-
-The header names the tmux server when it is not the default (`--socket`, `CAIRN_TMUX_SOCKET`).
+The same keys mean the same thing on every screen; actions without a key are in the palette.
+An action runs one of four ways: **run** in the background (output in the log), **handoff** (the UI
+gives the terminal to the command, e.g. an editor or a `sudo` prompt, and comes back), **exec**
+(`open` replaces the UI, so the popup closes), or **show** (the command is printed for you to run).
+The strip names the tmux server when it is not the default (`--socket`, `CAIRN_TMUX_SOCKET`).
+`NO_COLOR` turns colour off; truecolour is used when `COLORTERM=truecolor`.
 
 ## Web dashboard
 

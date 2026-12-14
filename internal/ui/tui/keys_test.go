@@ -22,7 +22,7 @@ import (
 func selected(t *testing.T, b *term.Buffer) string {
 	t.Helper()
 	for _, l := range lines(b) {
-		if strings.HasPrefix(l, "▌") {
+		if strings.HasPrefix(strings.TrimPrefix(l, " "), "▌") {
 			return l
 		}
 	}
@@ -48,16 +48,16 @@ func lacks(t *testing.T, b *term.Buffer, words ...string) {
 	}
 }
 
-// navCurrent is the reversed nav entry of the frame's first row.
+// navCurrent is the screen the strip names ("Home" on the home view).
 func navCurrent(b *term.Buffer) string {
-	text, style := []rune(lines(b)[0]), []rune(strings.Split(b.StyleLayer(), "\n")[0])
-	var out []rune
-	for i, r := range text {
-		if i < len(style) && style[i] == 'r' {
-			out = append(out, r)
-		}
+	_, after, ok := strings.Cut(lines(b)[0], "› ")
+	if !ok {
+		return "Home"
 	}
-	return strings.TrimSpace(string(out))
+	for _, sep := range []string{"  ", " ·"} {
+		after, _, _ = strings.Cut(after, sep)
+	}
+	return strings.TrimSpace(after)
 }
 
 func manyProjects(n int) *viewtest.Fake {
@@ -76,7 +76,7 @@ func manyProjects(n int) *viewtest.Fake {
 func TestKeyNavigation(t *testing.T) {
 	m, c := open(t, dataFake(), view.ScreenWorkspaces, true)
 	b := frame(m, 120, 40)
-	if !strings.Contains(selected(t, b), "api") || navCurrent(b) != "1 Workspaces" {
+	if !strings.Contains(selected(t, b), "api") || navCurrent(b) != "Workspaces" {
 		t.Fatalf("start:\n%s", b.Text())
 	}
 	for _, step := range []struct {
@@ -88,7 +88,7 @@ func TestKeyNavigation(t *testing.T) {
 		{[]term.Key{key(term.KeyDown)}, "web"},
 		{[]term.Key{key(term.KeyUp)}, "api"},
 		{typed("G"), "scratch"},
-		{typed("g"), "api"},
+		{typed("gg"), "api"},
 		{[]term.Key{key(term.KeyEnd)}, "scratch"},
 		{[]term.Key{key(term.KeyHome)}, "api"},
 	} {
@@ -101,13 +101,13 @@ func TestKeyNavigation(t *testing.T) {
 		keys []term.Key
 		nav  string
 	}{
-		{typed("2"), "2 Tasks"},
-		{[]term.Key{key(term.KeyTab)}, "3 Knowledge"},
-		{[]term.Key{key(term.KeyBacktab)}, "2 Tasks"},
-		{[]term.Key{key(term.KeyBacktab), key(term.KeyBacktab)}, "8 Settings"},
-		{[]term.Key{key(term.KeyTab)}, "1 Workspaces"},
-		{typed("8"), "8 Settings"},
-		{typed("1"), "1 Workspaces"},
+		{typed("gt"), "Tasks"},
+		{typed("gk"), "Knowledge"},
+		{typed("q"), "Home"},
+		{typed("gs"), "Settings"},
+		{[]term.Key{key(term.KeyEsc)}, "Home"},
+		{typed("gd"), "Doctor"},
+		{typed("gw"), "Workspaces"},
 	} {
 		press(t, m, c, step.keys...)
 		if got := navCurrent(frame(m, 120, 40)); got != step.nav {
@@ -116,14 +116,14 @@ func TestKeyNavigation(t *testing.T) {
 	}
 
 	// Tabs, detail and back.
-	press(t, m, c, typed("2")...)
-	press(t, m, c, typed("]")...)
+	press(t, m, c, typed("gt")...)
+	press(t, m, c, key(term.KeyTab))
 	contains(t, frame(m, 120, 40), "NAME", "TOOL", "permission checks off")
-	press(t, m, c, typed("[")...)
+	press(t, m, c, key(term.KeyBacktab))
 	b = frame(m, 120, 40)
 	contains(t, b, "Fix login")
 	lacks(t, b, "TOOL")
-	e := m.Key(key(term.KeyEnter))
+	e := m.Key(typed("l")[0])
 	if len(e.Loads) != 1 || e.Loads[0].Screen != view.ScreenTasks || e.Loads[0].Params.ID != "01T1" {
 		t.Fatalf("enter loads %+v", e.Loads)
 	}
@@ -136,17 +136,21 @@ func TestKeyNavigation(t *testing.T) {
 	b = frame(m, 80, 24)
 	contains(t, b, "Docs pass")
 	lacks(t, b, "Changed files")
-	press(t, m, c, key(term.KeyEnter))
+	press(t, m, c, typed("l")...)
 	press(t, m, c, typed("h")...)
 	lacks(t, frame(m, 80, 24), "Changed files")
 
-	// L hides and shows the command log.
-	contains(t, frame(m, 120, 40), "Command log")
-	press(t, m, c, typed("L")...)
+	// L shows and hides the command log.
 	lacks(t, frame(m, 120, 40), "Command log")
 	press(t, m, c, typed("L")...)
 	contains(t, frame(m, 120, 40), "Command log")
+	press(t, m, c, typed("L")...)
+	lacks(t, frame(m, 120, 40), "Command log")
 
+	// q goes back home, and quits there.
+	if e := m.Key(typed("q")[0]); e.Quit || navCurrent(frame(m, 120, 40)) != "Home" {
+		t.Fatal("q on an admin screen does not go home")
+	}
 	if e := m.Key(typed("q")[0]); !e.Quit {
 		t.Fatal("q does not quit")
 	}
@@ -235,16 +239,21 @@ func TestHelpListsKeysAndCommands(t *testing.T) {
 	m, c := open(t, dataFake(), view.ScreenWorkspaces, true)
 	press(t, m, c, typed("?")...)
 	b := frame(m, 120, 40)
-	for _, k := range view.GlobalKeys {
+	for _, k := range view.KeyMap {
 		contains(t, b, k.Key, k.Label)
 	}
-	contains(t, b, "cairn up", "cairn plan api", "cairn apply api", "cairn open api", "cairn project edit api", "cairn status")
+	contains(t, b, "cairn project edit api")
 	press(t, m, c, key(term.KeyEsc))
 	lacks(t, frame(m, 120, 40), view.HelpTitle+" ")
 
 	k, kc := open(t, dataFake(), view.ScreenKnowledge, true)
 	press(t, k, kc, typed("?")...)
-	contains(t, frame(k, 120, 40), "cairn knowledge find <words> --json", "cairn knowledge confirm api/pool.md")
+	contains(t, frame(k, 120, 40), "cairn knowledge edit api/pool.md", "cairn knowledge archive api/pool.md")
+	// Typing searches the help.
+	press(t, k, kc, typed("palette")...)
+	b = frame(k, 120, 40)
+	contains(t, b, "command palette")
+	lacks(t, b, "half a page")
 }
 
 func TestTooSmallMessage(t *testing.T) {
@@ -298,7 +307,7 @@ func TestFrameWideNames(t *testing.T) {
 	for _, sz := range []size{{80, 24}, {120, 40}, {200, 50}} {
 		for _, id := range []view.ScreenID{view.ScreenWorkspaces, view.ScreenTasks, view.ScreenKnowledge} {
 			m, c := open(t, f, id, true)
-			press(t, m, c, key(term.KeyEnter))
+			press(t, m, c, typed("l")...)
 			for _, b := range []*term.Buffer{frame(m, sz.w, sz.h)} {
 				for i, l := range lines(b) {
 					if w := ui.Width(l); w != sz.w {
@@ -306,7 +315,7 @@ func TestFrameWideNames(t *testing.T) {
 					}
 				}
 			}
-			press(t, m, c, key(term.KeyEsc))
+			press(t, m, c, typed("h")...)
 			b := frame(m, sz.w, sz.h)
 			for i, l := range lines(b) {
 				if w := ui.Width(l); w != sz.w {
@@ -378,7 +387,7 @@ func TestFrameStripsHostileText(t *testing.T) {
 			Sections: []view.Section{{Title: hostile("t"), Code: true, Lines: []string{hostile("\tcode")}}}},
 		Empty: hostile("e")}
 	m.Loaded(req, s, nil, c.now())
-	m.SetNow(view.Now{Parts: []view.NowPart{{Text: hostile("now")}}})
+	m.SetInputs(view.NowInputs{Doctor: &view.DoctorVerdict{Word: hostile("now")}})
 	check("raw screen", frame(m, 120, 40))
 }
 
@@ -389,13 +398,13 @@ func TestStaleAsOf(t *testing.T) {
 	c.add(10 * time.Second)
 	f.At = c.now()
 	f.WSErr = errDenied
-	press(t, m, c, typed("r")...)
+	press(t, m, c, key(term.KeyCtrlL))
 	b := frame(m, 120, 40)
 	contains(t, b, "as of 12:04:31", "/src/api", "permission denied")
 
 	// A refresh that works again clears it.
 	f.WSErr = nil
-	press(t, m, c, typed("r")...)
+	press(t, m, c, key(term.KeyCtrlL))
 	lacks(t, frame(m, 120, 40), "as of", "permission denied")
 
 	// A load that ended with a Go error keeps the data as well.
@@ -483,7 +492,8 @@ func TestSlowLoadKeepsKeysResponsive(t *testing.T) {
 	}
 	start(m.Init())
 	drain(view.ScreenWorkspaces)
-	start(answered(typed("7")[0]))
+	answered(typed("g")[0])
+	start(answered(typed("d")[0]))
 	// The Doctor load is running (blocked in the source) before the keys
 	// that follow: with one CPU its goroutine may otherwise not have
 	// started by the final count.
@@ -497,10 +507,11 @@ func TestSlowLoadKeepsKeysResponsive(t *testing.T) {
 	c.add(200 * time.Millisecond)
 	contains(t, frame(m, 120, 40), "Loading Doctor…")
 	answered(typed("j")[0])
-	start(answered(typed("2")[0]))
+	answered(typed("g")[0])
+	start(answered(typed("t")[0]))
 	drain(view.ScreenTasks)
 	contains(t, frame(m, 120, 40), "Fix login")
-	if e := answered(typed("q")[0]); !e.Quit {
+	if e := answered(key(term.KeyCtrlC)); !e.Quit {
 		t.Fatal("q not answered with quit")
 	}
 	if f.Calls("Doctor") != 1 {
@@ -512,54 +523,63 @@ func TestActionsShowOnlyInU1(t *testing.T) {
 	f := dataFake()
 	m, c := open(t, f, view.ScreenWorkspaces, true)
 	before := f.Calls("Workspace")
-	for _, k := range []struct{ key, cmd string }{{"a", "cairn apply api"}, {"p", "cairn plan api"}, {"u", "cairn up"},
-		{"o", "cairn open api"}, {"e", "cairn project edit api"}} {
-		e := m.Key(typed(k.key)[0])
+	for _, k := range []struct {
+		keys []term.Key
+		cmd  string
+	}{{palette("apply api", false), "cairn apply api"}, {palette("plan api", false), "cairn plan api"},
+		{palette("run cairn up", false), "cairn up"}, {[]term.Key{key(term.KeyEnter)}, "cairn open api"},
+		{typed("e"), "cairn project edit api"}} {
+		var e tui.Effect
+		for _, kk := range k.keys {
+			e = m.Key(kk)
+		}
 		if e.Run != nil || e.Quit || len(e.Loads) != 0 {
-			t.Fatalf("%s: effect %+v", k.key, e)
+			t.Fatalf("%s: effect %+v", k.cmd, e)
 		}
 		b := frame(m, 120, 40)
 		if last := lines(b)[39]; !strings.Contains(last, "show: "+k.cmd) {
-			t.Fatalf("%s: footer %q", k.key, last)
+			t.Fatalf("%s: footer %q", k.cmd, last)
 		}
 		ls := m.LogLines()
 		if len(ls) == 0 || ls[len(ls)-1] != "show: "+k.cmd {
-			t.Fatalf("%s: log %q", k.key, ls)
+			t.Fatalf("%s: log %q", k.cmd, ls)
 		}
-		contains(t, b, "show: "+k.cmd)
 	}
 	// A disabled action says why, in the footer and the log.
 	press(t, m, c, typed("j")...)
 	n := len(m.LogLines())
-	m.Key(typed("a")[0])
+	press(t, m, c, palette("apply web", false)...)
 	contains(t, frame(m, 120, 40), "Nothing to do. tmux matches the config.")
 	if ls := m.LogLines(); len(ls) != n+1 || ls[n] != view.PlanEmpty {
 		t.Fatalf("disabled action log: %q", ls)
 	}
-	// Panel rows have their own keys.
+	// Panel rows have their own actions.
 	press(t, m, c, typed("G")...)
-	m.Key(typed("A")[0])
+	press(t, m, c, palette("adopt scratch", false)...)
 	contains(t, frame(m, 120, 40), "show: cairn adopt scratch")
 	if f.Calls("Workspace") != before {
 		t.Fatalf("an action key read the source: %d → %d", before, f.Calls("Workspace"))
 	}
-	// The footer goes back to the keys on the next key.
-	press(t, m, c, typed("g")...)
-	if last := lines(frame(m, 120, 40))[39]; strings.Contains(last, "show:") || !strings.Contains(last, "cairn apply api") {
+	// The footer goes back to the keys once the toast is old.
+	c.add(5 * time.Second)
+	m.Poll()
+	press(t, m, c, typed("gg")...)
+	if last := lines(frame(m, 120, 40))[39]; strings.Contains(last, "show:") || !strings.Contains(last, "open in terminal") {
 		t.Fatalf("footer %q", last)
 	}
 }
 
 func TestLogRingBounded(t *testing.T) {
-	m, _ := open(t, dataFake(), view.ScreenWorkspaces, true)
+	m, c := open(t, dataFake(), view.ScreenWorkspaces, true)
 	for range 250 {
-		m.Key(typed("p")[0])
+		press(t, m, c, palette("plan api", false)...)
 	}
 	if n := len(m.LogLines()); n != 200 {
 		t.Fatalf("log lines %d", n)
 	}
+	press(t, m, c, typed("L")...)
 	b := frame(m, 120, 40)
-	if got := strings.Count(b.Text(), "show: cairn plan api"); got != 7 { // six log lines and the footer
+	if got := strings.Count(b.Text(), "show: cairn plan api"); got != 7 { // the six log lines and the toast
 		t.Fatalf("log shows %d lines:\n%s", got, b.Text())
 	}
 }
@@ -568,7 +588,7 @@ func TestStartAtOnlyBeforeKeys(t *testing.T) {
 	c := &clock{t: t0}
 	m := tui.New(dataFake(), tui.Options{Now: c.now})
 	e := m.Init()
-	if len(e.Loads) != 1 || e.Loads[0].Screen != view.ScreenWorkspaces {
+	if len(e.Loads) != 1 || e.Loads[0].Screen != view.ScreenHome {
 		t.Fatalf("init %+v", e.Loads)
 	}
 	e = m.StartAt(view.ScreenTasks)
@@ -579,7 +599,7 @@ func TestStartAtOnlyBeforeKeys(t *testing.T) {
 	if e := m.StartAt(view.ScreenWorkspaces); len(e.Loads) != 0 {
 		t.Fatalf("start after a key %+v", e.Loads)
 	}
-	if navCurrent(frame(m, 120, 40)) != "2 Tasks" {
+	if navCurrent(frame(m, 120, 40)) != "Tasks" {
 		t.Fatal("screen moved under the user")
 	}
 }
@@ -656,7 +676,7 @@ func TestDoctorEnterJumpsOrShowsFix(t *testing.T) {
 	contains(t, frame(m, 120, 40), "show: add ~/go/bin to PATH")
 	press(t, m, c, typed("k")...)
 	press(t, m, c, key(term.KeyEnter))
-	if navCurrent(frame(m, 120, 40)) != "3 Knowledge" {
+	if navCurrent(frame(m, 120, 40)) != "Knowledge" {
 		t.Fatalf("doctor jump:\n%s", frame(m, 120, 40).Text())
 	}
 }
@@ -669,24 +689,24 @@ func TestRefreshSkipsOnDemandLoads(t *testing.T) {
 	if e := m.Refresh(view.ScreenWorkspaces); len(e.Loads) != 0 {
 		t.Fatalf("an unopened screen refreshed: %+v", e.Loads)
 	}
-	press(t, m, c, typed("1")...)
+	press(t, m, c, typed("gw")...)
 	if e := m.Refresh(view.ScreenWorkspaces); len(e.Loads) != 1 || e.Loads[0].Params.Fetch {
 		t.Fatalf("workspaces refresh %+v", e.Loads)
 	}
-	// r on Doctor runs the probes again.
-	press(t, m, c, typed("7")...)
-	e := m.Key(typed("r")[0])
+	// Ctrl-L on Doctor runs the probes again.
+	press(t, m, c, typed("gd")...)
+	e := m.Key(key(term.KeyCtrlL))
 	if len(e.Loads) != 1 || !e.Loads[0].Params.Fetch {
 		t.Fatalf("doctor r %+v", e.Loads)
 	}
 	// On the Usage tab r runs usage; entering the tab does not.
-	press(t, m, c, typed("2")...)
-	e = m.Key(typed("]")[0])
-	e = m.Key(typed("]")[0])
+	press(t, m, c, typed("gt")...)
+	e = m.Key(key(term.KeyTab))
+	e = m.Key(key(term.KeyTab))
 	if len(e.Loads) != 1 || e.Loads[0].Params.Tab != view.TabUsage || e.Loads[0].Params.Fetch {
 		t.Fatalf("usage tab %+v", e.Loads)
 	}
-	if e := m.Key(typed("r")[0]); len(e.Loads) != 1 || !e.Loads[0].Params.Fetch {
+	if e := m.Key(key(term.KeyCtrlL)); len(e.Loads) != 1 || !e.Loads[0].Params.Fetch {
 		t.Fatalf("usage r %+v", e.Loads)
 	}
 }
@@ -700,14 +720,14 @@ func TestProjectOptionOpensDetail(t *testing.T) {
 	}
 	run(t, m, c, e)
 	contains(t, frame(m, 80, 24), "Window editor", "Plan")
-	// ] moves between the project's windows.
-	press(t, m, c, typed("]")...)
+	// Tab moves between the project's windows.
+	press(t, m, c, key(term.KeyTab))
 	contains(t, frame(m, 80, 24), "Window logs")
 }
 
 func TestProjectDetailDrawsBoxes(t *testing.T) {
 	m, c := open(t, dataFake(), view.ScreenWorkspaces, true)
-	press(t, m, c, key(term.KeyEnter))
+	press(t, m, c, typed("l")...)
 	for _, sz := range []size{{80, 24}, {120, 40}, {200, 50}} {
 		b := frame(m, sz.w, sz.h)
 		if sz.h > 24 {
@@ -747,7 +767,7 @@ func TestProjectBoxesFallBackWhenNarrow(t *testing.T) {
 	}
 	f.WS.WS.Projects[0].Windows = []workspace.Window{w}
 	m, c := open(t, f, view.ScreenWorkspaces, true)
-	press(t, m, c, key(term.KeyEnter))
+	press(t, m, c, typed("l")...)
 	b := frame(m, 80, 24)
 	lacks(t, b, "┌")
 	contains(t, b, "panea  sh  not created · restart never")
@@ -755,7 +775,7 @@ func TestProjectBoxesFallBackWhenNarrow(t *testing.T) {
 
 func TestSplitListKeysMoveSelection(t *testing.T) {
 	m, c := open(t, dataFake(), view.ScreenWorkspaces, true)
-	press(t, m, c, key(term.KeyEnter))
+	press(t, m, c, typed("l")...)
 	frame(m, 120, 40)
 	e := m.Key(typed("j")[0])
 	if len(e.Loads) != 1 || e.Loads[0].Params.ID != "web" {
@@ -763,15 +783,15 @@ func TestSplitListKeysMoveSelection(t *testing.T) {
 	}
 	run(t, m, c, e)
 	b := frame(m, 120, 40)
-	if !strings.Contains(selected(t, b), "web") || !strings.Contains(lines(b)[4], "│ web") {
+	if !strings.Contains(selected(t, b), "web") || !strings.Contains(lines(b)[1], "│ web") {
 		t.Fatalf("detail did not follow:\n%s", b.Text())
 	}
 	// J and K scroll the detail; the selection stays.
-	press(t, m, c, typed("k")...)
-	frame(m, 120, 24) // a detail longer than its pane
+	press(t, m, c, typed("kL")...) // the log takes rows from the detail
+	frame(m, 120, 24)              // a detail longer than its pane
 	press(t, m, c, typed("JJJ")...)
 	b = frame(m, 120, 24)
-	if !strings.Contains(selected(t, b), "api") || strings.Contains(lines(b)[4], "│ api") {
+	if !strings.Contains(selected(t, b), "api") || strings.Contains(lines(b)[1], "│ api") {
 		t.Fatalf("J did not scroll the detail:\n%s", b.Text())
 	}
 	// Stacked, j scrolls the detail.
@@ -781,26 +801,11 @@ func TestSplitListKeysMoveSelection(t *testing.T) {
 	}
 }
 
-func TestNowLineLoadingBeforeSet(t *testing.T) {
-	c := &clock{t: t0}
-	m := tui.New(dataFake(), tui.Options{Start: view.ScreenSettings, Color: true, Now: c.now})
-	b := frame(m, 120, 40)
-	if l := lines(b)[1]; strings.TrimSpace(l) != view.NowLoading {
-		t.Fatalf("now %q", l)
-	}
-	if st := strings.Split(b.StyleLayer(), "\n")[1]; strings.ContainsAny(st, "gyRB") {
-		t.Fatalf("now style %q", st)
-	}
-	m.SetNow(view.Now{})
-	contains(t, frame(m, 120, 40), "all quiet")
-}
-
 func TestNoColourMeaningIsWords(t *testing.T) {
 	m, c := open(t, dataFake(), view.ScreenWorkspaces, false)
-	press(t, m, c, typed("j")...)
-	if l := lines(frame(m, 120, 40))[39]; !strings.Contains(l, "a Apply "+view.NotAvailable) {
-		t.Fatalf("disabled key without a mark: %q", l)
-	}
+	press(t, m, c, typed("j:apply web")...)
+	contains(t, frame(m, 120, 40), "("+view.PlanEmpty+")")
+	press(t, m, c, key(term.KeyEsc))
 	p, _ := open(t, partialFake(), view.ScreenWorkspaces, false)
 	contains(t, frame(p, 120, 40), "● warn  tmux not found")
 }
@@ -843,15 +848,11 @@ func TestFilterKeepsSpaces(t *testing.T) {
 	if last := lines(frame(m, 120, 40))[39]; !strings.Contains(last, "/de m") {
 		t.Fatalf("filter line %q", last)
 	}
-	press(t, m, c, key(term.KeyEnter))
-	b := frame(m, 120, 40)
-	contains(t, b, "api")
-	lacks(t, b, "dem ")
-	press(t, m, c, typed("/")...)
+	contains(t, frame(m, 120, 40), "/src/de m")
 	press(t, m, c, key(term.KeyEsc))
 	m.Key(typed("/")[0])
 	m.Key(term.Key{Code: term.KeyPaste, Paste: " x "})
-	if last := lines(frame(m, 120, 40))[39]; !strings.Contains(last, "/de m x ") {
+	if last := lines(frame(m, 120, 40))[39]; !strings.Contains(last, "/ x ") {
 		t.Fatalf("pasted filter line %q", last)
 	}
 }

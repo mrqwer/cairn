@@ -10,7 +10,7 @@ import (
 // hostApplyAction applies the host settings: it needs root, so sudo asks in
 // the real terminal (handoff) and the web only shows the command.
 func hostApplyAction() Action {
-	return Action{ID: "host.apply", Label: "Apply", Key: "a", Argv: []string{"host", "apply"}, Mode: ModeHandoff, Web: ModeShow}
+	return Action{ID: "host.apply", Label: "Apply", Key: "", Argv: []string{"host", "apply"}, Mode: ModeHandoff, Web: ModeShow}
 }
 
 // checkRow is a doctor check as a row: title and status word, the evidence

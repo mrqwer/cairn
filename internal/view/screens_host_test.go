@@ -27,7 +27,7 @@ func TestHostApplyHandoffWebShow(t *testing.T) {
 		{ID: "gpu.nvidia.units", Title: "NVIDIA services", Status: "warn", Evidence: "not enabled", Fix: "cairn host apply"}}}
 	s := load(t, f, view.ScreenHost, view.Params{Fetch: true})
 	a, ok := actionByID(s.Actions, "host.apply")
-	if !ok || a.Command() != "cairn host apply" || a.Mode != view.ModeHandoff || a.Web != view.ModeShow || a.Key != "a" || a.WebArgv() != nil {
+	if !ok || a.Command() != "cairn host apply" || a.Mode != view.ModeHandoff || a.Web != view.ModeShow || a.Key != "" || a.WebArgv() != nil {
 		t.Fatalf("host apply %+v", a)
 	}
 	if s.Detail == nil {

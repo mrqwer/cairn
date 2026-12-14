@@ -8,45 +8,75 @@ import (
 	"github.com/mrqwer/cairn/internal/view"
 )
 
-// Key handles one key press (spec §7 and the plan's Rulings) and returns
-// what the event loop must do. It never blocks and never reads the source.
+// Key handles one key press with the shared key map (spec ux-v2 §4) and
+// returns what the event loop must do. It never blocks and never reads
+// the source.
 func (m *Model) Key(k term.Key) Effect {
 	m.touched = true
 	m.footer, m.warn = "", false
 	if k.Code == term.KeyCtrlC {
 		return m.ctrlC()
 	}
+	esc := m.esc
+	m.esc = false
 	switch m.mode {
 	case modeFilter:
-		return m.filterKey(k)
+		return m.withTail(m.filterKey(k))
 	case modeHelp:
 		return m.helpKey(k)
 	case modeQuit:
 		return m.quitKey(k)
 	case modeForm:
 		return m.formKey(k)
+	case modePalette:
+		return m.paletteKey(k)
+	case modeConfirm:
+		return m.confirmKey(k)
+	}
+	if m.prefix != 0 {
+		pre := m.prefix
+		m.prefix = 0
+		return m.withTail(m.prefixKey(pre, k))
 	}
 	switch k.Code {
 	case term.KeyTab:
-		return m.enter((m.cur + 1) % len(view.Screens))
+		return m.tab(1)
 	case term.KeyBacktab:
-		return m.enter((m.cur + len(view.Screens) - 1) % len(view.Screens))
-	case term.KeyDown:
-		return m.move(1)
+		return m.tab(-1)
+	case term.KeyDown, term.KeyCtrlN:
+		return m.withTail(m.move(1))
 	case term.KeyUp:
-		return m.move(-1)
+		return m.withTail(m.move(-1))
 	case term.KeyHome:
-		return m.move(-1 << 30)
+		return m.withTail(m.move(-1 << 30))
 	case term.KeyEnd:
-		return m.move(1 << 30)
+		return m.withTail(m.move(1 << 30))
 	case term.KeyPgDn:
-		return m.pageBy(1)
+		return m.withTail(m.pageBy(1))
 	case term.KeyPgUp:
-		return m.pageBy(-1)
+		return m.withTail(m.pageBy(-1))
+	case term.KeyCtrlD:
+		return m.withTail(m.move(max(m.listH/2, 1)))
+	case term.KeyCtrlU:
+		return m.withTail(m.move(-max(m.listH/2, 1)))
+	case term.KeyRight:
+		return m.withTail(m.expand())
+	case term.KeyLeft:
+		return m.collapse()
 	case term.KeyEnter:
-		return m.openDetail()
+		return m.enterKey()
 	case term.KeyEsc:
-		return m.back()
+		return m.escKey(esc)
+	case term.KeyCtrlSlash:
+		m.togglePreview()
+		return m.withTail(Effect{})
+	case term.KeyCtrlP:
+		m.openPalette()
+	case term.KeyCtrlL:
+		return m.refresh()
+	case term.KeyPaste:
+		m.startFilter(k.Paste)
+		return m.withTail(Effect{})
 	case term.KeyRune:
 		if k.Alt {
 			return Effect{}
@@ -56,55 +86,103 @@ func (m *Model) Key(k term.Key) Effect {
 	return Effect{}
 }
 
+// withTail is e with the preview's transcript load when one is due.
+func (m *Model) withTail(e Effect) Effect {
+	e.Loads = append(e.Loads, m.tailReq()...)
+	return e
+}
+
 func (m *Model) runeKey(r rune) Effect {
-	switch {
-	case r >= '1' && r <= '8':
-		return m.enter(int(r - '1'))
-	}
 	switch r {
 	case 'q':
-		return m.quit()
+		return m.back(true)
 	case 'j':
-		return m.move(1)
+		return m.withTail(m.move(1))
 	case 'k':
-		return m.move(-1)
-	case 'g':
-		return m.move(-1 << 30)
+		return m.withTail(m.move(-1))
+	case 'g', 'n':
+		m.prefix = r
 	case 'G':
-		return m.move(1 << 30)
+		return m.withTail(m.move(1 << 30))
 	case 'J':
 		m.scroll(1)
 	case 'K':
 		m.scroll(-1)
+	case 'l':
+		return m.withTail(m.expand())
 	case 'h':
-		return m.back()
+		return m.collapse()
 	case '/':
-		m.mode = modeFilter
-		m.input = m.pane().filter
-		if m.id() == view.ScreenKnowledge {
-			m.input = m.pane().p.Query
-		}
+		m.startFilter("")
+	case ':':
+		m.openPalette()
 	case '?':
-		m.mode = modeHelp
+		m.mode, m.input, m.htop = modeHelp, "", 0
 	case 'L':
 		m.logOn = !m.logOn
-	case 'r':
-		p := m.pane()
-		p.p.Fetch = onDemand(m.id(), p.p.Tab)
-		return m.reload(m.id())
-	case '[':
-		return m.tab(-1)
-	case ']':
-		return m.tab(1)
+	case 'N':
+		return m.openNote()
+	case 'e', 'r', 'a', 'd':
+		return m.action(string(r))
 	default:
 		if string(r) == view.TOMLKey && m.projectDetail() {
 			m.pane().toml = !m.pane().toml
 			m.pane().dtop = 0
 			return Effect{}
 		}
-		return m.action(string(r))
+		if printable(r) && !isMapKey(r) {
+			m.startFilter(string(r))
+			return m.withTail(Effect{})
+		}
 	}
 	return Effect{}
+}
+
+// prefixKey completes g (top, or a jump) or n (the tool of a new
+// conversation).
+func (m *Model) prefixKey(pre rune, k term.Key) Effect {
+	if k.Code != term.KeyRune || k.Alt {
+		return Effect{}
+	}
+	if pre == 'g' {
+		if k.Rune == 'g' {
+			return m.move(-1 << 30)
+		}
+		if to, ok := view.JumpTo(k.Rune); ok {
+			return m.enter(to)
+		}
+		return Effect{}
+	}
+	tool := view.NewTool(k.Rune, m.o.Tools)
+	if tool == "" {
+		m.footer, m.warn = view.PrefixN, true
+		return Effect{}
+	}
+	hp, ok := m.selProject()
+	if !ok {
+		m.footer, m.warn = view.NoProject, true
+		return Effect{}
+	}
+	return m.run(view.NewConvAction(hp.ID, tool))
+}
+
+// prefixHint is the footer while g or n waits for its second key.
+func prefixHint(r rune) string {
+	if r == 'g' {
+		return view.PrefixG
+	}
+	return view.PrefixN
+}
+
+// startFilter opens the filter line with text typed so far.
+func (m *Model) startFilter(text string) {
+	p := m.pane()
+	m.mode = modeFilter
+	if m.id() == view.ScreenKnowledge && p.filter == "" {
+		p.filter = p.p.Query
+	}
+	p.filter += safeTitle(text)
+	p.sel, p.top = 0, 0
 }
 
 // viewKeys are the keys that change what the screen shows, not actions:
@@ -126,49 +204,154 @@ func (m *Model) projectDetail() bool {
 	return m.id() == view.ScreenWorkspaces && p.detail && p.p.ID != ""
 }
 
-// filterKey edits the filter line: Enter sets it (on Knowledge it runs
-// knowledge find), Esc leaves it as it was.
+// filterKey edits the filter as it is typed (fuzzy, live): Enter leaves
+// the line and goes there (on Knowledge it runs knowledge find), the
+// arrows move, Esc clears it.
 func (m *Model) filterKey(k term.Key) Effect {
+	p := m.pane()
 	switch k.Code {
 	case term.KeyEsc:
-		m.mode, m.input = modeNormal, ""
+		m.mode = modeNormal
+		if p.filter == "" && p.p.Query == "" {
+			return m.back(false)
+		}
+		p.filter, p.sel, p.top = "", 0, 0
+		m.esc = true
+		if m.id() == view.ScreenKnowledge && p.p.Query != "" {
+			p.p.Query = ""
+			return m.reload(m.id())
+		}
 	case term.KeyEnter:
 		m.mode = modeNormal
-		text := strings.TrimSpace(m.input)
-		m.input = ""
-		p := m.pane()
 		if m.id() == view.ScreenKnowledge {
+			text := strings.TrimSpace(p.filter)
+			p.filter = ""
 			p.p.Query, p.p.ID, p.detail, p.sel, p.top = text, "", false, 0, 0
 			return m.reload(m.id())
 		}
-		p.filter, p.sel, p.top = text, 0, 0
+		return m.enterKey()
+	case term.KeyDown, term.KeyCtrlN:
+		return m.move(1)
+	case term.KeyUp, term.KeyCtrlP:
+		return m.move(-1)
 	case term.KeyBackspace:
-		if rs := []rune(m.input); len(rs) > 0 {
-			m.input = string(rs[:len(rs)-1])
+		if rs := []rune(p.filter); len(rs) > 0 {
+			p.filter = string(rs[:len(rs)-1])
+			p.sel, p.top = 0, 0
 		}
 	case term.KeyPaste:
-		m.input += safeTitle(k.Paste)
+		p.filter += safeTitle(k.Paste)
+		p.sel, p.top = 0, 0
 	case term.KeyRune:
 		if !k.Alt {
-			m.input += safeTitle(string(k.Rune))
+			p.filter += safeTitle(string(k.Rune))
+			p.sel, p.top = 0, 0
 		}
 	}
 	return Effect{}
 }
 
+// helpKey searches the help (typed text filters its lines); Esc, Enter or
+// ? close it.
 func (m *Model) helpKey(k term.Key) Effect {
-	switch {
-	case k.Code == term.KeyRune && k.Rune == 'q':
-		m.mode, m.htop = modeNormal, 0
-		return m.quit()
-	case k.Code == term.KeyEsc, k.Code == term.KeyEnter, k.Code == term.KeyRune && (k.Rune == '?' || k.Rune == 'h'):
-		m.mode, m.htop = modeNormal, 0
-	case k.Code == term.KeyDown, k.Code == term.KeyRune && k.Rune == 'j':
+	switch k.Code {
+	case term.KeyEsc, term.KeyEnter:
+		m.mode, m.htop, m.input = modeNormal, 0, ""
+	case term.KeyDown, term.KeyCtrlN:
 		m.htop++
-	case k.Code == term.KeyUp, k.Code == term.KeyRune && k.Rune == 'k':
+	case term.KeyUp, term.KeyCtrlP:
 		m.htop = max(m.htop-1, 0)
+	case term.KeyBackspace:
+		if rs := []rune(m.input); len(rs) > 0 {
+			m.input = string(rs[:len(rs)-1])
+		}
+	case term.KeyRune:
+		if k.Rune == '?' && m.input == "" {
+			m.mode, m.htop = modeNormal, 0
+			return Effect{}
+		}
+		if !k.Alt {
+			m.input += safeTitle(string(k.Rune))
+			m.htop = 0
+		}
 	}
 	return Effect{}
+}
+
+// togglePreview is Ctrl-/: the preview (home) or the detail beside the
+// list (admin screens) on or off.
+func (m *Model) togglePreview() {
+	on := m.previewOn()
+	if m.id() != view.ScreenHome {
+		on = m.preview >= 0
+	}
+	if on {
+		m.preview = -1
+	} else {
+		m.preview = 1
+	}
+}
+
+// refresh is Ctrl-L: reload the screen now (with its on-demand loads).
+func (m *Model) refresh() Effect {
+	p := m.pane()
+	p.p.Fetch = onDemand(m.id(), p.p.Tab)
+	if m.id() == view.ScreenHome {
+		clear(m.tails)
+		clear(m.tailErr)
+	}
+	return m.withTail(m.reload(m.id()))
+}
+
+// expand is l / →: on home the project's tree, elsewhere the detail.
+func (m *Model) expand() Effect {
+	if m.id() == view.ScreenHome {
+		return m.homeToggle(true)
+	}
+	return m.openDetail()
+}
+
+// collapse is h / ←: on home the project's tree, elsewhere back.
+func (m *Model) collapse() Effect {
+	if m.id() == view.ScreenHome {
+		return m.homeToggle(false)
+	}
+	p := m.pane()
+	if p.detail {
+		return m.back(false)
+	}
+	return Effect{}
+}
+
+// enterKey is Enter: go there. On home the project opens (the client
+// switches and a popup closes) or the conversation resumes; on an admin
+// screen the row's go action runs, else its detail opens.
+func (m *Model) enterKey() Effect {
+	if m.id() == view.ScreenHome {
+		if it, ok := m.homeSel(); ok && it.kind == itemProject && m.home().Projects[it.p].State.Word == view.WordInvalid {
+			return Effect{}
+		}
+		if a, ok := view.GoAction(m.homeActions()); ok {
+			return m.run(a)
+		}
+		return Effect{}
+	}
+	if a, ok := view.GoAction(m.actions()); ok && !m.detailOpen() {
+		return m.run(a)
+	}
+	return m.openDetail()
+}
+
+// escKey is Esc: clear the filter (a second Esc closes), close the detail,
+// or go back to home; on home with nothing to clear it quits.
+func (m *Model) escKey(bool) Effect {
+	p := m.pane()
+	if p.filter != "" || p.p.Query != "" {
+		eff := m.back(false)
+		m.esc = true
+		return eff
+	}
+	return m.back(false)
 }
 
 // detailOpen reports whether the current screen shows its detail in place
@@ -182,6 +365,15 @@ func (m *Model) detailOpen() bool {
 // follows the new row. A detail that replaces the list scrolls instead.
 func (m *Model) move(d int) Effect {
 	p := m.pane()
+	if m.id() == view.ScreenHome {
+		n := len(m.homeItems())
+		old := p.sel
+		p.sel = min(max(p.sel+d, 0), max(n-1, 0))
+		if p.sel != old {
+			p.dtop = 0
+		}
+		return Effect{}
+	}
 	if m.detailOpen() && !m.split {
 		m.scroll(d)
 		return Effect{}
@@ -189,6 +381,10 @@ func (m *Model) move(d int) Effect {
 	n := len(m.items(p))
 	old := p.sel
 	p.sel = min(max(p.sel+d, 0), max(n-1, 0))
+	if p.s != nil && p.s.More && !p.pending && n > 0 && p.sel == n-1 && d > 0 {
+		p.p.More++ // the end of the list loads the next page
+		return m.reload(m.id())
+	}
 	if p.sel == old || !p.detail || !m.split || p.s == nil || p.p.ID == "" || p.sel >= len(m.rows(p)) {
 		return Effect{}
 	}
@@ -248,7 +444,7 @@ func (m *Model) openDetail() Effect {
 	row := items[p.sel]
 	if id == view.ScreenDoctor {
 		if to, ok := view.DoctorJump(row.ID); ok {
-			return m.enter(screenIndex(to))
+			return m.enter(to)
 		}
 		if fix := fixOf(p.s, row.ID); fix != "" {
 			m.show(fix)
@@ -281,8 +477,10 @@ func fixOf(s *view.Screen, id string) string {
 	return ""
 }
 
-// back is Esc/h: close the detail, else clear the filter (or search).
-func (m *Model) back() Effect {
+// back is q (quit true) or Esc: close the detail, clear the filter or
+// search (Esc only), else leave the admin screen for home; on home q and
+// an Esc with nothing to clear quit.
+func (m *Model) back(quit bool) Effect {
 	p := m.pane()
 	switch {
 	case p.detail:
@@ -295,13 +493,16 @@ func (m *Model) back() Effect {
 			p.p.Tab = ""
 		}
 		return m.reload(m.id())
-	case p.filter != "":
+	case !quit && p.filter != "":
 		p.filter, p.sel, p.top = "", 0, 0
-	case p.p.Query != "":
+		return Effect{}
+	case !quit && p.p.Query != "":
 		p.p.Query, p.sel, p.top = "", 0, 0
 		return m.reload(m.id())
+	case m.id() != view.ScreenHome:
+		return m.enter(view.ScreenHome)
 	}
-	return Effect{}
+	return m.quit()
 }
 
 // tab moves to the previous (-1) or next tab: the window tabs of an open
@@ -345,6 +546,9 @@ func (m *Model) tab(d int) Effect {
 // actions are the keys offered now: the open detail's (else the selected
 // row's), then the screen's own.
 func (m *Model) actions() []view.Action {
+	if m.id() == view.ScreenHome {
+		return m.homeActions()
+	}
 	p := m.pane()
 	if p.s == nil {
 		return nil
@@ -373,30 +577,67 @@ func hasKey(as []view.Action, key string) bool {
 	return false
 }
 
-// action is an action key: a disabled one says why (footer and log); without a runner (U1)
-// it shows the command in the footer and the log and runs nothing
-// (Rulings), else it runs (runAction). With more rows to load, n loads
-// them.
+// action is a key of the shared map that names a verb (e, d, a, r): the
+// selection's action that carries it runs (run); without one the footer
+// says what the key needs.
 func (m *Model) action(key string) Effect {
 	for _, a := range m.actions() {
-		if a.Key != key {
-			continue
+		if a.Key == key {
+			return m.run(a)
 		}
-		if a.Disabled != "" {
-			m.footer, m.warn = ui.SafeLine(a.Disabled), true
-			m.log.Add(m.footer)
-			return Effect{}
-		}
-		if m.o.Runner == nil {
-			m.show(a.Command())
-			return Effect{}
-		}
-		return m.runAction(a)
 	}
-	p := m.pane()
-	if key == view.MoreKey && p.s != nil && p.s.More {
-		p.p.More++
-		return m.reload(m.id())
+	switch key {
+	case "r", "a", "d":
+		m.footer, m.warn = view.NoConversation, true
+	case "e":
+		m.footer, m.warn = view.NoProject, true
+	}
+	return Effect{}
+}
+
+// run runs a from a key, Enter or the palette: a disabled one says why
+// (footer and log); without a runner (U1) it shows the command and runs
+// nothing (Rulings); one that changes things in the background asks y/N
+// first; else it runs (runAction).
+func (m *Model) run(a view.Action) Effect {
+	if a.Disabled != "" {
+		m.footer, m.warn = ui.SafeLine(a.Disabled), true
+		m.note(m.footer)
+		return Effect{}
+	}
+	if m.o.Runner == nil {
+		m.show(a.Command())
+		return Effect{}
+	}
+	if m.job == nil && view.Confirms(a) {
+		m.confirm, m.mode = &a, modeConfirm
+		return Effect{}
+	}
+	return m.runAction(a)
+}
+
+// confirmKey answers the y/N question: y runs the action, anything else
+// drops it.
+func (m *Model) confirmKey(k term.Key) Effect {
+	a := m.confirm
+	m.confirm, m.mode = nil, modeNormal
+	if a != nil && k.Code == term.KeyRune && (k.Rune == 'y' || k.Rune == 'Y') {
+		return m.runAction(*a)
+	}
+	return Effect{}
+}
+
+// openNote is N: the selected project's DevLog note in the editor.
+func (m *Model) openNote() Effect {
+	hp, ok := m.selProject()
+	switch {
+	case !ok:
+		m.footer, m.warn = view.NoProject, true
+	case hp.Note == nil:
+		m.footer, m.warn = view.NoNote, true
+	default:
+		m.note("$ " + "$EDITOR " + hp.Note.Path)
+		return Effect{Edit: hp.Note.Path}
 	}
 	return Effect{}
 }
@@ -405,7 +646,7 @@ func (m *Model) action(key string) Effect {
 func (m *Model) show(cmd string) {
 	line := view.ShowPrefix + ui.SafeLine(cmd)
 	m.footer = line
-	m.log.Add(line)
+	m.note(line)
 }
 
 // rows are the screen's rows that pass the filter (any case, on the id,
@@ -429,14 +670,13 @@ func (m *Model) items(p *pane) []view.Row {
 }
 
 func filtered(rows []view.Row, f string) []view.Row {
-	f = strings.ToLower(f)
-	if f == "" {
+	if strings.TrimSpace(f) == "" {
 		return rows
 	}
 	var out []view.Row
 	for _, r := range rows {
-		hay := strings.ToLower(r.ID + "\x00" + strings.Join(r.Cells, "\x00") + "\x00" + r.Sub)
-		if strings.Contains(hay, f) {
+		hay := r.ID + "\x00" + strings.Join(r.Cells, "\x00") + "\x00" + r.Sub
+		if fuzzy(hay, f) {
 			out = append(out, r)
 		}
 	}

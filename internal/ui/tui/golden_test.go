@@ -41,7 +41,7 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 	t.Helper()
 	var src *viewtest.Fake
 	switch g.state {
-	case "data", "detail", "loading", "help", "log", "asof", "toml":
+	case "data", "detail", "loading", "help", "log", "asof", "toml", "palette", "filter", "preview", "nopreview":
 		src = dataFake()
 	case "empty":
 		src = emptyFake()
@@ -57,6 +57,9 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 		c.add(200 * time.Millisecond)
 		return m
 	}
+	if g.state == "partial" && g.screen == view.ScreenHome {
+		src.DailyErr, src.GitErr = errDenied, errDenied
+	}
 	if g.state == "partial" && (g.screen == view.ScreenDoctor || g.screen == view.ScreenSettings) {
 		c := &clock{t: t0}
 		m := newModel(src, c, g.screen, g.color)
@@ -69,19 +72,30 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 	}
 	m, c := open(t, src, g.screen, g.color)
 	switch g.state {
-	case "detail":
-		press(t, m, c, key(term.KeyEnter))
+	case "detail": // home: the first project's tree
+		press(t, m, c, typed("l")...)
+	case "preview": // home: a conversation's transcript below the list
+		press(t, m, c, typed("ljjj")...)
+		frame(m, g.sz.w, g.sz.h)
+		press(t, m, c, key(term.KeyCtrlSlash), key(term.KeyCtrlSlash))
+	case "nopreview":
+		press(t, m, c, key(term.KeyCtrlSlash))
 	case "toml":
-		press(t, m, c, key(term.KeyEnter))
+		press(t, m, c, typed("l")...)
 		press(t, m, c, typed("t")...)
 	case "help":
 		press(t, m, c, typed("?")...)
+	case "palette":
+		press(t, m, c, typed(":")...)
+	case "filter":
+		press(t, m, c, typed("we")...)
 	case "log":
-		press(t, m, c, typed("pujap")...)
+		press(t, m, c, palette("plan api", false)...)
+		press(t, m, c, typed("L")...)
 	case "asof":
 		c.add(10 * time.Second)
 		src.WSErr = errDenied
-		press(t, m, c, typed("r")...)
+		press(t, m, c, key(term.KeyCtrlL))
 	}
 	return m
 }
@@ -90,6 +104,13 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 // with the show: footer, as of after a failed refresh, the project's TOML
 // and the stacked detail.
 var extraStates = []goldenFrame{
+	{view.ScreenHome, "preview", size{120, 40}, true},
+	{view.ScreenHome, "nopreview", size{120, 40}, true},
+	{view.ScreenHome, "palette", size{120, 40}, true},
+	{view.ScreenHome, "filter", size{80, 24}, true},
+	{view.ScreenHome, "help", size{120, 40}, true},
+	{view.ScreenHome, "detail", size{80, 24}, true},
+	{view.ScreenHome, "detail", size{200, 50}, true},
 	{view.ScreenWorkspaces, "help", size{120, 40}, true},
 	{view.ScreenWorkspaces, "log", size{120, 40}, true},
 	{view.ScreenWorkspaces, "asof", size{120, 40}, true},
@@ -105,7 +126,7 @@ func goldenFrames() []goldenFrame {
 		g.color = false
 		out = append(out, g)
 	}
-	for _, id := range view.Screens {
+	for _, id := range append([]view.ScreenID{view.ScreenHome}, view.Screens...) {
 		for _, color := range []bool{true, false} {
 			for _, st := range []string{"data", "empty", "error", "partial", "loading", "detail"} {
 				out = append(out, goldenFrame{id, st, size{120, 40}, color})
@@ -164,7 +185,7 @@ func TestFrameGoldensComplete(t *testing.T) {
 // and the selection bar, and its style layer has only bold, reverse and
 // plain cells.
 func TestNoColorKeepsWordsAndBar(t *testing.T) {
-	for _, id := range view.Screens {
+	for _, id := range append([]view.ScreenID{view.ScreenHome}, view.Screens...) {
 		mc, _ := open(t, dataFake(), id, true)
 		mn, _ := open(t, dataFake(), id, false)
 		bc, bn := frame(mc, 120, 40), frame(mn, 120, 40)

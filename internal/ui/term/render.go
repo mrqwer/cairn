@@ -12,6 +12,37 @@ import (
 // false from {0,1,2,4,7}. Each redrawn row starts and ends with SGR 0. A
 // control rune found in a cell is drawn as a space.
 func Diff(prev, next *Buffer, color bool) []byte {
+	mode := NoColor
+	if color {
+		mode = ANSIColor
+	}
+	return DiffMode(prev, next, mode)
+}
+
+// ColorMode is how colours are written: none, the 16 ANSI colours (a
+// truecolor value as its fallback) or truecolor.
+type ColorMode int
+
+// Colour modes.
+const (
+	NoColor ColorMode = iota
+	ANSIColor
+	TrueColor
+)
+
+// DetectTrueColor reports a terminal that says it draws 24-bit colour
+// (COLORTERM truecolor or 24bit).
+func DetectTrueColor(getenv func(string) string) bool {
+	switch strings.ToLower(getenv("COLORTERM")) {
+	case "truecolor", "24bit":
+		return true
+	}
+	return false
+}
+
+// DiffMode is Diff with colours written as mode says: in TrueColor mode a
+// truecolor value is written as SGR 38;2 / 48;2, else as its fallback.
+func DiffMode(prev, next *Buffer, mode ColorMode) []byte {
 	full := prev == nil || prev.W != next.W || prev.H != next.H
 	var sb strings.Builder
 	if full {
@@ -31,7 +62,7 @@ func Diff(prev, next *Buffer, color bool) []byte {
 				continue
 			}
 			if c.Style != cur {
-				sb.WriteString(sgr(c.Style, color))
+				sb.WriteString(sgr(c.Style, mode))
 				cur = c.Style
 			}
 			r := c.Rune
@@ -60,7 +91,7 @@ func rowEqual(a, b []Cell) bool {
 }
 
 // sgr returns the escape that sets s from a reset state.
-func sgr(s Style, color bool) string {
+func sgr(s Style, mode ColorMode) string {
 	ps := []string{"0"}
 	if s.Bold {
 		ps = append(ps, "1")
@@ -74,20 +105,26 @@ func sgr(s Style, color bool) string {
 	if s.Reverse {
 		ps = append(ps, "7")
 	}
-	if color {
-		if p := colorParam(s.FG, 30, 90); p != "" {
+	if mode != NoColor {
+		if p := colorParam(s.FG, 30, 90, "38", mode); p != "" {
 			ps = append(ps, p)
 		}
-		if p := colorParam(s.BG, 40, 100); p != "" {
+		if p := colorParam(s.BG, 40, 100, "48", mode); p != "" {
 			ps = append(ps, p)
 		}
 	}
 	return "\x1b[" + strings.Join(ps, ";") + "m"
 }
 
-// colorParam maps c to its SGR parameter from the normal and bright bases;
-// Default is left out because SGR 0 already selects it.
-func colorParam(c Color, normal, bright int) string {
+// colorParam maps c to its SGR parameter from the normal and bright bases
+// (a truecolor value in TrueColor mode: ext;2;r;g;b); Default is left out
+// because SGR 0 already selects it.
+func colorParam(c Color, normal, bright int, ext string, mode ColorMode) string {
+	if c.IsRGB() && mode == TrueColor {
+		h := c.Hex()
+		return ext + ";2;" + strconv.Itoa(int(h>>16)) + ";" + strconv.Itoa(int(h>>8&0xff)) + ";" + strconv.Itoa(int(h&0xff))
+	}
+	c = c.ANSI()
 	switch {
 	case c >= Black && c <= White:
 		return strconv.Itoa(normal + int(c-Black))

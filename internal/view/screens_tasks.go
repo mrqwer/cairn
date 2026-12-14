@@ -85,23 +85,23 @@ const (
 )
 
 func switchAction(convID string) Action {
-	return Action{ID: ActionSwitch, Label: "Switch account", Key: "A", Argv: withArg([]string{"agents", "switch"}, convID), Mode: ModeRun, Web: ModeShow}
+	return Action{ID: ActionSwitch, Label: "Switch account", Key: "a", Argv: withArg([]string{"agents", "switch"}, convID), Mode: ModeRun, Web: ModeShow}
 }
 
 func newTaskAction() Action {
-	return Action{ID: ActionNewTask, Label: "New task", Key: "n", Argv: []string{"task", "new"}, Mode: ModeHandoff, Web: ModeConfirm}
+	return Action{ID: ActionNewTask, Label: "New task", Key: "", Argv: []string{"task", "new"}, Mode: ModeHandoff, Web: ModeConfirm}
 }
 
 func taskOpenAction(slug string) Action {
-	return Action{ID: "task.open", Label: "Open in terminal", Key: "o", Argv: withArg([]string{"task", "open"}, slug), Mode: ModeExec, Web: ModeShow}
+	return Action{ID: "task.open", Label: "Open in terminal", Key: "", Argv: withArg([]string{"task", "open"}, slug), Mode: ModeExec, Web: ModeShow}
 }
 
 func resumeAction(convID string) Action {
-	return Action{ID: "agents.resume", Label: "Resume conversation", Key: "R", Argv: withArg([]string{"agents", "resume"}, convID), Mode: ModeRun, Web: ModeConfirm}
+	return Action{ID: "agents.resume", Label: "Resume conversation", Key: "", Argv: withArg([]string{"agents", "resume"}, convID), Mode: ModeRun, Web: ModeConfirm}
 }
 
 func reviewAction(slug string) Action {
-	return Action{ID: "task.review", Label: "Review diff", Key: "v", Argv: withArg([]string{"task", "review"}, slug), Mode: ModeHandoff, Web: ModeShow}
+	return Action{ID: "task.review", Label: "Review diff", Key: "", Argv: withArg([]string{"task", "review"}, slug), Mode: ModeHandoff, Web: ModeShow}
 }
 
 // FinishModes are the flags one of which a finish needs (a form picks it:
@@ -109,16 +109,16 @@ func reviewAction(slug string) Action {
 var FinishModes = []string{"--merge", "--pr", "--abandon"}
 
 func finishAction(slug string) Action {
-	return Action{ID: ActionFinish, Label: "Finish", Key: "f", Argv: withArg([]string{"task", "finish"}, slug), Mode: ModeHandoff, Web: ModeConfirm,
+	return Action{ID: ActionFinish, Label: "Finish", Key: "", Argv: withArg([]string{"task", "finish"}, slug), Mode: ModeHandoff, Web: ModeConfirm,
 		Preview: argThen([]string{"task", "finish"}, slug, "--dry-run", "--json"), NotUndoable: true, Yes: true}
 }
 
 func recordAction(slug string) Action {
-	return Action{ID: "task.record", Label: "Write record", Key: "w", Argv: argThen([]string{"task", "record"}, slug, "--edit"), Mode: ModeHandoff, Web: ModeShow}
+	return Action{ID: "task.record", Label: "Write record", Key: "", Argv: argThen([]string{"task", "record"}, slug, "--edit"), Mode: ModeHandoff, Web: ModeShow}
 }
 
 func archiveAction(convID string) Action {
-	return Action{ID: "agents.archive", Label: "Archive conversation", Key: "x", Argv: withArg([]string{"agents", "archive"}, convID), Mode: ModeRun, Web: ModeConfirm}
+	return Action{ID: "agents.archive", Label: "Archive conversation", Key: "d", Argv: withArg([]string{"agents", "archive"}, convID), Mode: ModeRun, Web: ModeConfirm}
 }
 
 // convArchived reports an archived conversation.
@@ -134,7 +134,7 @@ func convActions(d TasksData, c conv.Conversation, st State) []Action {
 	}
 	out := []Action{r}
 	if !convArchived(d, c) {
-		out = append(out, archiveAction(c.ID))
+		out = append(out, RenameAction(c.ID), archiveAction(c.ID))
 	}
 	return out
 }
@@ -343,7 +343,7 @@ func conversationsTab(d TasksData, s Screen) Screen {
 		if c.Account != "" {
 			tool += "@" + c.Account
 		}
-		r := Row{ID: c.ID, Cells: []string{Safe(ConvTitle(c)), ui.SafeLine(tool), ui.SafeLine(c.Project), ui.SafeLine(tk), word},
+		r := Row{ID: c.ID, Cells: []string{Safe(ConvLabel(c)), ui.SafeLine(tool), ui.SafeLine(c.Project), ui.SafeLine(tk), word},
 			State: st, Actions: convActions(d, c, pill[c.Task])}
 		if d.AccountTools[c.Tool] {
 			r.Actions = append(r.Actions, switchAction(c.ID))

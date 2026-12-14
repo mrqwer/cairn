@@ -7,3 +7,6 @@ func SetFirstFrameHook(f func()) (restore func()) {
 	firstFrameHook = f
 	return func() { firstFrameHook = old }
 }
+
+// ScreenTail is the pseudo screen of a conversation preview's load.
+const ScreenTail = screenTail
