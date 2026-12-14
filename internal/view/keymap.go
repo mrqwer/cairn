@@ -4,8 +4,7 @@ import "strings"
 
 // The one key map of every view (spec ux-v2 §4). A screen's action may
 // carry a key only when the key means the same verb here (ActionKeys);
-// every other action is reached through the command palette, so typed
-// letters filter the list.
+// every other action is reached through the command palette. / filters.
 
 // KeyMap is the shared key map, in help order.
 var KeyMap = []KeyHelp{
@@ -13,7 +12,7 @@ var KeyMap = []KeyHelp{
 	{"j k ↓ ↑", "move"},
 	{"g g  G", "top / bottom"},
 	{"Ctrl-D Ctrl-U", "half a page down / up"},
-	{"type  /", "filter (fuzzy); Esc clears, a second Esc closes"},
+	{"/", "filter (fuzzy); Esc clears it, a second Esc closes"},
 	{"l → / h ←", "expand / collapse"},
 	{"Ctrl-/", "toggle the preview"},
 	{"n u / n c / n i", "new conversation: claude / codex / agy"},
@@ -32,8 +31,8 @@ var KeyMap = []KeyHelp{
 	{"q Esc", "back; on home, close"},
 }
 
-// MapKeys are the printable keys the map binds outside the filter: every
-// other printable key starts the filter.
+// MapKeys are the printable keys the map binds outside the filter (/
+// starts the filter; other letters do nothing there).
 const MapKeys = "jkgGlhnNradeLJKq?:/"
 
 // ActionKeys are, per key, the actions that may carry it: the verb the
@@ -141,6 +140,16 @@ func RenameAction(id string) Action {
 		Mode: ModeRun, Web: ModeShow}
 }
 
+// ActionAddProject is cairn project add: a form asks the id; the root is
+// the directory the UI runs in.
+const ActionAddProject = "project.add"
+
+// AddProjectAction adds a project rooted where the UI runs (the form
+// appends the id).
+func AddProjectAction() Action {
+	return Action{ID: ActionAddProject, Label: "Add project", Argv: []string{"project", "add"}, Mode: ModeRun, Web: ModeShow}
+}
+
 // NewConvAction starts a conversation of tool in project.
 func NewConvAction(project, tool string) Action {
 	return Action{ID: ActionNewConv, Label: "New " + tool + " conversation", Argv: []string{"agents", "new", tool, "--project=" + project, "--now"},
@@ -179,9 +188,30 @@ func Confirms(a Action) bool {
 	return true
 }
 
-// ConfirmAsk is the question before a run: "Archive conversation? cairn
-// agents archive 01… [y/N]".
-func ConfirmAsk(a Action) string { return a.Label + "? " + a.Command() + "  [y/N]" }
+// ConfirmAsk is the question before a run, naming what it acts on
+// (object: a conversation's label and project, a project's id) before
+// the command: "Archive conversation "login" (claude · api)? [y/N]  cairn
+// agents archive 01…".
+func ConfirmAsk(a Action, object string) string {
+	q := a.Label
+	if object != "" {
+		q += " " + object
+	}
+	return q + "?  [y/N]  " + a.Command()
+}
+
+// ConvObject is how a question names conversation c: its label in quotes,
+// then its tool and project ("unassigned" when it has none).
+func ConvObject(c HomeConv) string {
+	p := c.Project
+	if p == "" {
+		p = Unassigned
+	}
+	return "\"" + c.Label + "\" (" + c.Tool + " · " + p + ")"
+}
+
+// Unassigned names the home group of conversations without a project.
+const Unassigned = "unassigned"
 
 // PaletteLabel is an action as the palette lists it: "verb object".
 func PaletteLabel(a Action, object string) string {
@@ -202,11 +232,12 @@ type PaletteAction struct {
 	Object string
 }
 
-// GlobalActions are the palette's actions that need no selection: bring
-// every project up, start a task, apply the agent config and the host
-// settings, adopt agent config made by hand.
+// GlobalActions are the palette's actions that need no selection: add a
+// project, bring every project up, start a task, apply the agent config
+// and the host settings, adopt agent config made by hand.
 func GlobalActions() []PaletteAction {
 	return []PaletteAction{
+		{AddProjectAction(), ""},
 		{upAction(), ""},
 		{newTaskAction(), ""},
 		{configApplyAction(""), "agent config"},

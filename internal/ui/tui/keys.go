@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/mrqwer/cairn/internal/ui"
@@ -130,10 +131,6 @@ func (m *Model) runeKey(r rune) Effect {
 			m.pane().dtop = 0
 			return Effect{}
 		}
-		if printable(r) && !isMapKey(r) {
-			m.startFilter(string(r))
-			return m.withTail(Effect{})
-		}
 	}
 	return Effect{}
 }
@@ -163,7 +160,23 @@ func (m *Model) prefixKey(pre rune, k term.Key) Effect {
 		m.footer, m.warn = view.NoProject, true
 		return Effect{}
 	}
-	return m.run(view.NewConvAction(hp.ID, tool))
+	return m.goThere(view.NewConvAction(hp.ID, tool))
+}
+
+// goThere runs a; one that brings the client to a conversation (resume,
+// a new one: the command switches the tmux client) ends the UI in a popup
+// once its job succeeded. Full screen the UI keeps running and the job's
+// end refreshes it. Keys and the palette both come here.
+func (m *Model) goThere(a view.Action) Effect {
+	eff := m.run(a)
+	m.goQuit = m.o.Popup && eff.Run != nil && eff.Run.Mode == view.ModeRun && bringsClient(a)
+	return eff
+}
+
+// bringsClient reports an action whose command switches the tmux client
+// to a conversation.
+func bringsClient(a view.Action) bool {
+	return a.ID == view.ActionNewConv || a.ID == view.ActionResume
 }
 
 // prefixHint is the footer while g or n waits for its second key.
@@ -206,17 +219,18 @@ func (m *Model) projectDetail() bool {
 
 // filterKey edits the filter as it is typed (fuzzy, live): Enter leaves
 // the line and goes there (on Knowledge it runs knowledge find), the
-// arrows move, Esc clears it.
+// arrows move, Esc clears it and leaves filter mode (letters are keys
+// again; a second Esc closes).
 func (m *Model) filterKey(k term.Key) Effect {
 	p := m.pane()
 	switch k.Code {
 	case term.KeyEsc:
 		m.mode = modeNormal
+		m.esc = true
 		if p.filter == "" && p.p.Query == "" {
-			return m.back(false)
+			return Effect{}
 		}
 		p.filter, p.sel, p.top = "", 0, 0
-		m.esc = true
 		if m.id() == view.ScreenKnowledge && p.p.Query != "" {
 			p.p.Query = ""
 			return m.reload(m.id())
@@ -299,6 +313,7 @@ func (m *Model) refresh() Effect {
 	if m.id() == view.ScreenHome {
 		clear(m.tails)
 		clear(m.tailErr)
+		clear(m.tailStamp)
 	}
 	return m.withTail(m.reload(m.id()))
 }
@@ -328,16 +343,23 @@ func (m *Model) collapse() Effect {
 // screen the row's go action runs, else its detail opens.
 func (m *Model) enterKey() Effect {
 	if m.id() == view.ScreenHome {
-		if it, ok := m.homeSel(); ok && it.kind == itemProject && m.home().Projects[it.p].State.Word == view.WordInvalid {
+		it, ok := m.homeSel()
+		if !ok {
+			return Effect{}
+		}
+		if it.kind == itemGroup {
+			return m.homeToggle(!m.expanded[unassignedKey])
+		}
+		if hp, ok := m.projOf(it); ok && it.kind == itemProject && hp.State.Word == view.WordInvalid {
 			return Effect{}
 		}
 		if a, ok := view.GoAction(m.homeActions()); ok {
-			return m.run(a)
+			return m.goThere(a)
 		}
 		return Effect{}
 	}
 	if a, ok := view.GoAction(m.actions()); ok && !m.detailOpen() {
-		return m.run(a)
+		return m.goThere(a)
 	}
 	return m.openDetail()
 }
@@ -610,7 +632,7 @@ func (m *Model) run(a view.Action) Effect {
 		return Effect{}
 	}
 	if m.job == nil && view.Confirms(a) {
-		m.confirm, m.mode = &a, modeConfirm
+		m.confirm, m.confirmObj, m.mode = &a, m.confirmObject(a), modeConfirm
 		return Effect{}
 	}
 	return m.runAction(a)
@@ -625,6 +647,31 @@ func (m *Model) confirmKey(k term.Key) Effect {
 		return m.runAction(*a)
 	}
 	return Effect{}
+}
+
+// confirmObject is how the y/N question before a names what it acts on:
+// the selected conversation (label, tool, project) or project, or an
+// admin row's first cell, when a's command names it; else "".
+func (m *Model) confirmObject(a view.Action) string {
+	names := func(id string) bool { return id != "" && slices.Contains(a.Argv, id) }
+	if m.id() == view.ScreenHome {
+		it, ok := m.homeSel()
+		if !ok {
+			return ""
+		}
+		if it.kind == itemConv && names(it.c.ID) {
+			return view.ConvObject(it.c)
+		}
+		if hp, ok := m.projOf(it); ok && names(hp.ID) {
+			return hp.ID
+		}
+		return ""
+	}
+	p := m.pane()
+	if items := m.items(p); p.sel < len(items) && names(items[p.sel].ID) {
+		return m.selObject()
+	}
+	return ""
 }
 
 // openNote is N: the selected project's DevLog note in the editor.

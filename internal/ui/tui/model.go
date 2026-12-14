@@ -32,6 +32,13 @@ type Options struct {
 	Now     func() time.Time
 	Runner  Runner
 	Tools   []string
+	// Popup: the UI runs inside a tmux client (a popup or a pane), so a
+	// conversation's resume or start switches the client; the UI then
+	// ends once it succeeded, as Enter on a project does.
+	Popup bool
+	// Pick opens home in filter mode (cairn ui --pick, cairn open): typed
+	// letters filter until Esc.
+	Pick bool
 	// Edit opens path in the user's editor with the terminal handed over
 	// (N: the DevLog note); nil is the $VISUAL / $EDITOR of the process.
 	Edit func(path string, tty *os.File) error
@@ -137,20 +144,26 @@ type Model struct {
 	htop    int    // help scroll
 	split   bool   // the last frame drew the detail beside the list
 
-	prefix   rune            // g or n typed: the next key completes it
-	preview  int             // 0: by width (on from 120 columns), 1 on, -1 off
-	wide     bool            // the last frame was at least 120 columns
-	expanded map[string]bool // home projects shown as a tree
-	tails    map[string]*view.TailJSON
-	tailErr  map[string]string
-	pal      []palEntry // the palette's entries while it is open
-	psel     int
-	confirm  *view.Action // the action y runs
-	toast    string
-	toastAt  time.Time
-	esc      bool      // Esc cleared the filter: a second one closes
-	extrasAt time.Time // when the home's extras were last read
-	th       theme
+	prefix     rune            // g or n typed: the next key completes it
+	preview    int             // 0: by width (on from 120 columns), 1 on, -1 off
+	wide       bool            // the last frame was at least 120 columns
+	expanded   map[string]bool // home projects shown as a tree
+	tails      map[string]*view.TailJSON
+	tailErr    map[string]string
+	tailStamp  map[string]string // the transcript's stamp when its tail was read
+	tailBusy   map[string]bool   // a check of the transcript is out
+	tailAt     time.Time         // when the selected transcript was last checked
+	confirmObj string            // what the y/N question names
+	goQuit     bool              // the next job is a go-there: a success ends the UI (Popup)
+	done       bool              // a go-there job succeeded: the loop ends
+	pal        []palEntry        // the palette's entries while it is open
+	psel       int
+	confirm    *view.Action // the action y runs
+	toast      string
+	toastAt    time.Time
+	esc        bool      // Esc cleared the filter: a second one closes
+	extrasAt   time.Time // when the home's extras were last read
+	th         theme
 }
 
 // New is a model over src opening as o says.
@@ -159,7 +172,8 @@ func New(src view.Source, o Options) *Model {
 		o.Now = time.Now
 	}
 	m := &Model{src: src, o: o, panes: map[view.ScreenID]*pane{}, log: run.NewLog(logSize), listH: 10, detH: 10,
-		expanded: map[string]bool{}, tails: map[string]*view.TailJSON{}, tailErr: map[string]string{}}
+		expanded: map[string]bool{}, tails: map[string]*view.TailJSON{}, tailErr: map[string]string{},
+		tailStamp: map[string]string{}, tailBusy: map[string]bool{}}
 	m.th = newTheme(o.Color)
 	m.cur = o.Start
 	if _, err := view.ParseScreen(string(m.cur)); err != nil || m.cur == "" {
@@ -167,6 +181,9 @@ func New(src view.Source, o Options) *Model {
 	}
 	for _, id := range allScreens() {
 		m.panes[id] = &pane{p: entryParams(id, "")}
+	}
+	if o.Pick && m.cur == view.ScreenHome {
+		m.mode = modeFilter
 	}
 	if o.Project != "" {
 		p := m.panes[view.ScreenWorkspaces]
@@ -246,19 +263,26 @@ func (m *Model) reload(id view.ScreenID) Effect {
 }
 
 // Poll is the event loop's once-a-second check: on the home view it
-// rereads git and the DevLog every extrasEvery, and drops a toast that
-// has been shown long enough.
+// rereads git and the DevLog every extrasEvery and checks the previewed
+// transcript every tailEvery, and it drops a toast that has been shown
+// long enough.
 func (m *Model) Poll() Effect {
 	if m.toast != "" && m.o.Now().Sub(m.toastAt) >= toastFor {
 		m.toast = ""
 	}
+	eff := Effect{Loads: m.tailCheck()}
 	p := m.panes[view.ScreenHome]
 	if m.id() != view.ScreenHome || p.pending || p.s == nil || m.o.Now().Sub(m.extrasAt) < extrasEvery {
-		return Effect{}
+		return eff
 	}
 	p.p.Fetch = true
-	return m.reload(view.ScreenHome)
+	e := m.reload(view.ScreenHome)
+	e.Loads = append(e.Loads, eff.Loads...)
+	return e
 }
+
+// Done reports that a go-there job succeeded in a popup: the UI ends.
+func (m *Model) Done() bool { return m.done }
 
 // enter moves to screen id and loads it (on entry the on-demand loads run).
 func (m *Model) enter(id view.ScreenID) Effect {
@@ -311,7 +335,20 @@ func (m *Model) Loaded(req LoadReq, s view.Screen, err error, at time.Time) {
 	if items := m.items(p); p.sel < len(items) {
 		selID = items[p.sel].ID
 	}
+	var homeK *homeKey
+	if req.Screen == view.ScreenHome {
+		if it, ok := m.homeSel(); ok {
+			k := m.keyOf(it)
+			homeK = &k
+		}
+	}
 	p.s, p.dataP, p.at, p.asOf = &s, req.Params, at, false
+	if req.Screen == view.ScreenHome {
+		if homeK != nil {
+			m.homeSelect(*homeK)
+		}
+		return
+	}
 	if len(s.Tabs) > 0 && req.Screen != view.ScreenWorkspaces {
 		p.tabs = s.Tabs
 	}

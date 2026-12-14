@@ -1,4 +1,4 @@
- cairn · ● 1 waiting · ◐ 1 working · drift 1 · doctor needs attention ·   12:04 
+ cairn · ● 1 waiting · ◐ 1 working · drift 1 · doctor needs attention     12:04 
  ▌▸ web  1/1   ◐ cache 14m                                      dev             
                                                                                 
                                                                                 
@@ -23,7 +23,7 @@
                                                                                 
  /we  Enter go · ↑ ↓ move · Esc clear                                           
 ---
-.bbbbbdddyyyyyyyyyyydddBBBBBBBBBBBdddyyyyyyydddyyyyyyyyyyyyyyyyyyyyyyddd..ddddd.
+.bbbbbdddyyyyyyyyyyydddBBBBBBBBBBBdddyyyyyyydddyyyyyyyyyyyyyyyyyyyyyy.....ddddd.
 .bsssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss.
 ................................................................................
 ................................................................................

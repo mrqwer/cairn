@@ -96,8 +96,11 @@ func taskOpenAction(slug string) Action {
 	return Action{ID: "task.open", Label: "Open in terminal", Key: "", Argv: withArg([]string{"task", "open"}, slug), Mode: ModeExec, Web: ModeShow}
 }
 
+// ActionResume resumes (or jumps to) a conversation.
+const ActionResume = "agents.resume"
+
 func resumeAction(convID string) Action {
-	return Action{ID: "agents.resume", Label: "Resume conversation", Key: "", Argv: withArg([]string{"agents", "resume"}, convID), Mode: ModeRun, Web: ModeConfirm}
+	return Action{ID: ActionResume, Label: "Resume conversation", Key: "", Argv: withArg([]string{"agents", "resume"}, convID), Mode: ModeRun, Web: ModeConfirm}
 }
 
 func reviewAction(slug string) Action {

@@ -37,6 +37,7 @@ type Fake struct {
 	UsageData   view.UsageJSON
 	UsageErr    error
 	Tails       map[string]view.TailJSON
+	Stamps      map[string]string // TranscriptStamp per conversation
 	TailErr     error
 	Changed     map[string][]string // task id → changed files
 	ChangedErr  error
@@ -175,6 +176,13 @@ func (f *Fake) Transcript(ctx context.Context, id string, _ int) (view.TailJSON,
 		return view.TailJSON{}, err
 	}
 	return f.Tails[id], f.TailErr
+}
+
+func (f *Fake) TranscriptStamp(ctx context.Context, id string) (string, error) {
+	if err := f.enter(ctx, "TranscriptStamp"); err != nil {
+		return "", err
+	}
+	return f.Stamps[id], nil
 }
 
 func (f *Fake) Notes(ctx context.Context, _ knowledge.Filter) ([]knowledge.Summary, []knowledge.Skip, error) {

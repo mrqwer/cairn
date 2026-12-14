@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"strings"
+
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/view"
@@ -57,7 +59,7 @@ func (m *Model) helpLines() []line {
 			cmd += "  (" + clean(a.Disabled) + ")"
 		}
 		if keep(a.Key, a.Label, cmd) {
-			own = append(own, row(clean(a.Key), clean(a.Label), cmd, aw))
+			own = append(own, row(clean(a.Key), strings.ToLower(clean(a.Label)), cmd, aw))
 		}
 	}
 	if len(own) > 0 {

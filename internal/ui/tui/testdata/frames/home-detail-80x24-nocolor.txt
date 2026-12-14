@@ -1,9 +1,9 @@
- cairn · ● 1 waiting · ◐ 1 working · drift 1 · doctor needs attention ·   12:04 
+ cairn · ● 1 waiting · ◐ 1 working · drift 1 · doctor needs attention     12:04 
  ▌▾ api  1/2   ● login 2m   ○ older 1h                          main*           
-      ▫ editor            running                                               
-      ▫ logs              missing                                               
-      ● login                                       claude    waiting     2m    
-      ○ older                                       codex     stopped     1h    
+      ▫ editor                                window    running                 
+      ▫ logs                                  window    missing                 
+      ● login                                 claude    waiting     2m          
+      ○ older                                 codex     stopped     1h          
   ▸ web  1/1   ◐ cache 14m                                      dev             
                                                                                 
                                                                                 
@@ -21,7 +21,7 @@
                                                                                 
                                                                                 
                                                                                 
- Enter open in terminal · l/h expand · … · : actions · ? help                   
+ Enter go · l/h expand · n new conversation · : actions · ? help                
 ---
 .bbbbb..........................................................................
 .brrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr.
@@ -46,4 +46,4 @@
 ................................................................................
 ................................................................................
 ................................................................................
-.bbbbb....................bbb..............b...........b........................
+.bbbbb......bbb..........b....................b...........b.....................

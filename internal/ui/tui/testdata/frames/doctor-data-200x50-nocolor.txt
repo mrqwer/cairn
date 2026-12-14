@@ -1,4 +1,4 @@
- cairn › Doctor  ● needs attention · ● 1 waiting · ◐ 1 working · doctor needs attention                                                                                                           12:04 
+ cairn › Doctor  ● needs attention · ● 1 waiting · ◐ 1 working                                                                                                                                    12:04 
  CHECK                STATE                                                                                                                                                                             
 ▌tmux found           ● ok    tmux 3.5a                                                                                                                                                                 
  Swap file present    ● ok    16 GiB at /swapfile                                                                                                                                                       

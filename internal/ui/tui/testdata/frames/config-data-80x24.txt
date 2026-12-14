@@ -1,4 +1,4 @@
- cairn › Agent config · ● 1 waiting · ◐ 1 working · doctor needs attent…  12:04 
+ cairn › Agent config · ● 1 waiting · ◐ 1 working                         12:04 
  ITEM          TOOLS                                                            
 ▌mcp.srv       ● codex untrusted  ● claude in-sync  user · hub.toml:6           
  context.base  ● claude in-sync                     user · hub.toml:1           
@@ -23,7 +23,7 @@
                                                                                 
  Enter open · : actions · ? help · q back                                       
 ---
-.bbbbbdddbbbbbbbbbbbbdddyyyyyyyyyyydddBBBBBBBBBBBdddyyyyyyyyyyyyyyyyyyyy..ddddd.
+.bbbbbdddbbbbbbbbbbbbdddyyyyyyyyyyydddBBBBBBBBBBB.........................ddddd.
 .dddd..........ddddd............................................................
 bssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss.
 .bbbbbbbbbbbb..gggggggggggggggg...................ddddddddddddddddddd...........

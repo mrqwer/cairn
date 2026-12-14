@@ -1,4 +1,4 @@
- cairn › Knowledge  all · decision · runbook · how-to · record · incident · note · ● 1 waiting · ◐ 1 working · …  12:04 
+ cairn › Knowledge  all · decision · runbook · how-to · record · incident · note · ● 1 waiting · ◐ 1 working      12:04 
  NOTE                                                                                                                   
 ▌Pool sizing   ● check  decision · api                                                                                  
  Deploy steps  runbook · web                                                                                            
@@ -39,7 +39,7 @@
                                                                                                                         
  Enter open · e edit · d archive · : actions · ? help · q back                                                          
 ---
-.bbbbbdddbbbbbbbbb..bbbddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddyyyyyyyyyyydddBBBBBBBBBBBdddy..ddddd.
+.bbbbbdddbbbbbbbbb..bbbddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddyyyyyyyyyyydddBBBBBBBBBBB......ddddd.
 .dddd...................................................................................................................
 bssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss.
 .bbbbbbbbbbbbddddddddddddddd............................................................................................

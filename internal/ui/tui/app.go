@@ -56,9 +56,13 @@ var firstFrameHook func()
 // tailMsg is a conversation preview's transcript.
 type tailMsg struct {
 	id  string
-	t   view.TailJSON
+	t   Tail
 	err error
 }
+
+// tailAskMsg is a first transcript read that waited tailSettle: the loop
+// starts it when the preview still shows that conversation.
+type tailAskMsg struct{ req LoadReq }
 
 // tickMsg is a poll's result: the screens whose data changed.
 type tickMsg struct{ changed []view.ScreenID }
@@ -153,6 +157,9 @@ func Run(ctx context.Context, t Terminal, m *Model, src view.Source, w *view.Wat
 		go a.follow(sub)
 	}
 	a.start = m.id()
+	if w, h, err := t.Size(); err == nil && w > 0 {
+		m.SetSize(w, h) // a key before the first frame (Ctrl-/) knows the width
+	}
 	_ = a.apply(m.Init())
 	a.loadNow(nowAgents) // no tmux: records and lock files
 	a.loadNow(nowHub)
@@ -324,10 +331,19 @@ func runEditor(path string, tty *os.File) error {
 // (a newer ask replaces a kept one).
 func (a *app) load(req LoadReq) {
 	if req.Screen == screenTail {
-		go func() {
-			t, err := a.m.FetchTail(a.ctx, req)
-			a.send(tailMsg{id: req.Params.ID, t: t, err: err})
-		}()
+		if req.Params.More == 0 { // a first read: only where the cursor stops
+			go func() {
+				tm := time.NewTimer(tailSettle)
+				defer tm.Stop()
+				select {
+				case <-tm.C:
+					a.send(tailAskMsg{req: req})
+				case <-a.ctx.Done():
+				}
+			}()
+			return
+		}
+		a.fetchTail(req)
 		return
 	}
 	if a.inflight[req.Screen] {
@@ -346,6 +362,14 @@ func (a *app) load(req LoadReq) {
 	}()
 }
 
+// fetchTail reads a conversation preview's transcript beside the loop.
+func (a *app) fetchTail(req LoadReq) {
+	go func() {
+		t, err := a.m.FetchTail(a.ctx, req)
+		a.send(tailMsg{id: req.Params.ID, t: t, err: err})
+	}()
+}
+
 // send hands msg to the loop, unless the loop is gone.
 func (a *app) send(msg any) {
 	select {
@@ -358,7 +382,7 @@ func (a *app) handle(msg any) error {
 	switch msg := msg.(type) {
 	case jobMsg:
 		if a.m.JobEvent(msg.ev) {
-			if a.quitting {
+			if a.quitting || a.m.Done() {
 				return errQuit
 			}
 			a.changed(allScreens()) // what the command changed
@@ -367,6 +391,10 @@ func (a *app) handle(msg any) error {
 		a.m.SetProjects(msg.ids, msg.err)
 	case loadMsg:
 		a.loaded(msg)
+	case tailAskMsg:
+		if a.m.TailWanted(msg.req.Params.ID) {
+			a.fetchTail(msg.req)
+		}
 	case tailMsg:
 		if !errors.Is(msg.err, context.Canceled) {
 			a.m.SetTail(msg.id, msg.t, msg.err)
@@ -429,7 +457,8 @@ func (a *app) doctorRan(s view.Screen) {
 		if at.IsZero() {
 			at = a.m.o.Now()
 		}
-		a.in.Doctor = &view.DoctorVerdict{Word: w, At: at}
+		crit, warn := view.DoctorCounts(s)
+		a.in.Doctor = &view.DoctorVerdict{Word: w, At: at, Crit: crit, Warn: warn}
 		a.setNow()
 	}
 }

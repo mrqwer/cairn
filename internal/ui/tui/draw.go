@@ -185,9 +185,15 @@ func (m *Model) drawStrip(b *term.Buffer) {
 	l := line{{"cairn", m.th.strong}}
 	p := m.pane()
 	if m.id() != view.ScreenHome {
-		l = append(l, seg{" › ", m.th.muted}, seg{m.id().Title(), m.th.strong})
-		if p.s != nil && len(p.s.Tabs) > 0 && m.id() != view.ScreenWorkspaces {
-			l = append(l, seg{"  ", term.Style{}})
+		l = append(l, seg{" › ", m.th.muted})
+		tabs := p.s != nil && len(p.s.Tabs) > 0 && m.id() != view.ScreenWorkspaces
+		if !tabs || !slices.Contains(p.s.Tabs, m.id().Title()) { // a tab named like the screen names it
+			l = append(l, seg{m.id().Title(), m.th.strong})
+			if tabs {
+				l = append(l, seg{"  ", term.Style{}})
+			}
+		}
+		if tabs {
 			for i, t := range p.s.Tabs {
 				if i > 0 {
 					l = append(l, seg{" · ", m.th.muted})
@@ -211,14 +217,27 @@ func (m *Model) drawStrip(b *term.Buffer) {
 	} else if p.asOf {
 		l = append(l, seg{"  " + view.AsOf(p.at), m.tone(view.ToneWarn)})
 	}
-	for _, pt := range view.StripLine(m.home(), m.nowIn, m.o.Now()).Parts {
-		l = append(l, seg{" · ", m.th.muted}, seg{clean(pt.Text), m.tone(pt.Tone)})
-	}
-	if m.o.Server != "" {
-		l = append(l, seg{" · " + view.ServerLabel + " " + clean(m.o.Server), m.th.muted})
-	}
 	clock := m.o.Now().Format("15:04")
 	x1 := b.W - 1 - ui.Width(clock) - gap
+	// The parts in priority order, whole ones only: those that do not fit
+	// are left out from the right (no part cut in the middle). The Doctor
+	// screen does not repeat its own verdict.
+	var parts []line
+	for _, pt := range view.StripLine(m.home(), m.nowIn, m.o.Now()).Parts {
+		if pt.Screen == view.ScreenDoctor && m.id() == view.ScreenDoctor {
+			continue
+		}
+		parts = append(parts, line{{" · ", m.th.muted}, {clean(pt.Text), m.tone(pt.Tone)}})
+	}
+	if m.o.Server != "" {
+		parts = append(parts, line{{" · " + view.ServerLabel + " " + clean(m.o.Server), m.th.muted}})
+	}
+	for _, pt := range parts {
+		if width(l)+width(pt) > x1-1 {
+			break
+		}
+		l = append(l, pt...)
+	}
 	putLine(b, 1, 0, x1, l)
 	b.Put(b.W-1-ui.Width(clock), 0, clock, m.th.muted)
 }
@@ -255,7 +274,7 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 		put(b, x+gap, y, b.W-1, view.FilterKeys, m.th.muted)
 		return
 	case m.mode == modeConfirm && m.confirm != nil:
-		put(b, 1, y, b.W-1, clean(view.ConfirmAsk(*m.confirm)), warn)
+		put(b, 1, y, b.W-1, clean(view.ConfirmAsk(*m.confirm, m.confirmObj)), warn)
 		return
 	case m.prefix != 0:
 		put(b, 1, y, b.W-1, prefixHint(m.prefix), m.th.muted)
@@ -286,12 +305,20 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 	var es []line
 	add := func(k, label string) { es = append(es, line{{k, bold}, {" " + label, m.th.muted}}) }
 	acts := m.actions()
-	if a, ok := view.GoAction(acts); ok {
+	home := m.id() == view.ScreenHome
+	switch a, ok := view.GoAction(acts); {
+	case ok && home:
+		word := view.FooterGo
+		if it, _ := m.homeSel(); it.kind == itemConv {
+			word = view.FooterResume
+		}
+		add("Enter", word)
+	case ok:
 		add("Enter", strings.ToLower(clean(a.Label)))
-	} else if m.id() != view.ScreenHome && m.pane().s != nil && len(m.items(m.pane())) > 0 {
+	case !home && m.pane().s != nil && len(m.items(m.pane())) > 0:
 		add("Enter", view.FooterOpen)
 	}
-	if m.id() == view.ScreenHome {
+	if home && len(m.homeItems()) > 0 {
 		add("l/h", view.FooterExpand)
 		if _, ok := m.selProject(); ok {
 			add("n", view.FooterNew)
@@ -304,22 +331,22 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 	}
 	add(":", view.FooterPalette)
 	add("?", view.FooterHelpWord)
-	if m.id() != view.ScreenHome {
+	if !home {
 		add("q", view.FooterBack)
 	}
 	// Whole keys only, the palette and help always: those that do not fit
-	// are in the palette.
+	// are left out (the palette lists them), with no marker that could
+	// read as a key.
 	tailN := 2
-	if m.id() != view.ScreenHome {
+	if !home {
 		tailN = 3
 	}
 	keep := es[len(es)-tailN:]
-	room := b.W - 2 - width(joinKeys(keep, m.th.muted)) - 5
+	room := b.W - 2 - width(joinKeys(keep, m.th.muted)) - 3
 	var head []line
 	for _, e := range es[:len(es)-tailN] {
 		if width(joinKeys(append(head, e), m.th.muted)) > room {
-			head = append(head, line{{"…", m.th.muted}})
-			break
+			continue // a shorter key further on may still fit
 		}
 		head = append(head, e)
 	}

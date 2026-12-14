@@ -46,8 +46,9 @@ type Terminal interface {
 
 // jobRef is the run-mode job in progress: its id and argv.
 type jobRef struct {
-	id   int
-	argv []string
+	id     int
+	argv   []string
+	goQuit bool // a go-there in a popup: success ends the UI
 }
 
 // commandOf is the command line of argv as the footer shows it.
@@ -103,6 +104,10 @@ func (m *Model) runAction(a view.Action) Effect {
 	case view.ActionRename:
 		m.openRename(a)
 		return Effect{}
+	case view.ActionAddProject:
+		m.form = &form{title: a.Label, act: a, arg: true, fields: []field{{label: view.FieldProjectID, text: true}}}
+		m.mode = modeForm
+		return Effect{}
 	}
 	return m.dispatch(a)
 }
@@ -134,7 +139,8 @@ func (m *Model) dispatch(a view.Action) Effect {
 // JobStarted is a run-mode job the loop started: the log gets its
 // command and the footer says it runs.
 func (m *Model) JobStarted(id int, argv []string) {
-	m.job = &jobRef{id: id, argv: append([]string(nil), argv...)}
+	m.job = &jobRef{id: id, argv: append([]string(nil), argv...), goQuit: m.goQuit}
+	m.goQuit = false
 	m.note(run.CommandLine(argv))
 }
 
@@ -150,6 +156,7 @@ func (m *Model) JobEvent(ev run.JobEvent) bool {
 		return false
 	}
 	m.note(run.ExitLine(ev.Code))
+	m.done = m.done || (m.job.goQuit && ev.Code == 0)
 	m.job = nil
 	if m.mode == modeQuit {
 		m.mode = modeNormal

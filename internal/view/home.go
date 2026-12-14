@@ -50,12 +50,13 @@ type Daily struct {
 }
 
 // HomeConv is one conversation of a home row: never its id on screen,
-// only its label (name, else purpose or summary) and age.
+// only its label (ConvLabel: name, title, purpose, tool) and age (its
+// transcript's last activity). Project is "" for an unassigned one.
 type HomeConv struct {
-	ID, Label, Tool, State string
-	At                     time.Time
-	Live, Bound            bool
-	Accounts               bool // its tool has accounts (a switches)
+	ID, Label, Tool, State, Project string
+	At                              time.Time
+	Live, Bound                     bool
+	Accounts                        bool // its tool has accounts (a switches)
 }
 
 // HomeWindow is one window of a project: its key and whether it runs.
@@ -70,6 +71,7 @@ type HomeProject struct {
 	Running     bool
 	Live, Total int
 	State       State
+	Changes     int // what apply would change (cairn plan)
 	Windows     []HomeWindow
 	Convs       []HomeConv // by relevance: waiting, working, then the most recent
 	Git         *GitInfo
@@ -80,12 +82,13 @@ type HomeProject struct {
 // daily) are loaded only when asked (Params.Fetch); a surface keeps the
 // last ones in between (KeepExtras).
 type Home struct {
-	Projects []HomeProject
-	Daily    *Daily
-	Waiting  int
-	Working  int
-	Drift    int
-	Extras   bool
+	Projects   []HomeProject
+	Unassigned []HomeConv // conversations of no project, sorted like a row's
+	Daily      *Daily
+	Waiting    int
+	Working    int
+	Drift      int
+	Extras     bool
 }
 
 // KeepExtras is h with the extras of old (by project) when h has none.
@@ -150,7 +153,8 @@ func convRank(state string) int {
 
 // BuildHome is the home view of the workspace w and the tasks t (either
 // may be missing: its parts are then left out). Archived conversations
-// are left out; one without a project is shown under none.
+// are left out; those without a project (or of a project not shown) go
+// to Unassigned.
 func BuildHome(w *WorkspaceData, t *TasksData) Home {
 	var h Home
 	if w == nil || w.WS == nil {
@@ -170,11 +174,11 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 			if state == "" {
 				state = StateOf(c)
 			}
-			if c.Project == "" || c.ArchivedAt != nil || state == conv.StateArchived {
+			if c.ArchivedAt != nil || state == conv.StateArchived {
 				continue
 			}
 			_, _, bound := BindingOf(w.WS, c.ID)
-			convs[c.Project] = append(convs[c.Project], HomeConv{ID: c.ID, Label: t.Label(c), Tool: ui.SafeLine(c.Tool),
+			convs[c.Project] = append(convs[c.Project], HomeConv{ID: c.ID, Label: t.Label(c), Tool: ui.SafeLine(c.Tool), Project: ui.SafeLine(c.Project),
 				State: state, At: t.LastActive(c), Live: LiveState(state), Bound: bound, Accounts: t.AccountTools[c.Tool]})
 			switch state {
 			case conv.StateWaiting:
@@ -189,12 +193,16 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 			continue
 		}
 		s, running := sessions[p.ID]
-		hp := HomeProject{ID: ui.SafeLine(p.ID), Root: ui.SafeLine(p.Root), Running: running, Total: len(p.Windows)}
+		hp := HomeProject{ID: ui.SafeLine(p.ID), Root: ui.SafeLine(p.Root), Running: running}
 		live := map[string]bool{}
 		for _, win := range s.Windows {
 			live[win.Key] = true
 		}
 		for _, win := range p.Windows {
+			if strings.HasPrefix(win.Key, workspace.ConvWindowPrefix) {
+				continue // a conversation's own window: shown as the conversation
+			}
+			hp.Total++
 			hp.Windows = append(hp.Windows, HomeWindow{Key: ui.SafeLine(win.Key), Live: live[win.Key]})
 			if live[win.Key] {
 				hp.Live++
@@ -203,20 +211,36 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 		hp.State = ProjectState(p, w.Ops, running)
 		if !known {
 			hp.State = State{WordUnknown, ToneIdle}
-		} else if changesOf(p.ID, w.Ops) > 0 || len(driftOf(p.ID, w.Ops)) > 0 {
-			h.Drift++
-		}
-		cs := convs[p.ID]
-		slices.SortStableFunc(cs, func(a, b HomeConv) int {
-			if ra, rb := convRank(a.State), convRank(b.State); ra != rb {
-				return ra - rb
+		} else {
+			hp.Changes = changesOf(p.ID, w.Ops)
+			if hp.Changes > 0 || len(driftOf(p.ID, w.Ops)) > 0 {
+				h.Drift++
 			}
-			return b.At.Compare(a.At)
-		})
-		hp.Convs = cs
+		}
+		hp.Convs = sortConvs(convs[p.ID])
+		delete(convs, p.ID)
 		h.Projects = append(h.Projects, hp)
 	}
+	for _, cs := range convs { // no project, or one that is not shown
+		h.Unassigned = append(h.Unassigned, cs...)
+	}
+	h.Unassigned = sortConvs(h.Unassigned)
 	return h
+}
+
+// sortConvs orders the conversations of a row: waiting, working, then the
+// most recent; ties by id, so a refresh keeps the order.
+func sortConvs(cs []HomeConv) []HomeConv {
+	slices.SortStableFunc(cs, func(a, b HomeConv) int {
+		if ra, rb := convRank(a.State), convRank(b.State); ra != rb {
+			return ra - rb
+		}
+		if c := b.At.Compare(a.At); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return cs
 }
 
 // homeScreen loads the home view: the workspace and the tasks always, the
@@ -268,14 +292,18 @@ func homeScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 	return s, nil
 }
 
+// gitAtOnce bounds the git statuses one home load runs side by side.
+const gitAtOnce = 4
+
 // loadExtras reads git, the cockpit notes and the daily into h, the git
-// statuses side by side. A failed read leaves its part out.
+// statuses side by side (gitAtOnce at a time). A failed read leaves its part out.
 func loadExtras(ctx context.Context, src Source, ws *Workspace, h *Home) {
 	h.Extras = true
 	if d, err := src.Daily(ctx); err == nil {
 		h.Daily = &d
 	}
 	var wg sync.WaitGroup
+	sem := make(chan struct{}, gitAtOnce)
 	for i := range h.Projects {
 		hp := &h.Projects[i]
 		p, ok := ws.Project(hp.ID)
@@ -288,6 +316,8 @@ func loadExtras(ctx context.Context, src Source, ws *Workspace, h *Home) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			if g, err := src.GitStatus(ctx, p.Root); err == nil && g.Branch != "" {
 				hp.Git = &g
 			}
@@ -321,7 +351,7 @@ func StripLine(h *Home, in NowInputs, now time.Time) Now {
 		n.Parts = append(n.Parts, NowPart{Text: "drift " + itoa(drift), Screen: ScreenWorkspaces, Tone: ToneWarn})
 	}
 	if d := in.Doctor; d != nil && d.Word != VerdictOK {
-		n.Parts = append(n.Parts, NowPart{Text: "doctor " + d.Word, Screen: ScreenDoctor, Tone: VerdictTone(d.Word)})
+		n.Parts = append(n.Parts, NowPart{Text: d.Text(), Screen: ScreenDoctor, Tone: VerdictTone(d.Word)})
 	}
 	if h != nil && h.Extras {
 		switch d := h.Daily; {

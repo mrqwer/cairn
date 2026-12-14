@@ -1,4 +1,4 @@
- cairn · ● 1 waiting · ◐ 1 working · drift 1 · doctor needs attention ·   12:04 
+ cairn · ● 1 waiting · ◐ 1 working · drift 1 · doctor needs attention     12:04 
  ▌▸ api  1/2   ● login 2m   ○ older 1h                          main*           
   ▸ web  1/1   ◐ cache 14m                                      dev             
                                                                                 
@@ -21,9 +21,9 @@
                                                                                 
                                                                                 
                                                                                 
- Enter open in terminal · l/h expand · … · : actions · ? help                   
+ Enter go · l/h expand · n new conversation · : actions · ? help                
 ---
-.bbbbbdddyyyyyyyyyyydddBBBBBBBBBBBdddyyyyyyydddyyyyyyyyyyyyyyyyyyyyyyddd..ddddd.
+.bbbbbdddyyyyyyyyyyydddBBBBBBBBBBBdddyyyyyyydddyyyyyyyyyyyyyyyyyyyyyy.....ddddd.
 .bsssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss.
 ..ddbbbbbddddddBB......ddd......................................dddddddddddddd..
 ................................................................................
@@ -46,4 +46,4 @@
 ................................................................................
 ................................................................................
 ................................................................................
-.bbbbbddddddddddddddddddddbbbddddddddddddddbdddddddddddbddddd...................
+.bbbbbddddddbbbddddddddddbddddddddddddddddddddbdddddddddddbddddd................

@@ -78,7 +78,8 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 		press(t, m, c, typed("ljjj")...)
 		frame(m, g.sz.w, g.sz.h)
 		press(t, m, c, key(term.KeyCtrlSlash), key(term.KeyCtrlSlash))
-	case "nopreview":
+	case "nopreview": // from 120 columns the preview is on: Ctrl-/ hides it
+		m.SetSize(g.sz.w, g.sz.h)
 		press(t, m, c, key(term.KeyCtrlSlash))
 	case "toml":
 		press(t, m, c, typed("l")...)
@@ -88,7 +89,7 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 	case "palette":
 		press(t, m, c, typed(":")...)
 	case "filter":
-		press(t, m, c, typed("we")...)
+		press(t, m, c, typed("/we")...)
 	case "log":
 		press(t, m, c, palette("plan api", false)...)
 		press(t, m, c, typed("L")...)
@@ -111,6 +112,8 @@ var extraStates = []goldenFrame{
 	{view.ScreenHome, "help", size{120, 40}, true},
 	{view.ScreenHome, "detail", size{80, 24}, true},
 	{view.ScreenHome, "detail", size{200, 50}, true},
+	{view.ScreenHome, "data", size{160, 45}, true},
+	{view.ScreenHome, "preview", size{160, 45}, true},
 	{view.ScreenWorkspaces, "help", size{120, 40}, true},
 	{view.ScreenWorkspaces, "log", size{120, 40}, true},
 	{view.ScreenWorkspaces, "asof", size{120, 40}, true},

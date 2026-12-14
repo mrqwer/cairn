@@ -12,6 +12,7 @@ import (
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/ui/tui"
 	"github.com/mrqwer/cairn/internal/view"
+	vrun "github.com/mrqwer/cairn/internal/view/run"
 	"github.com/mrqwer/cairn/internal/view/viewtest"
 	"github.com/mrqwer/cairn/internal/workspace"
 )
@@ -67,17 +68,27 @@ func TestNoViewBindsConflictingKey(t *testing.T) {
 	for _, g := range view.GlobalActions() {
 		check("palette", []view.Action{g.Action})
 	}
-	// Every other letter filters, on every view.
+	// / starts the filter on every view; a letter the map does not bind
+	// does nothing (typing a word never fires actions).
 	for _, id := range append([]view.ScreenID{view.ScreenHome}, view.Screens...) {
+		m, _ := open(t, dataFake(), id, false)
+		m.Key(term.Key{Code: term.KeyRune, Rune: '/'})
+		m.Key(term.Key{Code: term.KeyRune, Rune: 'x'})
+		if last := lines(frame(m, 120, 40))[39]; !strings.HasPrefix(last, " /x") {
+			t.Fatalf("%s: / does not start the filter: footer %q", id, last)
+		}
 		for r := 'a'; r <= 'z'; r++ {
 			for _, rr := range []rune{r, r - 'a' + 'A'} {
 				if strings.ContainsRune(view.MapKeys, rr) || rr == 't' {
 					continue
 				}
 				m, _ := open(t, dataFake(), id, false)
-				m.Key(term.Key{Code: term.KeyRune, Rune: rr})
-				if last := lines(frame(m, 120, 40))[39]; !strings.HasPrefix(last, " /"+string(rr)) {
-					t.Fatalf("%s: %q does not start the filter: footer %q", id, rr, last)
+				before := frame(m, 120, 40).Text()
+				if e := m.Key(term.Key{Code: term.KeyRune, Rune: rr}); e.Run != nil || e.Quit {
+					t.Fatalf("%s: unbound %q acted: %+v", id, rr, e)
+				}
+				if after := frame(m, 120, 40).Text(); after != before {
+					t.Fatalf("%s: unbound %q changed the frame:\n%s", id, rr, after)
 				}
 			}
 		}
@@ -118,9 +129,9 @@ func TestHomeEnterGoesThere(t *testing.T) {
 	}
 }
 
-func TestHomeTypeToFilter(t *testing.T) {
+func TestHomeSlashFilters(t *testing.T) {
 	m, c := homeModel(t)
-	keys(t, m, c, typed("we")...)
+	keys(t, m, c, typed("/we")...)
 	b := frame(m, 120, 40)
 	contains(t, b, "/we", "web")
 	lacks(t, b, "login")
@@ -128,8 +139,8 @@ func TestHomeTypeToFilter(t *testing.T) {
 	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"open", "web"}) {
 		t.Fatalf("Enter after the filter: %+v", e.Run)
 	}
-	// Esc clears the filter, a second Esc closes.
-	keys(t, m, c, typed("xyz")...)
+	// Esc clears the filter and leaves filter mode, a second Esc closes.
+	keys(t, m, c, typed("/xyz")...)
 	contains(t, frame(m, 120, 40), view.NothingMatches)
 	if e := keys(t, m, c, key(term.KeyEsc)); e.Quit {
 		t.Fatal("the first Esc quit")
@@ -137,6 +148,25 @@ func TestHomeTypeToFilter(t *testing.T) {
 	contains(t, frame(m, 120, 40), "login", "cache")
 	if e := keys(t, m, c, key(term.KeyEsc)); !e.Quit {
 		t.Fatal("the second Esc did not close")
+	}
+}
+
+// TestHomePickStartsInFilter: cairn ui --pick opens home in filter mode,
+// so typed letters filter and Enter goes there; Esc makes letters keys.
+func TestHomePickStartsInFilter(t *testing.T) {
+	c := &clock{t: t0}
+	m := tui.New(dataFake(), tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
+	run(t, m, c, m.Init())
+	keys(t, m, c, typed("we")...)
+	contains(t, frame(m, 120, 40), "/we")
+	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"open", "web"}) {
+		t.Fatalf("Enter in the picker: %+v", e.Run)
+	}
+	m = tui.New(dataFake(), tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
+	run(t, m, c, m.Init())
+	keys(t, m, c, key(term.KeyEsc))
+	if e := keys(t, m, c, typed("e")...); e.Run == nil { // e edits the project again
+		t.Fatalf("e after Esc: %+v", e)
 	}
 }
 
@@ -169,7 +199,7 @@ func TestHomeVerbKeys(t *testing.T) {
 	if e := keys(t, m, c, typed("d")...); e.Run != nil {
 		t.Fatalf("d ran without asking: %+v", e.Run)
 	}
-	contains(t, frame(m, 120, 40), "Archive conversation? cairn agents archive 01C1  [y/N]")
+	contains(t, frame(m, 120, 40), `Archive conversation "login" (claude · api)?  [y/N]  cairn agents archive 01C1`)
 	if e := keys(t, m, c, typed("n")...); e.Run != nil {
 		t.Fatal("n confirmed the archive")
 	}
@@ -200,7 +230,7 @@ func TestHomePreviewToggleAndPalette(t *testing.T) {
 
 	// The palette lists the actions with their command; Enter runs one.
 	keys(t, m, c, key(term.KeyCtrlP))
-	contains(t, frame(m, 120, 40), "plan · api", "cairn plan api", "show doctor", "g d  cairn doctor")
+	contains(t, frame(m, 120, 40), "plan · api", "cairn plan api", "show doctor", "g d     cairn doctor")
 	keys(t, m, c, typed("show doctor")...)
 	keys(t, m, c, key(term.KeyEnter))
 	if navCurrent(frame(m, 120, 40)) != "Doctor" {
@@ -312,4 +342,89 @@ func BenchmarkHomeRender(b *testing.B) {
 	for b.Loop() {
 		renderHome(b, f)
 	}
+}
+
+// TestHomeSelectionByIdentity: a refresh that re-sorts the conversations
+// keeps the cursor on the same conversation, and d names it.
+func TestHomeSelectionByIdentity(t *testing.T) {
+	f := dataFake()
+	c := &clock{t: t0}
+	m := tui.New(f, tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{})})
+	run(t, m, c, m.Init())
+	keys(t, m, c, typed("ljjj")...) // api: editor, server?, then login
+	if !strings.Contains(selected(t, frame(m, 120, 40)), "login") {
+		t.Fatalf("not on login:\n%s", frame(m, 120, 40).Text())
+	}
+	// older becomes waiting: it sorts before login.
+	f.TasksData.States["01C0"] = conv.StateWaiting
+	f.TasksData.Convs[1].LastActivityAt = f.TasksData.Convs[0].LastActivityAt.Add(time.Minute)
+	run(t, m, c, m.Refresh(view.ScreenHome))
+	if s := selected(t, frame(m, 120, 40)); !strings.Contains(s, "login") {
+		t.Fatalf("the refresh moved the selection to %q", s)
+	}
+	keys(t, m, c, typed("d")...)
+	contains(t, frame(m, 120, 40), `"login" (claude · api)`)
+}
+
+// TestHomeGoThereInPopup: in a popup a resume that succeeded ends the UI;
+// full screen it keeps running.
+func TestHomeGoThereInPopup(t *testing.T) {
+	for _, popup := range []bool{true, false} {
+		c := &clock{t: t0}
+		m := tui.New(dataFake(), tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Popup: popup})
+		run(t, m, c, m.Init())
+		keys(t, m, c, typed("ljjj")...)
+		e := keys(t, m, c, key(term.KeyEnter))
+		if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agents", "resume", "01C1"}) {
+			t.Fatalf("Enter on a conversation: %+v", e.Run)
+		}
+		m.JobStarted(1, e.Run.Argv)
+		m.JobEvent(vrun.JobEvent{Job: 1, Done: true, Code: 0})
+		if m.Done() != popup {
+			t.Fatalf("popup %v: done %v", popup, m.Done())
+		}
+	}
+}
+
+// TestHomeUnassigned: conversations without a project sit under a last,
+// collapsed row; l shows them.
+func TestHomeUnassigned(t *testing.T) {
+	f := dataFake()
+	f.TasksData.Convs = append(f.TasksData.Convs, conv.Conversation{ID: "01C9", Name: "stray", Tool: "codex", LastActivityAt: t0})
+	f.TasksData.States["01C9"] = conv.StateIdle
+	c := &clock{t: t0}
+	m := tui.New(f, tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{})})
+	run(t, m, c, m.Init())
+	contains(t, frame(m, 120, 40), view.UnassignedRow(1))
+	lacks(t, frame(m, 120, 40), "stray")
+	keys(t, m, c, typed("G")...)
+	keys(t, m, c, typed("l")...)
+	contains(t, frame(m, 120, 40), "stray")
+	keys(t, m, c, typed("j")...)
+	keys(t, m, c, typed("d")...)
+	contains(t, frame(m, 120, 40), `"stray" (codex · unassigned)`)
+}
+
+// TestHomeTailFollows: the previewed transcript is checked on the timer
+// and reread only when its stamp changed.
+func TestHomeTailFollows(t *testing.T) {
+	f := dataFake()
+	f.Stamps = map[string]string{"01C1": "1@1"}
+	c := &clock{t: t0}
+	m := tui.New(f, tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{})})
+	run(t, m, c, m.Init())
+	m.SetSize(120, 40)
+	keys(t, m, c, typed("ljjj")...)
+	contains(t, frame(m, 120, 40), "the login form loops")
+	reads := f.Calls("Transcript")
+	c.add(3 * time.Second)
+	run(t, m, c, m.Poll())
+	if f.Calls("Transcript") != reads {
+		t.Fatal("an unchanged transcript was reread")
+	}
+	f.Stamps["01C1"] = "2@2"
+	f.Tails["01C1"] = view.TailJSON{ID: "01C1", Lines: []view.TailLine{{Role: "assistant", Text: "fixed the redirect"}}}
+	c.add(3 * time.Second)
+	run(t, m, c, m.Poll())
+	contains(t, frame(m, 120, 40), "fixed the redirect")
 }

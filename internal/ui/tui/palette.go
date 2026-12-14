@@ -8,13 +8,13 @@ import (
 	"github.com/mrqwer/cairn/internal/view"
 )
 
-// palEntry is one line of the command palette: "verb object", what it
-// runs on the right (the CLI command, or the key), and either an action
+// palEntry is one line of the command palette: "verb object", its key
+// ("" without one), what it runs (the CLI command), and either an action
 // or a view change.
 type palEntry struct {
-	label, right string
-	act          *view.Action
-	do           func() Effect
+	label, key, right string
+	act               *view.Action
+	do                func() Effect
 }
 
 // openPalette is : or Ctrl-P: every action of the selection and the
@@ -23,7 +23,7 @@ type palEntry struct {
 func (m *Model) openPalette() {
 	var es []palEntry
 	seen := map[string]bool{}
-	addAct := func(a view.Action, object string) {
+	addAct := func(a view.Action, object, key string) {
 		label := view.PaletteLabel(a, object)
 		if seen[label] {
 			return
@@ -34,43 +34,49 @@ func (m *Model) openPalette() {
 			right = "(" + a.Disabled + ")"
 		}
 		act := a
-		es = append(es, palEntry{label: label, right: right, act: &act})
+		if key == "" {
+			key = a.Key
+		}
+		es = append(es, palEntry{label: label, key: key, right: right, act: &act})
 	}
 	object := m.selObject()
-	for _, a := range m.actions() {
-		addAct(a, object)
+	acts := m.actions()
+	goAct, hasGo := view.GoAction(acts)
+	for _, a := range acts {
+		key := ""
+		if hasGo && a.ID == goAct.ID {
+			key = "Enter"
+		}
+		addAct(a, object, key)
 	}
 	if hp, ok := m.selProject(); ok {
 		for _, nt := range view.NewTools {
 			if t := view.NewTool(nt.Key, m.o.Tools); t != "" {
-				addAct(view.NewConvAction(hp.ID, t), hp.ID)
+				addAct(view.NewConvAction(hp.ID, t), hp.ID, "n "+string(nt.Key))
 			}
 		}
 		if hp.Note != nil {
 			path := hp.Note.Path
-			es = append(es, palEntry{label: "open note · " + hp.Note.Name, right: "N  $EDITOR " + path,
+			es = append(es, palEntry{label: "open note · " + hp.Note.Name, key: "N", right: "$EDITOR " + path,
 				do: func() Effect { return m.openNote() }})
 		}
 	}
 	for _, g := range view.GlobalActions() {
-		addAct(g.Action, g.Object)
+		addAct(g.Action, g.Object, "")
 	}
 	if m.id() != view.ScreenHome {
-		es = append(es, palEntry{label: "go home", right: "q", do: func() Effect { return m.enter(view.ScreenHome) }})
+		es = append(es, palEntry{label: "go home", key: "q", do: func() Effect { return m.enter(view.ScreenHome) }})
 	}
 	for _, id := range view.Screens {
 		to := id
-		right := view.JumpKey(id)
-		if cmd := view.RefreshCommand(id, ""); cmd != "" {
-			right += "  " + cmd
-		}
-		es = append(es, palEntry{label: "show " + strings.ToLower(id.Title()), right: right, do: func() Effect { return m.enter(to) }})
+		es = append(es, palEntry{label: "show " + strings.ToLower(id.Title()), key: view.JumpKey(id), right: view.RefreshCommand(id, ""),
+			do: func() Effect { return m.enter(to) }})
 	}
 	es = append(es,
-		palEntry{label: "toggle preview", right: "Ctrl-/", do: func() Effect { m.togglePreview(); return m.withTail(Effect{}) }},
-		palEntry{label: "refresh now", right: "Ctrl-L", do: m.refresh},
-		palEntry{label: "show command log", right: "L", do: func() Effect { m.logOn = !m.logOn; return Effect{} }},
-		palEntry{label: "help", right: "?", do: func() Effect { m.mode = modeHelp; return Effect{} }},
+		palEntry{label: "toggle preview", key: "Ctrl-/", do: func() Effect { m.togglePreview(); return m.withTail(Effect{}) }},
+		palEntry{label: "refresh now", key: "Ctrl-L", do: m.refresh},
+		palEntry{label: "show command log", key: "L", do: func() Effect { m.logOn = !m.logOn; return Effect{} }},
+		palEntry{label: "help", key: "?", do: func() Effect { m.mode = modeHelp; return Effect{} }},
 	)
 	m.pal, m.psel, m.input, m.mode = es, 0, "", modePalette
 }
@@ -86,7 +92,8 @@ func (m *Model) selObject() string {
 		case it.kind == itemConv:
 			return it.c.Label
 		}
-		return m.home().Projects[it.p].ID
+		hp, _ := m.projOf(it)
+		return hp.ID
 	}
 	p := m.pane()
 	items := m.items(p)
@@ -105,7 +112,7 @@ func (m *Model) palShown() []palEntry {
 		switch {
 		case words(e.label, m.input):
 			tiers[0] = append(tiers[0], e)
-		case words(e.label+" "+e.right, m.input):
+		case words(e.label+" "+e.key+" "+e.right, m.input):
 			tiers[1] = append(tiers[1], e)
 		case fuzzy(e.label+"\x00"+e.right, m.input):
 			tiers[2] = append(tiers[2], e)
@@ -153,7 +160,7 @@ func (m *Model) paletteKey(k term.Key) Effect {
 		}
 		e := shown[m.psel]
 		if e.act != nil {
-			return m.run(*e.act)
+			return m.goThere(*e.act)
 		}
 		return e.do()
 	}
@@ -161,7 +168,7 @@ func (m *Model) paletteKey(k term.Key) Effect {
 }
 
 // drawPalette draws the palette in rows y0..y1-1: its filter line, then
-// the entries with what each runs on the right.
+// the entries in three columns: label, key, what each runs.
 func (m *Model) drawPalette(b *term.Buffer, y0, y1 int) {
 	x := put(b, 1, y0, b.W-1, ": ", m.tone(view.ToneInfo))
 	x = put(b, x, y0, b.W-1, clean(m.input), bold)
@@ -175,9 +182,11 @@ func (m *Model) drawPalette(b *term.Buffer, y0, y1 int) {
 		lw = max(lw, ui.Width(clean(e.label)))
 	}
 	lw = min(lw, (b.W-4)/2)
+	const kw = 7 // the longest key: "Ctrl-/", "Enter"
 	for i := top; i < len(shown) && y0+1+i-top < y1; i++ {
 		e := shown[i]
-		l := line{{ui.Pad(ui.Truncate(clean(e.label), lw), lw) + "  ", term.Style{}}, {clean(e.right), m.th.muted}}
+		l := line{{ui.Pad(ui.Truncate(clean(e.label), lw), lw) + "  ", term.Style{}},
+			{ui.Pad(clean(e.key), kw) + " ", bold}, {clean(e.right), m.th.muted}}
 		m.drawRow(b, 0, b.W-1, y0+1+i-top, l, i == m.psel)
 	}
 	if len(shown) == 0 {

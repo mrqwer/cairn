@@ -33,7 +33,7 @@ func NewRootCmd() *cobra.Command {
 		// On a terminal plain cairn is the TUI; otherwise the help.
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if uiTerminal() && os.Getenv("TERM") != "dumb" {
-				return runUI(cmd, "", "")
+				return runUI(cmd, "", "", uiFlags{})
 			}
 			return cmd.Help()
 		},

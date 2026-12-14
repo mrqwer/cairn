@@ -7,22 +7,28 @@ the palette shows which one. Nothing in them is missing from the CLI.
 
 `cairn` on a terminal (or `prefix C` in tmux) opens the home view; `cairn ui --screen S` opens
 another screen, `--project P` a project's detail. It needs 80×24. As a tmux popup:
-`cairn ui --tmux-binding` prints the line for your `tmux.conf` (cairn never edits it).
+`cairn ui --tmux-binding` prints the lines for your `tmux.conf` (cairn never edits it): `prefix C`
+opens home, `M-p` the picker (`cairn ui --pick --popup`: home already filtering, so `M-p`, type,
+`Enter`). `cairn open` with no project opens the same picker. In a popup (`--popup`), resuming or
+starting a conversation closes the UI once the client switched; full screen it keeps running.
 
-**Home** is one row per project: live/total windows, its newest 1–2 conversations (`●` waiting,
+**Home** is one row per project: live/total windows (a conversation's own window counts as the
+conversation), its most relevant 1–2 conversations (`●` waiting,
 `◐` working, `·` idle, `○` stopped, with their age), git branch (`*` = uncommitted changes) and the
-DevLog note. The top strip counts waiting and working agents, config drift, the doctor's verdict
-and today's MUST items (`today 2/3 MUST`, or `no daily → /day`). The preview below shows the
+DevLog note. Conversations without a project are under the last row, `— unassigned (n)` (`l`
+opens it). The top strip counts waiting and working agents, config drift, the doctor's verdict
+and today's MUST items (`today 2/3 MUST`, or `no daily → /day`). The preview (on the right from
+160 columns, else right under the list) shows the
 note's `Сейчас` / `Следующий шаг`, git status and the last conversation; on a conversation, the
 end of its transcript. It refreshes by itself: records every second, tmux every 2 s, git and the
 DevLog every 15 s.
 
 | Key | Does |
 |---|---|
-| `Enter` | go there: switch to the project's session (closes the popup), resume the conversation |
+| `Enter` | go there: switch to the project's session, resume the conversation (both close the popup) |
 | `j` `k` `↑` `↓`, `gg` `G`, `Ctrl-D` `Ctrl-U` | move; top / bottom; half a page |
 | `l` `→` / `h` `←` | expand a project into windows and conversations / collapse; open / close a detail |
-| any other letter, or `/` | filter (fuzzy; `Esc` clears) |
+| `/` | filter (fuzzy; `Esc` clears it, letters are keys again; a second `Esc` closes) |
 | `n u` / `n c` / `n i` | new claude / codex / agy conversation in the project |
 | `N` | open the project's DevLog note in `$EDITOR` |
 | `r` · `a` · `d` | rename · switch account · archive (asks y/N; `cairn undo` brings it back) |

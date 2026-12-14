@@ -1,4 +1,4 @@
- cairn › Tasks  Tasks · Conversations · Usage · ● 1 waiting · ◐ 1 working · doctor needs attention                                                                                                12:04 
+ cairn › Tasks · Conversations · Usage · ● 1 waiting · ◐ 1 working · doctor needs attention                                                                                                       12:04 
  TASK          STATE                                                                                                                                                                                    
 ▌Fix login     ● waiting for you  claude · api · worktree · 2 min ago                                                                                                                                   
  Cache warmup  ● working          claude · web · main checkout · 14 min ago                                                                                                                             
@@ -49,7 +49,7 @@
                                                                                                                                                                                                         
  Enter open in terminal · r rename conversation · d archive conversation · : actions · ? help · q back                                                                                                  
 ---
-.bbbbb...bbbbb..bbbbb...................................................................................................................................................................................
+.bbbbb...bbbbb..........................................................................................................................................................................................
 ........................................................................................................................................................................................................
 brrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr.
 .bbbbbbbbbbbb...........................................................................................................................................................................................

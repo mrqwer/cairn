@@ -430,10 +430,13 @@ func newWsUpCmd() *cobra.Command {
 
 func newWsOpenCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "open <project>",
-		Short: "Start a project if needed and switch to (or attach) its session",
-		Args:  cobra.ExactArgs(1),
+		Use:   "open [project]",
+		Short: "Start a project if needed and switch to (or attach) its session; no project: pick one",
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 { // the picker: home in filter mode
+				return runUI(cmd, "", "", uiFlags{pick: true})
+			}
 			id := args[0]
 			unlock, err := lockApply(cmd)
 			if err != nil {

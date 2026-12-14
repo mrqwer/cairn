@@ -6,7 +6,7 @@
  j k ↓ ↑            move                                                                                                
  g g  G             top / bottom                                                                                        
  Ctrl-D Ctrl-U      half a page down / up                                                                               
- type  /            filter (fuzzy); Esc clears, a second Esc closes                                                     
+ /                  filter (fuzzy); Esc clears it, a second Esc closes                                                  
  l → / h ←          expand / collapse                                                                                   
  Ctrl-/             toggle the preview                                                                                  
  n u / n c / n i    new conversation: claude / codex / agy                                                              
@@ -24,8 +24,8 @@
  ?                  help (type to search)                                                                               
  q Esc              back; on home, close                                                                                
                                                                                                                         
- Keys of this screen                                                                                                    
- e                  Edit project file  cairn project edit api                                                           
+ What the keys run here                                                                                                 
+ e                  edit project file  cairn project edit api                                                           
                                                                                                                         
                                                                                                                         
                                                                                                                         
@@ -65,7 +65,7 @@
 .bbbbbbbbbbbbbbbbbbb....................................................................................................
 .bbbbbbbbbbbbbbbbbbb....................................................................................................
 ........................................................................................................................
-.bbbbbbbbbbbbbbbbbbb....................................................................................................
+.bbbbbbbbbbbbbbbbbbbbbb.................................................................................................
 .bbbbbbbbbbbbbbbbbbb....................................................................................................
 ........................................................................................................................
 ........................................................................................................................

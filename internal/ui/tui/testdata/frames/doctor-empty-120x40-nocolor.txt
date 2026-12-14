@@ -1,4 +1,4 @@
- cairn › Doctor · ● 1 waiting · ◐ 1 working · doctor needs attention                                              12:04 
+ cairn › Doctor · ● 1 waiting · ◐ 1 working                                                                       12:04 
  No checks ran.                                                                                                         
                                                                                                                         
                                                                                                                         

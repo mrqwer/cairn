@@ -36,10 +36,37 @@ func (n Now) String() string {
 }
 
 // DoctorVerdict is the last doctor run of this process: its header word
-// (all ok, needs attention, broken) and when it ran.
+// (all ok, needs attention, broken), when it ran and how many checks
+// failed (Crit) or warned (Warn), when known.
 type DoctorVerdict struct {
-	Word string
-	At   time.Time
+	Word       string
+	At         time.Time
+	Crit, Warn int
+}
+
+// DoctorCounts are the failed and warning checks of a Doctor screen.
+func DoctorCounts(s Screen) (crit, warn int) {
+	for _, r := range s.Rows {
+		switch r.State.Tone {
+		case ToneCrit:
+			crit++
+		case ToneWarn:
+			warn++
+		}
+	}
+	return crit, warn
+}
+
+// Text is the verdict as the strip says it: "doctor 1 crit", "doctor 2
+// warn", else "doctor " and its word.
+func (d DoctorVerdict) Text() string {
+	switch {
+	case d.Crit > 0:
+		return "doctor " + itoa(d.Crit) + " crit"
+	case d.Warn > 0:
+		return "doctor " + itoa(d.Warn) + " warn"
+	}
+	return "doctor " + d.Word
 }
 
 // NowInputs are the loads the Now line is made of; each loads on its own,

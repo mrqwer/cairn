@@ -1,5 +1,7 @@
 package view
 
+import "github.com/mrqwer/cairn/internal/ui"
+
 // The terminal UI's own wording: key labels, the help screen, the footer
 // and the frame's fixed sentences. Like every other sentence they live
 // here, so the web's help and shortcuts say the same (spec §7).
@@ -27,44 +29,61 @@ var GlobalKeys = []KeyHelp{
 
 // Fixed sentences and labels of the terminal frame.
 const (
-	TooSmall        = "Make the window at least 80×24"
-	ShowPrefix      = "show: "
-	CommandLogTitle = "Command log"
-	HelpTitle       = "Keys"
-	HelpScreenKeys  = "Keys of this screen"
-	HelpClose       = "Esc closes help"
-	FooterFilter    = "/ filter"
-	FooterSearch    = "/ search"
-	FooterHelp      = "? help"
-	FooterMore      = "more below"
-	MoreBelow       = "… more: scroll down to load"
-	LogEmpty        = "nothing run yet"
-	FilterKeys      = "Enter go · ↑ ↓ move · Esc clear"
-	FooterOpen      = "open"
-	FooterExpand    = "expand"
-	FooterNew       = "new conversation"
-	FooterPalette   = "actions"
-	FooterHelpWord  = "help"
-	FooterBack      = "back"
-	PaletteTitle    = "Actions"
-	PaletteKeys     = "type to filter · ↑ ↓ move · Enter run · Esc close"
-	HelpKeys        = "type to search · Esc closes"
-	PrefixG         = "g: g top · d doctor · h history · t tasks · k knowledge · c config · s settings · o host · w workspaces"
-	PrefixN         = "n: u claude · c codex · i agy"
-	NoProject       = "select a project first"
-	NoNote          = "no DevLog note for this project (99_System/system/project_registry.json)"
-	NoConversation  = "select a conversation first"
-	ServerLabel     = "server"
-	MoreKey         = "n"
-	NowLoading      = "loading…"
-	WordWarn        = "warn"
-	NotAvailable    = "(n/a)"
-	ScrollKeys      = "J K"
-	ScrollLabel     = "scroll the detail"
-	TOMLKey         = "t"
-	TOMLShowLabel   = "Show the TOML"
-	TOMLHideLabel   = "Show the layout"
+	TooSmall          = "Make the window at least 80×24"
+	ShowPrefix        = "show: "
+	CommandLogTitle   = "Command log"
+	HelpTitle         = "Keys"
+	HelpScreenKeys    = "What the keys run here"
+	HelpClose         = "Esc closes help"
+	FooterFilter      = "/ filter"
+	FooterSearch      = "/ search"
+	FooterHelp        = "? help"
+	FooterMore        = "more below"
+	MoreBelow         = "… more: scroll down to load"
+	LogEmpty          = "nothing run yet"
+	FilterKeys        = "Enter go · ↑ ↓ move · Esc clear"
+	FooterOpen        = "open"
+	FooterGo          = "go"
+	FooterResume      = "resume"
+	WindowKind        = "window"
+	LoadingTranscript = "loading transcript…"
+	NoMessages        = "no messages yet"
+	FieldProjectID    = "Project id (root: the directory cairn ui runs in)"
+	FooterExpand      = "expand"
+	FooterNew         = "new conversation"
+	FooterPalette     = "actions"
+	FooterHelpWord    = "help"
+	FooterBack        = "back"
+	PaletteTitle      = "Actions"
+	PaletteKeys       = "type to filter · ↑ ↓ move · Enter run · Esc close"
+	HelpKeys          = "type to search · Esc closes"
+	PrefixG           = "g: g top · d doctor · h history · t tasks · k knowledge · c config · s settings · o host · w workspaces"
+	PrefixN           = "n: u claude · c codex · i agy"
+	NoProject         = "select a project first"
+	NoNote            = "no DevLog note for this project (99_System/system/project_registry.json)"
+	NoConversation    = "select a conversation first"
+	ServerLabel       = "server"
+	MoreKey           = "n"
+	NowLoading        = "loading…"
+	WordWarn          = "warn"
+	NotAvailable      = "(n/a)"
+	ScrollKeys        = "J K"
+	ScrollLabel       = "scroll the detail"
+	TOMLKey           = "t"
+	TOMLShowLabel     = "Show the TOML"
+	TOMLHideLabel     = "Show the layout"
 )
+
+// UnassignedRow is the home row of the n conversations without a project.
+func UnassignedRow(n int) string { return "— " + Unassigned + " (" + itoa(n) + ")" }
+
+// UnassignedHelp is the preview of that row.
+func UnassignedHelp(n int) string {
+	return ui.Plural(n, "conversation", "conversations") + " without a project · l shows them · cairn agents ls"
+}
+
+// DriftLine is a project's drift in its preview: "2 changes to apply".
+func DriftLine(n int) string { return ui.Plural(n, "change", "changes") + " to apply" }
 
 // RefreshCommand is the read command behind screen id (tab: its tab), the
 // one r reloads: the CLI command that prints the same data.

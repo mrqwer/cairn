@@ -1,4 +1,4 @@
- cairn › Knowledge  all · decision · runbook · how-to · record · incident · note · ● 1 waiting · ◐ 1 working · …  12:04 
+ cairn › Knowledge  all · decision · runbook · how-to · record · incident · note · ● 1 waiting · ◐ 1 working      12:04 
  ● warn  cannot check which notes are stale: git not found  fix: cairn doctor knowledge                                 
  NOTE                                                                                                                   
 ▌Pool sizing   decision · api                                                                                           
@@ -39,7 +39,7 @@
                                                                                                                         
  Enter open · e edit · d archive · : actions · ? help · q back                                                          
 ---
-.bbbbbdddbbbbbbbbb..bbbddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddyyyyyyyyyyydddBBBBBBBBBBBdddy..ddddd.
+.bbbbbdddbbbbbbbbb..bbbddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddyyyyyyyyyyydddBBBBBBBBBBB......ddddd.
 .yyyyyyyy...................................................ddddddddddddddddddddddddddd.................................
 .dddd...................................................................................................................
 bssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss.

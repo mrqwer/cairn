@@ -189,6 +189,12 @@ func (m *Model) submit() Effect {
 			}
 			return Effect{}
 		}
+		if f.act.ID == view.ActionAddProject {
+			if err := view.CheckID(strings.TrimSpace(f.fields[0].value)); err != nil {
+				m.footer, m.warn = view.Safe(err.Error()), true
+				return Effect{}
+			}
+		}
 		a := f.act
 		a.Argv = f.argv()
 		m.closeForm()

@@ -1,4 +1,4 @@
- cairn › Tasks  Tasks · Conversations · Usage · ● 1 waiting · ◐ 1 working · doctor needs attention                12:04 
+ cairn › Tasks · Conversations · Usage · ● 1 waiting · ◐ 1 working · doctor needs attention                       12:04 
  TASK          STATE                                             │ Fix login                                            
 ▌Fix login     ● waiting for you  claude · api · worktree · 2 mi…│ State          waiting for you                       
  Cache warmup  ● working          claude · web · main checkout ·…│ Agent          claude                                
@@ -39,7 +39,7 @@
                                                                  │                                                      
  Enter open in terminal · r rename conversation · d archive conversation · : actions · ? help · q back                  
 ---
-.bbbbbdddbbbbb..bbbbbdddddddddddddddddddddddddddyyyyyyyyyyydddBBBBBBBBBBBdddyyyyyyyyyyyyyyyyyyyyyy................ddddd.
+.bbbbbdddbbbbbdddddddddddddddddddddddddddyyyyyyyyyyydddBBBBBBBBBBBdddyyyyyyyyyyyyyyyyyyyyyy.......................ddddd.
 .dddd..........ddddd.............................................d.bbbbbbbbb............................................
 bssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssd.ddddddddddddddd......................................
 .bbbbbbbbbbbb..BBBBBBBBB........dddddddddddddddddddddddddddddddddd.ddddddddddddddd......................................

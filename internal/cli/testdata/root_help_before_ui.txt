@@ -17,7 +17,7 @@ Available Commands:
   host        Manage host settings
   init        Create a user configuration from detected values (never overwrites)
   knowledge   Search and read notes (knowledge base)
-  open        Start a project if needed and switch to (or attach) its session
+  open        Start a project if needed and switch to (or attach) its session; no project: pick one
   plan        Show what cairn apply would change in tmux
   project     Add, list, edit, archive and remove workspace projects
   status      Show the live state of every active project and agent conversation
