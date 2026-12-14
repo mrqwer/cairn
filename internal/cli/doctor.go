@@ -25,6 +25,7 @@ import (
 	"github.com/mrqwer/cairn/internal/inventory"
 	"github.com/mrqwer/cairn/internal/plan"
 	"github.com/mrqwer/cairn/internal/tmux"
+	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/workspace/wsdoctor"
 	"github.com/mrqwer/cairn/internal/xdg"
@@ -167,7 +168,31 @@ var workspaceChecks = func(ctx context.Context, socket string) ([]doctor.Check, 
 		checks = kept
 	}
 	units := workspace.QueryUnits(ctx, hostRunner, wsRoot, host.UserUnitDir(ws.Dirs))
-	return append(checks, wsdoctor.ServiceCheck(units)), nil
+	return append(checks, wsdoctor.ServiceCheck(units), registryCheck(envFor(ws.Dirs), ws.Projects)), nil
+}
+
+// IDRegistry is the doctor check comparing the DevLog project registry
+// with the cairn projects (spec ux-v2 §8).
+const IDRegistry = "workspace.registry"
+
+// registryCheck warns when the DevLog registry and the cairn projects
+// disagree, naming each fix; it only reads the registry.
+func registryCheck(e view.Env, ps []workspace.Project) doctor.Check {
+	return check{IDRegistry, "DevLog registry", func(context.Context) doctor.Result {
+		reg, ok := e.ReadRegistry()
+		if !ok {
+			return doctor.Result{Status: doctor.OK, Evidence: "no DevLog registry at " + e.RegistryPath()}
+		}
+		ms, err := view.RegistryMismatches(reg, e.Dirs.Home, ps)
+		switch {
+		case err != nil:
+			return doctor.Result{Status: doctor.Warn, Evidence: err.Error(), Fix: "fix " + e.RegistryPath() + " (cairn never edits it)"}
+		case len(ms) > 0:
+			return doctor.Result{Status: doctor.Warn, Evidence: strings.Join(ms, "; "),
+				Fix: "edit the cairn project (cairn project edit <id>) or the registry " + e.RegistryPath() + " (cairn never edits it)"}
+		}
+		return doctor.Result{Status: doctor.OK, Evidence: fmt.Sprintf("the DevLog registry agrees with the %d cairn projects", len(ps))}
+	}}
 }
 
 // unitState returns the `systemctl is-enabled` answer for a system unit (a

@@ -33,5 +33,12 @@
     "status": "warn",
     "evidence": "optional: cairn tmux service install keeps tmux alive across logouts and restores on login",
     "fix": "cairn tmux service install --socket \u003cname\u003e"
+  },
+  {
+    "id": "workspace.registry",
+    "title": "DevLog registry",
+    "status": "ok",
+    "evidence": "no DevLog registry at <TMP>/DevLog/99_System/system/project_registry.json",
+    "fix": ""
   }
 ]

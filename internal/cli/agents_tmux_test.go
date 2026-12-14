@@ -35,6 +35,8 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	// No test ever reaches a real tmux client (the owner's terminal).
+	handoffTmux = func(string) handoffClient { return &fakeHandoff{} }
 	// Agent probes must never run a real tool: only fake tools, which
 	// tests name by absolute path, are found.
 	agentLookPath = func(name string) (string, error) {

@@ -128,6 +128,9 @@ func Marshal(p Project) ([]byte, error) {
 	if len(p.Dirs) > 0 {
 		kv("dirs", quoteList(p.Dirs))
 	}
+	if p.Note != "" {
+		kv("note", quote(p.Note))
+	}
 	if p.Session != "" && p.Session != p.ID {
 		kv("session", quote(p.Session))
 	}

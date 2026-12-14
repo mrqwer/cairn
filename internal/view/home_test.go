@@ -182,6 +182,11 @@ func TestRealSourceDevLog(t *testing.T) {
 	if g, err := src.GitStatus(context.Background(), h.Dir); err != nil || g.Branch != "" {
 		t.Errorf("git outside a repository = %+v, %v", g, err)
 	}
+	own := filepath.Join(h.Dir, "own.md")
+	h.WriteFile(own, cockpitNote)
+	if c, _ := src.Cockpit(context.Background(), workspace.Project{ID: "api", Session: "api", Note: own}); c.Path != own || c.Name != "own" {
+		t.Errorf("the config's note wins over the registry: %+v", c)
+	}
 	h.Env.DevLog = filepath.Join(h.Dir, "missing")
 	if c, err := h.Source().Cockpit(context.Background(), workspace.Project{ID: "api"}); err != nil || c.Path != "" {
 		t.Errorf("missing vault: %+v, %v", c, err)

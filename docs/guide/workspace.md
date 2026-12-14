@@ -100,6 +100,23 @@ dir does not stop loading; `cairn doctor workspace` warns about it. With dirs:
 - `cairn project ls` (and `--json`, `dirs`) and the project details in `cairn ui` / `cairn web` list them;
 - the WIP snapshots look for repositories in them as in project roots.
 
+## The project's DevLog note
+
+The home, `N` in `cairn ui`, the web's Note tab and `cairn open <project> --note` use the project's
+cockpit note. Name it in the project file:
+
+```toml
+note = "~/DevLog/25_Projects/BinAI-ML.md"
+```
+
+Without `note`, cairn reads `devlog_note` from `~/DevLog/99_System/system/project_registry.json`
+for the entry whose `tmux_session` is the project's session (else whose `id` is the project's id).
+`cairn open <project> --note` opens it in `$VISUAL`/`$EDITOR`: in a tmux popup inside tmux, here on a
+terminal, and from `cairn web` (no terminal) in a new window of the tmux client you used last.
+`cairn doctor workspace` warns when the registry and cairn disagree (a registry project cairn does not
+have, another tmux session, another primary repository) and names the fix. cairn never edits the
+registry.
+
 ## Undo
 
 Every config change is recorded: list with `cairn history`, inspect with `cairn history show <id>`.

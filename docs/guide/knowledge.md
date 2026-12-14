@@ -98,6 +98,22 @@ The index is a cache under `~/.cache/cairn/knowledge/` and is rebuilt any time
 The first search over a big vault is slow (about 8 s for 10 000 notes / 50 MB on 16 cores, because
 of the redaction, which runs in parallel); later ones take well under a second.
 
+### Point it at a DevLog / Obsidian vault
+
+`knowledge.root` defaults to `~/.local/share/cairn/knowledge`. To search your own vault instead,
+point it there and leave out the folders that are not your notes (other people's repositories, the
+trash):
+
+```toml
+[knowledge]
+root = "~/DevLog"
+ignore = ["90_Library_Repos/", "99_System/_trash/"]
+```
+
+cairn reads such a vault; it writes notes only through `cairn knowledge` commands you run. The home
+and the web read the project cockpit notes and today's daily from `~/DevLog` whatever the root is
+(see the `note` key in the [workspace guide](workspace.md)).
+
 ## MCP: let agents read your notes
 
 `cairn knowledge mcp` serves four read-only tools over stdio: `knowledge_search`, `knowledge_get`,

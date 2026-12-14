@@ -104,28 +104,11 @@ func triageScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 	}
 	now := src.Now()
 	var cs []HomeConv
-	for _, c := range d.Convs {
-		state := d.States[c.ID]
-		if state == "" {
-			state = StateOf(c)
-		}
-		hc := HomeConv{ID: c.ID, Label: d.Label(c), Tool: ui.SafeLine(c.Tool), Project: ui.SafeLine(c.Project), State: state,
-			At: d.LastActive(c), Live: LiveState(state), Accounts: d.AccountTools[c.Tool],
-			Title: d.Titles[c.ID].Title, Open: conv.Open(c), Important: conv.Important(c), Archived: convArchived(d, c),
-			Task: c.Task}
-		if hc.Archived {
-			hc.State = conv.StateArchived
-		}
+	for _, hc := range AllConvs(d) {
 		if triageKeep(s.Tab, p.ID, hc) {
 			cs = append(cs, hc)
 		}
 	}
-	slices.SortStableFunc(cs, func(a, b HomeConv) int {
-		if c := b.At.Compare(a.At); c != 0 {
-			return c
-		}
-		return strings.Compare(a.ID, b.ID)
-	})
 	for _, c := range cs {
 		t.Convs[c.ID] = c
 		pr := c.Project
@@ -141,6 +124,33 @@ func triageScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 	}
 	s.Triage = t
 	return s, nil
+}
+
+// AllConvs are the conversations of d as the triage view shows them
+// (archived ones too, with the archived state), newest first; ties by id.
+func AllConvs(d TasksData) []HomeConv {
+	cs := make([]HomeConv, 0, len(d.Convs))
+	for _, c := range d.Convs {
+		state := d.States[c.ID]
+		if state == "" {
+			state = StateOf(c)
+		}
+		hc := HomeConv{ID: c.ID, Label: d.Label(c), Tool: ui.SafeLine(c.Tool), Project: ui.SafeLine(c.Project), State: state,
+			At: d.LastActive(c), Live: LiveState(state), Accounts: d.AccountTools[c.Tool],
+			Title: d.Titles[c.ID].Title, Open: conv.Open(c), Important: conv.Important(c), Archived: convArchived(d, c),
+			Task: c.Task, Account: ui.SafeLine(c.Account)}
+		if hc.Archived {
+			hc.State = conv.StateArchived
+		}
+		cs = append(cs, hc)
+	}
+	slices.SortStableFunc(cs, func(a, b HomeConv) int {
+		if c := b.At.Compare(a.At); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return cs
 }
 
 // TriageActions are the actions of the triage view: resume (Enter) and
