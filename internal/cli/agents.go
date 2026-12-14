@@ -631,17 +631,20 @@ func newAgentsCmd() *cobra.Command {
 	return cmd
 }
 
-// projectOfDir is the active project whose root contains dir (the deepest).
+// projectOfDir is the project whose root or one of its dirs contains dir;
+// the deepest such path wins.
 func projectOfDir(ws *wsState, dir string) (workspace.Project, bool) {
 	var best workspace.Project
-	found := false
+	bestLen, found := -1, false
 	for _, p := range ws.Projects {
-		rel, err := filepath.Rel(p.Root, dir)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
-			continue
-		}
-		if !found || len(p.Root) > len(best.Root) {
-			best, found = p, true
+		for _, c := range p.Paths() {
+			rel, err := filepath.Rel(c, dir)
+			if c == "" || err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+				continue
+			}
+			if len(c) > bestLen {
+				best, bestLen, found = p, len(c), true
+			}
 		}
 	}
 	return best, found

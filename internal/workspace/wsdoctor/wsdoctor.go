@@ -92,14 +92,29 @@ func configResult(ps []workspace.Project, errs []workspace.LoadError) doctor.Res
 }
 
 func rootsResult(ps []workspace.Project, rootExists func(string) bool) doctor.Result {
-	var missing []string
+	var missing, missingDirs []string
 	for _, p := range ps {
-		if p.Status == workspace.StatusActive && p.Root != "" && !rootExists(p.Root) {
+		if p.Status != workspace.StatusActive {
+			continue
+		}
+		if p.Root != "" && !rootExists(p.Root) {
 			missing = append(missing, fmt.Sprintf("%s: %s", p.ID, p.Root))
 		}
+		for _, d := range p.Dirs {
+			if !rootExists(d) {
+				missingDirs = append(missingDirs, fmt.Sprintf("%s: %s", p.ID, d))
+			}
+		}
 	}
+	var ev []string
 	if len(missing) > 0 {
-		return doctor.Result{Status: doctor.Warn, Evidence: "missing root: " + strings.Join(missing, "; "),
+		ev = append(ev, "missing root: "+strings.Join(missing, "; "))
+	}
+	if len(missingDirs) > 0 {
+		ev = append(ev, "missing dir: "+strings.Join(missingDirs, "; "))
+	}
+	if len(ev) > 0 {
+		return doctor.Result{Status: doctor.Warn, Evidence: strings.Join(ev, "; "),
 			Fix: "create the directory, or cairn project edit <id>, or cairn project archive <id>"}
 	}
 	return doctor.Result{Status: doctor.OK, Evidence: "all roots exist"}

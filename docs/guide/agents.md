@@ -35,6 +35,12 @@ cairn agents resume "fix login"
 attached (or at once with `--now`). After a reboot `cairn up` recreates the pane; the tool resumes on
 the first attach.
 
+A project with `dirs` (see the workspace guide) gives the tool its other directories at every launch,
+resume, fork and switch: the adapter's `add_dir` (`add_dir = ["--add-dir", "{dir}"]` in the built-in
+claude, codex and agy) is rendered once per existing dir and passed with the profile flags, at
+`{profile_args...}`. A tool without `add_dir`, or a command without `{profile_args...}`, gets none.
+`agents doctor` checks the flag against the tool's help like the others.
+
 ## Live state
 
 States: `starting → working ⇄ waiting → idle → done | failed | stopped`. `waiting` means the tool needs

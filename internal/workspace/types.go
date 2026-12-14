@@ -60,9 +60,13 @@ type Window struct {
 
 // Project is the config of one managed tmux session.
 type Project struct {
-	ID      string        `toml:"id"`
-	Name    string        `toml:"name"`
-	Root    string        `toml:"root"`
+	ID   string `toml:"id"`
+	Name string `toml:"name"`
+	Root string `toml:"root"`
+	// Dirs are more directories of the project beside Root ("~/" is home,
+	// a relative path is against Root): agents launched in the project
+	// may use them, and a directory inside one belongs to the project.
+	Dirs    []string      `toml:"dirs"`
 	Session string        `toml:"session"`
 	Status  string        `toml:"status"`
 	Tags    []string      `toml:"tags"`
@@ -108,6 +112,11 @@ func Slug(s string) string {
 	return "project"
 }
 
+// Paths are the project's directories: Root first, then Dirs.
+func (p Project) Paths() []string {
+	return append([]string{p.Root}, p.Dirs...)
+}
+
 // DefaultRestart is the restart policy implied by a pane role.
 func DefaultRestart(role string) string {
 	if role == RoleService {
@@ -130,6 +139,18 @@ func (p *Project) ApplyDefaults(home string) {
 		p.Root = home
 	} else if strings.HasPrefix(p.Root, "~/") {
 		p.Root = filepath.Join(home, p.Root[2:])
+	}
+	for i, d := range p.Dirs {
+		switch {
+		case d == "~":
+			p.Dirs[i] = home
+		case strings.HasPrefix(d, "~/"):
+			p.Dirs[i] = filepath.Join(home, d[2:])
+		case d != "" && !filepath.IsAbs(d) && p.Root != "":
+			p.Dirs[i] = filepath.Join(p.Root, d)
+		case d != "":
+			p.Dirs[i] = filepath.Clean(d)
+		}
 	}
 	for wi := range p.Windows {
 		w := &p.Windows[wi]

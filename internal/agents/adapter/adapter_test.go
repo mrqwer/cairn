@@ -364,3 +364,34 @@ func TestBuiltinAccounts(t *testing.T) {
 		t.Fatal("HasAccounts: claude yes, agy no")
 	}
 }
+
+func TestDirArgs(t *testing.T) {
+	as := loadBuiltins(t)
+	for _, n := range []string{"claude", "codex", "agy"} {
+		got := as[n].DirArgs([]string{"/p/front end", "/p/api"})
+		want := []string{"--add-dir", "/p/front end", "--add-dir", "/p/api"}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: dir args %q, want %q", n, got, want)
+		}
+		if as[n].DirArgs(nil) != nil {
+			t.Errorf("%s: no dirs must give no args", n)
+		}
+	}
+	if got := (adapter.Adapter{}).DirArgs([]string{"/x"}); got != nil {
+		t.Errorf("a tool without add_dir passes nothing, got %q", got)
+	}
+}
+
+func TestValidateAddDir(t *testing.T) {
+	a := loadBuiltins(t)["claude"]
+	for _, bad := range [][]string{{"--add-dir"}, {"--add-dir", "{value}"}, {"--add-dir", "{id}"}} {
+		a.AddDir = bad
+		found := false
+		for _, e := range a.Validate() {
+			found = found || e.Field == "add_dir"
+		}
+		if !found {
+			t.Errorf("add_dir %q must be refused", bad)
+		}
+	}
+}

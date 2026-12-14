@@ -13,6 +13,10 @@ risky_flags = ["--dangerously-bypass-approvals-and-sandbox", "--yolo", "--sandbo
 # file (no network).
 quota = "codex-rollout@1"
 
+# Each extra directory of the project (dirs in its config) is passed with
+# this, after the profile flags.
+add_dir = ["--add-dir", "{dir}"]
+
 [capabilities]
 resume_by_id = true
 # codex fork <id> copies the session into a new one; its id is discovered

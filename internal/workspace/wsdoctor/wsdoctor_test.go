@@ -91,6 +91,15 @@ func TestRoots(t *testing.T) {
 	}
 }
 
+func TestRootsWarnsOnMissingDir(t *testing.T) {
+	p := proj("api", "/srv/api")
+	p.Dirs = []string{"/srv/api-front", "/srv/gone"}
+	r := byID(t, Checks([]workspace.Project{p}, nil, tmux.Snapshot{}, "3.4", func(d string) bool { return d != "/srv/gone" }), IDRoots)
+	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, "missing dir: api: /srv/gone") || strings.Contains(r.Evidence, "front") {
+		t.Fatalf("%+v", r)
+	}
+}
+
 func TestDrift(t *testing.T) {
 	api, web := proj("api", "/srv/api"), proj("web", "/srv/web")
 	ps := []workspace.Project{api, web}

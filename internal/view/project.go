@@ -23,6 +23,8 @@ type ProjectJSON struct {
 	Live    string `json:"live"`
 	Windows int    `json:"windows"`
 	Root    string `json:"root"`
+	// Dirs are the project's extra directories (omitted when none).
+	Dirs []string `json:"dirs,omitempty"`
 }
 
 // LiveSessions is the set of managed session keys running on e's tmux
@@ -64,7 +66,7 @@ func Projects(w *Workspace, live map[string]bool, known, all bool) []ProjectJSON
 				state = LiveRunning
 			}
 		}
-		out = append(out, ProjectJSON{ID: ui.SafeLine(p.ID), Status: ui.SafeLine(p.Status), Live: state, Windows: len(p.Windows), Root: ui.SafeLine(p.Root)})
+		out = append(out, ProjectJSON{ID: ui.SafeLine(p.ID), Status: ui.SafeLine(p.Status), Live: state, Windows: len(p.Windows), Root: ui.SafeLine(p.Root), Dirs: safeLines(p.Dirs)})
 	}
 	return out
 }
@@ -104,6 +106,15 @@ func Units(us []workspace.UnitStatus) []UnitJSON {
 	out := []UnitJSON{}
 	for _, u := range us {
 		out = append(out, UnitJSON{Unit: ui.SafeLine(u.Unit), File: u.File, Enabled: ui.SafeLine(u.Enabled), Active: ui.SafeLine(u.Active)})
+	}
+	return out
+}
+
+// safeLines is ui.SafeLine of each of ss (nil when empty).
+func safeLines(ss []string) []string {
+	var out []string
+	for _, s := range ss {
+		out = append(out, ui.SafeLine(s))
 	}
 	return out
 }

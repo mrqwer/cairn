@@ -36,6 +36,27 @@ window has no managed pane left, `apply` splits a hand-made pane to make room (i
 Only one `cairn up`, `apply`, `open` or `adopt` runs at a time; another one waits a few seconds for the lock
 (`<state>/workspace/apply.lock`) and then fails.
 
+## A project in several directories
+
+A project has one `root`. When its code lives in sibling directories too, list them in `dirs`:
+
+```toml
+id = "qyzyk"
+root = "~/projects/qyzyk_lesson_new_front"
+dirs = ["~/projects/qyzyk-lesson", "../qyzyk_study_front_back"]
+```
+
+`~/` is your home; a relative path is against `root`. A dir may not repeat or equal `root`. A missing
+dir does not stop loading; `cairn doctor workspace` warns about it. With dirs:
+
+- every agent launch in the project (new, resume, fork, account switch) passes each existing dir to the
+  tool with the adapter's `add_dir` (`--add-dir <dir>` for claude, codex and agy); a missing one is left
+  out with a note;
+- a directory inside a dir belongs to the project: `agents import`, `agents resume --cwd`, `project which`,
+  `task new` and the knowledge scope. When roots and dirs of several projects nest, the deepest wins;
+- `cairn project ls` (and `--json`, `dirs`) and the project details in `cairn ui` / `cairn web` list them;
+- the WIP snapshots look for repositories in them as in project roots.
+
 ## Undo
 
 Every config change is recorded: list with `cairn history`, inspect with `cairn history show <id>`.
@@ -71,3 +92,5 @@ drift from config (`cairn apply` fixes it; clashes need `cairn plan` and a manua
 | Which restart policy? | `never` for shells and editors (default). `on-failure` for services (default for `role = "service"`); it also respawns a pane killed by a signal (Ctrl-C, SIGTERM, OOM). `always` only for processes that must never stay dead. |
 | What does `apply --prune` kill? | Managed windows and panes that left the config, and only when they are idle shells. Busy panes, hand-made windows and other sessions are kept. It asks first; `--yes` skips the question. |
 | A root directory is gone? | `cairn doctor workspace` warns. Fix the path with `cairn project edit <id>`, or `cairn project archive <id>`. |
+| A project spans several directories? | Keep one `root` and list the others in `dirs`. |
+| An editor pane after the editor quits? | A pane with `run` and the default restart `never` (shell, editor, command) continues with your `$SHELL` in the same directory, as if you had typed the command in a shell. Only service panes, agent panes and panes with a restart policy keep a dead pane (remain-on-exit) for `apply` to restart or report. |

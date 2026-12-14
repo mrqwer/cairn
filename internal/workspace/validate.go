@@ -42,6 +42,21 @@ func (p Project) Validate() []FieldError {
 	if !filepath.IsAbs(p.Root) {
 		add("root", "%q must be an absolute path (or start with ~/)", p.Root)
 	}
+	seenDir := map[string]bool{filepath.Clean(p.Root): true}
+	for i, d := range p.Dirs {
+		k := fmt.Sprintf("dirs[%d]", i)
+		ctl(k, d)
+		switch c := filepath.Clean(d); {
+		case !filepath.IsAbs(d):
+			add(k, "%q must be an absolute path, ~/... or relative to the root", d)
+		case c == filepath.Clean(p.Root):
+			add(k, "%q is the root itself", d)
+		case seenDir[c]:
+			add(k, "duplicate directory %q", d)
+		default:
+			seenDir[c] = true
+		}
+	}
 	switch p.Status {
 	case StatusActive, StatusPaused, StatusArchived:
 	default:
