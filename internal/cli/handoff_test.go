@@ -97,3 +97,25 @@ func TestOpenNote(t *testing.T) {
 		t.Fatalf("no note: %v\n%s", err, errOut)
 	}
 }
+
+// TestProjectEditWithoutTerminalOpensATmuxWindow: from cairn web, the
+// project file opens in a new window of the owner's tmux client.
+func TestProjectEditWithoutTerminalOpensATmuxWindow(t *testing.T) {
+	_, _ = wsTestEnv(t)
+	mustRun(t, "", "project", "add", "demo", "--root", t.TempDir(), "--template", "shell")
+	self := filepath.Join(t.TempDir(), "cairn")
+	writeFile(t, self, "x")
+	oldExe := exePath
+	t.Cleanup(func() { exePath = oldExe })
+	exePath = func() (string, error) { return self, nil }
+	setAttachTTY(t, false)
+	h := setHandoff(t, "/dev/pts/2")
+	out := mustRun(t, "", "project", "edit", "demo")
+	if len(h.calls) != 1 || h.calls[0] != "window $9 edit demo "+self+" project edit demo" || !strings.Contains(out, `"edit demo"`) {
+		t.Fatalf("calls %v\n%s", h.calls, out)
+	}
+	setHandoff(t, "")
+	if _, errOut, err := runSplit(t, "project", "edit", "demo"); err == nil || !strings.Contains(errOut, "run: cairn project edit demo") {
+		t.Fatalf("no client: %v\n%s", err, errOut)
+	}
+}

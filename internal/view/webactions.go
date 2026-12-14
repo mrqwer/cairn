@@ -96,6 +96,8 @@ func WebAction(ctx context.Context, src Source, id string, p map[string]string) 
 		return CleanAction(p["project"]), nil
 	case ActionDoctor:
 		return webRun(DoctorAction()), nil
+	case "ws.edit":
+		return webRun(editAction(p["project"])), nil
 	case ActionSwitch:
 		return webRun(switchAction(p["conv"]).WithFlag("--account=" + p["account"])), nil
 	case ActionAccountAdd, ActionAccountLogin, ActionAccountDefault:

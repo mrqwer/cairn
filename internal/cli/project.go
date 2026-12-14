@@ -232,6 +232,23 @@ func newProjectEditCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
+			if noTerminal() {
+				// A cairn web job: the editor runs in a new window of the
+				// owner's tmux, as this same command with a terminal.
+				if _, _, _, err := readProjectFile(id, true); err != nil {
+					return err
+				}
+				self, err := selfPath()
+				if err != nil {
+					return err
+				}
+				ok, err := handoffWindow(cmd, socketName(cmd), "edit "+id, "", nil, []string{self, "project", "edit", id})
+				if err != nil || ok {
+					return err
+				}
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "editing needs a terminal and no tmux client is attached; run: cairn project edit %s\n", id)
+				return &ExitError{Code: 1}
+			}
 			dirs, path, before, err := readProjectFile(id, true)
 			if err != nil {
 				return err

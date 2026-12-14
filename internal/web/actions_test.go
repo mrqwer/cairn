@@ -205,7 +205,7 @@ func finishPreview(notUndoable, loss bool) string {
 func TestAllowlistIsTheConfirmActions(t *testing.T) {
 	want := []string{"accounts.add", "accounts.default", "accounts.login", "agents.archive", "agents.clean", "agents.mark.important", "agents.mark.open", "agents.move", "agents.name",
 		"agents.new", "agents.resume", "agents.switch", "agents.unarchive", "config.apply", "config.untrust", "doctor", "history.undo", "knowledge.archive",
-		"knowledge.confirm", "note.open", "task.finish", "task.new", "ws.apply", "ws.keep", "ws.open", "ws.plan", "ws.up"}
+		"knowledge.confirm", "note.open", "task.finish", "task.new", "ws.apply", "ws.edit", "ws.keep", "ws.open", "ws.plan", "ws.up"}
 	var got []string
 	for id, spec := range Allowlist {
 		got = append(got, id)
@@ -245,7 +245,7 @@ func TestAllowlistIsTheConfirmActions(t *testing.T) {
 				// The app's own actions (the terminal UI's keys) are shown
 				// as commands on the classic screens and run from the app.
 				app := slices.Contains([]string{view.ActionRename, "ws.open", "ws.plan", view.ActionMove, view.ActionImportant,
-					view.ActionOpen, view.ActionUnarchive, view.ActionSwitch}, a.ID)
+					view.ActionOpen, view.ActionUnarchive, view.ActionSwitch, "ws.edit"}, a.ID)
 				if listed != (a.Web == view.ModeConfirm) && (!listed || !app) {
 					t.Errorf("%s: web %s, allowlisted %v", a.ID, a.Web, listed)
 				}
