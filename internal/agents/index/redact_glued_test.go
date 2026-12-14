@@ -116,3 +116,32 @@ func BenchmarkRedact1MiB(b *testing.B) {
 		index.Redact(in)
 	}
 }
+
+// TestRedactKeepsSessionNames: "session <name>" in cairn's own output is a
+// tmux session, kept; a long credential after "session" is still masked.
+func TestRedactKeepsSessionNames(t *testing.T) {
+	for in, want := range map[string]string{
+		"ok demo: session demo_2 created":             "ok demo: session demo_2 created",
+		"ok alpha: session cairn-e2e-12345 1 windows": "ok alpha: session cairn-e2e-12345 1 windows",
+		"session aB3dE5fG7hJ9kL1mN3pQ5rS7tU9":         "session [redacted]",
+	} {
+		if got := index.Redact(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestRedactKeepsNumberedPathSegments: a temporary directory's name (a
+// name, then a number) is a path, kept; a random segment is masked.
+func TestRedactKeepsNumberedPathSegments(t *testing.T) {
+	for in, want := range map[string]string{
+		"/tmp/TestWebShots2160995846/001/.claude": "/tmp/TestWebShots2160995846/001/.claude",
+		"/tmp/cairn-shots-2160995846/001/.claude": "/tmp/cairn-shots-2160995846/001/.claude",
+		"/tmp/go-build2160995846/b001/exe":        "/tmp/go-build2160995846/b001/exe",
+		"/srv/keys/aB3dE5fG7hJ9kL1mN3pQ/x":        "/srv/keys/[redacted]/x",
+	} {
+		if got := index.Redact(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

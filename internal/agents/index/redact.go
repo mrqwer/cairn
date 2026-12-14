@@ -61,7 +61,14 @@ var (
 	// rendered diff shows it ("+ " or "- " before the value's line).
 	argFlag = regexp.MustCompile(`(?i)(["'])(--?[A-Za-z0-9_.-]*(?:secret|passw|pwd|pass|key|token|auth|credential|cookie|session|private)[A-Za-z0-9_.-]*)(["'])([ \t]*,[ \t]*(?:\n[+ -]?[ \t]*)?)("[^"\n]*"|'[^'\n]*')`)
 	opaque  = regexp.MustCompile(`[A-Za-z0-9+/_-]{32,}={0,2}`)
-	hexOrID = regexp.MustCompile(`^(?:[0-9a-fA-F]{32,}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
+	// sessionName is a tmux session name as cairn makes them (a project
+	// slug, maybe with a numeric suffix).
+	sessionName = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
+	// numberedName is a path segment that is a name and then a number,
+	// as temporary directories are made (TestFoo2160995846, go-build123…):
+	// a key mixes its letters and digits.
+	numberedName = regexp.MustCompile(`^[A-Za-z][A-Za-z_.-]*[A-Za-z_.-][0-9]+$`)
+	hexOrID      = regexp.MustCompile(`^(?:[0-9a-fA-F]{32,}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
 )
 
 // kvTail is the closing quote of a (possibly escaped) JSON key, the
@@ -320,6 +327,8 @@ func maskKV(key, sep, val, rest string) bool {
 	switch {
 	case strings.Trim(sep, " \t") == "" && strings.HasPrefix(key, "-"): // --password v
 		return class != keyWeak
+	case strings.Trim(sep, " \t") == "" && k == "session" && len(v) < 24 && sessionName.MatchString(v):
+		return false // "session demo_2 created": a tmux session's name
 	case strings.Trim(sep, " \t") == "": // "password hunter2", not "password is wrong"
 		return class == keyStrong && credentialLike(v) && !hexOrID.MatchString(v)
 	case strings.Contains(sep, "="):
@@ -413,7 +422,7 @@ func maskRandom(m string) string {
 	}
 	changed := false
 	for i, seg := range segs {
-		if len(seg) >= 16 && randomRun(seg, 3.5) {
+		if len(seg) >= 16 && !numberedName.MatchString(seg) && randomRun(seg, 3.5) {
 			segs[i], changed = Mask, true
 		}
 	}
