@@ -3,6 +3,7 @@ package index_test
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -139,5 +140,30 @@ func TestTitlesMissingTranscriptIsCachedForAWhile(t *testing.T) {
 	now = now.Add(2 * time.Hour)
 	if got := tt.Lookup(as, []conv.Conversation{c2}); got["B"].Title != "second" {
 		t.Fatalf("after an hour: %+v", got)
+	}
+}
+
+// A title cached by an older rule (no version) is derived again once, so
+// a compaction summary cached as a title gives way to the real prompt.
+func TestTitlesOldCacheIsReread(t *testing.T) {
+	e := newEnv(t)
+	p := e.writeClaude(t, uuid(1), "/w", t0, "This session is being continued from a previous conversation that ran out of context.", "ok", "the real ask")
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(e.home, "cache/titles.json")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"A":{"native":"` + uuid(1) + `","path":"` + p + `","size":` + strconv.FormatInt(fi.Size(), 10) +
+		`,"mtime":"` + fi.ModTime().UTC().Format(time.RFC3339Nano) + `","title":"This session is being continued"}}`
+	if err := os.WriteFile(file, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tt := index.Titles{File: file, Root: fsx.Root{Dir: "/"}, Home: e.home}
+	got := tt.Lookup([]adapter.Adapter{claudeAdapter()}, []conv.Conversation{{ID: "A", Tool: "claude", NativeID: uuid(1), TranscriptRef: p}})
+	if got["A"].Title != "the real ask" {
+		t.Fatalf("old cached title kept: %+v", got["A"])
 	}
 }

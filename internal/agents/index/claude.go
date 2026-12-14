@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/mrqwer/cairn/internal/agents"
 )
 
 var (
@@ -210,7 +212,7 @@ func parseClaude(r io.Reader, stop func(*Transcript) bool) (Transcript, error) {
 				}
 				if t != "" && !isToolWrapper(t) {
 					if tr.FirstPrompt == "" && role == "user" {
-						tr.FirstPrompt = t
+						tr.FirstPrompt = agents.RealPrompt(t)
 					}
 					// Keep at most MaxText of text in memory; the times
 					// still cover the whole transcript.

@@ -51,3 +51,18 @@ func TestFirstPromptTolerant(t *testing.T) {
 		t.Fatal("missing file accepted")
 	}
 }
+
+func TestRealPrompt(t *testing.T) {
+	for in, want := range map[string]string{
+		"This session is being continued from a previous conversation that ran out of context.": "",
+		"<pasted_content>log</pasted_content>":                                                 "",
+		"<artifact-content-authored-by-others/> do it":                                         "do it",
+		"<pasted_content a=\"b\">x\ny</pasted_content>\n\nreal one":                             "real one",
+		"<div>broken</div> fix":                                                                 "<div>broken</div> fix",
+		"plain":                                                                                 "plain",
+	} {
+		if got := agents.RealPrompt(in); got != want {
+			t.Errorf("RealPrompt(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

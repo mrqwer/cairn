@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/agents"
 	"golang.org/x/sys/unix"
 )
 
@@ -282,7 +283,7 @@ func agyTranscript(steps []agyStep) Transcript {
 			continue
 		}
 		if tr.FirstPrompt == "" && role == "user" {
-			tr.FirstPrompt = t
+			tr.FirstPrompt = agents.RealPrompt(t)
 		}
 		if text+len(t) > MaxText {
 			tr.Truncated = true

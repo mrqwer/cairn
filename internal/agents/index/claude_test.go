@@ -219,3 +219,19 @@ func TestParseTextBoundedByMaxText(t *testing.T) {
 		t.Fatalf("ended %v", tr.EndedAt)
 	}
 }
+
+// The title is the first real prompt: a claude compaction summary is
+// skipped, and pasted or artifact wrappers before the text are dropped.
+func TestFirstPromptSkipsCompactionAndWrappers(t *testing.T) {
+	in := `{"type":"user","message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context. The summary below covers it."}}
+{"type":"user","message":{"role":"user","content":"<pasted_content id=\"1\">a long log</pasted_content>"}}
+{"type":"user","message":{"role":"user","content":"<artifact-content-authored-by-others/>\n<pasted_content>x</pasted_content>  fix the login retry"}}
+`
+	tr, err := claudeParser(t).Parse(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.FirstPrompt != "fix the login retry" {
+		t.Fatalf("first %q", tr.FirstPrompt)
+	}
+}
