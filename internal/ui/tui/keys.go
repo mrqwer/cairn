@@ -196,6 +196,7 @@ func (m *Model) startFilter(text string) {
 	}
 	p.filter += safeTitle(text)
 	p.sel, p.top = 0, 0
+	m.filterSel()
 }
 
 // viewKeys are the keys that change what the screen shows, not actions:
@@ -251,15 +252,15 @@ func (m *Model) filterKey(k term.Key) Effect {
 	case term.KeyBackspace:
 		if rs := []rune(p.filter); len(rs) > 0 {
 			p.filter = string(rs[:len(rs)-1])
-			p.sel, p.top = 0, 0
+			m.filterSel()
 		}
 	case term.KeyPaste:
 		p.filter += safeTitle(k.Paste)
-		p.sel, p.top = 0, 0
+		m.filterSel()
 	case term.KeyRune:
 		if !k.Alt {
 			p.filter += safeTitle(string(k.Rune))
-			p.sel, p.top = 0, 0
+			m.filterSel()
 		}
 	}
 	return Effect{}
@@ -622,6 +623,7 @@ func (m *Model) action(key string) Effect {
 // nothing (Rulings); one that changes things in the background asks y/N
 // first; else it runs (runAction).
 func (m *Model) run(a view.Action) Effect {
+	m.goQuit = false // only goThere sets it, for the job it starts
 	if a.Disabled != "" {
 		m.footer, m.warn = ui.SafeLine(a.Disabled), true
 		m.note(m.footer)

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,10 +27,11 @@ const (
 // homeItem is one line of the home list. p is the index in Home.Projects,
 // -1 for the unassigned group and its conversations.
 type homeItem struct {
-	kind int
-	p    int
-	win  view.HomeWindow
-	c    view.HomeConv
+	kind     int
+	p        int
+	win      view.HomeWindow
+	c        view.HomeConv
+	viaLabel bool // a filter matched the row only through these conversations
 }
 
 // homeKey is what a home line is: its kind, its project and the
@@ -85,63 +87,138 @@ func fuzzy(hay, pat string) bool {
 	return true
 }
 
-// projectHay is what the filter matches a project row on.
-func projectHay(hp view.HomeProject) string {
-	parts := []string{hp.ID}
-	for _, c := range hp.Convs {
-		parts = append(parts, c.Label)
+// Filter ranks (lower is better), fzf-style: every query word must match
+// inside one field (never across fields); a row's rank is the sum of its
+// words' best ranks.
+const (
+	rankIDPrefix = iota // the project id starts with the word
+	rankIDSub           // the id holds it
+	rankIDFuzzy         // the id holds its letters in order
+	rankNote            // the DevLog note's name or the git branch
+	rankLabel           // a conversation's label (rows matched only so list those conversations)
+	rankNone
+)
+
+// wordRank is the best rank of one (lower-case) query word on project hp.
+func wordRank(hp view.HomeProject, w string) int {
+	id := strings.ToLower(hp.ID)
+	switch {
+	case strings.HasPrefix(id, w):
+		return rankIDPrefix
+	case strings.Contains(id, w):
+		return rankIDSub
+	case fuzzy(id, w):
+		return rankIDFuzzy
 	}
-	if hp.Note != nil {
-		parts = append(parts, hp.Note.Name)
+	if hp.Note != nil && fuzzy(hp.Note.Name, w) || hp.Git != nil && fuzzy(hp.Git.Branch, w) {
+		return rankNote
 	}
-	if hp.Git != nil {
-		parts = append(parts, hp.Git.Branch)
-	}
-	return strings.Join(parts, "\x00")
+	return rankNone
 }
 
-// homeItems are the home list's lines: the projects that pass the filter
-// and, under an expanded one, its windows and conversations; last the
-// unassigned conversations' row (collapsed until l).
+// projectRank is hp's rank for the words ws (false: some word matches no
+// field of the project itself).
+func projectRank(hp view.HomeProject, ws []string) (int, bool) {
+	sum := 0
+	for _, w := range ws {
+		r := wordRank(hp, w)
+		if r == rankNone {
+			return 0, false
+		}
+		sum += r
+	}
+	return sum, true
+}
+
+// labelMatches are the conversations of cs whose label holds every word
+// (all inside that one label).
+func labelMatches(cs []view.HomeConv, ws []string) []view.HomeConv {
+	var out []view.HomeConv
+	for _, c := range cs {
+		if fuzzy(c.Label, strings.Join(ws, " ")) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// homeItems are the home list's lines: the projects and, under an
+// expanded one, its windows and conversations; last the unassigned
+// conversations' row (collapsed until l). With a filter the projects that
+// match come best first (projectRank); a project or the unassigned row
+// that matches only through conversation labels lists just those
+// conversations under it.
 func (m *Model) homeItems() []homeItem {
 	h := m.home()
 	if h == nil {
 		return nil
 	}
-	f := m.panes[view.ScreenHome].filter
-	var out []homeItem
+	ws := strings.Fields(strings.ToLower(m.panes[view.ScreenHome].filter))
+	type ranked struct {
+		rank  int
+		items []homeItem
+	}
+	var rows []ranked
 	for i, hp := range h.Projects {
-		if f != "" && !fuzzy(projectHay(hp), f) {
+		r, ok := projectRank(hp, ws)
+		if ok || len(ws) == 0 {
+			its := []homeItem{{kind: itemProject, p: i}}
+			if m.expanded[hp.ID] {
+				for _, w := range hp.Windows {
+					its = append(its, homeItem{kind: itemWindow, p: i, win: w})
+				}
+				for _, c := range hp.Convs {
+					its = append(its, homeItem{kind: itemConv, p: i, c: c})
+				}
+			}
+			rows = append(rows, ranked{r, its})
 			continue
 		}
-		out = append(out, homeItem{kind: itemProject, p: i})
-		if !m.expanded[hp.ID] {
+		cs := labelMatches(hp.Convs, ws)
+		if len(cs) == 0 {
 			continue
 		}
-		for _, w := range hp.Windows {
-			out = append(out, homeItem{kind: itemWindow, p: i, win: w})
+		its := []homeItem{{kind: itemProject, p: i, viaLabel: true}}
+		for _, c := range cs {
+			its = append(its, homeItem{kind: itemConv, p: i, c: c})
 		}
-		for _, c := range hp.Convs {
-			out = append(out, homeItem{kind: itemConv, p: i, c: c})
-		}
+		rows = append(rows, ranked{rankLabel * len(ws), its})
+	}
+	slices.SortStableFunc(rows, func(a, b ranked) int { return a.rank - b.rank })
+	var out []homeItem
+	for _, r := range rows {
+		out = append(out, r.items...)
 	}
 	if len(h.Unassigned) == 0 {
 		return out
 	}
-	hay := []string{view.Unassigned}
-	for _, c := range h.Unassigned {
-		hay = append(hay, c.Label)
+	cs, via := h.Unassigned, false
+	if len(ws) > 0 {
+		if cs, via = labelMatches(h.Unassigned, ws), true; len(cs) == 0 {
+			return out
+		}
 	}
-	if f != "" && !fuzzy(strings.Join(hay, "\x00"), f) {
-		return out
-	}
-	out = append(out, homeItem{kind: itemGroup, p: -1})
-	if m.expanded[unassignedKey] {
-		for _, c := range h.Unassigned {
+	out = append(out, homeItem{kind: itemGroup, p: -1, viaLabel: via})
+	if via || m.expanded[unassignedKey] {
+		for _, c := range cs {
 			out = append(out, homeItem{kind: itemConv, p: -1, c: c})
 		}
 	}
 	return out
+}
+
+// filterSel puts the home cursor on the best match after the filter
+// changed: the first line, or the first conversation under it when that
+// row matched only through its conversations' labels.
+func (m *Model) filterSel() {
+	p := m.pane()
+	p.sel, p.top = 0, 0
+	if m.id() != view.ScreenHome {
+		return
+	}
+	if items := m.homeItems(); len(items) > 1 && items[0].viaLabel {
+		p.sel = 1
+	}
 }
 
 // projOf is the project of a home line (false for the unassigned ones).
@@ -610,6 +687,10 @@ func (m *Model) drawHomePreview(b *term.Buffer, x0, x1, y0, y1 int, rule bool) {
 	ls := m.previewLines(it, x1-x0)
 	m.detH = max(y1-y0, 1)
 	p := m.pane()
+	if it.kind == itemConv && p.dtop == 0 && len(ls) > m.detH && m.detH > 1 {
+		// the head line, then the end of the transcript (J/K scroll from the top)
+		ls = append(ls[:1:1], ls[len(ls)-(m.detH-1):]...)
+	}
 	p.dtop = min(p.dtop, max(len(ls)-m.detH, 0))
 	for i, l := range ls[min(p.dtop, len(ls)):] {
 		if y0+i >= y1 {
@@ -644,8 +725,14 @@ func (m *Model) previewLines(it homeItem, w int) []line {
 			out = append(out, line{{view.NoMessages, m.th.muted}})
 		default:
 			ls := t.Lines[max(len(t.Lines)-tailLines, 0):]
-			for _, tl := range ls {
-				out = append(out, line{{ui.Pad(ui.Truncate(clean(tl.Role), 10), 11), m.th.muted}, {ui.Truncate(clean(tl.Text), w-11), term.Style{}}})
+			for _, tl := range ls { // wrapped: the preview shows the end of the last messages
+				for i, wl := range ui.Wrap(clean(tl.Text), max(w-11, 10)) {
+					role := ""
+					if i == 0 {
+						role = ui.Truncate(clean(tl.Role), 10)
+					}
+					out = append(out, line{{ui.Pad(role, 11), m.th.muted}, {wl, term.Style{}}})
+				}
 			}
 		}
 		return out

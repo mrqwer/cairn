@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/ui/tui"
 	"github.com/mrqwer/cairn/internal/view"
@@ -427,4 +428,80 @@ func TestHomeTailFollows(t *testing.T) {
 	c.add(3 * time.Second)
 	run(t, m, c, m.Poll())
 	contains(t, frame(m, 120, 40), "fixed the redirect")
+}
+
+// pickFake has three projects in config order jobwatch, accounting,
+// binai, with whole first prompts as labels, and one unassigned pair.
+func pickFake() *viewtest.Fake {
+	f := dataFake()
+	ps := []workspace.Project{project("jobwatch"), project("accounting"), project("binai")}
+	f.WS = view.WorkspaceData{WS: &view.Workspace{Projects: ps}, Snap: tmux.Snapshot{Sessions: []tmux.Session{session("jobwatch"), session("accounting"), session("binai")}}}
+	f.TasksData = view.TasksData{
+		Convs: []conv.Conversation{
+			{ID: "01J1", Name: "build the djinni importer and parse vacancies into the bot queue", Tool: "claude", Project: "jobwatch", LastActivityAt: t0},
+			{ID: "01A1", Name: "fix the salary report for november, then check the totals", Tool: "codex", Project: "accounting", LastActivityAt: t0},
+			{ID: "01B1", Name: "довести модель до продакшна", Tool: "claude", Project: "binai", LastActivityAt: t0},
+			{ID: "01U1", Name: "draft the cover letter for the gateway role", Tool: "claude", LastActivityAt: t0},
+			{ID: "01U2", Name: "refactor nvim config", Tool: "codex", LastActivityAt: t0},
+		},
+		States: map[string]string{"01J1": conv.StateIdle, "01A1": conv.StateIdle, "01B1": conv.StateIdle, "01U1": conv.StateIdle, "01U2": conv.StateIdle},
+	}
+	return f
+}
+
+// TestHomePickRanks: M-p, "bi", Enter reaches binai although jobwatch
+// (first in config) matches "bi" through a label; a word that matches only
+// a conversation's label lists that conversation and Enter resumes it; the
+// unassigned row lists only its matching conversations.
+func TestHomePickRanks(t *testing.T) {
+	c := &clock{t: t0}
+	m := tui.New(pickFake(), tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
+	run(t, m, c, m.Init())
+	keys(t, m, c, typed("bi")...)
+	if s := selected(t, frame(m, 120, 40)); !strings.Contains(s, "binai") {
+		t.Fatalf("bi selects %q:\n%s", s, frame(m, 120, 40).Text())
+	}
+	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"open", "binai"}) {
+		t.Fatalf("bi Enter: %+v", e.Run)
+	}
+
+	m = tui.New(pickFake(), tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
+	run(t, m, c, m.Init())
+	keys(t, m, c, typed("salary")...)
+	b := frame(m, 120, 40)
+	lacks(t, b, "jobwatch", "binai", "unassigned")
+	if s := selected(t, b); !strings.Contains(s, "fix the salary") {
+		t.Fatalf("salary selects %q:\n%s", s, b.Text())
+	}
+	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agents", "resume", "01A1"}) {
+		t.Fatalf("salary Enter: %+v", e.Run)
+	}
+
+	m = tui.New(pickFake(), tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
+	run(t, m, c, m.Init())
+	keys(t, m, c, typed("cover letter")...)
+	b = frame(m, 120, 40)
+	contains(t, b, "unassigned", "draft the cover letter")
+	lacks(t, b, "refactor nvim")
+}
+
+// TestHomeGoQuitNotInherited: a go-there that failed to start leaves no
+// popup quit behind for the next job.
+func TestHomeGoQuitNotInherited(t *testing.T) {
+	c := &clock{t: t0}
+	m := tui.New(dataFake(), tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{}), Popup: true})
+	run(t, m, c, m.Init())
+	keys(t, m, c, typed("ljjj")...)
+	e := keys(t, m, c, key(term.KeyEnter))
+	m.Failed(e.Run.Argv, errDenied)
+	keys(t, m, c, typed("d")...)
+	e = keys(t, m, c, typed("y")...)
+	if e.Run == nil {
+		t.Fatal("d y ran nothing")
+	}
+	m.JobStarted(2, e.Run.Argv)
+	m.JobEvent(vrun.JobEvent{Job: 2, Done: true, Code: 0})
+	if m.Done() {
+		t.Fatal("an archive after a failed resume closed the popup")
+	}
 }

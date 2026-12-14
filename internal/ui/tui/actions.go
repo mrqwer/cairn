@@ -181,6 +181,7 @@ func (m *Model) Ended(code int, err error) {
 
 // Failed is an action that could not start: its command and why.
 func (m *Model) Failed(argv []string, err error) {
+	m.goQuit = false // a later job must not inherit the popup quit
 	m.Started(argv)
 	m.Ended(-1, err)
 }

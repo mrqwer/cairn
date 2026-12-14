@@ -187,3 +187,26 @@ func TestRealSourceDevLog(t *testing.T) {
 		t.Errorf("missing vault: %+v, %v", c, err)
 	}
 }
+
+// TestHomeLeavesOutAgentWindows: a conversation's own agent-* window is
+// shown as the conversation, not counted or listed as a window.
+func TestHomeLeavesOutAgentWindows(t *testing.T) {
+	f := homeFake()
+	api := &f.WS.WS.Projects[0]
+	api.Windows = append(api.Windows, workspace.Window{Key: workspace.ConvWindowPrefix + "01wait"})
+	sess := &f.WS.Snap.Sessions[0]
+	sess.Windows = append(sess.Windows, tmux.Window{Key: workspace.ConvWindowPrefix + "01wait"})
+	s, err := view.Load(context.Background(), f, view.ScreenHome, view.Params{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := s.Home.Projects[0]
+	if p.Live != 1 || p.Total != 2 {
+		t.Errorf("windows %d/%d, want 1/2 (agent window left out)", p.Live, p.Total)
+	}
+	for _, w := range p.Windows {
+		if strings.HasPrefix(w.Key, workspace.ConvWindowPrefix) {
+			t.Errorf("tree lists %s", w.Key)
+		}
+	}
+}

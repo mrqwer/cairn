@@ -35,8 +35,9 @@ const (
 	HelpTitle         = "Keys"
 	HelpScreenKeys    = "What the keys run here"
 	HelpClose         = "Esc closes help"
-	FooterFilter      = "/ filter"
-	FooterSearch      = "/ search"
+	FooterFilter      = "filter"
+	FooterSearch      = "search"
+	PickKeys          = "type to pick · Enter open · Esc clear"
 	FooterHelp        = "? help"
 	FooterMore        = "more below"
 	MoreBelow         = "… more: scroll down to load"
@@ -79,7 +80,7 @@ func UnassignedRow(n int) string { return "— " + Unassigned + " (" + itoa(n) +
 
 // UnassignedHelp is the preview of that row.
 func UnassignedHelp(n int) string {
-	return ui.Plural(n, "conversation", "conversations") + " without a project · l shows them · cairn agents ls"
+	return ui.Plural(n, "conversation", "conversations") + " without a project · l / h open and close the list · cairn agents ls"
 }
 
 // DriftLine is a project's drift in its preview: "2 changes to apply".

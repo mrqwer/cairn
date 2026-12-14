@@ -21,7 +21,10 @@ to keep plans.
 4. **`/` filters**, fzf-style, everywhere a list is shown (k9s/lazygit: letters stay keys, so typing a
    word never fires actions). The picker (`cairn ui --pick`, `cairn open` with no argument, the `M-p`
    popup line) starts in filter mode, so "M-p, b i, Enter" works; `Esc` leaves filter mode and letters
-   are keys again. Preview pane toggles with `ctrl-/`.
+   are keys again. Each query word matches inside one field; ranked project id prefix > id substring/fuzzy
+   > note/branch > conversation label, cursor on the best match. A row matched only through conversation
+   labels (the `— unassigned` row always) lists just those conversations, so Enter resumes one.
+   Preview pane toggles with `ctrl-/`.
 5. **One row per item**, columns, aligned; ULIDs and paths only in detail/preview.
 6. **Live**: auto-refresh (cairn records ~1 s, tmux on focus/2 s); no manual `r` needed (keep it).
 7. **Quiet by default**: show problems, not "ok" walls; empty states offer the key, not a CLI line.

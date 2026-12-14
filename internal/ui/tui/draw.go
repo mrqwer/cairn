@@ -271,7 +271,11 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 		}
 		x := put(b, 1, y, b.W-2, text, bold)
 		b.Put(x, y, " ", term.Style{Reverse: true})
-		put(b, x+gap, y, b.W-1, view.FilterKeys, m.th.muted)
+		keys := view.FilterKeys
+		if m.pane().filter == "" && m.id() == view.ScreenHome {
+			keys = view.PickKeys // nothing typed yet: say what typing does
+		}
+		put(b, x+gap, y, b.W-1, keys, m.th.muted)
 		return
 	case m.mode == modeConfirm && m.confirm != nil:
 		put(b, 1, y, b.W-1, clean(view.ConfirmAsk(*m.confirm, m.confirmObj)), warn)
@@ -328,6 +332,11 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 		if a.Key != "" && a.Disabled == "" {
 			add(clean(a.Key), strings.ToLower(clean(a.Label)))
 		}
+	}
+	if m.id() == view.ScreenKnowledge {
+		add("/", view.FooterSearch)
+	} else {
+		add("/", view.FooterFilter)
 	}
 	add(":", view.FooterPalette)
 	add("?", view.FooterHelpWord)

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/ui/tui"
 	"github.com/mrqwer/cairn/internal/view"
@@ -41,8 +42,10 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 	t.Helper()
 	var src *viewtest.Fake
 	switch g.state {
-	case "data", "detail", "loading", "help", "log", "asof", "toml", "palette", "filter", "preview", "nopreview":
+	case "data", "detail", "loading", "help", "log", "asof", "toml", "palette", "filter", "preview", "nopreview", "unassigned":
 		src = dataFake()
+	case "pick":
+		src = pickFake()
 	case "empty":
 		src = emptyFake()
 	case "error":
@@ -70,8 +73,26 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 		}
 		return m
 	}
+	if g.state == "pick" { // cairn ui --pick: the first frame, filtering
+		c := &clock{t: t0}
+		m := tui.New(src, tui.Options{Start: g.screen, Color: g.color, Now: c.now, Pick: true})
+		run(t, m, c, m.Init())
+		return m
+	}
+	if g.state == "unassigned" {
+		src.TasksData.Convs = append(src.TasksData.Convs,
+			conv.Conversation{ID: "01C8", Name: "draft the cover letter for the gateway role", Tool: "claude", LastActivityAt: t0},
+			conv.Conversation{ID: "01C9", Name: "refactor nvim config", Tool: "codex", LastActivityAt: t0.Add(-time.Hour)})
+		src.TasksData.States["01C8"], src.TasksData.States["01C9"] = conv.StateIdle, conv.StateStopped
+	}
 	m, c := open(t, src, g.screen, g.color)
+	if g.state == "empty" && g.screen == view.ScreenHome {
+		// no conversations at all: the strip counts none either
+		m.SetInputs(view.NowInputs{Doctor: &view.DoctorVerdict{Word: view.VerdictAttention, At: t0}})
+	}
 	switch g.state {
+	case "unassigned": // the last row expanded
+		press(t, m, c, typed("Gl")...)
 	case "detail": // home: the first project's tree
 		press(t, m, c, typed("l")...)
 	case "preview": // home: a conversation's transcript below the list
@@ -113,6 +134,8 @@ var extraStates = []goldenFrame{
 	{view.ScreenHome, "detail", size{80, 24}, true},
 	{view.ScreenHome, "detail", size{200, 50}, true},
 	{view.ScreenHome, "data", size{160, 45}, true},
+	{view.ScreenHome, "unassigned", size{120, 40}, true},
+	{view.ScreenHome, "pick", size{80, 24}, true},
 	{view.ScreenHome, "preview", size{160, 45}, true},
 	{view.ScreenWorkspaces, "help", size{120, 40}, true},
 	{view.ScreenWorkspaces, "log", size{120, 40}, true},

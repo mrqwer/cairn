@@ -28,7 +28,7 @@ DevLog every 15 s.
 | `Enter` | go there: switch to the project's session, resume the conversation (both close the popup) |
 | `j` `k` `↑` `↓`, `gg` `G`, `Ctrl-D` `Ctrl-U` | move; top / bottom; half a page |
 | `l` `→` / `h` `←` | expand a project into windows and conversations / collapse; open / close a detail |
-| `/` | filter (fuzzy; `Esc` clears it, letters are keys again; a second `Esc` closes) |
+| `/` | filter (fuzzy; project id first, then note and branch, then conversation titles, which are listed under their row; `Esc` clears it, letters are keys again; a second `Esc` closes) |
 | `n u` / `n c` / `n i` | new claude / codex / agy conversation in the project |
 | `N` | open the project's DevLog note in `$EDITOR` |
 | `r` · `a` · `d` | rename · switch account · archive (asks y/N; `cairn undo` brings it back) |
