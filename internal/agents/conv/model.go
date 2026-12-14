@@ -35,11 +35,14 @@ type Conversation struct {
 	Purpose  string   `json:"purpose,omitempty"`
 	Tags     []string `json:"tags,omitempty"`
 	Project  string   `json:"project,omitempty"`
-	Task     string   `json:"task,omitempty"`
-	Cwd      string   `json:"cwd,omitempty"`
-	Worktree string   `json:"worktree,omitempty"`
-	Branch   string   `json:"branch,omitempty"`
-	Profile  string   `json:"profile,omitempty"`
+	// ProjectManual is set when the project was chosen explicitly (agents
+	// new --project, an attach with --cwd): imports never re-derive it.
+	ProjectManual bool   `json:"project_manual,omitempty"`
+	Task          string `json:"task,omitempty"`
+	Cwd           string `json:"cwd,omitempty"`
+	Worktree      string `json:"worktree,omitempty"`
+	Branch        string `json:"branch,omitempty"`
+	Profile       string `json:"profile,omitempty"`
 	// Account is the tool account the conversation runs on ("" is main).
 	Account string `json:"account,omitempty"`
 	// Risk is set when the conversation was launched (or created) with

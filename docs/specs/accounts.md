@@ -95,7 +95,8 @@ Missing → `main`. An unknown account name is a validation error.
   3. resume the conversation in the same pane on the new account (same cwd, same profile).
   Not running → only step 2; the next `agents resume` uses it. Same account → no-op message.
 - `cairn agents resume` and every relaunch path use the conversation's recorded account.
-- `cairn agents ls` shows an ACCOUNT column; `cairn ui` shows the account on a conversation and has
+- `cairn agents ls --json` carries the account (`account`); the ACCOUNT column of plain `agents ls`
+  was dropped by ux-v2 §5 (name or title, tool, project, state, age). `cairn ui` shows the account on a conversation and has
   a key `A` on the conversations list that asks for an account and runs `switch`.
 
 ## 7. Doctor
