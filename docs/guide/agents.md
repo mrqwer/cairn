@@ -576,8 +576,8 @@ cairn agent switch "fix login" --account main
   `shared_dirs`, `login`, `logged_in`, optional `copy`). claude: `.credentials.json*`, `.claude.json*`,
   `policy-limits*`, `remote-settings*`; codex: `auth.json*`, `auth.lock`. agy has no accounts (it has no
   config-dir variable).
-- cairn never reads, copies or prints a login file: "logged in" means the file exists. The one file
-  it copies is `~/.claude.json` into a new claude account, keeping only `mcpServers`, `projects`,
+- cairn never copies or prints a login file: "logged in" means the file exists. The only login files
+  it reads are those `account usage` needs (below), in-process. The one file it copies is `~/.claude.json` into a new claude account, keeping only `mcpServers`, `projects`,
   `hasCompletedOnboarding` and `theme` (the adapter's `copy.keep_keys`), so user-level MCP servers and
   project trust carry over and the login or an API key does not. Tokens inside `mcpServers` (`env`,
   `headers`) are copied on purpose.
@@ -616,9 +616,80 @@ cairn agent switch "fix login" --account main
 - History is shared, so `agent import` and `agent find` see every account's conversations, and a
   conversation started on one account resumes on any other. `agent quota` reads the shared codex
   sessions, so it shows the limits of whichever account wrote last, not one per account.
+- `account usage` shows how much of each account's plan is used (below).
 - `agent doctor` checks each account: its directory, whether it is logged in, missing links (warn;
   `accounts ls` or the next launch makes them), real entries where a link belongs (not shared), links
   pointing outside the base dir and private entries that are links; and every `[agents.account]`.
+
+### Plan usage per account
+
+```
+cairn account usage [--json] [--refresh] [--popup]
+```
+
+One block per tool, one row per account: its address and plan, a bar per limit window (5-hour,
+weekly, and any per-model window the tool reports) with the percent used and when it resets, the
+conversations running and waiting on it, and its tokens today and in 7 days. Colours follow the
+palette: below 70% ok, 70–90% warn, 90% and up crit. When an account is at 90% or more and another
+account of the same tool is below 70% (by fresh figures, else by its last known ones, said so:
+`(work last known 20%, 3 h ago)`), a line names the move: `▲ main 92% — switch: cairn agent
+switch <id> --account work` (a conversation running or waiting on it), else `cairn account default
+<tool> <other>`. It fits 80 columns.
+
+- **Instant.** The command reads a cache, `$XDG_STATE_HOME/cairn/usage.json` (0600, no credential
+  in it), and says how old it is. A cache older than a minute is refreshed in the background
+  (detached, and skipped when another refresh runs or ran in the last 10 s); the command never
+  waits for the network. `--refresh` asks every account now and waits (at most 5 s claude, 8 s
+  codex, 1 s agy, all accounts in parallel). `cairn web` refreshes the cache every minute while
+  it runs. One refresh runs at a time (a lock beside the cache); a refresh that finds the cache
+  written in the last 10 s after taking the lock keeps it, unless you asked (`--refresh`, `r`,
+  **Refresh usage**).
+- **Where the figures come from** (the adapter's `limits` key):
+  - claude (`claude-oauth@1`): the endpoint Claude Code's `/usage` asks,
+    `GET https://api.anthropic.com/api/oauth/usage`, with the account's OAuth token from its
+    `.credentials.json` (main: `~/.claude/.credentials.json`). Only a token the endpoint refuses
+    (401/403), or a credential file cairn cannot read, shows `login expired — cairn account login
+    claude <name>`. A token past its own expiry is not a broken login: claude renews it the next
+    time it runs on the account, so such an account is `idle`: nothing is asked, its last figures
+    stay, marked stale with their age. The request never follows a redirect (a 3xx is shown as
+    an error), and the endpoint must be https. The address comes from the account's
+    `.claude.json` (`oauthAccount.emailAddress`; main: `~/.claude.json`).
+  - codex (`codex-app-server@1`): `codex app-server --stdio` run with `CODEX_HOME` set to the
+    account (main: without it), asked `account/rateLimits/read`; the address and plan come from the
+    claims of the id token in the account's `auth.json`. The `codex` found on the `PATH` of whoever
+    refreshes is run: `cairn web service install` writes the installer's `PATH` into
+    `cairn-web.service` (`Environment="PATH=…"`; run it again after your `PATH` changes), and
+    `cairn doctor` warns when the service's `PATH` finds a tool's program somewhere else than your
+    shell does (systemd's own `PATH` may hold an older system-wide codex). Its output is read a line
+    of at most 1 MiB at a time; the app-server is killed with its process group when done, when
+    the popup closes, or when cairn dies.
+  - agy (`agy-language-server@1`): the local API of a running `agy` of this home (its loopback
+    ports, found in `/proc`); `not running` when there is none. agy has one account, main.
+- **Credentials.** A credential file is opened without following a link and must be a regular file
+  of yours that group and others cannot read (`chmod 600`); anything else is refused, and nothing is
+  asked. The token is read in-process and sent only to the tool's own HTTPS endpoint (codex reads
+  its own); it is never printed, logged, written to the cache, put in an error, or passed to another
+  program. A failed fetch keeps the account's last figures, marked stale with their age. As a
+  second guard, any address, plan or window label an endpoint answers that holds the token, or
+  looks like a token, is dropped before it is cached.
+- **Local activity.** Running and waiting come from the conversation records (live, not cached).
+  Tokens are summed from the transcripts of the conversations active in the last 7 days, each
+  counted for the account its record names (the accounts share their history directories, so the
+  directory cannot tell). claude: input, output and cache tokens of each message once; codex: the
+  growth of its running total. A conversation moved to another account counts there whole. The
+  web server's refresher reads each transcript once and then only what was appended (a file that
+  shrank is read again).
+- **Popup.** `--popup` draws it full screen until a key: `r` refreshes (the screen follows),
+  `q`, `Esc` or `Ctrl-C` closes; an old cache is refreshed at once. `cairn ui --tmux-binding`
+  prints the line for `M-q`:
+
+  ```
+  bind-key -n M-q display-popup -E -w 84 -h 80% "cairn account usage --popup"
+  ```
+
+- **Status line.** `cairn status --tmux --usage` adds the fullest window of any account
+  (`claude@work 92%`, in its colour) from the cache only; a cache older than 5 minutes shows it
+  muted with `~`.
 
 ## Usage
 

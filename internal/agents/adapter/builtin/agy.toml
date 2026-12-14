@@ -8,6 +8,9 @@ probe_flags = [["agy", "--help"]]
 # Launch discovery: agy records the newest conversation of each directory.
 state_file = "~/.gemini/antigravity-cli/cache/last_conversations.json"
 
+# cairn account usage asks this for the plan limits of each account.
+limits = "agy-language-server@1"
+
 # Each extra directory of the project (dirs in its config) is passed with
 # this, after the profile flags.
 add_dir = ["--add-dir", "{dir}"]

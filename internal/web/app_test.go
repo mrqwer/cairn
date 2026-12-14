@@ -7,9 +7,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/agents/usage"
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/view/run"
 )
@@ -252,5 +254,43 @@ func TestAppCommandNamesTheSocket(t *testing.T) {
 	l := startActions(t, Options{}, dataFake(), f)
 	if doc := appPreview(t, l, "ws.open", "project=api"); doc.Command != "cairn --socket work open api" {
 		t.Fatalf("%+v", doc)
+	}
+}
+
+// TestAppUsage: GET /ui/usage is the usage cache, every string a safe
+// line; an old cache, or ?refresh=1, asks for a refresh.
+func TestAppUsage(t *testing.T) {
+	var asked atomic.Int32
+	l := startWith(t, Options{}, nil, func(s *Server) { s.d.RefreshUsage = func(bool) { asked.Add(1) } })
+	if resp, body := l.get(t, "/ui/usage"); resp.StatusCode != http.StatusOK || !strings.Contains(body, `"accounts": []`) || asked.Load() != 1 {
+		t.Fatalf("%d %q asked %d", resp.StatusCode, body, asked.Load())
+	}
+	r := usage.Report{UpdatedAt: time.Now(), Accounts: []usage.Account{{Tool: "claude", Name: "work\x1b[31m", Email: "w@example.com", State: usage.StateOK,
+		Windows: []usage.Window{{Label: "5h", Percent: 91, ResetsAt: time.UnixMilli(1797343200000)}, {Label: "7d", Percent: 20}}, Running: 1}}}
+	if err := usage.Save(l.s.d.Dirs, r); err != nil {
+		t.Fatal(err)
+	}
+	resp, body := l.get(t, "/ui/usage")
+	var doc struct {
+		UpdatedAt int64            `json:"updated_at"`
+		Accounts  []uiUsageAccount `json:"accounts"`
+	}
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &doc) != nil || len(doc.Accounts) != 1 || asked.Load() != 1 {
+		t.Fatalf("%d %s asked %d", resp.StatusCode, body, asked.Load())
+	}
+	a := doc.Accounts[0]
+	if strings.Contains(a.Name, "\x1b") || a.Worst != 91 || a.Windows[0].ResetsAt != 1797343200000 || a.Windows[1].ResetsAt != 0 || a.Running != 1 || doc.UpdatedAt == 0 {
+		t.Fatalf("%+v", doc)
+	}
+	if l.get(t, "/ui/usage?refresh=1"); asked.Load() != 2 {
+		t.Fatalf("asked %d", asked.Load())
+	}
+	if a.Email != "w@example.com" {
+		t.Fatalf("%+v", a)
+	}
+	// A remote (plain-HTTP) listener serves no address.
+	rl := startWith(t, Options{}, nil, func(s *Server) { s.remote, s.d.Dirs = true, l.s.d.Dirs })
+	if _, body := rl.get(t, "/ui/usage"); strings.Contains(body, "example.com") || !strings.Contains(body, "work") {
+		t.Fatalf("%s", body)
 	}
 }

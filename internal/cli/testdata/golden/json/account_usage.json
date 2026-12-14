@@ -1,0 +1,39 @@
+{
+  "updated_at": "2026-12-01T09:00:00Z",
+  "accounts": [
+    {
+      "tool": "claude",
+      "name": "main",
+      "email": "me@example.com",
+      "plan": "max",
+      "state": "ok",
+      "windows": [
+        {
+          "label": "5h",
+          "percent": 92,
+          "resets_at": "2026-12-01T11:00:00Z"
+        },
+        {
+          "label": "7d",
+          "percent": 40
+        }
+      ],
+      "fetched_at": "2026-12-01T09:00:00Z",
+      "running": 2,
+      "waiting": 0,
+      "tokens_today": 1200,
+      "tokens_7d": 9000
+    },
+    {
+      "tool": "codex",
+      "name": "main",
+      "state": "login-expired",
+      "note": "login expired — cairn account login codex main",
+      "windows": [],
+      "running": 0,
+      "waiting": 0,
+      "tokens_today": 0,
+      "tokens_7d": 0
+    }
+  ]
+}
