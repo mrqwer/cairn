@@ -111,7 +111,8 @@ func triageScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 		}
 		hc := HomeConv{ID: c.ID, Label: d.Label(c), Tool: ui.SafeLine(c.Tool), Project: ui.SafeLine(c.Project), State: state,
 			At: d.LastActive(c), Live: LiveState(state), Accounts: d.AccountTools[c.Tool],
-			Title: d.Titles[c.ID].Title, Open: conv.Open(c), Important: conv.Important(c), Archived: convArchived(d, c)}
+			Title: d.Titles[c.ID].Title, Open: conv.Open(c), Important: conv.Important(c), Archived: convArchived(d, c),
+			Task: c.Task}
 		if hc.Archived {
 			hc.State = conv.StateArchived
 		}
@@ -131,8 +132,9 @@ func triageScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 		if pr == "" {
 			pr = "—"
 		}
+		g, tone := ConvGlyph(c.State)
 		s.Rows = append(s.Rows, Row{ID: c.ID, Cells: []string{TriageGlyph(c), c.Label, c.Tool, pr, c.State, ShortAge(now.Sub(c.At))},
-			State: State{c.State, ConvTone(c.State)}, Actions: TriageActions(c, []HomeConv{c})})
+			State: State{c.State, tone}, Glyph: g, Actions: TriageActions(c, []HomeConv{c})})
 	}
 	if len(s.Rows) == 0 {
 		s.Empty = TriageEmpty
@@ -147,11 +149,16 @@ func triageScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 // selection, else cur). A mark that every target has is cleared.
 func TriageActions(cur HomeConv, targets []HomeConv) []Action {
 	ids := make([]string, len(targets))
-	allImp, allOpen, anyLive, anyArch := true, true, false, false
+	var live, arch []string
+	allImp, allOpen := true, true
 	for i, c := range targets {
 		ids[i] = c.ID
 		allImp, allOpen = allImp && c.Important, allOpen && c.Open
-		anyLive, anyArch = anyLive || !c.Archived, anyArch || c.Archived
+		if c.Archived {
+			arch = append(arch, c.ID)
+		} else {
+			live = append(live, c.ID)
+		}
 	}
 	with := func(words ...string) []string { return append(append([]string(nil), words...), ids...) }
 	imp := Action{ID: ActionImportant, Label: "Mark important", Key: "*", Argv: append(with("agents", "mark"), conv.MarkImportant), Mode: ModeRun, Web: ModeShow}
@@ -164,14 +171,49 @@ func TriageActions(cur HomeConv, targets []HomeConv) []Action {
 	}
 	as := []Action{resumeAction(cur.ID), RenameAction(cur.ID),
 		{ID: ActionMove, Label: "Move to project", Key: "m", Argv: with("agents", "move"), Mode: ModeRun, Web: ModeShow}, imp, open}
-	if anyLive {
-		as = append(as, Action{ID: ActionArchive, Label: "Archive conversation", Key: "d", Argv: with("agents", "archive"), Mode: ModeRun, Web: ModeConfirm})
+	// Archive and unarchive name only the targets they change (an
+	// archived one keeps its archive time).
+	if len(live) > 0 {
+		label := "Archive conversation"
+		if len(live) > 1 {
+			label = "Archive"
+		}
+		as = append(as, Action{ID: ActionArchive, Label: label, Key: "d", Argv: append([]string{"agents", "archive"}, live...), Mode: ModeRun, Web: ModeConfirm})
 	}
-	if anyArch {
-		as = append(as, Action{ID: ActionUnarchive, Label: "Unarchive", Key: "u", Argv: with("agents", "unarchive"), Mode: ModeRun, Web: ModeShow})
+	if len(arch) > 0 {
+		as = append(as, Action{ID: ActionUnarchive, Label: "Unarchive", Key: "u", Argv: append([]string{"agents", "unarchive"}, arch...), Mode: ModeRun, Web: ModeShow})
 	}
 	return as
 }
+
+// TriageShort are the triage keys' short footer words, in the order the
+// footer keeps them when it is narrow.
+var TriageShort = []KeyHelp{{"m", "move"}, {"*", "important"}, {"o", "open"}, {"d", "archive"},
+	{"Enter", "go"}, {"Space", "select"}, {"r", "rename"}, {"u", "unarchive"}, {"x", "clear selection"}}
+
+// maxNamed is how many conversations a question names before "+n more".
+const maxNamed = 3
+
+// ConvsObject is how a question names several conversations: their count
+// and the first labels in quotes ("3 conversations: "a", "b", "c" +2
+// more"); one conversation is ConvObject.
+func ConvsObject(cs []HomeConv) string {
+	if len(cs) == 1 {
+		return ConvObject(cs[0])
+	}
+	var names []string
+	for i, c := range cs {
+		if i == maxNamed {
+			names = append(names, "+"+itoa(len(cs)-maxNamed)+" more")
+			break
+		}
+		names = append(names, "\""+c.Label+"\"")
+	}
+	return ui.Plural(len(cs), "conversation", "conversations") + ": " + strings.Join(names, ", ")
+}
+
+// Selected is the triage strip's count of the selected conversations.
+func Selected(n int) string { return itoa(n) + " selected" }
 
 // MoveTo is a move action completed with its project ("" is none).
 func MoveTo(a Action, project string) Action {
@@ -180,6 +222,3 @@ func MoveTo(a Action, project string) Action {
 	}
 	return a.WithFlag("--project=" + project)
 }
-
-// ConvsObject is how a question names n conversations.
-func ConvsObject(n int) string { return ui.Plural(n, "conversation", "conversations") }

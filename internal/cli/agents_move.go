@@ -40,7 +40,7 @@ func newAgentsMoveCmd() *cobra.Command {
 				return err
 			}
 			var edits []fileEdit
-			var moved []string
+			var moved, skipped []string
 			seen := map[string]bool{}
 			for _, ref := range args {
 				c, err := e.resolve(ref)
@@ -51,8 +51,9 @@ func newAgentsMoveCmd() *cobra.Command {
 					continue
 				}
 				seen[c.ID] = true
-				if c.Task != "" {
-					return fmt.Errorf("%s belongs to task %s; its project follows the task", ref, c.Task)
+				if c.Task != "" { // its project follows the task: left as it is
+					skipped = append(skipped, fmt.Sprintf("skipped %s: belongs to task %s; its project follows the task", convTitle(c), c.Task))
+					continue
 				}
 				if err := e.pinProject(c.ID, c.Project); err != nil {
 					return err
@@ -66,11 +67,18 @@ func newAgentsMoveCmd() *cobra.Command {
 				edits = append(edits, ed)
 				moved = append(moved, fmt.Sprintf("%s: %s → %s", c.ID, orDash(c.Project), orDash(to)))
 			}
+			out := cmd.OutOrStdout()
+			for _, l := range skipped {
+				_, _ = fmt.Fprintln(out, l)
+			}
+			if len(edits) == 0 {
+				return fmt.Errorf("nothing moved: every conversation given belongs to a task")
+			}
 			summary := fmt.Sprintf("move %d conversations to %s", len(edits), orDash(to))
 			if err := commitEdits(e.dirs, "agents.move", summary, edits); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), strings.Join(moved, "\n"))
+			_, err = fmt.Fprintln(out, strings.Join(moved, "\n"))
 			return err
 		},
 	}

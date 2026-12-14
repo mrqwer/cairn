@@ -62,6 +62,7 @@ type HomeConv struct {
 	Title           string
 	Open, Important bool
 	Archived        bool
+	Task            string // the task it belongs to (its project follows the task)
 }
 
 // HomeWindow is one window of a project: its key and whether it runs.

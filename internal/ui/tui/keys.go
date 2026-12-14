@@ -133,6 +133,10 @@ func (m *Model) runeKey(r rune) Effect {
 		if m.triage() {
 			return m.togglePick()
 		}
+	case 'x':
+		if m.triage() {
+			return m.clearPicks()
+		}
 	default:
 		if string(r) == view.TOMLKey && m.projectDetail() {
 			m.pane().toml = !m.pane().toml
@@ -246,6 +250,9 @@ func (m *Model) filterKey(k term.Key) Effect {
 		}
 	case term.KeyEnter:
 		m.mode = modeNormal
+		if m.triage() { // the filter stays: Space selects in it, a second Enter goes
+			return Effect{}
+		}
 		if m.id() == view.ScreenKnowledge {
 			text := strings.TrimSpace(p.filter)
 			p.filter = ""
@@ -377,6 +384,9 @@ func (m *Model) enterKey() Effect {
 // or go back to home; on home with nothing to clear it quits.
 func (m *Model) escKey(bool) Effect {
 	p := m.pane()
+	if m.triage() && p.filter == "" && len(m.picked) > 0 {
+		return m.clearPicks()
+	}
 	if p.filter != "" || p.p.Query != "" {
 		eff := m.back(false)
 		m.esc = true
@@ -687,7 +697,7 @@ func (m *Model) confirmKey(k term.Key) Effect {
 func (m *Model) confirmObject(a view.Action) string {
 	names := func(id string) bool { return id != "" && slices.Contains(a.Argv, id) }
 	if m.triage() {
-		return m.triageObject()
+		return m.triageObject(a)
 	}
 	if m.id() == view.ScreenHome {
 		it, ok := m.homeSel()

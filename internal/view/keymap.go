@@ -21,6 +21,8 @@ var KeyMap = []KeyHelp{
 	{"a", "switch the conversation's account"},
 	{"d", "archive (asks y/N; cairn undo brings it back)"},
 	{"Space", "triage: select a conversation (the keys below act on all selected)"},
+	{"x", "triage: clear the selection (also Esc when no filter is set)"},
+	{"/ … Enter", "triage: keep the filter and go back to the list (Space selects)"},
 	{"m", "triage: move to a project (pick it)"},
 	{"* o", "triage: mark important / open (again: clear)"},
 	{"u", "triage: unarchive"},
@@ -38,7 +40,7 @@ var KeyMap = []KeyHelp{
 
 // MapKeys are the printable keys the map binds outside the filter (/
 // starts the filter; other letters do nothing there).
-const MapKeys = "jkgGlhnNradeLJKq?:/mou*"
+const MapKeys = "jkgGlhnNradeLJKq?:/mou*x"
 
 // ActionKeys are, per key, the actions that may carry it: the verb the
 // key means on every view.

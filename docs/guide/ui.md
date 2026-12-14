@@ -36,7 +36,7 @@ DevLog every 15 s.
 | `e` | edit the project config (on Knowledge: the note) |
 | `:` or `Ctrl-P` | palette: every action as "verb object" with its `cairn` command on the right |
 | `g d` `h` `t` `k` `c` `s` `o` `w` | jump to Doctor, History, Tasks, Knowledge, agent Config, Settings, hOst, Workspaces |
-| `g a` (`:triage`) | triage every conversation: `Space` selects, `m` move, `r` rename, `*` important, `o` open, `d` archive, `u` unarchive (see the [agents guide](agents.md#triage)) |
+| `g a` (`:triage`) | triage every conversation: `Space` selects (`x` clears), `m` move, `r` rename, `*` important, `o` open, `d` archive, `u` unarchive; `Enter` in its filter keeps the filter (see the [agents guide](agents.md#triage)) |
 | `Tab` `Shift-Tab` | next / previous tab (Tasks: Tasks, Conversations, Usage; a project's windows) |
 | `J` `K` | scroll the preview or detail (a conversation's preview starts at its end and scrolls up from there) |
 | `Ctrl-/` | toggle the preview (on by default from 120 columns) |

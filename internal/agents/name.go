@@ -150,6 +150,29 @@ func RealPrompt(text string) string {
 	}
 }
 
+// SummaryLine is the title a compaction summary gives: its first
+// meaningful line after the boilerplate sentence (not a heading such as
+// "Analysis:", not markup); "" for any other text.
+func SummaryLine(text string) string {
+	t := strings.TrimSpace(text)
+	isSummary := false
+	for _, p := range compactionPrefixes {
+		isSummary = isSummary || strings.HasPrefix(t, p)
+	}
+	if !isSummary {
+		return ""
+	}
+	lines := strings.Split(t, "\n")
+	for _, l := range lines[1:] {
+		l = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(l), "#*-0123456789. "))
+		if l == "" || strings.HasPrefix(l, "<") || strings.HasSuffix(l, ":") && len(l) < 40 {
+			continue
+		}
+		return l
+	}
+	return ""
+}
+
 // cutWrapper removes one leading wrapper element of promptWrappers:
 // <tag .../> or <tag ...>...</tag> (an unclosed one takes the rest).
 func cutWrapper(t string) (string, bool) {

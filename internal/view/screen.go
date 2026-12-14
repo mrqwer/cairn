@@ -205,6 +205,9 @@ type Params struct {
 
 // Row is one line of a list.
 type Row struct {
+	// Glyph, when set, marks the state cell in place of the dot (the
+	// conversation glyphs of home: ● waiting, ◐ working, ○ stopped …).
+	Glyph   string
 	ID      string
 	Cells   []string
 	State   State

@@ -7,8 +7,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/mrqwer/cairn/internal/agents"
 )
 
 const codexJSONL1 = "codex-jsonl@1"
@@ -204,8 +202,8 @@ func (tr *Transcript) addCodexMessage(role string, content json.RawMessage, at t
 	if t == "" {
 		return
 	}
-	if tr.FirstPrompt == "" && role == "user" {
-		tr.FirstPrompt = agents.RealPrompt(t)
+	if role == "user" {
+		tr.noteUser(t)
 	}
 	if *text+len(t) > MaxText {
 		tr.Truncated = true

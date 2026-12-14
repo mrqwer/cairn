@@ -167,3 +167,22 @@ func TestTitlesOldCacheIsReread(t *testing.T) {
 		t.Fatalf("old cached title kept: %+v", got["A"])
 	}
 }
+
+// A conversation continued after compaction (its first user message the
+// summary, no prompt after it) is not empty and is titled from the
+// summary; one whose only user message is pasted text is not empty either.
+func TestTitlesContinuedIsNotEmpty(t *testing.T) {
+	e := newEnv(t)
+	p1 := e.writeClaude(t, uuid(1), "/w", t0, "This session is being continued from a previous conversation that ran out of context.\nSummary:\nPort the retry loop to the new client.", "on it")
+	p2 := e.writeClaude(t, uuid(2), "/w", t0, "<pasted_content>a log</pasted_content>", "ok")
+	tt := index.Titles{File: filepath.Join(e.home, "cache/titles.json"), Root: fsx.Root{Dir: "/"}, Home: e.home}
+	got := tt.Lookup([]adapter.Adapter{claudeAdapter()}, []conv.Conversation{
+		{ID: "A", Tool: "claude", NativeID: uuid(1), TranscriptRef: p1},
+		{ID: "B", Tool: "claude", NativeID: uuid(2), TranscriptRef: p2}})
+	if a := got["A"]; a.NoPrompt || a.Title != "Port the retry loop to the new client." {
+		t.Fatalf("continued: %+v", a)
+	}
+	if b := got["B"]; b.NoPrompt || b.Title != "" {
+		t.Fatalf("pasted only: %+v", b)
+	}
+}

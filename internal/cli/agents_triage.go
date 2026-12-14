@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/agents/index"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/view"
 )
@@ -51,10 +52,15 @@ func (e *agentsEnv) lockAll(cs []conv.Conversation) (func(), error) {
 	return release, nil
 }
 
-// archiveMany archives cs (their locks held) as one history event.
+// archiveMany archives cs (their locks held) as one history event; one
+// archived already keeps its archive time.
 func (e *agentsEnv) archiveMany(cmd *cobra.Command, cs []conv.Conversation, summary string) error {
 	t := time.Now().UTC()
-	return e.unbindMany(cmd, cs, func(cu *conv.Curated) { cu.ArchivedAt = &t }, "agents.archive", summary,
+	return e.unbindMany(cmd, cs, func(cu *conv.Curated) {
+		if cu.ArchivedAt == nil {
+			cu.ArchivedAt = &t
+		}
+	}, "agents.archive", summary,
 		func() (wsDriver, error) { return newDriver(socketName(cmd)) })
 }
 
@@ -115,18 +121,28 @@ func newAgentsUnarchiveCmd() *cobra.Command {
 				return err
 			}
 			var edits []fileEdit
+			var done []conv.Conversation
+			out := cmd.OutOrStdout()
 			for _, c := range cs {
+				if c.ArchivedAt == nil {
+					_, _ = fmt.Fprintf(out, "%s is not archived\n", convTitle(c))
+					continue
+				}
 				ed, err := e.curatedEdit(c.ID, func(cu *conv.Curated) { cu.ArchivedAt = nil })
 				if err != nil {
 					return err
 				}
 				edits = append(edits, ed)
+				done = append(done, c)
 			}
-			if err := commitEdits(e.dirs, "agents.unarchive", "unarchive "+titles(cs), edits); err != nil {
+			if len(done) == 0 {
+				return nil
+			}
+			if err := commitEdits(e.dirs, "agents.unarchive", "unarchive "+titles(done), edits); err != nil {
 				return err
 			}
-			for _, c := range cs {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "unarchived %s\n", convTitle(c))
+			for _, c := range done {
+				_, _ = fmt.Fprintf(out, "unarchived %s\n", convTitle(c))
 			}
 			return nil
 		},
@@ -150,7 +166,8 @@ func newAgentsMarkCmd() *cobra.Command {
 		Short: "Mark conversations open (unfinished) or important (keep); done clears open, none both (undoable)",
 		Long: "Mark conversations: open is unfinished work, important is kept for good; agents clean never\n" +
 			"archives either. done clears open, none clears both, -open and -important clear one. The marks\n" +
-			"are the reserved tags open and important (agents tag shows them too). One undoable event.",
+			"are the reserved tags open and important (agents tag shows them too). One undoable event.\n" +
+			"The marker is the last argument; put flags (--help) before the ids.",
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			marker := args[len(args)-1]
@@ -217,24 +234,42 @@ func parseAge(s string) (time.Duration, error) {
 	return d, nil
 }
 
-// cleanDefaultAge is the --older of agents clean without --older or --empty.
-const cleanDefaultAge = "30d"
+// curated reports a conversation the owner shaped by hand: a name of
+// their own (not the default one), a project chosen with agents move, or
+// any tag (the marks included). agents clean never proposes it.
+func curated(c conv.Conversation) bool {
+	return c.Name != "" && !view.IsAutoName(c) || c.ProjectManual || len(c.Tags) > 0
+}
+
+// firstLabels names the first three of cs for a history summary.
+func firstLabels(cs []conv.Conversation, ts map[string]index.TitleInfo) string {
+	var out []string
+	for i, c := range cs {
+		if i == 3 {
+			out = append(out, fmt.Sprintf("+%d more", len(cs)-3))
+			break
+		}
+		out = append(out, strconv.Quote(view.ConvLabel(c, ts[c.ID].Title)))
+	}
+	return strings.Join(out, ", ")
+}
 
 func newAgentsCleanCmd() *cobra.Command {
 	var project, older string
 	var empty, yes bool
 	cmd := &cobra.Command{
 		Use:   "clean [--project p|none] [--older 30d] [--empty] [--yes]",
-		Short: "Archive (never delete) old or empty conversations that are not open, important or running",
-		Long: "Proposes archiving conversations that are empty (no user prompt) or last active before\n" +
-			"--older, and are not marked open or important and not running. Without --older and --empty\n" +
-			"both apply (--older " + cleanDefaultAge + "). It lists them and asks on a terminal; --yes archives without\n" +
-			"asking. Archiving is one history event: cairn undo (or agents resume / unarchive) brings them\n" +
-			"back. Transcripts and the tools' own data are never touched.",
+		Short: "Archive (never delete) empty conversations, or with --older old ones, that you did not curate",
+		Long: "Proposes archiving conversations that are empty (no user message at all), and with --older\n" +
+			"(30d, 12h) also those last active before that age. It never proposes one you curated (a name\n" +
+			"you gave, a project you chose with agents move, any tag, open and important included) or one\n" +
+			"that is running. It lists them and asks on a terminal; --yes archives without asking.\n" +
+			"Archiving is one history event: cairn undo (or agents resume / unarchive) brings them back.\n" +
+			"Transcripts and the tools' own data are never touched.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if !empty && older == "" {
-				empty, older = true, cleanDefaultAge
+			if older == "" {
+				empty = true // the default: empty ones only; age needs --older
 			}
 			var cutoff time.Time
 			if older != "" {
@@ -242,7 +277,19 @@ func newAgentsCleanCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				if d <= 0 {
+					return fmt.Errorf("--older %s would take every conversation: give an age above zero", older)
+				}
 				cutoff = time.Now().Add(-d)
+			}
+			if project != "" && project != "none" {
+				ws, err := loadWorkspace()
+				if err != nil {
+					return err
+				}
+				if _, ok := ws.Project(project); !ok {
+					return fmt.Errorf("no project %q (or none for conversations without one)", project)
+				}
 			}
 			e, err := loadAgents()
 			if err != nil {
@@ -268,7 +315,7 @@ func newAgentsCleanCmd() *cobra.Command {
 				switch {
 				case project == "none" && c.Project != "",
 					project != "" && project != "none" && c.Project != project,
-					conv.Marked(c), liveState(c.State):
+					curated(c), liveState(c.State):
 					continue
 				}
 				why := ""
@@ -325,7 +372,7 @@ func newAgentsCleanCmd() *cobra.Command {
 					return nil
 				}
 			}
-			if err := e.archiveMany(cmd, cs, fmt.Sprintf("clean: archive %d agents", len(cs))); err != nil {
+			if err := e.archiveMany(cmd, cs, fmt.Sprintf("clean: archive %d agents: %s", len(cs), firstLabels(cs, ts))); err != nil {
 				return err
 			}
 			_, err = fmt.Fprintf(out, "archived %s; cairn undo brings them back\n", ui.Plural(len(cs), "conversation", "conversations"))

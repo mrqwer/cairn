@@ -207,6 +207,9 @@ func (m *Model) drawStrip(b *term.Buffer) {
 				l = append(l, seg{clean(t), st})
 			}
 		}
+		if m.triage() && len(m.picked) > 0 {
+			l = append(l, seg{"  " + view.Selected(len(m.picked)), withBold(m.tone(view.ToneInfo))})
+		}
 		if p.s != nil && p.s.Header != nil {
 			l = append(l, seg{"  " + dot + clean(p.s.Header.Label), m.tone(p.s.Header.State.Tone)})
 		}
@@ -313,14 +316,15 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 	acts := m.actions()
 	home := m.id() == view.ScreenHome
 	homeItems := home && len(m.homeItems()) > 0
+	if m.triage() {
+		es = m.triageFooter(acts)
+	}
 	switch _, ok := view.GoAction(acts); {
+	case m.triage():
 	case ok:
 		add("Enter", view.FooterGo)
 	case !home && m.pane().s != nil && len(m.items(m.pane())) > 0:
 		add("Enter", view.FooterOpen)
-	}
-	if m.triage() && len(acts) > 0 {
-		add("Space", view.FooterSelect)
 	}
 	if homeItems {
 		add("l/h", view.FooterExpand)
@@ -329,7 +333,7 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 		}
 	}
 	for _, a := range acts {
-		if a.Key != "" && a.Disabled == "" {
+		if a.Key != "" && a.Disabled == "" && !m.triage() {
 			add(clean(a.Key), strings.ToLower(clean(a.Label)))
 		}
 	}
@@ -595,6 +599,9 @@ func (m *Model) pillSegs(r *view.Row, c string) []seg {
 		return nil
 	}
 	if c == r.State.Word {
+		if r.Glyph != "" {
+			return []seg{{r.Glyph + " " + c, m.tone(r.State.Tone)}}
+		}
 		return []seg{{dot + c, m.tone(r.State.Tone)}}
 	}
 	labels := make([]string, len(r.Pills))

@@ -89,7 +89,7 @@ func (m *Model) openPalette() {
 // conversation's label, an admin row's first cell.
 func (m *Model) selObject() string {
 	if m.triage() {
-		return m.triageObject()
+		return m.triageObject(view.Action{})
 	}
 	if m.id() == view.ScreenHome {
 		it, ok := m.homeSel()

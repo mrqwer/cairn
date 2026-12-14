@@ -67,8 +67,9 @@ type titleEntry struct {
 }
 
 // titleRule is the current V: 1 skips compaction summaries and pasted
-// or artifact wrappers (agents.RealPrompt).
-const titleRule = 1
+// or artifact wrappers (agents.RealPrompt); 2 keeps such a conversation
+// non-empty and titles it from its summary.
+const titleRule = 2
 
 // Lookup returns the TitleInfo of each conversation of cs whose transcript
 // is found (its transcript_ref, else its tool's history.locator).
@@ -135,8 +136,14 @@ func (t Titles) Lookup(as []adapter.Adapter, cs []conv.Conversation) map[string]
 				out[c.ID] = TitleInfo{LastActive: fi.ModTime().UTC()}
 				continue
 			}
-			ent.Title = Title(tr.FirstPrompt, a.History.SecretFields)
-			ent.NoPrompt = ent.Title == ""
+			first := tr.FirstPrompt
+			if first == "" {
+				first = tr.Fallback
+			}
+			ent.Title = Title(first, a.History.SecretFields)
+			// A compacted or pasted-only conversation has no title of its
+			// own but is not empty.
+			ent.NoPrompt = ent.Title == "" && !tr.HasUser
 			cache[c.ID], dirty = ent, true
 		}
 		out[c.ID] = TitleInfo{Title: ent.Title, LastActive: fi.ModTime().UTC(), NoPrompt: ent.NoPrompt}

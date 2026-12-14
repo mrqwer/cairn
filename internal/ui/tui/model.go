@@ -161,9 +161,10 @@ type Model struct {
 	confirm    *view.Action // the action y runs
 	toast      string
 	toastAt    time.Time
-	esc        bool            // Esc cleared the filter: a second one closes
-	extrasAt   time.Time       // when the home's extras were last read
-	picked     map[string]bool // triage: the selected conversations (Space)
+	esc        bool                     // Esc cleared the filter: a second one closes
+	extrasAt   time.Time                // when the home's extras were last read
+	picked     map[string]view.HomeConv // triage: the selected conversations (Space)
+	pickRun    bool                     // the next job acts on the triage selection: success clears it
 	th         theme
 }
 
@@ -174,7 +175,7 @@ func New(src view.Source, o Options) *Model {
 	}
 	m := &Model{src: src, o: o, panes: map[view.ScreenID]*pane{}, log: run.NewLog(logSize), listH: 10, detH: 10,
 		expanded: map[string]bool{}, tails: map[string]*view.TailJSON{}, tailErr: map[string]string{},
-		tailStamp: map[string]string{}, tailBusy: map[string]bool{}, picked: map[string]bool{}}
+		tailStamp: map[string]string{}, tailBusy: map[string]bool{}, picked: map[string]view.HomeConv{}}
 	m.th = newTheme(o.Color)
 	m.cur = o.Start
 	if _, err := view.ParseScreen(string(m.cur)); err != nil || m.cur == "" {

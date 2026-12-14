@@ -83,7 +83,7 @@ to keep plans.
 | `:` or `ctrl-p` | command palette (every action "verb object" + its CLI on the right) |
 | `?` | searchable help |
 | `q` / `Esc` | back / close |
-| `Space`, `m`, `*`, `o`, `u` | triage view only: select, move to project, toggle important / open, unarchive |
+| `Space`, `x`, `m`, `*`, `o`, `u` | triage view only: select, clear the selection, move to project, toggle important / open, unarchive; there `Enter` in the filter keeps it and returns to the list |
 
 Admin views (Host, History, Doctor, Settings, Agent config, Knowledge, Tasks) are opened from the palette
 (`:doctor`, `:history` …) or `g`-jumps (`g d` doctor, `g h` history, `g t` tasks, `g k` knowledge,

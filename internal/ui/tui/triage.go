@@ -1,6 +1,9 @@
 package tui
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/view"
 )
@@ -31,17 +34,25 @@ func (m *Model) triageCur() (view.HomeConv, bool) {
 }
 
 // triageTargets are what the triage keys act on: the selected
-// conversations still listed (in list order), else the current one.
+// conversations (on any tab; newest first), else the current one. A
+// selected one still listed is taken as it is now.
 func (m *Model) triageTargets() []view.HomeConv {
 	p := m.panes[view.ScreenTriage]
 	var out []view.HomeConv
-	if p.s != nil && p.s.Triage != nil {
-		for _, r := range p.s.Rows {
-			if c, ok := p.s.Triage.Convs[r.ID]; ok && m.picked[r.ID] {
-				out = append(out, c)
+	for id, c := range m.picked {
+		if p.s != nil && p.s.Triage != nil {
+			if now, ok := p.s.Triage.Convs[id]; ok {
+				c = now
 			}
 		}
+		out = append(out, c)
 	}
+	slices.SortFunc(out, func(a, b view.HomeConv) int {
+		if c := b.At.Compare(a.At); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
 	if len(out) == 0 {
 		if c, ok := m.triageCur(); ok {
 			out = append(out, c)
@@ -67,10 +78,10 @@ func (m *Model) togglePick() Effect {
 		m.footer, m.warn = view.NoConversation, true
 		return Effect{}
 	}
-	if m.picked[c.ID] {
+	if _, ok := m.picked[c.ID]; ok {
 		delete(m.picked, c.ID)
 	} else {
-		m.picked[c.ID] = true
+		m.picked[c.ID] = c
 	}
 	return m.withTail(m.move(1))
 }
@@ -102,7 +113,7 @@ func (m *Model) triageRows(rows []view.Row) []view.Row {
 	}
 	out := make([]view.Row, len(rows))
 	for i, r := range rows {
-		if m.picked[r.ID] && len(r.Cells) > 0 {
+		if _, ok := m.picked[r.ID]; ok && len(r.Cells) > 0 {
 			r.Cells = append([]string{pickMark + r.Cells[0]}, r.Cells[1:]...)
 		}
 		out[i] = r
@@ -110,21 +121,64 @@ func (m *Model) triageRows(rows []view.Row) []view.Row {
 	return out
 }
 
-// triageObject is how a question names the targets.
-func (m *Model) triageObject() string {
+// triageObject is how a question about a names the targets its command
+// acts on (all of them when it names none).
+func (m *Model) triageObject(a view.Action) string {
 	ts := m.triageTargets()
-	if len(ts) == 1 {
-		return view.ConvObject(ts[0])
+	var named []view.HomeConv
+	for _, c := range ts {
+		if slices.Contains(a.Argv, c.ID) {
+			named = append(named, c)
+		}
 	}
-	return view.ConvsObject(len(ts))
+	if len(named) == 0 {
+		named = ts
+	}
+	if len(named) == 0 {
+		return ""
+	}
+	return view.ConvsObject(named)
+}
+
+// triageFooter are the triage keys of the footer with their short words,
+// most needed first (a narrow footer drops from the end): the keys of
+// acts, Space when there is a row, x when something is selected.
+func (m *Model) triageFooter(acts []view.Action) []line {
+	has := map[string]bool{"Space": len(acts) > 0, "x": len(m.picked) > 0}
+	for _, a := range acts {
+		if a.Disabled == "" {
+			has[a.Key] = true
+		}
+	}
+	if _, ok := view.GoAction(acts); ok {
+		has["Enter"] = true
+	}
+	var es []line
+	for _, k := range view.TriageShort {
+		if has[k.Key] {
+			es = append(es, line{{k.Key, bold}, {" " + k.Label, m.th.muted}})
+		}
+	}
+	return es
+}
+
+// clearPicks is x (and Esc with nothing else to clear): the selection
+// goes.
+func (m *Model) clearPicks() Effect {
+	clear(m.picked)
+	return Effect{}
 }
 
 // drawTriage draws the list and, when the preview is on, the selected
 // conversation's preview: on the right from splitAt columns, else below.
 func (m *Model) drawTriage(b *term.Buffer, y0, y1 int) {
 	p := m.pane()
+	if p.s == nil { // not loaded yet: say so, as every screen does
+		m.drawBody(b, y0, y1)
+		return
+	}
 	c, ok := m.triageCur()
-	if p.s == nil || !m.previewOn() || !ok {
+	if !m.previewOn() || !ok {
 		m.drawList(b, 0, b.W-1, y0, y1)
 		return
 	}

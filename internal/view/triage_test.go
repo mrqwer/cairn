@@ -88,7 +88,7 @@ func TestTriageActions(t *testing.T) {
 	if got := strings.Join(view.MoveTo(by["m"], "").Argv, " "); got != "agents move 01A 01B --project=none" {
 		t.Errorf("m %q", got)
 	}
-	if by["d"].ID == "" || by["u"].ID == "" || strings.Join(by["u"].Argv, " ") != "agents unarchive 01A 01B" {
+	if strings.Join(by["d"].Argv, " ") != "agents archive 01A" || strings.Join(by["u"].Argv, " ") != "agents unarchive 01B" {
 		t.Errorf("archive/unarchive %+v %+v", by["d"], by["u"])
 	}
 	if _, ok := view.GoAction(view.TriageActions(a, []view.HomeConv{a})); !ok {

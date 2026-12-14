@@ -106,63 +106,104 @@ func TestArchiveManyAndUnarchive(t *testing.T) {
 	}
 }
 
-// agents clean proposes archiving old and empty conversations, never an
-// open or important one or one whose tool runs; it asks (no terminal:
-// nothing happens), --yes archives, and undo restores.
-func TestCleanNeverArchivesMarkedOrRunning(t *testing.T) {
+// agents clean proposes only empty conversations by default and old ones
+// with --older; never a curated one (own name, a project chosen by hand,
+// any tag or mark), a running one, or a continued-after-compaction one;
+// it asks (no terminal: nothing happens), --yes archives, undo restores.
+func TestCleanNeverArchivesCuratedOrRunning(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
 	old := time.Now().Add(-60 * 24 * time.Hour)
 	recent := time.Now().Add(-time.Hour)
 	empty := filepath.Join(dir, "empty.jsonl")
 	writeFile(t, empty, `{"type":"assistant","sessionId":"e","message":{"role":"assistant","content":"hello"},"timestamp":"2026-11-01T10:00:00Z"}`+"\n")
+	cont := filepath.Join(dir, "cont.jsonl")
+	writeFile(t, cont, `{"type":"user","sessionId":"k","message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context. The conversation is summarized below:\nAnalysis:\nThe owner asked to fix the login retry."},"timestamp":"2026-11-01T10:00:00Z"}`+"\n")
 	putConvs(t, dir,
-		conv.Conversation{ID: "01OLD", Tool: "fake", Name: "old", State: conv.StateStopped, LastActivityAt: old},
-		conv.Conversation{ID: "01IMP", Tool: "fake", Name: "imp", State: conv.StateStopped, LastActivityAt: old, Tags: []string{conv.MarkImportant}},
-		conv.Conversation{ID: "01OPN", Tool: "fake", Name: "opn", State: conv.StateStopped, LastActivityAt: old, Tags: []string{conv.MarkOpen}},
-		conv.Conversation{ID: "01RUN", Tool: "fake", Name: "run", State: conv.StateWorking, LastActivityAt: old},
-		conv.Conversation{ID: "01LCK", Tool: "fake", Name: "lck", State: conv.StateIdle, LastActivityAt: old},
-		conv.Conversation{ID: "01NEW", Tool: "fake", Name: "new", State: conv.StateStopped, LastActivityAt: recent},
+		conv.Conversation{ID: "01OLD", Tool: "fake", State: conv.StateStopped, LastActivityAt: old},
+		conv.Conversation{ID: "01NAM", Tool: "fake", Name: "my work", State: conv.StateStopped, LastActivityAt: old},
+		conv.Conversation{ID: "01MAN", Tool: "fake", Project: "demo", ProjectManual: true, State: conv.StateStopped, LastActivityAt: old},
+		conv.Conversation{ID: "01TAG", Tool: "fake", Tags: []string{"sys"}, State: conv.StateStopped, LastActivityAt: old},
+		conv.Conversation{ID: "01IMP", Tool: "fake", State: conv.StateStopped, LastActivityAt: old, Tags: []string{conv.MarkImportant}},
+		conv.Conversation{ID: "01OPN", Tool: "fake", State: conv.StateStopped, LastActivityAt: old, Tags: []string{conv.MarkOpen}},
+		conv.Conversation{ID: "01RUN", Tool: "fake", State: conv.StateWorking, LastActivityAt: old},
+		conv.Conversation{ID: "01LCK", Tool: "fake", State: conv.StateIdle, LastActivityAt: old},
+		conv.Conversation{ID: "01NEW", Tool: "fake", State: conv.StateStopped, LastActivityAt: recent},
 		conv.Conversation{ID: "01EMP", Tool: "claude", NativeID: "e", TranscriptRef: empty, State: conv.StateStopped, LastActivityAt: recent},
+		conv.Conversation{ID: "01CNT", Tool: "claude", NativeID: "k", TranscriptRef: cont, State: conv.StateStopped, LastActivityAt: recent},
 	)
 	rel, err := agents.AcquireConvLocks(testStore(dir), convByID(t, dir)["01LCK"])
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rel()
+	archived := func() map[string]bool {
+		m := map[string]bool{}
+		for id, c := range convByID(t, dir) {
+			if c.ArchivedAt != nil {
+				m[id] = true
+			}
+		}
+		return m
+	}
 	out := mustRun(t, "", "agents", "clean")
-	if !strings.Contains(out, "old") || strings.Contains(out, "imp") || !strings.Contains(out, "nothing archived") {
+	if !strings.Contains(out, "emp") && !strings.Contains(out, "claude conversation") || !strings.Contains(out, "nothing archived") {
 		t.Fatalf("proposal:\n%s", out)
 	}
-	for id, c := range convByID(t, dir) {
-		if c.ArchivedAt != nil {
-			t.Fatalf("%s archived without --yes", id)
-		}
+	if a := archived(); len(a) != 0 {
+		t.Fatalf("archived without --yes: %v", a)
 	}
 	mustRun(t, "", "agents", "clean", "--yes")
-	got := map[string]bool{}
-	for id, c := range convByID(t, dir) {
-		got[id] = c.ArchivedAt != nil
-	}
-	want := map[string]bool{"01OLD": true, "01EMP": true}
-	for id, a := range got {
-		if a != want[id] {
-			t.Fatalf("archived %v, want %v", got, want)
-		}
+	if a := archived(); len(a) != 1 || !a["01EMP"] {
+		t.Fatalf("default clean archived %v, want only the empty one", a)
 	}
 	mustRun(t, "", "undo")
-	for id, c := range convByID(t, dir) {
-		if c.ArchivedAt != nil {
-			t.Fatalf("%s still archived after undo", id)
-		}
+	if a := archived(); len(a) != 0 {
+		t.Fatalf("after undo %v", a)
 	}
-	// --empty alone leaves the old one; --older alone the empty one.
-	mustRun(t, "", "agents", "clean", "--empty", "--yes")
-	if cs := convByID(t, dir); cs["01OLD"].ArchivedAt != nil || cs["01EMP"].ArchivedAt == nil {
-		t.Fatal("--empty chose wrong")
+	mustRun(t, "", "agents", "clean", "--older", "30d", "--yes")
+	if a := archived(); len(a) != 1 || !a["01OLD"] {
+		t.Fatalf("--older archived %v, want 01OLD", a)
 	}
 	mustRun(t, "", "undo")
-	mustRun(t, "", "agents", "clean", "--older", "30d", "--project", "none", "--yes")
-	if cs := convByID(t, dir); cs["01OLD"].ArchivedAt == nil || cs["01EMP"].ArchivedAt != nil {
-		t.Fatal("--older chose wrong")
+	mustRun(t, "", "agents", "clean", "--older", "30d", "--empty", "--yes")
+	if a := archived(); len(a) != 2 || !a["01OLD"] || !a["01EMP"] {
+		t.Fatalf("--older --empty archived %v", a)
+	}
+	mustRun(t, "", "undo")
+	for _, bad := range [][]string{{"--project", "nosuch"}, {"--older", "0d"}} {
+		if _, err := runHost(t, "", append([]string{"agents", "clean"}, bad...)...); err == nil {
+			t.Fatalf("clean %v accepted", bad)
+		}
+	}
+}
+
+// A bulk move leaves task conversations where they are, one line each,
+// and moves the rest; re-archiving keeps the first archive time; an
+// unarchive of a live one says so.
+func TestMoveSkipsTaskAndArchiveKeepsTime(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	putConvs(t, dir,
+		conv.Conversation{ID: "01A", Tool: "fake", State: conv.StateStopped},
+		conv.Conversation{ID: "01T", Tool: "fake", Task: "01TASK", Project: "demo", State: conv.StateStopped},
+	)
+	out := mustRun(t, "", "agents", "move", "01A", "01T", "--project", "demo")
+	if !strings.Contains(out, "skipped 01T") {
+		t.Fatalf("move:\n%s", out)
+	}
+	if cs := convByID(t, dir); cs["01A"].Project != "demo" {
+		t.Fatalf("01A not moved: %+v", cs["01A"])
+	}
+	if _, err := runHost(t, "", "agents", "move", "01T", "--project", "none"); err == nil {
+		t.Fatal("a move of only task conversations succeeded")
+	}
+	if out := mustRun(t, "", "agents", "unarchive", "01A"); !strings.Contains(out, "not archived") {
+		t.Fatalf("unarchive live: %s", out)
+	}
+	mustRun(t, "", "agents", "archive", "01A")
+	first := *convByID(t, dir)["01A"].ArchivedAt
+	time.Sleep(10 * time.Millisecond)
+	mustRun(t, "", "agents", "archive", "01A")
+	if got := *convByID(t, dir)["01A"].ArchivedAt; !got.Equal(first) {
+		t.Fatalf("archive time moved %v -> %v", first, got)
 	}
 }

@@ -24,7 +24,7 @@ func ConvTitles(e Env, cs []conv.Conversation) map[string]index.TitleInfo {
 
 // ConvLabel is how lists name conversation c: its name, else title (its
 // first prompt, from ConvTitles), else its purpose, else the first line of
-// its summary, else "<tool> conversation". It is one safe line.
+// its summary, else "<tool> conversation <id end>". It is one safe line.
 func ConvLabel(c conv.Conversation, title string) string {
 	summary, _, _ := strings.Cut(c.Summary, "\n")
 	name := c.Name
@@ -36,10 +36,14 @@ func ConvLabel(c conv.Conversation, title string) string {
 			return s
 		}
 	}
-	if c.Tool != "" {
-		return ui.SafeLine(c.Tool) + " conversation"
+	short := ""
+	if len(c.ID) >= 6 { // an untitled one is told apart by its id's end
+		short = " " + strings.ToLower(c.ID[len(c.ID)-6:])
 	}
-	return "conversation"
+	if c.Tool != "" {
+		return ui.SafeLine(c.Tool) + " conversation" + short
+	}
+	return "conversation" + short
 }
 
 // IsAutoName reports whether c's name is the default cairn gives a new
