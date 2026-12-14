@@ -91,7 +91,7 @@ Description=tmux server for cairn workspaces
 Type=oneshot
 RemainAfterExit=yes
 ` + start + `ExecStartPost=` + tmux + ` set -g exit-empty off
-ExecStartPost=` + syncEnv + `
+ExecStartPost=-` + syncEnv + `
 ` + stop + `KillMode=control-group
 
 [Install]

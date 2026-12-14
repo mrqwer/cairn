@@ -147,7 +147,7 @@ func TestServiceGraphicalTarget(t *testing.T) {
 		if !strings.Contains(up, "WantedBy="+target+"\n") || strings.Contains(up, "After=cairn-tmux.service graphical-session.target\n") != g {
 			t.Errorf("graphical %v:\n%s", g, up)
 		}
-		if !strings.Contains(tm, "ExecStartPost="+testSelf+" tmux sync-env --socket work\n") {
+		if !strings.Contains(tm, "ExecStartPost=-"+testSelf+" tmux sync-env --socket work\n") {
 			t.Errorf("no env sync:\n%s", tm)
 		}
 	}
