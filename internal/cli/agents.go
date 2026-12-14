@@ -391,26 +391,41 @@ func addBindingEdit(dirs xdg.Dirs, id, convID, window, name string) (f fileEdit,
 	return f, key, warn, err
 }
 
-// removeBindingEdit unbinds convID from project id.
-func removeBindingEdit(dirs xdg.Dirs, id, convID string) (f fileEdit, window string, pos int, warn string, err error) {
+// removeBindingsEdit unbinds convIDs from project id, one text edit
+// after the other so the file keeps its comments; windows names the
+// window each one left (the unbound ones only).
+func removeBindingsEdit(dirs xdg.Dirs, id string, convIDs []string) (f fileEdit, windows map[string]string, warn string, err error) {
+	windows = map[string]string{}
 	f, warn, err = projectEdit(dirs, id, func(p *workspace.Project, before []byte) func(workspace.Project) ([]byte, bool) {
-		wi := -1
-		for i, w := range p.Windows {
-			for _, pn := range w.Panes {
-				if pn.Role == workspace.RoleAgent && pn.Agent == convID {
-					wi = i
+		cur, textOK := before, true
+		for _, convID := range convIDs {
+			wi := -1
+			for i, w := range p.Windows {
+				for _, pn := range w.Panes {
+					if pn.Role == workspace.RoleAgent && pn.Agent == convID {
+						wi = i
+					}
+				}
+			}
+			n := len(p.Windows)
+			window, pos, ok := p.RemoveAgentPane(convID)
+			if !ok {
+				continue
+			}
+			windows[convID] = window
+			if textOK {
+				var t []byte
+				if t, textOK = removePaneText(cur, *p, wi, pos, len(p.Windows) < n); textOK {
+					cur = t
 				}
 			}
 		}
-		n := len(p.Windows)
-		var ok bool
-		if window, pos, ok = p.RemoveAgentPane(convID); !ok {
+		if !textOK {
 			return nil
 		}
-		gone := len(p.Windows) < n
-		return func(want workspace.Project) ([]byte, bool) { return removePaneText(before, want, wi, pos, gone) }
+		return func(want workspace.Project) ([]byte, bool) { return accept(string(cur), want) }
 	})
-	return f, window, pos, warn, err
+	return f, windows, warn, err
 }
 
 // renameWindowEdit names the own window of c (if it is bound in one)
@@ -487,6 +502,11 @@ func (e *agentsEnv) syncPaneKeys(p workspace.Project) {
 // the caller's own). Interrupted anywhere, no two panes share a key. drv is
 // called only when there is a live pane to change.
 func (e *agentsEnv) unbind(cmd *cobra.Command, c conv.Conversation, curated func(*conv.Curated), kind, summary string, drv func() (wsDriver, error)) error {
+	return e.unbindMany(cmd, []conv.Conversation{c}, curated, kind, summary, drv)
+}
+
+// unbindMany is unbind of several conversations as one history event.
+func (e *agentsEnv) unbindMany(cmd *cobra.Command, cs []conv.Conversation, curated func(*conv.Curated), kind, summary string, drv func() (wsDriver, error)) error {
 	unlock, err := lockApply(cmd)
 	if err != nil {
 		return err
@@ -497,45 +517,68 @@ func (e *agentsEnv) unbind(cmd *cobra.Command, c conv.Conversation, curated func
 		return err
 	}
 	var edits []fileEdit
-	var window string
-	p, _, bound := view.BindingOf(ws, c.ID)
-	if bound {
-		pe, w, _, warn, err := removeBindingEdit(e.dirs, p.ID, c.ID)
+	byProject := map[string][]string{}
+	var projects []string
+	for _, c := range cs {
+		if p, _, bound := view.BindingOf(ws, c.ID); bound {
+			if byProject[p.ID] == nil {
+				projects = append(projects, p.ID)
+			}
+			byProject[p.ID] = append(byProject[p.ID], c.ID)
+		}
+	}
+	type live struct{ project, window, conv string }
+	var lives []live
+	for _, pid := range projects {
+		pe, windows, warn, err := removeBindingsEdit(e.dirs, pid, byProject[pid])
 		if err != nil {
 			return err
 		}
 		if warn != "" {
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), warn)
 		}
-		window = w
 		edits = append(edits, pe)
+		for _, id := range byProject[pid] {
+			lives = append(lives, live{pid, windows[id], id})
+		}
 	}
 	if curated != nil {
-		ce, err := e.curatedEdit(c.ID, curated)
-		if err != nil {
-			return err
+		for _, c := range cs {
+			ce, err := e.curatedEdit(c.ID, curated)
+			if err != nil {
+				return err
+			}
+			edits = append(edits, ce)
 		}
-		edits = append(edits, ce)
 	}
 	if err := commitEdits(e.dirs, kind, summary, edits); err != nil {
 		return err
 	}
-	_, _ = e.store.Update(c.ID, func(r *conv.Conversation) error { r.Pane = ""; return nil })
-	if !bound {
+	for _, c := range cs {
+		_, _ = e.store.Update(c.ID, func(r *conv.Conversation) error { r.Pane = ""; return nil })
+	}
+	if len(lives) == 0 {
 		return nil
 	}
 	ws2, err := loadWorkspace()
 	if err != nil {
 		return err
 	}
-	if np, ok := ws2.Project(p.ID); ok {
-		e.syncPaneKeys(np)
+	for _, pid := range projects {
+		if np, ok := ws2.Project(pid); ok {
+			e.syncPaneKeys(np)
+		}
 	}
 	d, err := drv()
 	if err != nil {
 		return nil // no tmux: the config is updated, nothing live to change
 	}
-	return unbindLive(ctxOf(cmd), d, ws2, p.ID, window, c.ID)
+	for _, l := range lives {
+		if err := unbindLive(ctxOf(cmd), d, ws2, l.project, l.window, l.conv); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // unbindLive retires the live pane of conversation convID in window.
@@ -678,7 +721,7 @@ func newAgentsCmd() *cobra.Command {
 		Short: "AI agent conversations: start, resume, list, find, import, name, tag, archive, remove, profiles, usage",
 	}
 	cmd.AddCommand(newAgentsNewCmd(), newAgentsResumeCmd(), newAgentsLsCmd(), newAgentsNameCmd(), newAgentsShowCmd(),
-		newAgentsTagCmd(), newAgentsMoveCmd(), newAgentsArchiveCmd(), newAgentsRmCmd(), newAgentsPaneCmd(), newAgentsDoctorCmd(),
+		newAgentsTagCmd(), newAgentsMoveCmd(), newAgentsMarkCmd(), newAgentsArchiveCmd(), newAgentsUnarchiveCmd(), newAgentsCleanCmd(), newAgentsRmCmd(), newAgentsPaneCmd(), newAgentsDoctorCmd(),
 		newAgentsImportCmd(), newAgentsFindCmd(), newAgentsIndexCmd(), newAgentsProfileCmd(), newAgentsUsageCmd(),
 		newAgentsWatchCmd(), newAgentsJumpCmd(), newAgentsForkCmd(), newAgentsQuotaCmd(), newAgentsSwitchCmd(),
 		newAgentsMigrateWindowsCmd())
@@ -1114,13 +1157,15 @@ func resumeHere(cmd *cobra.Command, e *agentsEnv, c conv.Conversation, dir strin
 
 func newAgentsLsCmd() *cobra.Command {
 	var f conv.Filter
-	var asJSON, all, ids bool
+	var asJSON, all, ids, open, important bool
 	cmd := &cobra.Command{
 		Use:   "ls",
 		Short: "List conversations, newest first",
 		Long: "Lists conversations newest first (by the transcript's time): name or else the first prompt,\n" +
 			"tool, project, state and age. Archived conversations and those without a user prompt are\n" +
-			"hidden unless --all; --ids adds the id column. --json lists the records in id order.",
+			"hidden unless --all; --ids adds the id column. ◆ marks an important conversation, ◇ an open\n" +
+			"one (agents mark); --open and --important list only those (either, when both are given).\n" +
+			"--json lists the records in id order.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			e, err := loadAgents()
@@ -1151,6 +1196,10 @@ func newAgentsLsCmd() *cobra.Command {
 			}
 			shown := cs[:0]
 			for _, c := range cs {
+				marked := open && conv.Open(c) || important && conv.Important(c)
+				if (open || important) && !marked {
+					continue
+				}
 				if all || !titles[c.ID].NoPrompt || liveState(c.State) {
 					shown = append(shown, c)
 				}
@@ -1167,7 +1216,7 @@ func newAgentsLsCmd() *cobra.Command {
 				}
 				return ""
 			}
-			head := fmt.Sprintf("  %s%s %s %s %s %s", idCol("ID"), ui.Pad("NAME", 40), ui.Pad("TOOL", 8),
+			head := fmt.Sprintf("     %s%s %s %s %s %s", idCol("ID"), ui.Pad("NAME", 40), ui.Pad("TOOL", 8),
 				ui.Pad("PROJECT", 14), ui.Pad("STATE", 9), "AGE")
 			if styled {
 				head = st.Dim(head)
@@ -1194,7 +1243,7 @@ func newAgentsLsCmd() *cobra.Command {
 				if t := at(c); !t.IsZero() {
 					age = view.Age(now.Sub(t))
 				}
-				_, _ = fmt.Fprintf(out, "%s %s%s %s %s %s %s\n", badge, idCol(c.ID), ui.Pad(ui.Truncate(name, 40), 40), ui.Pad(ui.SafeLine(c.Tool), 8),
+				_, _ = fmt.Fprintf(out, "%s %s %s%s %s %s %s %s\n", badge, ui.Pad(conv.MarkGlyph(c), 2), idCol(c.ID), ui.Pad(ui.Truncate(name, 40), 40), ui.Pad(ui.SafeLine(c.Tool), 8),
 					ui.Pad(ui.SafeLine(c.Project), 14), ui.Pad(state, 9), age)
 			}
 			return nil
@@ -1209,6 +1258,8 @@ func newAgentsLsCmd() *cobra.Command {
 	fl.BoolVar(&f.Archived, "archived", false, "include archived conversations")
 	fl.BoolVar(&all, "all", false, "include archived conversations and those without a user prompt")
 	fl.BoolVar(&ids, "ids", false, "show the id column")
+	fl.BoolVar(&open, "open", false, "only conversations marked open")
+	fl.BoolVar(&important, "important", false, "only conversations marked important")
 	fl.BoolVar(&asJSON, "json", false, "machine-readable output")
 	return cmd
 }
@@ -1425,36 +1476,6 @@ func newAgentsTagCmd() *cobra.Command {
 	// "-tag" after the id is an argument, not a flag.
 	cmd.Flags().SetInterspersed(false)
 	return cmd
-}
-
-func newAgentsArchiveCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "archive <id>",
-		Short: "Hide a conversation and remove its pane (resumable, undoable)",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			e, err := loadAgents()
-			if err != nil {
-				return err
-			}
-			c, err := e.resolve(args[0])
-			if err != nil {
-				return err
-			}
-			rel, err := e.notRunningOrQueued(c)
-			if err != nil {
-				return err
-			}
-			defer rel()
-			t := time.Now().UTC()
-			if err := e.unbind(cmd, c, func(cu *conv.Curated) { cu.ArchivedAt = &t }, "agents.archive",
-				"archive agent "+convTitle(c), func() (wsDriver, error) { return newDriver(socketName(cmd)) }); err != nil {
-				return err
-			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "archived %s (cairn agents resume %s brings it back; cairn undo reverts)\n", convTitle(c), c.ID)
-			return nil
-		},
-	}
 }
 
 func newAgentsRmCmd() *cobra.Command {

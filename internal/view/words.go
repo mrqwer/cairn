@@ -14,6 +14,8 @@ import (
 const (
 	WorkspacesSubtitle = "One project is one tmux session, described in one small file."
 	WorkspacesEmpty    = "No projects yet. Add one: cairn project add <id> --root <dir>"
+	TriageEmpty        = "No conversations here · Tab: the next filter · cairn agents import finds old ones"
+	TriageSubtitle     = "Every conversation: put it in a project, name it, mark it, archive it"
 	HomeEmpty          = "No projects yet · : add one (cairn project add <id> --root <dir>) · ? keys"
 	NoDaily            = "no daily → /day"
 	UnmanagedTitle     = "Not managed by cairn"

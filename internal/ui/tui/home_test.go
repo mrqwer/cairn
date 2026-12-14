@@ -505,3 +505,63 @@ func TestHomeGoQuitNotInherited(t *testing.T) {
 		t.Fatal("an archive after a failed resume closed the popup")
 	}
 }
+
+// A query of a project word and a conversation word lists that project
+// with the conversations the other word matches.
+func TestHomePickProjectAndConversationWords(t *testing.T) {
+	c := &clock{t: t0}
+	m := tui.New(pickFake(), tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
+	run(t, m, c, m.Init())
+	keys(t, m, c, typed("jobwatch djinni")...)
+	b := frame(m, 120, 40)
+	lacks(t, b, "accounting", "binai")
+	if s := selected(t, b); !strings.Contains(s, "build the djinni") {
+		t.Fatalf("selects %q:\n%s", s, b.Text())
+	}
+}
+
+// On an empty home the footer offers no filter.
+func TestHomeEmptyNoFilterHint(t *testing.T) {
+	f := dataFake()
+	f.WS = view.WorkspaceData{WS: &view.Workspace{}}
+	f.TasksData = view.TasksData{}
+	c := &clock{t: t0}
+	m := tui.New(f, tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{})})
+	run(t, m, c, m.Init())
+	if last := lines(frame(m, 120, 40))[39]; strings.Contains(last, "/ filter") {
+		t.Fatalf("footer %q", last)
+	}
+}
+
+// J/K scroll a conversation's preview from its visible end: K shows the
+// line above, J goes back down; neither jumps to the top.
+func TestHomePreviewScrollsFromEnd(t *testing.T) {
+	f := dataFake()
+	var tl []view.TailLine
+	for i := range 8 {
+		text := strings.Repeat("filler words here ", 25)
+		switch i {
+		case 0:
+			text = "STARTMARK " + text
+		case 7:
+			text += " ENDMARK"
+		}
+		tl = append(tl, view.TailLine{Role: "user", Text: text})
+	}
+	f.Tails["01C1"] = view.TailJSON{ID: "01C1", Lines: tl}
+	c := &clock{t: t0}
+	m := tui.New(f, tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{})})
+	run(t, m, c, m.Init())
+	m.SetSize(160, 30)
+	keys(t, m, c, typed("ljjj")...)
+	b := frame(m, 160, 30)
+	contains(t, b, "ENDMARK")
+	lacks(t, b, "STARTMARK")
+	keys(t, m, c, typed("K")...)
+	b = frame(m, 160, 30)
+	lacks(t, b, "ENDMARK", "STARTMARK")
+	keys(t, m, c, typed("J")...)
+	contains(t, frame(m, 160, 30), "ENDMARK")
+	keys(t, m, c, typed("J")...)
+	contains(t, frame(m, 160, 30), "ENDMARK")
+}

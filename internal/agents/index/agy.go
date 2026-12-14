@@ -281,8 +281,8 @@ func agyTranscript(steps []agyStep) Transcript {
 		if t == "" {
 			continue
 		}
-		if tr.FirstPrompt == "" && role == "user" {
-			tr.FirstPrompt = t
+		if role == "user" {
+			tr.noteUser(t)
 		}
 		if text+len(t) > MaxText {
 			tr.Truncated = true

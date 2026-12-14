@@ -202,8 +202,8 @@ func (tr *Transcript) addCodexMessage(role string, content json.RawMessage, at t
 	if t == "" {
 		return
 	}
-	if tr.FirstPrompt == "" && role == "user" {
-		tr.FirstPrompt = t
+	if role == "user" {
+		tr.noteUser(t)
 	}
 	if *text+len(t) > MaxText {
 		tr.Truncated = true

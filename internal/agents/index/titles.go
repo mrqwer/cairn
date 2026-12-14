@@ -61,7 +61,15 @@ type titleEntry struct {
 	// Missing: no transcript was found at Checked.
 	Missing bool      `json:"missing,omitempty"`
 	Checked time.Time `json:"checked,omitzero"`
+	// V is the rule the title was derived by: an entry of an older rule
+	// is derived again.
+	V int `json:"v,omitempty"`
 }
+
+// titleRule is the current V: 1 skips compaction summaries and pasted
+// or artifact wrappers (agents.RealPrompt); 2 keeps such a conversation
+// non-empty and titles it from its summary.
+const titleRule = 2
 
 // Lookup returns the TitleInfo of each conversation of cs whose transcript
 // is found (its transcript_ref, else its tool's history.locator).
@@ -113,9 +121,9 @@ func (t Titles) Lookup(as []adapter.Adapter, cs []conv.Conversation) map[string]
 			}
 			continue
 		}
-		fresh := cached && !ent.Missing && ent.Path == path && (ent.Title != "" || ent.Size == fi.Size() && ent.MTime.Equal(fi.ModTime()))
+		fresh := cached && !ent.Missing && ent.V == titleRule && ent.Path == path && (ent.Title != "" || ent.Size == fi.Size() && ent.MTime.Equal(fi.ModTime()))
 		if !fresh {
-			ent = titleEntry{Native: c.NativeID, Path: path, Size: fi.Size(), MTime: fi.ModTime()}
+			ent = titleEntry{Native: c.NativeID, Path: path, Size: fi.Size(), MTime: fi.ModTime(), V: titleRule}
 			p, err := ParserFor(parsers, a.History.Parser)
 			var tr Transcript
 			if err == nil {
@@ -128,8 +136,14 @@ func (t Titles) Lookup(as []adapter.Adapter, cs []conv.Conversation) map[string]
 				out[c.ID] = TitleInfo{LastActive: fi.ModTime().UTC()}
 				continue
 			}
-			ent.Title = Title(tr.FirstPrompt, a.History.SecretFields)
-			ent.NoPrompt = ent.Title == ""
+			first := tr.FirstPrompt
+			if first == "" {
+				first = tr.Fallback
+			}
+			ent.Title = Title(first, a.History.SecretFields)
+			// A compacted or pasted-only conversation has no title of its
+			// own but is not empty.
+			ent.NoPrompt = ent.Title == "" && !tr.HasUser
 			cache[c.ID], dirty = ent, true
 		}
 		out[c.ID] = TitleInfo{Title: ent.Title, LastActive: fi.ModTime().UTC(), NoPrompt: ent.NoPrompt}

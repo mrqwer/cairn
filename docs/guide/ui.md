@@ -14,7 +14,8 @@ starting a conversation closes the UI once the client switched; full screen it k
 
 **Home** is one row per project: live/total windows (a conversation's own window counts as the
 conversation), its most relevant 1–2 conversations (`●` waiting,
-`◐` working, `·` idle, `○` stopped, with their age), git branch (`*` = uncommitted changes) and the
+`◐` working, `·` idle, `○` stopped, with their age; `◆` important and `◇` open ones come right after the
+live ones), git branch (`*` = uncommitted changes) and the
 DevLog note. Conversations without a project are under the last row, `— unassigned (n)` (`l`
 opens it). The top strip counts waiting and working agents, config drift, the doctor's verdict
 and today's MUST items (`today 2/3 MUST`, or `no daily → /day`). The preview (on the right from
@@ -28,15 +29,16 @@ DevLog every 15 s.
 | `Enter` | go there: switch to the project's session, resume the conversation (both close the popup) |
 | `j` `k` `↑` `↓`, `gg` `G`, `Ctrl-D` `Ctrl-U` | move; top / bottom; half a page |
 | `l` `→` / `h` `←` | expand a project into windows and conversations / collapse; open / close a detail |
-| `/` | filter (fuzzy; project id first, then note and branch, then conversation titles, which are listed under their row; `Esc` clears it, letters are keys again; a second `Esc` closes) |
+| `/` | filter (fuzzy; project id first, then note and branch, then conversation titles, which are listed under their row; `jobwatch djinni` is a project word and a conversation word; `Esc` clears it, letters are keys again; a second `Esc` closes) |
 | `n u` / `n c` / `n i` | new claude / codex / agy conversation in the project |
 | `N` | open the project's DevLog note in `$EDITOR` |
 | `r` · `a` · `d` | rename · switch account · archive (asks y/N; `cairn undo` brings it back) |
 | `e` | edit the project config (on Knowledge: the note) |
 | `:` or `Ctrl-P` | palette: every action as "verb object" with its `cairn` command on the right |
 | `g d` `h` `t` `k` `c` `s` `o` `w` | jump to Doctor, History, Tasks, Knowledge, agent Config, Settings, hOst, Workspaces |
+| `g a` (`:triage`) | triage every conversation: `Space` selects (`x` clears), `m` move, `r` rename, `*` important, `o` open, `d` archive, `u` unarchive; `Enter` in its filter keeps the filter (see the [agents guide](agents.md#triage)) |
 | `Tab` `Shift-Tab` | next / previous tab (Tasks: Tasks, Conversations, Usage; a project's windows) |
-| `J` `K` | scroll the preview or detail |
+| `J` `K` | scroll the preview or detail (a conversation's preview starts at its end and scrolls up from there) |
 | `Ctrl-/` | toggle the preview (on by default from 120 columns) |
 | `Ctrl-L` | refresh now; also what runs usage, staleness and the doctor probes |
 | `L` | command log: the last 200 commands with output and exit word (else a one-line toast) |

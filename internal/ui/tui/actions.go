@@ -49,6 +49,7 @@ type jobRef struct {
 	id     int
 	argv   []string
 	goQuit bool // a go-there in a popup: success ends the UI
+	picks  bool // it acts on the triage selection: success clears it
 }
 
 // commandOf is the command line of argv as the footer shows it.
@@ -104,6 +105,11 @@ func (m *Model) runAction(a view.Action) Effect {
 	case view.ActionRename:
 		m.openRename(a)
 		return Effect{}
+	case view.ActionMove:
+		if !slices.ContainsFunc(a.Argv, func(s string) bool { return strings.HasPrefix(s, "--project=") }) {
+			m.openMove(a)
+			return Effect{}
+		}
 	case view.ActionAddProject:
 		m.form = &form{title: a.Label, act: a, arg: true, fields: []field{{label: view.FieldProjectID, text: true}}}
 		m.mode = modeForm
@@ -133,14 +139,16 @@ func (m *Model) dispatch(a view.Action) Effect {
 		return Effect{}
 	}
 	a.Argv = append([]string(nil), a.Argv...)
+	// The selection goes once the command acting on it succeeded.
+	m.pickRun = m.triage() && len(m.picked) > 0 && a.ID != view.ActionResume
 	return Effect{Run: &a}
 }
 
 // JobStarted is a run-mode job the loop started: the log gets its
 // command and the footer says it runs.
 func (m *Model) JobStarted(id int, argv []string) {
-	m.job = &jobRef{id: id, argv: append([]string(nil), argv...), goQuit: m.goQuit}
-	m.goQuit = false
+	m.job = &jobRef{id: id, argv: append([]string(nil), argv...), goQuit: m.goQuit, picks: m.pickRun}
+	m.goQuit, m.pickRun = false, false
 	m.note(run.CommandLine(argv))
 }
 
@@ -157,6 +165,9 @@ func (m *Model) JobEvent(ev run.JobEvent) bool {
 	}
 	m.note(run.ExitLine(ev.Code))
 	m.done = m.done || (m.job.goQuit && ev.Code == 0)
+	if m.job.picks && ev.Code == 0 {
+		clear(m.picked)
+	}
 	m.job = nil
 	if m.mode == modeQuit {
 		m.mode = modeNormal
@@ -181,7 +192,7 @@ func (m *Model) Ended(code int, err error) {
 
 // Failed is an action that could not start: its command and why.
 func (m *Model) Failed(argv []string, err error) {
-	m.goQuit = false // a later job must not inherit the popup quit
+	m.goQuit, m.pickRun = false, false // a later job must not inherit them
 	m.Started(argv)
 	m.Ended(-1, err)
 }

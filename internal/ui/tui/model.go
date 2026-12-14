@@ -161,8 +161,10 @@ type Model struct {
 	confirm    *view.Action // the action y runs
 	toast      string
 	toastAt    time.Time
-	esc        bool      // Esc cleared the filter: a second one closes
-	extrasAt   time.Time // when the home's extras were last read
+	esc        bool                     // Esc cleared the filter: a second one closes
+	extrasAt   time.Time                // when the home's extras were last read
+	picked     map[string]view.HomeConv // triage: the selected conversations (Space)
+	pickRun    bool                     // the next job acts on the triage selection: success clears it
 	th         theme
 }
 
@@ -173,7 +175,7 @@ func New(src view.Source, o Options) *Model {
 	}
 	m := &Model{src: src, o: o, panes: map[view.ScreenID]*pane{}, log: run.NewLog(logSize), listH: 10, detH: 10,
 		expanded: map[string]bool{}, tails: map[string]*view.TailJSON{}, tailErr: map[string]string{},
-		tailStamp: map[string]string{}, tailBusy: map[string]bool{}}
+		tailStamp: map[string]string{}, tailBusy: map[string]bool{}, picked: map[string]view.HomeConv{}}
 	m.th = newTheme(o.Color)
 	m.cur = o.Start
 	if _, err := view.ParseScreen(string(m.cur)); err != nil || m.cur == "" {
@@ -193,7 +195,9 @@ func New(src view.Source, o Options) *Model {
 }
 
 // allScreens are the home view and the admin screens.
-func allScreens() []view.ScreenID { return append([]view.ScreenID{view.ScreenHome}, view.Screens...) }
+func allScreens() []view.ScreenID {
+	return append([]view.ScreenID{view.ScreenHome, view.ScreenTriage}, view.Screens...)
+}
 
 // fetchOnEntry reports the screens whose on-demand load runs on entry:
 // Doctor (the probes), Host (its plan and checks), spec §5.6, and the
@@ -270,7 +274,9 @@ func (m *Model) Poll() Effect {
 	if m.toast != "" && m.o.Now().Sub(m.toastAt) >= toastFor {
 		m.toast = ""
 	}
-	eff := Effect{Loads: m.tailCheck()}
+	// A preview whose transcript was never asked for (the list loaded
+	// under the cursor, no key moved it) asks now.
+	eff := Effect{Loads: append(m.tailCheck(), m.tailReq()...)}
 	p := m.panes[view.ScreenHome]
 	if m.id() != view.ScreenHome || p.pending || p.s == nil || m.o.Now().Sub(m.extrasAt) < extrasEvery {
 		return eff
@@ -288,6 +294,13 @@ func (m *Model) Done() bool { return m.done }
 func (m *Model) enter(id view.ScreenID) Effect {
 	if _, ok := m.panes[id]; !ok {
 		id = view.ScreenHome
+	}
+	if id == view.ScreenTriage && m.id() != id {
+		// The current project (of the selection left) gets a tab of its own.
+		hp, _ := m.selProject()
+		if tp := m.panes[id]; tp.p.ID != hp.ID {
+			tp.p.ID, tp.p.Tab, tp.s, tp.sel, tp.top = hp.ID, "", nil, 0, 0
+		}
 	}
 	m.cur = id
 	p := m.pane()

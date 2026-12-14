@@ -142,6 +142,29 @@ func labelMatches(cs []view.HomeConv, ws []string) []view.HomeConv {
 	return out
 }
 
+// mixedMatches are the conversations of hp a query matches when not all
+// its words match the project: the words that match the project's
+// fields count as such ("jobwatch djinni": the project, then a
+// conversation of it), the rest must all be in one label; when that finds
+// none, every word must be in the label. rank is the row's rank.
+func mixedMatches(hp view.HomeProject, ws []string) ([]view.HomeConv, int) {
+	sum := 0
+	var rest []string
+	for _, w := range ws {
+		if r := wordRank(hp, w); r != rankNone {
+			sum += r
+		} else {
+			rest = append(rest, w)
+		}
+	}
+	if len(rest) < len(ws) {
+		if cs := labelMatches(hp.Convs, rest); len(cs) > 0 {
+			return cs, sum + rankLabel*len(rest)
+		}
+	}
+	return labelMatches(hp.Convs, ws), rankLabel * len(ws)
+}
+
 // homeItems are the home list's lines: the projects and, under an
 // expanded one, its windows and conversations; last the unassigned
 // conversations' row (collapsed until l). With a filter the projects that
@@ -174,7 +197,7 @@ func (m *Model) homeItems() []homeItem {
 			rows = append(rows, ranked{r, its})
 			continue
 		}
-		cs := labelMatches(hp.Convs, ws)
+		cs, rank := mixedMatches(hp, ws)
 		if len(cs) == 0 {
 			continue
 		}
@@ -182,7 +205,7 @@ func (m *Model) homeItems() []homeItem {
 		for _, c := range cs {
 			its = append(its, homeItem{kind: itemConv, p: i, c: c})
 		}
-		rows = append(rows, ranked{rankLabel * len(ws), its})
+		rows = append(rows, ranked{rank, its})
 	}
 	slices.SortStableFunc(rows, func(a, b ranked) int { return a.rank - b.rank })
 	var out []homeItem
@@ -286,6 +309,20 @@ func (m *Model) selProject() (view.HomeProject, bool) {
 		}
 		return view.HomeProject{}, false
 	}
+	if m.triage() {
+		c, ok := m.triageCur()
+		if !ok || c.Project == "" {
+			return view.HomeProject{}, false
+		}
+		if h := m.home(); h != nil {
+			for _, hp := range h.Projects {
+				if hp.ID == c.Project {
+					return hp, true
+				}
+			}
+		}
+		return view.HomeProject{ID: c.Project}, true
+	}
 	p := m.pane()
 	items := m.items(p)
 	if p.sel >= len(items) || p.s == nil {
@@ -367,6 +404,9 @@ func (m *Model) SetSize(w, _ int) { m.wide = w >= splitAt }
 
 // selConv is the selected conversation of the home preview (shown).
 func (m *Model) selConv() (view.HomeConv, bool) {
+	if m.triage() && m.previewOn() {
+		return m.triageCur()
+	}
 	if m.id() != view.ScreenHome || !m.previewOn() {
 		return view.HomeConv{}, false
 	}
@@ -602,7 +642,7 @@ func (m *Model) homeLine(h *view.Home, it homeItem, idW, noteW, w int) line {
 		return m.treeLine(seg{"▫ ", m.th.muted}, it.win.Key, view.WindowKind, word, st, "", w)
 	case itemConv:
 		g, tone := view.ConvGlyph(it.c.State)
-		return m.treeLine(seg{g + " ", m.tone(tone)}, it.c.Label, it.c.Tool, it.c.State, m.tone(tone), view.ShortAge(now.Sub(it.c.At)), w)
+		return m.treeLine(seg{g + " ", m.tone(tone)}, markLabel(it.c), it.c.Tool, it.c.State, m.tone(tone), view.ShortAge(now.Sub(it.c.At)), w)
 	case itemGroup:
 		mark := "▸ "
 		if m.expanded[unassignedKey] {
@@ -647,7 +687,7 @@ func (m *Model) homeLine(h *view.Home, it homeItem, idW, noteW, w int) line {
 		if i > 0 {
 			mid = append(mid, seg{"   ", term.Style{}})
 		}
-		mid = append(mid, seg{g + " ", m.tone(tone)}, seg{ui.Truncate(clean(c.Label), inlineLabel) + " ", term.Style{}},
+		mid = append(mid, seg{g + " ", m.tone(tone)}, seg{ui.Truncate(clean(markLabel(c)), inlineLabel) + " ", term.Style{}},
 			seg{view.ShortAge(now.Sub(c.At)), m.th.muted})
 	}
 	if extra := len(hp.Convs) - inlineConvs; extra > 0 {
@@ -671,26 +711,32 @@ func (m *Model) windowsStyle(hp view.HomeProject) term.Style {
 	return m.th.muted
 }
 
+// previewRule draws the rule above a preview below the list, naming its
+// key.
+func (m *Model) previewRule(b *term.Buffer, x0, x1, y int) {
+	title := " preview (ctrl-/) "
+	rw := x1 - x0 - ui.Width(title)
+	b.Put(x0, y, strings.Repeat("─", max(rw-3, 0))+title+"───", m.th.border)
+}
+
 // drawHomePreview draws the preview of the selection in columns x0..x1-1,
 // rows y0..y1-1: below the list (rule) under a rule naming its key.
 func (m *Model) drawHomePreview(b *term.Buffer, x0, x1, y0, y1 int, rule bool) {
+	it, ok := m.homeSel()
+	if it.kind == itemConv && ok {
+		m.drawConvPreview(b, it.c, x0, x1, y0, y1, rule)
+		return
+	}
 	if rule {
-		title := " preview (ctrl-/) "
-		rw := x1 - x0 - ui.Width(title)
-		b.Put(x0, y0, strings.Repeat("─", max(rw-3, 0))+title+"───", m.th.border)
+		m.previewRule(b, x0, x1, y0)
 		y0++
 	}
-	it, ok := m.homeSel()
 	if !ok {
 		return
 	}
 	ls := m.previewLines(it, x1-x0)
 	m.detH = max(y1-y0, 1)
 	p := m.pane()
-	if it.kind == itemConv && p.dtop == 0 && len(ls) > m.detH && m.detH > 1 {
-		// the head line, then the end of the transcript (J/K scroll from the top)
-		ls = append(ls[:1:1], ls[len(ls)-(m.detH-1):]...)
-	}
 	p.dtop = min(p.dtop, max(len(ls)-m.detH, 0))
 	for i, l := range ls[min(p.dtop, len(ls)):] {
 		if y0+i >= y1 {
@@ -698,6 +744,82 @@ func (m *Model) drawHomePreview(b *term.Buffer, x0, x1, y0, y1 int, rule bool) {
 		}
 		putLine(b, x0, y0+i, x1, l)
 	}
+}
+
+// drawConvPreview draws conversation c's preview: its head lines stay,
+// below them the end of the transcript; J/K scroll up from that end (the
+// pane's dtop counts the lines hidden below).
+func (m *Model) drawConvPreview(b *term.Buffer, c view.HomeConv, x0, x1, y0, y1 int, rule bool) {
+	if rule {
+		m.previewRule(b, x0, x1, y0)
+		y0++
+	}
+	head, body := m.convHead(c), m.convBody(c, x1-x0)
+	m.detH = max(y1-y0, 1)
+	p := m.pane()
+	bh := max(m.detH-len(head), 1)
+	p.dtop = min(p.dtop, max(len(body)-bh, 0))
+	end := len(body) - p.dtop
+	ls := append(append([]line(nil), head...), body[max(end-bh, 0):end]...)
+	for i, l := range ls {
+		if y0+i >= y1 {
+			break
+		}
+		putLine(b, x0, y0+i, x1, l)
+	}
+}
+
+// markLabel is a conversation's label after its marks (◆ important, ◇
+// open), if any.
+func markLabel(c view.HomeConv) string {
+	if g := view.TriageGlyph(c); g != "" {
+		return g + " " + c.Label
+	}
+	return c.Label
+}
+
+// convHead is the head of a conversation's preview: its glyph, label,
+// tool, project, state and age, then its first prompt when the label is
+// another text.
+func (m *Model) convHead(c view.HomeConv) []line {
+	now := m.o.Now()
+	g, tone := view.ConvGlyph(c.State)
+	pr := c.Project
+	if pr == "" {
+		pr = view.Unassigned
+	}
+	out := []line{{{g + " ", m.tone(tone)}, {clean(markLabel(c)), m.th.strong},
+		{"  " + clean(c.Tool) + " · " + clean(pr) + " · " + clean(c.State) + " · " + view.ShortAge(now.Sub(c.At)) + " ago", m.th.muted}}}
+	if c.Title != "" && c.Title != c.Label {
+		out = append(out, line{{view.FirstPromptLabel + "  ", m.th.muted}, {clean(c.Title), term.Style{}}})
+	}
+	return out
+}
+
+// convBody is the transcript part of a conversation's preview: its last
+// messages, wrapped to w.
+func (m *Model) convBody(c view.HomeConv, w int) []line {
+	var out []line
+	switch t, asked := m.tails[c.ID]; {
+	case m.tailErr[c.ID] != "":
+		out = append(out, line{{m.tailErr[c.ID], m.tone(view.ToneWarn)}})
+	case !asked || t == nil:
+		out = append(out, line{{view.LoadingTranscript, m.th.muted}})
+	case len(t.Lines) == 0:
+		out = append(out, line{{view.NoMessages, m.th.muted}})
+	default:
+		ls := t.Lines[max(len(t.Lines)-tailLines, 0):]
+		for _, tl := range ls { // wrapped: the preview shows the end of the last messages
+			for i, wl := range ui.Wrap(clean(tl.Text), max(w-11, 10)) {
+				role := ""
+				if i == 0 {
+					role = ui.Truncate(clean(tl.Role), 10)
+				}
+				out = append(out, line{{ui.Pad(role, 11), m.th.muted}, {wl, term.Style{}}})
+			}
+		}
+	}
+	return out
 }
 
 // previewLines are the preview of it: a project's cockpit callouts, git
@@ -708,34 +830,7 @@ func (m *Model) previewLines(it homeItem, w int) []line {
 	var out []line
 	label := func(k string) seg { return seg{k + "  ", m.th.muted} }
 	if it.kind == itemConv {
-		c := it.c
-		g, tone := view.ConvGlyph(c.State)
-		pr := c.Project
-		if pr == "" {
-			pr = view.Unassigned
-		}
-		out = append(out, line{{g + " ", m.tone(tone)}, {clean(c.Label), m.th.strong},
-			{"  " + clean(c.Tool) + " · " + clean(pr) + " · " + clean(c.State) + " · " + view.ShortAge(now.Sub(c.At)) + " ago", m.th.muted}})
-		switch t, asked := m.tails[c.ID]; {
-		case m.tailErr[c.ID] != "":
-			out = append(out, line{{m.tailErr[c.ID], m.tone(view.ToneWarn)}})
-		case !asked || t == nil:
-			out = append(out, line{{view.LoadingTranscript, m.th.muted}})
-		case len(t.Lines) == 0:
-			out = append(out, line{{view.NoMessages, m.th.muted}})
-		default:
-			ls := t.Lines[max(len(t.Lines)-tailLines, 0):]
-			for _, tl := range ls { // wrapped: the preview shows the end of the last messages
-				for i, wl := range ui.Wrap(clean(tl.Text), max(w-11, 10)) {
-					role := ""
-					if i == 0 {
-						role = ui.Truncate(clean(tl.Role), 10)
-					}
-					out = append(out, line{{ui.Pad(role, 11), m.th.muted}, {wl, term.Style{}}})
-				}
-			}
-		}
-		return out
+		return append(m.convHead(it.c), m.convBody(it.c, w)...)
 	}
 	hp, ok := m.projOf(it)
 	if !ok {

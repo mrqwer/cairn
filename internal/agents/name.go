@@ -91,7 +91,7 @@ func FirstPrompt(path string) (string, error) {
 		if role, _ := m["role"].(string); role != "user" {
 			continue
 		}
-		text := strings.TrimSpace(contentText(m["content"]))
+		text := RealPrompt(contentText(m["content"]))
 		// codex injects AGENTS.md as the first user message
 		if text == "" || strings.HasPrefix(text, "<") || strings.HasPrefix(text, "# AGENTS.md instructions") {
 			continue
@@ -120,4 +120,79 @@ func contentText(v any) string {
 		return strings.Join(parts, "\n")
 	}
 	return ""
+}
+
+// compactionPrefixes start a summary claude writes as the first user
+// message of a conversation continued after its context ran out: not a
+// prompt of the owner.
+var compactionPrefixes = []string{"This session is being continued from a previous conversation"}
+
+// promptWrappers are tags a client puts around pasted text or artifacts
+// before the owner's words; RealPrompt drops them (with their content).
+var promptWrappers = []string{"pasted_content", "artifact-content-authored-by-others"}
+
+// RealPrompt is the owner's text of a user message as a title takes it:
+// "" for a compaction summary, else the text after any leading pasted or
+// artifact wrappers ("" when nothing else is there).
+func RealPrompt(text string) string {
+	t := strings.TrimSpace(text)
+	for _, p := range compactionPrefixes {
+		if strings.HasPrefix(t, p) {
+			return ""
+		}
+	}
+	for {
+		rest, ok := cutWrapper(t)
+		if !ok {
+			return t
+		}
+		t = strings.TrimSpace(rest)
+	}
+}
+
+// SummaryLine is the title a compaction summary gives: its first
+// meaningful line after the boilerplate sentence (not a heading such as
+// "Analysis:", not markup); "" for any other text.
+func SummaryLine(text string) string {
+	t := strings.TrimSpace(text)
+	isSummary := false
+	for _, p := range compactionPrefixes {
+		isSummary = isSummary || strings.HasPrefix(t, p)
+	}
+	if !isSummary {
+		return ""
+	}
+	lines := strings.Split(t, "\n")
+	for _, l := range lines[1:] {
+		l = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(l), "#*-0123456789. "))
+		if l == "" || strings.HasPrefix(l, "<") || strings.HasSuffix(l, ":") && len(l) < 40 {
+			continue
+		}
+		return l
+	}
+	return ""
+}
+
+// cutWrapper removes one leading wrapper element of promptWrappers:
+// <tag .../> or <tag ...>...</tag> (an unclosed one takes the rest).
+func cutWrapper(t string) (string, bool) {
+	for _, tag := range promptWrappers {
+		open := "<" + tag
+		if !strings.HasPrefix(t, open) || len(t) == len(open) || !strings.ContainsRune(" />\n\t", rune(t[len(open)])) {
+			continue
+		}
+		end := strings.IndexByte(t, '>')
+		if end < 0 {
+			return "", true
+		}
+		if t[end-1] == '/' {
+			return t[end+1:], true
+		}
+		closeTag := "</" + tag + ">"
+		if i := strings.Index(t[end+1:], closeTag); i >= 0 {
+			return t[end+1+i+len(closeTag):], true
+		}
+		return "", true
+	}
+	return t, false
 }

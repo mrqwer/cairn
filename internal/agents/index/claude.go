@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/mrqwer/cairn/internal/agents"
 )
 
 var (
@@ -39,10 +41,31 @@ type Message struct {
 // line types are not counted, they are ignored by design.
 type Transcript struct {
 	NativeID, Cwd, FirstPrompt string
-	Messages                   []Message
-	StartedAt, EndedAt         time.Time
-	Skipped                    int
-	Truncated                  bool
+	// HasUser is set by any user message, a compaction summary or a
+	// pasted text alone included: the conversation is not empty.
+	// Fallback is a title when FirstPrompt stays "": the first
+	// meaningful line of a compaction summary.
+	HasUser            bool
+	Fallback           string
+	Messages           []Message
+	StartedAt, EndedAt time.Time
+	Skipped            int
+	Truncated          bool
+}
+
+// noteUser records the text t of a user message: it makes the
+// transcript non-empty and gives the first prompt (agents.RealPrompt),
+// else a fallback title.
+func (tr *Transcript) noteUser(t string) {
+	tr.HasUser = true
+	if tr.FirstPrompt != "" {
+		return
+	}
+	if p := agents.RealPrompt(t); p != "" {
+		tr.FirstPrompt = p
+	} else if tr.Fallback == "" {
+		tr.Fallback = agents.SummaryLine(t)
+	}
 }
 
 // Parser reads one transcript format at one version ("claude-jsonl@1").
@@ -209,8 +232,8 @@ func parseClaude(r io.Reader, stop func(*Transcript) bool) (Transcript, error) {
 					role = l.Type
 				}
 				if t != "" && !isToolWrapper(t) {
-					if tr.FirstPrompt == "" && role == "user" {
-						tr.FirstPrompt = t
+					if role == "user" {
+						tr.noteUser(t)
 					}
 					// Keep at most MaxText of text in memory; the times
 					// still cover the whole transcript.

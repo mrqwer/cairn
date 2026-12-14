@@ -56,7 +56,7 @@ type watchGroup struct {
 
 var watchGroups = []watchGroup{
 	{"files", watchFiles, []ScreenID{ScreenWorkspaces, ScreenHistory}, (*Watcher).workspaceSig},
-	{"agents", watchFiles, []ScreenID{ScreenTasks}, (*Watcher).agentsSig},
+	{"agents", watchFiles, []ScreenID{ScreenTasks, ScreenTriage}, (*Watcher).agentsSig},
 	{"hub", watchHub, []ScreenID{ScreenConfig}, (*Watcher).hubSig},
 	{"knowledge", watchKnowledge, []ScreenID{ScreenKnowledge}, (*Watcher).knowledgeSig},
 }

@@ -437,6 +437,66 @@ index, it says so and waits up to 30 s, then searches the index as it stands.
   not know (a custom adapter's, or a future version) is reported once and skipped; a tool without
   `history.locator` is not indexed. `agents doctor` reports per tool whether it is indexed (`history`). None of these is an error exit.
 
+## Triage
+
+With hundreds of imported conversations, triage decides by hand where each belongs and what to keep.
+Nothing in it deletes a transcript or a tool's own data, and every change is one `cairn undo` away.
+
+```
+cairn agents move <id|name>... --project api      # or --project none; later imports keep it
+cairn agents name <id> "fix login retry"
+cairn agents mark <id|name>... important           # open | important | done | none | -open | -important
+cairn agents ls --open --important                 # only the marked ones
+cairn agents archive <id|name>...                  # hide (and close the windows); one event
+cairn agents unarchive <id|name>...                # show again, no window opened
+cairn agents clean [--project p|none] [--older 30d [--empty]] [--yes]
+```
+
+- **Move.** A project chosen with `move` is sticky: `agents import --reassign` never changes it. A
+  conversation of a task is skipped (one `skipped …` line each; its project follows the task); the
+  others move.
+- **Marks.** `open` is unfinished work, `important` is kept for good. They are the reserved tags `open`
+  and `important` (`agents tag` sees them too); `done` clears `open`, `none` clears both. Lists show
+  `◆` for important and `◇` for open; on home a project lists its marked conversations right after the
+  waiting and working ones, before the most recent.
+- **Clean.** By default proposes archiving only the empty conversations (no user message at all).
+  `--older 30d` proposes those last active before that age instead (add `--empty` for both). It never
+  proposes a conversation you curated (a name of your own, a project chosen with `move`, any tag, the
+  marks included) or one that is running (a live state, or a tool holding the conversation's lock).
+  An unknown `--project` or an age of zero is refused. It lists each one (title, project, age, why) and
+  asks on a terminal; without one it archives nothing unless `--yes`. The archive is one history event
+  naming the first few: `cairn undo` brings them all back, `agents unarchive` or `agents resume` one by
+  one. Archiving an archived conversation again keeps its first archive time. `agents rm` is unchanged
+  and is never part of triage.
+- **Titles.** A conversation's title is its first real prompt: claude's "This session is being continued
+  from a previous conversation" summary is skipped, and pasted or artifact wrappers (`<pasted_content>`,
+  `<artifact-content-authored-by-others/>`) in front of the text are dropped. A conversation continued
+  after compaction with no prompt of yours after the summary takes the summary's first meaningful line;
+  either way it is never "empty" (only a conversation without any user message is). One with no title
+  at all is listed as `<tool> conversation <id end>`. Titles cached before this rule are derived again
+  once.
+
+Every command takes many ids or names. In the terminal UI, `g a` (or `:` then `triage`) opens the
+**triage view**: one row per conversation (marks · name or title · tool · project or `—` · state · age),
+newest first, with the selected one's first prompt and last messages beside or below. `Tab` goes
+through the quick filters: all, the current project (the one selected when you opened it), unassigned,
+open, important, archived; `/` filters by any column, and `Enter` there keeps the filter and goes
+back to the list without resuming anything, so you can filter, select and act. `Space` selects rows
+(the strip shows `n selected`; the selection stays across tabs and filters); `x`, or `Esc` once no
+filter is left, clears it. The keys act on the selection, else on the current row; the selection is
+cleared once the command succeeded. A question names the items (`Archive 3 conversations: "a", "b",
+"c"?`, `+n more` after three):
+
+| Key | Does |
+|---|---|
+| `Enter` | resume the conversation (in the filter: keep the filter, back to the list) |
+| `m` | move to a project (pick it from the list, or none) |
+| `r` | rename |
+| `*` · `o` | toggle important · open (when every target has it, it is cleared) |
+| `d` · `u` | archive (asks y/N) · unarchive |
+| `x` | clear the selection |
+| `?` | help |
+
 ## Profiles and safety
 
 ```toml
