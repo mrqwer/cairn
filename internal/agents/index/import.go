@@ -47,6 +47,10 @@ type ImportReport struct {
 	Created  []conv.Conversation `json:"created"`
 	Existing int                 `json:"existing"`
 	Skipped  []Skip              `json:"skipped"`
+	// Named and Reassigned are the names and projects the import gave,
+	// by conversation id (the cli fills them).
+	Named      map[string]string `json:"named,omitempty"`
+	Reassigned map[string]string `json:"reassigned,omitempty"`
 }
 
 // Import adopts the existing conversations of every adapter with a
@@ -129,22 +133,23 @@ func Import(ctx context.Context, root fsx.Root, adapters []adapter.Adapter, stor
 	return rep, nil
 }
 
-// importOne builds the record of one transcript from its head.
-func importOne(a adapter.Adapter, p Parser, path, nativeID string, opt ImportOptions) (conv.Conversation, error) {
+// readHead parses the head of the transcript at path (a regular file, not
+// a symlink) with p.
+func readHead(p Parser, path string) (Transcript, os.FileInfo, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if errors.Is(err, unix.ELOOP) {
-		return conv.Conversation{}, errors.New("not a regular file (symlink)")
+		return Transcript{}, nil, errors.New("not a regular file (symlink)")
 	}
 	if err != nil {
-		return conv.Conversation{}, err
+		return Transcript{}, nil, err
 	}
 	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil {
-		return conv.Conversation{}, err
+		return Transcript{}, nil, err
 	}
 	if !fi.Mode().IsRegular() {
-		return conv.Conversation{}, errors.New("not a regular file")
+		return Transcript{}, nil, errors.New("not a regular file")
 	}
 	var tr Transcript
 	if fp, ok := p.(FileParser); ok {
@@ -155,7 +160,16 @@ func importOne(a adapter.Adapter, p Parser, path, nativeID string, opt ImportOpt
 		tr, err = p.Parse(io.LimitReader(f, importHead))
 	}
 	if err != nil {
-		return conv.Conversation{}, fmt.Errorf("%s: %w", p.Name(), err)
+		return Transcript{}, nil, fmt.Errorf("%s: %w", p.Name(), err)
+	}
+	return tr, fi, nil
+}
+
+// importOne builds the record of one transcript from its head.
+func importOne(a adapter.Adapter, p Parser, path, nativeID string, opt ImportOptions) (conv.Conversation, error) {
+	tr, fi, err := readHead(p, path)
+	if err != nil {
+		return conv.Conversation{}, err
 	}
 	started, last := tr.StartedAt, tr.EndedAt
 	if started.IsZero() {

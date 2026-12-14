@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -45,12 +46,17 @@ func printSkips(w io.Writer, skips []index.Skip) {
 }
 
 func newAgentsImportCmd() *cobra.Command {
-	var tool string
-	var dryRun, asJSON bool
+	var tool, names string
+	var dryRun, asJSON, reassign bool
 	cmd := &cobra.Command{
 		Use:   "import",
-		Short: "Adopt existing conversations of the configured tools (records only, unnamed)",
-		Args:  cobra.NoArgs,
+		Short: "Adopt existing conversations of the configured tools; name them from the old registry",
+		Long: "Records the conversations of the configured tools not recorded yet (unnamed, stopped),\n" +
+			"names unnamed ones from the old session registry (--names, default\n" +
+			"~/.local/share/ai-sessions.tsv, when it exists; one recorded event) and gives a project\n" +
+			"to conversations without one from their cwd (the deepest project root, dir or pane cwd).\n" +
+			"--reassign re-derives the project of every conversation that way.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			e, err := loadAgents()
 			if err != nil {
@@ -62,9 +68,10 @@ func newAgentsImportCmd() *cobra.Command {
 				}
 			}
 			opt := index.ImportOptions{Home: e.dirs.Home, Tool: tool, DryRun: dryRun}
-			if ws, err := loadWorkspace(); err == nil {
+			ws, wsErr := loadWorkspace()
+			if wsErr == nil {
 				opt.ProjectOf = func(cwd string) string {
-					if p, ok := projectOfDir(ws, cwd); ok {
+					if p, ok := projectOfDirIn(ws, cwd, convPaths); ok {
 						return p.ID
 					}
 					return ""
@@ -73,6 +80,17 @@ func newAgentsImportCmd() *cobra.Command {
 			rep, err := index.Import(cmd.Context(), wsRoot, e.adapterList(), e.store, opt)
 			if err != nil {
 				return err
+			}
+			if names == "" {
+				names = filepath.Join(e.dirs.Home, ".local/share/ai-sessions.tsv")
+			}
+			if rep.Named, err = e.importNames(names, dryRun); err != nil {
+				return err
+			}
+			if wsErr == nil {
+				if rep.Reassigned, err = e.assignProjects(ws, reassign, dryRun); err != nil {
+					return err
+				}
 			}
 			out := cmd.OutOrStdout()
 			if asJSON {
@@ -91,6 +109,16 @@ func newAgentsImportCmd() *cobra.Command {
 				_, _ = fmt.Fprintf(out, "  %s %s %s %s\n", ui.Pad(c.ID, 26), ui.Pad(ui.SafeLine(c.Tool), 8),
 					ui.Pad(ui.SafeLine(project), 14), ui.SafeLine(c.Cwd))
 			}
+			named, moved := "named", "reassigned"
+			if dryRun {
+				named, moved = "would name", "would reassign"
+			}
+			if _, err := os.Stat(names); err == nil {
+				_, _ = fmt.Fprintf(out, "%s %d conversations from %s\n", named, len(rep.Named), ui.SafeLine(names))
+			}
+			if len(rep.Reassigned) > 0 || reassign {
+				_, _ = fmt.Fprintf(out, "%s %d conversations to a project\n", moved, len(rep.Reassigned))
+			}
 			printSkips(out, rep.Skipped)
 			if len(rep.Created) > 0 && !dryRun {
 				_, _ = fmt.Fprintln(out, "name them with: cairn agents name <id>; open with: cairn agents resume <id>")
@@ -101,6 +129,8 @@ func newAgentsImportCmd() *cobra.Command {
 	fl := cmd.Flags()
 	fl.StringVar(&tool, "tool", "", "only this tool")
 	fl.BoolVar(&dryRun, "dry-run", false, "show what would be imported, record nothing")
+	fl.StringVar(&names, "names", "", "old session registry to take names from (default ~/.local/share/ai-sessions.tsv)")
+	fl.BoolVar(&reassign, "reassign", false, "re-derive the project of every conversation from its cwd")
 	fl.BoolVar(&asJSON, "json", false, "machine-readable output")
 	return cmd
 }

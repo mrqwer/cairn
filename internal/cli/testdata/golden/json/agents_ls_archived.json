@@ -33,7 +33,9 @@
     "risk": true,
     "archived": false,
     "created_at": "2026-11-02T07:30:00Z",
-    "last_activity_at": "2026-11-02T09:29:00Z"
+    "last_activity_at": "2026-11-02T09:29:00Z",
+    "title": "write the docs",
+    "last_active": "2026-11-02T09:30:00Z"
   },
   {
     "id": "01JW00000000000000000000W1",
@@ -50,6 +52,8 @@
     "risk": false,
     "archived": false,
     "created_at": "2026-11-02T08:30:00Z",
-    "last_activity_at": "2026-11-02T09:30:00Z"
+    "last_activity_at": "2026-11-02T09:30:00Z",
+    "title": "fix the login flow",
+    "last_active": "2026-11-02T09:30:00Z"
   }
 ]

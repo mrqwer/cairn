@@ -219,7 +219,7 @@ func TestAgentsNewAccountDefaultsAndResume(t *testing.T) {
 	if got["a1"] != "work" || got["a2"] != "" || got["a3"] != "work" || got["a4"] != "" {
 		t.Fatalf("accounts %v", got)
 	}
-	if out := mustRun(t, "", "agents", "ls"); !strings.Contains(out, "ACCOUNT") || !strings.Contains(out, "work") {
+	if out := mustRun(t, "", "agents", "ls", "--json"); !strings.Contains(out, `"account": "work"`) {
 		t.Fatalf("ls:\n%s", out)
 	}
 
