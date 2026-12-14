@@ -73,6 +73,34 @@ func runCapture(cmd *cobra.Command, args []string, id, root string, write, list,
 	return captureSession(cmd, args[0], id, root, write, force, yes)
 }
 
+// viaImport reports whether cmd is cairn project import, not the old
+// spelling cairn capture: hints name the flags of the command that ran.
+func viaImport(cmd *cobra.Command) bool { return cmd.Name() == "import" }
+
+// printHint is the command that only prints the proposal for name.
+func printHint(cmd *cobra.Command, name string) string {
+	if viaImport(cmd) {
+		return "cairn project import " + name + " --print"
+	}
+	return "cairn capture " + name
+}
+
+// forceHint is the flags that save despite unparsable tmux lines.
+func forceHint(cmd *cobra.Command) string {
+	if viaImport(cmd) {
+		return "--force"
+	}
+	return "--write --force"
+}
+
+// idHint says how to pick another project id.
+func idHint(cmd *cobra.Command) string {
+	if viaImport(cmd) {
+		return "import it with another --id"
+	}
+	return "--write needs another --id"
+}
+
 // newProjectImportCmd is "cairn project import" (spec ux-v2 §6): adopt a
 // session cairn does not manage, or on a managed project keep the windows
 // and panes made by hand; --print only prints (what capture did).
@@ -92,7 +120,8 @@ func newProjectImportCmd() *cobra.Command {
 				if release != "" || dryRun || keep {
 					return errors.New("--list and --print take no --release, --dry-run or --keep")
 				}
-				return runCapture(cmd, args, id, root, false, list, force, asJSON, false)
+				// --force with --print: print despite unparsable lines (as always).
+				return runCapture(cmd, args, id, root, false, list, false, asJSON, false)
 			case asJSON:
 				return errors.New("--json only applies with --list")
 			case release != "" || len(args) != 1:
@@ -118,7 +147,7 @@ func newProjectImportCmd() *cobra.Command {
 	cmd.Flags().StringVar(&root, "root", "", "project root (default: the directory most panes are in)")
 	cmd.Flags().BoolVar(&printOnly, "print", false, "only print the project config (or what was made by hand); change nothing")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the project and the markers; change nothing")
-	cmd.Flags().BoolVar(&force, "force", false, "import even though tmux listed lines cairn could not parse")
+	cmd.Flags().BoolVar(&force, "force", false, "import (or --keep) even though tmux listed lines cairn could not parse")
 	cmd.Flags().BoolVar(&keep, "keep", false, "the argument must be a managed project: keep what was made by hand in its session")
 	cmd.Flags().BoolVar(&yes, "yes", false, "on a managed project: do not ask on a terminal")
 	cmd.Flags().StringVar(&release, "release", "", "remove the markers of this project from its live session (the config stays)")
@@ -274,7 +303,7 @@ func captureSession(cmd *cobra.Command, name, id, root string, write, force, yes
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), warn)
 		if write && !force {
 			return fmt.Errorf("refusing to write: tmux listed lines cairn could not parse, so windows or panes may be missing from the capture; "+
-				"check the proposal (cairn project import %s --print) and re-run with --write --force to save it anyway", shellWord(name))
+				"check the proposal (%s) and re-run with %s to save it anyway", printHint(cmd, shellWord(name)), forceHint(cmd))
 		}
 		notes = append([]string{note}, notes...)
 	}
@@ -284,7 +313,7 @@ func captureSession(cmd *cobra.Command, name, id, root string, write, force, yes
 		if write {
 			return fmt.Errorf("project %s already exists (%s); pick another --id or edit it with: cairn project edit %s", p.ID, path, p.ID)
 		}
-		notes = append(notes, fmt.Sprintf("project %s already exists (%s); --write needs another --id", p.ID, path))
+		notes = append(notes, fmt.Sprintf("project %s already exists (%s); %s", p.ID, path, idHint(cmd)))
 	}
 	sessName := p.Session
 	if sessName == "" {
@@ -309,7 +338,11 @@ func captureSession(cmd *cobra.Command, name, id, root string, write, force, yes
 	out := cmd.OutOrStdout()
 	printProposal(out, "capture", s, p, data, notes)
 	if !write {
-		_, _ = fmt.Fprintf(out, "\n# save it with: cairn project import %s --print --id %s --write\n", shellWord(s.Name), p.ID)
+		if viaImport(cmd) {
+			_, _ = fmt.Fprintf(out, "\n# import it with: cairn project import %s --id %s\n", shellWord(s.Name), p.ID)
+		} else {
+			_, _ = fmt.Fprintf(out, "\n# save it with: cairn capture %s --id %s --write\n", shellWord(s.Name), p.ID)
+		}
 		return nil
 	}
 	if err := wsRoot.MkdirAll(projectsDir(dirs), 0o755); err != nil {

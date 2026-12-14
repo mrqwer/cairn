@@ -275,3 +275,27 @@ func TestAgentsImportClearedNameStaysCleared(t *testing.T) {
 		t.Fatalf("name came back: %+v", c)
 	}
 }
+
+// An untitled conversation's label in agent ls ends in the end of its id,
+// and that end (or the whole label) names it in the other commands.
+func TestAgentsIdSuffixResolves(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	putConvs(t, dir,
+		conv.Conversation{ID: "01KABCDEFG3X9ZA0", Tool: "claude", State: conv.StateStopped},
+		conv.Conversation{ID: "01KABCDEFGAAAA11", Tool: "claude", State: conv.StateStopped},
+		conv.Conversation{ID: "01KABCDEFGBBAA11", Tool: "codex", State: conv.StateStopped},
+	)
+	if out := mustRun(t, "", "agent", "ls", "--all"); !strings.Contains(out, "claude conversation 3x9za0") {
+		t.Fatalf("ls --all:\n%s", out)
+	}
+	s := testStore(dir)
+	for ref, want := range map[string]string{"3x9za0": "01KABCDEFG3X9ZA0", "claude conversation aaaa11": "01KABCDEFGAAAA11"} {
+		mustRun(t, "", "agent", "name", ref, "picked "+want[len(want)-2:])
+		if c, ok, err := s.Get(want); err != nil || !ok || c.Name != "picked "+want[len(want)-2:] {
+			t.Fatalf("%q did not name %s: %+v %v", ref, want, c, err)
+		}
+	}
+	if _, err := runHost(t, "", "agent", "name", "aa11", "x"); err == nil || !strings.Contains(err.Error(), "several") {
+		t.Fatalf("ambiguous suffix: %v", err)
+	}
+}

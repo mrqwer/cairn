@@ -168,6 +168,21 @@ func TestOldSpellingRunsWithOneNote(t *testing.T) {
 			t.Errorf("%v: note %q", args, b.String())
 		}
 	}
+	// capture --write is now project import --keep, capture alone --print.
+	for flags, want := range map[string]string{"": `"cairn project import --print"`, "--write": `"cairn project import --keep"`} {
+		c, _, _ := NewRootCmd().Find([]string{"capture"})
+		if flags != "" {
+			if err := c.ParseFlags([]string{flags}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var b strings.Builder
+		c.SetErr(&b)
+		noteDeprecated(c)
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("capture %s: note %q", flags, b.String())
+		}
+	}
 }
 
 // TestHelpIsShort: every command's help is a one-line summary, usage,

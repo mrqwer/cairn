@@ -532,4 +532,14 @@ func TestAccountsDefaultAndLsJSON(t *testing.T) {
 	if got := readFile(t, pf); strings.Contains(got, "agents.account") || !strings.Contains(got, "# keep me\n") {
 		t.Fatalf("undo left:\n%s", got)
 	}
+	// The global default is undoable too: cairn.toml gets its bytes back,
+	// and the next plain undo goes on to older events (the account add).
+	mustRun(t, "", "undo")
+	if got := readFile(t, cfg); got != "# mine\n[agents]\n" {
+		t.Fatalf("undo of the global default left:\n%s", got)
+	}
+	mustRun(t, "", "undo")
+	if out := mustRun(t, "", "account", "ls", "--tool", "fake"); strings.Contains(out, "work") {
+		t.Fatalf("undo did not reach the account add:\n%s", out)
+	}
 }

@@ -113,7 +113,7 @@ func captureDrift(cmd *cobra.Command, drv wsDriver, snap tmux.Snapshot, s tmux.S
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), warn)
 		if write && !force {
 			return fmt.Errorf("refusing to write: tmux listed lines cairn could not parse, so windows or panes may be missing from the capture; "+
-				"check the proposal (cairn project import %s --print) and re-run with --write --force to save it anyway", id)
+				"check the proposal (%s) and re-run with %s to save it anyway", printHint(cmd, id), forceHint(cmd))
 		}
 		notes = append([]string{note}, notes...)
 	}
@@ -144,7 +144,11 @@ func captureDrift(cmd *cobra.Command, drv wsDriver, snap tmux.Snapshot, s tmux.S
 	}
 	printDriftProposal(out, s, id, path, adds, f.before, f.after, notes)
 	if !write {
-		_, _ = fmt.Fprintf(out, "\n# keep it: cairn project import %s\n", id)
+		if viaImport(cmd) {
+			_, _ = fmt.Fprintf(out, "\n# keep it: cairn project import %s --keep\n", id)
+		} else {
+			_, _ = fmt.Fprintf(out, "\n# keep it: cairn capture %s --write\n", id)
+		}
 		return nil
 	}
 	ctx := ctxOf(cmd)

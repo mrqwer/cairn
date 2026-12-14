@@ -3,6 +3,8 @@ package cli
 
 import (
 	"os"
+	"slices"
+	"strconv"
 
 	"github.com/spf13/cobra"
 
@@ -48,14 +50,15 @@ func NewRootCmd() *cobra.Command {
 {{end}}`)
 	root.PersistentFlags().String("socket", "", "tmux server socket name (tmux -L); default $CAIRN_TMUX_SOCKET, else tmux's default server")
 	root.AddGroup(&cobra.Group{ID: "daily", Title: "Daily:"}, &cobra.Group{ID: "nouns", Title: "Nouns:"})
-	// The daily set (spec ux-v2 §6, owner's addendum): all the main help shows.
-	for _, c := range []*cobra.Command{newWsOpenCmd(), newUICmd(), newWebCmd(), newUndoCmd(), newWsStatusCmd(), newDoctorCmd()} {
+	// The daily set (spec ux-v2 §6, owner's addendum): all the main help
+	// shows, in this order.
+	for i, c := range []*cobra.Command{newWsOpenCmd(), newUICmd(), newWebCmd(), newWsStatusCmd(), newUndoCmd(), newDoctorCmd()} {
 		c.GroupID = "daily"
-		root.AddCommand(c)
+		root.AddCommand(annotate(c, annOrder, strconv.Itoa(i)))
 	}
 	agent, account := newAgentsCmd(), renamed(newAccountsCmd(), "account")
 	agent.GroupID, account.GroupID = "nouns", "nouns"
-	root.AddCommand(agent, account)
+	root.AddCommand(annotate(agent, annOrder, "0"), annotate(account, annOrder, "1"))
 	// Current, listed by cairn system --help.
 	for _, c := range []*cobra.Command{renamed(newAgentsNewCmd(), "new"), newLsCmd(), newFindCmd(), newSyncCmd(), newHistoryCmd(),
 		newProjectCmd(), newTaskCmd(), newConfigCmd(), newHostCmd(),
@@ -67,7 +70,7 @@ func NewRootCmd() *cobra.Command {
 	knowledge := oldSpelling(newKnowledgeCmd(), "knowledge", "note")
 	knowledge.Aliases = []string{"kb"}
 	root.AddCommand(oldSpelling(newAgentsCmd(), "agents", "agent"), oldSpelling(newAccountsCmd(), "accounts", "account"), knowledge,
-		oldSpelling(newAdoptCmd(), "adopt", "project import"), oldSpelling(newCaptureCmd(), "capture", "project import --print"),
+		oldSpelling(newAdoptCmd(), "adopt", "project import"), annotate(oldSpelling(newCaptureCmd(), "capture", "project import --print"), annNow+" --write", "project import --keep"),
 		silent(oldSpelling(newWsUpCmd(), "up", "sync")), oldSpelling(newWsPlanCmd(), "plan", "sync --plan"),
 		oldSpelling(newWsApplyCmd(false), "apply", "sync"), oldSpelling(newVersionCmd(), "version", "--version"),
 		silent(oldSpelling(newEventCmd(), "event", "system event")), oldSpelling(newNvimCmd(), "nvim", "system nvim"),
@@ -86,10 +89,27 @@ func NewRootCmd() *cobra.Command {
 	return root
 }
 
+// annOrder places a command in the main help (lower first; unset last).
+const annOrder = "cairn.order"
+
+func init() {
+	cobra.AddTemplateFunc("listed", func(cs []*cobra.Command) []*cobra.Command {
+		rank := func(c *cobra.Command) int {
+			if n, err := strconv.Atoi(c.Annotations[annOrder]); err == nil {
+				return n
+			}
+			return len(cs)
+		}
+		out := slices.Clone(cs)
+		slices.SortStableFunc(out, func(a, b *cobra.Command) int { return rank(a) - rank(b) })
+		return out
+	})
+}
+
 func newVersionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
-		Short: "Print the cairn --version",
+		Short: "Print the cairn version (now: cairn --version)",
 		Args:  cobra.NoArgs,
 		Run: func(cmd *cobra.Command, _ []string) {
 			cmd.Printf("cairn %s\n", Version)
@@ -128,7 +148,7 @@ func newSystemCmd(root *cobra.Command) *cobra.Command {
 const rootUsage = `Usage:
   {{.CommandPath}} [command]
 {{range $group := .Groups}}
-{{.Title}}{{range $.Commands}}{{if (and (eq .GroupID $group.ID) .IsAvailableCommand)}}
+{{.Title}}{{range listed $.Commands}}{{if (and (eq .GroupID $group.ID) .IsAvailableCommand)}}
   {{rpad .Name .NamePadding }} {{.Short}}{{end}}{{end}}
 {{end}}
 Flags:

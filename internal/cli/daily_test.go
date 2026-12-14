@@ -17,9 +17,14 @@ func TestSyncPlansAndApplies(t *testing.T) {
 	if !strings.Contains(out, "create-session") || len(fd.mutations()) != 0 {
 		t.Fatalf("sync --plan: %v\n%s", fd.mutations(), out)
 	}
-	mustRun(t, "", "sync", "--yes")
-	if len(fd.mutations()) == 0 {
-		t.Fatal("sync changed nothing")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	out = mustRun(t, "", "sync", "--yes")
+	if len(fd.mutations()) == 0 || !strings.Contains(out, "1 project · 1 created · 0 unchanged · 0 failed") {
+		t.Fatalf("sync: %v\n%s", fd.mutations(), out)
+	}
+	// As up, sync copies the display variables (clipboard) into tmux.
+	if os.Getenv("WAYLAND_DISPLAY") != "wayland-test" {
+		t.Fatal("sync did not set the display variables")
 	}
 	if out := mustRun(t, "", "sync", "--plan"); !strings.Contains(out, "nothing to do") {
 		t.Fatalf("plan after sync:\n%s", out)
@@ -35,16 +40,27 @@ func TestProjectImportPrintIsCapture(t *testing.T) {
 	_, fd := wsTestEnv(t)
 	fd.live = liveSnapshot()
 	fd.idle = true
-	now, _, err := runSplit(t, "project", "import", "web", "--print")
+	now, _, err := runSplit(t, "project", "import", "web", "--print", "--force")
 	if err != nil {
 		t.Fatal(err)
 	}
 	old, _, err := runSplit(t, "capture", "web")
-	if err != nil || now != old || !strings.Contains(now, `id = "web"`) {
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The same proposal; each names the flags of the command that ran.
+	body, hint, _ := strings.Cut(now, "\n# import it with: ")
+	oldBody, oldHint, _ := strings.Cut(old, "\n# save it with: ")
+	if body != oldBody || !strings.Contains(body, `id = "web"`) || hint != "cairn project import web --id web\n" || oldHint != "cairn capture web --id web --write\n" {
 		t.Fatalf("project import --print:\n%s\ncapture:\n%s", now, old)
 	}
 	if m := fd.mutations(); len(m) != 0 {
 		t.Fatalf("--print touched tmux: %v", m)
+	}
+	// The printed hint runs.
+	mustRun(t, "", strings.Fields(strings.TrimPrefix(strings.TrimSpace(hint), "cairn "))...)
+	if _, err := os.Stat(projectPath(t, "web")); err != nil {
+		t.Fatalf("the hint did not import: %v", err)
 	}
 }
 

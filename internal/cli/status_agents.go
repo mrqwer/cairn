@@ -37,7 +37,7 @@ const (
 	tmuxWaiting = "#[fg=#f6c177]"
 	tmuxWorking = "#[fg=#777d85]"
 	tmuxRisk    = "#[fg=#eb6f92]"
-	tmuxReset   = "#[default]"
+	tmuxReset   = "#[fg=default]"
 )
 
 // tmuxBadge is "● 2 ◐ 1" (waiting, working) in the palette colours, "!"

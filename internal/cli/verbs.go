@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // Annotations the command tree uses for its few verbs (spec ux-v2 §6).
@@ -58,6 +59,12 @@ func currentSpelling(cmd *cobra.Command) (string, bool) {
 		name := c.Name()
 		if now, ok := c.Annotations[annNow]; ok {
 			name, old = now, true
+			// "cairn.now --write": the current spelling when that flag is set.
+			c.Flags().Visit(func(f *pflag.Flag) {
+				if alt, ok := c.Annotations[annNow+" --"+f.Name]; ok {
+					name = alt
+				}
+			})
 		}
 		parts = append([]string{name}, parts...)
 	}

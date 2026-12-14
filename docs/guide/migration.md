@@ -166,7 +166,7 @@ while. Your old script stays on disk until you no longer want it.
 | Neovim `<leader>tu` / `<leader>tc` / `<leader>ti`: a new conversation from the editor | `:Cairn agent claude` (`codex`, `agy`) from Neovim's directory, same result as Alt-u | in your Neovim config: `vim.keymap.set("n", "<leader>tu", "<cmd>Cairn agent claude<cr>")` (see `docs/guide/nvim.md`) |
 | Alt-f: cross-tool session picker script | Tasks screen, Conversations tab (`/` filters, `R` resumes); or `cairn agent find` | `bind -n M-f display-popup -E -w 90% -h 85% "cairn ui --screen tasks"` |
 | Alt-q: usage report script | `cairn agent usage` (tokens and estimated cost) and `cairn agent quota` (plan limits as the tool last wrote them; codex only, others show unknown) | `bind -n M-q display-popup -E -w 70% -h 60% "cairn agent usage --by project \| less -R"` |
-| status-right usage script | who is waiting or working, beside the script (keep it) | `set -g status-right "#(cairn status --tmux) #(ai_usage_report.py --tmux-right) %H:%M"` |
+| status-right usage script | who is waiting or working, beside the script (keep it) | `set -g status-right "#(cairn status --tmux)   #(ai_usage_report.py --tmux-right '#{session_name}') "` (your line with the badge prepended) |
 | (none) | the whole terminal UI | the line `cairn ui --tmux-binding` prints |
 | Alt-g lazygit, Alt-t scratch shell, Alt-l pane to lnav, C-g pane history search, vim-tmux-navigator | no cairn equivalent | keep as they are |
 

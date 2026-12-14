@@ -399,7 +399,7 @@ func TestStatusTmuxMarksRiskyWork(t *testing.T) {
 	noTmux(t)
 	putLive(t, testStore(dir), conv.Conversation{ID: "01A", State: conv.StateWorking, Risk: true}, true)
 	out, _, err := runSplit(t, "status", "--tmux")
-	if err != nil || out != "#[fg=#eb6f92]!#[default] #[fg=#777d85]◐ 1#[default]\n" {
+	if err != nil || out != "#[fg=#eb6f92]!#[fg=default] #[fg=#777d85]◐ 1#[fg=default]\n" {
 		t.Fatalf("tmux badge %q %v", out, err)
 	}
 }

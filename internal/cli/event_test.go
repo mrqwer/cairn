@@ -196,7 +196,7 @@ func TestEventWithoutRuntimeDir(t *testing.T) {
 	if c, _, _ := s.Get("01EV"); c.State != conv.StateWaiting {
 		t.Fatalf("record %+v", c)
 	}
-	if out, _, _ := runEvent("", "status", "--tmux"); out != "#[fg=#f6c177]● 1#[default]\n" {
+	if out, _, _ := runEvent("", "status", "--tmux"); out != "#[fg=#f6c177]● 1#[fg=default]\n" {
 		t.Fatalf("status --tmux: %q", out)
 	}
 }

@@ -279,6 +279,12 @@ func newWsApplyCmd(sync bool) *cobra.Command {
 				return nil
 			}
 			printLoadErrors(cmd.ErrOrStderr(), r.ws.LoadErrs)
+			if sync {
+				// As up: the panes it creates get the display variables.
+				if _, err := syncSessionEnv(ctxOf(cmd), r.drv, len(r.snap.Sessions) > 0); err != nil {
+					_, _ = fmt.Fprintf(out, "note: display variables not copied into tmux: %v\n", err)
+				}
+			}
 			ops := r.plan(only, prune)
 			renderPlan(out, ops)
 			if !actionable(ops) {
@@ -319,12 +325,81 @@ func newWsApplyCmd(sync bool) *cobra.Command {
 				unlock = relock
 			}
 			_, _ = fmt.Fprintln(out)
-			return renderResults(out, reconcile.Apply(ctxOf(cmd), r.drv, r.ws.Projects, ops))
+			results := reconcile.Apply(ctxOf(cmd), r.drv, r.ws.Projects, ops)
+			err = renderResults(out, results)
+			if sync {
+				summary, _, _, _ := upSummary(r.ws.Projects, results)
+				if st, styled := styleFor(out); styled {
+					summary = st.Bold(summary)
+				}
+				_, _ = fmt.Fprintln(out, summary)
+			}
+			return err
 		},
 	}
 	cmd.Flags().BoolVar(&prune, "prune", false, "remove managed windows and panes that are no longer configured (idle shells only; asks first)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask before destructive changes")
 	return cmd
+}
+
+// upSummary is the one-line count of what a run of up or sync did to the
+// active projects ("3 projects · 1 created · 2 unchanged · 0 failed"), the
+// problems by project, and how many projects failed and ops were not run.
+func upSummary(projects []workspace.Project, results []reconcile.Result) (summary string, problems []string, failed, interruptedN int) {
+	byProject := map[string][]reconcile.Result{}
+	for _, res := range results {
+		byProject[res.Op.Project] = append(byProject[res.Op.Project], res)
+	}
+	var n, created, updated, unchanged, skipped int
+	for _, p := range projects {
+		if p.Status != workspace.StatusActive {
+			continue
+		}
+		n++
+		var isCreated, isUpdated, isSkipped, isFailed bool
+		for _, res := range byProject[p.ID] {
+			switch {
+			case notRun(res):
+				interruptedN++
+			case res.Note != "":
+				problems = append(problems, fmt.Sprintf("! %s: %s", p.ID, res.Note))
+			case res.Err != nil:
+				isFailed = true
+				problems = append(problems, fmt.Sprintf("✗ %s: %s: %v", p.ID, opText(res.Op), res.Err))
+			case view.IsSkip(res.Op):
+				isSkipped = true
+				problems = append(problems, fmt.Sprintf("⊘ %s: %s", p.ID, res.Op.Detail))
+			case res.Op.IsNote():
+				problems = append(problems, fmt.Sprintf("! %s: %s", p.ID, res.Op.Detail))
+			case res.Op.Kind == reconcile.KindCreateSession:
+				isCreated = true
+			default:
+				isUpdated = true
+			}
+		}
+		switch {
+		case isFailed:
+			failed++
+		case isSkipped:
+			skipped++
+		case isCreated:
+			created++
+		case isUpdated:
+			updated++
+		default:
+			unchanged++
+		}
+	}
+	parts := []string{ui.Plural(n, "project", "projects"), fmt.Sprintf("%d created", created)}
+	if updated > 0 {
+		parts = append(parts, fmt.Sprintf("%d updated", updated))
+	}
+	parts = append(parts, fmt.Sprintf("%d unchanged", unchanged))
+	if skipped > 0 {
+		parts = append(parts, fmt.Sprintf("%d skipped", skipped))
+	}
+	parts = append(parts, fmt.Sprintf("%d failed", failed))
+	return strings.Join(parts, " · "), problems, failed, interruptedN
 }
 
 func newWsUpCmd() *cobra.Command {
@@ -355,61 +430,7 @@ func newWsUpCmd() *cobra.Command {
 			}
 			ops := nonDestructive(r.plan("", false))
 			results := reconcile.Apply(ctxOf(cmd), r.drv, r.ws.Projects, ops)
-			byProject := map[string][]reconcile.Result{}
-			for _, res := range results {
-				byProject[res.Op.Project] = append(byProject[res.Op.Project], res)
-			}
-			var n, created, updated, unchanged, skipped, failed, interruptedN int
-			var problems []string
-			for _, p := range r.ws.Projects {
-				if p.Status != workspace.StatusActive {
-					continue
-				}
-				n++
-				var isCreated, isUpdated, isSkipped, isFailed bool
-				for _, res := range byProject[p.ID] {
-					switch {
-					case notRun(res):
-						interruptedN++
-					case res.Note != "":
-						problems = append(problems, fmt.Sprintf("! %s: %s", p.ID, res.Note))
-					case res.Err != nil:
-						isFailed = true
-						problems = append(problems, fmt.Sprintf("✗ %s: %s: %v", p.ID, opText(res.Op), res.Err))
-					case view.IsSkip(res.Op):
-						isSkipped = true
-						problems = append(problems, fmt.Sprintf("⊘ %s: %s", p.ID, res.Op.Detail))
-					case res.Op.IsNote():
-						problems = append(problems, fmt.Sprintf("! %s: %s", p.ID, res.Op.Detail))
-					case res.Op.Kind == reconcile.KindCreateSession:
-						isCreated = true
-					default:
-						isUpdated = true
-					}
-				}
-				switch {
-				case isFailed:
-					failed++
-				case isSkipped:
-					skipped++
-				case isCreated:
-					created++
-				case isUpdated:
-					updated++
-				default:
-					unchanged++
-				}
-			}
-			parts := []string{ui.Plural(n, "project", "projects"), fmt.Sprintf("%d created", created)}
-			if updated > 0 {
-				parts = append(parts, fmt.Sprintf("%d updated", updated))
-			}
-			parts = append(parts, fmt.Sprintf("%d unchanged", unchanged))
-			if skipped > 0 {
-				parts = append(parts, fmt.Sprintf("%d skipped", skipped))
-			}
-			parts = append(parts, fmt.Sprintf("%d failed", failed))
-			summary := strings.Join(parts, " · ")
+			summary, problems, failed, interruptedN := upSummary(r.ws.Projects, results)
 			st, styled := styleFor(out)
 			if styled {
 				summary = st.Bold(summary)

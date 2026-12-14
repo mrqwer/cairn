@@ -44,6 +44,9 @@ Lists conversations newest first (by the transcript's time): name or else the fi
 tool, project, state and age. Archived conversations and those without a user prompt are
 hidden unless --all; --ids adds the id column. ◆ marks an important conversation, ◇ an open
 one (agent mark); --open and --important list only those (either, when both are given).
+A conversation with neither shows as `<tool> conversation <last 6 of its id>`
+(`claude conversation k3x9za`); that end of the id, or the whole label, names it in
+`agent open`, `name` and the others when no other conversation ends the same way.
 --json lists the records in id order.
 
 ## `cairn agent mark`
@@ -421,5 +424,5 @@ Shows each active project's session and the agent conversations waiting or worki
 records only, never tmux, and is fast enough (under 50 ms) for `#(cairn status --tmux)`.
 Add it beside the existing quota segment, for example:
 
-    set -g status-right '#(cairn status --tmux) #(ai_usage_report.py --tmux-right) %H:%M'
+    set -g status-right "#(cairn status --tmux)   #(ai_usage_report.py --tmux-right '#{session_name}') "
 

@@ -126,7 +126,7 @@ cairn status --tmux     # just "● 2 ◐ 3" (waiting, working) in the palette c
 status line. Add it beside what is already there, for example your quota script:
 
 ```
-set -g status-right '#(cairn status --tmux) #(ai_usage_report.py --tmux-right) %H:%M'
+set -g status-right "#(cairn status --tmux)   #(ai_usage_report.py --tmux-right '#{session_name}') "
 ```
 
 A conversation whose tool is not running (after a crash or reboot) is counted as stopped.

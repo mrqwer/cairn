@@ -235,6 +235,18 @@ func (e *agentsEnv) resolve(ref string) (conv.Conversation, error) {
 		if c, ok, err := pick(func(c conv.Conversation) bool { return strings.HasPrefix(c.ID, up) }); ok || err != nil {
 			return c, err
 		}
+		// The end of the id, as agent ls labels an untitled conversation
+		// ("claude conversation k3x9za"); the whole label works too.
+		tool, sfx, _ := strings.Cut(ref, " conversation ")
+		if sfx == "" {
+			tool, sfx = "", ref
+		}
+		sfx = strings.ToUpper(sfx)
+		if c, ok, err := pick(func(c conv.Conversation) bool {
+			return len(sfx) >= 4 && strings.HasSuffix(c.ID, sfx) && (tool == "" || c.Tool == tool)
+		}); ok || err != nil {
+			return c, err
+		}
 	}
 	return conv.Conversation{}, fmt.Errorf("no conversation %q (see: cairn agent ls --archived)", ref)
 }
