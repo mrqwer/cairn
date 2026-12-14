@@ -125,6 +125,14 @@ func (m *Model) runeKey(r rune) Effect {
 		return m.openNote()
 	case 'e', 'r', 'a', 'd':
 		return m.action(string(r))
+	case 'm', 'o', 'u', '*':
+		if m.triage() {
+			return m.action(string(r))
+		}
+	case ' ':
+		if m.triage() {
+			return m.togglePick()
+		}
 	default:
 		if string(r) == view.TOMLKey && m.projectDetail() {
 			m.pane().toml = !m.pane().toml
@@ -404,6 +412,9 @@ func (m *Model) move(d int) Effect {
 	n := len(m.items(p))
 	old := p.sel
 	p.sel = min(max(p.sel+d, 0), max(n-1, 0))
+	if m.triage() && p.sel != old {
+		p.dtop = 0 // another conversation's preview starts at its end
+	}
 	if p.s != nil && p.s.More && !p.pending && n > 0 && p.sel == n-1 && d > 0 {
 		p.p.More++ // the end of the list loads the next page
 		return m.reload(m.id())
@@ -421,9 +432,15 @@ func (m *Model) move(d int) Effect {
 	return m.reload(m.id())
 }
 
-// scroll scrolls the detail by d lines.
+// scroll scrolls the detail by d lines; a conversation's preview, which
+// shows the end of its transcript, scrolls up from there (dtop counts
+// the lines below).
 func (m *Model) scroll(d int) {
 	p := m.pane()
+	if _, ok := m.selConv(); ok {
+		p.dtop = max(p.dtop-d, 0)
+		return
+	}
 	p.dtop = max(p.dtop+d, 0)
 }
 
@@ -557,6 +574,11 @@ func (m *Model) tab(d int) Effect {
 		return Effect{}
 	}
 	p.p.Tab = next
+	if m.triage() { // its ID is the current project, not a detail
+		p.sel, p.top, p.dtop = 0, 0, 0
+		p.s = nil
+		return m.reload(m.id())
+	}
 	if !window {
 		p.p.ID, p.detail, p.sel, p.top, p.filter = "", false, 0, 0, ""
 		p.p.Fetch = fetchOnEntry(m.id())
@@ -571,6 +593,9 @@ func (m *Model) tab(d int) Effect {
 func (m *Model) actions() []view.Action {
 	if m.id() == view.ScreenHome {
 		return m.homeActions()
+	}
+	if m.triage() {
+		return m.triageActions()
 	}
 	p := m.pane()
 	if p.s == nil {
@@ -610,7 +635,12 @@ func (m *Model) action(key string) Effect {
 		}
 	}
 	switch key {
-	case "r", "a", "d":
+	case "u":
+		m.footer, m.warn = view.NothingArchived, true
+		if _, ok := m.triageCur(); !ok {
+			m.footer = view.NoConversation
+		}
+	case "r", "a", "d", "m", "o", "*":
 		m.footer, m.warn = view.NoConversation, true
 	case "e":
 		m.footer, m.warn = view.NoProject, true
@@ -656,6 +686,9 @@ func (m *Model) confirmKey(k term.Key) Effect {
 // admin row's first cell, when a's command names it; else "".
 func (m *Model) confirmObject(a view.Action) string {
 	names := func(id string) bool { return id != "" && slices.Contains(a.Argv, id) }
+	if m.triage() {
+		return m.triageObject()
+	}
 	if m.id() == view.ScreenHome {
 		it, ok := m.homeSel()
 		if !ok {
@@ -703,6 +736,9 @@ func (m *Model) show(cmd string) {
 func (m *Model) rows(p *pane) []view.Row {
 	if p.s == nil {
 		return nil
+	}
+	if p.s.ID == view.ScreenTriage {
+		return m.triageRows(filtered(p.s.Rows, p.filter))
 	}
 	return filtered(p.s.Rows, p.filter)
 }

@@ -67,6 +67,10 @@ func (m *Model) openPalette() {
 	if m.id() != view.ScreenHome {
 		es = append(es, palEntry{label: "go home", key: "q", do: func() Effect { return m.enter(view.ScreenHome) }})
 	}
+	if !m.triage() {
+		es = append(es, palEntry{label: "show triage", key: view.JumpKey(view.ScreenTriage), right: view.RefreshCommand(view.ScreenTriage, ""),
+			do: func() Effect { return m.enter(view.ScreenTriage) }})
+	}
 	for _, id := range view.Screens {
 		to := id
 		es = append(es, palEntry{label: "show " + strings.ToLower(id.Title()), key: view.JumpKey(id), right: view.RefreshCommand(id, ""),
@@ -84,6 +88,9 @@ func (m *Model) openPalette() {
 // selObject is the selection as the palette names it: a project's id, a
 // conversation's label, an admin row's first cell.
 func (m *Model) selObject() string {
+	if m.triage() {
+		return m.triageObject()
+	}
 	if m.id() == view.ScreenHome {
 		it, ok := m.homeSel()
 		switch {

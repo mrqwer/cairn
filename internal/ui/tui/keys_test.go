@@ -564,7 +564,7 @@ func TestActionsShowOnlyInU1(t *testing.T) {
 	c.add(5 * time.Second)
 	m.Poll()
 	press(t, m, c, typed("gg")...)
-	if last := lines(frame(m, 120, 40))[39]; strings.Contains(last, "show:") || !strings.Contains(last, "open in terminal") {
+	if last := lines(frame(m, 120, 40))[39]; strings.Contains(last, "show:") || !strings.Contains(last, "Enter go") {
 		t.Fatalf("footer %q", last)
 	}
 }

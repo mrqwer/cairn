@@ -1196,7 +1196,8 @@ func newAgentsLsCmd() *cobra.Command {
 			}
 			shown := cs[:0]
 			for _, c := range cs {
-				if (open || important) && !(open && conv.Open(c) || important && conv.Important(c)) {
+				marked := open && conv.Open(c) || important && conv.Important(c)
+				if (open || important) && !marked {
 					continue
 				}
 				if all || !titles[c.ID].NoPrompt || liveState(c.State) {

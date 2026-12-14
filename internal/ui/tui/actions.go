@@ -104,6 +104,11 @@ func (m *Model) runAction(a view.Action) Effect {
 	case view.ActionRename:
 		m.openRename(a)
 		return Effect{}
+	case view.ActionMove:
+		if !slices.ContainsFunc(a.Argv, func(s string) bool { return strings.HasPrefix(s, "--project=") }) {
+			m.openMove(a)
+			return Effect{}
+		}
 	case view.ActionAddProject:
 		m.form = &form{title: a.Label, act: a, arg: true, fields: []field{{label: view.FieldProjectID, text: true}}}
 		m.mode = modeForm
@@ -133,6 +138,9 @@ func (m *Model) dispatch(a view.Action) Effect {
 		return Effect{}
 	}
 	a.Argv = append([]string(nil), a.Argv...)
+	if m.triage() {
+		clear(m.picked) // the selection was acted on
+	}
 	return Effect{Run: &a}
 }
 

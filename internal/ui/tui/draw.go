@@ -173,6 +173,8 @@ func (m *Model) Draw(b *term.Buffer) {
 		m.drawForm(b, 1, end)
 	case m.id() == view.ScreenHome:
 		m.drawHome(b, 1, end)
+	case m.triage():
+		m.drawTriage(b, 1, end)
 	default:
 		m.drawBody(b, 1, end)
 	}
@@ -310,19 +312,17 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 	add := func(k, label string) { es = append(es, line{{k, bold}, {" " + label, m.th.muted}}) }
 	acts := m.actions()
 	home := m.id() == view.ScreenHome
-	switch a, ok := view.GoAction(acts); {
-	case ok && home:
-		word := view.FooterGo
-		if it, _ := m.homeSel(); it.kind == itemConv {
-			word = view.FooterResume
-		}
-		add("Enter", word)
+	homeItems := home && len(m.homeItems()) > 0
+	switch _, ok := view.GoAction(acts); {
 	case ok:
-		add("Enter", strings.ToLower(clean(a.Label)))
+		add("Enter", view.FooterGo)
 	case !home && m.pane().s != nil && len(m.items(m.pane())) > 0:
 		add("Enter", view.FooterOpen)
 	}
-	if home && len(m.homeItems()) > 0 {
+	if m.triage() && len(acts) > 0 {
+		add("Space", view.FooterSelect)
+	}
+	if homeItems {
 		add("l/h", view.FooterExpand)
 		if _, ok := m.selProject(); ok {
 			add("n", view.FooterNew)
@@ -333,9 +333,11 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 			add(clean(a.Key), strings.ToLower(clean(a.Label)))
 		}
 	}
-	if m.id() == view.ScreenKnowledge {
+	switch {
+	case m.id() == view.ScreenKnowledge:
 		add("/", view.FooterSearch)
-	} else {
+	case home && !homeItems && m.pane().filter == "": // nothing to filter yet
+	default:
 		add("/", view.FooterFilter)
 	}
 	add(":", view.FooterPalette)
@@ -350,6 +352,7 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 	if !home {
 		tailN = 3
 	}
+	tailN = min(tailN, len(es))
 	keep := es[len(es)-tailN:]
 	room := b.W - 2 - width(joinKeys(keep, m.th.muted)) - 3
 	var head []line
