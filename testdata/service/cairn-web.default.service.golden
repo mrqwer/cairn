@@ -6,8 +6,6 @@ Description=cairn web: the workspace in the browser (127.0.0.1:7878)
 ExecStart=/usr/local/bin/cairn web --no-open --keep-token --port 7878
 Restart=on-failure
 RestartSec=2
-UMask=0077
-NoNewPrivileges=yes
 
 [Install]
 WantedBy=default.target

@@ -30,12 +30,13 @@ and a pointer to `cairn web --url`, which reads it from the 0600 runtime file. T
 is used only when it is a regular file of yours with mode 0600 in a 0700 directory, never through
 a symlink; otherwise `cairn web` refuses it and names it (remove it and a new one is made).
 
-The unit sets `UMask=0077` (the files it writes are private) and `NoNewPrivileges=yes`; it has no
-`PrivateTmp`, which would hide the tmux socket. When the service is the first thing to start your
-tmux server, that server (and its panes) get the systemd user manager's environment: `PATH`,
-`EDITOR`, `DISPLAY` as `systemctl --user show-environment` lists them, and the 0077 umask until a
-login shell sets its own. Start tmux from your terminal first, or set them with
-`systemctl --user import-environment`.
+The unit sets no `UMask`, `NoNewPrivileges` or `PrivateTmp`: when the service is the first thing to
+start your tmux server, that server and every pane in it inherit what the service has, so a
+`NoNewPrivileges` would stop `sudo` in every pane and a `PrivateTmp` would hide the socket. The
+token and runtime files are written 0600 whatever the umask. Such a tmux server also gets the
+systemd user manager's environment: `PATH`, `EDITOR`, `DISPLAY` as `systemctl --user
+show-environment` lists them. Start tmux from your terminal first (or `cairn-tmux.service`), or set
+them with `systemctl --user import-environment`.
 
 ## Live
 
