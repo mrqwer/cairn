@@ -143,7 +143,11 @@ func planProject(p workspace.Project, snap tmux.Snapshot, opts Options) []Op {
 		}
 		k := strings.TrimPrefix(w.Key, prefix)
 		if _, configured := d.window(k); !configured {
-			extras = append(extras, w)
+			if !workspace.IsConvWindow(k) {
+				// A conversation's own window belongs to the agents
+				// layer: never reported, never pruned.
+				extras = append(extras, w)
+			}
 			continue
 		}
 		if _, seen := windows[k]; seen {

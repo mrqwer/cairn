@@ -135,7 +135,7 @@ func TestRebootResume(t *testing.T) {
 			return ""
 		}
 		for _, l := range strings.Split(ids, "\n") {
-			if id, key, _ := strings.Cut(l, " "); key == "demo/agents/1" {
+			if id, key, _ := strings.Cut(l, " "); strings.HasPrefix(key, "demo/agent-") {
 				out, _ := tm("capture-pane", "-p", "-t", id)
 				return out
 			}
@@ -210,9 +210,11 @@ func TestUndoRmRealTmuxKeepsIdentity(t *testing.T) {
 	if out, err := tm("-f", "/dev/null", "new-session", "-d", "-s", "cairn-test-holder"); err != nil {
 		t.Fatalf("start test server: %v: %s", err, out)
 	}
-	mustRun(t, "", "--socket", socket, "up")
+	// Two conversations in the legacy agents window.
 	mustRun(t, "", "--socket", socket, "agents", "new", "fake", "--project", "demo", "--name", "one")
 	mustRun(t, "", "--socket", socket, "agents", "new", "fake", "--project", "demo", "--name", "two")
+	legacyAgents(t, dir)
+	mustRun(t, "", "--socket", socket, "up")
 	ids := map[string]string{}
 	l, _ := testStore(dir).List(conv.Filter{})
 	for _, c := range l {
@@ -287,15 +289,25 @@ func TestJumpRealTmux(t *testing.T) {
 		}
 		return out
 	}
-	if active() == "demo/agents/1" {
+	ids := map[string]string{}
+	l, _ := testStore(dir).List(conv.Filter{})
+	for _, c := range l {
+		ids[c.Name] = c.ID
+	}
+	if active() == convPane(ids["one"]) {
 		t.Fatalf("setup: already on the target pane")
 	}
 	mustRun(t, "", "--socket", socket, "agents", "jump", "one")
-	if got := active(); got != "demo/agents/1" {
-		t.Fatalf("active pane %q after jump, want demo/agents/1", got)
+	if got := active(); got != convPane(ids["one"]) {
+		t.Fatalf("active pane %q after jump, want %s", got, convPane(ids["one"]))
 	}
 	mustRun(t, "", "--socket", socket, "agents", "jump", "two")
-	if got := active(); got != "demo/agents/2" {
-		t.Fatalf("active pane %q after jump, want demo/agents/2", got)
+	if got := active(); got != convPane(ids["two"]) {
+		t.Fatalf("active pane %q after jump, want %s", got, convPane(ids["two"]))
+	}
+	// Each conversation has its own window, named after it.
+	names, _ := tm("list-windows", "-t", "=demo", "-F", "#{window_name}")
+	if !strings.Contains(names, "✻ one\n✻ two") {
+		t.Fatalf("windows:\n%s", names)
 	}
 }

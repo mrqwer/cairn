@@ -43,6 +43,7 @@ type wsDriver interface {
 	RespawnPane(ctx context.Context, paneID string, argv []string) error
 	SwapPanes(ctx context.Context, paneA, paneB string) error
 	KillWindow(ctx context.Context, id string) error
+	RenameWindow(ctx context.Context, id, name string) error
 	KillPane(ctx context.Context, id string) error
 	PaneIdle(pid int) (bool, error)
 	SessionIDByKey(ctx context.Context, key string) (string, bool, error)

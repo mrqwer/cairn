@@ -427,6 +427,11 @@ func (c Client) KillWindow(ctx context.Context, id string) error {
 	return c.run(ctx, "kill-window", "-t", id)
 }
 
+// RenameWindow names window id name (taken literally, not as a format).
+func (c Client) RenameWindow(ctx context.Context, id, name string) error {
+	return c.run(ctx, "rename-window", "-t", id, "--", escFormat(name))
+}
+
 // KillPane kills pane id.
 func (c Client) KillPane(ctx context.Context, id string) error {
 	return c.run(ctx, "kill-pane", "-t", id)

@@ -108,6 +108,9 @@ func TestForkRecordsLineage(t *testing.T) {
 	if p := fd.pane(f.Pane); p == nil || !slices.Equal(p.argv, []string{testSelf, "agents", "pane", f.ID}) {
 		t.Fatalf("pane %q: %v", f.Pane, fd.calls)
 	}
+	if f.Pane != convPane(f.ID) || fd.windowOf(f.Pane) == nil || fd.windowOf(f.Pane).name != "✻ plan b" {
+		t.Fatalf("fork not in a window of its own: %q %+v", f.Pane, fd.windowOf(f.Pane))
+	}
 	if !strings.Contains(out, "forked plan a") {
 		t.Fatalf("out:\n%s", out)
 	}

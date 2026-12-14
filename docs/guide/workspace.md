@@ -55,6 +55,14 @@ show the project as "N made by hand" with a "Made by hand in a managed session" 
 - To stop the report for a project, set `drift = "ignore"` in its file (default `"report"`; `"enforce"` is not built).
 - There is no revert: cairn never kills what it does not manage. Close the window or pane yourself.
 
+## Agent windows
+
+Each agent conversation of a project has a window of its own, `✻ <name>`, after the configured
+windows (key `agent-<id>` in the project file, written by `cairn agents new`/`resume`/`fork`, removed
+by `archive`/`rm`). They are the agents layer's: `plan` never lists one as made by hand or not in the
+config, and `apply --prune` never closes one. A window with key `agents` (from older configs) still
+works; new conversations do not go there. See the [agents guide](agents.md#conversations-in-panes).
+
 ## Change the layout
 
 Edit with `cairn project edit <id>`. Then `cairn plan` to preview and `cairn apply` to apply.

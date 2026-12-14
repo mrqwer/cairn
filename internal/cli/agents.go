@@ -413,6 +413,59 @@ func removeBindingEdit(dirs xdg.Dirs, id, convID string) (f fileEdit, window str
 	return f, window, pos, warn, err
 }
 
+// renameWindowEdit names the own window of c (if it is bound in one)
+// after name: the project file edit, and the project and window key to
+// rename live. The caller holds the apply lock.
+func (e *agentsEnv) renameWindowEdit(cmd *cobra.Command, c conv.Conversation, name string) (edits []fileEdit, project, window string, err error) {
+	ws, err := loadWorkspace()
+	if err != nil {
+		return nil, "", "", err
+	}
+	p, _, bound := view.BindingOf(ws, c.ID)
+	if !bound {
+		return nil, "", "", nil
+	}
+	wkey, wname := workspace.ConvWindow(c.ID, convLabel(conv.Conversation{Name: name}))
+	f, warn, err := projectEdit(e.dirs, p.ID, func(raw *workspace.Project, before []byte) func(workspace.Project) ([]byte, bool) {
+		if !raw.RenameConvWindow(c.ID, wname) {
+			return nil
+		}
+		window = wkey
+		for i, w := range raw.Windows {
+			if w.Key == wkey {
+				return func(want workspace.Project) ([]byte, bool) { return renameWindowText(before, want, i) }
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, "", "", err
+	}
+	if warn != "" {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), warn)
+	}
+	return []fileEdit{f}, p.ID, window, nil
+}
+
+// renameLiveWindow names the running window of project with key window.
+func renameLiveWindow(ctx context.Context, d wsDriver, project, window, name string) error {
+	snap, err := d.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	for _, s := range snap.Sessions {
+		if s.Key != project {
+			continue
+		}
+		for _, w := range s.Windows {
+			if w.Key == project+"/"+window {
+				return d.RenameWindow(ctx, w.ID, name)
+			}
+		}
+	}
+	return nil
+}
+
 // syncPaneKeys records in each conversation of project p the key of the
 // pane it is bound to (keys are positional and move when a pane is removed).
 func (e *agentsEnv) syncPaneKeys(p workspace.Project) {
@@ -660,8 +713,13 @@ func newAgentsNewCmd() *cobra.Command {
 	var now bool
 	cmd := &cobra.Command{
 		Use:   "new <tool>",
-		Short: "Start a new conversation in an agent pane of a project",
-		Long: "Start a new conversation in an agent pane of a project.\n\n" +
+		Short: "Start a new conversation in a window of its own in a project",
+		Long: "Start a new conversation in a window of its own (\"✻ <name>\") in a project.\n\n" +
+			"Without --project the project is the one containing the current directory (its root\n" +
+			"or one of its dirs), and the tool starts in that directory. Inside tmux ($TMUX set)\n" +
+			"the tool starts at once (--now=false waits for an attach) and the client switches to\n" +
+			"the new window, so a key binding can run it:\n" +
+			"  bind -n M-u run-shell -b -c \"#{pane_current_path}\" \"cairn agents new claude >/dev/null\"\n\n" +
 			"cairn undo of this removes the pane binding only; the conversation record stays\n" +
 			"listed (unbound) until you archive or remove it.",
 		Args: cobra.ExactArgs(1),
@@ -698,6 +756,7 @@ func newAgentsNewCmd() *cobra.Command {
 					return fmt.Errorf("task %s belongs to project %s, not %s", tk.Slug, tk.Project, project)
 				}
 			}
+			fromCwd := project == "" && cwd == ""
 			p, err := projectFor(ws, project)
 			if err != nil {
 				return err
@@ -708,6 +767,9 @@ func newAgentsNewCmd() *cobra.Command {
 				if tk.Repos[0].Worktree != "" {
 					cwd = tk.Repos[0].Worktree
 				}
+			case fromCwd:
+				// The project came from here: the tool starts here too.
+				cwd, err = os.Getwd()
 			case cwd == "":
 				cwd = p.Root
 			default:
@@ -732,6 +794,10 @@ func newAgentsNewCmd() *cobra.Command {
 			acct, err := e.launchAccount(a, p, acctFlag, cmd.ErrOrStderr())
 			if err != nil {
 				return err
+			}
+			inTmux := os.Getenv("TMUX") != ""
+			if inTmux && !cmd.Flags().Changed("now") {
+				now = true
 			}
 			t := time.Now().UTC()
 			c := conv.Conversation{ID: conv.NewID(t, nil), Tool: a.Name, Account: acct, Name: name, Project: p.ID, Task: tk.ID,
@@ -767,6 +833,14 @@ func newAgentsNewCmd() *cobra.Command {
 			}
 			setup.report(out, a.Name, p.ID)
 			e.admitNew(out, cmd.ErrOrStderr(), c)
+			if inTmux {
+				// From a tmux client (a key binding, a shell): open the
+				// session if needed and go to the new window.
+				if _, err := applyProject(cmd, p.ID, true); err != nil {
+					return err
+				}
+				return jumpToPane(cmd, p.ID, key)
+			}
 			running, err := applyProject(cmd, p.ID, false)
 			if err != nil {
 				return err
@@ -784,8 +858,8 @@ func newAgentsNewCmd() *cobra.Command {
 	f.StringVar(&project, "project", "", "project (default: the one containing the current directory)")
 	f.StringVar(&taskRef, "task", "", "task (id or slug): its project, worktree and window")
 	f.StringVar(&profileName, "profile", "", "profile (default: the task's, else the project's default_profile; see: cairn agents profile ls)")
-	f.StringVar(&cwd, "cwd", "", "working directory of the tool (default: the project root)")
-	f.BoolVar(&now, "now", false, "start the tool at once instead of on first attach")
+	f.StringVar(&cwd, "cwd", "", "working directory of the tool (default: the current directory when the project comes from it, else the project root)")
+	f.BoolVar(&now, "now", false, "start the tool at once instead of on first attach (default inside tmux)")
 	f.StringVar(&acctFlag, "account", "", "account to run on (default: [agents.account] of the project, else of cairn.toml, else main; see: cairn accounts ls)")
 	return cmd
 }
@@ -1136,10 +1210,24 @@ func newAgentsNameCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := commitEdits(e.dirs, "agents.name", fmt.Sprintf("name agent %s: %s", c.ID, name), []fileEdit{ce}); err != nil {
+			unlock, err := lockApply(cmd)
+			if err != nil {
+				return err
+			}
+			defer unlock()
+			edits, project, window, err := e.renameWindowEdit(cmd, c, name)
+			if err != nil {
+				return err
+			}
+			if err := commitEdits(e.dirs, "agents.name", fmt.Sprintf("name agent %s: %s", c.ID, name), append([]fileEdit{ce}, edits...)); err != nil {
 				return err
 			}
 			_, _ = fmt.Fprintf(out, "named %s: %s\n", c.ID, name)
+			if window != "" {
+				if d, err := newDriver(socketName(cmd)); err == nil {
+					_ = renameLiveWindow(ctxOf(cmd), d, project, window, workspace.ConvWindowMark+convLabel(conv.Conversation{Name: name}))
+				}
+			}
 			return nil
 		},
 	}

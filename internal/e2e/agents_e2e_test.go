@@ -81,8 +81,8 @@ fork = ["`+tool+`", "fork", "{id}", "{new_id}"]
 			active = k
 		}
 	}
-	if active != "demo/agents/1" {
-		t.Fatalf("active pane after jump: %q", active)
+	if !strings.HasPrefix(active, "demo/agent-") || !strings.Contains(e.tmux("list-windows", "-t", "=demo", "-F", "#{window_active} #{@cairn_w}"), "1 demo/agent-") {
+		t.Fatalf("active pane after jump: %q\n%s", active, e.tmux("list-windows", "-t", "=demo", "-F", "#{window_active} #{window_name}"))
 	}
 
 	// Watch: the first run only records; a conversation that finishes

@@ -22,6 +22,10 @@ const (
 	AgentWindow = "agents"
 	// TaskWindowPrefix starts the window key of a task ("task-<slug>").
 	TaskWindowPrefix = "task-"
+	// ConvWindowPrefix starts the key of a conversation's own window
+	// ("agent-<id>"), and ConvWindowMark its name ("✻ <name>").
+	ConvWindowPrefix = "agent-"
+	ConvWindowMark   = "✻ "
 
 	RestartNever     = "never"
 	RestartOnFailure = "on-failure"

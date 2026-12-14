@@ -246,6 +246,33 @@ func (f *fakeDriver) SelectPane(_ context.Context, id string) error {
 	return nil
 }
 
+func (f *fakeDriver) RenameWindow(_ context.Context, id, name string) error {
+	f.rec("RenameWindow %s %s", id, name)
+	for _, s := range f.sessions {
+		for _, w := range s.windows {
+			if w.id == id {
+				w.name = name
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("no window %s", id)
+}
+
+// windowOf returns the fake window holding the pane marked key, or nil.
+func (f *fakeDriver) windowOf(key string) *fWindow {
+	for _, s := range f.sessions {
+		for _, w := range s.windows {
+			for _, p := range w.panes {
+				if p.key == key {
+					return w
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // pane returns the fake pane marked key, or nil.
 func (f *fakeDriver) pane(key string) *fPane {
 	for _, s := range f.sessions {

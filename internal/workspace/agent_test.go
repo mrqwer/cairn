@@ -123,3 +123,35 @@ func TestAgentPaneInTaskWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestConvWindow(t *testing.T) {
+	key, name := workspace.ConvWindow("01JABCDEFGHJKMNPQRSTVWXYZ0", "fix login")
+	if key != "agent-01jabcdefghjkmnpqrstvwxyz0" || name != "✻ fix login" {
+		t.Fatalf("key %q name %q", key, name)
+	}
+	p := workspace.Project{ID: "demo", Root: "/home/u/demo", Windows: []workspace.Window{{Key: "main"}}}
+	k1 := p.AddAgentPaneIn(key, name, "01JABCDEFGHJKMNPQRSTVWXYZ0")
+	k2key, k2name := workspace.ConvWindow("01JB", "codex-abc123")
+	p.AddAgentPaneIn(k2key, k2name, "01JB")
+	if k1 != "demo/"+key+"/1" || len(p.Windows) != 3 || p.Windows[2].Key != "agent-01jb" {
+		t.Fatalf("key %q windows %+v", k1, p.Windows)
+	}
+	p.ApplyDefaults("/home/u")
+	if errs := p.Validate(); len(errs) != 0 {
+		t.Fatalf("invalid: %v", errs)
+	}
+	if !workspace.AgentOnlyWindow(key) || !workspace.IsConvWindow(key) || workspace.IsConvWindow("agents") {
+		t.Fatal("a conversation window is agent-only, the agents window is not a conversation window")
+	}
+	if !p.RenameConvWindow("01JB", "✻ review") || p.Windows[2].Name != "✻ review" {
+		t.Fatalf("rename: %+v", p.Windows[2])
+	}
+	if p.RenameConvWindow("nope", "x") {
+		t.Fatal("renamed an unbound conversation's window")
+	}
+	// Its window goes with its pane.
+	p.RemoveAgentPane("01JB")
+	if len(p.Windows) != 2 {
+		t.Fatalf("empty conversation window kept: %+v", p.Windows)
+	}
+}
