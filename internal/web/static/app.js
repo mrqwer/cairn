@@ -313,8 +313,10 @@ function meter(w, stale) {
 }
 function meters(u) {
   if (!u) return h('span', { class: 'faint' }, '—');
-  if (!u.windows.length) return tip(h('span', { class: u.state === 'not-running' ? 'faint' : 'warn' }, { 'login-expired': 'login expired', 'logged-out': 'not logged in', 'not-running': 'not running' }[u.state] || 'no figures'), u.note || u.state);
-  return h('div', { class: 'meters' }, [...u.windows].sort((a, b) => b.percent - a.percent).slice(0, 3).map((w) => meter(w, u.stale)));
+  if (!u.windows.length) return u.state === 'logged-out' ? h('span', { class: 'faint' }, '—') : tip(h('span', { class: u.state === 'login-expired' || u.state === 'error' ? 'warn' : 'faint' }, { 'login-expired': 'login expired', 'not-running': 'not running', idle: 'idle' }[u.state] || 'no figures'), u.note || u.state);
+  // The table's order (5h, 7d, per model): columns line up; the narrow ones end first.
+  const el = h('div', { class: 'meters' }, u.windows.slice(0, 3).map((w) => meter(w, u.stale)));
+  return u.note ? tip(el, u.note) : el;
 }
 async function loadHistory() {
   try { S.history = await getJSON('/ui/history'); render(); } catch (e) { S.history = { error: e.message }; render(); }
@@ -1063,8 +1065,8 @@ function rowCells(r) {
     const where = a.default ? two('default', n ? many : null) : n ? tip(two(a.projects.slice(0, 2).join(', '), n > 2 ? many : ''), a.projects.join(', ')) : h('span', { class: 'faint' }, '—');
     const st = a.logged_in ? h('span', { class: 'pill ok' }, icon('okc'), 'logged in') : S.logins.has(r.id) ? h('span', { class: 'pill info' }, h('span', { class: 'spin xs' }), 'waiting for login…') : h('span', { class: 'pill warn' }, icon('alert'), 'logged out');
     const u = usageOf(a.tool, a.name);
-    const who = u && [u.email, u.plan].filter(Boolean).join(' · ');
-    return [h('td', { class: 'g' }, icon('user', 'muted')), h('td', { class: 'strong' }, two(h('span', {}, toolMark(a.tool, true), ' ' + a.name, a.default ? h('span', { class: 'tag' }, 'default') : null), who || null)),
+    const who = [a.tool, u && u.email, u && u.plan].filter(Boolean).join(' · ');
+    return [h('td', { class: 'g' }, icon('user', 'muted')), h('td', { class: 'strong' }, two(h('span', {}, toolMark(a.tool, true), ' ' + a.name, a.default ? h('span', { class: 'tag' }, 'default') : null), who)),
       h('td', {}, st), h('td', {}, meters(u)),
       h('td', { class: 'num' }, a.running ? count(a.running, 'info', h('span', { class: 'spin xs' }), a.running + ' running') : h('span', { class: 'faint' }, '—')), h('td', {}, where)];
   }
@@ -1666,7 +1668,7 @@ function toast(tone, text, sub) {
 // usagePreview: an account's windows, note, tokens and a refresh.
 function usagePreview(u) {
   return [h('h3', {}, icon('pulse', 'sm'), 'Plan usage', h('span', { class: 'muted' }, S.usage && S.usage.updated_at ? ' · ' + age(S.usage.updated_at) + ' ago' : '')),
-    u && u.windows.length ? h('div', { class: 'umeters' }, u.windows.map((w) => h('div', {}, meter(w, u.stale), h('span', { class: 'muted' }, resetsIn(w.resets_at))))) : null,
+    u && u.windows.length ? h('div', { class: 'umeters' }, u.windows.flatMap((w) => [meter(w, u.stale), h('span', { class: 'muted' }, resetsIn(w.resets_at))])) : null,
     u && u.note ? h('p', { class: u.state === 'not-running' ? 'muted' : 'warn' }, u.note) : null,
     u && u.tokens_7d ? h('p', { class: 'muted' }, 'tokens: ' + u.tokens_today.toLocaleString() + ' today · ' + u.tokens_7d.toLocaleString() + ' in 7 days') : null,
     h('div', { class: 'pvbtns' }, btn('Refresh usage', 'sync', '', () => { loadUsage(true); setTimeout(loadUsage, 9000); }))];

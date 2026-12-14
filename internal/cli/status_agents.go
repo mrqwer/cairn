@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/account"
 	"github.com/mrqwer/cairn/internal/agents/conv"
@@ -43,8 +44,9 @@ func printStatusTmux(out, errOut io.Writer, withUsage bool) {
 }
 
 // tmuxUsage is the fullest window of any account in the usage cache,
-// "claude 71%" (its account after @ unless main), in its tone's colour;
-// "" without figures. The cache only: never the network.
+// "claude 71%" (its account after @ unless main), in its tone's colour,
+// muted with "~" when the cache is older than 5 minutes; "" without
+// figures. The cache only: never the network.
 func tmuxUsage(dirs xdg.Dirs) string {
 	r, ok := usage.Load(dirs)
 	if !ok {
@@ -58,8 +60,11 @@ func tmuxUsage(dirs xdg.Dirs) string {
 	if a.Name != account.Main {
 		name += "@" + ui.SafeLine(a.Name)
 	}
-	col := map[string]string{"ok": "#[fg=#8fc98a]", "warn": tmuxWaiting, "crit": tmuxRisk}[usage.Tone(w)]
-	return fmt.Sprintf("%s%s %.0f%%%s", col, name, w, tmuxReset)
+	col, mark := map[string]string{"ok": "#[fg=#8fc98a]", "warn": tmuxWaiting, "crit": tmuxRisk}[usage.Tone(w)], ""
+	if time.Since(r.UpdatedAt) > 5*time.Minute {
+		col, mark = tmuxWorking, "~"
+	}
+	return fmt.Sprintf("%s%s %.0f%%%s%s", col, name, w, mark, tmuxReset)
 }
 
 // The owner's palette (spec ux-v2 §2.8) as tmux style codes.

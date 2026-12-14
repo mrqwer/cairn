@@ -3,6 +3,8 @@ package workspace
 import (
 	"path/filepath"
 	"strconv"
+	"strings"
+	"unicode"
 
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/inventory"
@@ -26,9 +28,17 @@ const (
 // NoNewPrivileges or PrivateTmp: a tmux server the service starts, and
 // every pane in it, would inherit them (no sudo, private files, a hidden
 // socket); the token and runtime files are written 0600 explicitly.
-func WebServiceActions(self, socket, userUnitDir string, port int, graphical bool) []plan.Action {
-	if CheckServiceInput(self, socket) != nil || port < 1 || port > 65535 {
+// path, when not empty, is the installer's PATH, set on the service so the
+// tools it runs (an account's usage refresh, an agent the page launches)
+// are the ones the installer's shell finds; a path with a newline or a
+// control character yields nil.
+func WebServiceActions(self, socket, userUnitDir string, port int, graphical bool, path string) []plan.Action {
+	if CheckServiceInput(self, socket) != nil || port < 1 || port > 65535 || strings.IndexFunc(path, unicode.IsControl) >= 0 {
 		return nil
+	}
+	env := ""
+	if path != "" {
+		env = "Environment=" + SystemdQuote("PATH="+path) + "\n"
 	}
 	exec := self + " web --no-open --keep-token --port " + strconv.Itoa(port)
 	if socket != "" {
@@ -42,7 +52,7 @@ func WebServiceActions(self, socket, userUnitDir string, port int, graphical boo
 Description=cairn web: the workspace in the browser (127.0.0.1:` + strconv.Itoa(port) + `)
 ` + after + `
 [Service]
-ExecStart=` + exec + `
+` + env + `ExecStart=` + exec + `
 Restart=on-failure
 RestartSec=2
 
@@ -57,4 +67,26 @@ WantedBy=` + target + `
 		{Kind: plan.RunCommand, Cmd: []string{"systemctl", "--user", "reenable", WebUnit}, Policy: WebPolicy},
 		{Kind: plan.RunCommand, Cmd: []string{"systemctl", "--user", "restart", WebUnit}, Policy: WebPolicy},
 	}
+}
+
+// SystemdQuote is s as one double-quoted systemd value: backslash and
+// double quote escaped, % doubled (a specifier otherwise).
+func SystemdQuote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%").Replace(s) + `"`
+}
+
+// UnitPath is the PATH an Environment= line of unit sets ("" when none),
+// as SystemdQuote wrote it.
+func UnitPath(unit string) string {
+	for _, l := range strings.Split(unit, "\n") {
+		v, ok := strings.CutPrefix(strings.TrimSpace(l), "Environment=")
+		if !ok || len(v) < 2 || v[0] != '"' || v[len(v)-1] != '"' {
+			continue
+		}
+		v = strings.NewReplacer(`\\`, `\`, `\"`, `"`, "%%", "%").Replace(v[1 : len(v)-1])
+		if p, ok := strings.CutPrefix(v, "PATH="); ok {
+			return p
+		}
+	}
+	return ""
 }

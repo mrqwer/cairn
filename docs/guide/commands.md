@@ -106,7 +106,8 @@ The plan limits of every account of every tool whose adapter sets `limits`: a ba
 window with the percent used and the reset, the conversations running and waiting on the
 account, its tokens today and in 7 days, and the command that moves work off an account at
 90% or more. It reads a cache (`$XDG_STATE_HOME/cairn/usage.json`, 0600, no credential) and
-never waits for the network: an older cache than a minute is refreshed in the background.
+never waits for the network: a cache older than a minute is refreshed in the background
+(skipped when another refresh runs or just ran).
 `--refresh` asks every account now (in parallel; 5 s claude, 8 s codex, 1 s agy); `--popup`
 is the tmux popup (`r` refreshes, `q` closes); `--json` prints the cache with the live counts.
 Details: guide/agents.md, Accounts.
@@ -434,7 +435,8 @@ Shows each active project's session and the agent conversations waiting or worki
 `!` first when a risky profile runs; empty when none) for a tmux status line: it reads cairn's
 records only, never tmux, and is fast enough (under 50 ms) for `#(cairn status --tmux)`.
 With --usage it also prints the fullest plan window of any account (`claude@work 92%`, ok,
-warn or crit colour), read from the usage cache only (`cairn account usage`).
+warn or crit colour; muted with `~` when the cache is older than 5 minutes), read from the
+usage cache only (`cairn account usage`).
 Add it beside the existing quota segment, for example:
 
     set -g status-right "#(cairn status --tmux)   #(ai_usage_report.py --tmux-right '#{session_name}') "

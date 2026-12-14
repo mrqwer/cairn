@@ -49,9 +49,11 @@ func (f Fetcher) claude(ctx context.Context, t Target, a *Account) {
 		a.State, a.Note = StateExpired, loginNote(t)
 		return
 	}
+	a.secrets = append(a.secrets, c.OAuth.AccessToken)
 	a.Plan = c.OAuth.SubscriptionType
 	if exp := epoch(c.OAuth.ExpiresAt); !exp.IsZero() && exp.Before(f.now()) {
-		a.State, a.Note = StateExpired, loginNote(t)
+		// Not a refused login: the tool renews its token when it runs.
+		a.State, a.Note = StateIdle, "token renews when "+t.Tool+" next runs on "+t.Name
 		return
 	}
 	endpoint := f.ClaudeURL

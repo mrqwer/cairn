@@ -48,8 +48,13 @@ var Timeouts = map[string]time.Duration{
 // Account states.
 const (
 	StateOK = "ok"
-	// StateExpired: the login must be renewed (Note says how).
+	// StateExpired: the tool's endpoint refused the login, or it cannot
+	// be read; it must be renewed (Note says how).
 	StateExpired = "login-expired"
+	// StateIdle: the token is past its expiry because the tool has not
+	// run on the account lately (it renews the token when it runs); the
+	// last figures are kept, stale.
+	StateIdle = "idle"
 	// StateLoggedOut: the account has no login file.
 	StateLoggedOut = "logged-out"
 	// StateNotRunning: the source is a running program that is not running.
@@ -96,6 +101,9 @@ type Account struct {
 	Waiting     int   `json:"waiting"`
 	TokensToday int64 `json:"tokens_today"`
 	Tokens7d    int64 `json:"tokens_7d"`
+	// secrets are the credentials the source read: scrubbed from every
+	// string before the account leaves Fetch.
+	secrets []string
 }
 
 // Worst is the highest percent of a's windows (-1 when it has none).

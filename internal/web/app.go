@@ -520,11 +520,14 @@ func (s *Server) uiUsage(w http.ResponseWriter, r *http.Request) {
 	if s.d.Now != nil {
 		now = s.d.Now
 	}
-	if s.d.RefreshUsage != nil && (!ok || now().Sub(rep.UpdatedAt) > usage.MaxAge || r.URL.Query().Get("refresh") == "1") {
-		s.d.RefreshUsage()
+	if force := r.URL.Query().Get("refresh") == "1"; s.d.RefreshUsage != nil && (force || !ok || now().Sub(rep.UpdatedAt) > usage.MaxAge) {
+		s.d.RefreshUsage(force)
 	}
 	as := make([]uiUsageAccount, 0, len(rep.Accounts))
 	for _, a := range rep.Accounts {
+		if s.remote {
+			a.Email = "" // no address over a plain-HTTP remote listener
+		}
 		u := uiUsageAccount{Tool: line(a.Tool), Name: line(a.Name), Email: line(a.Email), Plan: line(a.Plan), State: line(a.State),
 			Note: line(a.Note), Stale: a.Stale, FetchedAt: unixMs(a.FetchedAt), Windows: []uiUsageWindow{}, Worst: a.Worst(),
 			Running: a.Running, Waiting: a.Waiting, TokensToday: a.TokensToday, Tokens7d: a.Tokens7d}

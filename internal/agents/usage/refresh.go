@@ -13,18 +13,31 @@ type Local struct {
 	Tokens           Tokens
 }
 
+// MinGap is how new a cache is enough for an unforced refresh: one that
+// finds it this new after taking the lock (another refresh just ran)
+// returns it as it is.
+const MinGap = 10 * time.Second
+
 // Refresh asks every target (in parallel, each bounded by its source's
-// timeout), adds the local activity and writes the cache, holding the
-// refresh lock (taken within wait, else ErrBusy).
-func Refresh(ctx context.Context, dirs xdg.Dirs, f Fetcher, targets []Target, local map[string]Local, wait time.Duration) (Report, error) {
+// timeout), adds the local activity (local is called holding the lock) and
+// writes the cache, holding the refresh lock (taken within wait, else
+// ErrBusy). Unless force, a cache newer than MinGap is kept.
+func Refresh(ctx context.Context, dirs xdg.Dirs, f Fetcher, targets []Target, local func() map[string]Local, wait time.Duration, force bool) (Report, error) {
 	unlock, err := Lock(dirs, wait)
 	if err != nil {
 		return Report{}, err
 	}
 	defer unlock()
-	prev, _ := Load(dirs)
+	prev, ok := Load(dirs)
+	if ok && !force {
+		if age := f.now().Sub(prev.UpdatedAt); age >= 0 && age < MinGap {
+			return prev, nil
+		}
+	}
 	r := Report{UpdatedAt: f.now().UTC(), Accounts: f.FetchAll(ctx, targets, prev)}
-	SetLocal(&r, local)
+	if local != nil {
+		SetLocal(&r, local())
+	}
 	return r, Save(dirs, r)
 }
 

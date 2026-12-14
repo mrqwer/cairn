@@ -125,9 +125,14 @@ func (e *agentsEnv) usageTranscripts(now time.Time) []usage.Transcript {
 	return out
 }
 
+// usageTokens counts transcript tokens incrementally across refreshes of
+// one process (the web server's refresher reads only what was appended).
+var usageTokens = usage.NewTokenCounter()
+
 // refreshUsage asks every account and writes the cache (waiting up to
-// wait for a refresh another process runs).
-func refreshUsage(ctx context.Context, wait time.Duration) (usage.Report, error) {
+// wait for a refresh another process runs; unless force, a cache that
+// refresh just wrote is kept).
+func refreshUsage(ctx context.Context, wait time.Duration, force bool) (usage.Report, error) {
 	e, err := loadAgents()
 	if err != nil {
 		return usage.Report{}, err
@@ -136,23 +141,27 @@ func refreshUsage(ctx context.Context, wait time.Duration) (usage.Report, error)
 	if err != nil {
 		return usage.Report{}, err
 	}
-	local, _ := e.usageLive()
-	for k, n := range usage.CountTokens(e.usageTranscripts(time.Now()), time.Now()) {
-		l := local[k]
-		l.Tokens = n
-		local[k] = l
+	local := func() map[string]usage.Local {
+		l, _ := e.usageLive()
+		now := time.Now()
+		for k, n := range usageTokens.Count(e.usageTranscripts(now), now) {
+			x := l[k]
+			x.Tokens = n
+			l[k] = x
+		}
+		return l
 	}
-	return usage.Refresh(ctx, e.dirs, usageFetcher, ts, local, wait)
+	return usage.Refresh(ctx, e.dirs, usageFetcher, ts, local, wait, force)
 }
 
-// spawnUsageRefresh runs cairn account usage --refresh detached, its
-// output dropped.
+// spawnUsageRefresh runs cairn account usage --background detached (a
+// refresh that skips when another runs or just ran), its output dropped.
 func spawnUsageRefresh() {
 	self, err := selfPath()
 	if err != nil {
 		return
 	}
-	c := exec.Command(self, "account", "usage", "--refresh", "--json") //nolint:gosec // this binary
+	c := exec.Command(self, "account", "usage", "--background") //nolint:gosec // this binary
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if c.Start() == nil {
 		go func() { _ = c.Wait() }()
@@ -173,7 +182,7 @@ func usageView(e *agentsEnv) (usage.Report, map[string][]string, bool) {
 }
 
 func newAccountsUsageCmd() *cobra.Command {
-	var asJSON, refresh, popup bool
+	var asJSON, refresh, popup, background bool
 	cmd := &cobra.Command{
 		Use:   "usage [--json] [--refresh] [--popup]",
 		Short: "Plan limits of every account (5-hour, weekly, per model), its conversations and tokens; from a cache refreshed in the background",
@@ -182,8 +191,14 @@ func newAccountsUsageCmd() *cobra.Command {
 			"  cairn account usage --popup     # for a tmux popup: r refreshes, q closes",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if background {
+				if _, err := refreshUsage(ctxOf(cmd), 0, false); err != nil && !errors.Is(err, usage.ErrBusy) {
+					return err
+				}
+				return nil
+			}
 			if refresh {
-				if _, err := refreshUsage(ctxOf(cmd), usageRefreshWait); err != nil && !errors.Is(err, usage.ErrBusy) {
+				if _, err := refreshUsage(ctxOf(cmd), usageRefreshWait, true); err != nil && !errors.Is(err, usage.ErrBusy) {
 					return err
 				}
 			}
@@ -212,6 +227,8 @@ func newAccountsUsageCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output (the cache, with the live conversation counts)")
 	cmd.Flags().BoolVar(&refresh, "refresh", false, "ask every tool now and wait for the answers (5 s claude, 8 s codex, 1 s agy)")
+	cmd.Flags().BoolVar(&background, "background", false, "refresh quietly unless another refresh runs or just ran (what a reader starts)")
+	_ = cmd.Flags().MarkHidden("background")
 	cmd.Flags().BoolVar(&popup, "popup", false, "full screen until a key: r refreshes, q or Esc closes (for tmux display-popup)")
 	return cmd
 }
@@ -281,14 +298,18 @@ func renderUsage(r usage.Report, ids map[string][]string, color, refreshing bool
 	for _, t := range tools {
 		as := by[t]
 		b.WriteString("\n" + p.bold(p.c(cAccent, ui.SafeLine(t))) + "\n")
-		nw := 4
+		nw, lw := 4, 2
 		for _, a := range as {
 			nw = max(nw, ui.Width(a.Name))
+			for _, w := range a.Windows {
+				lw = max(lw, ui.Width(ui.SafeLine(w.Label)))
+			}
 		}
+		lw = min(lw, 16)
 		for _, a := range as {
-			b.WriteString(accountLines(p, a, nw, now))
+			b.WriteString(accountLines(p, a, nw, lw, now))
 		}
-		for _, h := range switchHints(as, ids) {
+		for _, h := range switchHints(as, ids, now) {
 			b.WriteString("  " + p.c(cCrit, "▲") + " " + h + "\n")
 		}
 	}
@@ -296,7 +317,7 @@ func renderUsage(r usage.Report, ids map[string][]string, color, refreshing bool
 }
 
 // accountLines are one account's lines.
-func accountLines(p painter, a usage.Account, nw int, now time.Time) string {
+func accountLines(p painter, a usage.Account, nw, lw int, now time.Time) string {
 	var b strings.Builder
 	var who []string
 	if a.Email != "" {
@@ -332,7 +353,10 @@ func accountLines(p painter, a usage.Account, nw int, now time.Time) string {
 		if a.Stale {
 			tone = cMuted
 		}
-		b.WriteString("    " + ui.Pad(ui.Truncate(ui.SafeLine(w.Label), 9), 9) + " " + p.c(tone, bar(w.Percent, 20)) + " " + p.c(tone, pct) + "  " + p.c(cMuted, reset) + "\n")
+		// The bar gives way to a long label or reset: the line stays in
+		// usageWidth.
+		bw := min(20, max(6, usageWidth-4-lw-1-1-4-2-ui.Width(reset)))
+		b.WriteString("    " + ui.Pad(ui.Truncate(ui.SafeLine(w.Label), lw), lw) + " " + p.c(tone, bar(w.Percent, bw)) + " " + p.c(tone, pct) + "  " + p.c(cMuted, reset) + "\n")
 	}
 	if a.State != usage.StateOK {
 		note := a.Note
@@ -340,37 +364,44 @@ func accountLines(p painter, a usage.Account, nw int, now time.Time) string {
 			note = a.State
 		}
 		col := cWarn
-		if a.State == usage.StateNotRunning {
+		if a.State == usage.StateNotRunning || a.State == usage.StateIdle {
 			col = cMuted
 		}
 		b.WriteString("    " + p.c(col, ui.Truncate(ui.SafeLine(note), usageWidth-4)) + "\n")
 	}
 	if a.Tokens7d > 0 {
-		b.WriteString("    " + p.c(cMuted, ui.Pad("tokens", 9)+" "+shortN(a.TokensToday)+" today · "+shortN(a.Tokens7d)+" in 7 days") + "\n")
+		b.WriteString("    " + p.c(cMuted, "tokens "+shortN(a.TokensToday)+" today · "+shortN(a.Tokens7d)+" in 7 days") + "\n")
 	}
 	return b.String()
 }
 
 // switchHints: for an account at its limit (crit) with an account of the
 // same tool below warn, the command that moves work there.
-func switchHints(as []usage.Account, ids map[string][]string) []string {
+func switchHints(as []usage.Account, ids map[string][]string, now time.Time) []string {
 	var out []string
 	for _, hot := range as {
 		w := hot.Worst()
 		if w < usage.Crit {
 			continue
 		}
+		// A candidate: below warn now, or by its last known figures
+		// (idle or a failed fetch); fresh figures win.
 		var best *usage.Account
 		for i := range as {
 			c := &as[i]
-			if c.Name == hot.Name || c.State != usage.StateOK || c.Stale || c.Worst() >= usage.Warn {
+			if c.Name == hot.Name || len(c.Windows) == 0 || c.Worst() >= usage.Warn ||
+				(c.State != usage.StateOK && !c.Stale) {
 				continue
 			}
-			if best == nil || c.Worst() < best.Worst() {
+			if best == nil || (best.Stale && !c.Stale) || (best.Stale == c.Stale && c.Worst() < best.Worst()) {
 				best = c
 			}
 		}
 		head := fmt.Sprintf("%s %.0f%%", ui.SafeLine(hot.Name), w)
+		known := ""
+		if best != nil && best.Stale {
+			known = fmt.Sprintf(" (%s last known %.0f%%, %s)", ui.SafeLine(best.Name), best.Worst(), ago(now.Sub(best.FetchedAt)))
+		}
 		switch convs := ids[hot.Tool+"/"+hot.Name]; {
 		case best == nil:
 			out = append(out, head+" — no other "+ui.SafeLine(hot.Tool)+" account below 70%")
@@ -379,9 +410,9 @@ func switchHints(as []usage.Account, ids map[string][]string) []string {
 			if len(convs) > 1 {
 				more = fmt.Sprintf(" (+%d more)", len(convs)-1)
 			}
-			out = append(out, head+" — switch: cairn agent switch "+convs[0]+" --account "+best.Name+more)
+			out = append(out, head+" — switch: cairn agent switch "+convs[0]+" --account "+best.Name+more+known)
 		default:
-			out = append(out, head+" — use "+best.Name+": cairn account default "+hot.Tool+" "+best.Name)
+			out = append(out, head+" — use "+best.Name+": cairn account default "+hot.Tool+" "+best.Name+known)
 		}
 	}
 	return out
@@ -474,23 +505,37 @@ func usagePopup(cmd *cobra.Command, e *agentsEnv) error {
 			}
 		}
 	}()
-	ctx := ctxOf(cmd)
+	// Closing ends a refresh too: its codex child is killed on the way.
+	ctx, cancel := context.WithCancel(ctxOf(cmd))
 	done := make(chan struct{}, 1)
 	refreshing := false
-	refresh := func() {
+	defer func() {
+		cancel()
+		if refreshing {
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}()
+	refresh := func(force bool) {
 		if refreshing {
 			return
 		}
 		refreshing = true
 		go func() {
-			_, _ = refreshUsage(ctx, usageRefreshWait)
+			wait := time.Duration(0)
+			if force {
+				wait = usageRefreshWait
+			}
+			_, _ = refreshUsage(ctx, wait, force)
 			done <- struct{}{}
 		}()
 	}
 	draw := func() {
 		r, ids, old := usageView(e)
 		if old && !refreshing {
-			refresh()
+			refresh(false)
 		}
 		s := renderUsage(r, ids, color, refreshing, time.Now()) + "\n" + painter(color).c(cMuted, "r refresh · q close")
 		_, _ = io.WriteString(out, "\x1b[H\x1b[2J"+strings.ReplaceAll(s, "\n", "\r\n"))
@@ -510,11 +555,9 @@ func usagePopup(cmd *cobra.Command, e *agentsEnv) error {
 		case k, ok := <-keys:
 			switch {
 			case !ok, k == 'q', k == 'Q', k == 0x1b, k == 0x03:
-				// Ends without waiting for a refresh: it finishes in
-				// its own time only if the process lives on.
 				return nil
 			case k == 'r' || k == 'R':
-				refresh()
+				refresh(true)
 				draw()
 			}
 		}

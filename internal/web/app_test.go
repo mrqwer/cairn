@@ -261,11 +261,11 @@ func TestAppCommandNamesTheSocket(t *testing.T) {
 // line; an old cache, or ?refresh=1, asks for a refresh.
 func TestAppUsage(t *testing.T) {
 	var asked atomic.Int32
-	l := startWith(t, Options{}, nil, func(s *Server) { s.d.RefreshUsage = func() { asked.Add(1) } })
+	l := startWith(t, Options{}, nil, func(s *Server) { s.d.RefreshUsage = func(bool) { asked.Add(1) } })
 	if resp, body := l.get(t, "/ui/usage"); resp.StatusCode != http.StatusOK || !strings.Contains(body, `"accounts": []`) || asked.Load() != 1 {
 		t.Fatalf("%d %q asked %d", resp.StatusCode, body, asked.Load())
 	}
-	r := usage.Report{UpdatedAt: time.Now(), Accounts: []usage.Account{{Tool: "claude", Name: "work\x1b[31m", State: usage.StateOK,
+	r := usage.Report{UpdatedAt: time.Now(), Accounts: []usage.Account{{Tool: "claude", Name: "work\x1b[31m", Email: "w@example.com", State: usage.StateOK,
 		Windows: []usage.Window{{Label: "5h", Percent: 91, ResetsAt: time.UnixMilli(1797343200000)}, {Label: "7d", Percent: 20}}, Running: 1}}}
 	if err := usage.Save(l.s.d.Dirs, r); err != nil {
 		t.Fatal(err)
@@ -284,5 +284,13 @@ func TestAppUsage(t *testing.T) {
 	}
 	if l.get(t, "/ui/usage?refresh=1"); asked.Load() != 2 {
 		t.Fatalf("asked %d", asked.Load())
+	}
+	if a.Email != "w@example.com" {
+		t.Fatalf("%+v", a)
+	}
+	// A remote (plain-HTTP) listener serves no address.
+	rl := startWith(t, Options{}, nil, func(s *Server) { s.remote, s.d.Dirs = true, l.s.d.Dirs })
+	if _, body := rl.get(t, "/ui/usage"); strings.Contains(body, "example.com") || !strings.Contains(body, "work") {
+		t.Fatalf("%s", body)
 	}
 }

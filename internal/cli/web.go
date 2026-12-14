@@ -144,12 +144,12 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 	if err != nil {
 		return fmt.Errorf("cairn web cannot find its own binary: %w", err)
 	}
-	trigger := make(chan struct{}, 1)
+	trigger := make(chan bool, 1)
 	s, err := web.New(o, web.Deps{Source: view.NewSource(e), Dirs: dirs, Now: time.Now, Watcher: view.NewWatcher(e, time.Now),
 		Runner: run.NewRunner(bin, "web", "web", e.Socket, os.Environ()), Stderr: errOut, Tools: uiTools(e),
-		RefreshUsage: func() {
+		RefreshUsage: func(force bool) {
 			select {
-			case trigger <- struct{}{}:
+			case trigger <- force:
 			default:
 			}
 		}})
@@ -193,17 +193,21 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 var usageEvery = time.Minute
 
 // usageLoop refreshes the usage cache now, then every usageEvery and
-// when asked, until ctx ends. A refresh another process runs is skipped.
-func usageLoop(ctx context.Context, trigger <-chan struct{}) {
+// when asked (force: even a cache just written), until ctx ends. One
+// refresh at a time: a request while one runs waits as one (the channel
+// holds one), and a refresh another process runs is skipped.
+func usageLoop(ctx context.Context, trigger <-chan bool) {
 	t := time.NewTicker(usageEvery)
 	defer t.Stop()
+	force := false
 	for {
-		_, _ = refreshUsage(ctx, 0)
+		_, _ = refreshUsage(ctx, 0, force)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-		case <-trigger:
+			force = false
+		case force = <-trigger:
 		}
 	}
 }

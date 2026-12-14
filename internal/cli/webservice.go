@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
@@ -55,7 +56,7 @@ func newWebSvcInstallCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			acts := workspace.WebServiceActions(self, socket, s.unitDir, port, graphicalSession(ctxOf(cmd)))
+			acts := workspace.WebServiceActions(self, socket, s.unitDir, port, graphicalSession(ctxOf(cmd)), os.Getenv("PATH"))
 			applied, err := s.applyPlan(cmd, plan.Resolve(acts, wsRoot, s.inv), "web user service", yes, force)
 			if err != nil {
 				return err

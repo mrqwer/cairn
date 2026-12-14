@@ -19,7 +19,10 @@ cairn web service uninstall   # stops it, disables it, removes exactly the file 
 ```
 
 The unit runs `cairn web --no-open --keep-token --port <port>` with `Restart=on-failure`; the port
-is `ui.web.port`, or 7878 when that is 0. `--keep-token` keeps the token in `~/.local/state/cairn/web/token`
+is `ui.web.port`, or 7878 when that is 0. It sets `Environment="PATH=…"` to the `PATH` of the shell
+you install it from, so the usage refresher and the agents the page launches run the same `codex`,
+`claude` and `agy` as your terminal; install again after your `PATH` changes. `cairn doctor` warns
+when the unit's `PATH` finds a tool's program elsewhere than your shell's (or the unit sets none). `--keep-token` keeps the token in `~/.local/state/cairn/web/token`
 (0600), so a tab you left open stays signed in across restarts and upgrades. Install it from your
 desktop session (it then starts after `graphical-session.target`), with `--socket NAME` when your
 workspace runs on another tmux server. Its inventory is its own: removing it never touches
@@ -34,7 +37,7 @@ The unit sets no `UMask`, `NoNewPrivileges` or `PrivateTmp`: when the service is
 start your tmux server, that server and every pane in it inherit what the service has, so a
 `NoNewPrivileges` would stop `sudo` in every pane and a `PrivateTmp` would hide the socket. The
 token and runtime files are written 0600 whatever the umask. Such a tmux server also gets the
-systemd user manager's environment: `PATH`, `EDITOR`, `DISPLAY` as `systemctl --user
+unit's `PATH` and the systemd user manager's environment: `EDITOR`, `DISPLAY` as `systemctl --user
 show-environment` lists them. Start tmux from your terminal first (or `cairn-tmux.service`), or set
 them with `systemctl --user import-environment`.
 
@@ -84,13 +87,16 @@ logged in. **Account** on a project sets its default (`cairn account default <to
 --project <id>`); `a` on a conversation continues it on another account (`cairn agent switch`).
 
 Each account also shows its plan usage (`cairn account usage`): under its name the address and
-plan, and in **Limits** a bar per window (fullest first, as many as fit) in the palette's tone,
-the percent, and the reset in its tooltip; a login that expired says so. The preview lists every
+plan, and in **Limits** a bar per window in a fixed order (5h, 7d, then per model, so the columns
+line up; a narrow table shows the first ones) in the palette's tone, the percent, and the reset in
+its tooltip; a login the endpoint refused says so, an idle account (its token renews when the tool
+next runs) keeps its last figures in grey. The preview lists every
 window with its reset, the tokens today and in 7 days, and **Refresh usage**. The server refreshes
 the usage cache every minute (and when a page finds it older than that); the page reads it every
 15 s (`GET /ui/usage`, the cache only: no credential, no network). The top bar's chip is the
 fullest window of any account (`claude 5h 92%`), coloured ok below 70%, warn to 90%, crit above,
-and links to Accounts. agy has no accounts, so it shows only in the chip and in
+and links to Accounts. Under `--insecure-remote` (plain HTTP beyond loopback) the addresses are
+left out. agy has no accounts, so it shows only in the chip and in
 `cairn account usage`.
 
 ## Theme

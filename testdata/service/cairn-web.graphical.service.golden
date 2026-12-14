@@ -4,6 +4,7 @@ Description=cairn web: the workspace in the browser (127.0.0.1:7878)
 After=graphical-session.target
 
 [Service]
+Environment="PATH=/home/u/.npm-global/bin:/usr/bin:/odd \"q\" 100%%\\x"
 ExecStart=/usr/local/bin/cairn web --no-open --keep-token --port 7878
 Restart=on-failure
 RestartSec=2

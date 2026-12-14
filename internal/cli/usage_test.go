@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,7 +15,9 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/agents/usage"
+	"github.com/mrqwer/cairn/internal/doctor"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -116,6 +119,16 @@ func TestAccountUsagePopupAndStatusBadge(t *testing.T) {
 	if out := mustRun(t, "", "status", "--tmux"); out != "" {
 		t.Fatalf("%q", out)
 	}
+	// An old cache is shown dimmed, with ~.
+	st := xdg.Dirs{State: filepath.Join(dir, "state/cairn")}
+	r, _ := usage.Load(st)
+	r.UpdatedAt = time.Now().Add(-10 * time.Minute)
+	if err := usage.Save(st, r); err != nil {
+		t.Fatal(err)
+	}
+	if out := mustRun(t, "", "status", "--tmux", "--usage"); out != "#[fg=#777d85]claude 71%~#[fg=default]\n" {
+		t.Fatalf("%q", out)
+	}
 	_ = dir
 }
 
@@ -125,14 +138,30 @@ func TestSwitchHints(t *testing.T) {
 		{Tool: "claude", Name: "work", State: usage.StateOK, Windows: []usage.Window{{Label: "5h", Percent: 20}}},
 		{Tool: "claude", Name: "old", State: usage.StateExpired},
 	}
-	got := switchHints(as, map[string][]string{"claude/main": {"c1", "c2"}})
+	got := switchHints(as, map[string][]string{"claude/main": {"c1", "c2"}}, time.Now())
 	if len(got) != 1 || got[0] != "main 92% — switch: cairn agent switch c1 --account work (+1 more)" {
 		t.Fatalf("%q", got)
 	}
-	if got := switchHints(as, nil); got[0] != "main 92% — use work: cairn account default claude work" {
+	if got := switchHints(as, nil, time.Now()); got[0] != "main 92% — use work: cairn account default claude work" {
 		t.Fatalf("%q", got)
 	}
+	// An idle account counts by its last known figures, said so.
+	as[1].State, as[1].Stale, as[1].FetchedAt = usage.StateIdle, true, time.Now().Add(-3*time.Hour)
+	if got := switchHints(as, nil, time.Now()); got[0] != "main 92% — use work: cairn account default claude work (work last known 20%, 3 h ago)" {
+		t.Fatalf("%q", got)
+	}
+	as[1].State, as[1].Stale = usage.StateOK, false
 	out := renderUsage(usage.Report{UpdatedAt: time.Now(), Accounts: as}, nil, true, false, time.Now())
+	long := renderUsage(usage.Report{UpdatedAt: time.Now(), Accounts: []usage.Account{{Tool: "claude", Name: "main", State: usage.StateError, Stale: true, FetchedAt: time.Now().Add(-50 * time.Minute),
+		Windows: []usage.Window{{Label: "7d oauth apps", Percent: 3, ResetsAt: time.Now().Add(100 * time.Hour)}}}}}, nil, false, false, time.Now())
+	for _, l := range strings.Split(long, "\n") {
+		if ui.Width(l) > 78 {
+			t.Errorf("wider than 78: %q", l)
+		}
+	}
+	if !strings.Contains(long, "7d oauth apps ") {
+		t.Errorf("label cut:\n%s", long)
+	}
 	if !strings.Contains(out, "\x1b[38;2;235;111;146m") || !strings.Contains(out, "\x1b[38;2;143;201;138m") {
 		t.Fatalf("no palette colours: %q", out)
 	}
@@ -157,5 +186,40 @@ func TestUsageLiveCountsByRecordedAccount(t *testing.T) {
 	counts, ids := e.usageLive()
 	if counts["claude/work"].Waiting != 1 || counts["claude/main"].Waiting != 1 || ids["claude/work"][0] != "w1" {
 		t.Fatalf("%+v %+v", counts, ids)
+	}
+}
+
+func TestDoctorWebServicePath(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	exe := func(d string) string {
+		p := filepath.Join(dir, d, "claude")
+		writePriv(t, p, "#!/bin/sh\n")
+		if err := os.Chmod(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(dir, d)
+	}
+	svc, shell := exe("svcbin"), exe("shellbin")
+	t.Setenv("PATH", shell)
+	e, err := loadAgents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() doctor.Result { return webPathCheck(e).Run(context.Background()) }
+	if r := run(); r.Status != doctor.OK || !strings.Contains(r.Evidence, "no cairn-web.service") {
+		t.Fatalf("%+v", r)
+	}
+	unit := filepath.Join(dir, "config/systemd/user/cairn-web.service")
+	writePriv(t, unit, "[Service]\nExecStart=/x web\n")
+	if r := run(); r.Status != doctor.Warn || !strings.Contains(r.Evidence, "sets no PATH") {
+		t.Fatalf("%+v", r)
+	}
+	writePriv(t, unit, "[Service]\nEnvironment="+workspace.SystemdQuote("PATH="+svc+":/nonexistent")+"\nExecStart=/x web\n")
+	if r := run(); r.Status != doctor.Warn || !strings.Contains(r.Evidence, "claude: service "+svc+"/claude, shell "+shell+"/claude") {
+		t.Fatalf("%+v", r)
+	}
+	writePriv(t, unit, "[Service]\nEnvironment="+workspace.SystemdQuote("PATH="+shell)+"\n")
+	if r := run(); r.Status != doctor.OK {
+		t.Fatalf("%+v", r)
 	}
 }

@@ -55,8 +55,9 @@ type Deps struct {
 	// names): the choices of task.new's tool.
 	Tools []string
 	// RefreshUsage asks for a refresh of the usage cache without waiting
-	// (nil: none; the page shows the cache as it is).
-	RefreshUsage func()
+	// (force: even a cache just written; nil: none, the page shows the
+	// cache as it is).
+	RefreshUsage func(force bool)
 }
 
 // ErrRemoteNeedsFlag refuses a non-loopback address without

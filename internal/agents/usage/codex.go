@@ -47,6 +47,9 @@ func (f Fetcher) codex(ctx context.Context, t Target, a *Account) {
 		return
 	}
 	if res.err != "" {
+		if tokenShaped.MatchString(res.err) {
+			res.err = "an error cairn does not show (it looks like it holds a credential)"
+		}
 		a.State, a.Note = StateError, t.Binary+": "+res.err
 		return
 	}
@@ -88,12 +91,17 @@ func rpcAuthError(msg string) bool {
 	return strings.Contains(m, "auth") || strings.Contains(m, "login") || strings.Contains(m, "token")
 }
 
+// maxRPCLine bounds one line of app-server output that is read.
+const maxRPCLine = 1 << 20
+
 // codexRateLimits runs bin app-server and asks for the rate limits. The
 // process is killed (its group) when done or when ctx ends.
 func codexRateLimits(ctx context.Context, bin string, env []string) (rpcAnswer, error) {
 	c := exec.Command(bin, "app-server", "--stdio") //nolint:gosec // the tool's own program, from its adapter
 	c.Env = env
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Its own group, killed whole when done; and killed when cairn dies
+	// first (a closed popup).
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	in, err := c.StdinPipe()
 	if err != nil {
 		return rpcAnswer{}, err
@@ -115,8 +123,21 @@ func codexRateLimits(ctx context.Context, bin string, env []string) (rpcAnswer, 
 		defer close(lines)
 		r := bufio.NewReaderSize(out, 64<<10)
 		for {
-			b, err := r.ReadBytes('\n')
-			if len(b) > 0 {
+			b, err := r.ReadSlice('\n')
+			if errors.Is(err, bufio.ErrBufferFull) {
+				// A line past maxRPCLine is dropped, never held whole.
+				long := append([]byte(nil), b...)
+				for errors.Is(err, bufio.ErrBufferFull) {
+					b, err = r.ReadSlice('\n')
+					if len(long) <= maxRPCLine {
+						long = append(long, b...)
+					}
+				}
+				b = long
+			} else {
+				b = append([]byte(nil), b...)
+			}
+			if len(b) > 0 && len(b) <= maxRPCLine {
 				select {
 				case lines <- b:
 				case <-ctx.Done():

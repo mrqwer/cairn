@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -58,11 +59,15 @@ func (f Fetcher) now() time.Time {
 	return time.Now()
 }
 
+// client never follows a redirect: a credential goes to the endpoint
+// asked and nowhere else (a 3xx is an answer like any other).
 func (f Fetcher) client() *http.Client {
+	c := http.Client{}
 	if f.Client != nil {
-		return f.Client
+		c = *f.Client
 	}
-	return &http.Client{}
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &c
 }
 
 // Fetch asks t's source, bounded by its timeout. It never returns a
@@ -87,6 +92,7 @@ func (f Fetcher) Fetch(ctx context.Context, t Target) Account {
 	if a.State == StateOK {
 		a.FetchedAt = f.now().UTC()
 	}
+	scrub(&a)
 	a.Note = oneLine(a.Note)
 	sort.SliceStable(a.Windows, func(i, j int) bool { return windowRank(a.Windows[i].Label) < windowRank(a.Windows[j].Label) })
 	return a
@@ -132,7 +138,7 @@ func (f Fetcher) FetchAll(ctx context.Context, targets []Target, prev Report) []
 		if a.Plan == "" {
 			a.Plan = p.Plan
 		}
-		if (a.State == StateError || a.State == StateNotRunning) && len(p.Windows) > 0 {
+		if (a.State == StateError || a.State == StateNotRunning || a.State == StateIdle) && len(p.Windows) > 0 {
 			a.Windows, a.FetchedAt, a.Stale = p.Windows, p.FetchedAt, true
 		}
 	}
@@ -151,4 +157,39 @@ func oneLine(s string) string {
 		s = strings.ToValidUTF8(s[:160], "") + "…"
 	}
 	return s
+}
+
+// tokenShaped matches what looks like a credential: a long run of token
+// characters, or a known token prefix.
+var tokenShaped = regexp.MustCompile(`[A-Za-z0-9_\-]{32,}|\bsk-[A-Za-z0-9]|\beyJ[A-Za-z0-9_-]{8,}`)
+
+// scrub drops every string of a that holds one of the credentials its
+// source read, and every string a tool answered (address, plan, window
+// labels) that looks token-shaped, before it can be cached. A note is
+// cairn's own sentence (a tool's error text is checked where it is read).
+func scrub(a *Account) {
+	held := func(s string) bool {
+		for _, x := range a.secrets {
+			if x != "" && strings.Contains(s, x) {
+				return true
+			}
+		}
+		return false
+	}
+	bad := func(s string) bool { return held(s) || tokenShaped.MatchString(s) }
+	a.secrets = nil
+	if bad(a.Email) {
+		a.Email = ""
+	}
+	if bad(a.Plan) {
+		a.Plan = ""
+	}
+	if held(a.Note) {
+		a.Note = "the answer held something like a credential; not shown"
+	}
+	for i := range a.Windows {
+		if bad(a.Windows[i].Label) {
+			a.Windows[i].Label = "?"
+		}
+	}
 }

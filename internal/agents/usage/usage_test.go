@@ -121,16 +121,17 @@ func TestClaudeMainReadsTheHomeClaudeJSON(t *testing.T) {
 func TestClaudeExpiredAndRefused(t *testing.T) {
 	s, _, hits := claudeServer(t, 401, `{"error":"x"}`)
 	f := Fetcher{Client: s.Client(), ClaudeURL: s.URL, Now: func() time.Time { return now }}
-	// Expired by its own date: nothing is asked.
+	// Past its own expiry: idle (the tool renews it when it runs), not
+	// expired; nothing is asked.
 	tg := claudeTarget(t, "work")
 	creds(t, tg, now.Add(-time.Minute).UnixMilli(), 0o600)
 	a := f.Fetch(context.Background(), tg)
-	if a.State != StateExpired || a.Note != "login expired — cairn account login claude work" || hits.Load() != 0 {
+	if a.State != StateIdle || a.Note != "token renews when claude next runs on work" || hits.Load() != 0 {
 		t.Fatalf("%+v hits %d", a, hits.Load())
 	}
 	// Refused by the endpoint.
 	creds(t, tg, now.Add(time.Hour).UnixMilli(), 0o600)
-	if a = f.Fetch(context.Background(), tg); a.State != StateExpired || hits.Load() != 1 {
+	if a = f.Fetch(context.Background(), tg); a.State != StateExpired || a.Note != "login expired — cairn account login claude work" || hits.Load() != 1 {
 		t.Fatalf("%+v", a)
 	}
 	noSecret(t, a)
@@ -376,7 +377,9 @@ func TestRefreshCachesWithoutSecretsAndKeepsStaleFigures(t *testing.T) {
 	creds(t, tg, 0, 0o600)
 	f := Fetcher{Client: s.Client(), ClaudeURL: s.URL, Now: func() time.Time { return now }, AgyPorts: func(string) []int { return nil }}
 	agy := Target{Tool: "agy", Name: "main", Source: SourceAgyLanguageServer}
-	r, err := Refresh(context.Background(), dirs, f, []Target{tg, agy}, map[string]Local{"claude/main": {Running: 2, Waiting: 1, Tokens: Tokens{Today: 5, Week: 9}}}, 0)
+	r, err := Refresh(context.Background(), dirs, f, []Target{tg, agy}, func() map[string]Local {
+		return map[string]Local{"claude/main": {Running: 2, Waiting: 1, Tokens: Tokens{Today: 5, Week: 9}}}
+	}, 0, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +399,7 @@ func TestRefreshCachesWithoutSecretsAndKeepsStaleFigures(t *testing.T) {
 	}
 	// The endpoint fails: the last figures stay, marked stale.
 	s.Close()
-	r2, err := Refresh(context.Background(), dirs, Fetcher{Client: s.Client(), ClaudeURL: s.URL, Now: func() time.Time { return now.Add(time.Hour) }}, []Target{tg}, nil, 0)
+	r2, err := Refresh(context.Background(), dirs, Fetcher{Client: s.Client(), ClaudeURL: s.URL, Now: func() time.Time { return now.Add(time.Hour) }}, []Target{tg}, nil, 0, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,11 +414,112 @@ func TestRefreshCachesWithoutSecretsAndKeepsStaleFigures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Refresh(context.Background(), dirs, f, nil, nil, 0); !errors.Is(err, ErrBusy) {
+	if _, err := Refresh(context.Background(), dirs, f, nil, nil, 0, true); !errors.Is(err, ErrBusy) {
 		t.Fatalf("%v", err)
 	}
 	unlock()
 	if f := (Fetcher{}).Fetch(context.Background(), Target{Source: "nope@1"}); f.State != StateError {
 		t.Fatalf("%+v", f)
+	}
+}
+
+// TestClaudeNeverFollowsARedirect: a 302 (here to plain HTTP on the same
+// host) is an answer; the token never reaches the target.
+func TestClaudeNeverFollowsARedirect(t *testing.T) {
+	var plainHits atomic.Int32
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		plainHits.Add(1)
+		if strings.Contains(r.Header.Get("Authorization"), "SECRET") {
+			t.Error("the token reached the redirect target")
+		}
+		_, _ = w.Write([]byte(`{"five_hour":{"utilization":1}}`))
+	}))
+	defer plain.Close()
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/x", http.StatusFound)
+	}))
+	defer s.Close()
+	tg := claudeTarget(t, "main")
+	creds(t, tg, 0, 0o600)
+	a := Fetcher{Client: s.Client(), ClaudeURL: s.URL}.Fetch(context.Background(), tg)
+	if a.State != StateError || !strings.Contains(a.Note, "302") || plainHits.Load() != 0 {
+		t.Fatalf("%+v plain hits %d", a, plainHits.Load())
+	}
+	if a := (Fetcher{ClaudeURL: plain.URL}).Fetch(context.Background(), tg); a.State != StateError || !strings.Contains(a.Note, "https") || plainHits.Load() != 0 {
+		t.Fatalf("http endpoint: %+v", a)
+	}
+}
+
+// TestScrubsTokenShapedStrings: an answer echoing the token, or anything
+// token-shaped, never reaches the account.
+func TestScrubsTokenShapedStrings(t *testing.T) {
+	s, _, _ := claudeServer(t, 200, `{"limits":[{"kind":"`+secret+`","percent":5},{"kind":"x","percent":6,"scope":{"model":{"display_name":"abcdefghijklmnopqrstuvwxyz0123456789"}}},{"kind":"session","percent":7}]}`)
+	tg := claudeTarget(t, "main")
+	creds(t, tg, 0, 0o600)
+	a := Fetcher{Client: s.Client(), ClaudeURL: s.URL}.Fetch(context.Background(), tg)
+	noSecret(t, a)
+	if a.State != StateOK || a.Windows[0].Label != "5h" || a.Windows[1].Label != "?" || a.Windows[2].Label != "?" {
+		t.Fatalf("%+v", a)
+	}
+}
+
+// TestIdleKeepsTheLastFiguresAndUnforcedRefreshIsSingleFlight.
+func TestIdleKeepsTheLastFiguresAndUnforcedRefreshIsSingleFlight(t *testing.T) {
+	dirs := xdg.Dirs{State: filepath.Join(t.TempDir(), "state")}
+	s, _, hits := claudeServer(t, 200, `{"five_hour":{"utilization":20}}`)
+	tg := claudeTarget(t, "work")
+	creds(t, tg, now.Add(time.Hour).UnixMilli(), 0o600)
+	at := now
+	f := Fetcher{Client: s.Client(), ClaudeURL: s.URL, Now: func() time.Time { return at }}
+	if _, err := Refresh(context.Background(), dirs, f, []Target{tg}, nil, 0, false); err != nil || hits.Load() != 1 {
+		t.Fatal(err, hits.Load())
+	}
+	// A second unforced refresh right after returns the cache as it is.
+	at = now.Add(5 * time.Second)
+	if _, err := Refresh(context.Background(), dirs, f, []Target{tg}, nil, 0, false); err != nil || hits.Load() != 1 {
+		t.Fatal(err, hits.Load())
+	}
+	if _, err := Refresh(context.Background(), dirs, f, []Target{tg}, nil, 0, true); err != nil || hits.Load() != 2 {
+		t.Fatal(err, hits.Load())
+	}
+	// Hours later the token is past its expiry: idle, last figures stale.
+	at = now.Add(3 * time.Hour)
+	r, err := Refresh(context.Background(), dirs, f, []Target{tg}, nil, 0, false)
+	if a := r.Accounts[0]; err != nil || a.State != StateIdle || !a.Stale || len(a.Windows) != 1 || !a.FetchedAt.Equal(now.Add(5*time.Second)) || hits.Load() != 2 {
+		t.Fatalf("%v %+v", err, a)
+	}
+}
+
+// TestTokenCounterReadsOnlyWhatWasAppended.
+func TestTokenCounterReadsOnlyWhatWasAppended(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.jsonl")
+	ts := time.Now().UTC().Format(time.RFC3339)
+	line := func(id string, n int) string {
+		return `{"timestamp":"` + ts + `","message":{"id":"` + id + `","usage":{"input_tokens":` + strconv.Itoa(n) + `}}}` + "\n"
+	}
+	write(t, p, line("a", 10)+line("a", 10)+`{"timestamp":"`+ts+`","message":{"id":"b","usa`, 0o600)
+	c := NewTokenCounter()
+	tr := []Transcript{{Key: "claude/main", Path: p, Parser: "claude-jsonl@1"}}
+	if got := c.Count(tr, time.Now()); got["claude/main"] != (Tokens{Today: 10, Week: 10}) {
+		t.Fatalf("%+v", got)
+	}
+	// The incomplete line is finished and one more appended: only those
+	// are read (the first lines are not counted again).
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`ge":{"input_tokens":5}}}` + "\n" + line("c", 1))
+	_ = f.Close()
+	if got := c.Count(tr, time.Now()); got["claude/main"] != (Tokens{Today: 16, Week: 16}) {
+		t.Fatalf("%+v", got)
+	}
+	// Rewritten shorter: read again from the start.
+	write(t, p, line("z", 3), 0o600)
+	if got := c.Count(tr, time.Now()); got["claude/main"] != (Tokens{Today: 3, Week: 3}) {
+		t.Fatalf("%+v", got)
+	}
+	if c.Count(nil, time.Now()); len(c.files) != 0 {
+		t.Fatal("a transcript no longer listed is remembered")
 	}
 }
