@@ -22,7 +22,10 @@ const (
 // only, port, tmux socket socket), reload systemd, enable it and restart
 // it (the restart runs only when the unit changed, so a new binary or
 // port takes effect). graphical as in ServiceActions. Invalid input (see
-// CheckServiceInput, a port outside 1–65535) yields nil.
+// CheckServiceInput, a port outside 1–65535) yields nil. The service
+// creates its files 0600 (UMask=0077: the kept token, the runtime file)
+// and cannot gain privileges; no PrivateTmp, which would hide the tmux
+// socket in /tmp.
 func WebServiceActions(self, socket, userUnitDir string, port int, graphical bool) []plan.Action {
 	if CheckServiceInput(self, socket) != nil || port < 1 || port > 65535 {
 		return nil
@@ -42,6 +45,8 @@ Description=cairn web: the workspace in the browser (127.0.0.1:` + strconv.Itoa(
 ExecStart=` + exec + `
 Restart=on-failure
 RestartSec=2
+UMask=0077
+NoNewPrivileges=yes
 
 [Install]
 WantedBy=` + target + `

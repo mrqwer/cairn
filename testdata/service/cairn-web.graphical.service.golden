@@ -7,6 +7,8 @@ After=graphical-session.target
 ExecStart=/usr/local/bin/cairn web --no-open --keep-token --port 7878
 Restart=on-failure
 RestartSec=2
+UMask=0077
+NoNewPrivileges=yes
 
 [Install]
 WantedBy=graphical-session.target
