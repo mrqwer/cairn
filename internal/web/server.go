@@ -34,6 +34,12 @@ type Options struct {
 	InsecureRemote bool
 	// ReadOnly refuses every write.
 	ReadOnly bool
+	// Theme is ui.web.theme: "dark" (the default) or "auto" (light when
+	// the browser prefers it).
+	Theme string
+	// Token, when set, is the token instead of a new one (the service
+	// keeps one across restarts, so an open page stays signed in).
+	Token string
 }
 
 // Deps are what the server reads from and runs with.
@@ -126,11 +132,17 @@ func New(o Options, d Deps) (*Server, error) {
 	if remote && !o.InsecureRemote {
 		return nil, remoteErr{ui.SafeLine(o.Listen)}
 	}
-	var b [32]byte
-	if _, err := io.ReadFull(d.Rand, b[:]); err != nil {
-		return nil, fmt.Errorf("cairn web cannot make its token: %w", err)
+	token := o.Token
+	if token == "" {
+		var b [32]byte
+		if _, err := io.ReadFull(d.Rand, b[:]); err != nil {
+			return nil, fmt.Errorf("cairn web cannot make its token: %w", err)
+		}
+		token = base64.RawURLEncoding.EncodeToString(b[:])
+	} else if len(token) < 32 {
+		return nil, errors.New("cairn web: a kept token must be at least 32 characters")
 	}
-	s := &Server{o: o, d: d, bind: bind, remote: remote, token: base64.RawURLEncoding.EncodeToString(b[:]),
+	s := &Server{o: o, d: d, bind: bind, remote: remote, token: token,
 		slots: make(chan struct{}, maxInFlight), bodyTimeout: bodyTimeout, codes: map[string]time.Time{},
 		fetching: make(chan struct{}, 1), loadWait: loadingAfter, previews: map[string]time.Time{}}
 	s.jobCtx, s.stopJobs = context.WithCancel(context.Background())
@@ -309,7 +321,7 @@ func (s *Server) chain(inner http.Handler) http.Handler {
 // POST /actions/{id} and POST /jobs/{n}/cancel.
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.root)
+	s.appRoutes(mux)
 	mux.HandleFunc("GET /api/v1/{name...}", s.api)
 	mux.HandleFunc("GET /events", s.serveEvents)
 	mux.HandleFunc("GET /static/{name}", s.static)
@@ -320,11 +332,6 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /{screen}", s.page)
 	mux.HandleFunc("GET /{screen}/{id...}", s.page)
 	return mux
-}
-
-// root sends the browser to the start screen.
-func (s *Server) root(w http.ResponseWriter, r *http.Request) {
-	http.Redirect(w, r, "/"+string(view.StartScreen(r.Context(), s.d.Source)), http.StatusSeeOther)
 }
 
 // screenOf is the screen whose id is exactly name.

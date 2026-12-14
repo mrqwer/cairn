@@ -71,13 +71,34 @@ var Allowlist = map[string]ActionSpec{
 	"agents.resume": {ID: "agents.resume", Params: []ParamSpec{{Name: "conv", Kind: ParamConv}}},
 	view.ActionFinish: {ID: view.ActionFinish, Params: []ParamSpec{{Name: "task", Kind: ParamTask},
 		{Name: "mode", Kind: ParamChoice, Choices: finishChoices}}, NotUndoable: finishNotUndoable, Refuse: finishRefuse},
-	"agents.archive":    {ID: "agents.archive", Params: []ParamSpec{{Name: "conv", Kind: ParamConv}}},
+	"agents.archive": {ID: "agents.archive", Params: []ParamSpec{{Name: "conv", Kind: ParamConv, Optional: true},
+		{Name: "convs", Kind: ParamConvs, Optional: true}}},
 	"knowledge.confirm": {ID: "knowledge.confirm", Params: []ParamSpec{{Name: "note", Kind: ParamNote}}},
 	"knowledge.archive": {ID: "knowledge.archive", Params: []ParamSpec{{Name: "note", Kind: ParamNote}}},
 	"config.apply":      {ID: "config.apply", Params: []ParamSpec{{Name: "item", Kind: ParamItem, Optional: true}}},
 	"config.untrust":    {ID: "config.untrust", Params: []ParamSpec{{Name: "item", Kind: ParamItem}}},
 	"history.undo":      {ID: "history.undo", Params: []ParamSpec{{Name: "event", Kind: ParamEvent}}},
+	// The home and triage actions (the terminal UI's keys).
+	view.ActionRename:       {ID: view.ActionRename, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}, {Name: "name", Kind: ParamTitle}}},
+	view.ActionMove:         {ID: view.ActionMove, Params: []ParamSpec{convsParam, {Name: "project", Kind: ParamProject, None: true}}},
+	view.ActionImportant:    {ID: view.ActionImportant, Params: []ParamSpec{convsParam}},
+	view.ActionOpen:         {ID: view.ActionOpen, Params: []ParamSpec{convsParam}},
+	view.ActionUnarchive:    {ID: view.ActionUnarchive, Params: []ParamSpec{convsParam}},
+	view.ActionNewConv:      {ID: view.ActionNewConv, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, {Name: "tool", Kind: ParamSlug}}},
+	view.ActionSwitch:       {ID: view.ActionSwitch, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}, {Name: "account", Kind: ParamSlug}}},
+	view.ActionAccountAdd:   {ID: view.ActionAccountAdd, Params: []ParamSpec{{Name: "tool", Kind: ParamSlug}, {Name: "account", Kind: ParamSlug}}},
+	view.ActionAccountLogin: {ID: view.ActionAccountLogin, Params: []ParamSpec{{Name: "tool", Kind: ParamSlug}, {Name: "account", Kind: ParamSlug}}},
+	view.ActionAccountDefault: {ID: view.ActionAccountDefault, Params: []ParamSpec{{Name: "tool", Kind: ParamSlug}, {Name: "account", Kind: ParamSlug},
+		{Name: "project", Kind: ParamProject, Optional: true}}},
+	"ws.open":         {ID: "ws.open", Params: []ParamSpec{{Name: "project", Kind: ParamProject}}},
+	"ws.plan":         {ID: "ws.plan", Params: []ParamSpec{{Name: "project", Kind: ParamProject}}},
+	view.ActionNote:   {ID: view.ActionNote, Params: []ParamSpec{{Name: "project", Kind: ParamProject}}},
+	view.ActionClean:  {ID: view.ActionClean, Params: []ParamSpec{{Name: "project", Kind: ParamProject, None: true, Optional: true}}},
+	view.ActionDoctor: {ID: view.ActionDoctor},
 }
+
+// convsParam is the conversations a bulk action acts on.
+var convsParam = ParamSpec{Name: "convs", Kind: ParamConvs}
 
 // finishNotUndoable: any step of the finish cannot be undone.
 func finishNotUndoable(preview []byte) bool {
@@ -313,8 +334,31 @@ func (s *Server) actionRun(w http.ResponseWriter, r *http.Request) {
 		s.errorPage(w, http.StatusBadRequest, view.WebBadParam("query", "an action takes its parameters from the form only"))
 		return
 	}
+	job, aerr := s.startAction(r.Context(), spec, r.PostForm)
+	if aerr != nil {
+		if aerr.code == 0 { // the request ended
+			return
+		}
+		s.errorPage(w, aerr.code, aerr.msg)
+		return
+	}
+	http.Redirect(w, r, "/jobs/"+strconv.Itoa(job.ID), http.StatusSeeOther)
+}
+
+// actionErr is why an action did not run: the status and the sentence
+// (code 0: the request ended, nothing to answer).
+type actionErr struct {
+	code int
+	msg  string
+}
+
+// startAction runs action spec as a job when its parameters (the form,
+// with the csrf field, the preview's digest and the slug confirmation)
+// are valid, its preview was shown for them and is still what it shows
+// now, it is not refused, and a not-undoable run has the task slug typed.
+func (s *Server) startAction(ctx context.Context, spec ActionSpec, post url.Values) (*run.Job, *actionErr) {
 	form := url.Values{}
-	for k, vs := range r.PostForm {
+	for k, vs := range post {
 		form[k] = slices.Clone(vs)
 	}
 	digest, confirm := form["digest"], form["confirm"]
@@ -322,70 +366,66 @@ func (s *Server) actionRun(w http.ResponseWriter, r *http.Request) {
 	delete(form, "digest")
 	delete(form, "confirm")
 	if len(digest) > 1 || len(confirm) > 1 {
-		s.errorPage(w, http.StatusBadRequest, view.WebBadParam("digest", "given more than once"))
-		return
+		return nil, &actionErr{http.StatusBadRequest, view.WebBadParam("digest", "given more than once")}
 	}
-	ctx := r.Context()
 	p, err := ValidateParams(ctx, spec, form, s.d.Source)
 	if err != nil {
-		s.errorPage(w, http.StatusBadRequest, line(err.Error()))
-		return
+		return nil, &actionErr{http.StatusBadRequest, line(err.Error())}
 	}
 	a, err := view.WebAction(ctx, s.d.Source, spec.ID, p)
 	if err != nil {
-		s.actionFailed(w, r, err)
-		return
+		return nil, s.failedErr(ctx, spec.ID, err)
 	}
 	if a.WebArgv() == nil { // refused whatever the preview says
 		why := a.Disabled
 		if why == "" {
 			why = a.WebDisabled
 		}
-		s.errorPage(w, http.StatusConflict, line(why))
-		return
+		return nil, &actionErr{http.StatusConflict, line(why)}
 	}
 	// Busy first: the preview stays usable and no child runs for nothing.
 	if err := s.d.Runner.Busy(); err != nil {
-		s.errorPage(w, http.StatusConflict, line(err.Error()))
-		return
+		return nil, &actionErr{http.StatusConflict, line(err.Error())}
 	}
 	if len(digest) != 1 || !s.shown(previewKey(spec.ID, p, digest[0]), false) {
-		s.errorPage(w, http.StatusConflict, view.WebPlanChanged)
-		return
+		return nil, &actionErr{http.StatusConflict, view.WebPlanChanged}
 	}
 	pr, err := s.preview(ctx, spec, p)
 	if err != nil {
-		s.actionFailed(w, r, err)
-		return
+		return nil, s.failedErr(ctx, spec.ID, err)
 	}
 	switch {
 	case pr.refuse != "":
-		s.errorPage(w, http.StatusConflict, line(pr.refuse))
-		return
+		return nil, &actionErr{http.StatusConflict, line(pr.refuse)}
 	case pr.digest != digest[0]:
-		s.errorPage(w, http.StatusConflict, view.WebPlanChanged)
-		return
+		return nil, &actionErr{http.StatusConflict, view.WebPlanChanged}
 	case pr.undo && (len(confirm) != 1 || confirm[0] != p["task"]):
-		s.errorPage(w, http.StatusBadRequest, view.WebConfirmWrong)
-		return
+		return nil, &actionErr{http.StatusBadRequest, view.WebConfirmWrong}
 	}
 	// Once: a second confirmation of the same preview (a replay, a double
 	// submit) needs the preview shown again.
 	if !s.shown(previewKey(spec.ID, p, digest[0]), true) {
-		s.errorPage(w, http.StatusConflict, view.WebPlanChanged)
-		return
+		return nil, &actionErr{http.StatusConflict, view.WebPlanChanged}
 	}
 	job, err := s.d.Runner.Start(s.jobCtx, pr.argv)
 	switch {
 	case errors.Is(err, run.ErrBusy), errors.Is(err, run.ErrBinaryChanged):
-		s.errorPage(w, http.StatusConflict, line(err.Error()))
-		return
+		return nil, &actionErr{http.StatusConflict, line(err.Error())}
 	case err != nil:
 		s.errLog.Printf("action %s: %v", spec.ID, err)
-		s.errorPage(w, http.StatusInternalServerError, view.WebServerError)
-		return
+		return nil, &actionErr{http.StatusInternalServerError, view.WebServerError}
 	}
-	http.Redirect(w, r, "/jobs/"+strconv.Itoa(job.ID), http.StatusSeeOther)
+	return job, nil
+}
+
+// failedErr is a load that failed: nothing when the request ended, else
+// 500 (logged).
+func (s *Server) failedErr(ctx context.Context, id string, err error) *actionErr {
+	if ctx.Err() != nil {
+		return &actionErr{}
+	}
+	s.errLog.Printf("action %s: %v", id, err)
+	return &actionErr{http.StatusInternalServerError, view.WebServerError}
 }
 
 // actionFailed answers a load that failed: nothing when the request

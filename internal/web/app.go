@@ -1,0 +1,485 @@
+package web
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"html/template"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/internal/view/run"
+)
+
+// The app (spec ux-v2 §9 and the owner's extended scope): one page that
+// loads once and then lives on JSON. GET / is its shell; /ui/... are its
+// documents and its actions. Every action is an allowlisted id with typed
+// parameters, built by view.WebAction and run as the cairn binary (the
+// same argv the terminal UI runs for the same key); the page shows that
+// argv before it runs and the job's output after. Writes go through the
+// same middleware as the classic pages (read-only, Origin, Sec-Fetch-Site,
+// CSRF field) and the same preview digest.
+
+// appShell is the page of GET /: the shell the app draws into. No data:
+// the first /ui/state fills it.
+var appShell = template.Must(template.New("app").Parse(`<!DOCTYPE html>
+<html lang="en" data-theme="{{.Theme}}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cairn-csrf" content="{{.CSRF}}">
+<meta name="cairn-readonly" content="{{.ReadOnly}}">
+<title>cairn</title>
+<link rel="icon" href="{{.Icon}}">
+<link rel="stylesheet" href="{{.CSS}}">
+<script type="module" src="{{.JS}}"></script>
+</head><body><div id="app" class="app"><div class="boot">cairn</div></div>
+<noscript><p class="noscript">The app needs JavaScript. The classic pages work without it: <a href="/workspaces">workspaces</a>.</p></noscript>
+</body></html>
+`))
+
+type shellData struct {
+	Theme, CSRF, Icon, CSS, JS string
+	ReadOnly                   bool
+}
+
+// appRoot answers GET /: the app's shell.
+func (s *Server) appRoot(w http.ResponseWriter, _ *http.Request) {
+	theme := s.o.Theme
+	if theme != "auto" {
+		theme = "dark"
+	}
+	var buf bytes.Buffer
+	if err := appShell.Execute(&buf, shellData{Theme: theme, CSRF: s.csrf, Icon: StaticPath("cairn.svg"), CSS: StaticPath("app.css"),
+		JS: StaticPath("app.js"), ReadOnly: s.o.ReadOnly}); err != nil {
+		s.errorPage(w, http.StatusInternalServerError, view.WebServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(buf.Bytes())
+}
+
+// appRoutes adds the app's routes to mux.
+func (s *Server) appRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /{$}", s.appRoot)
+	mux.HandleFunc("GET /ui/state", s.uiState)
+	mux.HandleFunc("GET /ui/tail", s.uiTail)
+	mux.HandleFunc("GET /ui/jobs", s.uiJobs)
+	mux.HandleFunc("GET /ui/history", s.uiHistory)
+	mux.HandleFunc("GET /ui/accounts", s.uiAccounts)
+	mux.HandleFunc("GET /ui/action/{id}", s.uiPreview)
+	mux.HandleFunc("POST /ui/action/{id}", s.uiRun)
+	mux.HandleFunc("POST /ui/jobs/{n}/cancel", s.uiCancel)
+}
+
+// The documents of the app. Every string comes from the view models,
+// which sanitised it (ui.SafeLine); the page sets it as text, never as
+// markup.
+
+type uiTone struct {
+	Text string `json:"text"`
+	Tone string `json:"tone"`
+}
+
+type uiWindow struct {
+	Key  string `json:"key"`
+	Live bool   `json:"live"`
+}
+
+type uiGit struct {
+	Branch  string   `json:"branch"`
+	Changed int      `json:"changed"`
+	Lines   []string `json:"lines"`
+}
+
+type uiNote struct {
+	Name string   `json:"name"`
+	Path string   `json:"path"`
+	Now  []string `json:"now"`
+	Next []string `json:"next"`
+}
+
+type uiProject struct {
+	ID      string     `json:"id"`
+	Root    string     `json:"root"`
+	Running bool       `json:"running"`
+	Live    int        `json:"live"`
+	Total   int        `json:"total"`
+	State   uiTone     `json:"state"`
+	Changes int        `json:"changes"`
+	Windows []uiWindow `json:"windows"`
+	Convs   []string   `json:"convs"` // ids, most relevant first (the home's order)
+	Git     *uiGit     `json:"git,omitempty"`
+	Note    *uiNote    `json:"note,omitempty"`
+}
+
+type uiConv struct {
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	Title     string `json:"title"`
+	Tool      string `json:"tool"`
+	Project   string `json:"project"`
+	State     string `json:"state"`
+	Glyph     string `json:"glyph"`
+	Tone      string `json:"tone"`
+	At        int64  `json:"at"` // last activity, Unix ms (0: unknown)
+	Live      bool   `json:"live"`
+	Open      bool   `json:"open"`
+	Important bool   `json:"important"`
+	Archived  bool   `json:"archived"`
+	Task      string `json:"task,omitempty"`
+	Accounts  bool   `json:"accounts"`
+	Account   string `json:"account,omitempty"`
+}
+
+type uiKey struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+}
+
+type uiProblem struct {
+	Msg string `json:"msg"`
+	Fix string `json:"fix"`
+}
+
+type uiState struct {
+	Now        []uiTone    `json:"now"`
+	Projects   []uiProject `json:"projects"`
+	Unassigned []string    `json:"unassigned"`
+	Convs      []uiConv    `json:"convs"`
+	Problems   []uiProblem `json:"problems"`
+	Empty      string      `json:"empty"`
+	Tools      []string    `json:"tools"`
+	ReadOnly   bool        `json:"readOnly"`
+	Busy       string      `json:"busy"`
+	Keys       []uiKey     `json:"keys"` // the one key map (view.KeyMap), for the help
+	At         int64       `json:"at"`
+}
+
+func ids(cs []view.HomeConv) []string {
+	out := make([]string, len(cs))
+	for i, c := range cs {
+		out[i] = c.ID
+	}
+	return out
+}
+
+func unixMs(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+// uiState answers GET /ui/state: the home view (view.LoadHome, the
+// terminal UI's model) with every conversation.
+func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	sc, all, err := view.LoadHome(ctx, s.d.Source)
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		s.errLog.Printf("state: %v", err)
+		jsonError(w, http.StatusInternalServerError, view.Safe(err.Error()), view.FixWorkspace)
+		return
+	}
+	st := uiState{Empty: sc.Empty, Tools: s.d.Tools, ReadOnly: s.o.ReadOnly, At: unixMs(s.d.Source.Now()),
+		Projects: []uiProject{}, Unassigned: []string{}, Convs: make([]uiConv, 0, len(all)), Problems: []uiProblem{}, Now: []uiTone{}}
+	for _, k := range view.KeyMap {
+		st.Keys = append(st.Keys, uiKey{k.Key, k.Label})
+	}
+	if st.Tools == nil {
+		st.Tools = []string{}
+	}
+	if s.d.Runner != nil {
+		if err := s.d.Runner.Busy(); err != nil {
+			st.Busy = line(err.Error())
+		}
+	}
+	for _, p := range sc.Problems {
+		st.Problems = append(st.Problems, uiProblem{line(p.Msg), line(p.Fix)})
+	}
+	if h := sc.Home; h != nil {
+		s.mu.Lock()
+		in := view.NowInputs{Doctor: s.doctor}
+		s.mu.Unlock()
+		for _, p := range view.StripLine(h, in, s.d.Source.Now()).Parts {
+			st.Now = append(st.Now, uiTone{line(p.Text), tone(p.Tone)})
+		}
+		for _, hp := range h.Projects {
+			up := uiProject{ID: hp.ID, Root: hp.Root, Running: hp.Running, Live: hp.Live, Total: hp.Total,
+				State: uiTone{line(hp.State.Word), tone(hp.State.Tone)}, Changes: hp.Changes, Windows: []uiWindow{}, Convs: ids(hp.Convs)}
+			for _, win := range hp.Windows {
+				up.Windows = append(up.Windows, uiWindow{win.Key, win.Live})
+			}
+			if g := hp.Git; g != nil {
+				up.Git = &uiGit{Branch: line(g.Branch), Changed: g.Changed, Lines: lines(g.Lines)}
+			}
+			if n := hp.Note; n != nil {
+				up.Note = &uiNote{Name: line(n.Name), Path: line(n.Path), Now: lines(n.Now), Next: lines(n.Next)}
+			}
+			st.Projects = append(st.Projects, up)
+		}
+		st.Unassigned = ids(h.Unassigned)
+	}
+	for _, c := range all {
+		g, t := view.ConvGlyph(c.State)
+		st.Convs = append(st.Convs, uiConv{ID: c.ID, Label: line(c.Label), Title: line(c.Title), Tool: c.Tool, Project: c.Project,
+			State: line(c.State), Glyph: g, Tone: tone(t), At: unixMs(c.At), Live: c.Live, Open: c.Open, Important: c.Important,
+			Archived: c.Archived, Task: line(c.Task), Accounts: c.Accounts, Account: line(c.Account)})
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+// lines are xs as safe lines, never nil.
+func lines(xs []string) []string {
+	out := make([]string, 0, len(xs))
+	for _, x := range xs {
+		out = append(out, line(x))
+	}
+	return out
+}
+
+// uiTail answers GET /ui/tail?conv=<id>: the conversation's last
+// transcript lines (redacted, as the terminal UI's preview reads them).
+func (s *Server) uiTail(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("conv")
+	if id == "" || strings.ContainsAny(id, "/\\") || strings.HasPrefix(id, "-") || len(id) > 64 {
+		jsonError(w, http.StatusBadRequest, "parameter conv: want a conversation id", view.WebAPIFix)
+		return
+	}
+	t, err := s.d.Source.Transcript(r.Context(), id, 12)
+	if r.Context().Err() != nil {
+		return
+	}
+	if err != nil {
+		jsonError(w, http.StatusNotFound, view.Safe(err.Error()), view.FixAgents)
+		return
+	}
+	if t.Lines == nil {
+		t.Lines = []view.TailLine{}
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+// uiJob is one command the app ran: its argv as a shell line, whether it
+// ended, how, when, and its output (sanitised and redacted by the runner).
+type uiJob struct {
+	ID        int      `json:"id"`
+	Command   string   `json:"command"`
+	Started   int64    `json:"started"`
+	Ended     int64    `json:"ended"`
+	Done      bool     `json:"done"`
+	Code      int      `json:"code"`
+	Word      string   `json:"word"`
+	Tone      string   `json:"tone"`
+	Lines     []string `json:"lines"`
+	Truncated bool     `json:"truncated"`
+}
+
+func (s *Server) uiJobOf(j *run.Job) uiJob {
+	jv := s.jobViewOf(j)
+	return uiJob{ID: j.ID, Command: jv.Command, Started: unixMs(j.Started), Ended: unixMs(j.Ended), Done: j.Done, Code: j.Code,
+		Word: jv.Word, Tone: jv.Tone, Lines: lines(jv.Lines), Truncated: j.Truncated}
+}
+
+// uiJobs answers GET /ui/jobs: the last 20 commands, oldest first.
+func (s *Server) uiJobs(w http.ResponseWriter, _ *http.Request) {
+	out := []uiJob{}
+	if s.d.Runner != nil {
+		for _, j := range s.d.Runner.Jobs() {
+			out = append(out, s.uiJobOf(j))
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// uiHistory answers GET /ui/history: the last 50 recorded changes.
+func (s *Server) uiHistory(w http.ResponseWriter, r *http.Request) {
+	h, err := s.d.Source.History(r.Context(), 50)
+	if r.Context().Err() != nil {
+		return
+	}
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, view.Safe(err.Error()), view.FixHistory)
+		return
+	}
+	writeJSON(w, http.StatusOK, h)
+}
+
+// uiPreviewDoc is what the app shows before an action runs: the exact
+// command, the preview (a read-only cairn command) and its output, why
+// the web does not run it, and the digest the run must bring back.
+type uiPreviewDoc struct {
+	ID         string   `json:"id"`
+	Label      string   `json:"label"`
+	Command    string   `json:"command"`
+	PreviewCmd string   `json:"previewCmd,omitempty"`
+	Preview    string   `json:"preview,omitempty"`
+	Refuse     string   `json:"refuse,omitempty"`
+	Digest     string   `json:"digest,omitempty"`
+	ConfirmTyp string   `json:"confirmSlug,omitempty"`
+	Missing    []string `json:"missing,omitempty"`
+	Destroys   bool     `json:"destructive"`
+}
+
+// destructive are the actions the app asks about, naming the items:
+// they hide, remove or rewrite something (archive, clean, undo, apply,
+// finish, untrust).
+var destructive = map[string]bool{"agents.archive": true, view.ActionClean: true, "history.undo": true, "ws.apply": true,
+	"ws.up": true, view.ActionFinish: true, "config.untrust": true, "config.apply": true, "knowledge.archive": true}
+
+// uiGate is actionGate for the app: a JSON refusal.
+func (s *Server) uiGate(w http.ResponseWriter) bool {
+	switch {
+	case s.o.ReadOnly:
+		jsonError(w, http.StatusForbidden, view.WebReadOnly, "")
+		return false
+	case s.d.Runner == nil:
+		jsonError(w, http.StatusServiceUnavailable, view.WebNoRunner, "")
+		return false
+	}
+	return true
+}
+
+// uiPreview answers GET /ui/action/{id}?…: the action's preview, as the
+// classic preview page shows it; it changes nothing.
+func (s *Server) uiPreview(w http.ResponseWriter, r *http.Request) {
+	if !s.uiGate(w) {
+		return
+	}
+	spec, ok := s.specOf(r.PathValue("id"))
+	if !ok {
+		jsonError(w, http.StatusBadRequest, view.WebUnknownAction, "")
+		return
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, view.WebBadParam("query", "cannot be read"), "")
+		return
+	}
+	ctx := r.Context()
+	p, err := ValidateParams(ctx, spec, q, s.d.Source)
+	var missing *MissingError
+	switch {
+	case errors.As(err, &missing):
+		writeJSON(w, http.StatusOK, uiPreviewDoc{ID: spec.ID, Missing: missing.Names})
+		return
+	case err != nil:
+		jsonError(w, http.StatusBadRequest, line(err.Error()), "")
+		return
+	}
+	pr, err := s.preview(ctx, spec, p)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.errLog.Printf("action %s: %v", spec.ID, err)
+			jsonError(w, http.StatusInternalServerError, view.WebServerError, "")
+		}
+		return
+	}
+	doc := uiPreviewDoc{ID: spec.ID, Label: line(pr.a.Label), Refuse: line(pr.refuse), Destroys: destructive[spec.ID]}
+	if pr.refuse == "" {
+		doc.Command = ui.SafeText("cairn " + view.QuoteArgv(pr.argv))
+		s.issue(previewKey(spec.ID, p, pr.digest))
+		doc.Digest = pr.digest
+		if pr.undo {
+			doc.ConfirmTyp = view.WebConfirmSlug
+		}
+	} else {
+		doc.Command = ui.SafeText(pr.a.Command())
+	}
+	if pr.a.Preview != nil && pr.out != nil {
+		doc.PreviewCmd = ui.SafeLine("cairn " + view.QuoteArgv(pr.a.Preview))
+		doc.Preview = pText(string(pr.out))
+	}
+	writeJSON(w, http.StatusOK, doc)
+}
+
+// uiRun answers POST /ui/action/{id} (the middleware checked read-only,
+// Origin, Sec-Fetch-Site and the CSRF field): {"job": n} once it started.
+func (s *Server) uiRun(w http.ResponseWriter, r *http.Request) {
+	if !s.uiGate(w) {
+		return
+	}
+	spec, ok := s.specOf(r.PathValue("id"))
+	if !ok {
+		jsonError(w, http.StatusBadRequest, view.WebUnknownAction, "")
+		return
+	}
+	if r.URL.RawQuery != "" {
+		jsonError(w, http.StatusBadRequest, view.WebBadParam("query", "an action takes its parameters from the form only"), "")
+		return
+	}
+	job, aerr := s.startAction(r.Context(), spec, r.PostForm)
+	if aerr != nil {
+		if aerr.code != 0 {
+			jsonError(w, aerr.code, aerr.msg, "")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, s.uiJobOf(job))
+}
+
+// uiCancel answers POST /ui/jobs/{n}/cancel: SIGINT to a running job.
+func (s *Server) uiCancel(w http.ResponseWriter, r *http.Request) {
+	j, ok := s.jobOfPath(r.PathValue("n"))
+	if !ok {
+		jsonError(w, http.StatusNotFound, view.WebNotFound, "")
+		return
+	}
+	if !j.Done {
+		_ = s.d.Runner.CancelJob(j.ID)
+	}
+	writeJSON(w, http.StatusOK, struct {
+		ID int `json:"id"`
+	}{j.ID})
+}
+
+// uiAccount is one account as cairn accounts ls --json prints it.
+type uiAccount struct {
+	Tool     string   `json:"tool"`
+	Name     string   `json:"name"`
+	LoggedIn bool     `json:"logged_in"`
+	Running  int      `json:"running"`
+	Dir      string   `json:"dir"`
+	Default  bool     `json:"default"`
+	Projects []string `json:"projects"`
+}
+
+// accountsArgv is the read-only command the Accounts view shows.
+var accountsArgv = []string{"accounts", "ls", "--json"}
+
+// uiAccounts answers GET /ui/accounts: cairn accounts ls --json (the
+// same binary, read-only), every string a safe line, with its command.
+func (s *Server) uiAccounts(w http.ResponseWriter, r *http.Request) {
+	if s.d.Runner == nil {
+		jsonError(w, http.StatusServiceUnavailable, view.WebNoRunner, "")
+		return
+	}
+	ctx := r.Context()
+	out, code, err := s.d.Runner.Output(ctx, accountsArgv, previewLimit, previewTimeout)
+	if ctx.Err() != nil {
+		return
+	}
+	var as []uiAccount
+	if err == nil && code == 0 {
+		err = json.Unmarshal(out, &as)
+	} else if err == nil {
+		err = errors.New(line(string(out)))
+	}
+	if err != nil {
+		jsonError(w, http.StatusBadGateway, "cairn accounts ls --json: "+view.Safe(err.Error()), "cairn accounts ls")
+		return
+	}
+	for i := range as {
+		a := &as[i]
+		a.Tool, a.Name, a.Dir, a.Projects = line(a.Tool), line(a.Name), line(a.Dir), lines(a.Projects)
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Command  string      `json:"command"`
+		Accounts []uiAccount `json:"accounts"`
+	}{"cairn " + view.QuoteArgv(accountsArgv), as})
+}

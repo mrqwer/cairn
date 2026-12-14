@@ -1,0 +1,237 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mrqwer/cairn/internal/view"
+)
+
+// TestAppState: /ui/state is the home view model (projects in config
+// order with their conversations most relevant first), every
+// conversation and the one key map; nothing in it is unsanitised.
+func TestAppState(t *testing.T) {
+	l := start(t, Options{}, dataFake())
+	resp, body := l.get(t, "/ui/state")
+	var st uiState
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &st) != nil {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	if len(st.Projects) != 2 || st.Projects[0].ID != "api" || len(st.Convs) == 0 || len(st.Keys) != len(view.KeyMap) {
+		t.Fatalf("state: %+v", st)
+	}
+	if !slices.Contains(st.Projects[0].Convs, "01C1") {
+		t.Errorf("api lacks 01C1: %v", st.Projects[0].Convs)
+	}
+	for _, c := range st.Convs {
+		if c.ID == "01C1" && (c.Label != "login" || c.Tool != "claude" || c.At == 0) {
+			t.Errorf("01C1: %+v", c)
+		}
+	}
+	resp, body = l.get(t, "/ui/tail?conv=01C1")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "session cookie") {
+		t.Errorf("tail: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := l.get(t, "/ui/tail?conv=../x"); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("tail of a path: %d", resp.StatusCode)
+	}
+}
+
+// appPreview is GET /ui/action/id?q answered 200.
+func appPreview(t *testing.T, l *live, id, q string) uiPreviewDoc {
+	t.Helper()
+	resp, body := l.get(t, "/ui/action/"+id+"?"+q)
+	var doc uiPreviewDoc
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &doc) != nil {
+		t.Fatalf("preview %s?%s: %d %s", id, q, resp.StatusCode, body)
+	}
+	return doc
+}
+
+// TestAppActionRunsTheCommandShown: the app's preview names the exact
+// command; the run with its digest runs exactly that argv as a job, which
+// /ui/jobs then lists with its output and exit; a second run of the same
+// preview is refused.
+func TestAppActionRunsTheCommandShown(t *testing.T) {
+	f := newFakeCLI(t)
+	f.write(t, "run", "ok")
+	l := startActions(t, Options{}, dataFake(), f)
+	for _, c := range []struct{ id, q, cmd string }{
+		{view.ActionImportant, "convs=01C1%2C01C3", "cairn agents mark 01C1 01C3 important"},
+		{view.ActionMove, "convs=01C1&project=web", "cairn agents move 01C1 --project=web"},
+		{view.ActionRename, "conv=01C1&name=new+name", `cairn agents name 01C1 "new name"`},
+		{"ws.open", "project=api", "cairn open api"},
+	} {
+		doc := appPreview(t, l, c.id, c.q)
+		if doc.Command != c.cmd || doc.Digest == "" || doc.Refuse != "" {
+			t.Fatalf("%s: %+v", c.id, doc)
+		}
+		form, _ := url.ParseQuery(c.q)
+		form.Set("digest", doc.Digest)
+		resp, body := l.post(t, "/ui/action/"+c.id, form)
+		var job uiJob
+		if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &job) != nil || job.Command != c.cmd {
+			t.Fatalf("%s run: %d %s", c.id, resp.StatusCode, body)
+		}
+		waitAppJob(t, l, job.ID)
+		if resp, body := l.post(t, "/ui/action/"+c.id, form); resp.StatusCode != http.StatusConflict || !strings.Contains(body, view.WebPlanChanged) {
+			t.Errorf("%s replay: %d %s", c.id, resp.StatusCode, body)
+		}
+	}
+	runs := f.runs()
+	want := []string{"agents mark 01C1 01C3 important", "agents move 01C1 --project=web", "agents name 01C1 new name", "open api"}
+	if !slices.Equal(runs, want) {
+		t.Fatalf("ran %q, want %q", runs, want)
+	}
+}
+
+func waitAppJob(t *testing.T, l *live, id int) uiJob {
+	t.Helper()
+	for range 500 {
+		_, body := l.get(t, "/ui/jobs")
+		var js []uiJob
+		_ = json.Unmarshal([]byte(body), &js)
+		for _, j := range js {
+			if j.ID == id && j.Done {
+				if j.Ended < j.Started || j.Word == "" {
+					t.Errorf("job %+v", j)
+				}
+				return j
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("job %d never ended", id)
+	return uiJob{}
+}
+
+// appActions are the actions the app added, with valid parameters.
+var appActions = map[string]string{
+	view.ActionRename: "conv=01C1&name=x", view.ActionMove: "convs=01C1&project=none", view.ActionImportant: "convs=01C1",
+	view.ActionOpen: "convs=01C1", view.ActionUnarchive: "convs=01C1", "agents.archive": "convs=01C1,01C3",
+	view.ActionNewConv: "project=api&tool=claude", "ws.open": "project=api", "ws.plan": "project=api", view.ActionNote: "project=api",
+	view.ActionClean: "project=none", view.ActionDoctor: "", view.ActionSwitch: "conv=01C1&account=work",
+	view.ActionAccountAdd: "tool=claude&account=work", view.ActionAccountLogin: "tool=claude&account=work",
+	view.ActionAccountDefault: "tool=claude&account=work&project=api",
+}
+
+// TestAppActionsPreviewTheirArgv: each app action, with valid
+// parameters, previews the exact cairn command it runs.
+func TestAppActionsPreviewTheirArgv(t *testing.T) {
+	f := newFakeCLI(t)
+	l := startActions(t, Options{}, dataFake(), f)
+	want := map[string]string{
+		view.ActionNewConv:        "cairn agents new claude --project=api --now",
+		view.ActionSwitch:         "cairn agents switch 01C1 --account=work",
+		view.ActionAccountAdd:     "cairn accounts add claude work --no-login",
+		view.ActionAccountLogin:   "cairn accounts login claude work",
+		view.ActionAccountDefault: "cairn accounts default claude work --project api",
+	}
+	for id, cmd := range want {
+		if doc := appPreview(t, l, id, appActions[id]); doc.Command != cmd || doc.Digest == "" {
+			t.Errorf("%s: %+v", id, doc)
+		}
+	}
+	for _, q := range []string{"tool=Claude&account=work", "tool=claude&account=-x", "tool=claude&account=a/b"} {
+		if resp, body := l.get(t, "/ui/action/"+view.ActionAccountAdd+"?"+q); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", q, resp.StatusCode, body)
+		}
+	}
+}
+
+// TestAppCrossOriginPOSTRefusedForEveryAction: for every action the app
+// added, a POST from another origin, a cross-site fetch or one without
+// the CSRF field is 403 and runs nothing, on the app's route and the
+// classic one; a read-only server refuses both the preview and the run.
+func TestAppCrossOriginPOSTRefusedForEveryAction(t *testing.T) {
+	f := newFakeCLI(t)
+	f.write(t, "run", "ok")
+	l := startActions(t, Options{}, dataFake(), f)
+	own := "http://" + l.addr
+	for id, q := range appActions {
+		form, _ := url.ParseQuery(q)
+		form.Set("digest", strings.Repeat("0", 64))
+		for _, hdr := range []map[string]string{
+			{"Origin": "https://evil.example", "Content-Type": formType},
+			{"Origin": "http://127.0.0.1:" + strconv.Itoa(l.port%60000+1), "Content-Type": formType},
+			{"Origin": own, "Sec-Fetch-Site": "cross-site", "Content-Type": formType},
+			{"Content-Type": formType},
+		} {
+			v := url.Values{}
+			for k, vs := range form {
+				v[k] = vs
+			}
+			v.Set("csrf", CSRF(l.s.token))
+			for _, path := range []string{"/ui/action/" + id, "/actions/" + id} {
+				resp, body := l.do(t, http.MethodPost, path, "", merge(l.cookie(), hdr), strings.NewReader(v.Encode()))
+				if resp.StatusCode != http.StatusForbidden {
+					t.Errorf("%s %v: %d %s", path, hdr, resp.StatusCode, body)
+				}
+			}
+		}
+		resp, _ := l.do(t, http.MethodPost, "/ui/action/"+id, "", merge(l.cookie(), map[string]string{"Origin": own, "Content-Type": formType}),
+			strings.NewReader(form.Encode()))
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s without csrf: %d", id, resp.StatusCode)
+		}
+	}
+	if runs := f.runs(); len(runs) != 0 {
+		t.Fatalf("a refused POST ran %v", runs)
+	}
+	ro := start(t, Options{ReadOnly: true}, dataFake())
+	for id, q := range appActions {
+		if resp, _ := ro.get(t, "/ui/action/"+id+"?"+q); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("read-only preview %s: %d", id, resp.StatusCode)
+		}
+		if resp, _ := ro.post(t, "/ui/action/"+id, url.Values{}); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("read-only run %s: %d", id, resp.StatusCode)
+		}
+	}
+}
+
+// TestAppBulkParams: a bulk action takes exact ids, each once, and no
+// more than maxConvs; a move takes a project or none.
+func TestAppBulkParams(t *testing.T) {
+	f := newFakeCLI(t)
+	l := startActions(t, Options{}, dataFake(), f)
+	for _, q := range []string{"convs=01C", "convs=01C1,01C1", "convs=01C1,", "convs=-x", "convs=01C1&project=nope", "convs=01C1&project=a/b"} {
+		resp, body := l.get(t, "/ui/action/"+view.ActionMove+"?"+q)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", q, resp.StatusCode, body)
+		}
+	}
+	if doc := appPreview(t, l, view.ActionMove, "convs=01C1"); !slices.Equal(doc.Missing, []string{"project"}) {
+		t.Errorf("missing: %+v", doc)
+	}
+}
+
+// TestAppAccounts: GET /ui/accounts is cairn accounts ls --json, run
+// read-only, with its command; a bad answer is 502 naming the command.
+func TestAppAccounts(t *testing.T) {
+	f := newFakeCLI(t)
+	f.write(t, "preview", `[{"tool":"claude","name":"main","logged_in":true,"running":2,"dir":"/h/.claude","default":true,"projects":[]},`+
+		`{"tool":"claude","name":"work\u001b[31m","logged_in":false,"running":0,"dir":"/d/work","default":false,"projects":["api"]}]`)
+	l := startActions(t, Options{}, dataFake(), f)
+	resp, body := l.get(t, "/ui/accounts")
+	var doc struct {
+		Command  string      `json:"command"`
+		Accounts []uiAccount `json:"accounts"`
+	}
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &doc) != nil || doc.Command != "cairn accounts ls --json" ||
+		len(doc.Accounts) != 2 || doc.Accounts[0].Running != 2 || strings.Contains(doc.Accounts[1].Name, "\x1b") || doc.Accounts[1].Projects[0] != "api" {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	if ran := f.ran(); ran[len(ran)-1] != "accounts ls --json" {
+		t.Fatalf("ran %v", ran)
+	}
+	f.write(t, "preview", "nope")
+	if resp, body := l.get(t, "/ui/accounts"); resp.StatusCode != http.StatusBadGateway || !strings.Contains(body, "accounts ls --json") {
+		t.Fatalf("bad answer: %d %s", resp.StatusCode, body)
+	}
+}

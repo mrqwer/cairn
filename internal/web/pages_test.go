@@ -340,6 +340,7 @@ func TestNoExternalURLs(t *testing.T) {
 	check := func(what, s string) {
 		t.Helper()
 		s = strings.ReplaceAll(s, `xmlns="http://www.w3.org/2000/svg"`, "")
+		s = strings.ReplaceAll(s, `const SVGNS = 'http://www.w3.org/2000/svg';`, "") // a namespace name, never fetched
 		for _, m := range externalURL.FindAllString(s, -1) {
 			t.Errorf("%s: external URL %q", what, m)
 		}
@@ -369,24 +370,33 @@ func TestNoExternalURLs(t *testing.T) {
 }
 
 func TestStaticBudget60KiB(t *testing.T) {
-	total := 0
+	// The classic pages' files keep their 60 KiB; the app (app.js,
+	// app.css) has its own 160 KiB. Neither may parse markup from data.
+	total, app := 0, 0
 	for name, f := range staticByHash {
-		total += len(f.body)
+		if strings.HasPrefix(name, "app.") {
+			app += len(f.body)
+		} else {
+			total += len(f.body)
+		}
 		if f.ctype == "" {
 			t.Errorf("%s: no content type", name)
 		}
 	}
-	if total > 60<<10 || len(staticByHash) != 3 {
-		t.Fatalf("static: %d files, %d bytes (budget 60 KiB)", len(staticByHash), total)
+	if total > 60<<10 || app > 160<<10 || len(staticByHash) != 5 {
+		t.Fatalf("static: %d files, %d bytes (budget 60 KiB), app %d bytes (budget 160 KiB)", len(staticByHash), total, app)
 	}
 	js := string(mustStatic("cairn.js"))
 	if n := strings.Count(js, "\n"); n > 400 {
 		t.Errorf("cairn.js has %d lines (at most 400)", n)
 	}
-	for _, bad := range []string{"eval(", "Function(", "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "setAttribute('on",
-		"http://", "https://"} {
-		if strings.Contains(js, bad) {
-			t.Errorf("cairn.js uses %s", bad)
+	for _, f := range []string{"cairn.js", "app.js"} {
+		src := strings.ReplaceAll(string(mustStatic(f)), "const SVGNS = 'http://www.w3.org/2000/svg';", "")
+		for _, bad := range []string{"eval(", "Function(", "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "setAttribute('on",
+			"http://", "https://"} {
+			if strings.Contains(src, bad) {
+				t.Errorf("%s uses %s", f, bad)
+			}
 		}
 	}
 	css := string(mustStatic("cairn.css"))

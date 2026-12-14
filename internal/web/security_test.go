@@ -26,7 +26,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/view/viewtest"
 	"github.com/mrqwer/cairn/internal/xdg"
@@ -438,7 +437,7 @@ func TestHeadersOnEveryResponse(t *testing.T) {
 	}{
 		{"page", http.MethodGet, "/workspaces", "", l.cookie(), 200},
 		{"api", http.MethodGet, "/api/v1/status", "", l.bearer(), 200},
-		{"root", http.MethodGet, "/", "", l.cookie(), 303},
+		{"root", http.MethodGet, "/", "", l.cookie(), 200},
 		{"token", http.MethodGet, "/?t=" + l.s.token, "", nil, 303},
 		{"no token", http.MethodGet, "/workspaces", "", nil, 401},
 		{"unknown", http.MethodGet, "/nope", "", l.cookie(), 404},
@@ -932,14 +931,23 @@ func TestStaticPathTraversal(t *testing.T) {
 	}
 }
 
-func TestRootRedirectsToStartScreen(t *testing.T) {
-	waiting := &viewtest.Fake{AgentsData: view.AgentsStatus{Counts: map[string]int{conv.StateWaiting: 1}}}
-	for src, want := range map[*viewtest.Fake]string{{}: "/workspaces", waiting: "/tasks"} {
-		l := start(t, Options{}, src)
-		resp, _ := l.do(t, http.MethodGet, "/", "", l.cookie(), nil)
-		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != want {
-			t.Errorf("%d %q, want %q", resp.StatusCode, resp.Header.Get("Location"), want)
+// TestRootIsTheApp: / is the app's shell, with the CSRF token for its
+// writes, the theme and no inline script or style.
+func TestRootIsTheApp(t *testing.T) {
+	for _, o := range []Options{{}, {Theme: "auto", ReadOnly: true}} {
+		l := start(t, o, &viewtest.Fake{})
+		resp, body := l.do(t, http.MethodGet, "/", "", l.cookie(), nil)
+		theme := "dark"
+		if o.Theme == "auto" {
+			theme = "auto"
 		}
+		if resp.StatusCode != http.StatusOK || !strings.Contains(body, `data-theme="`+theme+`"`) ||
+			!strings.Contains(body, `<script type="module" src="`+StaticPath("app.js")+`"></script>`) ||
+			strings.Contains(body, "<script>") || strings.Contains(body, "style=") ||
+			!strings.Contains(body, `name="cairn-readonly" content="`+strconv.FormatBool(o.ReadOnly)+`"`) {
+			t.Errorf("%+v: %d %s", o, resp.StatusCode, body)
+		}
+		checkHeaders(t, "/", resp.Header)
 	}
 }
 

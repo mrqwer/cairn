@@ -116,6 +116,18 @@ func argThen(words []string, arg string, flags ...string) []string {
 	return append(append(append([]string(nil), words...), arg), flags...)
 }
 
+// WithArg is a with the value a form asked for (a new name) as its last
+// argument; a value starting with "-" goes after "--" (moved before the
+// last word of the argv when there is none yet), so it is never a flag.
+func (a Action) WithArg(v string) Action {
+	argv := append([]string(nil), a.Argv...)
+	if strings.HasPrefix(v, "-") && !slices.Contains(argv, "--") && len(argv) > 0 {
+		argv = append(append(argv[:len(argv)-1:len(argv)-1], "--"), a.Argv[len(a.Argv)-1])
+	}
+	a.Argv = append(argv, v)
+	return a
+}
+
 // WithFlag is a with flag (a choice made in a form, such as the finish
 // mode --merge) added to its argv and, before the preview's own flags, to
 // its preview.
