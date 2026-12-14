@@ -457,6 +457,23 @@ func TestConfigUIWebPortKey(t *testing.T) {
 	}
 }
 
+func TestConfigUIWebThemeKey(t *testing.T) {
+	root := fsx.Root{Dir: t.TempDir()}
+	cfg, prov, err := config.Load(root, testDirs, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := config.Explain(cfg, prov, "ui.web.theme"); err != nil || got != "dark  defaults  (embedded)" {
+		t.Fatalf("explain %q %v", got, err)
+	}
+	if cfg = loadUser(t, "[ui.web]\ntheme = \"auto\"\n"); len(cfg.Validate()) != 0 || cfg.UI.Web.Theme != "auto" {
+		t.Fatalf("auto: %v", cfg.Validate())
+	}
+	if cfg = loadUser(t, "[ui.web]\ntheme = \"light\"\n"); !keys(cfg.Validate())["ui.web.theme"] {
+		t.Fatalf("light accepted: %v", cfg.Validate())
+	}
+}
+
 func TestHostHygieneDefaults(t *testing.T) {
 	root := fsx.Root{Dir: t.TempDir()}
 	cfg, _, err := config.Load(root, testDirs, env(nil))

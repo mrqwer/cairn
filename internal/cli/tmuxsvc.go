@@ -106,12 +106,17 @@ type svcState struct {
 	env     plan.Env
 }
 
-func loadSvc() (*svcState, error) {
+func loadSvc() (*svcState, error) { return loadSvcIn("workspace") }
+
+// loadSvcIn is the service environment whose inventory and backups are
+// under <state>/<sub>: each service set has its own, so removing one
+// never touches another's files.
+func loadSvcIn(sub string) (*svcState, error) {
 	dirs, err := xdg.Resolve(os.Getenv)
 	if err != nil {
 		return nil, err
 	}
-	invPath := filepath.Join(dirs.State, "workspace", "managed.json")
+	invPath := filepath.Join(dirs.State, sub, "managed.json")
 	inv, err := inventory.Load(wsRoot, invPath)
 	if err != nil {
 		return nil, err
@@ -120,7 +125,7 @@ func loadSvc() (*svcState, error) {
 		dirs: dirs, unitDir: host.UserUnitDir(dirs), invPath: invPath, inv: inv,
 		env: plan.Env{
 			Root: wsRoot, Runner: hostRunner, UserInv: inv, UserInvPath: invPath,
-			UserBackupDir: filepath.Join(dirs.State, "workspace", "backup"),
+			UserBackupDir: filepath.Join(dirs.State, sub, "backup"),
 		},
 	}, nil
 }

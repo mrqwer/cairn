@@ -29,6 +29,9 @@ type UI struct {
 type UIWeb struct {
 	// Port is the loopback port cairn web listens on; 0 picks a free one.
 	Port int `toml:"port"`
+	// Theme is "dark" (the default) or "auto": light when the browser
+	// prefers it.
+	Theme string `toml:"theme"`
 }
 
 // Confighub configures the config hub (cairn config).

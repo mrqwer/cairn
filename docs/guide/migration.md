@@ -111,6 +111,18 @@ fixed by running `cairn tmux service install --yes` again. Installed that way, t
 **Undo:** `cairn tmux service uninstall` (disables the units and removes exactly the files cairn
 recorded), then `tmux kill-session -t cairn-base` if you do not want the holder session.
 
+### The web UI as a service (optional)
+
+To work from the browser, keep `cairn web` running beside the tmux service:
+
+```
+cairn web service install     # cairn-web.service on 127.0.0.1:7878 (ui.web.port), started now
+cairn web --url               # open this once; the token is kept across restarts
+```
+
+**Check:** `cairn web service status` shows it `active`; the page lists your projects.
+**Undo:** `cairn web service uninstall` (stops it and removes exactly its unit file).
+
 ## 5. AI tool settings: CLAUDE.md, AGENTS.md, MCP (no tool file written)
 
 ```
@@ -243,7 +255,7 @@ In reverse order of what you did; each line is optional:
 # 8: cairn host uninstall
 # 7: cp ~/.tmux.conf.before-cairn ~/.tmux.conf && tmux source-file ~/.tmux.conf
 # 5: cairn config rm <item> for items cairn wrote; cairn config release <item> to keep the bytes
-# 4: cairn tmux service uninstall
+# 4: cairn web service uninstall; cairn tmux service uninstall
 # 3: cairn adopt --release <id> for each project (sessions keep running)
 rm -r ~/.config/cairn ~/.local/state/cairn ~/.local/share/cairn ~/.cache/cairn
 rm ~/.local/bin/cairn

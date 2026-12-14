@@ -127,3 +127,4 @@ follow_roots = []
 
 [ui.web]
 port = 0
+theme = "dark"

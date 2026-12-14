@@ -54,8 +54,10 @@ The strip names the tmux server when it is not the default (`--socket`, `CAIRN_T
 
 ## Web dashboard
 
-`cairn web` serves the same screens on `127.0.0.1` until `Ctrl-C`. Flags: `--port N` (default
-`ui.web.port`, `0` picks a free port), `--no-open`, `--read-only`, `--listen ADDR
+`cairn web` serves the same screens on `127.0.0.1` until `Ctrl-C`; `cairn web service install`
+keeps it running as a user service, and the [web guide](web.md) covers the app (home, triage,
+accounts, the Commands panel with the exact command of every action). Flags: `--port N` (default
+`ui.web.port`, `0` picks a free port; `ui.web.theme` is `dark` or `auto`), `--no-open`, `--read-only`, `--listen ADDR
 --insecure-remote`. `cairn web --url` prints the URL of the running server; a second `cairn web`
 does the same instead of starting another one.
 
@@ -77,7 +79,7 @@ What the web never does; it shows the command to run in a terminal instead:
 - approve trust (`cairn config trust`), and an undo that would give an approval back;
 - a finish whose preview reports lost work or a blocker;
 - anything with `--force`, `sudo` (host apply) or `--prune`;
-- edits, adopt, restore, review and open (they need an editor or a terminal).
+- edits, adopt, restore and review (they need an editor or a terminal); open, resume, the note and an account login go to your tmux instead (see the [web guide](web.md)).
 
 `--read-only` refuses every action (403). `--listen` on a non-loopback address needs
 `--insecure-remote`, prints a warning, and is always read-only: there is no TLS, so the token
