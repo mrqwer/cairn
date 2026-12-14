@@ -261,6 +261,34 @@ func TestPlan(t *testing.T) {
 				return tmux.Snapshot{Sessions: []tmux.Session{s}}
 			},
 			opts: Options{Prune: true, PaneIdle: idleSet(9009)},
+			want: "demo:report-drift",
+		},
+		{
+			name: "drift policy ignore hides hand-made windows and panes",
+			ps: func() []workspace.Project {
+				p := devProject("demo")
+				p.Drift = workspace.DriftIgnore
+				return []workspace.Project{p}
+			}(),
+			snap: func() tmux.Snapshot {
+				s := live(t, demo, 1)
+				s.Windows = append(s.Windows, tmux.Window{ID: "@99", Name: "mine", Index: 5, W: 200, H: 50,
+					Panes: []tmux.Pane{{ID: "%99", PID: 9009, Cmd: "sh"}}})
+				w := &s.Windows[1]
+				w.Panes = append(w.Panes, tmux.Pane{ID: "%98", Index: 1, PID: 9008, Cmd: "sh"})
+				return tmux.Snapshot{Sessions: []tmux.Session{s}}
+			},
+			want: "",
+		},
+		{
+			name: "another project's window in the session is not drift",
+			ps:   []workspace.Project{demo},
+			snap: func() tmux.Snapshot {
+				s := live(t, demo, 1)
+				s.Windows = append(s.Windows, tmux.Window{ID: "@99", Key: "web/code", Name: "code", Index: 5, W: 200, H: 50,
+					Panes: []tmux.Pane{{ID: "%99", Key: "web/code/1", PID: 9009, Cmd: "sh"}}})
+				return tmux.Snapshot{Sessions: []tmux.Session{s}}
+			},
 			want: "",
 		},
 		{
@@ -272,7 +300,7 @@ func TestPlan(t *testing.T) {
 				w.Panes = []tmux.Pane{w.Panes[0], {ID: "%99", Index: 1, PID: 9009, Cmd: "sh"}}
 				return tmux.Snapshot{Sessions: []tmux.Session{s}}
 			},
-			want: "demo:create-pane:code:demo/code/2 demo:skip-layout:code",
+			want: "demo:report-drift:code demo:create-pane:code:demo/code/2 demo:skip-layout:code",
 		},
 		{
 			name: "window too small skips the layout",

@@ -279,3 +279,44 @@ func TestApplyDisabledWhenTmuxUnreadable(t *testing.T) {
 		}
 	}
 }
+
+// Windows and panes made by hand in a managed session: the project says
+// so, a panel lists it with the key that keeps them, the detail offers the
+// same key and its plan does not claim tmux matches.
+func TestWorkspacesHandMadeDrift(t *testing.T) {
+	ws := view.WorkspaceData{WS: &view.Workspace{Projects: []workspace.Project{activeProject("api"), activeProject("web")}},
+		Snap: running("api", "web"), Ops: []reconcile.Op{
+			{Project: "api", Kind: reconcile.KindReportDrift, Target: "@9", Detail: `window "logs" (@9) was made by hand`},
+			{Project: "api", Kind: reconcile.KindReportDrift, Target: "%8", WindowKey: "main", Detail: "pane %8 in window api/main was made by hand"},
+		}}
+	s := load(t, &viewtest.Fake{WS: ws, Files: map[string][]byte{"api": []byte("id = \"api\"\n")}}, view.ScreenWorkspaces, view.Params{ID: "api"})
+	if st := s.Rows[0].State; st != (view.State{Word: "2 made by hand", Tone: view.ToneWarn}) {
+		t.Fatalf("state %+v", st)
+	}
+	if _, ok := actionByID(s.Rows[1].Actions, "ws.keep"); ok {
+		t.Fatal("keep offered for a project in sync")
+	}
+	if len(s.Panels) != 1 || s.Panels[0].Title != view.DriftTitle || len(s.Panels[0].Rows) != 1 ||
+		strings.Join(s.Panels[0].Rows[0].Cells, "|") != "api|1 window, 1 pane" {
+		t.Fatalf("panels %+v", s.Panels)
+	}
+	for _, as := range [][]view.Action{s.Rows[0].Actions, s.Panels[0].Rows[0].Actions, s.Detail.Actions} {
+		a, ok := actionByID(as, "ws.keep")
+		if !ok || a.Command() != "cairn capture api --write" || a.Mode != view.ModeHandoff || a.Web != view.ModeConfirm ||
+			strings.Join(a.Preview, " ") != "capture api" || a.Key != "c" {
+			t.Fatalf("keep action %+v in %+v", a, as)
+		}
+	}
+	if a, _ := actionByID(s.Rows[0].Actions, "ws.apply"); a.Disabled != view.PlanNothingToApply {
+		t.Fatalf("apply disabled %q", a.Disabled)
+	}
+	for _, sec := range s.Detail.Sections {
+		if sec.Title != "Plan" {
+			continue
+		}
+		joined := strings.Join(sec.Lines, "\n")
+		if strings.Contains(joined, "tmux matches") || !strings.Contains(joined, "report-drift") {
+			t.Fatalf("plan %q", sec.Lines)
+		}
+	}
+}

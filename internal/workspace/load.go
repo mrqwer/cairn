@@ -134,6 +134,9 @@ func Marshal(p Project) ([]byte, error) {
 	if len(p.Tags) > 0 {
 		kv("tags", quoteList(p.Tags))
 	}
+	if p.Drift != "" && p.Drift != DriftReport {
+		kv("drift", quote(p.Drift))
+	}
 	if p.Agents.DefaultProfile != "" || p.Agents.IUnderstandTheRisk || len(p.Agents.Account) > 0 {
 		b.WriteString("\n[agents]\n")
 		if p.Agents.DefaultProfile != "" {

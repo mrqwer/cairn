@@ -204,7 +204,7 @@ func finishPreview(notUndoable, loss bool) string {
 // trust, adopt, prune, force, sudo or restore.
 func TestAllowlistIsTheConfirmActions(t *testing.T) {
 	want := []string{"agents.archive", "agents.resume", "config.apply", "config.untrust", "history.undo", "knowledge.archive",
-		"knowledge.confirm", "task.finish", "task.new", "ws.apply", "ws.up"}
+		"knowledge.confirm", "task.finish", "task.new", "ws.apply", "ws.keep", "ws.up"}
 	var got []string
 	for id, spec := range Allowlist {
 		got = append(got, id)
@@ -499,6 +499,25 @@ func TestDigestMismatch409(t *testing.T) {
 	l.waitJob(t, l.confirm(t, "ws.apply", form))
 	if runs := f.runs(); len(runs) != 1 {
 		t.Fatalf("ran %v", runs)
+	}
+}
+
+// TestKeepHandMadeRunsCaptureWrite: the keep action previews cairn capture
+// <project> (read-only) and runs cairn capture <project> --write.
+func TestKeepHandMadeRunsCaptureWrite(t *testing.T) {
+	f := newFakeCLI(t)
+	l := startActions(t, Options{}, dataFake(), f)
+	form, body := l.preview(t, "ws.keep", "project=api")
+	// The fake cairn answers the preview (not --json) with the argv it got.
+	if !strings.Contains(body, esc("cairn capture api --write")) || !strings.Contains(body, "ran: capture api\n") {
+		t.Fatalf("preview page:\n%s", body)
+	}
+	l.waitJob(t, l.confirm(t, "ws.keep", form))
+	if ran := f.ran(); !slices.Contains(ran, "capture api") || !slices.Contains(ran, "capture api --write") {
+		t.Fatalf("ran %q", ran)
+	}
+	if resp, _ := l.get(t, "/actions/ws.keep?project=-api"); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("dash project: %d", resp.StatusCode)
 	}
 }
 

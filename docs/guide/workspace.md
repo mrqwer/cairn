@@ -26,6 +26,26 @@ the next login. Remove with `cairn tmux service uninstall`. Check with `cairn tm
 - `cairn capture <session>` prints the config that recreates it. Add `--write` to save it.
 - `cairn adopt <session>` manages it in place, without restarting it. Remove the markers with `cairn adopt --release <project>`.
 
+## Windows and panes made by hand
+
+A window you open by hand in a managed session, or a pane you split by hand in a managed window, is drift.
+`cairn plan` lists it as `report-drift` (apply never runs it), `cairn doctor workspace` warns, and `cairn ui`/`cairn web`
+show the project as "N made by hand" with a "Made by hand in a managed session" panel.
+
+- `cairn capture <project>` (the project id, or the session name of a managed project) prints the lines it would add to the project file.
+- `cairn capture <project> --write` adds them (comments kept, recorded in history) and marks the windows and panes as
+  managed. Nothing is restarted, moved or resized. On a terminal it shows the proposal and asks first; `--yes` skips the
+  question. The ui key is `c` ("Keep what was made by hand"): it hands the terminal over to that question. The web shows
+  the proposal before its confirm button.
+- `cairn undo` takes the config change back and removes the markers capture set, so the windows and panes are made by
+  hand again (`apply --prune` never closes them). After any undo, redo or `cairn history restore`, the markers capture set
+  follow the config: set again where its windows and panes are back in the file (only on the same windows and panes, still in the same session and window, and only when no other one carries that marker; the others are named), removed where they left it.
+- A managed pane moved into a new window (`break-pane`) is refused: move it back (`join-pane`) or close the window first.
+- Panes made by hand inside a managed window that is no longer in the config are not reported: that window is already
+  listed as not in the config, and `apply --prune` never closes a window holding a pane it does not manage.
+- To stop the report for a project, set `drift = "ignore"` in its file (default `"report"`; `"enforce"` is not built).
+- There is no revert: cairn never kills what it does not manage. Close the window or pane yourself.
+
 ## Change the layout
 
 Edit with `cairn project edit <id>`. Then `cairn plan` to preview and `cairn apply` to apply.
@@ -60,7 +80,7 @@ Without the last two, a later `cairn up` on the default server creates `demo` th
 ## Check health
 
 `cairn doctor workspace` is read-only. It checks the tmux version, config files, project roots,
-drift from config (`cairn apply` fixes it; clashes need `cairn plan` and a manual fix) and the optional service.
+drift from config (`cairn apply` fixes it; clashes need `cairn plan` and a manual fix; windows and panes made by hand need `cairn capture <project>`) and the optional service.
 
 ## Playbook
 

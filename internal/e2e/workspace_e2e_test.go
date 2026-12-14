@@ -297,6 +297,41 @@ func TestAdoptKeepsPanes(t *testing.T) {
 	}
 }
 
+// The real case: an adopted session gets a window and a pane by hand.
+// plan reports them, capture --write keeps them without restarting
+// anything, and plan is quiet again.
+func TestCaptureKeepsHandMadeWindow(t *testing.T) {
+	e := newEnv(t)
+	e.tmux("new-session", "-d", "-s", "gateway", "-c", e.root)
+	e.cairn("adopt", "gateway", "--root", e.root)
+	e.tmux("new-window", "-t", "gateway", "-n", "logs", "-c", e.root)
+	e.tmux("split-window", "-t", "gateway:0", "-h", "-c", e.root)
+	out := e.cairn("plan", "gateway")
+	contains(t, out, "report-drift", `window "logs"`, "cairn capture gateway")
+	if strings.Contains(out, "nothing to do") {
+		t.Fatalf("plan ignores the hand-made window:\n%s", out)
+	}
+	ids := e.paneIDs("gateway")
+	contains(t, e.cairn("capture", "gateway"), `key = "logs"`)
+	e.cairn("capture", "gateway", "--write")
+	if out := e.cairn("plan", "gateway"); !strings.Contains(out, "nothing to do") {
+		t.Fatalf("plan after capture:\n%s", out)
+	}
+	e.cairn("apply", "--yes")
+	if got := e.paneIDs("gateway"); got != ids {
+		t.Fatalf("capture or apply restarted panes\n got:\n%s\nwant:\n%s", got, ids)
+	}
+	b, err := os.ReadFile(e.projectFile("gateway"))
+	if err != nil || strings.Count(string(b), "[[windows]]") != 2 || strings.Count(string(b), "[[windows.panes]]") != 3 {
+		t.Fatalf("project file %v:\n%s", err, b)
+	}
+	// Undo takes the markers back too: --prune never closes them.
+	contains(t, e.cairn("undo"), "removed 3 markers")
+	if out := e.cairn("plan", "gateway", "--prune"); strings.Contains(out, "kill") || !strings.Contains(out, "report-drift") {
+		t.Fatalf("plan --prune after undo:\n%s", out)
+	}
+}
+
 func TestPruneKillsIdleKeepsBusy(t *testing.T) {
 	e := newEnv(t)
 	e.cairn("project", "add", "demo", "--root", e.root, "--template", "dev")

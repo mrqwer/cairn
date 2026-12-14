@@ -135,6 +135,25 @@ func TestMarshalRoundTrip(t *testing.T) {
 	}
 }
 
+func TestMarshalDrift(t *testing.T) {
+	p, _ := workspace.Template("shell")
+	p.ID, p.Name, p.Root = "demo", "Demo", "/home/u/demo"
+	for _, c := range []struct{ drift, want string }{{"", ""}, {workspace.DriftReport, ""}, {workspace.DriftIgnore, `drift = "ignore"`}} {
+		p.Drift = c.drift
+		data, _ := workspace.Marshal(p)
+		if has := strings.Contains(string(data), "drift"); has != (c.want != "") || !strings.Contains(string(data), c.want) {
+			t.Fatalf("drift %q:\n%s", c.drift, data)
+		}
+		got, err := workspace.Decode(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.drift == workspace.DriftIgnore && got.Drift != c.drift {
+			t.Fatalf("round trip: %q", got.Drift)
+		}
+	}
+}
+
 func TestMarshalOmitsDefaults(t *testing.T) {
 	p, _ := workspace.Template("dev")
 	p.ID, p.Name, p.Root = "demo", "Demo", "/home/u/demo"

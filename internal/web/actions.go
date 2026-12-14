@@ -64,6 +64,7 @@ func flagWords(flags []string) []string {
 var Allowlist = map[string]ActionSpec{
 	"ws.up":    {ID: "ws.up"},
 	"ws.apply": {ID: "ws.apply", Params: []ParamSpec{{Name: "project", Kind: ParamProject}}},
+	"ws.keep":  {ID: "ws.keep", Params: []ParamSpec{{Name: "project", Kind: ParamProject}}},
 	view.ActionNewTask: {ID: view.ActionNewTask, Params: []ParamSpec{{Name: "title", Kind: ParamTitle},
 		{Name: "project", Kind: ParamProject}, {Name: "tool", Kind: ParamChoice},
 		{Name: "checkout", Kind: ParamChoice, Choices: checkoutChoices}}},
@@ -471,7 +472,7 @@ type previewView struct {
 // backOf is the screen an action belongs to, with its detail.
 func backOf(id string, p map[string]string) string {
 	switch {
-	case id == "ws.apply":
+	case id == "ws.apply" || id == "ws.keep":
 		return screenPath(view.ScreenWorkspaces, p["project"], nil)
 	case strings.HasPrefix(id, "ws."):
 		return screenPath(view.ScreenWorkspaces, "", nil)
@@ -678,6 +679,8 @@ func runHref(a view.Action) string {
 	switch a.ID {
 	case "ws.apply":
 		q.Set("project", last())
+	case "ws.keep":
+		q.Set("project", a.Argv[len(a.Argv)-2])
 	case "agents.resume", "agents.archive":
 		q.Set("conv", last())
 	case view.ActionFinish:

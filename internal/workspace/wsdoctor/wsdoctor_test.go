@@ -176,3 +176,26 @@ func TestDriftReportsOrphanAgentPane(t *testing.T) {
 		t.Fatalf("orphan agent pane not reported: %+v", r)
 	}
 }
+
+// A window made by hand in a managed session is drift: the doctor warns
+// and names cairn capture; with drift = "ignore" it stays quiet.
+func TestDriftReportsHandMadeWindow(t *testing.T) {
+	api := proj("api", "/srv/api")
+	snap := tmux.Snapshot{Sessions: []tmux.Session{{
+		ID: "$1", Name: "api", Key: "api",
+		Windows: []tmux.Window{
+			{ID: "@1", Key: "api/main", Name: "main", W: 200, H: 50, Panes: []tmux.Pane{
+				{ID: "%1", Key: "api/main/1", W: 200, H: 50, Cwd: "/srv/api", Cmd: "bash"}}},
+			{ID: "@2", Name: "logs", W: 200, H: 50, Panes: []tmux.Pane{
+				{ID: "%2", W: 200, H: 50, Cwd: "/srv/api", Cmd: "bash"}}},
+		},
+	}}}
+	r := byID(t, Checks([]workspace.Project{api}, nil, snap, "3.4", exists), IDDrift)
+	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, "made by hand") || !strings.Contains(r.Fix, "cairn capture api") {
+		t.Fatalf("hand-made window not reported: %+v", r)
+	}
+	api.Drift = workspace.DriftIgnore
+	if r := byID(t, Checks([]workspace.Project{api}, nil, snap, "3.4", exists), IDDrift); r.Status != doctor.OK {
+		t.Fatalf("drift = ignore still reported: %+v", r)
+	}
+}

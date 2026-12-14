@@ -47,6 +47,13 @@ func (p Project) Validate() []FieldError {
 	default:
 		add("status", "%q must be active, paused or archived", p.Status)
 	}
+	switch p.Drift {
+	case "", DriftReport, DriftIgnore:
+	case "enforce":
+		add("drift", "%q is not supported yet; use report or ignore", p.Drift)
+	default:
+		add("drift", "%q must be report or ignore", p.Drift)
+	}
 	if d := p.Agents.DefaultProfile; d != "" && !slugRe.MatchString(d) {
 		add("agents.default_profile", "%q must be a profile name matching [a-z0-9][a-z0-9_-]{0,62}", d)
 	}

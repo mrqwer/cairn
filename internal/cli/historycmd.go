@@ -139,7 +139,7 @@ func newHistoryCmd() *cobra.Command {
 				return err
 			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "restored (event %s): %s\n%s\n", e.ID, ui.SafeLine(e.Summary), nextStep(restoring.Kind))
-			return nil
+			return syncDriftMarks(cmd, s, e, s.OriginKind(restoring))
 		},
 	})
 	return cmd
@@ -264,6 +264,9 @@ func newUndoCmd() *cobra.Command {
 			}
 			if undoing.Kind == "task.finish" {
 				_, _ = fmt.Fprintln(out, "only the task's status is back: its merge, push or pull request is not undoable, and a removed worktree or branch is not restored")
+			}
+			if err := syncDriftMarks(cmd, s, e, s.OriginKind(undoing)); err != nil {
+				return err
 			}
 			if undoing.Kind == "adopt" && len(undoing.Files) == 1 {
 				project := strings.TrimSuffix(filepath.Base(undoing.Files[0].Path), ".toml")

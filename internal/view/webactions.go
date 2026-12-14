@@ -29,6 +29,8 @@ func WebAction(ctx context.Context, src Source, id string, p map[string]string) 
 		// The preview (plan P --json) shows what it changes; the label's
 		// count is the screen's, not needed here.
 		return applyAction(p["project"], 1, true), nil
+	case "ws.keep":
+		return keepAction(p["project"]), nil
 	case ActionNewTask:
 		return newTaskAction().WithNewTask(p["project"], p["tool"], "--"+p["checkout"], p["title"]), nil
 	case "agents.resume":
