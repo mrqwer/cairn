@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/internal/view/run"
 )
 
 // TestAppState: /ui/state is the home view model (projects in config
@@ -118,7 +119,7 @@ var appActions = map[string]string{
 	view.ActionNewConv: "project=api&tool=claude", "ws.open": "project=api", "ws.plan": "project=api", view.ActionNote: "project=api",
 	view.ActionClean: "project=none", view.ActionDoctor: "", view.ActionSwitch: "conv=01C1&account=work",
 	view.ActionAccountAdd: "tool=claude&account=work", view.ActionAccountLogin: "tool=claude&account=work",
-	view.ActionAccountDefault: "tool=claude&account=work&project=api",
+	view.ActionAccountDefault: "tool=claude&account=work&project=api", "ws.edit": "project=api",
 }
 
 // TestAppActionsPreviewTheirArgv: each app action, with valid
@@ -137,6 +138,9 @@ func TestAppActionsPreviewTheirArgv(t *testing.T) {
 		if doc := appPreview(t, l, id, appActions[id]); doc.Command != cmd || doc.Digest == "" {
 			t.Errorf("%s: %+v", id, doc)
 		}
+	}
+	if resp, body := l.get(t, "/ui/action/"+view.ActionNewConv+"?project=api&tool=bash"); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("a tool the server does not know: %d %s", resp.StatusCode, body)
 	}
 	for _, q := range []string{"tool=Claude&account=work", "tool=claude&account=-x", "tool=claude&account=a/b"} {
 		if resp, body := l.get(t, "/ui/action/"+view.ActionAccountAdd+"?"+q); resp.StatusCode != http.StatusBadRequest {
@@ -233,5 +237,20 @@ func TestAppAccounts(t *testing.T) {
 	f.write(t, "preview", "nope")
 	if resp, body := l.get(t, "/ui/accounts"); resp.StatusCode != http.StatusBadGateway || !strings.Contains(body, "account ls --json") {
 		t.Fatalf("bad answer: %d %s", resp.StatusCode, body)
+	}
+}
+
+// TestAppCommandNamesTheSocket: when the server runs its commands on
+// another tmux server, the line shown (and copied) says --socket.
+func TestAppCommandNamesTheSocket(t *testing.T) {
+	f := newFakeCLI(t)
+	bin, err := run.ResolveBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.r = run.NewRunner(bin, "web", "web", "work", append(childEnv(t, f.dir), "CAIRN_WEB_CHILD=fake", "WEB_FAKE_DIR="+f.dir))
+	l := startActions(t, Options{}, dataFake(), f)
+	if doc := appPreview(t, l, "ws.open", "project=api"); doc.Command != "cairn --socket work open api" {
+		t.Fatalf("%+v", doc)
 	}
 }

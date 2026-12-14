@@ -408,6 +408,9 @@ func (r *Runner) publish(ev JobEvent) {
 	}
 }
 
+// Socket is the tmux socket the runner's commands use ("" the default).
+func (r *Runner) Socket() string { return r.socket }
+
 // Jobs are snapshots of the last 20 jobs, oldest first.
 func (r *Runner) Jobs() []*Job {
 	r.mu.Lock()

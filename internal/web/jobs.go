@@ -48,7 +48,7 @@ type jobView struct {
 func (s *Server) jobViewOf(j *run.Job) jobView {
 	href := "/jobs/" + strconv.Itoa(j.ID)
 	jv := jobView{ID: j.ID, Title: view.WebJobTitle + " " + strconv.Itoa(j.ID), Href: href, RunsLabel: view.WebRunsCommand,
-		Command: ui.SafeText("cairn " + view.QuoteArgv(j.Argv)), Empty: view.WebJobEmpty, Running: !j.Done}
+		Command: s.cairnLine(j.Argv), Empty: view.WebJobEmpty, Running: !j.Done}
 	for _, l := range j.Lines {
 		jv.Lines = append(jv.Lines, line(l))
 	}
@@ -107,4 +107,14 @@ func (s *Server) jobCancel(w http.ResponseWriter, r *http.Request) {
 		_ = s.d.Runner.CancelJob(j.ID)
 	}
 	http.Redirect(w, r, "/jobs/"+strconv.Itoa(j.ID), http.StatusSeeOther)
+}
+
+// cairnLine is argv as the shell line that does the same: with
+// --socket <name> when the server runs its commands on another tmux
+// server (the runner passes it as CAIRN_TMUX_SOCKET).
+func (s *Server) cairnLine(argv []string) string {
+	if s.d.Runner != nil && s.d.Runner.Socket() != "" {
+		argv = append([]string{"--socket", s.d.Runner.Socket()}, argv...)
+	}
+	return ui.SafeText("cairn " + view.QuoteArgv(argv))
 }

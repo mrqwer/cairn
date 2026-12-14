@@ -382,7 +382,7 @@ func (s *Server) uiPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	doc := uiPreviewDoc{ID: spec.ID, Label: line(pr.a.Label), Refuse: line(pr.refuse), Destroys: destructive[spec.ID]}
 	if pr.refuse == "" {
-		doc.Command = ui.SafeText("cairn " + view.QuoteArgv(pr.argv))
+		doc.Command = s.cairnLine(pr.argv)
 		s.issue(previewKey(spec.ID, p, pr.digest))
 		doc.Digest = pr.digest
 		if pr.undo {
@@ -392,7 +392,7 @@ func (s *Server) uiPreview(w http.ResponseWriter, r *http.Request) {
 		doc.Command = ui.SafeText(pr.a.Command())
 	}
 	if pr.a.Preview != nil && pr.out != nil {
-		doc.PreviewCmd = ui.SafeLine("cairn " + view.QuoteArgv(pr.a.Preview))
+		doc.PreviewCmd = ui.SafeLine(s.cairnLine(pr.a.Preview))
 		doc.Preview = pText(string(pr.out))
 	}
 	writeJSON(w, http.StatusOK, doc)
@@ -481,5 +481,5 @@ func (s *Server) uiAccounts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		Command  string      `json:"command"`
 		Accounts []uiAccount `json:"accounts"`
-	}{"cairn " + view.QuoteArgv(accountsArgv), as})
+	}{s.cairnLine(accountsArgv), as})
 }
