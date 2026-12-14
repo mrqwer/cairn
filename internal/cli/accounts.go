@@ -7,10 +7,12 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/internal/agents"
@@ -141,8 +143,96 @@ func newAccountsCmd() *cobra.Command {
 		Use:   "accounts",
 		Short: "Several logged-in accounts per AI tool: add, list, log in, remove",
 	}
-	cmd.AddCommand(newAccountsAddCmd(), newAccountsLsCmd(), newAccountsLoginCmd(), newAccountsRmCmd())
+	cmd.AddCommand(newAccountsAddCmd(), newAccountsLsCmd(), newAccountsLoginCmd(), newAccountsRmCmd(), newAccountsDefaultCmd())
 	return cmd
+}
+
+func newAccountsDefaultCmd() *cobra.Command {
+	var project string
+	cmd := &cobra.Command{
+		Use:   "default <tool> <name|main> [--project p]",
+		Short: "Set the account a tool launches on, in a project or (without --project) everywhere (undoable)",
+		Example: "  cairn account default claude work --project api\n" +
+			"  cairn account default codex main",
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, err := loadAgents()
+			if err != nil {
+				return err
+			}
+			a, err := e.accountTool(args[0])
+			if err != nil {
+				return err
+			}
+			name := args[1]
+			if err := e.checkAccount(a, name); err != nil {
+				return err
+			}
+			unlock, err := lockApply(cmd)
+			if err != nil {
+				return err
+			}
+			defer unlock()
+			var f fileEdit
+			summary := fmt.Sprintf("default account of %s: %s", a.Name, name)
+			if cmd.Flags().Changed("project") {
+				ws, err := loadWorkspace()
+				if err != nil {
+					return err
+				}
+				p, err := ws.RequireProject(project)
+				if err != nil {
+					return err
+				}
+				var warn string
+				f, warn, err = projectEdit(e.dirs, p.ID, func(raw *workspace.Project, before []byte) func(workspace.Project) ([]byte, bool) {
+					if raw.Agents.Account == nil {
+						raw.Agents.Account = map[string]string{}
+					}
+					raw.Agents.Account[a.Name] = name
+					return func(want workspace.Project) ([]byte, bool) {
+						return accept(setTableKeyText(string(before), "agents.account", a.Name, name), want)
+					}
+				})
+				if err != nil {
+					return err
+				}
+				if warn != "" {
+					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), warn)
+				}
+				summary += " in project " + p.ID
+			} else if f, err = configAccountEdit(filepath.Join(e.dirs.Config, "cairn.toml"), a.Name, name); err != nil {
+				return err
+			}
+			if err := commitEdits(e.dirs, "accounts.default", summary, []fileEdit{f}); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), summary)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&project, "project", "", "set it in this project's file (default: cairn.toml, every project)")
+	return cmd
+}
+
+// configAccountEdit sets [agents.account] tool = name in the user's
+// cairn.toml (created when missing), keeping every other line.
+func configAccountEdit(path, tool, name string) (fileEdit, error) {
+	before, err := wsRoot.ReadFile(path)
+	existed := err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fileEdit{}, err
+	}
+	after := setTableKeyText(string(before), "agents.account", tool, name)
+	var got struct {
+		Agents struct {
+			Account map[string]string `toml:"account"`
+		} `toml:"agents"`
+	}
+	if err := toml.Unmarshal([]byte(after), &got); err != nil || got.Agents.Account[tool] != name {
+		return fileEdit{}, fmt.Errorf("%s: cannot set [agents.account] %s in place (is it written another way?); edit it by hand", path, tool)
+	}
+	return fileEdit{path: path, before: before, beforeExists: existed, after: []byte(after), afterExists: true, perm: 0o644}, nil
 }
 
 func newAccountsAddCmd() *cobra.Command {
@@ -246,8 +336,41 @@ func (e *agentsEnv) runningOn(tool string) (map[string]int, error) {
 	return n, nil
 }
 
+// accountJSON is one account in cairn account ls --json.
+type accountJSON struct {
+	Tool     string `json:"tool"`
+	Name     string `json:"name"`
+	LoggedIn bool   `json:"logged_in"`
+	Running  int    `json:"running"`
+	Dir      string `json:"dir"`
+	// Default: cairn.toml's [agents.account] names it (main when it names
+	// none); Projects: the projects launching on it unless told otherwise.
+	Default  bool     `json:"default"`
+	Projects []string `json:"projects"`
+}
+
+// accountDefaults is the account each tool launches on: in cairn.toml, and
+// per project (its own [agents.account], else cairn.toml's, else main).
+func accountDefaults(tool string) (global string, byProject map[string]string) {
+	global = account.Main
+	if cfg, _, err := loadConfig(); err == nil && cfg.Agents.Account[tool] != "" {
+		global = cfg.Agents.Account[tool]
+	}
+	byProject = map[string]string{}
+	if ws, err := loadWorkspace(); err == nil {
+		for _, p := range ws.Projects {
+			byProject[p.ID] = global
+			if n := p.Agents.Account[tool]; n != "" {
+				byProject[p.ID] = n
+			}
+		}
+	}
+	return global, byProject
+}
+
 func newAccountsLsCmd() *cobra.Command {
 	var tool string
+	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "ls [--tool T]",
 		Short: "List accounts: logged in, conversations running on each, directory (links are refreshed)",
@@ -273,19 +396,14 @@ func newAccountsLsCmd() *cobra.Command {
 				}
 			}
 			sort.Strings(tools)
-			out := cmd.OutOrStdout()
-			st, styled := styleFor(out)
-			head := fmt.Sprintf("%s %s %s %s %s", ui.Pad("TOOL", 8), ui.Pad("NAME", 16), ui.Pad("LOGGED-IN", 9), ui.Pad("RUNNING", 7), "DIR")
-			if styled {
-				head = st.Dim(head)
-			}
-			_, _ = fmt.Fprintln(out, head)
+			rows := []accountJSON{}
 			for _, t := range tools {
 				a := e.adapters[t]
 				running, err := e.runningOn(t)
 				if err != nil {
 					return err
 				}
+				global, byProject := accountDefaults(t)
 				for _, name := range append([]string{account.Main}, r[t]...) {
 					dir := account.Path(a, e.dirs, name)
 					if name != account.Main {
@@ -293,18 +411,40 @@ func newAccountsLsCmd() *cobra.Command {
 							_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: account %s of %s: %v\n", name, t, err)
 						}
 					}
-					in := "no"
-					if account.LoggedIn(a, dir) {
-						in = "yes"
+					row := accountJSON{Tool: t, Name: name, LoggedIn: account.LoggedIn(a, dir), Running: running[name], Dir: dir,
+						Default: global == name, Projects: []string{}}
+					for p, n := range byProject {
+						if n == name {
+							row.Projects = append(row.Projects, p)
+						}
 					}
-					_, _ = fmt.Fprintf(out, "%s %s %s %s %s\n", ui.Pad(t, 8), ui.Pad(name, 16), ui.Pad(in, 9),
-						ui.Pad(fmt.Sprint(running[name]), 7), ui.SafeLine(dir))
+					sort.Strings(row.Projects)
+					rows = append(rows, row)
 				}
+			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				return writeJSON(out, rows)
+			}
+			st, styled := styleFor(out)
+			head := fmt.Sprintf("%s %s %s %s %s", ui.Pad("TOOL", 8), ui.Pad("NAME", 16), ui.Pad("LOGGED-IN", 9), ui.Pad("RUNNING", 7), "DIR")
+			if styled {
+				head = st.Dim(head)
+			}
+			_, _ = fmt.Fprintln(out, head)
+			for _, row := range rows {
+				in := "no"
+				if row.LoggedIn {
+					in = "yes"
+				}
+				_, _ = fmt.Fprintf(out, "%s %s %s %s %s\n", ui.Pad(row.Tool, 8), ui.Pad(row.Name, 16), ui.Pad(in, 9),
+					ui.Pad(fmt.Sprint(row.Running), 7), ui.SafeLine(row.Dir))
 			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&tool, "tool", "", "only this tool")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output (with the projects launching on each account)")
 	return cmd
 }
 

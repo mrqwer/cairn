@@ -327,6 +327,7 @@ func jsonCases() []jsonCase {
 		{name: "host_disk-clean", args: []string{"host", "disk-clean", "--json"}, setup: jsonDiskStubs},
 		{name: "host_backup_run", args: []string{"host", "backup", "run", "--json"}},
 		{name: "wip_ls", args: []string{"wip", "ls", "--all", "--json"}},
+		{name: "account_ls", args: []string{"account", "ls", "--json"}},
 		{name: "project_ls", args: []string{"project", "ls", "--all", "--json"}},
 		{name: "project_which", args: []string{"project", "which", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()

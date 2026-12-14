@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -445,43 +446,48 @@ func newAgentsProfileDefaultCmd() *cobra.Command {
 }
 
 // setDefaultProfileText sets (or, with name "", removes) default_profile in
-// the [agents] table of a project file's text, leaving every other line as
-// it is; [agents] is added at the end when missing. name is a validated
-// profile name, so it needs no escaping.
+// the [agents] table of a project file's text.
 func setDefaultProfileText(text, name string) string {
+	return setTableKeyText(text, "agents", "default_profile", name)
+}
+
+// setTableKeyText sets key = "value" (or, with value "", removes the key)
+// in [table] of a TOML text, leaving every other line as it is; the table
+// is added at the end when missing. key is a bare key.
+func setTableKeyText(text, table, key, value string) string {
 	lines := strings.SplitAfter(text, "\n")
 	header, set := -1, -1
 	in := false
 	for i, l := range lines {
 		t := strings.TrimSpace(l)
 		if strings.HasPrefix(t, "[") {
-			rest, isAgents := strings.CutPrefix(t, "[agents]")
-			in = isAgents && (rest == "" || strings.HasPrefix(strings.TrimSpace(rest), "#"))
+			rest, isTable := strings.CutPrefix(t, "["+table+"]")
+			in = isTable && (rest == "" || strings.HasPrefix(strings.TrimSpace(rest), "#"))
 			if in {
 				header = i
 			}
 			continue
 		}
 		if in && set < 0 {
-			if k, _, ok := strings.Cut(t, "="); ok && strings.TrimSpace(k) == "default_profile" {
+			if k, _, ok := strings.Cut(t, "="); ok && strings.Trim(strings.TrimSpace(k), `"'`) == key {
 				set = i
 			}
 		}
 	}
-	line := `default_profile = "` + name + `"` + "\n"
+	line := key + " = " + strconv.Quote(value) + "\n"
 	switch {
-	case set >= 0 && name == "":
+	case set >= 0 && value == "":
 		lines = append(lines[:set], lines[set+1:]...)
 	case set >= 0:
 		lines[set] = line
-	case name == "":
+	case value == "":
 	case header >= 0:
 		lines = append(lines[:header+1], append([]string{line}, lines[header+1:]...)...)
 	default:
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			lines = append(lines, "\n")
 		}
-		lines = append(lines, "\n[agents]\n", line)
+		lines = append(lines, "\n["+table+"]\n", line)
 	}
 	return strings.Join(lines, "")
 }

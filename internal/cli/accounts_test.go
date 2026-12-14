@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -480,5 +481,55 @@ func TestAgentsDoctorChecksAccounts(t *testing.T) {
 	mustRun(t, "", "undo")
 	if out := mustRun(t, "", "account", "add", "fake", "work2", "--no-login"); !strings.Contains(out, "reusing the existing directory") {
 		t.Fatalf("add over a leftover dir:\n%s", out)
+	}
+}
+
+// account default edits [agents.account] in place (comments kept), one
+// undoable event each; ls --json reports who launches on which account.
+func TestAccountsDefaultAndLsJSON(t *testing.T) {
+	dir, _ := accountsTestEnv(t)
+	mustRun(t, "", "account", "add", "fake", "work", "--no-login")
+	cfg := filepath.Join(dir, "config/cairn/cairn.toml")
+	if err := os.WriteFile(cfg, []byte("# mine\n[agents]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pf := projectPath(t, "demo")
+	if err := os.WriteFile(pf, []byte(readFile(t, pf)+"# keep me\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := len(historyEvents(t))
+	for _, args := range [][]string{{"fake", "nope"}, {"nope", "work"}, {"fake", "work", "--project", "ghost"}} {
+		if out, err := runHost(t, "", append([]string{"account", "default"}, args...)...); err == nil {
+			t.Errorf("default %v accepted:\n%s", args, out)
+		}
+	}
+	if n := len(historyEvents(t)); n != before {
+		t.Fatalf("refusals recorded %d events", n-before)
+	}
+
+	mustRun(t, "", "account", "default", "fake", "work")
+	if got := readFile(t, cfg); got != "# mine\n[agents]\n\n[agents.account]\nfake = \"work\"\n" {
+		t.Fatalf("cairn.toml:\n%s", got)
+	}
+	mustRun(t, "", "account", "default", "fake", "main", "--project", "demo")
+	if got := readFile(t, pf); !strings.Contains(got, "# keep me\n") || !strings.Contains(got, "[agents.account]\nfake = \"main\"\n") {
+		t.Fatalf("project file:\n%s", got)
+	}
+	if evs := historyEvents(t); len(evs) != before+2 || evs[0].Kind != "accounts.default" || evs[1].Kind != "accounts.default" {
+		t.Fatalf("history %+v", evs)
+	}
+
+	var rows []accountJSON
+	if err := json.Unmarshal([]byte(mustRun(t, "", "account", "ls", "--tool", "fake", "--json")), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].Name != "main" || !rows[0].LoggedIn || rows[0].Default || strings.Join(rows[0].Projects, ",") != "demo" ||
+		rows[1].Name != "work" || rows[1].LoggedIn || !rows[1].Default || len(rows[1].Projects) != 0 || rows[1].Running != 0 {
+		t.Fatalf("ls --json %+v", rows)
+	}
+
+	mustRun(t, "", "undo")
+	if got := readFile(t, pf); strings.Contains(got, "agents.account") || !strings.Contains(got, "# keep me\n") {
+		t.Fatalf("undo left:\n%s", got)
 	}
 }
