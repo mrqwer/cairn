@@ -169,17 +169,21 @@ func Desired(p workspace.Project, size layout.Size, rootExists func(string) bool
 	return d
 }
 
-// ShellFallback wraps argv so that the pane runs $SHELL (else /bin/sh) in
-// the same directory once the program exits. The program runs as a job
-// (set -m) so it owns the terminal: Ctrl-C reaches only it and tmux shows
-// it as the pane's current command. A single element is a shell string,
-// as tmux takes it; more run as an argv, never re-parsed.
+// ShellFallback wraps argv so that the pane runs $SHELL (/bin/sh when it
+// is not an executable file) in the same directory once the program ends.
+// The exec runs from an EXIT trap, so it happens however the program ended:
+// a bash-as-sh aborts the rest of a script whose foreground job died of
+// SIGINT (Ctrl-C). The program runs as a job (set -m) so it owns the
+// terminal: Ctrl-C reaches only it and tmux shows it as the pane's current
+// command. A single element is a shell string, run by /bin/sh (eval) where
+// tmux would use default-shell; more run as an argv, never re-parsed.
 func ShellFallback(argv []string) []string {
 	run := `"$@"`
 	if len(argv) == 1 {
 		run = `eval "$1"`
 	}
-	return append([]string{"/bin/sh", "-c", "set -m; " + run + `; exec "${SHELL:-/bin/sh}"`, "sh"}, argv...)
+	const shell = `trap '[ -f "${SHELL:-}" ] && [ -x "$SHELL" ] || SHELL=/bin/sh; exec "$SHELL"' EXIT; set -m; `
+	return append([]string{"/bin/sh", "-c", shell + run, "sh"}, argv...)
 }
 
 // dirExists reports whether path is an existing directory.

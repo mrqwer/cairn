@@ -1,8 +1,10 @@
 package reconcile
 
 import (
-	"slices"
 	"fmt"
+	"os"
+	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -460,6 +462,37 @@ func TestDesiredShellFallback(t *testing.T) {
 		if !dp.Spec.RemainOnExit || dp.Spec.Argv[0] == "/bin/sh" {
 			t.Errorf("pane %s must keep its argv and remain on exit: %+v", dp.Key, dp.Spec)
 		}
+	}
+}
+
+// The fallback shell is $SHELL when it is an executable file, else
+// /bin/sh; it starts however the program ended.
+func TestShellFallbackShellChoice(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh")
+	}
+	for _, c := range []struct {
+		name, shell string
+		argv        []string
+	}{
+		{"missing shell", "/nonexistent/sh", []string{"true"}},
+		{"directory as shell", "/", []string{"true"}},
+		{"unset shell", "", []string{"sh", "-c", "exit 3"}},
+		{"single string with exit", "/nonexistent/sh", []string{"exit 4"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			argv := ShellFallback(c.argv)
+			cmd := exec.Command(argv[0], argv[1:]...)
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+			if c.shell != "" {
+				cmd.Env = append(cmd.Env, "SHELL="+c.shell)
+			}
+			cmd.Stdin = strings.NewReader("echo fallback-ran\n")
+			out, err := cmd.CombinedOutput()
+			if err != nil || !strings.Contains(string(out), "fallback-ran") {
+				t.Fatalf("err %v, output %q", err, out)
+			}
+		})
 	}
 }
 

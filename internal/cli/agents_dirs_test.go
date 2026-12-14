@@ -69,8 +69,11 @@ func TestProjectOfDirUsesDirs(t *testing.T) {
 	ws := &wsState{Projects: []workspace.Project{
 		{ID: "api", Root: "/w/api", Dirs: []string{"/w/front"}},
 		{ID: "tools", Root: "/w/tools", Dirs: []string{"/w/api/tools"}},
+		// "a" sorts first and lists zed's root as a dir: the root wins.
+		{ID: "a", Root: "/w/a", Dirs: []string{"/w/zed"}},
+		{ID: "zed", Root: "/w/zed"},
 	}}
-	for dir, want := range map[string]string{"/w/front/src": "api", "/w/api/x": "api", "/w/api/tools/y": "tools", "/w/frontx": ""} {
+	for dir, want := range map[string]string{"/w/zed/x": "zed", "/w/front/src": "api", "/w/api/x": "api", "/w/api/tools/y": "tools", "/w/frontx": ""} {
 		p, ok := projectOfDir(ws, dir)
 		if (want != "") != ok || p.ID != want {
 			t.Errorf("%s: %q %v, want %q", dir, p.ID, ok, want)

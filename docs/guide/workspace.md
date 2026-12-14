@@ -53,7 +53,9 @@ dir does not stop loading; `cairn doctor workspace` warns about it. With dirs:
   tool with the adapter's `add_dir` (`--add-dir <dir>` for claude, codex and agy); a missing one is left
   out with a note;
 - a directory inside a dir belongs to the project: `agents import`, `agents resume --cwd`, `project which`,
-  `task new` and the knowledge scope. When roots and dirs of several projects nest, the deepest wins;
+  `task new` and the knowledge scope. When roots and dirs of several projects nest, the deepest wins, and at
+  equal depth a project's root beats another project's dir. Paths are compared as written (a symlinked dir
+  is matched by the path in the config, except in `project which`, which resolves symlinks);
 - `cairn project ls` (and `--json`, `dirs`) and the project details in `cairn ui` / `cairn web` list them;
 - the WIP snapshots look for repositories in them as in project roots.
 
@@ -93,4 +95,4 @@ drift from config (`cairn apply` fixes it; clashes need `cairn plan` and a manua
 | What does `apply --prune` kill? | Managed windows and panes that left the config, and only when they are idle shells. Busy panes, hand-made windows and other sessions are kept. It asks first; `--yes` skips the question. |
 | A root directory is gone? | `cairn doctor workspace` warns. Fix the path with `cairn project edit <id>`, or `cairn project archive <id>`. |
 | A project spans several directories? | Keep one `root` and list the others in `dirs`. |
-| An editor pane after the editor quits? | A pane with `run` and the default restart `never` (shell, editor, command) continues with your `$SHELL` in the same directory, as if you had typed the command in a shell. Only service panes, agent panes and panes with a restart policy keep a dead pane (remain-on-exit) for `apply` to restart or report. |
+| An editor pane after the editor quits? | A pane with `run` and the default restart `never` (shell, editor, command) continues with your `$SHELL` (`/bin/sh` when `$SHELL` is not an executable file) in the same directory, as if you had typed the command in a shell, also after Ctrl-C. When you exit that shell the pane closes and the next `apply` creates it again with its program. Only service panes, agent panes and panes with a restart policy keep a dead pane (remain-on-exit) for `apply` to restart or report. A single-string `run` (`run = ["npm run dev"]`) is run by `/bin/sh`, not tmux's default-shell, so write it in POSIX sh. Ctrl-Z in such a program leaves it stopped in the background while the shell starts (that shell cannot `fg` it); quit the program instead. Panes created before this behaviour keep the old one (a dead pane on quit) until they are created again, for example by `cairn up` after a reboot. |
