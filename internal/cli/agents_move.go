@@ -70,8 +70,8 @@ func newAgentsMoveCmd() *cobra.Command {
 			if err := commitEdits(e.dirs, "agents.move", summary, edits); err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), strings.Join(moved, "\n"))
-			return nil
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), strings.Join(moved, "\n"))
+			return err
 		},
 	}
 	cmd.Flags().StringVar(&project, "project", "", "project id, or none to clear")
