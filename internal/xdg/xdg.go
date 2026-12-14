@@ -4,7 +4,11 @@ package xdg
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"strconv"
+	"syscall"
 )
 
 const app = "cairn"
@@ -16,8 +20,10 @@ type Dirs struct {
 }
 
 // Resolve computes Dirs using getenv. Relative XDG_* values are ignored
-// per the XDG Base Directory spec; XDG_RUNTIME_DIR has no default and must
-// be set and absolute.
+// per the XDG Base Directory spec. Without an absolute XDG_RUNTIME_DIR
+// (macOS, ssh without a login session, env -i) the runtime dir is
+// $TMPDIR/cairn-$UID (else /tmp/cairn-$UID): created 0700, and refused when
+// it is a symlink, not a directory or owned by another user.
 func Resolve(getenv func(string) string) (Dirs, error) {
 	home := getenv("HOME")
 	if home == "" || !filepath.IsAbs(home) {
@@ -29,9 +35,12 @@ func Resolve(getenv func(string) string) (Dirs, error) {
 		}
 		return filepath.Join(home, def, app)
 	}
-	rt := getenv("XDG_RUNTIME_DIR")
-	if !filepath.IsAbs(rt) {
-		return Dirs{}, fmt.Errorf("xdg: XDG_RUNTIME_DIR must be set to an absolute path, got %q", rt)
+	runtime := filepath.Join(getenv("XDG_RUNTIME_DIR"), app)
+	if !filepath.IsAbs(getenv("XDG_RUNTIME_DIR")) {
+		runtime = filepath.Join(fallbackBase(getenv), app+"-"+strconv.Itoa(os.Getuid()))
+		if err := privateDir(runtime); err != nil {
+			return Dirs{}, err
+		}
 	}
 	return Dirs{
 		Home:    home,
@@ -39,6 +48,39 @@ func Resolve(getenv func(string) string) (Dirs, error) {
 		State:   base("XDG_STATE_HOME", ".local/state"),
 		Data:    base("XDG_DATA_HOME", ".local/share"),
 		Cache:   base("XDG_CACHE_HOME", ".cache"),
-		Runtime: filepath.Join(rt, app),
+		Runtime: runtime,
 	}, nil
+}
+
+// fallbackBase is $TMPDIR when absolute, else /tmp.
+func fallbackBase(getenv func(string) string) string {
+	if t := getenv("TMPDIR"); filepath.IsAbs(t) {
+		return t
+	}
+	return "/tmp"
+}
+
+// privateDir makes dir a directory only this user can enter: created 0700
+// when missing, tightened to 0700 when this user owns it, refused when it
+// is a symlink, not a directory or another user's (a shared /tmp).
+func privateDir(dir string) error {
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("xdg: runtime dir: %w", err)
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("xdg: runtime dir: %w", err)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("xdg: runtime dir %s is not a directory (a symlink or a file); remove it or set XDG_RUNTIME_DIR", dir)
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("xdg: runtime dir %s belongs to another user; remove it or set XDG_RUNTIME_DIR", dir)
+	}
+	if fi.Mode().Perm() != 0o700 {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return fmt.Errorf("xdg: runtime dir: %w", err)
+		}
+	}
+	return nil
 }

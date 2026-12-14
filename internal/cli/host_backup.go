@@ -25,6 +25,7 @@ import (
 	"github.com/mrqwer/cairn/internal/host/disk"
 	"github.com/mrqwer/cairn/internal/host/units"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -462,17 +463,17 @@ func readPasswordTTY(prompt string) ([]byte, error) {
 	}
 	defer func() { _ = tty.Close() }()
 	fd := int(tty.Fd())
-	old, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	old, err := unix.IoctlGetTermios(fd, term.IoctlGetTermios)
 	if err != nil {
 		return nil, fmt.Errorf("no terminal to ask the password on: %w", err)
 	}
 	noEcho := *old
 	noEcho.Lflag &^= unix.ECHO
 	noEcho.Lflag |= unix.ICANON | unix.ISIG
-	if err := unix.IoctlSetTermios(fd, unix.TCSETS, &noEcho); err != nil {
+	if err := unix.IoctlSetTermios(fd, term.IoctlSetTermios, &noEcho); err != nil {
 		return nil, err
 	}
-	defer func() { _ = unix.IoctlSetTermios(fd, unix.TCSETS, old) }()
+	defer func() { _ = unix.IoctlSetTermios(fd, term.IoctlSetTermios, old) }()
 	if _, err := tty.WriteString(prompt); err != nil {
 		return nil, err
 	}

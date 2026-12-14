@@ -89,7 +89,7 @@ would cross the network in clear.
 ## Security, in short
 
 1. It listens on loopback only, with a new random token per launch, kept in a 0600 file
-   (`$XDG_RUNTIME_DIR/cairn/web.json`); without the token you get "Open the URL printed by cairn web --url".
+   (`$XDG_RUNTIME_DIR/cairn/web.json`, else `$TMPDIR/cairn-<uid>/web.json`); without the token you get "Open the URL printed by cairn web --url".
 2. Other websites in your browser cannot use it: the Host header must be its own address, and
    every action needs its own origin and a CSRF field; pages cannot be framed.
 3. Everything shown comes from data as text: escaped in HTML, stripped of terminal escapes in the

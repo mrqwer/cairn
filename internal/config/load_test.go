@@ -620,3 +620,26 @@ func TestAgentAccountKeys(t *testing.T) {
 		t.Fatal("a nested account table must be an error")
 	}
 }
+
+func TestModuleKeys(t *testing.T) {
+	cfg := loadUser(t, "[modules]\nhost = true\nnotes = false\n")
+	if on, set := cfg.Modules["host"]; !on || !set {
+		t.Fatalf("modules %v", cfg.Modules)
+	}
+	if on, set := cfg.Modules["notes"]; on || !set {
+		t.Fatalf("modules %v", cfg.Modules)
+	}
+	if _, set := cfg.Modules["nvim"]; set {
+		t.Fatalf("an unset module must stay unset: %v", cfg.Modules)
+	}
+	if d, err := config.Defaults(); err != nil || len(d.Modules) != 0 {
+		t.Fatalf("defaults set modules: %v %v", d.Modules, err)
+	}
+	root := fsx.Root{Dir: t.TempDir()}
+	for _, body := range []string{"[modules]\nfoo = true\n", "[modules]\nhost = \"yes\"\n", "[modules.host]\nx = true\n"} {
+		write(t, root, filepath.Join(testDirs.Config, "cairn.toml"), body)
+		if _, _, err := config.Load(root, testDirs, env(nil)); err == nil {
+			t.Fatalf("%q must be an error", body)
+		}
+	}
+}

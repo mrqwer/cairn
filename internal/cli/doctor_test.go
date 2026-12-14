@@ -164,10 +164,17 @@ func TestDoctorWorkspaceIsReadOnly(t *testing.T) {
 	}
 }
 
+// TestDoctorWorkspaceMissingTmuxIsCrit: a missing tmux is critical once a
+// project needs it; before that every read works without it.
 func TestDoctorWorkspaceMissingTmuxIsCrit(t *testing.T) {
-	wsTestEnv(t)
+	dir, _ := wsTestEnv(t)
 	stubWorkspaceEnv(t, &roRunner{})
 	out, err := runDoctor(t, "doctor", "workspace", "--all")
+	if err != nil || !strings.Contains(out, "skip  tmux available") || strings.Contains(out, "tmux user service") {
+		t.Fatalf("no project: err=%v\n%s", err, out)
+	}
+	addProject(t, "api", dir)
+	out, err = runDoctor(t, "doctor", "workspace", "--all")
 	var ee *ExitError
 	if !errors.As(err, &ee) || ee.Code != 2 || !strings.Contains(out, "CRIT  tmux available") {
 		t.Fatalf("err=%v\n%s", err, out)

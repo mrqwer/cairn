@@ -238,10 +238,11 @@ func PaletteLabel(a Action, object string) string {
 }
 
 // PaletteAction is an action the palette offers on every view, with the
-// object its label names.
+// object its label names and the optional module it belongs to ("" core).
 type PaletteAction struct {
 	Action
 	Object string
+	Module string
 }
 
 // GlobalActions are the palette's actions that need no selection: add a
@@ -249,11 +250,11 @@ type PaletteAction struct {
 // and the host settings, adopt agent config made by hand.
 func GlobalActions() []PaletteAction {
 	return []PaletteAction{
-		{AddProjectAction(), ""},
-		{upAction(), ""},
-		{newTaskAction(), ""},
-		{configApplyAction(""), "agent config"},
-		{configAdoptAction(), "agent config"},
-		{hostApplyAction(), "host settings"},
+		{AddProjectAction(), "", ""},
+		{upAction(), "", ""},
+		{newTaskAction(), "", ""},
+		{configApplyAction(""), "agent config", "hub"},
+		{configAdoptAction(), "agent config", "hub"},
+		{hostApplyAction(), "host settings", "host"},
 	}
 }

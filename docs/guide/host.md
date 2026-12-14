@@ -1,6 +1,7 @@
 # Host guide: disk, backups, WIP snapshots
 
-The `host` module is optional. Besides sleep and hibernation, it keeps the disk from filling up,
+The `host` module is optional (on once you apply it, or with `[modules] host = true`; see
+[modules.md](modules.md)). Besides sleep and hibernation, it keeps the disk from filling up,
 backs up the directories you choose, and snapshots uncommitted work in your git repositories.
 Nothing happens until you apply, and every change is a file cairn marks as its own.
 

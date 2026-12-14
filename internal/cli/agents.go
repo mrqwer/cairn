@@ -30,6 +30,7 @@ import (
 	"github.com/mrqwer/cairn/internal/reconcile"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
@@ -140,12 +141,12 @@ func takeTerminal(in *os.File) {
 // settings, the main screen and a visible cursor (a stopped full-screen
 // tool may leave them changed). Nothing when in is not a terminal.
 func saveTerminal(in, out *os.File) func() {
-	old, err := unix.IoctlGetTermios(int(in.Fd()), unix.TCGETS)
+	old, err := unix.IoctlGetTermios(int(in.Fd()), term.IoctlGetTermios)
 	if err != nil {
 		return func() {}
 	}
 	return func() {
-		_ = unix.IoctlSetTermios(int(in.Fd()), unix.TCSETS, old)
+		_ = unix.IoctlSetTermios(int(in.Fd()), term.IoctlSetTermios, old)
 		if isTerminal(out) {
 			_, _ = out.WriteString("\x1b[?1049l\x1b[?25h")
 		}
@@ -1598,17 +1599,17 @@ func rawKeys(in io.Reader) func() (restore func()) {
 	}
 	return func() func() {
 		fd := int(f.Fd())
-		old, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+		old, err := unix.IoctlGetTermios(fd, term.IoctlGetTermios)
 		if err != nil {
 			return func() {}
 		}
 		raw := *old
 		raw.Lflag &^= unix.ICANON | unix.ECHO
 		raw.Cc[unix.VMIN], raw.Cc[unix.VTIME] = 1, 0
-		if unix.IoctlSetTermios(fd, unix.TCSETS, &raw) != nil {
+		if unix.IoctlSetTermios(fd, term.IoctlSetTermios, &raw) != nil {
 			return func() {}
 		}
-		return func() { _ = unix.IoctlSetTermios(fd, unix.TCSETS, old) }
+		return func() { _ = unix.IoctlSetTermios(fd, term.IoctlSetTermios, old) }
 	}
 }
 

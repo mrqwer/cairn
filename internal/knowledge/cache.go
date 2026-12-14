@@ -240,7 +240,7 @@ func (s Store) touchAndPrune() {
 
 func statOf(info fs.FileInfo) (ctimeNS int64, ino uint64) {
 	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		return st.Ctim.Nano(), st.Ino
+		return ctimeOf(st), st.Ino
 	}
 	return 0, 0
 }

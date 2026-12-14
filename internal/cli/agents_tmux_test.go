@@ -13,6 +13,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/agents/testtool"
 	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/internal/modules"
 )
 
 // TestMain lets the test binary act as cairn itself when an agent pane in a
@@ -35,6 +36,9 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	// Every module is on, as before modules existed; modules_test.go
+	// turns detection on where it tests it.
+	moduleSet = func() modules.Set { return nil }
 	// No test ever reaches a real tmux client (the owner's terminal).
 	handoffTmux = func(string) handoffClient { return &fakeHandoff{} }
 	// Agent probes must never run a real tool: only fake tools, which

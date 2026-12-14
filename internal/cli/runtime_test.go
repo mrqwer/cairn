@@ -345,7 +345,7 @@ func TestMissingTmuxBinary(t *testing.T) {
 	newDriver = realDriver
 	addProject(t, "demo", dir)
 	t.Setenv("PATH", t.TempDir())
-	for _, args := range [][]string{{"plan"}, {"apply", "--yes"}, {"up"}, {"open", "demo"}, {"status"}} {
+	for _, args := range [][]string{{"plan"}, {"apply", "--yes"}, {"up"}, {"open", "demo"}} {
 		out, err := runHost(t, "", args...)
 		if err == nil || !strings.Contains(err.Error(), "tmux not found in PATH") {
 			t.Fatalf("%v: %v\n%s", args, err, out)
@@ -354,6 +354,10 @@ func TestMissingTmuxBinary(t *testing.T) {
 	out := mustRun(t, "", "project", "ls")
 	if !strings.Contains(out, "demo") || !strings.Contains(out, "?") {
 		t.Fatalf("project ls without tmux:\n%s", out)
+	}
+	// status only reads: without tmux every project is stopped.
+	if out := mustRun(t, "", "status"); !strings.Contains(out, "demo") || !strings.Contains(out, "stopped") {
+		t.Fatalf("status without tmux:\n%s", out)
 	}
 }
 

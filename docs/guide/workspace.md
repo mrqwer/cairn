@@ -1,6 +1,7 @@
 # Workspace guide
 
-Needs tmux 3.2 or newer. Check with `cairn doctor workspace`.
+Project windows need tmux 3.2 or newer (reading works without it, see [modules.md](modules.md)).
+Check with `cairn doctor workspace`.
 
 ## Quickstart (1 minute)
 
@@ -114,8 +115,8 @@ for the entry whose `tmux_session` is the project's session (else whose `id` is 
 `cairn open <project> --note` opens it in `$VISUAL`/`$EDITOR`: in a tmux popup inside tmux, here on a
 terminal, and from `cairn web` (no terminal) in a new window of the tmux client you used last.
 `cairn doctor workspace` warns when the registry and cairn disagree (a registry project cairn does not
-have, another tmux session, another primary repository) and names the fix. cairn never edits the
-registry.
+have, another tmux session, another primary repository) and names the fix; a plain `cairn doctor` does
+so while the `notes` module is on ([modules.md](modules.md)). cairn never edits the registry.
 
 ## Undo
 
@@ -142,6 +143,8 @@ Without the last two, a later `cairn sync` on the default server creates `demo` 
 
 `cairn doctor workspace` is read-only. It checks the tmux version, config files, project roots,
 drift from config (`cairn sync` fixes it; clashes need `cairn sync --plan` and a manual fix; windows and panes made by hand need `cairn project import <project> --print`) and the optional service.
+Until a project is active, a missing tmux is skipped (nothing needs it yet) and the service advice is
+not shown.
 
 ## Playbook
 

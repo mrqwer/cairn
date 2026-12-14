@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/view/run"
 )
@@ -42,6 +43,9 @@ type Options struct {
 	// Edit opens path in the user's editor with the terminal handed over
 	// (N: the DevLog note); nil is the $VISUAL / $EDITOR of the process.
 	Edit func(path string, tty *os.File) error
+	// Modules are the optional modules: the palette leaves out the
+	// entries of those that are off. nil shows every module.
+	Modules modules.Set
 }
 
 // LoadReq is one screen load the event loop runs: view.Load of Screen

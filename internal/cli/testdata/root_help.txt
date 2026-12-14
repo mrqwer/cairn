@@ -1,4 +1,4 @@
-cairn: declarative host and tooling management
+cairn: every AI agent conversation and project, in a terminal UI and a browser
 
 Usage:
   cairn [command]
@@ -9,7 +9,7 @@ Daily:
   web         Serve the dashboard on a loopback port; --url prints the running server's URL
   status      Show the live state of every active project and agent conversation
   undo        Undo a config change (the latest one by default)
-  doctor      Show what is wrong (host, workspace, agents, knowledge, confighub, nvim); --all: every check
+  doctor      Show what is wrong (core checks, and modules that are on); --all: every check
 
 Nouns:
   agent       AI agent conversations: list, start, open, name, move, mark, archive, clean

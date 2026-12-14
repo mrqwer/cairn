@@ -18,7 +18,13 @@ type Config struct {
 	Knowledge Knowledge `toml:"knowledge"`
 	Confighub Confighub `toml:"confighub"`
 	UI        UI        `toml:"ui"`
+	// Modules turns an optional module on (true) or off (false); an unset
+	// one is on only when its own state exists (internal/modules).
+	Modules map[string]bool `toml:"modules"`
 }
+
+// ModuleNames are the optional modules ([modules] keys).
+var ModuleNames = []string{"host", "notes", "hub", "knowledge", "servers", "nvim"}
 
 // UI configures the terminal UI and the web dashboard.
 type UI struct {
