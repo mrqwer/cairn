@@ -206,7 +206,9 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 		hp := HomeProject{ID: ui.SafeLine(p.ID), Root: ui.SafeLine(p.Root), Running: running}
 		live := map[string]bool{}
 		for _, win := range s.Windows {
-			live[win.Key] = true
+			// The window marker is "<project>/<window>"; the config's key
+			// is the window part.
+			live[strings.TrimPrefix(win.Key, p.ID+"/")] = true
 		}
 		for _, win := range p.Windows {
 			if strings.HasPrefix(win.Key, workspace.ConvWindowPrefix) {

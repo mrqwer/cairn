@@ -215,3 +215,14 @@ func TestHomeLeavesOutAgentWindows(t *testing.T) {
 		}
 	}
 }
+
+// TestHomeLiveWindowsByMarker: tmux marks a window "<project>/<window>";
+// the home counts it as the config's window live.
+func TestHomeLiveWindowsByMarker(t *testing.T) {
+	f := homeFake()
+	f.WS.Snap.Sessions[0].Windows = []tmux.Window{{Key: "api/code"}, {Key: "api/run"}}
+	h := view.BuildHome(&f.WS, nil)
+	if p := h.Projects[0]; p.Live != 2 || !p.Windows[0].Live || !p.Windows[1].Live {
+		t.Fatalf("live %d %+v", p.Live, p.Windows)
+	}
+}
