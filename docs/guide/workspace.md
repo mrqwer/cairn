@@ -60,8 +60,12 @@ show the project as "N made by hand" with a "Made by hand in a managed session" 
 Each agent conversation of a project has a window of its own, `✻ <name>`, after the configured
 windows (key `agent-<id>` in the project file, written by `cairn agents new`/`resume`/`fork`, removed
 by `archive`/`rm`). They are the agents layer's: `plan` never lists one as made by hand or not in the
-config, and `apply --prune` never closes one. A window with key `agents` (from older configs) still
-works; new conversations do not go there. See the [agents guide](agents.md#conversations-in-panes).
+config, and `apply --prune` never closes one; one left without a binding (an undone `new`) gets a
+`note-conv-window` line naming it. The `agent-` key prefix is reserved for them (a config error in a
+window of your own). A window with key `agents` (from older configs) still works; new conversations do
+not go there, and `cairn agents migrate-windows` moves its conversations out. Inside tmux,
+`cairn agents new` applies the project before it switches to the new window. See the
+[agents guide](agents.md#conversations-in-panes).
 
 ## Change the layout
 

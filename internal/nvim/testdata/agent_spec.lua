@@ -18,6 +18,18 @@ T.ok(T.notes[1].msg:find("created agent claude-abc123", 1, true), "output shown"
 T.eq(vim.log.levels.INFO, T.notes[1].level, "info level")
 T.eq(dir, vim.fn.resolve(T.read(T.fake .. "/cwd") and vim.trim(T.read(T.fake .. "/cwd")) or ""), "run in the cwd")
 
+-- A slow new (it may open the whole session) is not killed by the query
+-- timeout.
+T.notes = {}
+cairn.setup({ timeout = 100 })
+T.respond("agents new", "created agent codex-def456\n", nil, nil, 0.4)
+vim.cmd("Cairn agent codex")
+T.wait(function()
+  return #T.notes == 1
+end, "slow new notified")
+T.ok(T.notes[1].msg:find("created agent codex-def456", 1, true), "slow new finished: " .. T.notes[1].msg)
+cairn.setup({ timeout = 10000 })
+
 -- Without a tool: usage; an unknown tool is passed on (adapters are data).
 T.notes = {}
 vim.cmd("Cairn agent")

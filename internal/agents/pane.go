@@ -591,8 +591,14 @@ func observe(env PaneEnv, a adapter.Adapter, id string) (stop func()) {
 	return func() { once.Do(func() { close(done); wg.Wait() }) }
 }
 
+// NoSwitchEnv set to 1 keeps cairn agents new and resume from moving the
+// tmux client; agent panes export it to their tool.
+const NoSwitchEnv = "CAIRN_NO_SWITCH"
+
 // toolEnv is the pane's environment adjusted by the adapter, plus the
-// account's variables (extra) and the conversation id for hooks. The
+// account's variables (extra), the conversation id for hooks and
+// CAIRN_NO_SWITCH=1 (a cairn the tool runs never moves the user's tmux
+// client: see cairn agents new --no-switch). The
 // account variable of a tool with accounts is never inherited: main runs
 // without it.
 func toolEnv(a adapter.Adapter, c conv.Conversation, extra []string) []string {
@@ -621,7 +627,7 @@ func toolEnv(a adapter.Adapter, c conv.Conversation, extra []string) []string {
 		out = append(out, k+"="+v)
 	}
 	out = append(out, extra...)
-	return append(out, "CAIRN_CONVERSATION="+c.ID)
+	return append(out, "CAIRN_CONVERSATION="+c.ID, NoSwitchEnv+"=1")
 }
 
 // discovery finds the native id of a conversation started without one.

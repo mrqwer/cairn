@@ -311,3 +311,76 @@ func TestJumpRealTmux(t *testing.T) {
 		t.Fatalf("windows:\n%s", names)
 	}
 }
+
+// TestMigrateWindowsRealTmux: migrate-windows moves the live panes of the
+// old agents window into windows of their own with break-pane: same pane,
+// same process, new markers, and the plan is clean afterwards.
+func TestMigrateWindowsRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not in PATH")
+	}
+	dir, _ := wsTestEnv(t)
+	t.Setenv("SHELL", "/bin/sh")
+	socket := fmt.Sprintf("cairn-test-agents-%d-%d", os.Getpid(), cliSocketSeq.Add(1))
+	useRealTmux(t, socket)
+	self := selfScript(t)
+	oldExe := exePath
+	t.Cleanup(func() { exePath = oldExe })
+	exePath = func() (string, error) { return self, nil }
+	writeFakeAdapter(t, dir, "")
+	addProject(t, "demo", dir)
+	tm := func(args ...string) (string, error) {
+		out, err := exec.Command("tmux", append([]string{"-L", socket}, args...)...).CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	t.Cleanup(func() {
+		path, err := tm("display-message", "-p", "#{socket_path}")
+		_, _ = tm("kill-server")
+		if err == nil && filepath.Base(path) == socket {
+			_ = os.Remove(path)
+		}
+	})
+	if out, err := tm("-f", "/dev/null", "new-session", "-d", "-s", "cairn-test-holder"); err != nil {
+		t.Fatalf("start test server: %v: %s", err, out)
+	}
+	mustRun(t, "", "--socket", socket, "agents", "new", "fake", "--project", "demo", "--name", "one")
+	mustRun(t, "", "--socket", socket, "agents", "new", "fake", "--project", "demo", "--name", "two")
+	legacyAgents(t, dir)
+	mustRun(t, "", "--socket", socket, "up")
+	panes := func() map[string]string { // agent → "pane pid key window-key window-name"
+		out, err := tm("list-panes", "-s", "-t", "=demo", "-F", "#{@cairn_agent}|#{pane_id} #{pane_pid} #{@cairn_p} #{@cairn_w} #{window_name}")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]string{}
+		for _, line := range strings.Split(out, "\n") {
+			if a, rest, _ := strings.Cut(line, "|"); a != "" {
+				m[a] = rest
+			}
+		}
+		return m
+	}
+	before := panes()
+	if len(before) != 2 {
+		t.Fatalf("setup: %v", before)
+	}
+	mustRun(t, "", "--socket", socket, "agents", "migrate-windows")
+	after := panes()
+	l, _ := testStore(dir).List(conv.Filter{})
+	for _, c := range l {
+		f0, f1 := strings.Fields(before[c.ID]), strings.Fields(after[c.ID])
+		if len(f1) < 5 || f0[0] != f1[0] || f0[1] != f1[1] {
+			t.Fatalf("%s: pane or process changed: %q → %q", c.Name, before[c.ID], after[c.ID])
+		}
+		key := convPane(c.ID)
+		if f1[2] != key || f1[3] != strings.TrimSuffix(key, "/1") || strings.Join(f1[4:], " ") != "✻ "+c.Name {
+			t.Fatalf("%s: markers %q, want %s", c.Name, after[c.ID], key)
+		}
+	}
+	if names, _ := tm("list-windows", "-t", "=demo", "-F", "#{window_name}"); strings.Contains(names, "agents") {
+		t.Fatalf("agents window left:\n%s", names)
+	}
+	if out := mustRun(t, "", "--socket", socket, "plan", "demo"); !strings.Contains(out, "nothing to do") {
+		t.Fatalf("plan:\n%s", out)
+	}
+}

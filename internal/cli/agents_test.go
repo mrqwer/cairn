@@ -281,6 +281,77 @@ func TestNewFromCwdInTmux(t *testing.T) {
 	}
 }
 
+// --no-switch, CAIRN_NO_SWITCH=1 (agent panes) and a client of another
+// tmux server never move a client; --client names the one to switch.
+func TestNewSwitchOptOutsAndClient(t *testing.T) {
+	dir, fd, _ := agentsTestEnv(t)
+	t.Setenv("TMUX", "/tmp/tmux-0/lab,1,0")
+	t.Setenv("TMUX_PANE", "%0")
+	fd.socketPath = "/tmp/tmux-0/lab"
+	started := func(name string) bool {
+		l, _ := testStore(dir).List(conv.Filter{})
+		for _, x := range l {
+			if x.Name == name {
+				_, err := os.Stat(filepath.Join(dir, "state/cairn/agents/start", x.ID))
+				return err == nil
+			}
+		}
+		t.Fatalf("no conversation %s", name)
+		return false
+	}
+	// --no-switch: the session opens and the tool starts, the client stays.
+	out := mustRun(t, "", "--socket", "lab", "agents", "new", "fake", "--project", "demo", "--name", "quiet", "--no-switch")
+	if fd.called("SwitchClientHere") || fd.called("SelectPane") || !fd.called("NewSession") || !started("quiet") {
+		t.Fatalf("calls %v", fd.calls)
+	}
+	if !strings.Contains(out, "cairn agents jump ") {
+		t.Fatalf("out:\n%s", out)
+	}
+	// From an agent pane: the same without the flag.
+	t.Setenv("CAIRN_NO_SWITCH", "1")
+	mustRun(t, "", "--socket", "lab", "agents", "new", "fake", "--project", "demo", "--name", "from-agent")
+	if fd.called("SwitchClientHere") || !started("from-agent") {
+		t.Fatalf("calls %v", fd.calls)
+	}
+	t.Setenv("CAIRN_NO_SWITCH", "")
+	// --client switches that client.
+	mustRun(t, "", "--socket", "lab", "agents", "new", "fake", "--project", "demo", "--name", "bound", "--client", "/dev/pts/3")
+	if !fd.called("SwitchClientHere " + fd.session(t, "demo").id + " -c /dev/pts/3 ") {
+		t.Fatalf("calls %v", fd.calls)
+	}
+	// Inside another tmux server: refused before anything is made.
+	fd.socketPath = "/tmp/tmux-0/other"
+	before, _ := testStore(dir).List(conv.Filter{})
+	cfg := projectText(t, dir)
+	fd.calls = nil
+	out, err := runHost(t, "", "--socket", "lab", "agents", "new", "fake", "--project", "demo", "--name", "nope")
+	if err == nil || !strings.Contains(out+err.Error(), "another tmux server") || !strings.Contains(out+err.Error(), "--no-switch") {
+		t.Fatalf("err %v out:\n%s", err, out)
+	}
+	if after, _ := testStore(dir).List(conv.Filter{}); len(after) != len(before) || projectText(t, dir) != cfg || !slices.Equal(fd.mutations(), []string{"SocketPath"}) {
+		t.Fatalf("something was made: %d→%d convs, calls %v", len(before), len(after), fd.calls)
+	}
+	// --no-switch works there.
+	mustRun(t, "", "--socket", "lab", "agents", "new", "fake", "--project", "demo", "--name", "elsewhere", "--no-switch")
+}
+
+// resume --no-switch opens and starts the conversation but stays put.
+func TestResumeNoSwitch(t *testing.T) {
+	dir, fd, _ := agentsTestEnv(t)
+	mustRun(t, "", "up")
+	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "one")
+	c := onlyConv(t, dir)
+	t.Setenv("TMUX", "/tmp/tmux-0/lab,1,0")
+	fd.socketPath = "/tmp/tmux-0/lab"
+	out := mustRun(t, "", "--socket", "lab", "agents", "resume", c.ID, "--no-switch")
+	if fd.called("SwitchClientHere") || !strings.Contains(out, "cairn agents jump "+c.ID) {
+		t.Fatalf("calls %v out:\n%s", fd.calls, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "state/cairn/agents/start", c.ID)); err != nil {
+		t.Fatalf("not started: %v", err)
+	}
+}
+
 func TestNewWithoutRunningSessionOnlyRecords(t *testing.T) {
 	dir, fd, _ := agentsTestEnv(t)
 	out := mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--now")

@@ -131,7 +131,7 @@ func actionableOps(ops []Op) bool {
 }
 
 // A conversation's own window belongs to the agents layer: one the config
-// no longer has (its binding was undone) is neither reported nor pruned.
+// no longer has (its binding was undone) is only noted, never pruned.
 func TestConvWindowNotExtraNorPruned(t *testing.T) {
 	p := workspace.Project{ID: "demo", Root: "/home/u/demo", Windows: []workspace.Window{{Key: "main"}}}
 	key, name := workspace.ConvWindow("A1", "one")
@@ -145,8 +145,10 @@ func TestConvWindowNotExtraNorPruned(t *testing.T) {
 	}
 	without := []workspace.Project{agentProject()}
 	for _, prune := range []bool{false, true} {
-		if ops := f.plan(t, without, Options{Prune: prune}); len(ops) != 0 {
-			t.Fatalf("prune=%v: %s", prune, kinds(ops))
+		ops := f.plan(t, without, Options{Prune: prune})
+		if len(ops) != 1 || ops[0].Kind != KindNoteConvWindow || !ops[0].IsNote() || ops[0].WindowKey != key ||
+			!strings.Contains(ops[0].Detail, "kill-window -t "+ops[0].Target) {
+			t.Fatalf("prune=%v: %+v", prune, ops)
 		}
 	}
 }

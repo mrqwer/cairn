@@ -50,15 +50,21 @@ func (c Client) hereRunner(tmuxEnv, tmuxPane string) execx.Runner {
 // session sessionID ("$n"). It runs with the invoking client's TMUX and
 // TMUX_PANE, so tmux resolves the client from the invoking pane rather
 // than picking the most recently active one. The caller must have checked
-// that TMUX names the server c talks to (see SocketPath).
-func (c Client) SwitchClientHere(ctx context.Context, sessionID, tmuxEnv, tmuxPane string) error {
+// that TMUX names the server c talks to (see SocketPath). A non-empty
+// client (a #{client_name}) names the client to switch instead.
+func (c Client) SwitchClientHere(ctx context.Context, sessionID, client, tmuxEnv, tmuxPane string) error {
 	if !strings.HasPrefix(sessionID, "$") {
 		return fmt.Errorf("tmux switch-client: %q is not a session id", sessionID)
 	}
 	if tmuxEnv == "" {
 		return errors.New("tmux switch-client: not inside a tmux client (TMUX is empty)")
 	}
-	args := append(c.base(), "switch-client", "-t", sessionID)
+	args := c.base()
+	if client != "" {
+		args = append(args, "switch-client", "-c", client, "-t", sessionID)
+	} else {
+		args = append(args, "switch-client", "-t", sessionID)
+	}
 	out, err := c.hereRunner(tmuxEnv, tmuxPane).Run(ctx, "tmux", args...)
 	if err != nil {
 		return fmt.Errorf("tmux switch-client: %w: %s", err, strings.TrimSpace(string(out)))

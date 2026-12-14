@@ -156,7 +156,7 @@ func TestPaneStartsOnAttach(t *testing.T) {
 		t.Fatal("x did not close")
 	}
 	b, _ := os.ReadFile(f.log)
-	if !strings.Contains(string(b), "FAKE_SET=1") || !strings.Contains(string(b), "CAIRN_CONVERSATION=C1") {
+	if !strings.Contains(string(b), "FAKE_SET=1") || !strings.Contains(string(b), "CAIRN_CONVERSATION=C1") || !strings.Contains(string(b), "CAIRN_NO_SWITCH=1") {
 		t.Fatalf("env not applied:\n%s", b)
 	}
 }

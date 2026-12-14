@@ -502,15 +502,15 @@ func newWsOpenCmd() *cobra.Command {
 func switchOrAttach(cmd *cobra.Command, drv wsDriver, socket, session, sid string) error {
 	ctx := ctxOf(cmd)
 	if here := tmuxClientSocket(); here != "" {
-		target, err := drv.SocketPath(ctx)
+		same, err := onServerOf(ctx, drv, here)
 		if err != nil {
 			return err
 		}
-		if filepath.Clean(here) != filepath.Clean(target) {
+		if !same {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "you are inside another tmux server (%s); run: %s\n", here, attachLine(socket, session))
 			return &ExitError{Code: 1}
 		}
-		err = drv.SwitchClientHere(ctx, sid, os.Getenv("TMUX"), os.Getenv("TMUX_PANE"))
+		err = drv.SwitchClientHere(ctx, sid, clientFlag(cmd), os.Getenv("TMUX"), os.Getenv("TMUX_PANE"))
 		if err != nil && strings.Contains(err.Error(), "no current client") {
 			// A pane no client is attached to: the session is ready,
 			// the user attaches by hand.
@@ -523,6 +523,24 @@ func switchOrAttach(cmd *cobra.Command, drv wsDriver, socket, session, sid strin
 		return err
 	}
 	return execProcess(tmux.AttachCommand(socket, sid))
+}
+
+// onServerOf reports whether the tmux client socket here is drv's server.
+func onServerOf(ctx context.Context, drv wsDriver, here string) (bool, error) {
+	target, err := drv.SocketPath(ctx)
+	if err != nil {
+		return false, err
+	}
+	return filepath.Clean(here) == filepath.Clean(target), nil
+}
+
+// clientFlag is cmd's --client (the tmux client to switch), "" when unset
+// or cmd has none.
+func clientFlag(cmd *cobra.Command) string {
+	if f := cmd.Flags().Lookup("client"); f != nil {
+		return f.Value.String()
+	}
+	return ""
 }
 
 // attachLine is the command that attaches a terminal to session:

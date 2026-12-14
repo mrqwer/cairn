@@ -306,10 +306,12 @@ end
 
 --- cairn agents new <tool> in Neovim's current directory: inside tmux the
 --- tool starts at once in a new window of the project and the client
---- switches to it. Map <leader>tu to :Cairn agent claude and so on.
+--- switches to it. Map <leader>tu to :Cairn agent claude and so on. No
+--- timeout: a first new may open the whole session. No terminal either: it
+--- needs no input, and the client moves to the new window anyway.
 ---@param tool string
 function M.agent(tool)
-  cli.run({ "agents", "new", "--", tool }, {}, function(ok, out)
+  cli.run({ "agents", "new", "--", tool }, { timeout = false }, function(ok, out)
     if ok then
       notify(vim.trim(out))
     end

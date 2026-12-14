@@ -145,6 +145,10 @@ run again. A conversation whose directory lies inside a project root belongs to 
 `cairn agents resume <id>` opens it in a window of its own (`✻ <name>`) in that project's session. When a per-tool session
 (`claude-api`) has nothing left you need, close it yourself.
 
+Project files made before conversations had windows of their own keep an `agents` window; move its
+conversations out with `cairn agents migrate-windows` (running tools keep running; see
+`docs/guide/agents.md`).
+
 **Check:** `cairn agents ls` lists the imported conversations as `stopped`.
 **Undo:** `cairn agents rm <id>` per conversation (undoable; never pass `--native` or
 `--transcript`, those delete the tool's own data).
@@ -158,7 +162,7 @@ while. Your old script stays on disk until you no longer want it.
 |---|---|---|
 | Alt-p: fzf project switcher script | Workspaces screen; `o` opens and switches | `bind -n M-p display-popup -E -w 85% -h 85% "cairn ui --screen workspaces"` |
 | Alt-n: open the project's note | Knowledge screen; inside Neovim, `:Cairn note` opens the note anchored to the current file (see `docs/guide/nvim.md`) | `bind -n M-n display-popup -E -w 85% -h 85% -d "#{pane_current_path}" "cairn ui --screen knowledge"` |
-| Alt-u / Alt-c / Alt-i: a session per AI tool and project, a tab per conversation | a new conversation in a window of its own (`✻ <name>`) in this project's session; the tool starts at once and the client switches to it | `bind -n M-u run-shell -b -c "#{pane_current_path}" "cairn agents new claude >/dev/null"` (same with `codex` on M-c, `agy` on M-i) |
+| Alt-u / Alt-c / Alt-i: a session per AI tool and project, a tab per conversation | a new conversation in a window of its own (`✻ <name>`) in this project's session; the tool starts at once and the client switches to it | `bind -n M-u run-shell -b -c "#{pane_current_path}" "cairn agents new claude --client '#{client_name}' >/dev/null"` (same with `codex` on M-c, `agy` on M-i: the tool is `agy` in cairn, not `antigravity`) |
 | Neovim `<leader>tu` / `<leader>tc` / `<leader>ti`: a new conversation from the editor | `:Cairn agent claude` (`codex`, `agy`) from Neovim's directory, same result as Alt-u | in your Neovim config: `vim.keymap.set("n", "<leader>tu", "<cmd>Cairn agent claude<cr>")` (see `docs/guide/nvim.md`) |
 | Alt-f: cross-tool session picker script | Tasks screen, Conversations tab (`/` filters, `R` resumes); or `cairn agents find` | `bind -n M-f display-popup -E -w 90% -h 85% "cairn ui --screen tasks"` |
 | Alt-q: usage report script | `cairn agents usage` (tokens and estimated cost) and `cairn agents quota` (plan limits as the tool last wrote them; codex only, others show unknown) | `bind -n M-q display-popup -E -w 70% -h 60% "cairn agents usage --by project \| less -R"` |
