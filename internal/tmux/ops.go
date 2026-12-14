@@ -382,6 +382,12 @@ func (c Client) SetOption(ctx context.Context, scope, target, name, value string
 	return c.run(ctx, args...)
 }
 
+// SetEnvironment sets name to value in the server's global environment,
+// which panes created from now on inherit.
+func (c Client) SetEnvironment(ctx context.Context, name, value string) error {
+	return c.run(ctx, "set-environment", "-g", name, escSemi(value))
+}
+
 // UnsetOption removes an option at scope "session", "window" or "pane"
 // from target only (set-option -u).
 func (c Client) UnsetOption(ctx context.Context, scope, target, name string) error {

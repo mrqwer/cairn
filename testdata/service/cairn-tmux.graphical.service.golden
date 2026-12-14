@@ -1,0 +1,15 @@
+# Managed by cairn host (workspace). Do not edit; run "cairn host ..."
+[Unit]
+Description=tmux server for cairn workspaces
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c '/usr/bin/env tmux has-session -t =cairn-base 2>/dev/null || exec /usr/bin/env tmux new-session -d -s cairn-base'
+ExecStartPost=/usr/bin/env tmux set -g exit-empty off
+ExecStartPost=/usr/local/bin/cairn tmux sync-env
+KillMode=control-group
+
+[Install]
+WantedBy=graphical-session.target

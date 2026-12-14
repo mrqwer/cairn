@@ -336,6 +336,12 @@ func newWsUpCmd() *cobra.Command {
 			if prune {
 				_, _ = fmt.Fprintln(out, "note: up never removes anything; to prune, run: cairn apply --prune")
 			}
+			// Before any pane exists: the panes it creates get the display
+			// variables (clipboard), also in a server started by the unit
+			// before the desktop session.
+			if _, err := syncSessionEnv(ctxOf(cmd), r.drv, len(r.snap.Sessions) > 0); err != nil {
+				_, _ = fmt.Fprintf(out, "note: display variables not copied into tmux: %v\n", err)
+			}
 			ops := nonDestructive(r.plan("", false))
 			results := reconcile.Apply(ctxOf(cmd), r.drv, r.ws.Projects, ops)
 			byProject := map[string][]reconcile.Result{}

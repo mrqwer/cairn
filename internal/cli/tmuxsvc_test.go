@@ -25,6 +25,8 @@ func svcEnv(t *testing.T) (string, *execx.FakeRunner) {
 		"systemctl --user enable cairn-up.service":       {},
 		"systemctl --user disable cairn-tmux.service":    {},
 		"systemctl --user disable cairn-up.service":      {},
+		"systemctl --user reenable cairn-tmux.service":   {},
+		"systemctl --user reenable cairn-up.service":     {},
 	}}
 	oldRunner, oldExe := hostRunner, exePath
 	t.Cleanup(func() { hostRunner, exePath = oldRunner, oldExe })
@@ -95,8 +97,10 @@ func TestTmuxServiceInstallDeclined(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "config/systemd/user/cairn-tmux.service")); err == nil {
 		t.Error("file written despite decline")
 	}
-	if len(r.Calls) != 0 {
-		t.Errorf("commands run: %v", r.Calls)
+	for _, c := range r.Calls {
+		if c[2] != "list-units" { // the read-only graphical session check
+			t.Errorf("command run: %v", c)
+		}
 	}
 	if !strings.Contains(out, "aborted, nothing changed") || strings.Contains(out, "installed") {
 		t.Errorf("a declined install must say it aborted, not that it installed:\n%s", out)
@@ -137,7 +141,7 @@ func TestTmuxServiceRoundTripPlan(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p := plan.Resolve(workspace.ServiceActions(self, "", s.unitDir), wsRoot, s.inv)
+		p := plan.Resolve(workspace.ServiceActions(self, "", s.unitDir, false), wsRoot, s.inv)
 		var out []string
 		for _, a := range p.Actions {
 			out = append(out, string(a.Kind)+" "+a.Path+a.Unit+" "+string(a.State))
@@ -252,5 +256,43 @@ func TestTmuxServiceSocketChange(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(up); !strings.Contains(string(b), "--socket a") {
 		t.Errorf("force did not replace: %s", b)
+	}
+}
+
+// In a graphical session the units are wanted by graphical-session.target;
+// a reinstall rewrites them and re-enables both.
+func TestTmuxServiceInstallGraphical(t *testing.T) {
+	dir, r := svcEnv(t)
+	unit := filepath.Join(dir, "config/systemd/user/cairn-tmux.service")
+	mustRun(t, "", "tmux", "service", "install", "--yes")
+	if b, _ := os.ReadFile(unit); !strings.Contains(string(b), "WantedBy=default.target") {
+		t.Fatalf("headless unit:\n%s", b)
+	}
+	r.Responses["systemctl --user list-units --type=target --state=active --plain --no-legend"] = execx.Response{
+		Out: []byte("basic.target loaded active active Basic System\ngraphical-session.target loaded active active Current graphical user session\n")}
+	r.Calls = nil
+	out := mustRun(t, "", "tmux", "service", "install", "--yes")
+	b, _ := os.ReadFile(unit)
+	if !strings.Contains(string(b), "WantedBy=graphical-session.target") || !strings.Contains(string(b), "After=graphical-session.target") {
+		t.Fatalf("graphical unit:\n%s\n%s", b, out)
+	}
+	re := 0
+	for _, c := range r.Calls {
+		if len(c) == 4 && c[2] == "reenable" {
+			re++
+		}
+	}
+	if re != 2 {
+		t.Fatalf("reenable calls %v", r.Calls)
+	}
+}
+
+// sync-env copies the display variables of the user manager into the
+// tmux server.
+func TestTmuxSyncEnv(t *testing.T) {
+	_, fd := wsTestEnv(t)
+	out := mustRun(t, "", "tmux", "sync-env")
+	if !fd.called("SetEnvironment WAYLAND_DISPLAY wayland-test") || !strings.Contains(out, "WAYLAND_DISPLAY") {
+		t.Fatalf("calls %v\n%s", fd.calls, out)
 	}
 }

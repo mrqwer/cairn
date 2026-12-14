@@ -20,6 +20,15 @@ Run `cairn up`. It rebuilds sessions from config, never replays old processes, n
 To do it at every login: `cairn tmux service install --socket <name>`. Nothing starts until
 the next login. Remove with `cairn tmux service uninstall`. Check with `cairn tmux service status`.
 
+Clipboard in panes: a tmux server started before the desktop session has no `WAYLAND_DISPLAY`,
+`DISPLAY`, `XDG_SESSION_TYPE`, `XDG_CURRENT_DESKTOP` or `HYPRLAND_INSTANCE_SIGNATURE`, so `wl-copy`
+and the clipboard of nvim or claude fail in its panes. Installed from a desktop session (an active
+`graphical-session.target`), both units start after that target and are wanted by it; otherwise
+(headless) by `default.target`. `cairn tmux sync-env` copies those variables, as set in the systemd
+user manager, into the server's global environment; the tmux unit runs it at start and `cairn up`
+does the same before it creates panes. Panes already running keep their old environment. Units
+installed by an older cairn: run `cairn tmux service install --yes` again; it rewrites and re-enables them.
+
 ## Keep an existing tmux session
 
 - `cairn capture --list` shows live sessions cairn does not manage.

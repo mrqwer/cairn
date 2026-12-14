@@ -143,6 +143,25 @@ func TestMissingRootReportedWhileOtherProjectApplies(t *testing.T) {
 }
 
 // up never removes anything, even where apply --prune would.
+// up puts the display variables into its own environment before tmux can
+// start (a new server inherits them) and into a running server.
+func TestUpSyncsSessionEnv(t *testing.T) {
+	dir, fd := wsTestEnv(t)
+	t.Setenv("WAYLAND_DISPLAY", "")
+	addProject(t, "web", dir)
+	mustRun(t, "", "up")
+	if os.Getenv("WAYLAND_DISPLAY") != "wayland-test" {
+		t.Fatalf("process env not set before tmux starts")
+	}
+	if fd.called("SetEnvironment WAYLAND_DISPLAY wayland-test") {
+		t.Fatal("no server was running: nothing to set in it")
+	}
+	mustRun(t, "", "up")
+	if !fd.called("SetEnvironment WAYLAND_DISPLAY wayland-test") {
+		t.Fatalf("calls %v", fd.calls)
+	}
+}
+
 func TestUpIsNeverDestructive(t *testing.T) {
 	dir, fd := wsTestEnv(t)
 	addProject(t, "demo", dir)

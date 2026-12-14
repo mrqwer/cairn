@@ -43,17 +43,26 @@ func CheckServiceInput(self, socket string) error {
 
 // ServiceActions returns the user-level actions that install the tmux server
 // unit and the restore-on-login unit in userUnitDir, reload systemd and
-// enable both (never start them). Invalid self or socket (see
+// enable both (never start them). With graphical (the user session has a
+// graphical-session.target) both start after and are wanted by that target,
+// so the desktop's environment is in the user manager when they run; else
+// they are wanted by default.target. Invalid self or socket (see
 // CheckServiceInput) yields nil.
-func ServiceActions(self, socket, userUnitDir string) []plan.Action {
+func ServiceActions(self, socket, userUnitDir string, graphical bool) []plan.Action {
 	if CheckServiceInput(self, socket) != nil {
 		return nil
 	}
 	tmux := "/usr/bin/env tmux"
 	up := self + " up"
+	syncEnv := self + " tmux sync-env"
 	if socket != "" {
 		tmux += " -L " + socket
 		up += " --socket " + socket
+		syncEnv += " --socket " + socket
+	}
+	target, after := "default.target", ""
+	if graphical {
+		target, after = "graphical-session.target", " graphical-session.target"
 	}
 	// The start is idempotent: a server that already holds cairn-base (it
 	// predates the unit, or the unit is restarted) is left as it is, instead
@@ -69,21 +78,28 @@ func ServiceActions(self, socket, userUnitDir string) []plan.Action {
 		stop = "ExecStop=" + tmux + " kill-server\n"
 	}
 	hdr := fsx.Header(ServicePolicy)
+	tmuxAfter := ""
+	if graphical {
+		tmuxAfter = "After=graphical-session.target\n"
+	}
+	// sync-env copies the display variables (SessionEnvVars) into the
+	// server, so clipboard tools work in its panes.
 	tmuxUnit := hdr + `[Unit]
 Description=tmux server for cairn workspaces
-
+` + tmuxAfter + `
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ` + start + `ExecStartPost=` + tmux + ` set -g exit-empty off
+ExecStartPost=` + syncEnv + `
 ` + stop + `KillMode=control-group
 
 [Install]
-WantedBy=default.target
+WantedBy=` + target + `
 `
 	upUnit := hdr + `[Unit]
 Description=Restore cairn workspaces
-After=` + TmuxUnit + `
+After=` + TmuxUnit + after + `
 Requires=` + TmuxUnit + `
 
 [Service]
@@ -91,7 +107,7 @@ Type=oneshot
 ExecStart=` + up + `
 
 [Install]
-WantedBy=default.target
+WantedBy=` + target + `
 `
 	file := func(name, content, reason string) plan.Action {
 		return plan.Action{
@@ -108,6 +124,10 @@ WantedBy=default.target
 		{Kind: plan.RunCommand, Cmd: []string{"systemctl", "--user", "daemon-reload"}, Policy: ServicePolicy},
 		enable(TmuxUnit),
 		enable(UpUnit),
+		// Runs only with another change pending: a rewritten unit may name
+		// another target, and enable alone keeps the old target's link.
+		{Kind: plan.RunCommand, Cmd: []string{"systemctl", "--user", "reenable", TmuxUnit}, Policy: ServicePolicy},
+		{Kind: plan.RunCommand, Cmd: []string{"systemctl", "--user", "reenable", UpUnit}, Policy: ServicePolicy},
 	}
 }
 

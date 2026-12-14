@@ -274,6 +274,7 @@ func TestSimpleOps(t *testing.T) {
 		{func(c Client) error { return c.KillSession(ctx, "$1") }, []string{"kill-session", "-t", "$1"}},
 		{func(c Client) error { return c.SetOption(ctx, "pane", "%1", "@x", "v;") }, []string{"set", "-p", "-t", "%1", "@x", `v\;`}},
 		{func(c Client) error { return c.RespawnPane(ctx, "%1", []string{"echo", "a;"}) }, []string{"respawn-pane", "-t", "%1", "--", "echo", `a\;`}},
+		{func(c Client) error { return c.SetEnvironment(ctx, "DISPLAY", ":0;") }, []string{"set-environment", "-g", "DISPLAY", `:0\;`}},
 	}
 	for _, tc := range cases {
 		want := append([]string{"tmux", "-u", "-L", "s"}, tc.want...)
