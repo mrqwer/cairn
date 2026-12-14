@@ -239,3 +239,44 @@ select:focus{border-color:var(--accent)}
 .cv:first-child{flex-shrink:.5}
 td.empty{border-bottom:0}
 .modal .mb>input:first-child{margin-bottom:8px}
+
+/* readability: 14px body, 12.5px mono, muted text at >= 4.5:1 on the panels */
+:root{--muted:#9aa1aa;--row:30px}
+body{font-size:14px}
+.mono,.tail,.pre,.out,.jobs td.cmd,.modal .cmd,.cmdbox{font-size:12.5px}
+td.age,td.num{font-size:12.5px}
+.kv{font-size:13px}
+.facts,.crumbs,.part{font-size:12.5px}
+/* home: needs-you strip, conversation sub lines, the preview's list */
+.needs{display:flex;align-items:center;gap:6px;padding:0 16px 8px;overflow:hidden;flex-wrap:nowrap}
+.needs .nh{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);flex:none;margin-right:4px}
+.need{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--line);border-radius:14px;background:var(--panel);
+  color:var(--fg);cursor:pointer;min-width:0;max-width:300px;transition:background var(--t),border-color var(--t)}
+.need:hover{background:var(--raise);border-color:var(--muted)}
+.need.warn{border-color:var(--warn);background:var(--warn-soft)}
+.need.info{border-color:#35505e}
+.need .lab{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.need .muted,.need .age{flex:none;font-size:12px}
+.need .age{font-family:var(--mono);color:var(--muted)}
+.needs .more{color:var(--muted);text-decoration:none;font-family:var(--mono);font-size:12px}
+.sub{display:flex;gap:12px;align-items:center;min-width:0}
+.sub .lab{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub .age{font-family:var(--mono);font-size:12px;color:var(--muted);flex:none;width:40px;text-align:right}
+table.mini{margin-top:4px}
+table.mini td{height:26px;font-size:13px;padding:0 6px;border-bottom:1px solid var(--line2)}
+table.mini td.g{width:20px;padding:0}
+table.mini tr{cursor:pointer}
+table.mini td:nth-child(3){width:60px}table.mini td:nth-child(4){width:70px}table.mini td:nth-child(5){width:40px}
+/* the Commands panel: argv first, hint muted below, copy on hover */
+.jobs table td{height:auto;padding-top:4px;padding-bottom:4px}
+.jobs td.cmd .argv{display:flex;gap:8px;align-items:center;min-width:0}
+.jobs td.cmd .argv span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.jobs td.cmd .argv .copy{visibility:hidden}
+.jobs tr:hover td.cmd .argv .copy,.jobs tr.cur td.cmd .argv .copy{visibility:visible}
+.jobs td.cmd .hint{font-family:var(--ui);font-size:12px;color:var(--muted);margin:1px 0 0 14px;overflow:hidden;text-overflow:ellipsis}
+.need{flex:none;max-width:320px}
+.needs{flex-wrap:wrap;max-height:68px;row-gap:6px}
+.needs .nh{text-decoration:none}
+.needs .nh:hover{color:var(--accent)}
+.glyphs{display:inline-flex;gap:8px;font-family:var(--mono);font-size:11px;letter-spacing:0}
+.spin.sm{width:8px;height:8px;border-width:1.5px}

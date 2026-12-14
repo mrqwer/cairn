@@ -336,7 +336,7 @@ function pendEnd(pend, state, msg) {
 }
 function jobDone(j) {
   const tone = j.code === 0 ? 'ok' : j.tone === 'warn' ? 'warn' : 'crit';
-  toast(tone, (j.code === 0 ? '✓ ' : '✗ ') + j.word + ' · ' + dur(j.started, j.ended), j.command);
+  if (j.code !== 0 || !S.dockOpen) toast(tone, (j.code === 0 ? '✓ ' : '✗ ') + j.word + ' · ' + dur(j.started, j.ended), j.command);
   if (j.code === 0) S.picked.clear();
   const then = S.after.get(j.id);
   S.after.delete(j.id);
@@ -635,9 +635,10 @@ function renderRail() {
   ].filter(Boolean);
   for (const p of d.projects) {
     const cs = p.convs.map(convOf).filter(Boolean);
-    const g = cs.filter((c) => c.live).slice(0, 3).map((c) => c.glyph).join('');
-    items.push(railItem('#/project/' + encodeURIComponent(p.id), null, p.id,
-      h('span', { class: 'glyphs ' + (cs.some((c) => c.state === 'waiting') ? 'warn' : 'info') }, g), r.view === 'project' && r.id === p.id));
+    const nw = cs.filter((c) => !c.archived && c.state === 'waiting').length, nk = cs.filter((c) => !c.archived && c.state === 'working').length;
+    const badge = h('span', { class: 'glyphs' }, nw ? h('span', { class: 'warn', title: nw + ' waiting' }, '● ' + nw) : null,
+      nk ? h('span', { class: 'info', title: nk + ' working' }, h('span', { class: 'spin sm' }), ' ' + nk) : null);
+    items.push(railItem('#/project/' + encodeURIComponent(p.id), null, p.id, badge, r.view === 'project' && r.id === p.id));
     items[items.length - 1].prepend(h('span', { class: 'dot ' + p.state.tone, title: p.state.text }));
   }
   const accts = (S.accounts && S.accounts.accounts) || [];
@@ -721,28 +722,43 @@ function tabsOf() {
 // the table of the view: columns, then rows patched by key.
 function columns() {
   const v = S.route.view;
-  if (v === 'home') return [['', 'g'], ['Project', 'name', '168px'], ['Win', 'num', '52px'], ['Conversations', 'convs'], ['Git', 'git', '112px'], ['Note', 'note', '148px'], ['Plan', 'num', '48px']];
+  if (v === 'home') return homeCols().cols;
   if (S.route.tab === 'windows') return [['', 'g'], ['Window', 'name'], ['State', 'state', '120px']];
   if (v === 'accounts') return [['', 'g'], ['Account', 'name', '200px'], ['Tool', 'tool', '96px'], ['Logged in', 'state', '104px'], ['Running', 'num', '80px'], ['Default for', 'projects']];
   if (v === 'project') return [['', 'g'], ['', 'g'], ['Conversation', 'label'], ['Tool', 'tool', '88px'], ['State', 'state', '96px'], ['Age', 'age', '64px']];
   return [['', 'g'], ['', 'g'], ['Conversation', 'label'], ['Tool', 'tool', '88px'], ['Project', 'project', '130px'], ['State', 'state', '96px'], ['Age', 'age', '64px']];
+}
+// homeCols are the home's columns: Conversations takes the rest (at least
+// half the table); git, note and plan only when a project has one; up to
+// three conversations per row when the table is wide.
+function homeCols() {
+  const ps = (S.data && S.data.projects) || [];
+  const f = { git: ps.some((p) => p.git), note: ps.some((p) => p.note), plan: ps.some((p) => p.changes) };
+  const cols = [['', 'g'], ['Project', 'name', '152px'], ['Win', 'num', '48px'], ['Conversations', 'convs']];
+  if (f.git) cols.push(['Git', 'git', '104px']);
+  if (f.note) cols.push(['Note', 'note', '140px']);
+  if (f.plan) cols.push(['Plan', 'num', '44px']);
+  const w = LIST && LIST.clientWidth ? LIST.clientWidth : innerWidth * 0.55;
+  return { cols, f, chips: w > 1000 ? 3 : 2, sig: JSON.stringify([f, w > 1000]) };
 }
 function rowCells(r) {
   const c = r.conv;
   if (r.kind === 'project') {
     const p = r.p;
     const chev = h('span', { class: 'chev' + (S.open.has(r.key) ? ' open' : '') }, '▸');
-    const cs = p.convs.map(convOf).filter((x) => x && !x.archived).slice(0, 2);
-    return [h('td', { class: 'g' }, h('span', { class: 'dot ' + p.state.tone, title: p.state.text })),
+    const hc = homeCols();
+    const cs = p.convs.map(convOf).filter((x) => x && !x.archived).slice(0, hc.chips);
+    const cells = [h('td', { class: 'g' }, h('span', { class: 'dot ' + p.state.tone, title: p.state.text })),
       h('td', { class: 'strong' }, chev, ' ', p.id),
       h('td', { class: 'num' }, p.live + '/' + p.total),
-      h('td', {}, cs.length ? h('div', { class: 'cvs' }, cs.map((x) => h('span', { class: 'cv', title: x.label }, glyph(x), h('span', { class: 'lab' }, x.label), h('span', { class: 'age' }, age(x.at))))) : h('span', { class: 'faint' }, '—')),
-      h('td', { class: 'mono' }, p.git ? [p.git.branch, p.git.changed ? h('span', { class: 'warn' }, '*') : ''] : h('span', { class: 'faint' }, '—')),
-      h('td', {}, p.note ? h('span', { class: 'info', title: p.note.path }, '↗ ' + p.note.name) : h('span', { class: 'faint' }, '—')),
-      h('td', { class: 'num' }, p.changes ? h('span', { class: 'warn' }, p.changes) : '')];
+      h('td', {}, cs.length ? h('div', { class: 'cvs' }, cs.map((x) => h('span', { class: 'cv', title: (x.title || x.label) + ' · ' + x.tool + ' · ' + x.state }, glyph(x), h('span', { class: 'lab' }, x.label), h('span', { class: 'age' }, age(x.at))))) : '')];
+    if (hc.f.git) cells.push(h('td', { class: 'mono' }, p.git ? [p.git.branch, p.git.changed ? h('span', { class: 'warn' }, '*') : ''] : ''));
+    if (hc.f.note) cells.push(h('td', {}, p.note ? h('span', { class: 'info', title: p.note.path }, '↗ ' + p.note.name) : ''));
+    if (hc.f.plan) cells.push(h('td', { class: 'num' }, p.changes ? h('span', { class: 'warn' }, p.changes) : ''));
+    return cells;
   }
   if (r.kind === 'group') {
-    return [h('td', { class: 'g muted' }, '—'), h('td', { class: 'muted', colspan: 6 }, h('span', { class: 'chev' + (S.open.has(r.key) ? ' open' : '') }, '▸'), ' unassigned (' + r.n + ')')];
+    return [h('td', { class: 'g muted' }, ''), h('td', { class: 'muted', colspan: homeCols().cols.length - 1 }, h('span', { class: 'chev' + (S.open.has(r.key) ? ' open' : '') }, '▸'), ' unassigned (' + r.n + ')')];
   }
   if (r.kind === 'account') {
     const a = r.a;
@@ -754,13 +770,14 @@ function rowCells(r) {
   }
   if (r.kind === 'window') {
     const cells = [h('td', { class: 'g' }, h('span', { class: 'dot ' + (r.w.live ? 'ok' : '') })), h('td', { class: 'mono' }, '▢ ' + r.w.key)];
-    if (S.route.view === 'home') cells.push(h('td', { colspan: 5, class: 'muted' }, r.w.live ? 'live' : 'not running'));
+    if (S.route.view === 'home') cells.push(h('td', { colspan: homeCols().cols.length - 2, class: r.w.live ? 'ok' : 'muted' }, r.w.live ? 'live' : 'not running'));
     else cells.push(h('td', { class: r.w.live ? 'ok' : 'muted' }, r.w.live ? 'live' : 'not running'));
     return cells;
   }
   if (S.route.view === 'home') {
-    return [h('td', { class: 'g' }, glyph(c)), h('td', {}, c.label, marks(c), acct(c)), h('td', { class: 'num' }, c.tool),
-      h('td', { colspan: 3, class: 'muted' }, c.title && c.title !== c.label ? c.title : ''), h('td', { class: 'age' }, age(c.at))];
+    return [h('td', { class: 'g' }, glyph(c)), h('td', { title: c.title || c.label }, c.label, marks(c), acct(c)), h('td', { class: 'num' }, c.tool),
+      h('td', { colspan: homeCols().cols.length - 3 }, h('div', { class: 'sub' }, h('span', { class: 'muted lab' }, c.title && c.title !== c.label ? c.title : ''),
+        h('span', { class: c.tone }, c.state), h('span', { class: 'age' }, age(c.at))))];
   }
   return [h('td', { class: 'g' }, h('span', { class: 'check', role: 'checkbox', 'aria-checked': String(S.picked.has(c.id)), onclick: (e) => { e.stopPropagation(); togglePick(c.id); } })),
     h('td', { class: 'g' }, glyph(c)), h('td', { class: 'strong', title: c.title || '' }, c.label, marks(c), acct(c)), h('td', { class: 'muted' }, c.tool),
@@ -772,19 +789,24 @@ function marks(c) { const m = (c.important ? ' ◆' : '') + (c.open ? ' ◇' : '
 function sigOf(r) {
   const c = r.conv;
   if (r.kind === 'account') return JSON.stringify([r.a, S.logins.has(r.id)]);
-  if (c) return [r.kind, c.label, c.title, c.tool, c.project, c.state, age(c.at), c.open, c.important, c.archived, c.account, S.picked.has(c.id), S.route.view].join('|');
+  if (c) return [r.kind, c.label, c.title, c.tool, c.project, c.state, age(c.at), c.open, c.important, c.archived, c.account, S.picked.has(c.id), S.route.view, S.colSig].join('|');
   if (r.kind === 'project') {
     const p = r.p;
-    return JSON.stringify([p, S.open.has(r.key), p.convs.slice(0, 3).map((id) => { const x = convOf(id); return x && [x.state, x.label, age(x.at), x.archived]; })]);
+    return JSON.stringify([p, S.open.has(r.key), S.colSig, p.convs.slice(0, 4).map((id) => { const x = convOf(id); return x && [x.state, x.label, age(x.at), x.archived]; })]);
   }
-  return JSON.stringify([r.kind, r.w, r.n, S.open.has(r.key), S.route.view]);
+  return JSON.stringify([r.kind, r.w, r.n, S.open.has(r.key), S.route.view, S.colSig]);
 }
 let TBODY = null, ROWMAP = new Map(), LIST = null, PREVIEW = null;
 function renderMain() {
   if (!S.data) { skeleton(); return; }
   const key = viewKey();
+  if (S.route.view === 'home') {
+    const sig = homeCols().sig;
+    if (sig !== S.colSig) { S.colSig = sig; S.mainKey = ''; }
+  }
   if (key !== S.mainKey) buildMain(key);
   const r = S.route;
+  if (r.view === 'home') renderNeeds();
   if (r.view === 'history' || (r.view === 'project' && ['git', 'note', 'history'].includes(r.tab))) { renderPanel(); ROWS = []; renderPreview(); return; }
   ROWS = rowsNow();
   patchRows();
@@ -800,7 +822,7 @@ function buildMain(key) {
   PREVIEW = h('aside', { class: 'preview pv', 'aria-label': 'preview' });
   const body = h('div', { class: 'body' + (S.preview && wantPreview ? '' : ' nopreview') }, LIST, wantPreview ? PREVIEW : null);
   const probs = S.data.problems.length ? h('div', { class: 'problems' }, S.data.problems.map((p) => h('div', {}, p.msg, p.fix ? h('span', { class: 'muted mono' }, '  fix: ' + p.fix) : null))) : null;
-  replace(MAIN, headOf(), tabsOf(), probs, r.view === 'project' && r.tab === 'overview' ? summary(projectOf(r.id)) : null, h('div', { class: 'bulkslot' }), body);
+  replace(MAIN, headOf(), r.view === 'home' ? h('div', { class: 'needslot' }) : null, tabsOf(), probs, r.view === 'project' && r.tab === 'overview' ? summary(projectOf(r.id)) : null, h('div', { class: 'bulkslot' }), body);
   if (r.view === 'history' || (r.view === 'project' && ['git', 'note', 'history'].includes(r.tab))) return;
   const cols = columns();
   const sortable = r.view !== 'home' && r.tab !== 'windows';
@@ -896,6 +918,30 @@ function toggleOpen(r, want) {
   if (on) S.open.add(r.key); else S.open.delete(r.key);
   renderMain();
 }
+// renderNeeds is the home's "needs you" strip: waiting, then working, then
+// open-marked conversations of every project; a click goes to the row.
+function renderNeeds() {
+  const slot = MAIN.querySelector('.needslot');
+  if (!slot) return;
+  const rank = (c) => (c.state === 'waiting' ? 0 : c.state === 'working' ? 1 : 2);
+  const cs = S.data.convs.map((c) => convOf(c.id)).filter((c) => c && !c.archived && (c.state === 'waiting' || c.state === 'working' || c.open))
+    .sort((a, b) => rank(a) - rank(b) || b.at - a.at);
+  const urgent = cs.filter((c) => rank(c) < 2).length;
+  const sig = JSON.stringify(cs.map((c) => [c.id, c.state, c.label, age(c.at)]));
+  if (slot.dataset.sig === sig) return;
+  slot.dataset.sig = sig;
+  if (!cs.length) { replace(slot); return; }
+  const show = cs.slice(0, Math.max(urgent, 4));
+  replace(slot, h('div', { class: 'needs' }, h('a', { class: 'nh', href: '#/conversations/open', title: 'waiting, working, then marked open' }, 'Needs you · ' + cs.length), show.map((c) => h('button', { class: 'need ' + c.tone, title: (c.title || c.label) + ' · ' + c.tool,
+    onclick: () => goConv(c) }, glyph(c), h('span', { class: 'lab' }, c.label), h('span', { class: 'muted' }, c.project || 'unassigned'), h('span', { class: 'age' }, age(c.at)))),
+  cs.length > show.length ? h('a', { class: 'more', href: '#/conversations/open' }, '+' + (cs.length - show.length)) : null));
+}
+// goConv selects conversation c on the home (its project expanded).
+function goConv(c) {
+  S.open.add(c.project ? 'p:' + c.project : 'g:unassigned');
+  renderMain();
+  setCur('c:' + c.id, true);
+}
 function renderBulk() {
   const slot = MAIN.querySelector('.bulkslot');
   if (!slot) return;
@@ -938,6 +984,14 @@ function renderPanel() {
   const list = MAIN.querySelector('.listwrap');
   replace(list, body);
 }
+// convList is the project's live conversations, most relevant first.
+function convList(p) {
+  const cs = p.convs.map(convOf).filter((c) => c && !c.archived);
+  if (!cs.length) return [h('h3', {}, 'conversations'), h('p', { class: 'muted' }, 'none · n then u / c / i starts one')];
+  return [h('h3', {}, 'conversations · ' + cs.length), h('table', { class: 'mini' }, h('tbody', {}, cs.slice(0, 14).map((c) => h('tr', { class: 'row', onclick: () => goConv(c), title: c.title || c.label },
+    h('td', { class: 'g' }, glyph(c)), h('td', {}, c.label, acct(c)), h('td', { class: 'muted' }, c.tool), h('td', { class: c.tone }, c.state), h('td', { class: 'age' }, age(c.at)))))),
+  cs.length > 14 ? h('p', { class: 'muted' }, '+' + (cs.length - 14) + ' more in Conversations') : null];
+}
 function noteCard(p) {
   if (!p || !p.note) return h('div', { class: 'card' }, h('h3', {}, 'DevLog note'), h('p', { class: 'muted' }, 'No note for this project: set note = "~/DevLog/…md" in its config, or devlog_note in 99_System/system/project_registry.json.'));
   return h('div', { class: 'card' }, h('h3', {}, 'DevLog · ' + p.note.name),
@@ -952,14 +1006,13 @@ function renderPreview() {
   if (!r) { replace(PREVIEW, h('p', { class: 'muted' }, 'Nothing selected')); return; }
   if (r.kind === 'project' || (r.kind === 'window' && S.route.view !== 'project')) {
     const p = projectOf(r.kind === 'project' ? r.id : r.project);
-    const last = p.convs.map(convOf).filter(Boolean)[0];
     replace(PREVIEW, h('div', { class: 'big' }, p.id), h('div', { class: 'kv' }, h('span', {}, 'root'), h('span', { class: 'mono' }, p.root),
       h('span', {}, 'state'), h('span', { class: p.state.tone }, p.state.text), h('span', {}, 'windows'), h('span', {}, p.live + ' of ' + p.total + ' live'),
       h('span', {}, 'git'), h('span', { class: 'mono' }, p.git ? p.git.branch + ' · ' + p.git.changed + ' changed' : '—')),
     p.note ? [h('h3', {}, 'Сейчас'), p.note.now.length ? p.note.now.map((l) => h('p', {}, l)) : h('p', { class: 'muted' }, '—'),
       h('h3', {}, 'Следующий шаг'), p.note.next.length ? p.note.next.map((l) => h('p', {}, l)) : h('p', { class: 'muted' }, '—')] : null,
     p.git && p.git.lines.length ? [h('h3', {}, 'changes'), h('pre', { class: 'pre' }, p.git.lines.slice(0, 12).join('\n'))] : null,
-    last ? [h('h3', {}, 'last conversation'), h('p', {}, glyph(last), ' ', last.label, h('span', { class: 'muted' }, ' · ' + age(last.at)))] : null);
+    convList(p));
     return;
   }
   if (r.kind === 'account') {
@@ -1013,7 +1066,11 @@ function statusIcon(st) {
   return h('span', { class: st === 'warn' ? 'warn' : 'crit' }, '✗');
 }
 function copyBtn(text) {
-  return h('button', { class: 'copy', title: 'copy the command', onclick: (e) => { e.stopPropagation(); navigator.clipboard.writeText(text).then(() => toast('ok', 'copied', text)); } }, 'copy');
+  const b = h('button', { class: 'copy', title: 'copy the command', onclick: (e) => {
+    e.stopPropagation();
+    navigator.clipboard.writeText(text).then(() => { b.textContent = 'copied'; setTimeout(() => { b.textContent = 'copy'; }, 1200); }, () => toast('warn', 'the browser refused the clipboard'));
+  } }, 'copy');
+  return b;
 }
 let lastDock = '';
 function renderDock() {
@@ -1032,7 +1089,7 @@ function renderDock() {
   setDockHeight();
   if (!S.dockOpen || !es.length) { replace(DOCK, grip, bar); return; }
   const rows = es.map((e) => h('tr', { class: 'row task ' + (e.state === 'running' || e.state === 'starting' ? 'running' : e.job ? 'done' : e.state) + (sel && e.key === sel.key ? ' cur' : ''), onclick: () => { S.dockSel = e.key; renderDock(); } },
-    h('td', { class: 'g' }, statusIcon(e.state)), h('td', { class: 'cmd', title: e.command }, '$ ' + e.command, h('span', { class: 'hint' }, hintOf(e.command))),
+    h('td', { class: 'g' }, statusIcon(e.state)), h('td', { class: 'cmd', title: e.command }, h('div', { class: 'argv' }, h('span', {}, '$ ' + e.command), copyBtn(e.command)), hintOf(e.command) ? h('div', { class: 'hint' }, hintOf(e.command)) : null),
     h('td', { class: 'age' }, e.state === 'preview' ? 'preview' : dur(e.started, e.ended)), h('td', { class: 'age' }, clockOf(e.started))));
   const table = h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'g' }), h('th', {}, 'Command'), h('th', { class: 'age' }, 'Took'), h('th', { class: 'age' }, 'At'))), h('tbody', {}, rows));
   table.querySelectorAll('th')[0].style.width = '28px';
@@ -1276,6 +1333,8 @@ function onRoute() {
 }
 shell();
 addEventListener('hashchange', onRoute);
+let resizeT = 0;
+addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (S.data) renderMain(); }, 120); });
 addEventListener('keydown', onKey);
 S.route = parseRoute();
 render();

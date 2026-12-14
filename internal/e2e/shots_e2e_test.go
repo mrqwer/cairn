@@ -228,9 +228,10 @@ func seedConvs(t *testing.T, e *env, projects []string, n int) {
 			c.Project = projects[i%len(projects)]
 		}
 		switch {
-		case i == 0 || i == 5:
+		case i == 0 || i == 5 || i == 12:
 			c.State = conv.StateWaiting
-		case i == 1 || i == 3:
+			c.WaitingReason = "permission"
+		case i == 1 || i == 3 || i == 7 || i == 10:
 			c.State = conv.StateWorking
 		case i > 200 && i%3 == 0:
 			at := now.Add(-time.Duration(i) * time.Hour)
@@ -244,6 +245,15 @@ func seedConvs(t *testing.T, e *env, projects []string, n int) {
 		}
 		if err := s.Put(c); err != nil {
 			t.Fatal(err)
+		}
+		if c.State != "" {
+			// A live state counts while the tool holds its lock: the test
+			// holds it, so the page shows waiting and working.
+			release, err := s.AcquireLock(c.Tool, "cairn-"+c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(release)
 		}
 		if i%13 == 1 {
 			e.cairn("agents", "mark", c.ID, "important")
