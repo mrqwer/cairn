@@ -91,11 +91,11 @@ func TestTaskActionsArgvAndModes(t *testing.T) {
 	}{
 		{"task.new", "", "cairn task new", view.ModeHandoff, view.ModeConfirm},
 		{"task.open", "", "cairn task open fix-login", view.ModeExec, view.ModeShow},
-		{"agents.resume", "", "cairn agents resume 01C1", view.ModeRun, view.ModeConfirm},
+		{"agents.resume", "", "cairn agent open 01C1", view.ModeRun, view.ModeConfirm},
 		{"task.review", "", "cairn task review fix-login", view.ModeHandoff, view.ModeShow},
 		{"task.finish", "", "cairn task finish fix-login", view.ModeHandoff, view.ModeConfirm},
 		{"task.record", "", "cairn task record fix-login --edit", view.ModeHandoff, view.ModeShow},
-		{"agents.archive", "d", "cairn agents archive 01C1", view.ModeRun, view.ModeConfirm},
+		{"agents.archive", "d", "cairn agent archive 01C1", view.ModeRun, view.ModeConfirm},
 	}
 	for _, w := range want {
 		a, ok := actionByID(all, w.id)
@@ -150,7 +150,7 @@ func TestSessionLostDisablesResume(t *testing.T) {
 	if s.Rows[0].State.Word != "session lost" {
 		t.Fatalf("state %+v", s.Rows[0].State)
 	}
-	if a, _ := actionByID(s.Rows[0].Actions, "agents.resume"); a.Disabled != "Session is gone. Run cairn up first, then resume." {
+	if a, _ := actionByID(s.Rows[0].Actions, "agents.resume"); a.Disabled != "Session is gone. Run cairn sync first, then resume." {
 		t.Fatalf("resume %+v", a)
 	}
 }
@@ -179,7 +179,7 @@ func TestConversationsRiskSpelledOut(t *testing.T) {
 func TestUsageNotLoadedOnEntry(t *testing.T) {
 	f := &viewtest.Fake{UsageData: view.UsageJSON{By: "project", Estimate: true, Groups: []view.UsageGroup{{Key: "api", Conversations: 2, Tokens: 1200, CostUSD: 0.5}}}}
 	s := load(t, f, view.ScreenTasks, view.Params{Tab: "Usage"})
-	if f.Calls("Usage") != 0 || len(s.Rows) != 0 || !strings.Contains(s.Empty, "cairn agents usage --by project") {
+	if f.Calls("Usage") != 0 || len(s.Rows) != 0 || !strings.Contains(s.Empty, "cairn agent usage --by project") {
 		t.Fatalf("usage ran on entry: calls %d, screen %+v", f.Calls("Usage"), s)
 	}
 	s = load(t, f, view.ScreenTasks, view.Params{Tab: "Usage", Fetch: true})
@@ -249,7 +249,7 @@ func TestConversationsShowAccountAndSwitchKey(t *testing.T) {
 		t.Fatalf("tool cells %q %q", r.Cells, s.Rows[1].Cells)
 	}
 	a, ok := actionByID(r.Actions, view.ActionSwitch)
-	if !ok || a.Key != "a" || strings.Join(a.Argv, " ") != "agents switch "+r.ID || a.WithFlag("--account=x").Argv[3] != "--account=x" {
+	if !ok || a.Key != "a" || strings.Join(a.Argv, " ") != "agent switch "+r.ID || a.WithFlag("--account=x").Argv[3] != "--account=x" {
 		t.Fatalf("switch %+v", a)
 	}
 	for _, row := range s.Rows {

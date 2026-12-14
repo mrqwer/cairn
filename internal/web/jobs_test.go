@@ -30,13 +30,13 @@ func TestJobPageShowsOutputAndWord(t *testing.T) {
 	l := startActions(t, Options{}, dataFake(), f)
 	job := startJob(t, l)
 	body := l.waitJob(t, job)
-	for _, want := range []string{esc("cairn up"), "ran: up", ">done<"} {
+	for _, want := range []string{esc("cairn sync"), "ran: sync", ">done<"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("job page lacks %q:\n%s", want, body)
 		}
 	}
 	resp, frag := l.get(t, job+"?frag=job")
-	if resp.StatusCode != http.StatusOK || strings.Contains(frag, "<html") || !strings.Contains(frag, `id="main"`) || !strings.Contains(frag, "ran: up") {
+	if resp.StatusCode != http.StatusOK || strings.Contains(frag, "<html") || !strings.Contains(frag, `id="main"`) || !strings.Contains(frag, "ran: sync") {
 		t.Fatalf("fragment: %d\n%s", resp.StatusCode, frag)
 	}
 	for _, p := range []string{"/jobs/99", "/jobs/0", "/jobs/01", "/jobs/x", "/jobs/-1", "/jobs/1/x", "/jobs/99999999999999999999"} {
@@ -106,10 +106,10 @@ func TestTwoActionsBusy(t *testing.T) {
 	f.waitFile(t, "ready")
 	form, _ := l.preview(t, "ws.apply", "project=api")
 	resp, body := l.post(t, "/actions/ws.apply", form)
-	if resp.StatusCode != http.StatusConflict || !strings.Contains(body, esc("busy: cairn up")) {
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(body, esc("busy: cairn sync")) {
 		t.Fatalf("second action: %d\n%s", resp.StatusCode, body)
 	}
-	if runs := f.runs(); len(runs) != 1 || runs[0] != "up" {
+	if runs := f.runs(); len(runs) != 1 || runs[0] != "sync" {
 		t.Fatalf("ran %q", runs)
 	}
 	if resp, _ := l.post(t, job+"/cancel", nil); resp.StatusCode != http.StatusSeeOther {

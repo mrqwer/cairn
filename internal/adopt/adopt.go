@@ -190,7 +190,7 @@ func rollback(ctx context.Context, d Driver, set []Mark, cause error) error {
 	}
 	if err := Unmark(ctx, d, set); err != nil {
 		project, _, _ := strings.Cut(set[0].Value, "/")
-		return fmt.Errorf("%w; removing the %d markers already set failed (remove them with: cairn adopt --release %s): %v",
+		return fmt.Errorf("%w; removing the %d markers already set failed (remove them with: cairn project import --release %s): %v",
 			cause, len(set), project, err)
 	}
 	return fmt.Errorf("%w; the %d markers already set were removed", cause, len(set))
@@ -228,7 +228,7 @@ func Unmark(ctx context.Context, d Driver, marks []Mark) error {
 			continue
 		}
 		if len(errs) > 0 {
-			errs = append(errs, fmt.Errorf("%s kept so that cairn adopt --release %s can find the session", marks[i], marks[i].Value))
+			errs = append(errs, fmt.Errorf("%s kept so that cairn project import --release %s can find the session", marks[i], marks[i].Value))
 			continue
 		}
 		unmark(marks[i])

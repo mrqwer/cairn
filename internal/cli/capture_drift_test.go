@@ -37,7 +37,7 @@ func TestCaptureDriftOfManagedProject(t *testing.T) {
 		{ID: "%9", PID: 109, W: 200, H: 50, Cwd: "/home/u/web", Cmd: "tail"}}})
 
 	out := mustRun(t, "", "plan", "web")
-	for _, want := range []string{"report-drift", `window "logs" (@9) was made by hand`, "pane %8 in window web/run", "cairn capture web"} {
+	for _, want := range []string{"report-drift", `window "logs" (@9) was made by hand`, "pane %8 in window web/run", "cairn project import web --print"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("plan lacks %q:\n%s", want, out)
 		}
@@ -47,8 +47,11 @@ func TestCaptureDriftOfManagedProject(t *testing.T) {
 	}
 
 	fd.calls = nil
-	out = mustRun(t, "", "capture", "web")
-	for _, want := range []string{`key = "logs"`, `window logs pane 1: running "tail"`, "cairn capture web --write"} {
+	if out := mustRun(t, "", "capture", "web"); !strings.Contains(out, "# keep it: cairn capture web --write\n") {
+		t.Fatalf("capture hint:\n%s", out)
+	}
+	out = mustRun(t, "", "project", "import", "web", "--print")
+	for _, want := range []string{`key = "logs"`, `window logs pane 1: running "tail"`, "# keep it: cairn project import web --keep\n"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("capture lacks %q:\n%s", want, out)
 		}
@@ -392,4 +395,29 @@ func TestCaptureDriftRedoSkipsPaneMovedOrValueTaken(t *testing.T) {
 		}
 	}
 	_ = marked
+}
+
+// Keeping what was made by hand despite unparsable tmux lines needs
+// --force; the refusal names the flags of the spelling that ran.
+func TestKeepSkippedLinesHintsTheFlagsThatRan(t *testing.T) {
+	root, fd := wsTestEnv(t)
+	fd.live = liveSnapshot()
+	fd.idle = true
+	mustRun(t, "", "project", "import", "web", "--root", root)
+	web := &fd.live.Sessions[0]
+	web.Windows = append(web.Windows, tmux.Window{ID: "@9", Name: "logs", W: 200, H: 50, Panes: []tmux.Pane{
+		{ID: "%9", PID: 109, W: 200, H: 50, Cwd: "/home/u/web", Cmd: "tail"}}})
+	fd.live.Skipped = []string{"broken line"}
+	_, _, err := runSplit(t, "project", "import", "web", "--keep", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "cairn project import web --print") || !strings.Contains(err.Error(), "re-run with --force") {
+		t.Fatalf("import --keep: %v", err)
+	}
+	_, _, err = runSplit(t, "capture", "web", "--write", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "(cairn capture web)") || !strings.Contains(err.Error(), "--write --force") {
+		t.Fatalf("capture --write: %v", err)
+	}
+	mustRun(t, "", "project", "import", "web", "--keep", "--yes", "--force")
+	if data, _ := os.ReadFile(projectPath(t, "web")); !strings.Contains(string(data), `key = "logs"`) {
+		t.Fatalf("not kept with --force:\n%s", data)
+	}
 }

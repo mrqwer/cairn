@@ -799,7 +799,7 @@ func TestPaneForkUndiscoveredIsPending(t *testing.T) {
 	if c.ForkPendingSince == nil || c.NativeID != "" {
 		t.Fatalf("record %+v", c)
 	}
-	if out := f.out.String(); !strings.Contains(out, "fork created but id unknown") || !strings.Contains(out, "cairn agents import") {
+	if out := f.out.String(); !strings.Contains(out, "fork created but id unknown") || !strings.Contains(out, "cairn agent import") {
 		t.Fatalf("out:\n%s", out)
 	}
 }

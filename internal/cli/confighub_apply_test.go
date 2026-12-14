@@ -475,7 +475,7 @@ func TestUndoConfigPrintsConfigCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := runHost(t, "", "undo")
-	if err != nil || !strings.Contains(out, "cairn config apply") || strings.Contains(out, "Run: cairn apply") {
+	if err != nil || !strings.Contains(out, "cairn config apply") || strings.Contains(out, "Run: cairn sync") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
@@ -564,14 +564,33 @@ func TestReleaseKeepsBytes(t *testing.T) {
 
 func TestConfigApplyHelpSaysWhatItWrites(t *testing.T) {
 	for _, c := range []string{"apply", "diff", "rm", "release"} {
-		out, err := runHost(t, "", "config", c, "--help")
-		if err != nil || !strings.Contains(out, "managed.json") && c != "diff" {
-			t.Errorf("%s help: %v\n%s", c, err, out)
+		if _, err := runHost(t, "", "config", c, "--help"); err != nil {
+			t.Errorf("%s help: %v", c, err)
+		}
+		// The help is short; what a command writes is in the guide.
+		out := guideSection(t, "cairn config "+c)
+		if !strings.Contains(out, "managed.json") && c != "diff" {
+			t.Errorf("%s details do not mention managed.json:\n%s", c, out)
 		}
 		if !strings.Contains(out, "history") && c != "diff" {
-			t.Errorf("%s help does not mention history", c)
+			t.Errorf("%s details do not mention history", c)
 		}
 	}
+}
+
+// guideSection is the section of docs/guide/commands.md on command path.
+func guideSection(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "guide", "commands.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(b), "## `"+path+"`\n")
+	if !ok {
+		t.Fatalf("docs/guide/commands.md has no section on %s", path)
+	}
+	sec, _, _ := strings.Cut(rest, "\n## ")
+	return sec
 }
 
 func TestFinishApplyExitMapping(t *testing.T) {

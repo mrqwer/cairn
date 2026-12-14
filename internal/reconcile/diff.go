@@ -140,7 +140,7 @@ func planProject(p workspace.Project, snap tmux.Snapshot, opts Options) []Op {
 	for _, w := range sess.Windows {
 		if w.Key == "" && d.Drift {
 			ops = append(ops, Op{Kind: KindReportDrift, Project: d.ID, Target: w.ID,
-				Detail: fmt.Sprintf("window %s (%s) was made by hand and is not in the config; keep it: cairn capture %s", quoteName(w.Name), w.ID, d.ID)})
+				Detail: fmt.Sprintf("window %s (%s) was made by hand and is not in the config; keep it: cairn project import %s --print", quoteName(w.Name), w.ID, d.ID)})
 		}
 		if !strings.HasPrefix(w.Key, prefix) {
 			continue // unmanaged or another project's window: never touched
@@ -190,7 +190,7 @@ func planProject(p workspace.Project, snap tmux.Snapshot, opts Options) []Op {
 	}
 	for _, w := range convs {
 		ops = append(ops, Op{Kind: KindNoteConvWindow, Project: d.ID, Target: w.ID, WindowKey: strings.TrimPrefix(w.Key, prefix),
-			Detail: fmt.Sprintf("conversation window %s (%s) has no binding (an undone cairn agents new?); cairn leaves it: close it with tmux kill-window -t %s", quoteName(w.Name), w.ID, w.ID)})
+			Detail: fmt.Sprintf("conversation window %s (%s) has no binding (an undone cairn agent new?); cairn leaves it: close it with tmux kill-window -t %s", quoteName(w.Name), w.ID, w.ID)})
 	}
 	for _, s := range dupes {
 		ops = append(ops, Op{Kind: KindReportExtra, Project: d.ID, Target: s.ID,
@@ -253,7 +253,7 @@ func planWindow(d DesiredProject, dw DesiredWindow, tw tmux.Window, opts Options
 		}
 		if tp.Key == "" && d.Drift {
 			ops = append(ops, Op{Kind: KindReportDrift, Project: d.ID, Target: tp.ID, WindowKey: dw.Key,
-				Detail: fmt.Sprintf("pane %s in window %s was made by hand and is not in the config; keep it: cairn capture %s", tp.ID, dw.FullKey(), d.ID)})
+				Detail: fmt.Sprintf("pane %s in window %s was made by hand and is not in the config; keep it: cairn project import %s --print", tp.ID, dw.FullKey(), d.ID)})
 		}
 	}
 	if rekey {

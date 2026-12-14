@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -57,7 +58,7 @@ func accountDir(dir, name string) string { return filepath.Join(dir, "data/cairn
 func TestAccountsAddLsRmUndo(t *testing.T) {
 	dir, tool := accountsTestEnv(t)
 	before := len(historyEvents(t))
-	out := mustRun(t, "", "accounts", "add", "fake", "work")
+	out := mustRun(t, "", "account", "add", "fake", "work")
 	ad := accountDir(dir, "work")
 	if l, err := os.Readlink(filepath.Join(ad, "projects")); err != nil || l != filepath.Join(dir, ".fake/projects") {
 		t.Fatalf("link %q %v\n%s", l, err, out)
@@ -73,12 +74,12 @@ func TestAccountsAddLsRmUndo(t *testing.T) {
 		t.Fatalf("history %+v", evs)
 	}
 	for _, args := range [][]string{{"fake", "main"}, {"fake", "Bad_1"}, {"fake", "work"}, {"nope", "x"}} {
-		if out, err := runHost(t, "", append([]string{"accounts", "add", "--no-login"}, args...)...); err == nil {
+		if out, err := runHost(t, "", append([]string{"account", "add", "--no-login"}, args...)...); err == nil {
 			t.Fatalf("add %v accepted:\n%s", args, out)
 		}
 	}
 
-	out = mustRun(t, "", "accounts", "ls")
+	out = mustRun(t, "", "account", "ls")
 	if !strings.Contains(out, "fake") || !strings.Contains(out, "main") || !strings.Contains(out, "work") {
 		t.Fatalf("ls:\n%s", out)
 	}
@@ -102,14 +103,14 @@ func TestAccountsAddLsRmUndo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, err := runHost(t, "", "accounts", "rm", "fake", "work", "--force"); err == nil || !strings.Contains(out+err.Error(), "running") {
+	if out, err := runHost(t, "", "account", "rm", "fake", "work", "--force"); err == nil || !strings.Contains(out+err.Error(), "running") {
 		t.Fatalf("rm while running: %v\n%s", err, out)
 	}
-	if f := accountRow(mustRun(t, "", "accounts", "ls", "--tool", "fake"), "work"); len(f) < 4 || f[3] != "1" {
+	if f := accountRow(mustRun(t, "", "account", "ls", "--tool", "fake"), "work"); len(f) < 4 || f[3] != "1" {
 		t.Fatalf("running count: %v", f)
 	}
 	rel()
-	if out, err := runHost(t, "", "accounts", "rm", "fake", "work"); err == nil {
+	if out, err := runHost(t, "", "account", "rm", "fake", "work"); err == nil {
 		t.Fatalf("rm without --force off a terminal:\n%s", out)
 	}
 	if err := os.WriteFile(filepath.Join(ad, ".credentials.json"), []byte("work login"), 0o600); err != nil {
@@ -119,16 +120,16 @@ func TestAccountsAddLsRmUndo(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ad, "notes.md"), []byte("mine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := runHost(t, "", "accounts", "rm", "fake", "work", "--force"); err == nil || !strings.Contains(out+err.Error(), "notes.md") {
+	if out, err := runHost(t, "", "account", "rm", "fake", "work", "--force"); err == nil || !strings.Contains(out+err.Error(), "notes.md") {
 		t.Fatalf("rm with an own entry: %v\n%s", err, out)
 	}
-	if !strings.Contains(mustRun(t, "", "accounts", "ls"), "work") {
+	if !strings.Contains(mustRun(t, "", "account", "ls"), "work") {
 		t.Fatal("refused removal unlisted the account")
 	}
 	if err := os.Remove(filepath.Join(ad, "notes.md")); err != nil {
 		t.Fatal(err)
 	}
-	mustRun(t, "", "accounts", "rm", "fake", "work", "--force")
+	mustRun(t, "", "account", "rm", "fake", "work", "--force")
 	if _, err := os.Lstat(ad); !os.IsNotExist(err) {
 		t.Fatal("account dir left")
 	}
@@ -137,11 +138,11 @@ func TestAccountsAddLsRmUndo(t *testing.T) {
 			t.Fatalf("link target %s removed: %v", p, err)
 		}
 	}
-	if out := mustRun(t, "", "accounts", "ls"); strings.Contains(out, "work") {
+	if out := mustRun(t, "", "account", "ls"); strings.Contains(out, "work") {
 		t.Fatalf("removed account listed:\n%s", out)
 	}
 	mustRun(t, "", "undo")
-	out = mustRun(t, "", "accounts", "ls")
+	out = mustRun(t, "", "account", "ls")
 	if !strings.Contains(out, "work") {
 		t.Fatalf("undo did not bring the account back:\n%s", out)
 	}
@@ -153,25 +154,25 @@ func TestAccountsAddLsRmUndo(t *testing.T) {
 func TestAccountsLoginAndToolWithoutAccounts(t *testing.T) {
 	dir, tool := accountsTestEnv(t)
 	t.Setenv("FAKE_HOME", "/inherited")
-	mustRun(t, "", "accounts", "login", "fake", "main")
+	mustRun(t, "", "account", "login", "fake", "main")
 	if log := toolLog(t, tool); !strings.Contains(log, "ARGV:\n  login\n") || strings.Contains(log, "FAKE_HOME=") {
 		t.Fatalf("login on main inherited the variable:\n%s", log)
 	}
 	if err := os.Remove(tool + ".log"); err != nil {
 		t.Fatal(err)
 	}
-	mustRun(t, "", "accounts", "add", "fake", "alt", "--no-login")
+	mustRun(t, "", "account", "add", "fake", "alt", "--no-login")
 	if toolLog(t, tool) != "" {
 		t.Fatal("--no-login ran the login")
 	}
-	mustRun(t, "", "accounts", "login", "fake", "alt")
+	mustRun(t, "", "account", "login", "fake", "alt")
 	if !strings.Contains(toolLog(t, tool), "FAKE_HOME="+accountDir(dir, "alt")+"\n") {
 		t.Fatalf("login:\n%s", toolLog(t, tool))
 	}
-	if _, err := runHost(t, "", "accounts", "login", "fake", "nope"); err == nil {
+	if _, err := runHost(t, "", "account", "login", "fake", "nope"); err == nil {
 		t.Fatal("login of an unknown account")
 	}
-	if _, err := runHost(t, "", "accounts", "add", "agy", "x", "--no-login"); err == nil {
+	if _, err := runHost(t, "", "account", "add", "agy", "x", "--no-login"); err == nil {
 		t.Fatal("agy has no accounts")
 	}
 }
@@ -188,17 +189,17 @@ func accountRow(out, name string) []string {
 
 func TestAgentsNewAccountDefaultsAndResume(t *testing.T) {
 	dir, tool := accountsTestEnv(t)
-	mustRun(t, "", "accounts", "add", "fake", "work", "--no-login")
-	if out, err := runHost(t, "", "agents", "new", "fake", "--project", "demo", "--account", "nope"); err == nil {
+	mustRun(t, "", "account", "add", "fake", "work", "--no-login")
+	if out, err := runHost(t, "", "agent", "new", "fake", "--project", "demo", "--account", "nope"); err == nil {
 		t.Fatalf("unknown account accepted:\n%s", out)
 	}
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "a1", "--account", "work")
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "a2")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "a1", "--account", "work")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "a2")
 	// cairn.toml sets the default; the project's own wins over it.
 	if err := os.WriteFile(filepath.Join(dir, "config/cairn/cairn.toml"), []byte("[agents.account]\nfake = \"work\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "a3")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "a3")
 	pf := filepath.Join(dir, "config/cairn/projects/demo.toml")
 	b, err := os.ReadFile(pf)
 	if err != nil {
@@ -207,7 +208,7 @@ func TestAgentsNewAccountDefaultsAndResume(t *testing.T) {
 	if err := os.WriteFile(pf, append(b, []byte("\n[agents.account]\nfake = \"main\"\n")...), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "a4")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "a4")
 	got := map[string]string{}
 	cs, err := testStore(dir).List(conv.Filter{})
 	if err != nil {
@@ -219,7 +220,7 @@ func TestAgentsNewAccountDefaultsAndResume(t *testing.T) {
 	if got["a1"] != "work" || got["a2"] != "" || got["a3"] != "work" || got["a4"] != "" {
 		t.Fatalf("accounts %v", got)
 	}
-	if out := mustRun(t, "", "agents", "ls", "--json"); !strings.Contains(out, `"account": "work"`) {
+	if out := mustRun(t, "", "agent", "ls", "--json"); !strings.Contains(out, `"account": "work"`) {
 		t.Fatalf("ls:\n%s", out)
 	}
 
@@ -234,7 +235,7 @@ func TestAgentsNewAccountDefaultsAndResume(t *testing.T) {
 			id = c.ID
 		}
 	}
-	mustRun(t, "", "agents", "resume", id)
+	mustRun(t, "", "agent", "open", id)
 	log := toolLog(t, tool)
 	if !strings.Contains(log, "resume\n  "+nativeUUID(9)) || !strings.Contains(log, "FAKE_HOME="+accountDir(dir, "work")+"\n") {
 		t.Fatalf("resume not on the account:\n%s", log)
@@ -243,19 +244,19 @@ func TestAgentsNewAccountDefaultsAndResume(t *testing.T) {
 
 func TestAgentsSwitchNotRunningRecordsOnly(t *testing.T) {
 	dir, tool := accountsTestEnv(t)
-	mustRun(t, "", "accounts", "add", "fake", "work", "--no-login")
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "s1")
-	out := mustRun(t, "", "agents", "switch", "s1", "--account", "work")
-	if c := onlyConv(t, dir); c.Account != "work" || !strings.Contains(out, "agents resume") {
+	mustRun(t, "", "account", "add", "fake", "work", "--no-login")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "s1")
+	out := mustRun(t, "", "agent", "switch", "s1", "--account", "work")
+	if c := onlyConv(t, dir); c.Account != "work" || !strings.Contains(out, "agent open") {
 		t.Fatalf("record %+v\n%s", c, out)
 	}
-	if out := mustRun(t, "", "agents", "switch", "s1", "--account", "work"); !strings.Contains(out, "already") {
+	if out := mustRun(t, "", "agent", "switch", "s1", "--account", "work"); !strings.Contains(out, "already") {
 		t.Fatalf("same account:\n%s", out)
 	}
-	if _, err := runHost(t, "", "agents", "switch", "s1", "--account", "nope"); err == nil {
+	if _, err := runHost(t, "", "agent", "switch", "s1", "--account", "nope"); err == nil {
 		t.Fatal("unknown account accepted")
 	}
-	mustRun(t, "", "agents", "switch", "s1", "--account", "main")
+	mustRun(t, "", "agent", "switch", "s1", "--account", "main")
 	if c := onlyConv(t, dir); c.Account != "" {
 		t.Fatalf("main not recorded as empty: %+v", c)
 	}
@@ -272,7 +273,7 @@ func TestAgentsSwitchNotRunningRecordsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rel()
-	if out, err := runHost(t, "", "agents", "switch", "s1", "--account", "work"); err == nil || !strings.Contains(err.Error(), "id is not known") {
+	if out, err := runHost(t, "", "agent", "switch", "s1", "--account", "work"); err == nil || !strings.Contains(err.Error(), "id is not known") {
 		t.Fatalf("switch without an id: %v\n%s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(testStore(dir).Dir, "switch")); err == nil {
@@ -287,7 +288,7 @@ func TestAgentsSwitchNotRunningRecordsOnly(t *testing.T) {
 // the same native id, never two at once.
 func TestAgentsSwitchRunningResumesInPane(t *testing.T) {
 	dir, _ := accountsTestEnv(t)
-	mustRun(t, "", "accounts", "add", "fake", "work", "--no-login")
+	mustRun(t, "", "account", "add", "fake", "work", "--no-login")
 	known := t.TempDir()
 	putConv(t, dir, conv.Conversation{ID: conv.NewID(findT0, nil), Tool: "fake", NativeID: nativeUUID(5), Cwd: known,
 		LaunchArgv: []string{"fake"}, State: conv.StateStopped, CreatedAt: findT0, LastActivityAt: findT0})
@@ -327,7 +328,7 @@ func TestAgentsSwitchRunningResumesInPane(t *testing.T) {
 	}
 	paneDone := make(chan string, 1)
 	go func() {
-		out, _ := runHost(t, "x", "agents", "pane", c.ID, "--now")
+		out, _ := runHost(t, "x", "agent", "pane", c.ID, "--now")
 		paneDone <- out
 	}()
 	select {
@@ -335,7 +336,7 @@ func TestAgentsSwitchRunningResumesInPane(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the pane did not start the tool")
 	}
-	out := mustRun(t, "", "agents", "switch", c.ID, "--account", "work")
+	out := mustRun(t, "", "agent", "switch", c.ID, "--account", "work")
 	if !strings.Contains(out, "work") {
 		t.Fatalf("switch:\n%s", out)
 	}
@@ -447,11 +448,11 @@ func TestRunToolWaitsForGrandchild(t *testing.T) {
 
 func TestAgentsDoctorChecksAccounts(t *testing.T) {
 	dir, _ := accountsTestEnv(t)
-	mustRun(t, "", "accounts", "add", "fake", "work", "--no-login")
+	mustRun(t, "", "account", "add", "fake", "work", "--no-login")
 	if err := os.WriteFile(filepath.Join(dir, ".fake", "new.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, _ := runHost(t, "", "agents", "doctor", "--tool", "fake", "--json")
+	out, _ := runHost(t, "", "agent", "doctor", "--tool", "fake", "--json")
 	got := map[string]string{}
 	for _, f := range decodeFindings(t, out) {
 		if f.Tool == "fake/work" {
@@ -465,7 +466,7 @@ func TestAgentsDoctorChecksAccounts(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "config/cairn/cairn.toml"), []byte("[agents.account]\nfake = \"wrok\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, _ = runHost(t, "", "agents", "doctor", "--json")
+	out, _ = runHost(t, "", "agent", "doctor", "--json")
 	found := false
 	for _, f := range decodeFindings(t, out) {
 		found = found || f.Tool == "accounts" && strings.Contains(f.Detail, "wrok")
@@ -474,11 +475,71 @@ func TestAgentsDoctorChecksAccounts(t *testing.T) {
 		t.Fatalf("unknown default account not reported:\n%s", out)
 	}
 	// Re-adding over a leftover directory says so.
-	if out := mustRun(t, "", "accounts", "add", "fake", "work2", "--no-login"); strings.Contains(out, "reusing") {
+	if out := mustRun(t, "", "account", "add", "fake", "work2", "--no-login"); strings.Contains(out, "reusing") {
 		t.Fatalf("fresh add says reusing:\n%s", out)
 	}
 	mustRun(t, "", "undo")
-	if out := mustRun(t, "", "accounts", "add", "fake", "work2", "--no-login"); !strings.Contains(out, "reusing the existing directory") {
+	if out := mustRun(t, "", "account", "add", "fake", "work2", "--no-login"); !strings.Contains(out, "reusing the existing directory") {
 		t.Fatalf("add over a leftover dir:\n%s", out)
+	}
+}
+
+// account default edits [agents.account] in place (comments kept), one
+// undoable event each; ls --json reports who launches on which account.
+func TestAccountsDefaultAndLsJSON(t *testing.T) {
+	dir, _ := accountsTestEnv(t)
+	mustRun(t, "", "account", "add", "fake", "work", "--no-login")
+	cfg := filepath.Join(dir, "config/cairn/cairn.toml")
+	if err := os.WriteFile(cfg, []byte("# mine\n[agents]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pf := projectPath(t, "demo")
+	if err := os.WriteFile(pf, []byte(readFile(t, pf)+"# keep me\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := len(historyEvents(t))
+	for _, args := range [][]string{{"fake", "nope"}, {"nope", "work"}, {"fake", "work", "--project", "ghost"}} {
+		if out, err := runHost(t, "", append([]string{"account", "default"}, args...)...); err == nil {
+			t.Errorf("default %v accepted:\n%s", args, out)
+		}
+	}
+	if n := len(historyEvents(t)); n != before {
+		t.Fatalf("refusals recorded %d events", n-before)
+	}
+
+	mustRun(t, "", "account", "default", "fake", "work")
+	if got := readFile(t, cfg); got != "# mine\n[agents]\n\n[agents.account]\nfake = \"work\"\n" {
+		t.Fatalf("cairn.toml:\n%s", got)
+	}
+	mustRun(t, "", "account", "default", "fake", "main", "--project", "demo")
+	if got := readFile(t, pf); !strings.Contains(got, "# keep me\n") || !strings.Contains(got, "[agents.account]\nfake = \"main\"\n") {
+		t.Fatalf("project file:\n%s", got)
+	}
+	if evs := historyEvents(t); len(evs) != before+2 || evs[0].Kind != "accounts.default" || evs[1].Kind != "accounts.default" {
+		t.Fatalf("history %+v", evs)
+	}
+
+	var rows []accountJSON
+	if err := json.Unmarshal([]byte(mustRun(t, "", "account", "ls", "--tool", "fake", "--json")), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].Name != "main" || !rows[0].LoggedIn || rows[0].Default || strings.Join(rows[0].Projects, ",") != "demo" ||
+		rows[1].Name != "work" || rows[1].LoggedIn || !rows[1].Default || len(rows[1].Projects) != 0 || rows[1].Running != 0 {
+		t.Fatalf("ls --json %+v", rows)
+	}
+
+	mustRun(t, "", "undo")
+	if got := readFile(t, pf); strings.Contains(got, "agents.account") || !strings.Contains(got, "# keep me\n") {
+		t.Fatalf("undo left:\n%s", got)
+	}
+	// The global default is undoable too: cairn.toml gets its bytes back,
+	// and the next plain undo goes on to older events (the account add).
+	mustRun(t, "", "undo")
+	if got := readFile(t, cfg); got != "# mine\n[agents]\n" {
+		t.Fatalf("undo of the global default left:\n%s", got)
+	}
+	mustRun(t, "", "undo")
+	if out := mustRun(t, "", "account", "ls", "--tool", "fake"); strings.Contains(out, "work") {
+		t.Fatalf("undo did not reach the account add:\n%s", out)
 	}
 }

@@ -128,7 +128,7 @@ func renderPlan(w io.Writer, ops []reconcile.Op) {
 	if !actionable(ops) {
 		msg := "nothing to do"
 		if slices.ContainsFunc(ops, func(op reconcile.Op) bool { return op.Kind == reconcile.KindReportDrift }) {
-			msg = "nothing to apply; what was made by hand stays as it is until cairn capture <project> --write keeps it"
+			msg = "nothing to apply; what was made by hand stays as it is until cairn project import <project> keeps it"
 		}
 		if styled {
 			_, _ = fmt.Fprintf(w, "\n %s\n", st.Green(msg))
@@ -215,7 +215,7 @@ func newWsPlanCmd() *cobra.Command {
 	var prune, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "plan [<project>]",
-		Short: "Show what cairn apply would change in tmux",
+		Short: "Show what cairn sync would change in tmux",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := prepare(cmd)
@@ -237,7 +237,7 @@ func newWsPlanCmd() *cobra.Command {
 			}
 			printLoadErrors(cmd.ErrOrStderr(), r.ws.LoadErrs)
 			if note != "" {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s; nothing to do (resume it: cairn project resume %s)\n", note, only)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s; nothing to do (resume it: cairn project unarchive %s)\n", note, only)
 				return nil
 			}
 			renderPlan(cmd.OutOrStdout(), ops)
@@ -249,7 +249,10 @@ func newWsPlanCmd() *cobra.Command {
 	return cmd
 }
 
-func newWsApplyCmd() *cobra.Command {
+// newWsApplyCmd is "cairn apply"; as sync (sync true) a run without a
+// terminal and without --yes applies what is not destructive and names the
+// rest instead of failing, as cairn up did.
+func newWsApplyCmd(sync bool) *cobra.Command {
 	var prune, yes bool
 	cmd := &cobra.Command{
 		Use:   "apply [<project>]",
@@ -272,10 +275,16 @@ func newWsApplyCmd() *cobra.Command {
 				return err
 			}
 			if note != "" {
-				_, _ = fmt.Fprintf(out, "%s; nothing to do (resume it: cairn project resume %s)\n", note, only)
+				_, _ = fmt.Fprintf(out, "%s; nothing to do (resume it: cairn project unarchive %s)\n", note, only)
 				return nil
 			}
 			printLoadErrors(cmd.ErrOrStderr(), r.ws.LoadErrs)
+			if sync {
+				// As up: the panes it creates get the display variables.
+				if _, err := syncSessionEnv(ctxOf(cmd), r.drv, len(r.snap.Sessions) > 0); err != nil {
+					_, _ = fmt.Fprintf(out, "note: display variables not copied into tmux: %v\n", err)
+				}
+			}
 			ops := r.plan(only, prune)
 			renderPlan(out, ops)
 			if !actionable(ops) {
@@ -287,7 +296,10 @@ func newWsApplyCmd() *cobra.Command {
 			}
 			// Apply re-verifies every object before touching it (E13), so
 			// the gap between plan and confirmation is safe.
-			if destructive && !yes {
+			if destructive && !yes && sync && !interactive(cmd.InOrStdin()) {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "destructive changes skipped: they need a terminal or --yes")
+				ops = nonDestructive(ops)
+			} else if destructive && !yes {
 				if !interactive(cmd.InOrStdin()) {
 					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "destructive changes need confirmation: re-run with --yes")
 					return &ExitError{Code: 1}
@@ -313,12 +325,81 @@ func newWsApplyCmd() *cobra.Command {
 				unlock = relock
 			}
 			_, _ = fmt.Fprintln(out)
-			return renderResults(out, reconcile.Apply(ctxOf(cmd), r.drv, r.ws.Projects, ops))
+			results := reconcile.Apply(ctxOf(cmd), r.drv, r.ws.Projects, ops)
+			err = renderResults(out, results)
+			if sync {
+				summary, _, _, _ := upSummary(r.ws.Projects, results)
+				if st, styled := styleFor(out); styled {
+					summary = st.Bold(summary)
+				}
+				_, _ = fmt.Fprintln(out, summary)
+			}
+			return err
 		},
 	}
 	cmd.Flags().BoolVar(&prune, "prune", false, "remove managed windows and panes that are no longer configured (idle shells only; asks first)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask before destructive changes")
 	return cmd
+}
+
+// upSummary is the one-line count of what a run of up or sync did to the
+// active projects ("3 projects · 1 created · 2 unchanged · 0 failed"), the
+// problems by project, and how many projects failed and ops were not run.
+func upSummary(projects []workspace.Project, results []reconcile.Result) (summary string, problems []string, failed, interruptedN int) {
+	byProject := map[string][]reconcile.Result{}
+	for _, res := range results {
+		byProject[res.Op.Project] = append(byProject[res.Op.Project], res)
+	}
+	var n, created, updated, unchanged, skipped int
+	for _, p := range projects {
+		if p.Status != workspace.StatusActive {
+			continue
+		}
+		n++
+		var isCreated, isUpdated, isSkipped, isFailed bool
+		for _, res := range byProject[p.ID] {
+			switch {
+			case notRun(res):
+				interruptedN++
+			case res.Note != "":
+				problems = append(problems, fmt.Sprintf("! %s: %s", p.ID, res.Note))
+			case res.Err != nil:
+				isFailed = true
+				problems = append(problems, fmt.Sprintf("✗ %s: %s: %v", p.ID, opText(res.Op), res.Err))
+			case view.IsSkip(res.Op):
+				isSkipped = true
+				problems = append(problems, fmt.Sprintf("⊘ %s: %s", p.ID, res.Op.Detail))
+			case res.Op.IsNote():
+				problems = append(problems, fmt.Sprintf("! %s: %s", p.ID, res.Op.Detail))
+			case res.Op.Kind == reconcile.KindCreateSession:
+				isCreated = true
+			default:
+				isUpdated = true
+			}
+		}
+		switch {
+		case isFailed:
+			failed++
+		case isSkipped:
+			skipped++
+		case isCreated:
+			created++
+		case isUpdated:
+			updated++
+		default:
+			unchanged++
+		}
+	}
+	parts := []string{ui.Plural(n, "project", "projects"), fmt.Sprintf("%d created", created)}
+	if updated > 0 {
+		parts = append(parts, fmt.Sprintf("%d updated", updated))
+	}
+	parts = append(parts, fmt.Sprintf("%d unchanged", unchanged))
+	if skipped > 0 {
+		parts = append(parts, fmt.Sprintf("%d skipped", skipped))
+	}
+	parts = append(parts, fmt.Sprintf("%d failed", failed))
+	return strings.Join(parts, " · "), problems, failed, interruptedN
 }
 
 func newWsUpCmd() *cobra.Command {
@@ -339,7 +420,7 @@ func newWsUpCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if prune {
-				_, _ = fmt.Fprintln(out, "note: up never removes anything; to prune, run: cairn apply --prune")
+				_, _ = fmt.Fprintln(out, "note: up never removes anything; to prune, run: cairn sync --prune")
 			}
 			// Before any pane exists: the panes it creates get the display
 			// variables (clipboard), also in a server started by the unit
@@ -349,61 +430,7 @@ func newWsUpCmd() *cobra.Command {
 			}
 			ops := nonDestructive(r.plan("", false))
 			results := reconcile.Apply(ctxOf(cmd), r.drv, r.ws.Projects, ops)
-			byProject := map[string][]reconcile.Result{}
-			for _, res := range results {
-				byProject[res.Op.Project] = append(byProject[res.Op.Project], res)
-			}
-			var n, created, updated, unchanged, skipped, failed, interruptedN int
-			var problems []string
-			for _, p := range r.ws.Projects {
-				if p.Status != workspace.StatusActive {
-					continue
-				}
-				n++
-				var isCreated, isUpdated, isSkipped, isFailed bool
-				for _, res := range byProject[p.ID] {
-					switch {
-					case notRun(res):
-						interruptedN++
-					case res.Note != "":
-						problems = append(problems, fmt.Sprintf("! %s: %s", p.ID, res.Note))
-					case res.Err != nil:
-						isFailed = true
-						problems = append(problems, fmt.Sprintf("✗ %s: %s: %v", p.ID, opText(res.Op), res.Err))
-					case view.IsSkip(res.Op):
-						isSkipped = true
-						problems = append(problems, fmt.Sprintf("⊘ %s: %s", p.ID, res.Op.Detail))
-					case res.Op.IsNote():
-						problems = append(problems, fmt.Sprintf("! %s: %s", p.ID, res.Op.Detail))
-					case res.Op.Kind == reconcile.KindCreateSession:
-						isCreated = true
-					default:
-						isUpdated = true
-					}
-				}
-				switch {
-				case isFailed:
-					failed++
-				case isSkipped:
-					skipped++
-				case isCreated:
-					created++
-				case isUpdated:
-					updated++
-				default:
-					unchanged++
-				}
-			}
-			parts := []string{ui.Plural(n, "project", "projects"), fmt.Sprintf("%d created", created)}
-			if updated > 0 {
-				parts = append(parts, fmt.Sprintf("%d updated", updated))
-			}
-			parts = append(parts, fmt.Sprintf("%d unchanged", unchanged))
-			if skipped > 0 {
-				parts = append(parts, fmt.Sprintf("%d skipped", skipped))
-			}
-			parts = append(parts, fmt.Sprintf("%d failed", failed))
-			summary := strings.Join(parts, " · ")
+			summary, problems, failed, interruptedN := upSummary(r.ws.Projects, results)
 			st, styled := styleFor(out)
 			if styled {
 				summary = st.Bold(summary)
@@ -453,7 +480,7 @@ func newWsOpenCmd() *cobra.Command {
 			}
 			errOut := cmd.ErrOrStderr()
 			if p.Status != workspace.StatusActive {
-				_, _ = fmt.Fprintf(errOut, "project %s is %s; resume it first: cairn project resume %s\n", id, p.Status, id)
+				_, _ = fmt.Fprintf(errOut, "project %s is %s; resume it first: cairn project unarchive %s\n", id, p.Status, id)
 				return &ExitError{Code: 1}
 			}
 			socket := socketName(cmd)
@@ -487,7 +514,7 @@ func newWsOpenCmd() *cobra.Command {
 				return err
 			}
 			if !ok {
-				_, _ = fmt.Fprintf(errOut, "the session of %s was not found after apply; see: cairn plan %s\n", id, id)
+				_, _ = fmt.Fprintf(errOut, "the session of %s was not found after apply; see: cairn sync --plan %s\n", id, id)
 				return &ExitError{Code: 1}
 			}
 			return switchOrAttach(cmd, drv, socket, p.Session, sid)
@@ -561,9 +588,8 @@ func newWsStatusCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show the live state of every active project and agent conversation",
-		Long: "Shows each active project's session and the agent conversations waiting or working.\n" +
-			"--tmux prints only the agent badge (\"2 waiting · 3 working\", empty when none) for a tmux\n" +
-			"status line: it reads cairn's records only, never tmux, and is fast enough for #(cairn status --tmux).",
+		Example: "  cairn status\n" +
+			"  cairn status --tmux   # tmux status line: set -g status-right '#(cairn status --tmux) ...'",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if forTmux {
@@ -619,6 +645,6 @@ func newWsStatusCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
-	cmd.Flags().BoolVar(&forTmux, "tmux", false, "print only the agent badge for a tmux status line")
+	cmd.Flags().BoolVar(&forTmux, "tmux", false, "print only \"● waiting ◐ working\" in tmux colours for a status line (empty when quiet; records only, fast)")
 	return cmd
 }

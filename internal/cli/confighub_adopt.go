@@ -52,30 +52,8 @@ func newConfigAdoptCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "adopt [--tool T] [--project P] [--item tool:kind.id]... [--show tool:kind.id] [--yes] | --from <path>",
 		Short: "Bring the AI tools' existing configuration under the hub, changing no tool file",
-		Long: "Scan the AI tools' own files, read only, and list what the hub could adopt: per item its kind,\n" +
-			"id, location and one verdict (can adopt, already managed, literal secret, executable, conflict,\n" +
-			"unsupported, malformed). A literal secret is named by the environment variable to export, never\n" +
-			"shown. --show tool:kind.id prints one item, redacted. Scanning starts no program and writes nothing.\n\n" +
-			"Accepting (asked per item on a terminal, or --item tool:kind.id ... --yes) creates the item's\n" +
-			"source in the hub (hub.toml and the files below it, never overwriting one), records the bytes\n" +
-			"found as cairn's (managed.json) and one `config.adopt` history event; no tool file is opened for\n" +
-			"writing, and `cairn config diff` is empty for every adopted item afterwards. An executable item is\n" +
-			"shown in full and accepting it on a terminal also approves it; --yes never approves, so it is\n" +
-			"adopted untrusted (`cairn config trust <item>`). Same id with different content in two tools:\n" +
-			"choose one with --item tool:kind.id.\n" +
-			"An MCP server that passes secrets as env references (${VAR}, Codex env_vars or bearer_token_env_var)\n" +
-			"is not adopted: native expansion of references is not verified yet, so cairn renders it through the\n" +
-			"cairn config exec wrapper, which would change the tool's file. Declare it in hub.toml by hand\n" +
-			"([mcp.<id>] with env = { NAME = { env = \"NAME\" } }) and run cairn config apply instead.\n" +
-			"--project also scans a project's files (its CLAUDE.md, AGENTS.md, rules, skills ...); what is\n" +
-			"accepted there becomes that project's override: declared in hub/projects/<project>.toml, its files\n" +
-			"below hub/projects/<project>/, rendered into the project only.\n\n" +
-			"--from <path> makes the present content of an edited (or conflicting) target the hub's source:\n" +
-			"a block's sections, a file, a skill directory or an entry; refused where the mapping is not\n" +
-			"one-to-one (rules folded into Codex's AGENTS.md, a block shared by two tools).\n" +
-			"`cairn undo` takes either back. Exit codes: 0 done or nothing chosen, 1 error, 130 interrupted.",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return runAdopt(cmd, &o) },
+		Args:  cobra.NoArgs,
+		RunE:  func(cmd *cobra.Command, _ []string) error { return runAdopt(cmd, &o) },
 	}
 	cmd.Flags().StringArrayVar(&o.tools, "tool", nil, "only this tool (e.g. claude); repeatable")
 	cmd.Flags().StringVar(&o.project, "project", "", "also scan this project's files; accepted items become its project override")
@@ -338,12 +316,7 @@ func newConfigDriftCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "drift",
 		Short: "Show where the AI tools' context differs between tools (information only)",
-		Long: "Compare, read only, (a) the copies of each shared context section in the tools' files, and\n" +
-			"(b) per registered project, the tools' own context files (CLAUDE.md, AGENTS.md); a file that only\n" +
-			"imports the other (@AGENTS.md) is linked, not drift. Claude @path imports are followed when\n" +
-			"reading (5 levels, inside the project or the home; past that a warning). Diffs are redacted.\n" +
-			"It writes nothing and starts no program. With --exit-code it exits 3 when anything differs.",
-		Args: cobra.NoArgs,
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			he, err := loadHub(cmd)
 			if err != nil {

@@ -43,6 +43,16 @@ func symbol(st ui.Style, s Status) string {
 // RenderStyled prints results for a terminal: grouped by area, one aligned
 // line per check, the fix on its own line, and a summary at the end.
 func RenderStyled(w io.Writer, rs []Result, st ui.Style, heading string) {
+	renderStyled(w, rs, st, heading, true)
+}
+
+// RenderStyledChecks is RenderStyled without the summary line (the caller
+// prints its own, e.g. over checks it did not show).
+func RenderStyledChecks(w io.Writer, rs []Result, st ui.Style, heading string) {
+	renderStyled(w, rs, st, heading, false)
+}
+
+func renderStyled(w io.Writer, rs []Result, st ui.Style, heading string, summary bool) {
 	titleW := 0
 	for _, r := range rs {
 		titleW = max(titleW, ui.Width(r.Title))
@@ -90,6 +100,10 @@ func RenderStyled(w io.Writer, rs []Result, st ui.Style, heading string) {
 		}
 	}
 
+	if !summary {
+		_, _ = fmt.Fprintln(w)
+		return
+	}
 	var parts []string
 	if n := counts[Crit]; n > 0 {
 		parts = append(parts, st.Red(ui.Plural(n, "problem", "problems")))

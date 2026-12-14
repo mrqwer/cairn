@@ -60,7 +60,7 @@ func TestWorkspacesEmptySentence(t *testing.T) {
 	if s.Subtitle != "One project is one tmux session, described in one small file." || s.Title != "Workspaces" {
 		t.Fatalf("title %q subtitle %q", s.Title, s.Subtitle)
 	}
-	if len(s.Actions) != 1 || s.Actions[0].Command() != "cairn up" {
+	if len(s.Actions) != 1 || s.Actions[0].Command() != "cairn sync" {
 		t.Fatalf("screen actions %+v", s.Actions)
 	}
 }
@@ -89,13 +89,13 @@ func TestWorkspaceActionsArgvAndModes(t *testing.T) {
 		mode, web    view.Mode
 		preview      string
 	}{
-		{"ws.up", "", "cairn up", view.ModeRun, view.ModeConfirm, "plan --json"},
-		{"ws.plan", "", "cairn plan api", view.ModeRead, view.ModeRead, ""},
-		{"ws.apply", "", "cairn apply api", view.ModeRun, view.ModeConfirm, "plan api --json"},
+		{"ws.up", "", "cairn sync", view.ModeRun, view.ModeConfirm, "sync --plan --json"},
+		{"ws.plan", "", "cairn sync api --plan", view.ModeRead, view.ModeRead, ""},
+		{"ws.apply", "", "cairn sync api", view.ModeRun, view.ModeConfirm, "sync api --plan --json"},
 		{"ws.open", "", "cairn open api", view.ModeExec, view.ModeShow, ""},
 		{"ws.edit", "e", "cairn project edit api", view.ModeHandoff, view.ModeShow, ""},
-		{"ws.adopt", "", "cairn adopt scratch", view.ModeHandoff, view.ModeShow, ""},
-		{"ws.capture", "", "cairn capture scratch", view.ModeRun, view.ModeRead, ""},
+		{"ws.adopt", "", "cairn project import scratch", view.ModeHandoff, view.ModeShow, ""},
+		{"ws.capture", "", "cairn project import scratch --print", view.ModeRun, view.ModeRead, ""},
 	}
 	for _, w := range want {
 		a, ok := actionByID(all, w.id)
@@ -125,7 +125,7 @@ func TestWorkspaceActionsArgvAndModes(t *testing.T) {
 			plan = sec.Lines
 		}
 	}
-	if len(plan) != 2 || !strings.HasPrefix(plan[0], "+ create-pane") || !strings.Contains(plan[1], "cairn apply api --prune") {
+	if len(plan) != 2 || !strings.HasPrefix(plan[0], "+ create-pane") || !strings.Contains(plan[1], "cairn sync api --prune") {
 		t.Fatalf("plan lines %q", plan)
 	}
 	// Nothing to apply: the apply key says why instead of running.
@@ -239,9 +239,9 @@ func TestUnmanagedDashSessionNeverAFlag(t *testing.T) {
 	s := load(t, &viewtest.Fake{WS: ws}, view.ScreenWorkspaces, view.Params{})
 	rows := s.Panels[0].Rows
 	want := map[string][2]string{
-		"-rf":     {"cairn adopt -- -rf", "cairn capture -- -rf"},
-		"--write": {"cairn adopt -- --write", "cairn capture -- --write"},
-		"ok":      {"cairn adopt ok", "cairn capture ok"},
+		"-rf":     {"cairn project import -- -rf", "cairn project import --print -- -rf"},
+		"--write": {"cairn project import -- --write", "cairn project import --print -- --write"},
+		"ok":      {"cairn project import ok", "cairn project import ok --print"},
 	}
 	for _, r := range rows {
 		a, _ := actionByID(r.Actions, "ws.adopt")
@@ -255,7 +255,7 @@ func TestUnmanagedDashSessionNeverAFlag(t *testing.T) {
 				if arg == "--" {
 					break
 				}
-				if strings.HasPrefix(arg, "-") {
+				if strings.HasPrefix(arg, "-") && arg != "--print" {
 					t.Errorf("%s: %v reads as a flag", r.ID, act.Argv)
 				}
 			}
@@ -302,8 +302,8 @@ func TestWorkspacesHandMadeDrift(t *testing.T) {
 	}
 	for _, as := range [][]view.Action{s.Rows[0].Actions, s.Panels[0].Rows[0].Actions, s.Detail.Actions} {
 		a, ok := actionByID(as, "ws.keep")
-		if !ok || a.Command() != "cairn capture api --write" || a.Mode != view.ModeHandoff || a.Web != view.ModeConfirm ||
-			strings.Join(a.Preview, " ") != "capture api" || a.Key != "" {
+		if !ok || a.Command() != "cairn project import api --keep" || a.Mode != view.ModeHandoff || a.Web != view.ModeConfirm ||
+			strings.Join(a.Preview, " ") != "project import api --print" || a.Key != "" {
 			t.Fatalf("keep action %+v in %+v", a, as)
 		}
 	}

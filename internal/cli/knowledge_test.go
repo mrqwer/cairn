@@ -34,7 +34,7 @@ func TestKnowledgeLsJSONShape(t *testing.T) {
 	_, root := kbEnv(t)
 	kbPut(t, root, "foreign.md", "# Foreign note\nhello\n")
 	kbPut(t, root, "api/m.md", "---\ncairn: 1\nid: 01JDQ8ABCDEFGHJKMNPQRSTVWX\ntitle: Managed\ntype: decision\nproject: api\ntags: [db]\n---\nbody\n")
-	out := mustRun(t, "", "knowledge", "ls", "--json")
+	out := mustRun(t, "", "note", "ls", "--json")
 	var got struct {
 		Hits    []map[string]any `json:"hits"`
 		Skipped []any            `json:"skipped"`
@@ -73,11 +73,11 @@ func TestKnowledgeLsJSONShape(t *testing.T) {
 func TestKbAlias(t *testing.T) {
 	_, root := kbEnv(t)
 	kbPut(t, root, "a.md", "# Alpha pool\nneedle text\n")
-	out := mustRun(t, "", "kb", "find", "needle")
+	out := mustRun(t, "", "note", "find", "needle")
 	if !strings.Contains(out, "a.md") || !strings.Contains(out, "Alpha pool") || !strings.Contains(out, "needle") {
 		t.Fatalf("%s", out)
 	}
-	if out := mustRun(t, "", "kb", "find", "absent"); !strings.Contains(out, "no matches") {
+	if out := mustRun(t, "", "note", "find", "absent"); !strings.Contains(out, "no matches") {
 		t.Fatalf("%s", out)
 	}
 }
@@ -86,7 +86,7 @@ func TestKnowledgeFindEscapesTerminalSequences(t *testing.T) {
 	_, root := kbEnv(t)
 	kbPut(t, root, "a.md", "---\ntitle: \"evil \\e]52;c;AAAA\\a title\"\n---\nbody \x1b]52;c;BBBB\x07 needle\n")
 	kbPut(t, root, "b\x1b[31m.md", "needle again\n")
-	out := mustRun(t, "", "knowledge", "find", "needle")
+	out := mustRun(t, "", "note", "find", "needle")
 	if strings.ContainsRune(out, 0x1b) || strings.ContainsRune(out, 0x07) {
 		t.Fatalf("escape reached output: %q", out)
 	}
@@ -95,7 +95,7 @@ func TestKnowledgeFindEscapesTerminalSequences(t *testing.T) {
 func TestShowEscapesTerminalSequences(t *testing.T) {
 	_, root := kbEnv(t)
 	kbPut(t, root, "a.md", "---\ntitle: \"x\"\nanchors: [\"api:\x1b]52;c;AAAA\x07f.go\"]\ncairn: 1\n---\n# T \x1b]52;c;AAAA\x07 end\n")
-	out := mustRun(t, "", "knowledge", "show", "a")
+	out := mustRun(t, "", "note", "show", "a")
 	if strings.ContainsRune(out, 0x1b) || strings.ContainsRune(out, 0x07) || strings.Contains(out, "52;c;AAAA") {
 		t.Fatalf("escape reached output: %q", out)
 	}
@@ -107,7 +107,7 @@ func TestShowEscapesTerminalSequences(t *testing.T) {
 func TestShowJSONBodyRedacted(t *testing.T) {
 	_, root := kbEnv(t)
 	kbPut(t, root, "a.md", "# A\nuse Bearer abcdefghijklmnop12345 here\n")
-	out := mustRun(t, "", "knowledge", "show", "a.md", "--json")
+	out := mustRun(t, "", "note", "show", "a.md", "--json")
 	var n map[string]any
 	if err := json.Unmarshal([]byte(out), &n); err != nil {
 		t.Fatal(err)
@@ -116,7 +116,7 @@ func TestShowJSONBodyRedacted(t *testing.T) {
 		t.Fatalf("body %q", body)
 	}
 	// human show prints the user's own file unredacted
-	if out := mustRun(t, "", "knowledge", "show", "a.md"); !strings.Contains(out, "abcdefghijklmnop12345") {
+	if out := mustRun(t, "", "note", "show", "a.md"); !strings.Contains(out, "abcdefghijklmnop12345") {
 		t.Fatalf("%s", out)
 	}
 }
@@ -124,7 +124,7 @@ func TestShowJSONBodyRedacted(t *testing.T) {
 func TestShowUnknownAndTraversal(t *testing.T) {
 	kbEnv(t)
 	for _, ref := range []string{"nope", "../x", "/etc/passwd"} {
-		if _, err := runHost(t, "", "knowledge", "show", ref); err == nil {
+		if _, err := runHost(t, "", "note", "show", ref); err == nil {
 			t.Errorf("%q accepted", ref)
 		}
 	}
@@ -133,7 +133,7 @@ func TestShowUnknownAndTraversal(t *testing.T) {
 func TestReindexRebuilds(t *testing.T) {
 	dir, root := kbEnv(t)
 	kbPut(t, root, "a.md", "x\n")
-	mustRun(t, "", "knowledge", "ls")
+	mustRun(t, "", "note", "ls")
 	stray := filepath.Join(dir, "cache/cairn/knowledge")
 	ents, err := os.ReadDir(stray)
 	if err != nil || len(ents) != 1 {
@@ -143,7 +143,7 @@ func TestReindexRebuilds(t *testing.T) {
 	if err := os.WriteFile(strayFile, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out := mustRun(t, "", "knowledge", "reindex")
+	out := mustRun(t, "", "note", "reindex")
 	if !strings.Contains(out, "1 notes") {
 		t.Fatalf("%s", out)
 	}
@@ -236,7 +236,7 @@ func staleKB(t *testing.T) (repo, root string) {
 	writeFile(t, filepath.Join(repo, "pool.go"), b.String())
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "pool")
-	mustRun(t, "Pool decision body.\n", "knowledge", "add", "Pool", "--project", "api", "--anchor", "api:pool.go", "--text-file", "-")
+	mustRun(t, "Pool decision body.\n", "note", "add", "Pool", "--project", "api", "--anchor", "api:pool.go", "--text-file", "-")
 	writeFile(t, filepath.Join(repo, "pool.go"), strings.Repeat("changed\n", 40))
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "change pool")
@@ -245,18 +245,18 @@ func staleKB(t *testing.T) (repo, root string) {
 
 func TestKnowledgeStatusExitZeroWithStale(t *testing.T) {
 	staleKB(t)
-	out := mustRun(t, "", "knowledge", "status")
+	out := mustRun(t, "", "note", "status")
 	if !strings.HasPrefix(out, "notes 1 · stale 1 · unknown 0 · skipped 0\n") {
 		t.Fatalf("%s", out)
 	}
-	if !strings.Contains(out, "api/pool.md  api:pool.go  changed  ") || !strings.Contains(out, "  fix: cairn knowledge confirm api/pool.md") {
+	if !strings.Contains(out, "api/pool.md  api:pool.go  changed  ") || !strings.Contains(out, "  fix: cairn note confirm api/pool.md") {
 		t.Fatalf("%s", out)
 	}
 }
 
 func TestKnowledgeStatusJSON(t *testing.T) {
 	staleKB(t)
-	out := mustRun(t, "", "knowledge", "status", "--json")
+	out := mustRun(t, "", "note", "status", "--json")
 	var got struct {
 		Notes, Stale, Unknown int
 		SkippedCount          int `json:"skipped_count"`
@@ -276,18 +276,18 @@ func TestKnowledgeStatusJSON(t *testing.T) {
 
 func TestKnowledgeConfirmAndFilters(t *testing.T) {
 	_, root := staleKB(t)
-	if out := mustRun(t, "", "knowledge", "ls", "--stale"); !strings.Contains(out, "api/pool.md") {
+	if out := mustRun(t, "", "note", "ls", "--stale"); !strings.Contains(out, "api/pool.md") {
 		t.Fatalf("%s", out)
 	}
-	if out := mustRun(t, "", "knowledge", "ls", "--anchor", "pool.go"); !strings.Contains(out, "api/pool.md") {
+	if out := mustRun(t, "", "note", "ls", "--anchor", "pool.go"); !strings.Contains(out, "api/pool.md") {
 		t.Fatalf("%s", out)
 	}
-	if out := mustRun(t, "", "knowledge", "find", "pool", "--anchor", "other.go"); !strings.Contains(out, "no matches") {
+	if out := mustRun(t, "", "note", "find", "pool", "--anchor", "other.go"); !strings.Contains(out, "no matches") {
 		t.Fatalf("%s", out)
 	}
 	orig := kbRead(t, root, "api/pool.md")
-	mustRun(t, "", "knowledge", "confirm", "api/pool", "--anchor", "api:pool.go")
-	if out := mustRun(t, "", "knowledge", "ls", "--stale"); !strings.Contains(out, "no matches") {
+	mustRun(t, "", "note", "confirm", "api/pool", "--anchor", "api:pool.go")
+	if out := mustRun(t, "", "note", "ls", "--stale"); !strings.Contains(out, "no matches") {
 		t.Fatalf("%s", out)
 	}
 	if got := kbRead(t, root, "api/pool.md"); !strings.Contains(got, "confirmed: ") {
@@ -302,7 +302,7 @@ func TestKnowledgeConfirmAndFilters(t *testing.T) {
 func TestKnowledgeConfirmForeignRefusedWithHint(t *testing.T) {
 	_, root := kbEnv(t)
 	kbPut(t, root, "f.md", "# f\n")
-	_, err := runHost(t, "", "knowledge", "confirm", "f")
+	_, err := runHost(t, "", "note", "confirm", "f")
 	if err == nil || !strings.Contains(err.Error(), "adopt") {
 		t.Fatalf("%v", err)
 	}
@@ -311,10 +311,10 @@ func TestKnowledgeConfirmForeignRefusedWithHint(t *testing.T) {
 func TestDoctorKnowledgeStaleWarn(t *testing.T) {
 	staleKB(t)
 	r := knowledgeDoctor(t)["knowledge.stale"]
-	if !strings.EqualFold(r.Status, "warn") || r.Evidence != "1 stale, 0 unknown" || r.Fix != "cairn knowledge status" {
+	if !strings.EqualFold(r.Status, "warn") || r.Evidence != "1 stale, 0 unknown" || r.Fix != "cairn note status" {
 		t.Fatalf("%+v", r)
 	}
-	mustRun(t, "", "knowledge", "confirm", "api/pool")
+	mustRun(t, "", "note", "confirm", "api/pool")
 	r = knowledgeDoctor(t)["knowledge.stale"]
 	if !strings.EqualFold(r.Status, "ok") || r.Evidence != "0 stale" {
 		t.Fatalf("%+v", r)
@@ -324,8 +324,8 @@ func TestDoctorKnowledgeStaleWarn(t *testing.T) {
 func TestKnowledgeStatusEditFixForUnreadableAnchor(t *testing.T) {
 	_, root := kbEnv(t)
 	kbPut(t, root, "m.md", "---\ncairn: 1\nid: 01JDQ8ABCDEFGHJKMNPQRSTVWX\ntitle: M\nanchors:\n  - not an anchor\n---\nbody\n")
-	out := mustRun(t, "", "knowledge", "status")
-	if !strings.Contains(out, "  fix: cairn knowledge edit m.md") || strings.Contains(out, "fix: cairn knowledge confirm") {
+	out := mustRun(t, "", "note", "status")
+	if !strings.Contains(out, "  fix: cairn note edit m.md") || strings.Contains(out, "fix: cairn note confirm") {
 		t.Fatalf("%s", out)
 	}
 }
@@ -333,7 +333,7 @@ func TestKnowledgeStatusEditFixForUnreadableAnchor(t *testing.T) {
 func TestKnowledgeConfirmNoopPrintsReasons(t *testing.T) {
 	_, root := kbEnv(t)
 	kbPut(t, root, "m.md", "---\ncairn: 1\nid: 01JDQ8ABCDEFGHJKMNPQRSTVWX\ntitle: M\nproject: ghost\nanchors:\n  - ghost:a.go at="+strings.Repeat("a", 40)+" obj="+strings.Repeat("b", 40)+"\n---\nbody\n")
-	out := mustRun(t, "", "knowledge", "confirm", "m", "--anchor", "ghost:a.go")
+	out := mustRun(t, "", "note", "confirm", "m", "--anchor", "ghost:a.go")
 	if !strings.Contains(out, "not re-based: ghost:a.go") || !strings.Contains(out, "nothing to change") {
 		t.Fatalf("%s", out)
 	}

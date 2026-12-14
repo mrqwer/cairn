@@ -148,7 +148,7 @@ const (
 
 // RenameAction renames conversation id: a form asks for the name.
 func RenameAction(id string) Action {
-	return Action{ID: ActionRename, Label: "Rename conversation", Key: "r", Argv: withArg([]string{"agents", "name"}, id),
+	return Action{ID: ActionRename, Label: "Rename conversation", Key: "r", Argv: withArg([]string{"agent", "name"}, id),
 		Mode: ModeRun, Web: ModeShow}
 }
 
@@ -164,7 +164,7 @@ func AddProjectAction() Action {
 
 // NewConvAction starts a conversation of tool in project.
 func NewConvAction(project, tool string) Action {
-	return Action{ID: ActionNewConv, Label: "New " + tool + " conversation", Argv: []string{"agents", "new", tool, "--project=" + project, "--now"},
+	return Action{ID: ActionNewConv, Label: "New " + tool + " conversation", Argv: []string{"agent", "new", tool, "--project=" + project, "--now"},
 		Mode: ModeRun, Web: ModeShow}
 }
 

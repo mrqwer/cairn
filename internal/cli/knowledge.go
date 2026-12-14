@@ -276,10 +276,10 @@ var knowledgeChecks = func(ctx context.Context) ([]doctor.Check, error) {
 		defer cancel()
 		rep, err := st.Refresh(rctx)
 		if errors.Is(err, context.DeadlineExceeded) {
-			return doctor.Result{Status: doctor.Warn, Evidence: "index build incomplete (over 20 s)", Fix: "cairn knowledge reindex"}
+			return doctor.Result{Status: doctor.Warn, Evidence: "index build incomplete (over 20 s)", Fix: "cairn note reindex"}
 		}
 		if err != nil {
-			return doctor.Result{Status: doctor.Crit, Evidence: ui.SafeLine(err.Error()), Fix: "cairn knowledge reindex"}
+			return doctor.Result{Status: doctor.Crit, Evidence: ui.SafeLine(err.Error()), Fix: "cairn note reindex"}
 		}
 		if rep.Busy {
 			return doctor.Result{Status: doctor.Warn, Evidence: fmt.Sprintf("index busy, results may be out of date (%d notes)", rep.Notes),
@@ -294,7 +294,7 @@ var knowledgeChecks = func(ctx context.Context) ([]doctor.Check, error) {
 				first = append(first, ui.SafeLine(s.Ref)+": "+ui.SafeLine(s.Reason))
 			}
 			return doctor.Result{Status: doctor.Warn, Evidence: fmt.Sprintf("%d skipped: %s", n, strings.Join(first, "; ")),
-				Fix: "see the skipped notes with: cairn knowledge ls"}
+				Fix: "see the skipped notes with: cairn note ls"}
 		}
 		return doctor.Result{Status: doctor.OK, Evidence: fmt.Sprintf("%d notes", rep.Notes)}
 	}}
@@ -315,7 +315,7 @@ var knowledgeChecks = func(ctx context.Context) ([]doctor.Check, error) {
 		sums, err := st.Status(sctx, knowledge.Filter{})
 		if err != nil {
 			if sctx.Err() != nil && ctx.Err() == nil {
-				return doctor.Result{Status: doctor.Unknown, Evidence: "evaluation incomplete", Fix: "cairn knowledge status"}
+				return doctor.Result{Status: doctor.Unknown, Evidence: "evaluation incomplete", Fix: "cairn note status"}
 			}
 			return doctor.Result{Status: doctor.Unknown, Evidence: ui.SafeLine(err.Error())}
 		}
@@ -324,7 +324,7 @@ var knowledgeChecks = func(ctx context.Context) ([]doctor.Check, error) {
 			return doctor.Result{Status: doctor.OK, Evidence: "0 stale"}
 		}
 		return doctor.Result{Status: doctor.Warn, Evidence: fmt.Sprintf("%d stale, %d unknown", c.Stale, c.Unknown),
-			Fix: "cairn knowledge status"}
+			Fix: "cairn note status"}
 	}}
 	return []doctor.Check{rootCheck, indexCheck, staleCheck}, nil
 }

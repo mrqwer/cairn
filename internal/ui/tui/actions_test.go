@@ -292,21 +292,21 @@ func TestEveryTUIActionArgvAndMode(t *testing.T) {
 		argv   []string
 		mode   view.Mode
 	}{
-		{view.ScreenWorkspaces, "", "run cairn up", "", []string{"up"}, view.ModeRun},
-		{view.ScreenWorkspaces, "", "plan api", "", []string{"plan", "api"}, view.ModeRun},
-		{view.ScreenWorkspaces, "", "apply api", "", []string{"apply", "api"}, view.ModeRun},
+		{view.ScreenWorkspaces, "", "run cairn sync", "", []string{"sync"}, view.ModeRun},
+		{view.ScreenWorkspaces, "", "plan api", "", []string{"sync", "api", "--plan"}, view.ModeRun},
+		{view.ScreenWorkspaces, "", "apply api", "", []string{"sync", "api"}, view.ModeRun},
 		{view.ScreenWorkspaces, "", "", "\r", []string{"open", "api"}, view.ModeExec},
 		{view.ScreenWorkspaces, "", "", "e", []string{"project", "edit", "api"}, view.ModeHandoff},
-		{view.ScreenWorkspaces, "G", "adopt scratch", "", []string{"adopt", "scratch"}, view.ModeHandoff},
-		{view.ScreenWorkspaces, "G", "capture config", "", []string{"capture", "scratch"}, view.ModeRun},
+		{view.ScreenWorkspaces, "G", "adopt scratch", "", []string{"project", "import", "scratch"}, view.ModeHandoff},
+		{view.ScreenWorkspaces, "G", "capture config", "", []string{"project", "import", "scratch", "--print"}, view.ModeRun},
 		{view.ScreenTasks, "", "", "\r", []string{"task", "open", "fix-login"}, view.ModeExec},
-		{view.ScreenTasks, "", "resume conversation", "", []string{"agents", "resume", "01C1"}, view.ModeRun},
+		{view.ScreenTasks, "", "resume conversation", "", []string{"agent", "open", "01C1"}, view.ModeRun},
 		{view.ScreenTasks, "", "review diff", "", []string{"task", "review", "fix-login"}, view.ModeHandoff},
 		{view.ScreenTasks, "", "write record", "", []string{"task", "record", "fix-login", "--edit"}, view.ModeHandoff},
-		{view.ScreenTasks, "", "", "d", []string{"agents", "archive", "01C1"}, view.ModeRun},
-		{view.ScreenKnowledge, "", "still true", "", []string{"knowledge", "confirm", "api/pool.md"}, view.ModeRun},
-		{view.ScreenKnowledge, "", "", "e", []string{"knowledge", "edit", "api/pool.md"}, view.ModeHandoff},
-		{view.ScreenKnowledge, "", "", "d", []string{"knowledge", "archive", "api/pool.md"}, view.ModeRun},
+		{view.ScreenTasks, "", "", "d", []string{"agent", "archive", "01C1"}, view.ModeRun},
+		{view.ScreenKnowledge, "", "still true", "", []string{"note", "confirm", "api/pool.md"}, view.ModeRun},
+		{view.ScreenKnowledge, "", "", "e", []string{"note", "edit", "api/pool.md"}, view.ModeHandoff},
+		{view.ScreenKnowledge, "", "", "d", []string{"note", "archive", "api/pool.md"}, view.ModeRun},
 		{view.ScreenConfig, "", "diff mcp", "", []string{"config", "diff", "mcp.srv"}, view.ModeRun},
 		{view.ScreenConfig, "", "apply mcp", "", []string{"config", "apply", "--item", "mcp.srv"}, view.ModeHandoff},
 		{view.ScreenConfig, "", "trust mcp", "", []string{"config", "trust", "mcp.srv"}, view.ModeHandoff},
@@ -374,7 +374,7 @@ func TestEveryTUIActionArgvAndMode(t *testing.T) {
 	}
 	press(t, m, c, typed("work")...)
 	e = m.Key(key(term.KeyEnter))
-	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agents", "switch", "01C1", "--account=work"}) || e.Run.Mode != view.ModeRun {
+	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "switch", "01C1", "--account=work"}) || e.Run.Mode != view.ModeRun {
 		t.Fatalf("switch form: %+v", e.Run)
 	}
 
@@ -409,8 +409,8 @@ func TestRunShowsCommandOutputWord(t *testing.T) {
 	h.t.waitFrame(t, "the first frame", "api", "web")
 	before := f.Calls("Workspace")
 	h.t.act("plan api", false)
-	waitCalls(t, h.rec, "the plan job", func(c []string) bool { return slices.Contains(c, "start plan api") })
-	h.t.waitFrame(t, "the running footer", "$ cairn plan api", view.Running("cairn plan api"))
+	waitCalls(t, h.rec, "the plan job", func(c []string) bool { return slices.Contains(c, "start sync api --plan") })
+	h.t.waitFrame(t, "the running footer", "$ cairn sync api --plan", view.Running("cairn sync api --plan"))
 	h.r.events <- vrun.JobEvent{Job: 1, Line: "+ respawn-pane  api/editor/server"}
 	h.r.events <- vrun.JobEvent{Job: 1, Done: true, Code: 0}
 	s := h.t.waitFrame(t, "the exit word", "+ respawn-pane  api/editor/server", "exit 0: done")
@@ -437,11 +437,11 @@ func TestBusyRefusesSecondAction(t *testing.T) {
 	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
 	h.t.waitFrame(t, "the first frame", "api")
 	h.t.act("plan api", false)
-	h.t.waitFrame(t, "the running footer", view.Running("cairn plan api"))
+	h.t.waitFrame(t, "the running footer", view.Running("cairn sync api --plan"))
 	h.t.act("apply api", false)
-	h.t.waitFrame(t, "the busy footer", view.Busy("cairn plan api"))
+	h.t.waitFrame(t, "the busy footer", view.Busy("cairn sync api --plan"))
 	h.t.press("e") // a handoff is refused too
-	h.t.waitFrame(t, "the busy footer", view.Busy("cairn plan api"))
+	h.t.waitFrame(t, "the busy footer", view.Busy("cairn sync api --plan"))
 	h.running(t)
 	if n := len(h.rec.list()); n != 1 {
 		t.Fatalf("calls %q, want the one start", h.rec.list())
@@ -449,14 +449,14 @@ func TestBusyRefusesSecondAction(t *testing.T) {
 	h.r.events <- vrun.JobEvent{Job: 1, Done: true, Code: 3}
 	h.t.waitFrame(t, "the exit word", "exit 3: differences found")
 	h.t.act("apply api", true)
-	waitCalls(t, h.rec, "the second job", func(c []string) bool { return slices.Contains(c, "start apply api") })
+	waitCalls(t, h.rec, "the second job", func(c []string) bool { return slices.Contains(c, "start sync api") })
 }
 
 func TestCtrlCCancelsJobElseQuits(t *testing.T) {
 	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
 	h.t.waitFrame(t, "the first frame", "api")
-	h.t.act("run cairn up", true)
-	h.t.waitFrame(t, "the running footer", view.Running("cairn up"))
+	h.t.act("run cairn sync", true)
+	h.t.waitFrame(t, "the running footer", view.Running("cairn sync"))
 	h.t.pressKey(term.KeyCtrlC)
 	waitCalls(t, h.rec, "the cancel", func(c []string) bool { return slices.Contains(c, "cancel") })
 	h.running(t)
@@ -475,15 +475,15 @@ func TestQuitWithRunningJobAsks(t *testing.T) {
 	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
 	h.t.waitFrame(t, "the first frame", "api")
 	h.t.act("apply api", true)
-	h.t.waitFrame(t, "the running footer", view.Running("cairn apply api"))
+	h.t.waitFrame(t, "the running footer", view.Running("cairn sync api"))
 	h.t.press("qq")
-	ask := "A job is running: cairn apply api. Stop it and quit? [y/N]"
-	if ask != view.QuitAsk("cairn apply api") {
-		t.Fatalf("QuitAsk %q", view.QuitAsk("cairn apply api"))
+	ask := "A job is running: cairn sync api. Stop it and quit? [y/N]"
+	if ask != view.QuitAsk("cairn sync api") {
+		t.Fatalf("QuitAsk %q", view.QuitAsk("cairn sync api"))
 	}
 	h.t.waitFrame(t, "the question", ask)
 	h.t.press("n") // no: the job goes on
-	h.t.waitFrame(t, "the running footer", view.Running("cairn apply api"))
+	h.t.waitFrame(t, "the running footer", view.Running("cairn sync api"))
 	h.running(t)
 	if h.rec.count("cancel") != 0 {
 		t.Fatal("n cancelled the job")

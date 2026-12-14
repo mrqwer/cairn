@@ -78,7 +78,7 @@ func appendProject(t *testing.T, dir, text string) {
 func launchArgs(t *testing.T, tool string, c conv.Conversation) (string, string) {
 	t.Helper()
 	_ = os.Remove(tool + ".log")
-	out, err := runHost(t, "", "agents", "pane", c.ID, "--now")
+	out, err := runHost(t, "", "agent", "pane", c.ID, "--now")
 	if err != nil {
 		t.Fatalf("pane: %v\n%s", err, out)
 	}
@@ -89,7 +89,7 @@ func launchArgs(t *testing.T, tool string, c conv.Conversation) (string, string)
 
 func TestAgentsNewProfileAppliedAtLaunch(t *testing.T) {
 	dir, tool := profileTestEnv(t)
-	out := mustRun(t, "", "agents", "new", "pfake", "--project", "demo", "--profile", "careful")
+	out := mustRun(t, "", "agent", "new", "pfake", "--project", "demo", "--profile", "careful")
 	if !strings.Contains(out, "effort") {
 		t.Fatalf("a key the tool cannot express is reported:\n%s", out)
 	}
@@ -106,7 +106,7 @@ func TestAgentsNewProfileAppliedAtLaunch(t *testing.T) {
 	}
 	// Unknown and malformed profile names create nothing.
 	for _, bad := range []string{"nope", "-x", "Bad Name"} {
-		if o, err := runHost(t, "", "agents", "new", "pfake", "--project", "demo", "--profile", bad); err == nil {
+		if o, err := runHost(t, "", "agent", "new", "pfake", "--project", "demo", "--profile", bad); err == nil {
 			t.Fatalf("--profile %q accepted:\n%s", bad, o)
 		}
 	}
@@ -117,7 +117,7 @@ func TestAgentsNewProfileAppliedAtLaunch(t *testing.T) {
 
 func TestAgentsProfileValueCheckedBeforeCreate(t *testing.T) {
 	dir, tool := profileTestEnv(t)
-	out, err := runHost(t, "", "agents", "new", "pfake", "--project", "demo", "--profile", "wrong")
+	out, err := runHost(t, "", "agent", "new", "pfake", "--project", "demo", "--profile", "wrong")
 	if err == nil || !strings.Contains(err.Error(), `"never"`) || !strings.Contains(err.Error(), "[profiles.wrong.pfake]") {
 		t.Fatalf("a value the tool does not take must be refused: %v\n%s", err, out)
 	}
@@ -133,7 +133,7 @@ func TestAgentsProfileValueCheckedBeforeCreate(t *testing.T) {
 			t.Fatalf("no task may be recorded: %v", ents)
 		}
 	}
-	mustRun(t, "", "agents", "new", "pfake", "--project", "demo", "--profile", "percodex")
+	mustRun(t, "", "agent", "new", "pfake", "--project", "demo", "--profile", "percodex")
 	argv, _ := launchArgs(t, tool, onlyConv(t, dir))
 	if !strings.Contains(argv, "  --permission-mode\n  plan\n") {
 		t.Fatalf("the per-tool value is used:\n%s", argv)
@@ -142,7 +142,7 @@ func TestAgentsProfileValueCheckedBeforeCreate(t *testing.T) {
 
 func TestAgentsPaneSaysWhenTaskUnreadable(t *testing.T) {
 	dir, tool := profileTestEnv(t)
-	mustRun(t, "", "agents", "new", "pfake", "--project", "demo")
+	mustRun(t, "", "agent", "new", "pfake", "--project", "demo")
 	c := onlyConv(t, dir)
 	if _, err := testStore(dir).Update(c.ID, func(r *conv.Conversation) error { r.Task = "01MISSINGTASK000000000000"; return nil }); err != nil {
 		t.Fatal(err)
@@ -163,12 +163,12 @@ func TestAgentsPaneSaysWhenTaskUnreadable(t *testing.T) {
 func TestAgentsProjectDefaultProfile(t *testing.T) {
 	dir, tool := profileTestEnv(t)
 	appendProject(t, dir, "# keep this comment\n")
-	mustRun(t, "", "agents", "profile", "default", "careful", "--project", "demo")
+	mustRun(t, "", "agent", "profile", "default", "careful", "--project", "demo")
 	text := projectText(t, dir)
 	if !strings.Contains(text, "# keep this comment") || !strings.Contains(text, `default_profile = "careful"`) {
 		t.Fatalf("project file:\n%s", text)
 	}
-	mustRun(t, "", "agents", "new", "pfake", "--project", "demo")
+	mustRun(t, "", "agent", "new", "pfake", "--project", "demo")
 	argv, _ := launchArgs(t, tool, onlyConv(t, dir))
 	if !strings.Contains(argv, "  --model\n  opus\n") {
 		t.Fatalf("project default not applied:\n%s", argv)
@@ -179,12 +179,12 @@ func TestAgentsProjectDefaultProfile(t *testing.T) {
 		t.Fatalf("undo must restore the project file:\n%s", projectText(t, dir))
 	}
 	for _, bad := range []string{"nope", "-x"} {
-		if o, err := runHost(t, "", "agents", "profile", "default", bad, "--project", "demo"); err == nil {
+		if o, err := runHost(t, "", "agent", "profile", "default", bad, "--project", "demo"); err == nil {
 			t.Fatalf("default %q accepted:\n%s", bad, o)
 		}
 	}
-	mustRun(t, "", "agents", "profile", "default", "careful", "--project", "demo")
-	mustRun(t, "", "agents", "profile", "default", "--clear", "--project", "demo")
+	mustRun(t, "", "agent", "profile", "default", "careful", "--project", "demo")
+	mustRun(t, "", "agent", "profile", "default", "--clear", "--project", "demo")
 	if text := projectText(t, dir); strings.Contains(text, "default_profile") || !strings.Contains(text, "# keep this comment") {
 		t.Fatalf("--clear:\n%s", text)
 	}
@@ -193,7 +193,7 @@ func TestAgentsProjectDefaultProfile(t *testing.T) {
 func TestAgentsRiskyProfileRefusedWithoutAck(t *testing.T) {
 	dir, tool := profileTestEnv(t)
 	for _, p := range []string{"yolo", "open"} {
-		out, err := runHost(t, "", "agents", "new", "pfake", "--project", "demo", "--profile", p)
+		out, err := runHost(t, "", "agent", "new", "pfake", "--project", "demo", "--profile", p)
 		if err == nil || !strings.Contains(err.Error(), "i_understand_the_risk") {
 			t.Fatalf("%s accepted: %v\n%s", p, err, out)
 		}
@@ -209,7 +209,7 @@ func TestAgentsRiskyProfileRefusedWithoutAck(t *testing.T) {
 	// Acknowledged, then withdrawn: the launch refuses and the tool never
 	// starts.
 	appendProject(t, dir, "\n[agents]\ni_understand_the_risk = true\n")
-	mustRun(t, "", "agents", "new", "pfake", "--project", "demo", "--profile", "yolo")
+	mustRun(t, "", "agent", "new", "pfake", "--project", "demo", "--profile", "yolo")
 	c := onlyConv(t, dir)
 	p := filepath.Join(dir, "config/cairn/projects/demo.toml")
 	writeFile(t, p, strings.Replace(projectText(t, dir), "i_understand_the_risk = true", "i_understand_the_risk = false", 1))
@@ -222,7 +222,7 @@ func TestAgentsRiskyProfileRefusedWithoutAck(t *testing.T) {
 func TestAgentsRiskyAllowedWithAckShowsBadge(t *testing.T) {
 	dir, tool := profileTestEnv(t)
 	appendProject(t, dir, "\n[agents]\ni_understand_the_risk = true\n")
-	out := mustRun(t, "", "agents", "new", "pfake", "--project", "demo", "--profile", "yolo", "--name", "wild")
+	out := mustRun(t, "", "agent", "new", "pfake", "--project", "demo", "--profile", "yolo", "--name", "wild")
 	if !strings.Contains(out, "!") || !strings.Contains(out, "bypassPermissions") {
 		t.Fatalf("new must warn:\n%s", out)
 	}
@@ -234,7 +234,7 @@ func TestAgentsRiskyAllowedWithAckShowsBadge(t *testing.T) {
 	if !strings.Contains(argv, "  --permission-mode\n  bypassPermissions\n") {
 		t.Fatalf("acknowledged launch:\n%s", argv)
 	}
-	ls := mustRun(t, "", "agents", "ls")
+	ls := mustRun(t, "", "agent", "ls")
 	line := ""
 	for _, l := range strings.Split(ls, "\n") {
 		if strings.Contains(l, "wild") {
@@ -245,7 +245,7 @@ func TestAgentsRiskyAllowedWithAckShowsBadge(t *testing.T) {
 		t.Fatalf("ls badge:\n%s", ls)
 	}
 	var rows []map[string]any
-	if err := json.Unmarshal([]byte(mustRun(t, "", "agents", "ls", "--json")), &rows); err != nil || len(rows) != 1 || rows[0]["risk"] != true || rows[0]["profile"] != "yolo" {
+	if err := json.Unmarshal([]byte(mustRun(t, "", "agent", "ls", "--json")), &rows); err != nil || len(rows) != 1 || rows[0]["risk"] != true || rows[0]["profile"] != "yolo" {
 		t.Fatalf("ls --json %v %+v", err, rows)
 	}
 	// After the tool exits the conversation is stopped: no status badge.
@@ -265,7 +265,7 @@ func TestAgentsRiskyAllowedWithAckShowsBadge(t *testing.T) {
 	if err := json.Unmarshal([]byte(mustRun(t, "", "status", "--json")), &sj); err != nil || len(sj.Agents.Risky) != 1 {
 		t.Fatalf("status --json risky %v %+v", err, sj)
 	}
-	fs := decodeFindings(t, mustRun(t, "", "agents", "doctor", "--json"))
+	fs := decodeFindings(t, mustRun(t, "", "agent", "doctor", "--json"))
 	f, ok := findingOf(fs, "profiles", "risk")
 	if !ok || f.Level != "warn" || !strings.Contains(f.Detail, "demo") {
 		t.Fatalf("doctor risk finding %+v in %+v", f, fs)
@@ -280,13 +280,13 @@ model = "opus"
 [profiles.typo]
 modle = "x"
 `)
-	out := mustRun(t, "", "agents", "profile", "ls")
+	out := mustRun(t, "", "agent", "profile", "ls")
 	for _, want := range []string{"careful", "pfake", "--model opus", "typo", "modle"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("profile ls lacks %q:\n%s", want, out)
 		}
 	}
-	fs := decodeFindings(t, mustRun(t, "", "agents", "doctor", "--json"))
+	fs := decodeFindings(t, mustRun(t, "", "agent", "doctor", "--json"))
 	if f, ok := findingOf(fs, "profiles", "load"); !ok || f.Level != "warn" {
 		t.Fatalf("doctor load finding %+v", f)
 	}
@@ -294,10 +294,10 @@ modle = "x"
 	if err := os.Rename(filepath.Join(dir, "config/cairn/agents/profiles.toml"), filepath.Join(dir, "config/cairn/profiles.toml")); err != nil {
 		t.Fatal(err)
 	}
-	if out := mustRun(t, "", "agents", "profile", "ls"); !strings.Contains(out, "careful") {
+	if out := mustRun(t, "", "agent", "profile", "ls"); !strings.Contains(out, "careful") {
 		t.Fatalf("old path not read:\n%s", out)
 	}
-	fs = decodeFindings(t, mustRun(t, "", "agents", "doctor", "--json"))
+	fs = decodeFindings(t, mustRun(t, "", "agent", "doctor", "--json"))
 	if f, ok := findingOf(fs, "profiles", "path"); !ok || f.Level != "warn" || !strings.Contains(f.Detail, "agents/profiles.toml") {
 		t.Fatalf("doctor path finding %+v", f)
 	}
@@ -306,12 +306,12 @@ modle = "x"
 func TestAgentsDoctorReportsToolSandbox(t *testing.T) {
 	dir, _ := profileTestEnv(t)
 	writeFile(t, filepath.Join(dir, ".codex/config.toml"), "sandbox_mode = \"danger-full-access\"\n")
-	fs := decodeFindings(t, mustRun(t, "", "agents", "doctor", "--json"))
+	fs := decodeFindings(t, mustRun(t, "", "agent", "doctor", "--json"))
 	if f, ok := findingOf(fs, "codex", "sandbox"); !ok || f.Level != "warn" || !strings.Contains(f.Detail, "danger-full-access") {
 		t.Fatalf("codex sandbox finding %+v in %+v", f, fs)
 	}
 	writeFile(t, filepath.Join(dir, ".codex/config.toml"), "sandbox_mode = \"read-only\"\n")
-	fs = decodeFindings(t, mustRun(t, "", "agents", "doctor", "--json"))
+	fs = decodeFindings(t, mustRun(t, "", "agent", "doctor", "--json"))
 	if f, ok := findingOf(fs, "codex", "sandbox"); !ok || f.Level != "ok" {
 		t.Fatalf("codex sandbox finding %+v", f)
 	}
@@ -332,7 +332,7 @@ func TestAgentsUsage(t *testing.T) {
 	t.Cleanup(func() { usageLookPath, usageRunner = oldLook, oldRun })
 	usageLookPath = func(string) (string, error) { return "", exec.ErrNotFound }
 	usageRunner = &execx.FakeRunner{}
-	out := mustRun(t, "", "agents", "usage")
+	out := mustRun(t, "", "agent", "usage")
 	if !strings.Contains(out, "unavailable") {
 		t.Fatalf("missing ccusage:\n%s", out)
 	}
@@ -340,7 +340,7 @@ func TestAgentsUsage(t *testing.T) {
 	usageRunner = &execx.FakeRunner{Responses: map[string]execx.Response{
 		"/usr/bin/ccusage session --id 0b6f3b1e-6f5c-4c43-9d0a-1d2b3c4d5e6f --json --offline": {Out: []byte(`{"sessionId":"0b6f3b1e-6f5c-4c43-9d0a-1d2b3c4d5e6f","totalTokens":1000,"totalCost":1.5}`)},
 	}}
-	out = mustRun(t, "", "agents", "usage", "--by", "tool")
+	out = mustRun(t, "", "agent", "usage", "--by", "tool")
 	if !strings.Contains(out, "claude") || !strings.Contains(out, "1000") || !strings.Contains(out, "~$1.50") || !strings.Contains(out, "estimate") {
 		t.Fatalf("usage by tool:\n%s", out)
 	}
@@ -352,7 +352,7 @@ func TestAgentsUsage(t *testing.T) {
 			CostUSD float64 `json:"cost_usd"`
 		} `json:"groups"`
 	}
-	if err := json.Unmarshal([]byte(mustRun(t, "", "agents", "usage", "--by", "task", "--json")), &js); err != nil || !js.Estimate {
+	if err := json.Unmarshal([]byte(mustRun(t, "", "agent", "usage", "--by", "task", "--json")), &js); err != nil || !js.Estimate {
 		t.Fatalf("usage --json %v %+v", err, js)
 	}
 	if len(js.Groups) != 2 || js.Groups[0].Key != "(no task)" && js.Groups[0].Key != "T1" {
@@ -365,11 +365,11 @@ func TestAgentsUsage(t *testing.T) {
 	usageRunner = &execx.FakeRunner{Responses: map[string]execx.Response{
 		"/usr/bin/ccusage session --id 0b6f3b1e-6f5c-4c43-9d0a-1d2b3c4d5e6f --json --offline": {Err: errors.New("exit status 1")},
 	}}
-	out, err := runHost(t, "", "agents", "usage")
+	out, err := runHost(t, "", "agent", "usage")
 	if err != nil || !strings.Contains(out, "warning") {
 		t.Fatalf("a failing ccusage is a warning: %v\n%s", err, out)
 	}
-	if o, err := runHost(t, "", "agents", "usage", "--by", "nope"); err == nil {
+	if o, err := runHost(t, "", "agent", "usage", "--by", "nope"); err == nil {
 		t.Fatalf("--by nope accepted:\n%s", o)
 	}
 }
@@ -399,7 +399,7 @@ func TestStatusTmuxMarksRiskyWork(t *testing.T) {
 	noTmux(t)
 	putLive(t, testStore(dir), conv.Conversation{ID: "01A", State: conv.StateWorking, Risk: true}, true)
 	out, _, err := runSplit(t, "status", "--tmux")
-	if err != nil || out != "! 1 working\n" {
+	if err != nil || out != "#[fg=#eb6f92]!#[fg=default] #[fg=#777d85]◐ 1#[fg=default]\n" {
 		t.Fatalf("tmux badge %q %v", out, err)
 	}
 }

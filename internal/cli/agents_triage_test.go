@@ -33,8 +33,8 @@ func TestAgentsMarkAndLsFilters(t *testing.T) {
 		conv.Conversation{ID: "01B", Tool: "fake", Name: "beta", State: conv.StateStopped},
 		conv.Conversation{ID: "01C", Tool: "fake", Name: "gamma", State: conv.StateStopped},
 	)
-	mustRun(t, "", "agents", "mark", "alpha", "01B", "important")
-	mustRun(t, "", "agents", "mark", "beta", "open")
+	mustRun(t, "", "agent", "mark", "alpha", "01B", "important")
+	mustRun(t, "", "agent", "mark", "beta", "open")
 	cs := convByID(t, dir)
 	if !conv.Important(cs["01A"]) || !conv.Important(cs["01B"]) || !conv.Open(cs["01B"]) || conv.Open(cs["01A"]) {
 		t.Fatalf("marks %+v", cs)
@@ -42,22 +42,22 @@ func TestAgentsMarkAndLsFilters(t *testing.T) {
 	if !strings.Contains(strings.Join(cs["01A"].Tags, ","), "sys") {
 		t.Fatalf("other tag lost: %v", cs["01A"].Tags)
 	}
-	out := mustRun(t, "", "agents", "ls", "--important")
+	out := mustRun(t, "", "agent", "ls", "--important")
 	if !strings.Contains(out, "alpha") || !strings.Contains(out, "beta") || strings.Contains(out, "gamma") {
 		t.Fatalf("ls --important:\n%s", out)
 	}
 	if !strings.Contains(out, conv.GlyphImportant) {
 		t.Fatalf("no important glyph:\n%s", out)
 	}
-	out = mustRun(t, "", "agents", "ls", "--open")
+	out = mustRun(t, "", "agent", "ls", "--open")
 	if strings.Contains(out, "alpha") || !strings.Contains(out, "beta") {
 		t.Fatalf("ls --open:\n%s", out)
 	}
-	mustRun(t, "", "agents", "mark", "beta", "done")
+	mustRun(t, "", "agent", "mark", "beta", "done")
 	if c := convByID(t, dir)["01B"]; conv.Open(c) || !conv.Important(c) {
 		t.Fatalf("done: %+v", c.Tags)
 	}
-	mustRun(t, "", "agents", "mark", "alpha", "beta", "none")
+	mustRun(t, "", "agent", "mark", "alpha", "beta", "none")
 	if c := convByID(t, dir)["01A"]; conv.Important(c) || len(c.Tags) != 1 {
 		t.Fatalf("none: %+v", c.Tags)
 	}
@@ -65,11 +65,11 @@ func TestAgentsMarkAndLsFilters(t *testing.T) {
 	if cs := convByID(t, dir); !conv.Important(cs["01A"]) || !conv.Important(cs["01B"]) {
 		t.Fatalf("undo of none: %+v %+v", cs["01A"].Tags, cs["01B"].Tags)
 	}
-	mustRun(t, "", "agents", "mark", "alpha", "-important")
+	mustRun(t, "", "agent", "mark", "alpha", "-important")
 	if conv.Important(convByID(t, dir)["01A"]) {
 		t.Fatal("-important kept the mark")
 	}
-	if _, err := runHost(t, "", "agents", "mark", "alpha", "urgent"); err == nil {
+	if _, err := runHost(t, "", "agent", "mark", "alpha", "urgent"); err == nil {
 		t.Fatal("unknown marker accepted")
 	}
 }
@@ -79,13 +79,13 @@ func TestAgentsMarkAndLsFilters(t *testing.T) {
 // shows them again.
 func TestArchiveManyAndUnarchive(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "one")
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "two")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "one")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "two")
 	ids := []string{}
 	for id := range convByID(t, dir) {
 		ids = append(ids, id)
 	}
-	mustRun(t, "", "agents", "archive", "one", "two")
+	mustRun(t, "", "agent", "archive", "one", "two")
 	for _, id := range ids {
 		if c := convByID(t, dir)[id]; c.ArchivedAt == nil || strings.Contains(projectText(t, dir), id) {
 			t.Fatalf("%s not archived and unbound: %+v\n%s", id, c, projectText(t, dir))
@@ -97,8 +97,8 @@ func TestArchiveManyAndUnarchive(t *testing.T) {
 			t.Fatalf("%s not restored by one undo: %+v\n%s", id, c, projectText(t, dir))
 		}
 	}
-	mustRun(t, "", "agents", "archive", "one", "two")
-	mustRun(t, "", "agents", "unarchive", "one", "two")
+	mustRun(t, "", "agent", "archive", "one", "two")
+	mustRun(t, "", "agent", "unarchive", "one", "two")
 	for _, id := range ids {
 		if c := convByID(t, dir)[id]; c.ArchivedAt != nil {
 			t.Fatalf("%s still archived", id)
@@ -145,14 +145,14 @@ func TestCleanNeverArchivesCuratedOrRunning(t *testing.T) {
 		}
 		return m
 	}
-	out := mustRun(t, "", "agents", "clean")
+	out := mustRun(t, "", "agent", "clean")
 	if !strings.Contains(out, "emp") && !strings.Contains(out, "claude conversation") || !strings.Contains(out, "nothing archived") {
 		t.Fatalf("proposal:\n%s", out)
 	}
 	if a := archived(); len(a) != 0 {
 		t.Fatalf("archived without --yes: %v", a)
 	}
-	mustRun(t, "", "agents", "clean", "--yes")
+	mustRun(t, "", "agent", "clean", "--yes")
 	if a := archived(); len(a) != 1 || !a["01EMP"] {
 		t.Fatalf("default clean archived %v, want only the empty one", a)
 	}
@@ -160,18 +160,18 @@ func TestCleanNeverArchivesCuratedOrRunning(t *testing.T) {
 	if a := archived(); len(a) != 0 {
 		t.Fatalf("after undo %v", a)
 	}
-	mustRun(t, "", "agents", "clean", "--older", "30d", "--yes")
+	mustRun(t, "", "agent", "clean", "--older", "30d", "--yes")
 	if a := archived(); len(a) != 1 || !a["01OLD"] {
 		t.Fatalf("--older archived %v, want 01OLD", a)
 	}
 	mustRun(t, "", "undo")
-	mustRun(t, "", "agents", "clean", "--older", "30d", "--empty", "--yes")
+	mustRun(t, "", "agent", "clean", "--older", "30d", "--empty", "--yes")
 	if a := archived(); len(a) != 2 || !a["01OLD"] || !a["01EMP"] {
 		t.Fatalf("--older --empty archived %v", a)
 	}
 	mustRun(t, "", "undo")
 	for _, bad := range [][]string{{"--project", "nosuch"}, {"--older", "0d"}} {
-		if _, err := runHost(t, "", append([]string{"agents", "clean"}, bad...)...); err == nil {
+		if _, err := runHost(t, "", append([]string{"agent", "clean"}, bad...)...); err == nil {
 			t.Fatalf("clean %v accepted", bad)
 		}
 	}
@@ -186,23 +186,23 @@ func TestMoveSkipsTaskAndArchiveKeepsTime(t *testing.T) {
 		conv.Conversation{ID: "01A", Tool: "fake", State: conv.StateStopped},
 		conv.Conversation{ID: "01T", Tool: "fake", Task: "01TASK", Project: "demo", State: conv.StateStopped},
 	)
-	out := mustRun(t, "", "agents", "move", "01A", "01T", "--project", "demo")
+	out := mustRun(t, "", "agent", "move", "01A", "01T", "--project", "demo")
 	if !strings.Contains(out, "skipped 01T") {
 		t.Fatalf("move:\n%s", out)
 	}
 	if cs := convByID(t, dir); cs["01A"].Project != "demo" {
 		t.Fatalf("01A not moved: %+v", cs["01A"])
 	}
-	if _, err := runHost(t, "", "agents", "move", "01T", "--project", "none"); err == nil {
+	if _, err := runHost(t, "", "agent", "move", "01T", "--project", "none"); err == nil {
 		t.Fatal("a move of only task conversations succeeded")
 	}
-	if out := mustRun(t, "", "agents", "unarchive", "01A"); !strings.Contains(out, "not archived") {
+	if out := mustRun(t, "", "agent", "unarchive", "01A"); !strings.Contains(out, "not archived") {
 		t.Fatalf("unarchive live: %s", out)
 	}
-	mustRun(t, "", "agents", "archive", "01A")
+	mustRun(t, "", "agent", "archive", "01A")
 	first := *convByID(t, dir)["01A"].ArchivedAt
 	time.Sleep(10 * time.Millisecond)
-	mustRun(t, "", "agents", "archive", "01A")
+	mustRun(t, "", "agent", "archive", "01A")
 	if got := *convByID(t, dir)["01A"].ArchivedAt; !got.Equal(first) {
 		t.Fatalf("archive time moved %v -> %v", first, got)
 	}

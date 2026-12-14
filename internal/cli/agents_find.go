@@ -52,14 +52,7 @@ func newAgentsImportCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "import",
 		Short: "Adopt existing conversations of the configured tools; name them from the old registry",
-		Long: "Records the conversations of the configured tools not recorded yet (unnamed, stopped),\n" +
-			"names unnamed ones from the old session registry (--names, default\n" +
-			"~/.local/share/ai-sessions.tsv, when it exists; one recorded event) and gives a project\n" +
-			"to conversations without one from their cwd (the deepest project root, dir or pane cwd).\n" +
-			"--reassign re-derives the project of every conversation that way. Conversations of a task,\n" +
-			"bound to a pane, running, or whose project was chosen explicitly keep theirs. Names and\n" +
-			"projects change as one recorded event: cairn undo restores them.",
-		Args: cobra.NoArgs,
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			e, err := loadAgents()
 			if err != nil {
@@ -135,7 +128,7 @@ func newAgentsImportCmd() *cobra.Command {
 			}
 			printSkips(out, rep.Skipped)
 			if len(rep.Created) > 0 && !dryRun {
-				_, _ = fmt.Fprintln(out, "name them with: cairn agents name <id>; open with: cairn agents resume <id>")
+				_, _ = fmt.Fprintln(out, "name them with: cairn agent name <id>; open with: cairn agent open <id>")
 			}
 			return nil
 		},
@@ -238,7 +231,7 @@ func newAgentsFindCmd() *cobra.Command {
 				_, _ = fmt.Fprintln(out, snip)
 			}
 			if len(hits) > 0 {
-				_, _ = fmt.Fprintln(out, "open with: cairn agents resume <id>")
+				_, _ = fmt.Fprintln(out, "open with: cairn agent open <id>")
 			}
 			printSkips(out, rep.Skipped)
 			return nil
@@ -307,7 +300,7 @@ func newAgentsIndexCmd() *cobra.Command {
 				}
 				out := cmd.OutOrStdout()
 				if purge {
-					_, _ = fmt.Fprintf(out, "purged %s from the index; it stays out until: cairn agents index include --project %s\n",
+					_, _ = fmt.Fprintf(out, "purged %s from the index; it stays out until: cairn agent index include --project %s\n",
 						ui.SafeLine(project), ui.SafeLine(project))
 				} else {
 					_, _ = fmt.Fprintf(out, "%s is indexed again on the next find\n", ui.SafeLine(project))

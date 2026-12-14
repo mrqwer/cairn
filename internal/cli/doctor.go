@@ -300,10 +300,13 @@ func doctorResults(ctx context.Context, socket, scope string) ([]doctor.Result, 
 }
 
 func newDoctorCmd() *cobra.Command {
-	var asJSON bool
+	var asJSON, all bool
 	cmd := &cobra.Command{
-		Use:       "doctor [host|workspace|agents|knowledge|confighub|nvim]",
-		Short:     "Run health checks (host, workspace, agents, knowledge, confighub, or all)",
+		Use:   "doctor [host|workspace|agents|knowledge|confighub|nvim]",
+		Short: "Show what is wrong (host, workspace, agents, knowledge, confighub, nvim); --all: every check",
+		Example: "  cairn doctor\n" +
+			"  cairn doctor agents\n" +
+			"  cairn doctor --all",
 		Args:      cobra.MatchAll(cobra.MaximumNArgs(1), cobra.OnlyValidArgs),
 		ValidArgs: []string{"host", "workspace", "agents", "knowledge", "confighub", "nvim"},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -317,9 +320,49 @@ func newDoctorCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return renderDoctor(cmd, rs, asJSON, title)
+			if all || asJSON || len(rs) == 0 {
+				return renderDoctor(cmd, rs, asJSON, title)
+			}
+			return renderDoctorProblems(cmd, rs, title)
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print results as JSON")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print results as JSON (every check)")
+	cmd.Flags().BoolVar(&all, "all", false, "show every check, not only the problems")
 	return cmd
+}
+
+// renderDoctorProblems prints only the checks that are not ok or skipped,
+// then one summary line "N ok, M skipped".
+func renderDoctorProblems(cmd *cobra.Command, rs []doctor.Result, title string) error {
+	var problems []doctor.Result
+	ok, skipped := 0, 0
+	for _, r := range rs {
+		switch r.Status {
+		case doctor.OK:
+			ok++
+		case doctor.Skip:
+			skipped++
+		default:
+			problems = append(problems, r)
+		}
+	}
+	out := cmd.OutOrStdout()
+	st, styled := styleFor(out)
+	summary := fmt.Sprintf("%d ok, %d skipped", ok, skipped)
+	switch {
+	case len(problems) == 0:
+		summary = "no problems · " + summary
+	case styled:
+		doctor.RenderStyledChecks(out, problems, st, title)
+	default:
+		doctor.Render(out, problems)
+	}
+	if styled {
+		summary = " " + st.Dim(summary)
+	}
+	_, _ = fmt.Fprintln(out, summary)
+	if code := doctor.ExitCode(rs); code != 0 {
+		return &ExitError{Code: code}
+	}
+	return nil
 }

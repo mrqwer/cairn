@@ -428,7 +428,7 @@ func TestApplyRollbackFailureHint(t *testing.T) {
 	marks := Markers(captureWeb(t, snap))
 	f.failSet, f.failUnset = 6, "%5"
 	err := Apply(context.Background(), f, snap, marks)
-	if err == nil || !strings.Contains(err.Error(), "cairn adopt --release web") {
+	if err == nil || !strings.Contains(err.Error(), "cairn project import --release web") {
 		t.Fatalf("err %v", err)
 	}
 	if !slices.Contains(f.markers(), "$3=web") {

@@ -12,7 +12,7 @@ import (
 )
 
 // ErrBusy means another cairn knowledge command holds the write lock.
-var ErrBusy = errors.New("busy: another cairn knowledge command is writing; try again")
+var ErrBusy = errors.New("busy: another cairn note command is writing; try again")
 
 // Limits bound the walk; anything beyond is skipped and reported.
 type Limits struct {

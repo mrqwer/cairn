@@ -144,13 +144,13 @@ func driftResult(ps []workspace.Project, snap tmux.Snapshot, haveTmux bool, root
 	}
 	var evidence, fix []string
 	if n := len(drifting); n > 0 {
-		evidence = append(evidence, fmt.Sprintf("%d %s `cairn apply`", n, plural(n, "project needs", "projects need")))
-		fix = append(fix, "cairn plan, then cairn apply")
+		evidence = append(evidence, fmt.Sprintf("%d %s `cairn sync`", n, plural(n, "project needs", "projects need")))
+		fix = append(fix, "cairn sync --plan, then cairn sync")
 	}
 	if n := len(attention); n > 0 {
-		evidence = append(evidence, fmt.Sprintf("%d %s attention: cairn plan", n, plural(n, "project needs", "projects need")))
+		evidence = append(evidence, fmt.Sprintf("%d %s attention: cairn sync --plan", n, plural(n, "project needs", "projects need")))
 		if len(fix) == 0 {
-			fix = append(fix, "cairn plan")
+			fix = append(fix, "cairn sync --plan")
 		}
 	}
 	if n := len(byHand); n > 0 {
@@ -166,14 +166,14 @@ func driftResult(ps []workspace.Project, snap tmux.Snapshot, haveTmux bool, root
 			if n == 1 {
 				target = ids[0]
 			}
-			fix = append(fix, fmt.Sprintf("cairn capture %s to see them, cairn capture %s --write to keep them", target, target))
+			fix = append(fix, fmt.Sprintf("cairn project import %s --print to see them, cairn project import %s to keep them", target, target))
 		}
 	}
 	if orphans > 0 {
-		evidence = append(evidence, fmt.Sprintf("%d %s a conversation that is not in the config (see cairn plan; close it or cairn agents resume it)",
+		evidence = append(evidence, fmt.Sprintf("%d %s a conversation that is not in the config (see cairn sync --plan; close it or cairn agent open it)",
 			orphans, plural(orphans, "agent pane shows", "agent panes show")))
 		if len(fix) == 0 {
-			fix = append(fix, "cairn plan")
+			fix = append(fix, "cairn sync --plan")
 		}
 	}
 	if len(evidence) == 0 {
@@ -199,8 +199,8 @@ func ServiceCheck(units []workspace.UnitStatus) doctor.Check {
 		}
 		if !installed {
 			return doctor.Result{Status: doctor.Warn,
-				Evidence: "optional: cairn tmux service install keeps tmux alive across logouts and restores on login",
-				Fix:      "cairn tmux service install --socket <name>"}
+				Evidence: "optional: cairn system tmux service install keeps tmux alive across logouts and restores on login",
+				Fix:      "cairn system tmux service install --socket <name>"}
 		}
 		var off []string
 		for _, u := range units {
@@ -210,7 +210,7 @@ func ServiceCheck(units []workspace.UnitStatus) doctor.Check {
 		}
 		if len(off) > 0 {
 			return doctor.Result{Status: doctor.Warn, Evidence: "not installed or not enabled: " + strings.Join(off, ", "),
-				Fix: "cairn tmux service install"}
+				Fix: "cairn system tmux service install"}
 		}
 		return doctor.Result{Status: doctor.OK, Evidence: "units installed and enabled"}
 	}}

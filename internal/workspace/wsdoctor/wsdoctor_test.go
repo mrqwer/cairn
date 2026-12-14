@@ -104,7 +104,7 @@ func TestDrift(t *testing.T) {
 	api, web := proj("api", "/srv/api"), proj("web", "/srv/web")
 	ps := []workspace.Project{api, web}
 	r := byID(t, Checks(ps, nil, tmux.Snapshot{}, "3.4", exists), IDDrift)
-	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, "2 projects need `cairn apply`") {
+	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, "2 projects need `cairn sync`") {
 		t.Fatalf("both missing: %+v", r)
 	}
 	// api is fully present, web is missing.
@@ -115,7 +115,7 @@ func TestDrift(t *testing.T) {
 		}}},
 	}}}
 	r = byID(t, Checks(ps, nil, snap, "3.4", exists), IDDrift)
-	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, "1 project needs `cairn apply`") {
+	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, "1 project needs `cairn sync`") {
 		t.Fatalf("one drifting: %+v", r)
 	}
 	if r = byID(t, Checks([]workspace.Project{api}, nil, snap, "3.4", exists), IDDrift); r.Status != doctor.OK {
@@ -133,7 +133,7 @@ func TestServiceCheck(t *testing.T) {
 	run := func(u []workspace.UnitStatus) doctor.Result { return ServiceCheck(u).Run(t.Context()) }
 	r := run([]workspace.UnitStatus{{Unit: workspace.TmuxUnit}, {Unit: workspace.UpUnit}})
 	if r.ID != IDService || r.Status != doctor.Warn ||
-		r.Evidence != "optional: cairn tmux service install keeps tmux alive across logouts and restores on login" {
+		r.Evidence != "optional: cairn system tmux service install keeps tmux alive across logouts and restores on login" {
 		t.Fatalf("not installed: %+v", r)
 	}
 	ok := []workspace.UnitStatus{
@@ -154,11 +154,11 @@ func TestDriftAttention(t *testing.T) {
 	// A live unmanaged session with the same name: the plan skips api.
 	snap := tmux.Snapshot{Sessions: []tmux.Session{{ID: "$1", Name: "api"}}}
 	r := byID(t, Checks([]workspace.Project{api}, nil, snap, "3.4", exists), IDDrift)
-	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, "1 project needs attention: cairn plan") {
+	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, "1 project needs attention: cairn sync --plan") {
 		t.Fatalf("name clash: %+v", r)
 	}
-	if strings.Contains(r.Evidence, "cairn apply") {
-		t.Fatalf("clash is not fixed by apply: %+v", r)
+	if strings.Contains(r.Evidence, "`cairn sync`") || strings.Contains(r.Fix, "then cairn sync") {
+		t.Fatalf("clash is not fixed by sync: %+v", r)
 	}
 }
 
@@ -200,7 +200,7 @@ func TestDriftReportsHandMadeWindow(t *testing.T) {
 		},
 	}}}
 	r := byID(t, Checks([]workspace.Project{api}, nil, snap, "3.4", exists), IDDrift)
-	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, "made by hand") || !strings.Contains(r.Fix, "cairn capture api") {
+	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, "made by hand") || !strings.Contains(r.Fix, "cairn project import api --print") {
 		t.Fatalf("hand-made window not reported: %+v", r)
 	}
 	api.Drift = workspace.DriftIgnore

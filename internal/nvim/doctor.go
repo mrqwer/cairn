@@ -131,9 +131,9 @@ func (c Check) Run(ctx context.Context) doctor.Result {
 	spec := fmt.Sprintf(`{ dir = %s, config = function() require("cairn").setup() end }`, strconv.Quote(dir))
 	switch {
 	case state == StateMissing && !loaded:
-		return res(doctor.Skip, head+" · plugin not installed (optional)", "cairn nvim install")
+		return res(doctor.Skip, head+" · plugin not installed (optional)", "cairn system nvim install")
 	case state == StateOutdated && (!loaded || m.Plugin == dir):
-		return res(doctor.Warn, head+" · plugin in "+dir+" is older than this cairn", "cairn nvim install")
+		return res(doctor.Warn, head+" · plugin in "+dir+" is older than this cairn", "cairn system nvim install")
 	case verErr != nil || ver == "":
 		why := "no version line"
 		if verErr != nil {

@@ -52,13 +52,7 @@ func newAgentsWatchCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "watch",
 		Short: "Send a desktop notification when a conversation waits for you, finishes or fails",
-		Long: "Polls the conversation records (no tmux, no tool is called) and runs notify-send when a\n" +
-			"conversation's state changes to waiting, done or failed. Only transitions notify: the first run\n" +
-			"only records the current states. The same state of one conversation notifies again only after\n" +
-			"agents.notify.min_interval, and at most agents.notify.max_per_minute go out per minute.\n" +
-			"agents.notify.enabled = false keeps it quiet. One watcher runs at a time.\n\n" +
-			"Run it in a terminal, or install the opt-in user unit: cairn agents watch install.",
-		Args: cobra.NoArgs,
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			dirs, err := stateDirs()
 			if err != nil {
@@ -112,7 +106,7 @@ func lockWatch(state string) (func(), error) {
 	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		_ = f.Close()
 		if errors.Is(err, unix.EWOULDBLOCK) {
-			return nil, errors.New("cairn agents watch is already running")
+			return nil, errors.New("cairn agent watch is already running")
 		}
 		return nil, err
 	}
@@ -227,7 +221,7 @@ func (w *watcher) tick(ctx context.Context, now time.Time) error {
 // and enables it (never starts it).
 func watchUnitActions(self, userUnitDir string) []plan.Action {
 	unit := fsx.Header(watchPolicy) + `[Unit]
-Description=cairn agent notifications (cairn agents watch)
+Description=cairn agent notifications (cairn agent watch)
 
 [Service]
 ExecStart=` + self + ` agents watch
@@ -353,7 +347,7 @@ func newAgentsJumpCmd() *cobra.Command {
 			}
 			p, key, ok := view.BindingOf(ws, c.ID)
 			if !ok {
-				return fmt.Errorf("%s is not in a pane; open it with: cairn agents resume %s", ui.SafeLine(convTitle(c)), c.ID)
+				return fmt.Errorf("%s is not in a pane; open it with: cairn agent open %s", ui.SafeLine(convTitle(c)), c.ID)
 			}
 			return jumpToPane(cmd, p.ID, key)
 		},

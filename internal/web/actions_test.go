@@ -391,12 +391,12 @@ func TestArgvNeverFromRequest(t *testing.T) {
 	}
 	job := l.confirm(t, "ws.apply", form)
 	l.waitJob(t, job)
-	if runs := f.runs(); !slices.Equal(runs, []string{"apply api --yes"}) {
+	if runs := f.runs(); !slices.Equal(runs, []string{"sync api --yes"}) {
 		t.Fatalf("ran %q", runs)
 	}
 	// The preview ran the action's Preview argv, and the child's history
 	// origin is web.
-	if ran := f.ran(); !slices.Contains(ran, "plan api --json") {
+	if ran := f.ran(); !slices.Contains(ran, "sync api --plan --json") {
 		t.Fatalf("previews %q", ran)
 	}
 	b, _ := os.ReadFile(filepath.Join(f.dir, "origin"))
@@ -484,7 +484,7 @@ func TestDigestMismatch409(t *testing.T) {
 	if form.Get("digest") != digestOf(planPreview) || form.Get("project") != "api" || form.Get("csrf") != CSRF(l.s.token) {
 		t.Fatalf("form %v", form)
 	}
-	if !strings.Contains(body, esc("cairn apply api --yes")) || !strings.Contains(body, "api/logs") {
+	if !strings.Contains(body, esc("cairn sync api --yes")) || !strings.Contains(body, "api/logs") {
 		t.Fatalf("preview page:\n%s", body)
 	}
 	f.write(t, "preview", strings.Replace(planPreview, "api/logs", "api/logs2", 1))
@@ -502,18 +502,18 @@ func TestDigestMismatch409(t *testing.T) {
 	}
 }
 
-// TestKeepHandMadeRunsCaptureWrite: the keep action previews cairn capture
-// <project> (read-only) and runs cairn capture <project> --write.
-func TestKeepHandMadeRunsCaptureWrite(t *testing.T) {
+// TestKeepHandMadeRunsImportKeep: the keep action previews cairn project
+// import <project> --print (read-only) and runs it with --keep.
+func TestKeepHandMadeRunsImportKeep(t *testing.T) {
 	f := newFakeCLI(t)
 	l := startActions(t, Options{}, dataFake(), f)
 	form, body := l.preview(t, "ws.keep", "project=api")
 	// The fake cairn answers the preview (not --json) with the argv it got.
-	if !strings.Contains(body, esc("cairn capture api --write")) || !strings.Contains(body, "ran: capture api\n") {
+	if !strings.Contains(body, esc("cairn project import api --keep")) || !strings.Contains(body, "ran: project import api --print\n") {
 		t.Fatalf("preview page:\n%s", body)
 	}
 	l.waitJob(t, l.confirm(t, "ws.keep", form))
-	if ran := f.ran(); !slices.Contains(ran, "capture api") || !slices.Contains(ran, "capture api --write") {
+	if ran := f.ran(); !slices.Contains(ran, "project import api --print") || !slices.Contains(ran, "project import api --keep") {
 		t.Fatalf("ran %q", ran)
 	}
 	if resp, _ := l.get(t, "/actions/ws.keep?project=-api"); resp.StatusCode != http.StatusBadRequest {
@@ -803,7 +803,7 @@ func TestReadOnlyEveryPOST403(t *testing.T) {
 		t.Errorf("GET preview: %d\n%s", resp.StatusCode, body)
 	}
 	_, body := l.get(t, "/workspaces/api")
-	if strings.Contains(body, "/actions/") || !strings.Contains(body, esc("cairn apply api")) {
+	if strings.Contains(body, "/actions/") || !strings.Contains(body, esc("cairn sync api")) {
 		t.Errorf("read-only page links an action:\n%s", body)
 	}
 	if len(f.ran()) != 1 || f.ran()[0] != "" {

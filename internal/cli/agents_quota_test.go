@@ -19,7 +19,7 @@ func TestAgentsQuota(t *testing.T) {
 	if err := os.WriteFile(p, []byte(quotaLine+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out := mustRun(t, "", "agents", "quota")
+	out := mustRun(t, "", "agent", "quota")
 	for _, want := range []string{"claude: unknown", "agy: unknown", "codex: plan plus", "codex primary", "42.5% used, 5h window",
 		"codex secondary", "7d window", "resets 2100-0"} {
 		if !strings.Contains(out, want) {
@@ -27,7 +27,7 @@ func TestAgentsQuota(t *testing.T) {
 		}
 	}
 	var qs []map[string]any
-	if err := json.Unmarshal([]byte(mustRun(t, "", "agents", "quota", "--json")), &qs); err != nil {
+	if err := json.Unmarshal([]byte(mustRun(t, "", "agent", "quota", "--json")), &qs); err != nil {
 		t.Fatal(err)
 	}
 	st := map[string]string{}
@@ -37,10 +37,10 @@ func TestAgentsQuota(t *testing.T) {
 	if st["claude"] != "unknown" || st["agy"] != "unknown" || st["codex"] != "known" {
 		t.Fatalf("statuses %v", st)
 	}
-	if out := mustRun(t, "", "agents", "quota", "--tool", "claude"); strings.Contains(out, "codex") {
+	if out := mustRun(t, "", "agent", "quota", "--tool", "claude"); strings.Contains(out, "codex") {
 		t.Fatalf("--tool claude shows codex:\n%s", out)
 	}
-	if _, err := runHost(t, "", "agents", "quota", "--tool", "nope"); err == nil {
+	if _, err := runHost(t, "", "agent", "quota", "--tool", "nope"); err == nil {
 		t.Fatal("unknown tool accepted")
 	}
 }

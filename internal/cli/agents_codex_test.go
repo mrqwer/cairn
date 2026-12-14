@@ -51,7 +51,7 @@ func TestAgentsCodexImportFindShow(t *testing.T) {
 	tok := "gh" + "p_" + strings.Repeat("Ab1", 12)
 	writeCodexRollout(t, dir, nativeUUID(1), filepath.Join(dir, "sub"), findT0, "untangle the billing retry with "+tok, "billing retry untangled")
 
-	out := mustRun(t, "", "agents", "import", "--tool", "codex")
+	out := mustRun(t, "", "agent", "import", "--tool", "codex")
 	if !strings.Contains(out, "imported 1") || strings.Contains(out, "unsupported") {
 		t.Fatalf("import:\n%s", out)
 	}
@@ -59,22 +59,22 @@ func TestAgentsCodexImportFindShow(t *testing.T) {
 	if c.Tool != "codex" || c.NativeID != nativeUUID(1) || c.Project != "demo" || c.State != conv.StateStopped || c.TranscriptParser != "codex-jsonl@1" {
 		t.Fatalf("record %+v", c)
 	}
-	if out := mustRun(t, "", "agents", "import"); !strings.Contains(out, "1 already recorded") || strings.Contains(out, "unsupported") {
+	if out := mustRun(t, "", "agent", "import"); !strings.Contains(out, "1 already recorded") || strings.Contains(out, "unsupported") {
 		t.Fatalf("second import:\n%s", out)
 	}
 
-	out = mustRun(t, "", "agents", "find", "billing", "untangle")
+	out = mustRun(t, "", "agent", "find", "billing", "untangle")
 	if !strings.Contains(out, "billing retry") || !strings.Contains(out, c.ID) || strings.Contains(out, tok) || strings.Contains(out, "skipped") {
 		t.Fatalf("find:\n%s", out)
 	}
-	if out := mustRun(t, "", "agents", "find", "zebra"); !strings.Contains(out, "no matches") {
+	if out := mustRun(t, "", "agent", "find", "zebra"); !strings.Contains(out, "no matches") {
 		t.Fatalf("tool output indexed:\n%s", out)
 	}
-	if out := mustRun(t, "", "agents", "find", "injected"); !strings.Contains(out, "no matches") {
+	if out := mustRun(t, "", "agent", "find", "injected"); !strings.Contains(out, "no matches") {
 		t.Fatalf("injected context indexed:\n%s", out)
 	}
 
-	out = mustRun(t, "", "agents", "show", c.ID, "--tail", "5")
+	out = mustRun(t, "", "agent", "show", c.ID, "--tail", "5")
 	if out != "user  untangle the billing retry with [redacted]\nassistant  billing retry untangled\n" {
 		t.Fatalf("show:\n%q", out)
 	}

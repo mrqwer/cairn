@@ -62,9 +62,7 @@ func newConfigExplainCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "explain [<key>]",
 		Short: "Show the effective value of a key (or of every key) and the layer that set it",
-		Long: "Show the effective value of a key and the layer that set it. Without a key every\n" +
-			"configuration key is listed. hub.<item> keys are explained one at a time, as text.",
-		Args: cobra.MaximumNArgs(1),
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			key := optionalArg(args)
 			if strings.HasPrefix(key, "hub.") {

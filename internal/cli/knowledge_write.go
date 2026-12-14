@@ -485,10 +485,7 @@ func newKnowledgeConfirmCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "confirm <note>",
 		Short: "Say a note is still true: re-base its stale anchors to the current code",
-		Long: "Re-bases the stale anchors of a managed note (or only the --anchor ones) to the\n" +
-			"current HEAD. A moved anchor takes its new path, a deleted one is removed, an\n" +
-			"anchor without a baseline gets one. cairn undo reverts it.",
-		Args: cobra.ExactArgs(1),
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, err := loadKnowledge()
 			if err != nil {

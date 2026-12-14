@@ -18,6 +18,6 @@
     "title": "Knowledge staleness",
     "status": "warn",
     "evidence": "0 stale, 1 unknown",
-    "fix": "cairn knowledge status"
+    "fix": "cairn note status"
   }
 ]

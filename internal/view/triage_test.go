@@ -79,16 +79,16 @@ func TestTriageActions(t *testing.T) {
 		}
 		by[x.Key] = x
 	}
-	if got := strings.Join(by["*"].Argv, " "); got != "agents mark 01A 01B -important" {
+	if got := strings.Join(by["*"].Argv, " "); got != "agent mark 01A 01B -important" {
 		t.Errorf("* %q", got)
 	}
-	if got := strings.Join(by["o"].Argv, " "); got != "agents mark 01A 01B open" {
+	if got := strings.Join(by["o"].Argv, " "); got != "agent mark 01A 01B open" {
 		t.Errorf("o %q", got)
 	}
-	if got := strings.Join(view.MoveTo(by["m"], "").Argv, " "); got != "agents move 01A 01B --project=none" {
+	if got := strings.Join(view.MoveTo(by["m"], "").Argv, " "); got != "agent move 01A 01B --project=none" {
 		t.Errorf("m %q", got)
 	}
-	if strings.Join(by["d"].Argv, " ") != "agents archive 01A" || strings.Join(by["u"].Argv, " ") != "agents unarchive 01B" {
+	if strings.Join(by["d"].Argv, " ") != "agent archive 01A" || strings.Join(by["u"].Argv, " ") != "agent unarchive 01B" {
 		t.Errorf("archive/unarchive %+v %+v", by["d"], by["u"])
 	}
 	if _, ok := view.GoAction(view.TriageActions(a, []view.HomeConv{a})); !ok {

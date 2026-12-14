@@ -29,7 +29,7 @@ func TestAgentsLsTitlesNewestFirst(t *testing.T) {
 		conv.Conversation{ID: "01B", Tool: "claude", NativeID: nativeUUID(2), Name: "theme work", State: conv.StateStopped, TranscriptRef: newer},
 		conv.Conversation{ID: "01C", Tool: "claude", NativeID: nativeUUID(3), State: conv.StateStopped, TranscriptRef: empty},
 	)
-	out := mustRun(t, "", "agents", "ls")
+	out := mustRun(t, "", "agent", "ls")
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if len(lines) != 3 || !strings.Contains(lines[0], "NAME") || !strings.Contains(lines[0], "AGE") || strings.Contains(lines[0], "ID") {
 		t.Fatalf("ls:\n%s", out)
@@ -40,14 +40,14 @@ func TestAgentsLsTitlesNewestFirst(t *testing.T) {
 	if strings.Contains(out, "01A") {
 		t.Fatalf("ids shown without --ids:\n%s", out)
 	}
-	if out := mustRun(t, "", "agents", "ls", "--ids"); !strings.Contains(out, "01A") || !strings.HasPrefix(strings.TrimSpace(out), "ID") {
+	if out := mustRun(t, "", "agent", "ls", "--ids"); !strings.Contains(out, "01A") || !strings.HasPrefix(strings.TrimSpace(out), "ID") {
 		t.Fatalf("ls --ids:\n%s", out)
 	}
-	if out := mustRun(t, "", "agents", "ls", "--all"); !strings.Contains(out, "01C") {
+	if out := mustRun(t, "", "agent", "ls", "--all"); !strings.Contains(out, "claude conversation 01c") {
 		t.Fatalf("ls --all hides the empty conversation:\n%s", out)
 	}
 	var js []map[string]any
-	if err := json.Unmarshal([]byte(mustRun(t, "", "agents", "ls", "--json")), &js); err != nil {
+	if err := json.Unmarshal([]byte(mustRun(t, "", "agent", "ls", "--json")), &js); err != nil {
 		t.Fatal(err)
 	}
 	if len(js) != 3 || js[0]["id"] != "01A" || js[0]["title"] != "fix the login flow please" || js[0]["last_active"] != "2026-10-01T09:00:00Z" {
@@ -72,11 +72,11 @@ func TestAgentsImportNamesFromRegistry(t *testing.T) {
 		"bad\x1bname\tcodex\t/w\t"+nativeUUID(3)+"\t1791266665\t\n"+
 		"broken line\n")
 	before := len(historyEvents(t))
-	out := mustRun(t, "", "agents", "import", "--dry-run")
+	out := mustRun(t, "", "agent", "import", "--dry-run")
 	if !strings.Contains(out, "would name 1") {
 		t.Fatalf("dry run:\n%s", out)
 	}
-	out = mustRun(t, "", "agents", "import")
+	out = mustRun(t, "", "agent", "import")
 	if !strings.Contains(out, "named 1") {
 		t.Fatalf("import:\n%s", out)
 	}
@@ -91,11 +91,11 @@ func TestAgentsImportNamesFromRegistry(t *testing.T) {
 	if n := len(historyEvents(t)); n != before+1 {
 		t.Fatalf("events %d, want %d", n, before+1)
 	}
-	if out := mustRun(t, "", "agents", "import"); !strings.Contains(out, "named 0") || len(historyEvents(t)) != before+1 {
+	if out := mustRun(t, "", "agent", "import"); !strings.Contains(out, "named 0") || len(historyEvents(t)) != before+1 {
 		t.Fatalf("not idempotent:\n%s", out)
 	}
 	// Another file is passed with --names; a missing one is no error.
-	mustRun(t, "", "agents", "import", "--names", filepath.Join(dir, "none.tsv"))
+	mustRun(t, "", "agent", "import", "--names", filepath.Join(dir, "none.tsv"))
 }
 
 func TestAgentsImportReassignsProjects(t *testing.T) {
@@ -126,12 +126,12 @@ cwd = "`+w+`/srv"
 		}
 		return m
 	}
-	mustRun(t, "", "agents", "import")
+	mustRun(t, "", "agent", "import")
 	// An import fills empty projects only.
 	if p := projects(); p["01A"] != "api" || p["01B"] != "demo" || p["01C"] != "demo" || p["01D"] != "demo" {
 		t.Fatalf("after import %v", p)
 	}
-	out := mustRun(t, "", "agents", "import", "--reassign")
+	out := mustRun(t, "", "agent", "import", "--reassign")
 	if !strings.Contains(out, "reassigned 1") || !strings.Contains(out, "01B") || !strings.Contains(out, "demo -> api") {
 		t.Fatalf("reassign:\n%s", out)
 	}
@@ -185,7 +185,7 @@ agent = "01BOUND"
 	var rep struct {
 		Reassigned map[string]struct{ From, To string } `json:"reassigned"`
 	}
-	if err := json.Unmarshal([]byte(mustRun(t, "", "agents", "import", "--reassign", "--json")), &rep); err != nil {
+	if err := json.Unmarshal([]byte(mustRun(t, "", "agent", "import", "--reassign", "--json")), &rep); err != nil {
 		t.Fatal(err)
 	}
 	if len(rep.Reassigned) != 1 || rep.Reassigned["01FREE"].From != "demo" || rep.Reassigned["01FREE"].To != "api" {
@@ -196,7 +196,7 @@ agent = "01BOUND"
 // agents new --project marks the project as chosen.
 func TestAgentsNewProjectIsManual(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
-	mustRun(t, "", "agents", "new", "fake", "--project", "demo", "--name", "d1")
+	mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "d1")
 	if c := onlyConv(t, dir); !c.ProjectManual {
 		t.Fatalf("not manual: %+v", c)
 	}
@@ -220,10 +220,10 @@ key = "srv"
 	writeClaudeTranscript(t, dir, nativeUUID(3), dir, findT0, "hello", "ok")
 	writeFile(t, filepath.Join(dir, ".local/share/ai-sessions.tsv"), "codex one\tcodex\t/w\t"+nativeUUID(1)+"\t1\t\n"+
 		"fake two\tfake\t/w\t"+nativeUUID(2)+"\t1\t\n"+"new three\tclaude\t/w\t"+nativeUUID(3)+"\t1\t\n")
-	if out := mustRun(t, "", "agents", "import", "--dry-run"); !strings.Contains(out, "would import 1") || !strings.Contains(out, "would name 3") {
+	if out := mustRun(t, "", "agent", "import", "--dry-run"); !strings.Contains(out, "would import 1") || !strings.Contains(out, "would name 3") {
 		t.Fatalf("dry run:\n%s", out)
 	}
-	if out := mustRun(t, "", "agents", "import", "--tool", "fake"); !strings.Contains(out, "named 1") || !strings.Contains(out, "reassigned 1") {
+	if out := mustRun(t, "", "agent", "import", "--tool", "fake"); !strings.Contains(out, "named 1") || !strings.Contains(out, "reassigned 1") {
 		t.Fatalf("--tool fake:\n%s", out)
 	}
 	l, _ := testStore(dir).List(conv.Filter{Archived: true})
@@ -246,7 +246,7 @@ func TestAgentsImportClearedNameStaysCleared(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
 	putConvs(t, dir, conv.Conversation{ID: "01A", Tool: "claude", NativeID: nativeUUID(1), State: conv.StateStopped})
 	writeFile(t, filepath.Join(dir, ".local/share/ai-sessions.tsv"), "old name\tclaude\t/w\t"+nativeUUID(1)+"\t1\t\n")
-	mustRun(t, "", "agents", "import")
+	mustRun(t, "", "agent", "import")
 	if c := onlyConv(t, dir); c.Name != "old name" {
 		t.Fatalf("not named: %+v", c)
 	}
@@ -268,10 +268,34 @@ func TestAgentsImportClearedNameStaysCleared(t *testing.T) {
 	if c := onlyConv(t, dir); c.Name != "" {
 		t.Fatalf("not cleared: %+v", c)
 	}
-	if out := mustRun(t, "", "agents", "import"); !strings.Contains(out, "named 0") {
+	if out := mustRun(t, "", "agent", "import"); !strings.Contains(out, "named 0") {
 		t.Fatalf("named again:\n%s", out)
 	}
 	if c := onlyConv(t, dir); c.Name != "" {
 		t.Fatalf("name came back: %+v", c)
+	}
+}
+
+// An untitled conversation's label in agent ls ends in the end of its id,
+// and that end (or the whole label) names it in the other commands.
+func TestAgentsIdSuffixResolves(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	putConvs(t, dir,
+		conv.Conversation{ID: "01KABCDEFG3X9ZA0", Tool: "claude", State: conv.StateStopped},
+		conv.Conversation{ID: "01KABCDEFGAAAA11", Tool: "claude", State: conv.StateStopped},
+		conv.Conversation{ID: "01KABCDEFGBBAA11", Tool: "codex", State: conv.StateStopped},
+	)
+	if out := mustRun(t, "", "agent", "ls", "--all"); !strings.Contains(out, "claude conversation 3x9za0") {
+		t.Fatalf("ls --all:\n%s", out)
+	}
+	s := testStore(dir)
+	for ref, want := range map[string]string{"3x9za0": "01KABCDEFG3X9ZA0", "claude conversation aaaa11": "01KABCDEFGAAAA11"} {
+		mustRun(t, "", "agent", "name", ref, "picked "+want[len(want)-2:])
+		if c, ok, err := s.Get(want); err != nil || !ok || c.Name != "picked "+want[len(want)-2:] {
+			t.Fatalf("%q did not name %s: %+v %v", ref, want, c, err)
+		}
+	}
+	if _, err := runHost(t, "", "agent", "name", "aa11", "x"); err == nil || !strings.Contains(err.Error(), "several") {
+		t.Fatalf("ambiguous suffix: %v", err)
 	}
 }

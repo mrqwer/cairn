@@ -82,10 +82,7 @@ func newAgentsDoctorCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Probe the installed tools against their adapters (non-destructive)",
-		Long: "Checks each tool without starting a conversation: the binary, its version,\n" +
-			"that the flags and subcommands the adapter uses are in its --help, that the\n" +
-			"list output parses and that the hook file is valid. Exit code 1 only on a fail.",
-		Args: cobra.NoArgs,
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			fs, err := probeAgents(ctxOf(cmd), tool)
 			if err != nil {
@@ -143,25 +140,25 @@ var agentsChecks = func(ctx context.Context) ([]doctor.Check, error) {
 		r := doctor.Result{Status: doctor.OK, Evidence: f.Detail}
 		switch f.Level {
 		case agentsdoctor.LevelWarn:
-			r.Status, r.Fix = doctor.Warn, "check the adapter against this tool version: cairn agents doctor --tool "+f.Tool
+			r.Status, r.Fix = doctor.Warn, "check the adapter against this tool version: cairn agent doctor --tool "+f.Tool
 			switch {
 			case f.Tool == "accounts":
-				r.Fix = "fix [agents.account] (cairn.toml or the project file), or add the account: cairn accounts add <tool> <name>"
+				r.Fix = "fix [agents.account] (cairn.toml or the project file), or add the account: cairn account add <tool> <name>"
 			case strings.HasPrefix(f.Check, "account"):
 				tool, name, _ := strings.Cut(f.Tool, "/")
-				r.Fix = "cairn accounts ls --tool " + tool + " (makes the directory and links); log in: cairn accounts login " + tool + " " + name
+				r.Fix = "cairn account ls --tool " + tool + " (makes the directory and links); log in: cairn account login " + tool + " " + name
 				if f.Check == "account-outside" || f.Check == "account-private" {
-					r.Fix = "remove the links named from the account directory (cairn accounts ls lists it)"
+					r.Fix = "remove the links named from the account directory (cairn account ls lists it)"
 				}
 			case f.Tool == "profiles" && f.Check == "risk":
 				r.Fix = "remove i_understand_the_risk from the project file unless you mean it (cairn project edit <id>)"
 			case f.Check == "sandbox":
 				r.Fix = "set a sandboxed mode in the tool's own config, or launch with a profile that sets sandbox"
 			case f.Tool == "profiles":
-				r.Fix = "fix profiles.toml in the config dir (see: cairn agents profile ls)"
+				r.Fix = "fix profiles.toml in the config dir (see: cairn agent profile ls)"
 			}
 		case agentsdoctor.LevelFail:
-			r.Status, r.Fix = doctor.Crit, "cairn agents doctor --tool "+f.Tool
+			r.Status, r.Fix = doctor.Crit, "cairn agent doctor --tool "+f.Tool
 			if f.Check == "load" {
 				r.Fix = "fix the adapter file " + f.Tool + " in the tools config dir"
 			}

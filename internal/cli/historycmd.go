@@ -188,14 +188,7 @@ func newUndoCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "undo [<id>]",
 		Short: "Undo a config change (the latest one by default)",
-		Long: "Undo a config change (the latest one by default).\n\n" +
-			"Undoing a task new also removes its worktree (only when nothing in it is work) and its branch\n" +
-			"(only without new commits). --force lets ignored files in the worktree go as well (they are\n" +
-			"listed); with an already undone task new it retries that removal.\n\n" +
-			"Undoing a `config untrust` (or a `config rm` that revoked an approval) approves those items\n" +
-			"again at the content they were approved at: it names them and asks on a terminal, refuses\n" +
-			"without one (approval is never given by a script), and prints each approval it gave back.",
-		Args: cobra.MaximumNArgs(1),
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			s, err := openHistoryCtx(ctxOf(cmd))
 			if err != nil {
@@ -270,7 +263,7 @@ func newUndoCmd() *cobra.Command {
 			}
 			if undoing.Kind == "adopt" && len(undoing.Files) == 1 {
 				project := strings.TrimSuffix(filepath.Base(undoing.Files[0].Path), ".toml")
-				_, _ = fmt.Fprintf(out, "markers on the live session remain; run: cairn adopt --release %s\n", project)
+				_, _ = fmt.Fprintf(out, "markers on the live session remain; run: cairn project import --release %s\n", project)
 			}
 			return nil
 		},
@@ -286,5 +279,5 @@ func nextStep(kind string) string {
 	if strings.HasPrefix(kind, "config.") {
 		return "To apply the hub again: cairn config apply   (config only; tmux was not changed)"
 	}
-	return "Run: cairn apply   (config only; tmux was not changed)"
+	return "Run: cairn sync   (config only; tmux was not changed)"
 }

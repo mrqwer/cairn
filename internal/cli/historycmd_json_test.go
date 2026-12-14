@@ -201,7 +201,7 @@ func TestSvcStatusJSON(t *testing.T) {
 	stubWorkspaceEnv(t, &roRunner{version: "3.4"})
 	writeFile(t, filepath.Join(dir, "config/systemd/user/cairn-tmux.service"), "[Unit]\n")
 	var us []view.UnitJSON
-	decodeOut(t, &us, "tmux", "service", "status", "--json")
+	decodeOut(t, &us, "system", "tmux", "service", "status", "--json")
 	if len(us) != 2 || us[0].Unit != "cairn-tmux.service" || !us[0].File || us[0].Enabled != "disabled" ||
 		us[1].Unit != "cairn-up.service" || us[1].File || us[1].Active == "" {
 		t.Fatalf("units %+v", us)

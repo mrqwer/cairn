@@ -50,7 +50,7 @@ func TestAgentsImportCreatesUnnamedRecords(t *testing.T) {
 	cfgBefore := projectText(t, dir)
 	evBefore := len(historyEvents(t))
 
-	out := mustRun(t, "", "agents", "import", "--dry-run")
+	out := mustRun(t, "", "agent", "import", "--dry-run")
 	if !strings.Contains(out, "would import 1") {
 		t.Fatalf("dry run output:\n%s", out)
 	}
@@ -58,7 +58,7 @@ func TestAgentsImportCreatesUnnamedRecords(t *testing.T) {
 		t.Fatalf("dry run recorded %+v", l)
 	}
 
-	out = mustRun(t, "", "agents", "import")
+	out = mustRun(t, "", "agent", "import")
 	if !strings.Contains(out, "imported 1") {
 		t.Fatalf("output:\n%s", out)
 	}
@@ -70,7 +70,7 @@ func TestAgentsImportCreatesUnnamedRecords(t *testing.T) {
 	if projectText(t, dir) != cfgBefore || len(historyEvents(t)) != evBefore {
 		t.Fatal("import touched desired state or history")
 	}
-	out = mustRun(t, "", "agents", "import")
+	out = mustRun(t, "", "agent", "import")
 	if !strings.Contains(out, "imported 0") || !strings.Contains(out, "1 already recorded") {
 		t.Fatalf("second import:\n%s", out)
 	}
@@ -81,7 +81,7 @@ func TestAgentsImportCreatesUnnamedRecords(t *testing.T) {
 
 func TestAgentsImportUnknownTool(t *testing.T) {
 	agentsTestEnv(t)
-	if out, err := runHost(t, "", "agents", "import", "--tool", "nope"); err == nil {
+	if out, err := runHost(t, "", "agent", "import", "--tool", "nope"); err == nil {
 		t.Fatalf("unknown tool accepted:\n%s", out)
 	}
 }
@@ -94,14 +94,14 @@ func TestAgentsFind(t *testing.T) {
 	if err := os.WriteFile(bad, []byte("\x00\x01 not a transcript\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mustRun(t, "", "agents", "import")
+	mustRun(t, "", "agent", "import")
 	// The garbage file was skipped by import; make it a recorded
 	// conversation so find meets it too.
 	if err := testStore(dir).Put(conv.Conversation{ID: "01BADBADBADBADBADBADBADBAD", Tool: "claude", NativeID: nativeUUID(3), State: conv.StateStopped}); err != nil {
 		t.Fatal(err)
 	}
 
-	out := mustRun(t, "", "agents", "find", "login", "FLOW")
+	out := mustRun(t, "", "agent", "find", "login", "FLOW")
 	if !strings.Contains(out, "fix the Login flow") || strings.Contains(out, "release notes") {
 		t.Fatalf("find output:\n%s", out)
 	}
@@ -111,11 +111,11 @@ func TestAgentsFind(t *testing.T) {
 	if !strings.Contains(out, "1 skipped") || !strings.Contains(out, bad) {
 		t.Fatalf("skipped file not listed:\n%s", out)
 	}
-	if !strings.Contains(out, "cairn agents resume") {
+	if !strings.Contains(out, "cairn agent open") {
 		t.Fatalf("no open hint:\n%s", out)
 	}
 
-	out = mustRun(t, "", "agents", "find", "login", "--json")
+	out = mustRun(t, "", "agent", "find", "login", "--json")
 	var res struct {
 		Hits []struct {
 			ID, Tool, Project, Snippet string
@@ -129,19 +129,19 @@ func TestAgentsFind(t *testing.T) {
 		t.Fatalf("json %+v", res)
 	}
 
-	if out := mustRun(t, "", "agents", "find", "release", "--project", "demo"); !strings.Contains(out, "no matches") {
+	if out := mustRun(t, "", "agent", "find", "release", "--project", "demo"); !strings.Contains(out, "no matches") {
 		t.Fatalf("project filter:\n%s", out)
 	}
-	if out := mustRun(t, "", "agents", "find", "release", "--since", "2026-10-01"); !strings.Contains(out, "release notes") {
+	if out := mustRun(t, "", "agent", "find", "release", "--since", "2026-10-01"); !strings.Contains(out, "release notes") {
 		t.Fatalf("since filter:\n%s", out)
 	}
-	if out := mustRun(t, "", "agents", "find", "notes", "--tool", "codex", "--reindex"); !strings.Contains(out, "no matches") {
+	if out := mustRun(t, "", "agent", "find", "notes", "--tool", "codex", "--reindex"); !strings.Contains(out, "no matches") {
 		t.Fatalf("tool filter:\n%s", out)
 	}
-	if _, err := runHost(t, "", "agents", "find", "x", "--since", "yesterday-ish"); err == nil {
+	if _, err := runHost(t, "", "agent", "find", "x", "--since", "yesterday-ish"); err == nil {
 		t.Fatal("bad --since accepted")
 	}
-	if _, err := runHost(t, "", "agents", "find"); err == nil {
+	if _, err := runHost(t, "", "agent", "find"); err == nil {
 		t.Fatal("empty query accepted")
 	}
 
@@ -189,7 +189,7 @@ func TestAgentsOutputStripsControlSequences(t *testing.T) {
 	if err := os.WriteFile(bad, []byte("junk\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out := mustRun(t, "", "agents", "import")
+	out := mustRun(t, "", "agent", "import")
 	if strings.ContainsAny(out, "\x1b\x07") || !strings.Contains(out, "x.jsonl: file name holds no usable native id") {
 		t.Fatalf("import output:\n%q", out)
 	}
@@ -197,7 +197,7 @@ func TestAgentsOutputStripsControlSequences(t *testing.T) {
 	if _, err := testStore(dir).Update(c.ID, func(c *conv.Conversation) error { c.Name = "n\x1b[31mred"; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"agents", "find", "clip"}, {"agents", "ls"}} {
+	for _, args := range [][]string{{"agent", "find", "clip"}, {"agent", "ls"}} {
 		out := mustRun(t, "", args...)
 		if strings.ContainsAny(out, "\x1b\x07") || !strings.Contains(out, "nred") {
 			t.Fatalf("%v output:\n%q", args, out)
@@ -208,22 +208,22 @@ func TestAgentsOutputStripsControlSequences(t *testing.T) {
 func TestAgentsIndexPurgeAndInclude(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
 	writeClaudeTranscript(t, dir, nativeUUID(1), dir, findT0, "purge me please")
-	mustRun(t, "", "agents", "import")
-	if out := mustRun(t, "", "agents", "find", "purge"); !strings.Contains(out, "purge me") {
+	mustRun(t, "", "agent", "import")
+	if out := mustRun(t, "", "agent", "find", "purge"); !strings.Contains(out, "purge me") {
 		t.Fatalf("setup:\n%s", out)
 	}
-	out := mustRun(t, "", "agents", "index", "purge", "--project", "demo")
+	out := mustRun(t, "", "agent", "index", "purge", "--project", "demo")
 	if !strings.Contains(out, "demo") {
 		t.Fatalf("purge output:\n%s", out)
 	}
-	if out := mustRun(t, "", "agents", "find", "purge"); !strings.Contains(out, "no matches") {
+	if out := mustRun(t, "", "agent", "find", "purge"); !strings.Contains(out, "no matches") {
 		t.Fatalf("purged project still found:\n%s", out)
 	}
-	mustRun(t, "", "agents", "index", "include", "--project", "demo")
-	if out := mustRun(t, "", "agents", "find", "purge"); !strings.Contains(out, "purge me") {
+	mustRun(t, "", "agent", "index", "include", "--project", "demo")
+	if out := mustRun(t, "", "agent", "find", "purge"); !strings.Contains(out, "purge me") {
 		t.Fatalf("included project not found:\n%s", out)
 	}
-	if _, err := runHost(t, "", "agents", "index", "purge"); err == nil {
+	if _, err := runHost(t, "", "agent", "index", "purge"); err == nil {
 		t.Fatal("purge without --project accepted")
 	}
 }
@@ -232,8 +232,8 @@ func TestAgentsIndexPurgeAndInclude(t *testing.T) {
 func TestAgentsFindBusyIndex(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
 	writeClaudeTranscript(t, dir, nativeUUID(1), dir, findT0, "busy words")
-	mustRun(t, "", "agents", "import")
-	mustRun(t, "", "agents", "find", "busy")
+	mustRun(t, "", "agent", "import")
+	mustRun(t, "", "agent", "find", "busy")
 	old := findLockWait
 	t.Cleanup(func() { findLockWait = old })
 	findLockWait = 100 * time.Millisecond
@@ -245,7 +245,7 @@ func TestAgentsFindBusyIndex(t *testing.T) {
 	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
-	out := mustRun(t, "", "agents", "find", "busy")
+	out := mustRun(t, "", "agent", "find", "busy")
 	if !strings.Contains(out, "busy") || !strings.Contains(out, "busy words") || !strings.Contains(out, "not updated") {
 		t.Fatalf("output:\n%s", out)
 	}
@@ -255,9 +255,9 @@ func TestAgentsFindBusyIndex(t *testing.T) {
 func TestAgentsNameSuggestionStripsControlSequences(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
 	writeClaudeTranscript(t, dir, nativeUUID(1), dir, findT0, "fix \x1b]52;c;ZXZpbA==\x07the \x1b[31mlogin\x1b[0m form")
-	mustRun(t, "", "agents", "import")
+	mustRun(t, "", "agent", "import")
 	c := onlyConv(t, dir)
-	out := mustRun(t, "", "agents", "name", c.ID)
+	out := mustRun(t, "", "agent", "name", c.ID)
 	if strings.ContainsAny(out, "\x1b\x07") || !strings.Contains(out, "login") {
 		t.Fatalf("output %q", out)
 	}

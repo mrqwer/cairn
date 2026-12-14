@@ -1,0 +1,26 @@
+[
+  {
+    "tool": "claude",
+    "name": "main",
+    "logged_in": false,
+    "running": 2,
+    "dir": "<TMP>/.claude",
+    "default": true,
+    "projects": [
+      "demo",
+      "old"
+    ]
+  },
+  {
+    "tool": "codex",
+    "name": "main",
+    "logged_in": false,
+    "running": 0,
+    "dir": "<TMP>/.codex",
+    "default": true,
+    "projects": [
+      "demo",
+      "old"
+    ]
+  }
+]

@@ -91,7 +91,7 @@ func TestWipDoctorRows(t *testing.T) {
 		e := base()
 		e.State.Repos["/home/u/a"] = RepoState{Capped: true}
 		c := rows(t, Checks(wipCfg(), e))[IDCap]
-		want := "git -C /home/u/a gc --prune=now after reviewing cairn wip list, or raise host.wip.size_cap"
+		want := "git -C /home/u/a gc --prune=now after reviewing cairn wip ls, or raise host.wip.size_cap"
 		if c.Status != doctor.Warn || c.Fix != want || !strings.Contains(c.Evidence, "/home/u/a") {
 			t.Fatalf("%+v", c)
 		}

@@ -12,10 +12,10 @@ func TestRefreshCommandEveryScreen(t *testing.T) {
 			t.Errorf("%s has no refresh command", id)
 		}
 	}
-	if got := view.RefreshCommand(view.ScreenTasks, view.TabUsage); got != "cairn agents usage --by project" {
+	if got := view.RefreshCommand(view.ScreenTasks, view.TabUsage); got != "cairn agent usage --by project" {
 		t.Errorf("usage tab: %q", got)
 	}
-	if got := view.RefreshCommand(view.ScreenTasks, view.TabConversations); got != "cairn agents ls" {
+	if got := view.RefreshCommand(view.ScreenTasks, view.TabConversations); got != "cairn agent ls" {
 		t.Errorf("conversations tab: %q", got)
 	}
 	if view.SearchCommand(view.ScreenKnowledge) == "" || view.SearchCommand(view.ScreenWorkspaces) != "" {

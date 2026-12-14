@@ -24,8 +24,9 @@ func newProjectCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "project", Short: "Add, list, edit, archive and remove workspace projects"}
 	cmd.AddCommand(newProjectAddCmd(), newProjectLsCmd(), newProjectWhichCmd(), newProjectEditCmd(),
 		newProjectStatusCmd("archive", workspace.StatusArchived, "Archive a project (cairn stops managing it; tmux is not touched)"),
-		newProjectStatusCmd("resume", workspace.StatusActive, "Make an archived or paused project active again"),
-		newProjectRmCmd())
+		newProjectStatusCmd("unarchive", workspace.StatusActive, "Make an archived or paused project active again"),
+		newProjectRmCmd(), newProjectImportCmd(),
+		oldSpelling(newProjectStatusCmd("resume", workspace.StatusActive, "Make an archived or paused project active again"), "resume", "unarchive"))
 	return cmd
 }
 
@@ -273,7 +274,7 @@ func newProjectEditCmd() *cobra.Command {
 				{Path: path, Before: before, After: after, BeforeExists: true, AfterExists: true}}); err != nil {
 				return fmt.Errorf("saved %s but not recorded in history: %w", path, err)
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "saved %s\nRun: cairn apply %s\n", path, id)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "saved %s\nRun: cairn sync %s\n", path, id)
 			return nil
 		},
 	}
@@ -361,7 +362,7 @@ func newProjectStatusCmd(use, status, short string) *cobra.Command {
 				_, _ = fmt.Fprintf(out, "archived project %s; its tmux session (if any) is left as it is\n", id)
 				return nil
 			}
-			_, _ = fmt.Fprintf(out, "project %s is active\nRun: cairn apply %s\n", id, id)
+			_, _ = fmt.Fprintf(out, "project %s is active\nRun: cairn sync %s\n", id, id)
 			return nil
 		},
 	}
