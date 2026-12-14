@@ -104,7 +104,7 @@ async function postForm(path, fields) {
   if (!r.ok) throw new Error(body.error || r.statusText);
   return body;
 }
-let stateTimer = 0, stateSeq = 0;
+let stateTimer = 0, stateSeq = 0, booted = false;
 function refreshSoon(ms) { clearTimeout(stateTimer); stateTimer = setTimeout(loadState, ms === undefined ? 150 : ms); }
 // loadState numbers its requests: an older answer arriving after a newer
 // one is dropped. Optimistic rows stay until a state asked for after
@@ -128,6 +128,10 @@ async function loadState() {
     if (S.route.view === 'history' || S.route.tab === 'history') loadHistory();
     if (S.route.view === 'accounts' || S.route.view === 'project' || S.accounts === null) loadAccounts();
     render();
+    // The route's link part (?sel=&do=) needs the conversations: it runs
+    // once, after the first state actually applied (an older request
+    // dropped above does not count).
+    if (!booted) { booted = true; onRoute(); }
   } catch (e) {
     S.dropOpt.push(...drop);
     if (n === stateSeq) toast('crit', 'cannot load: ' + e.message);
@@ -1457,7 +1461,7 @@ addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout((
 addEventListener('keydown', onKey);
 S.route = parseRoute();
 render();
-loadState().then(() => { onRoute(); });
+loadState();
 loadJobs();
 connect();
 setInterval(() => {

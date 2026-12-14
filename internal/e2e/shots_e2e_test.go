@@ -152,8 +152,18 @@ func TestWebShots(t *testing.T) {
 	nav("#/")
 	nav("#/conversations/all?sel=" + ids + "&do=agents.archive")
 	c.waitEval("the question", `!!document.querySelector('.modal')`)
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
+	// The same link opened in a fresh page (a load, not a hashchange):
+	// the rows are selected and the question asked once the state is in.
+	c.call("Page.navigate", map[string]any{"url": "about:blank"})
+	c.waitEval("the blank page", `location.href === "about:blank"`)
+	c.call("Page.navigate", map[string]any{"url": base + "/#/conversations/all?sel=" + ids + "&do=agents.archive"})
+	c.waitEval("the question from a fresh page", `!!document.querySelector('.modal') && document.querySelectorAll('tbody tr.picked').length === 3 && document.querySelector('.modal header').textContent.includes('3 conversations')`)
 	shot("confirm-archive-1440x900")
 	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
+	if n := c.eval(`String([...document.querySelectorAll('.task')].filter(r => r.textContent.includes(' agent archive ') && !r.textContent.includes('not run')).length)`); n != "0" {
+		t.Fatalf("the link ran without the question: %s", n)
+	}
 
 	// The command panel: doctor finished, then plan held by the apply
 	// lock (a running command).
@@ -221,7 +231,6 @@ func TestWebShots(t *testing.T) {
 	c.waitEval("the empty app", `!!document.querySelector('.app') && !document.querySelector('.skel') && !!document.querySelector('.empty')`)
 	shot("empty-1440x900")
 	assertDefaultUntouched(t, before, hadDefault)
-	_ = base
 }
 
 func jsString(s string) string { b, _ := json.Marshal(s); return string(b) }
