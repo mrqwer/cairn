@@ -250,7 +250,7 @@ func adoptPlan(ctx context.Context, w io.Writer, drv wsDriver, id string) error 
 	if err != nil {
 		return err
 	}
-	renderPlan(w, reconcile.Plan(ws.Projects, snap, reconcile.Options{Only: id, PaneIdle: drv.PaneIdle}))
+	renderPlan(w, reconcile.Plan(ws.Projects, snap, reconcile.Options{Only: id, PaneIdle: drv.PaneIdle}), nil, 0)
 	return nil
 }
 

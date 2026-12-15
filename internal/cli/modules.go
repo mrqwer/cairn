@@ -42,19 +42,51 @@ var stampBaseline = writeBaseline
 // from before modules exists (history, a project file, the accounts
 // registry), else "fresh". It is created exclusively and atomically, so a
 // race or a crash leaves no stamp or a whole one; any error is ignored
-// (the next run tries again, and baseline reads the same signals).
+// (the next run tries again, and baseline reads the same signals). A
+// damaged stamp is moved aside (BaselineFile + ".damaged", which doctor
+// reports) and rewritten "fresh": what it said is unknown, and unknown
+// never turns a module on.
 func writeBaseline() {
 	dirs, err := stateDirs()
-	if err != nil || wsRoot.Exists(filepath.Join(dirs.State, modules.BaselineFile)) {
+	if err != nil {
 		return
+	}
+	p := filepath.Join(dirs.State, modules.BaselineFile)
+	from := ""
+	if wsRoot.Exists(p) {
+		if _, ok := readBaseline(p); ok {
+			return
+		}
+		if err := os.Rename(p, p+damagedSuffix); err != nil {
+			return
+		}
+		from = modules.BaselineFresh
+	} else {
+		from = baseline(dirs)
 	}
 	b, _ := json.Marshal(struct {
 		From string `json:"from"`
-	}{earlierState(dirs)})
+	}{from})
 	if err := os.MkdirAll(dirs.State, 0o700); err != nil {
 		return
 	}
 	_ = wsRoot.CreateExclusiveBeneath(dirs.State, modules.BaselineFile, append(b, '\n'), 0o600)
+}
+
+// damagedSuffix marks a state file cairn could not read and moved aside.
+const damagedSuffix = ".damaged"
+
+// readBaseline is the stamp's value; ok false when it is missing or
+// damaged (not JSON, or no value).
+func readBaseline(p string) (string, bool) {
+	var v struct {
+		From string `json:"from"`
+	}
+	b, err := os.ReadFile(p)
+	if err != nil || json.Unmarshal(b, &v) != nil || v.From == "" {
+		return "", false
+	}
+	return v.From, true
 }
 
 // earlierState is the baseline the current files imply.
@@ -67,14 +99,16 @@ func earlierState(dirs xdg.Dirs) string {
 	return modules.BaselineFresh
 }
 
-// baseline is the stamp's value; without a readable stamp, what the files
-// imply now.
+// baseline is the stamp's value. A stamp that is there but damaged, or
+// one moved aside as damaged, is "fresh" (unknown never turns a module
+// on); with neither, what the files imply now.
 func baseline(dirs xdg.Dirs) string {
-	var v struct {
-		From string `json:"from"`
+	p := filepath.Join(dirs.State, modules.BaselineFile)
+	if v, ok := readBaseline(p); ok {
+		return v
 	}
-	if b, err := os.ReadFile(filepath.Join(dirs.State, modules.BaselineFile)); err == nil && json.Unmarshal(b, &v) == nil && v.From != "" {
-		return v.From
+	if wsRoot.Exists(p) || wsRoot.Exists(p+damagedSuffix) {
+		return modules.BaselineFresh
 	}
 	return earlierState(dirs)
 }

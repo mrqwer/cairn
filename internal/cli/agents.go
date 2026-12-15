@@ -978,6 +978,11 @@ func newAgentsNewCmd() *cobra.Command {
 					return err
 				}
 			}
+			// The pane needs tmux: without it nothing is recorded (no
+			// conversation left "starting" that can never start).
+			if _, err := newDriver(socketName(cmd)); errors.Is(err, errNoTmux) {
+				return err
+			}
 			t := time.Now().UTC()
 			c := conv.Conversation{ID: conv.NewID(t, nil), Tool: a.Name, Account: acct, Name: name, Project: p.ID, ProjectManual: manual, Task: tk.ID,
 				Cwd: cwd, Profile: profileName, Risk: len(setup.risky) > 0, State: conv.StateStarting, CreatedAt: t, LastActivityAt: t}

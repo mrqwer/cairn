@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/doctor"
+	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -142,6 +144,9 @@ func recordsChecks(dirs xdg.Dirs, now time.Time) []doctor.Check {
 	return []doctor.Check{check{"agents.records", "Conversation records", func(context.Context) doctor.Result { return r }}}
 }
 
+// badValueRe matches config.Load's error for a value of the wrong type.
+var badValueRe = regexp.MustCompile(`^config: ([a-z0-9_.]+) \(set by user layer`)
+
 // configChecks is one "cairn config" check when cairn.toml (or a layer
 // over it) cannot be read: the host checks stop on it, but without the
 // host module nothing else would say so.
@@ -150,7 +155,25 @@ func configChecks() []doctor.Check {
 	if err == nil {
 		return nil
 	}
-	r := doctor.Result{Status: doctor.Crit, Evidence: err.Error(),
-		Fix: "correct the file at the line named; until then commands that read it fail or use the defaults"}
+	fix := "correct the file at the line named (cairn settings shows and changes values once it reads); until then commands that read it fail or use the defaults"
+	if m := badValueRe.FindStringSubmatch(err.Error()); m != nil {
+		// The file parses, one value is wrong: settings can put it back.
+		fix = "cairn settings " + m[1] + " --unset puts the default back, or set a valid value: cairn settings " + m[1] + " <value>"
+	}
+	r := doctor.Result{Status: doctor.Crit, Evidence: err.Error(), Fix: fix}
 	return []doctor.Check{check{"workspace.cairnconfig", "cairn config", func(context.Context) doctor.Result { return r }}}
+}
+
+// baselineChecks is one "Modules baseline" check when a damaged
+// modules-baseline.json was moved aside: it was rewritten "fresh", so a
+// module kept on from an earlier cairn is off until it is set.
+func baselineChecks(dirs xdg.Dirs) []doctor.Check {
+	p := filepath.Join(dirs.State, modules.BaselineFile) + damagedSuffix
+	if !wsRoot.Exists(p) {
+		return nil
+	}
+	r := doctor.Result{Status: doctor.Warn,
+		Evidence: "the modules baseline was damaged: kept as " + p + " and rewritten as fresh; modules kept from an earlier cairn are off unless set",
+		Fix:      "turn on each module you use: cairn settings modules.<name> true (cairn doctor --all lists those on), then rm " + p}
+	return []doctor.Check{check{"workspace.baseline", "Modules baseline", func(context.Context) doctor.Result { return r }}}
 }

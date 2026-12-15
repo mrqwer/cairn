@@ -343,11 +343,12 @@ gives the approvals back. Exit codes: 0 done or nothing to revoke, 1 error.
 ## `cairn doctor`
 
 What is wrong, each problem with its fix (`--all`: every check; `--json`; an area: `cairn doctor agents`).
-Exit code 2 when a check is critical. Three checks show only when something is wrong, so a healthy home
+Exit code 2 when a check is critical. Four checks show only when something is wrong, so a healthy home
 keeps the same list: **cairn directories** (the config, state or runtime directory is not writable, or its
-disk has under 64 MiB free, critical under 1 MiB), **cairn config** (`cairn.toml` cannot be read; named with
-its line) and **Conversation records** (unreadable record lines, or conversations with times in the future
-from a skewed clock).
+disk has under 64 MiB free, critical under 1 MiB), **cairn config** (`cairn.toml` cannot be read, named with
+its line; a value of the wrong type is fixed with `cairn settings <key> --unset`), **Modules baseline** (a
+damaged `modules-baseline.json` was moved aside, see [modules.md](modules.md)) and **Conversation records**
+(unreadable record lines, or conversations with times in the future from a skewed clock).
 
 When a command fails, its last line is one `cairn: …` line; when the cause is the environment it ends in
 the fix, which `cairn doctor` checks too:
@@ -364,7 +365,10 @@ the fix, which `cairn doctor` checks too:
 | a bug (panic) | `internal error: …; run cairn doctor, and report it with the trace from CAIRN_DEBUG=1 cairn …` |
 
 A broken project file is skipped by every command with `skipped <file>: line N: …; fix: cairn project
-edit <id>`; the other projects keep working. An agent tool that is not installed ends its pane with
+edit <id>`; the other projects keep working, and `plan`/`sync` say `nothing to do for N projects; skipped:
+<file> (fix: cairn project edit <id>)` instead of a bare `nothing to do` (exit 0). `status` names a dead
+pane in PROBLEM (`pane demo/main/1 exited (status 3), …; fix: cairn sync --plan, then cairn sync`).
+`agent new` without tmux records nothing. An agent tool that is not installed ends its pane with
 `<name>: claude is not installed or not on PATH; fix: install it, then r resumes`. Damaged lines of the
 conversation records never cost more than themselves: compaction moves them to
 `<state>/agents/conversations.damaged.jsonl` and `cairn agent import` finds those conversations again

@@ -40,7 +40,10 @@ A module is on when `[modules]` in `~/.config/cairn/cairn.toml` sets it `true`, 
 `~/.local/state/cairn/modules-baseline.json` once: `{"from":"v2"}` when cairn was used before (a
 `history.jsonl`, a project file or the accounts registry), else `{"from":"fresh"}`. With `v2`, an unset
 `host`, `hub`, `knowledge` or `nvim` stays on, as before ("kept from v2" in `cairn doctor --all`), so
-nothing you saw disappears; set it `false` to drop it. `cairn.toml` is never written for this.
+nothing you saw disappears; set it `false` to drop it. `cairn.toml` is never written for this. A
+damaged stamp never turns a module on: it is moved to `modules-baseline.json.damaged`, rewritten as
+`{"from":"fresh"}`, and `cairn doctor` says so until you delete the `.damaged` file; turn on what you use
+with `cairn settings modules.<name> true`.
 
 `host` is linux-only: on macOS it is off, and `cairn host …` / `cairn wip …` say so.
 

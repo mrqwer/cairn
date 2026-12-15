@@ -120,8 +120,10 @@ func opText(op reconcile.Op) string {
 }
 
 // renderPlan prints ops grouped per project; "nothing to do" when nothing
-// would change (notes are still shown).
-func renderPlan(w io.Writer, ops []reconcile.Op) {
+// would change (notes are still shown). With skipped (broken project files
+// of a whole-workspace plan) it never reads as if all were fine: it says
+// for how many projects (n) and names each skipped file with its fix.
+func renderPlan(w io.Writer, ops []reconcile.Op, skipped []workspace.LoadError, n int) {
 	st, styled := styleFor(w)
 	cur := ""
 	for _, op := range ops {
@@ -141,8 +143,18 @@ func renderPlan(w io.Writer, ops []reconcile.Op) {
 	}
 	if !actionable(ops) {
 		msg := "nothing to do"
+		if len(skipped) > 0 {
+			msg += " for " + ui.Plural(n, "project", "projects")
+		}
 		if slices.ContainsFunc(ops, func(op reconcile.Op) bool { return op.IsDrift() }) {
 			msg = "nothing to apply; what was made by hand stays as it is until cairn project import <project> keeps it"
+		}
+		if len(skipped) > 0 {
+			files := make([]string, len(skipped))
+			for i, le := range skipped {
+				files[i] = le.File + " (fix: cairn project edit " + strings.TrimSuffix(filepath.Base(le.File), ".toml") + ")"
+			}
+			msg += "; skipped: " + strings.Join(files, ", ")
 		}
 		if styled {
 			_, _ = fmt.Fprintf(w, "\n %s\n", st.Green(msg))
@@ -150,6 +162,15 @@ func renderPlan(w io.Writer, ops []reconcile.Op) {
 			_, _ = fmt.Fprintln(w, msg)
 		}
 	}
+}
+
+// skippedFor is the broken project files a plan of only ("" = every
+// project) leaves out: none when one project is asked for.
+func skippedFor(only string, ws *wsState) []workspace.LoadError {
+	if only != "" {
+		return nil
+	}
+	return ws.LoadErrs
 }
 
 // notRun reports an op that never started because the command was
@@ -254,7 +275,7 @@ func newWsPlanCmd() *cobra.Command {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s; nothing to do (resume it: cairn project unarchive %s)\n", note, only)
 				return nil
 			}
-			renderPlan(cmd.OutOrStdout(), ops)
+			renderPlan(cmd.OutOrStdout(), ops, skippedFor(only, r.ws), len(r.ws.Projects))
 			return nil
 		},
 	}
@@ -311,7 +332,7 @@ func newWsApplyCmd(sync bool) *cobra.Command {
 				}
 			}
 			ops := r.plan(only, prune)
-			renderPlan(out, ops)
+			renderPlan(out, ops, skippedFor(only, r.ws), len(r.ws.Projects))
 			if !actionable(ops) {
 				return nil
 			}

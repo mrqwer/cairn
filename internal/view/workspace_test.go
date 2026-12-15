@@ -47,7 +47,7 @@ func TestStatusRowsCounts(t *testing.T) {
 	snap := tmux.Snapshot{Sessions: []tmux.Session{{Name: "live", Key: "live"}}}
 	ops := []reconcile.Op{
 		{Project: "new", Kind: reconcile.KindCreateSession},
-		{Project: "live", Kind: reconcile.KindRespawnPane},
+		{Project: "live", Kind: reconcile.KindRespawnPane, Detail: "pane live/a/1 exited (status 3), restart=on-failure"},
 		{Project: "live", Kind: reconcile.KindReportDead},
 		{Project: "live", Kind: reconcile.KindReportExtra},
 		{Project: "live", Kind: reconcile.KindCreatePane},
@@ -60,7 +60,8 @@ func TestStatusRowsCounts(t *testing.T) {
 	}
 	want := []StatusRow{
 		{ID: "new", Session: "new", Windows: 3, MissingWindows: 3},
-		{ID: "live", Session: "live", Running: true, Windows: 2, MissingWindows: 1, MissingPanes: 1, DeadPanes: 2, Extra: 1},
+		{ID: "live", Session: "live", Running: true, Windows: 2, MissingWindows: 1, MissingPanes: 1, DeadPanes: 2, Extra: 1,
+			Problem: "pane live/a/1 exited (status 3), restart=on-failure; fix: cairn sync --plan, then cairn sync"},
 		{ID: "gone", Session: "gone", Windows: 1, Problem: "root is missing"},
 	}
 	for i := range want {

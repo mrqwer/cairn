@@ -115,3 +115,70 @@ func TestConfigChecks(t *testing.T) {
 		t.Fatalf("broken config: %+v", r)
 	}
 }
+
+// TestDamagedBaselineNeverTurnsModulesOn: a damaged modules-baseline.json
+// on a home whose files imply v2 reads as fresh, is moved aside and
+// rewritten, and doctor says so.
+func TestDamagedBaselineNeverTurnsModulesOn(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(home, "run"))
+	dirs, err := stateDirs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dirs.State, "modules-baseline.json")
+	// history.jsonl alone implies an upgraded (v2) home.
+	for f, body := range map[string]string{p: "{x", filepath.Join(dirs.State, "history.jsonl"): ""} {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := baseline(dirs); got != "fresh" {
+		t.Fatalf("a damaged stamp reads %q", got)
+	}
+	if cs := baselineChecks(dirs); len(cs) != 0 {
+		t.Fatal("doctor row before anything was moved")
+	}
+	writeBaseline()
+	if b, _ := os.ReadFile(p + ".damaged"); string(b) != "{x" {
+		t.Fatalf("damaged stamp not kept: %q", b)
+	}
+	if v, ok := readBaseline(p); !ok || v != "fresh" {
+		t.Fatalf("rewritten stamp %q %v", v, ok)
+	}
+	r := runOnly(t, baselineChecks(dirs))
+	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, p+".damaged") || !strings.Contains(r.Fix, "cairn settings modules.") {
+		t.Fatalf("doctor: %+v", r)
+	}
+	// The stamp moved aside but not yet rewritten (a crash between): fresh.
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if got := baseline(dirs); got != "fresh" {
+		t.Fatalf("after a crash %q", got)
+	}
+}
+
+// TestConfigChecksBadValue: a value of the wrong type is fixed with
+// cairn settings.
+func TestConfigChecksBadValue(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	if err := os.MkdirAll(filepath.Join(home, "config/cairn"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "config/cairn/cairn.toml"), []byte("[ui.web]\nport = \"many\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := runOnly(t, configChecks())
+	if r.Status != doctor.Crit || !strings.Contains(r.Fix, "cairn settings ui.web.port --unset") {
+		t.Fatalf("bad value: %+v", r)
+	}
+}

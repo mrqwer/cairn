@@ -169,6 +169,9 @@ func TestFaultNoTmux(t *testing.T) {
 	for _, args := range [][]string{{"ls"}, {"agent", "ls"}, {"status"}} {
 		e.works(0, args...)
 	}
+	// agent new failed before recording anything: no conversation is left
+	// "starting".
+	contains(t, e.works(0, "agent", "ls"), "no conversations")
 	contains(t, e.works(2, "doctor"), "CRIT  tmux available", "fix: install tmux")
 }
 
@@ -181,7 +184,7 @@ func TestFaultDeadServerAndPane(t *testing.T) {
 	e.works(0, "up")
 	// A dead pane is reported, with the command that restarts it.
 	waitFor(t, "the pane to die", func() bool { return strings.Contains(e.tmux("list-panes", "-a", "-F", "#{pane_dead}"), "1") })
-	contains(t, e.works(0, "status"), "demo")
+	contains(t, e.works(0, "status"), "pane demo/main/1 exited (status ", "fix: cairn sync --plan, then cairn sync")
 	contains(t, e.works(0, "doctor"), "Workspace in sync", "fix: cairn sync")
 
 	// The server killed under cairn: everything reads it as stopped.
@@ -474,4 +477,40 @@ func TestFaultConcurrentProcesses(t *testing.T) {
 		t.Fatalf("records damaged by concurrent writers:\n%s", doc)
 	}
 	assertDefaultUntouched(t, before, hadDefault)
+}
+
+func TestFaultPlanSkipsBrokenFile(t *testing.T) {
+	needTmux(t)
+	e := faultEnv(t, toolPath(t, "tmux"))
+	e.works(0, "project", "add", "demo", "--root", e.root)
+	e.works(0, "project", "add", "other", "--root", e.root)
+	e.works(0, "up")
+	writeFile(t, e.projectFile("other"), "id = \"other\"\ngarbage = [\n", 0o644)
+	want := "nothing to do for 1 project; skipped: " + e.projectFile("other") + " (fix: cairn project edit other)"
+	for _, args := range [][]string{{"plan"}, {"sync", "--plan"}, {"sync"}} {
+		out := e.works(0, args...)
+		contains(t, out, want)
+		if strings.Contains(out, "nothing to do\n") {
+			t.Errorf("cairn %v: a bare nothing to do:\n%s", args, out)
+		}
+	}
+	// One project asked for: the others' files do not matter.
+	contains(t, e.works(0, "plan", "demo"), "nothing to do\n")
+}
+
+func TestFaultDamagedModulesBaseline(t *testing.T) {
+	e := faultEnv(t, fakeBin)
+	// A used home (history, a project): a missing stamp would read v2 and
+	// keep host, hub, knowledge and nvim on.
+	e.works(0, "project", "add", "demo", "--root", e.root)
+	stamp := e.stateFile("modules-baseline.json")
+	writeFile(t, stamp, "{\"from\":", 0o600)
+	all := e.works(2, "doctor", "--all")
+	if regexp.MustCompile(`(?m)^ok +module `).MatchString(all) {
+		t.Fatalf("a damaged baseline turned modules on:\n%s", all)
+	}
+	contains(t, all, "Modules baseline", stamp+".damaged", "fix: turn on each module you use: cairn settings modules.")
+	if b, _ := os.ReadFile(stamp); string(b) != "{\"from\":\"fresh\"}\n" {
+		t.Fatalf("stamp not rewritten: %q", b)
+	}
 }

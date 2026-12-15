@@ -336,6 +336,7 @@ func doctorResults(ctx context.Context, socket, scope string) ([]doctor.Result, 
 		}
 		if dirs, err := xdg.Resolve(os.Getenv); err == nil {
 			wc = append(wc, storageChecks(dirs)...)
+			wc = append(wc, baselineChecks(dirs)...)
 		}
 		wc = append(wc, configChecks()...)
 		if !in("workspace", modules.Notes) {

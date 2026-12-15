@@ -113,13 +113,19 @@ func StatusRows(w *Workspace, snap tmux.Snapshot, ops []reconcile.Op) []StatusRo
 				row.MissingPanes++
 			case op.Kind == reconcile.KindRespawnPane || op.Kind == reconcile.KindReportDead:
 				row.DeadPanes++
+				if row.Problem == "" { // the first dead pane, with doctor's fix
+					row.Problem = op.Detail + "; fix: " + FixDeadPane
+				}
 			case op.Kind == reconcile.KindReportExtra:
 				row.Extra++
 			case IsSkip(op):
-				row.Problem = op.Detail
+				row.Problem = op.Detail // a skip says why nothing else can be done
 			}
 		}
 		rows = append(rows, row)
 	}
 	return rows
 }
+
+// FixDeadPane is the fix status and doctor give for a dead pane.
+const FixDeadPane = "cairn sync --plan, then cairn sync"
