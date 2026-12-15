@@ -1,0 +1,178 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/mrqwer/cairn/internal/doctor"
+	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/workspace"
+)
+
+// launchdEnv is svcEnv as on macOS: services are launch agents in
+// $HOME/Library/LaunchAgents and launchctl is a fake that answers
+// everything; systemctl must never run.
+func launchdEnv(t *testing.T) (string, *execx.FakeRunner) {
+	t.Helper()
+	dir, r := svcEnv(t)
+	old := serviceOS
+	t.Cleanup(func() { serviceOS = old })
+	serviceOS = "darwin"
+	r.Responses = map[string]execx.Response{}
+	dom := "gui/" + strconv.Itoa(os.Getuid())
+	notLoaded := execx.Response{Err: errors.New("exit status 113")}
+	r.Responses["launchctl print-disabled "+dom] = execx.Response{Out: []byte("disabled services = {\n}\n")}
+	for _, l := range []string{workspace.LaunchdTmux, workspace.LaunchdUp, workspace.LaunchdWeb} {
+		r.Responses["launchctl print "+dom+"/"+l] = notLoaded
+		r.Responses["launchctl bootout "+dom+"/"+l] = notLoaded
+	}
+	r.Responses["launchctl bootstrap "+dom+" "+filepath.Join(dir, "Library/LaunchAgents", workspace.PlistName(workspace.LaunchdWeb))] = execx.Response{}
+	return dir, r
+}
+
+func noSystemctl(t *testing.T, r *execx.FakeRunner) {
+	t.Helper()
+	for _, c := range r.Calls {
+		if c[0] == "systemctl" || c[0] == "tmux" {
+			t.Errorf("ran %v on macOS", c)
+		}
+	}
+}
+
+func TestLaunchdTmuxServiceInstallStatusUninstall(t *testing.T) {
+	dir, r := launchdEnv(t)
+	agents := filepath.Join(dir, "Library/LaunchAgents")
+	out, err := runHost(t, "", "system", "tmux", "service", "install", "--yes", "--socket", "work")
+	if err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	for _, l := range []string{workspace.LaunchdTmux, workspace.LaunchdUp} {
+		b, err := os.ReadFile(filepath.Join(agents, workspace.PlistName(l)))
+		if err != nil || !strings.Contains(string(b), "<string>"+l+"</string>") || !strings.Contains(string(b), "tmux -L work") {
+			t.Fatalf("%s: %v\n%s", l, err, b)
+		}
+	}
+	if len(r.Calls) != 0 {
+		t.Errorf("install loads nothing now (launchd runs the agents at login): %v", r.Calls)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "config/systemd")); err == nil {
+		t.Error("systemd units written on macOS")
+	}
+	// A second install for another socket asks before replacing.
+	if out, err := runHost(t, "", "system", "tmux", "service", "install", "--yes"); err == nil || !strings.Contains(err.Error(), "socket work") {
+		t.Fatalf("socket change without --force: %v\n%s", err, out)
+	}
+	out, err = runHost(t, "", "system", "tmux", "service", "status")
+	if err != nil || !strings.Contains(out, workspace.LaunchdTmux) || !strings.Contains(out, "enabled: enabled") || !strings.Contains(out, "active: inactive") {
+		t.Fatalf("status: %v\n%s", err, out)
+	}
+	if out, err = runHost(t, "", "system", "tmux", "service", "uninstall", "--yes"); err != nil {
+		t.Fatalf("uninstall: %v\n%s", err, out)
+	}
+	for _, l := range []string{workspace.LaunchdTmux, workspace.LaunchdUp} {
+		if _, err := os.Stat(filepath.Join(agents, workspace.PlistName(l))); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s left: %v", l, err)
+		}
+		if !called(r, strings.Join(workspace.LaunchctlBootout(os.Getuid(), l), " ")) {
+			t.Errorf("%s not unloaded: %v", l, r.Calls)
+		}
+	}
+	noSystemctl(t, r)
+}
+
+func TestLaunchdWebServiceInstallStatusUninstall(t *testing.T) {
+	dir, r := launchdEnv(t)
+	plist := filepath.Join(dir, "Library/LaunchAgents", workspace.PlistName(workspace.LaunchdWeb))
+	out, err := runHost(t, "", "web", "service", "install", "--yes")
+	if err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	b, err := os.ReadFile(plist)
+	if err != nil || !strings.Contains(string(b), "<string>--keep-token</string>") || !strings.Contains(string(b), "<string>7878</string>") {
+		t.Fatalf("plist: %v\n%s", err, b)
+	}
+	bootstrap := strings.Join(workspace.LaunchctlBootstrap(os.Getuid(), plist), " ")
+	if !called(r, bootstrap) || !strings.Contains(out, "127.0.0.1:7878") {
+		t.Fatalf("not loaded: %v\n%s", r.Calls, out)
+	}
+	// Unchanged: nothing is reloaded.
+	n := len(r.Calls)
+	if out, err := runHost(t, "", "web", "service", "install", "--yes"); err != nil || len(r.Calls) != n {
+		t.Fatalf("reinstall unchanged: %v %v\n%s", err, r.Calls[n:], out)
+	}
+	dom := "gui/" + strconv.Itoa(os.Getuid())
+	r.Responses["launchctl print "+dom+"/"+workspace.LaunchdWeb] = execx.Response{Out: []byte("\tstate = running\n")}
+	if out, err := runHost(t, "", "web", "service", "status", "--json"); err != nil || !strings.Contains(out, `"active": "active"`) || !strings.Contains(out, workspace.LaunchdWeb) {
+		t.Fatalf("status: %v\n%s", err, out)
+	}
+	// A failed load is reported.
+	r.Responses[bootstrap] = execx.Response{Err: errors.New("exit status 5")}
+	writeFile(t, filepath.Join(dir, "config/cairn/cairn.toml"), "[ui.web]\nport = 9001\n")
+	if _, err := runHost(t, "", "web", "service", "install", "--yes"); err == nil || !strings.Contains(err.Error(), "launchctl could not load") {
+		t.Fatalf("failed bootstrap: %v", err)
+	}
+	if out, err = runHost(t, "", "web", "service", "uninstall", "--yes"); err != nil {
+		t.Fatalf("uninstall: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(plist); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("plist left: %v", err)
+	}
+	if r.Calls[len(r.Calls)-1][1] != "bootout" {
+		t.Errorf("uninstall does not unload last: %v", r.Calls)
+	}
+	noSystemctl(t, r)
+}
+
+// TestDoctorWebServicePathLaunchd: on macOS the check reads the web launch
+// agent's EnvironmentVariables PATH.
+func TestDoctorWebServicePathLaunchd(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	old := serviceOS
+	t.Cleanup(func() { serviceOS = old })
+	serviceOS = "darwin"
+	bin := filepath.Join(dir, "shellbin")
+	writePriv(t, filepath.Join(bin, "claude"), "#!/bin/sh\n")
+	if err := os.Chmod(filepath.Join(bin, "claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	e, err := loadAgents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() doctor.Result { return webPathCheck(e).Run(context.Background()) }
+	if r := run(); r.Status != doctor.OK || !strings.Contains(r.Evidence, "no "+workspace.LaunchdWeb) {
+		t.Fatalf("%+v", r)
+	}
+	plist := filepath.Join(workspace.LaunchAgentsDir(dir), workspace.PlistName(workspace.LaunchdWeb))
+	acts := workspace.LaunchdWebActions("/usr/local/bin/cairn", "", workspace.LaunchAgentsDir(dir), 7878, "")
+	writePriv(t, plist, string(acts[0].Content))
+	if r := run(); r.Status != doctor.Warn || !strings.Contains(r.Evidence, "found on launchd's") {
+		t.Fatalf("%+v", r)
+	}
+	acts = workspace.LaunchdWebActions("/usr/local/bin/cairn", "", workspace.LaunchAgentsDir(dir), 7878, bin)
+	writePriv(t, plist, string(acts[0].Content))
+	if r := run(); r.Status != doctor.OK {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// TestTmuxSyncEnvMacOS: pbcopy needs no display variables, so nothing is
+// read from systemd or set in the server.
+func TestTmuxSyncEnvMacOS(t *testing.T) {
+	_, fd := wsTestEnv(t)
+	old, oldEnv := serviceOS, sessionEnvRunner
+	t.Cleanup(func() { serviceOS, sessionEnvRunner = old, oldEnv })
+	serviceOS = "darwin"
+	fake := &execx.FakeRunner{}
+	sessionEnvRunner = fake
+	out := mustRun(t, "", "system", "tmux", "sync-env")
+	if fd.called("SetEnvironment WAYLAND_DISPLAY wayland-test") || len(fake.Calls) != 0 || !strings.Contains(out, "pbcopy") {
+		t.Fatalf("calls %v %v\n%s", fd.calls, fake.Calls, out)
+	}
+}

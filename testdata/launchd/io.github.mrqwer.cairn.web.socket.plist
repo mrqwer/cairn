@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Managed by cairn. Do not edit; run cairn web service install -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.mrqwer.cairn.web</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/cairn</string>
+		<string>web</string>
+		<string>--no-open</string>
+		<string>--keep-token</string>
+		<string>--port</string>
+		<string>7878</string>
+		<string>--socket</string>
+		<string>work</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/bin:/odd &lt;&amp;&gt; &#34;q&#34; 100%</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>2</integer>
+</dict>
+</plist>

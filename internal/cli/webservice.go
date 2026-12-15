@@ -2,12 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/internal/host"
 	"github.com/mrqwer/cairn/internal/plan"
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/workspace"
@@ -57,9 +57,21 @@ func newWebSvcInstallCmd() *cobra.Command {
 				return err
 			}
 			acts := workspace.WebServiceActions(self, socket, s.unitDir, port, graphicalSession(ctxOf(cmd)), os.Getenv("PATH"))
+			if launchd() {
+				acts = workspace.LaunchdWebActions(self, socket, s.unitDir, port, os.Getenv("PATH"))
+			}
 			applied, err := s.applyPlan(cmd, plan.Resolve(acts, wsRoot, s.inv), "web user service", yes, force)
 			if err != nil {
 				return err
+			}
+			if applied && launchd() {
+				// The plist changed: unload the old job (none loaded is
+				// fine) and load the new one, which starts it.
+				ctx := ctxOf(cmd)
+				_ = launchctl(ctx, workspace.LaunchctlBootout(os.Getuid(), workspace.LaunchdWeb))
+				if err := launchctl(ctx, workspace.LaunchctlBootstrap(os.Getuid(), filepath.Join(s.unitDir, workspace.PlistName(workspace.LaunchdWeb)))); err != nil {
+					return fmt.Errorf("installed, but launchctl could not load %s: %v", workspace.LaunchdWeb, err)
+				}
 			}
 			if applied {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "installed, enabled and started on 127.0.0.1:%d; its URL: cairn web --url\n", port)
@@ -83,7 +95,7 @@ func newWebSvcUninstallCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			p := host.UninstallPlan(nil, s.inv)
+			p := serviceUninstallPlan(s.inv)
 			if len(p.Actions) == 0 {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "nothing to uninstall")
 				return nil
@@ -91,7 +103,10 @@ func newWebSvcUninstallCmd() *cobra.Command {
 			applied, err := s.applyPlan(cmd, p, "remove web user service", yes, false)
 			if err == nil && applied {
 				// Disabled and its file gone: the running server stops too.
-				if _, serr := hostRunner.Run(ctxOf(cmd), "systemctl", "--user", "stop", workspace.WebUnit); serr != nil {
+				if launchd() {
+					// Not loaded (already stopped) is fine.
+					_ = launchctl(ctxOf(cmd), workspace.LaunchctlBootout(os.Getuid(), workspace.LaunchdWeb))
+				} else if _, serr := hostRunner.Run(ctxOf(cmd), "systemctl", "--user", "stop", workspace.WebUnit); serr != nil {
 					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "cannot stop %s: %v\n", workspace.WebUnit, serr)
 				}
 			}
@@ -100,6 +115,15 @@ func newWebSvcUninstallCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "apply without asking")
 	return cmd
+}
+
+// printUnit is one line of a service status.
+func printUnit(w io.Writer, u workspace.UnitStatus) {
+	file := "missing"
+	if u.File {
+		file = "present"
+	}
+	_, _ = fmt.Fprintf(w, "%-20s file: %-8s enabled: %-10s active: %s\n", u.Unit, file, u.Enabled, u.Active)
 }
 
 func newWebSvcStatusCmd() *cobra.Command {
@@ -114,21 +138,25 @@ func newWebSvcStatusCmd() *cobra.Command {
 				return err
 			}
 			ctx := ctxOf(cmd)
+			out := cmd.OutOrStdout()
+			if launchd() {
+				us := workspace.QueryAgents(ctx, hostRunner, wsRoot, s.unitDir, os.Getuid(), workspace.LaunchdWeb)
+				if asJSON {
+					return writeJSON(out, view.Units(us))
+				}
+				printUnit(out, us[0])
+				return nil
+			}
 			u := workspace.UnitStatus{Unit: workspace.WebUnit, File: wsRoot.Exists(filepath.Join(s.unitDir, workspace.WebUnit))}
 			q := func(verb string) string {
 				o, _ := hostRunner.Run(ctx, "systemctl", "--user", verb, workspace.WebUnit)
 				return workspace.ParseUnitState(o)
 			}
 			u.Enabled, u.Active = q("is-enabled"), q("is-active")
-			out := cmd.OutOrStdout()
 			if asJSON {
 				return writeJSON(out, view.Units([]workspace.UnitStatus{u}))
 			}
-			file := "missing"
-			if u.File {
-				file = "present"
-			}
-			_, _ = fmt.Fprintf(out, "%-20s file: %-8s enabled: %-10s active: %s\n", u.Unit, file, u.Enabled, u.Active)
+			printUnit(out, u)
 			return nil
 		},
 	}
