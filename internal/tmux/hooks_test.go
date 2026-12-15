@@ -46,7 +46,7 @@ func TestHooksWithoutServer(t *testing.T) {
 	}
 }
 
-func TestRenameSessionAndSwapWindows(t *testing.T) {
+func TestRenameSessionAndMoveWindow(t *testing.T) {
 	c := testServer(t, true)
 	ctx := ctxT(t)
 	sid, w1, _, err := c.NewSession(ctx, "p", 80, 24, WindowSpec{Key: "p/a", Name: "a"})
@@ -60,14 +60,18 @@ func TestRenameSessionAndSwapWindows(t *testing.T) {
 	if err := c.RenameSession(ctx, sid, "p#{x}2"); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.SwapWindows(ctx, w1, w2); err != nil {
+	w3, _, err := c.NewWindow(ctx, sid, WindowSpec{Key: "p/c", Name: "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.MoveWindow(ctx, w3, w1, true); err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range snap(t, c).Sessions {
 		if s.ID != sid {
 			continue
 		}
-		if s.Name != "p#{x}2" || len(s.Windows) != 2 || s.Windows[0].ID != w2 || s.Windows[1].ID != w1 {
+		if s.Name != "p#{x}2" || len(s.Windows) != 3 || s.Windows[0].ID != w3 || s.Windows[1].ID != w1 || s.Windows[2].ID != w2 {
 			t.Fatalf("session %+v", s)
 		}
 		return

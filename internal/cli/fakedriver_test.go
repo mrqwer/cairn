@@ -286,17 +286,23 @@ func (f *fakeDriver) RenameSession(_ context.Context, id, name string) error {
 	return fmt.Errorf("no session %s", id)
 }
 
-func (f *fakeDriver) SwapWindows(_ context.Context, a, b string) error {
-	f.rec("SwapWindows %s %s", a, b)
+func (f *fakeDriver) MoveWindow(_ context.Context, src, dst string, before bool) error {
+	f.rec("MoveWindow %s %s %v", src, dst, before)
 	for _, s := range f.sessions {
-		ia := slices.IndexFunc(s.windows, func(w *fWindow) bool { return w.id == a })
-		ib := slices.IndexFunc(s.windows, func(w *fWindow) bool { return w.id == b })
-		if ia >= 0 && ib >= 0 {
-			s.windows[ia], s.windows[ib] = s.windows[ib], s.windows[ia]
-			return nil
+		is := slices.IndexFunc(s.windows, func(w *fWindow) bool { return w.id == src })
+		if is < 0 || slices.IndexFunc(s.windows, func(w *fWindow) bool { return w.id == dst }) < 0 {
+			continue
 		}
+		w := s.windows[is]
+		s.windows = slices.Delete(s.windows, is, is+1)
+		at := slices.IndexFunc(s.windows, func(x *fWindow) bool { return x.id == dst })
+		if !before {
+			at++
+		}
+		s.windows = slices.Insert(s.windows, at, w)
+		return nil
 	}
-	return fmt.Errorf("no windows %s %s in one session", a, b)
+	return fmt.Errorf("no windows %s %s in one session", src, dst)
 }
 
 func (f *fakeDriver) KillSession(_ context.Context, id string) error {

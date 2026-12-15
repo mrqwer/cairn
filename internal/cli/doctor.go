@@ -174,7 +174,17 @@ var workspaceChecks = func(ctx context.Context, socket string) ([]doctor.Check, 
 		units := workspace.QueryUnits(ctx, hostRunner, wsRoot, host.UserUnitDir(ws.Dirs))
 		checks = append(checks, wsdoctor.ServiceCheck(units))
 	}
-	return append(checks, registryCheck(envFor(ws.Dirs), ws.Projects)), nil
+	checks = append(checks, registryCheck(envFor(ws.Dirs), ws.Projects))
+	// The hooks check shows once cairn set hooks or a poke failed to adopt.
+	var have map[string]string
+	if version != "" && snapErr == nil {
+		have, _ = client.Hooks(ctx)
+	}
+	failures, _ := wsRoot.ReadFile(pokeLogPath(ws.Dirs))
+	if len(have) > 0 || len(failures) > 0 {
+		checks = append(checks, wsdoctor.HooksCheck(have, tmuxHookEvents, wsRoot.Exists, string(failures)))
+	}
+	return checks, nil
 }
 
 // IDRegistry is the doctor check comparing the DevLog project registry

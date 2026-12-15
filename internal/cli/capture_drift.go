@@ -88,7 +88,7 @@ func captureDrift(cmd *cobra.Command, drv wsDriver, snap tmux.Snapshot, s tmux.S
 			s.Name, id, id)
 	}
 	// Renames are kept first (their own event), then what was made by hand.
-	renamed, err := keepRenames(cmd, id, write, yes)
+	renamed, renamedRev, err := keepRenames(cmd, id, write, yes)
 	if err != nil {
 		return err
 	}
@@ -183,11 +183,14 @@ func captureDrift(cmd *cobra.Command, drv wsDriver, snap tmux.Snapshot, s tmux.S
 	if warn != "" {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), warn)
 	}
-	// The revision was checked by keepRenames when it wrote the renames.
-	if renamed == 0 {
-		if err := checkProjectRev(id, expectedRevs(cmd)); err != nil {
-			return err
-		}
+	// keepRenames checked the revision the UI showed and wrote the renames:
+	// from then on the file must be what it wrote.
+	revs := expectedRevs(cmd)
+	if renamedRev != "" && revs != nil {
+		revs = []string{renamedRev}
+	}
+	if err := checkProjectRev(id, revs); err != nil {
+		return err
 	}
 	if now, err := wsRoot.ReadFile(path); err != nil || string(now) != string(f.before) {
 		return fmt.Errorf("%s changed while the proposal was shown; nothing was written, run cairn project import %s --print again", path, id)

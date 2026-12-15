@@ -448,6 +448,8 @@ func newWsUpCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// After a reboot (cairn-up.service) the hooks come back too.
+			defer syncTmuxHooks(cmd, r.drv, r.socket)
 			out := cmd.OutOrStdout()
 			if prune {
 				_, _ = fmt.Fprintln(out, "note: up never removes anything; to prune, run: cairn sync --prune")

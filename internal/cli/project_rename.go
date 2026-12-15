@@ -214,6 +214,64 @@ func rekeyLive(ctx context.Context, drv wsDriver, from, to, session string) erro
 	return nil
 }
 
+// kindWindowRename is the history kind of cairn project window rename.
+const kindWindowRename = "project.window.rename"
+
+// afterLiveUndo brings the live session in line after an undo, redo or
+// restore e of an event of kind whose command changed tmux too.
+func afterLiveUndo(cmd *cobra.Command, e history.Event, kind string) {
+	switch kind {
+	case kindProjectRename:
+		afterRenameUndo(cmd, e)
+	case kindWindowRename:
+		afterWindowRenameUndo(cmd, e)
+	}
+}
+
+// afterWindowRenameUndo names each live window whose name e changed after
+// the config as it is now.
+func afterWindowRenameUndo(cmd *cobra.Command, e history.Event) {
+	if len(e.Files) != 1 {
+		return
+	}
+	id := strings.TrimSuffix(filepath.Base(e.Files[0].Path), ".toml")
+	ws, err := loadWorkspace()
+	if err != nil {
+		return
+	}
+	p, ok := ws.Project(id)
+	if !ok {
+		return
+	}
+	names := func(data []byte) map[string]string {
+		m := map[string]string{}
+		if q, err := workspace.Decode(data); err == nil {
+			for _, w := range q.Windows {
+				m[windowKeyOf(w)] = w.Name
+			}
+		}
+		return m
+	}
+	before, after := names(e.Files[0].Before), names(e.Files[0].After)
+	drv, err := newDriver(socketName(cmd))
+	if err != nil {
+		return
+	}
+	unlock, err := lockApply(cmd)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	for _, w := range p.Windows {
+		if before[w.Key] == after[w.Key] {
+			continue
+		}
+		if err := renameLiveWindow(ctxOf(cmd), drv, id, w.Key, w.Name); err != nil {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "the tmux window %s of %s was not renamed back: %v\n", w.Key, id, err)
+		}
+	}
+}
+
 // afterRenameUndo brings the live session in line after an undo (or redo)
 // of a project rename, event e: of its two project files the one that
 // exists now is the project the session must carry.

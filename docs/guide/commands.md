@@ -334,8 +334,8 @@ has shell syntax) in `--cwd` (relative to the root, absolute, or `~/`). `--at` i
 the windows, from 1 (default: last). In a running session the window is created at once and, with
 `--at`, moved into place. `window rm <p> <window>` removes it from the file and closes the live window
 only when all its panes are idle shells; `window rename <p> <window> <new-name>` keeps the key (an
-implied one is written out) and renames the live window; `window mv <p> <window> --at N` reorders the
-file and swaps the live managed windows into the same order (other windows keep their places).
+implied one is written out) and renames the live window (undo and redo rename it back); `window mv <p> <window> --at N` reorders the
+file and moves the live managed windows into the same order (`move-window`; the windows between keep their order).
 `<window>` is a key or a name. Each is one history event; each takes `--expect-rev` (the file's) and
 `--json` (`project`, `rev` after the change, `changed`, `lines`).
 
@@ -376,13 +376,17 @@ it for history.
 
 `cairn sync` sets six global hooks at the fixed index 77 on the tmux server it manages
 (`session-renamed window-renamed window-linked window-unlinked session-closed pane-exited`), each
-running `run-shell -b "CAIRN_ORIGIN=tmux [CAIRN_TMUX_SOCKET=<socket>] <cairn> system poke tmux"`:
-open views then see a hand change at once. Never in tmux.conf; hooks at other indexes are untouched.
-`status` lists them, `off` removes them (`set-hook -gu '<hook>[77]'`), `on` sets them now. `cairn sync`
-sets them again after `off` unless `cairn.toml` has `[sync] tmux_hooks = false`. With
-`[sync] adopt_tmux_renames = true` the poke also writes hand renames of managed sessions and windows
-into their project files (origin `tmux`); by default they are drift that `cairn project import <p> --keep`
-keeps. A cairn path or socket name that would need quoting in a hook is refused.
+running `run-shell -b "CAIRN_ORIGIN=tmux [CAIRN_TMUX_SOCKET=<socket>] <cairn> system poke tmux >/dev/null 2>&1 || true"`
+(silent: a failing job would put the pane into view mode): open views then see a hand change at once.
+Never in tmux.conf; hooks at other indexes are untouched. `cairn up` sets them too (after a reboot).
+`status` lists them and names missing ones, `off` removes them (`set-hook -gu '<hook>[77]'`), `on` sets
+them now. `cairn sync`/`up` set them again after `off`, or remove them when `cairn.toml` has
+`[sync] tmux_hooks = false`. With `[sync] adopt_tmux_renames = true` the poke also writes hand renames of
+managed sessions and windows into their project files (origin `tmux`); a project whose renames cannot
+be kept is skipped and noted in `<state>/workspace/poke-failures.txt`, which `cairn doctor` shows. By
+default renames are drift that `cairn project import <p> --keep` keeps. Refused: a cairn path or socket
+name that would need quoting, and a cairn in the temp directory, a Go build directory or a source
+tree/worktree.
 
 ## `cairn system tmux service install`
 

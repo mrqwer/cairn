@@ -46,7 +46,7 @@ type wsDriver interface {
 	KillWindow(ctx context.Context, id string) error
 	RenameWindow(ctx context.Context, id, name string) error
 	RenameSession(ctx context.Context, id, name string) error
-	SwapWindows(ctx context.Context, a, b string) error
+	MoveWindow(ctx context.Context, src, dst string, before bool) error
 	KillSession(ctx context.Context, id string) error
 	BreakPane(ctx context.Context, paneID, name string) (windowID string, err error)
 	KillPane(ctx context.Context, id string) error

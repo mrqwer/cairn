@@ -32,7 +32,8 @@ func setTopKey(data []byte, key, line string) []byte {
 			if line == "" {
 				lines = append(lines[:i], lines[i+1:]...)
 			} else {
-				lines[i] = line
+				_, val, _ := strings.Cut(lines[i], "=")
+				lines[i] = line + trailingComment(val)
 			}
 			return []byte(strings.Join(lines, "\n"))
 		}
@@ -190,11 +191,19 @@ func windowKeyLines(data []byte, w workspace.Window, wi int) ([]byte, bool) {
 	return []byte(strings.Join(insertLines(lines, h.start+1, add), "\n")), true
 }
 
-// trailingComment is the " # ..." after a basic string value, kept when
-// the value is replaced ("" when there is none or the value is another
-// kind).
+// trailingComment is the " # ..." after a basic string or a one-line
+// array of them, kept when the value is replaced ("" when there is none or
+// the value is another kind).
 func trailingComment(val string) string {
 	v := strings.TrimSpace(val)
+	if strings.HasPrefix(v, "[") {
+		if end := strings.LastIndex(v, "]"); end > 0 {
+			if c := strings.TrimSpace(v[end+1:]); strings.HasPrefix(c, "#") && !strings.Contains(v[:end], "#") {
+				return " " + c
+			}
+		}
+		return ""
+	}
 	if !strings.HasPrefix(v, `"`) {
 		return ""
 	}

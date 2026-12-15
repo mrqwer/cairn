@@ -513,10 +513,14 @@ func (c Client) RenameSession(ctx context.Context, id, name string) error {
 	return c.run(ctx, "rename-session", "-t", sessionTarget(id), "--", escFormat(name))
 }
 
-// SwapWindows swaps the places (indexes) of windows a and b; neither is
-// selected.
-func (c Client) SwapWindows(ctx context.Context, a, b string) error {
-	return c.run(ctx, "swap-window", "-d", "-s", a, "-t", b)
+// MoveWindow moves window src right before (or after) window dst in its
+// session, shifting the windows in between; nothing is selected.
+func (c Client) MoveWindow(ctx context.Context, src, dst string, before bool) error {
+	flag := "-a"
+	if before {
+		flag = "-b"
+	}
+	return c.run(ctx, "move-window", "-d", flag, "-s", src, "-t", dst)
 }
 
 // HookIndex is the array index of the global hooks cairn sets: fixed, so

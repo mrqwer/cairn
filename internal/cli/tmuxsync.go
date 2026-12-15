@@ -4,16 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/internal/reconcile"
+	"github.com/mrqwer/cairn/internal/rev"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/workspace"
+	"github.com/mrqwer/cairn/internal/xdg"
 )
 
 // tmux → cairn (spec v3 §5): cairn sync sets runtime hooks at the fixed
@@ -53,7 +59,33 @@ func hookCommand(self, socket string) (string, error) {
 		}
 		env += "CAIRN_TMUX_SOCKET=" + socket + " "
 	}
-	return `run-shell -b "` + env + self + ` system poke tmux"`, nil
+	// Silent and always successful: a failing run-shell job puts the pane
+	// the hook fired in into view mode, over whatever the user types.
+	return `run-shell -b "` + env + self + ` system poke tmux >/dev/null 2>&1 || true"`, nil
+}
+
+// stableSelf refuses a cairn binary a hook must not point at: one in the
+// temp directory (go run, test builds) or inside a source tree or worktree
+// (a .git or go.mod above it, below the home directory), which goes away.
+func stableSelf(self, home string) error {
+	if self == "" || !filepath.IsAbs(self) {
+		return fmt.Errorf("the cairn path %q is not absolute", self)
+	}
+	if t := filepath.Clean(os.TempDir()); strings.HasPrefix(self, t+"/") {
+		return fmt.Errorf("cairn runs from the temp directory (%s); hooks point only at an installed cairn", self)
+	}
+	if strings.Contains(self, "/go-build") || strings.HasSuffix(self, ".test") {
+		return fmt.Errorf("cairn runs from a build directory (%s); hooks point only at an installed cairn", self)
+	}
+	home = filepath.Clean(home)
+	for d := filepath.Dir(self); d != "/" && d != home && strings.HasPrefix(d, home+"/"); d = filepath.Dir(d) {
+		for _, m := range []string{".git", "go.mod"} {
+			if _, err := wsRoot.Lstat(filepath.Join(d, m)); err == nil {
+				return fmt.Errorf("cairn runs from a source tree or worktree (%s); hooks point only at an installed cairn", self)
+			}
+		}
+	}
+	return nil
 }
 
 // setTmuxHooks sets the hooks on the server of drv; ok is false when the
@@ -70,6 +102,13 @@ func setTmuxHooks(ctx context.Context, drv wsDriver, socket string) (ok bool, er
 	}
 	if strings.HasSuffix(self, ".test") {
 		return false, nil
+	}
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		return false, err
+	}
+	if err := stableSelf(self, dirs.Home); err != nil {
+		return false, err
 	}
 	command, err := hookCommand(self, socket)
 	if err != nil {
@@ -90,16 +129,37 @@ func setTmuxHooks(ctx context.Context, drv wsDriver, socket string) (ok bool, er
 	return true, nil
 }
 
-// syncTmuxHooks is the step of cairn sync that sets the hooks when
-// sync.tmux_hooks is on and the server runs. A failure is a note: sync
-// itself worked.
+// unsetTmuxHooks removes cairn's hooks (index 77 of its six) from the
+// server of drv; a hook that is not set is no error.
+func unsetTmuxHooks(ctx context.Context, hd hookDriver) error {
+	for _, h := range tmuxHookEvents {
+		if err := hd.UnsetHook(ctx, h); err != nil && !strings.Contains(err.Error(), "no server running") {
+			return err
+		}
+	}
+	return nil
+}
+
+// syncTmuxHooks is the step of cairn sync and cairn up that sets the hooks
+// when sync.tmux_hooks is on and the server runs, and removes them when it
+// is false. A failure is a note: sync itself worked.
 func syncTmuxHooks(cmd *cobra.Command, drv wsDriver, socket string) {
 	cfg, err := loadValidConfig()
-	if err != nil || !cfg.Sync.TmuxHooks {
+	if err != nil {
 		return
 	}
 	ctx := ctxOf(cmd)
 	if snap, err := drv.Snapshot(ctx); err != nil || len(snap.Sessions) == 0 {
+		return
+	}
+	if !cfg.Sync.TmuxHooks {
+		if hd, ok := drv.(hookDriver); ok {
+			if have, err := hd.Hooks(ctx); err == nil && len(have) > 0 {
+				if err := unsetTmuxHooks(ctx, hd); err != nil {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: tmux hooks not removed (%v); run: cairn system tmux hooks off\n", err)
+				}
+			}
+		}
 		return
 	}
 	if _, err := setTmuxHooks(ctx, drv, socket); err != nil {
@@ -149,6 +209,10 @@ func newTmuxHooksCmd() *cobra.Command {
 			for _, h := range names {
 				_, _ = fmt.Fprintf(out, "%s[%d] %s\n", h, tmux.HookIndex, have[h])
 			}
+			if missing := missingHooks(have); len(missing) > 0 {
+				_, _ = fmt.Fprintf(out, "missing: %s (a set-hook -gu without an index, e.g. in tmux.conf, drops them; cairn sync sets them again)\n",
+					strings.Join(missing, " "))
+			}
 			return nil
 		}),
 		run("on", "Set the hooks now", func(cmd *cobra.Command, _ hookDriver, drv wsDriver) error {
@@ -163,10 +227,8 @@ func newTmuxHooksCmd() *cobra.Command {
 			return nil
 		}),
 		run("off", "Remove the hooks (your own hooks at other indexes stay)", func(cmd *cobra.Command, hd hookDriver, _ wsDriver) error {
-			for _, h := range tmuxHookEvents {
-				if err := hd.UnsetHook(ctxOf(cmd), h); err != nil && !strings.Contains(err.Error(), "no server running") {
-					return err
-				}
+			if err := unsetTmuxHooks(ctxOf(cmd), hd); err != nil {
+				return err
 			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "removed the cairn tmux hooks (index %d)\n"+
 				"cairn sync sets them again; to keep them off put this in cairn.toml:\n  [sync]\n  tmux_hooks = false\n", tmux.HookIndex)
@@ -174,6 +236,17 @@ func newTmuxHooksCmd() *cobra.Command {
 		}),
 	)
 	return cmd
+}
+
+// missingHooks are cairn's hook names not in have.
+func missingHooks(have map[string]string) []string {
+	var out []string
+	for _, h := range tmuxHookEvents {
+		if _, ok := have[h]; !ok {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // kindAdoptRenames is the history kind of renames made in tmux taken into
@@ -231,18 +304,18 @@ func adoptRenames(cmd *cobra.Command, id string, rs []reconcile.Rename) (bool, e
 // keepRenames is the rename part of cairn project import <p> --keep (and
 // --print): it shows the renames of project id's live session and, with
 // write, adopts them (asking first on a terminal unless yes).
-func keepRenames(cmd *cobra.Command, id string, write, yes bool) (int, error) {
+func keepRenames(cmd *cobra.Command, id string, write, yes bool) (n int, after string, err error) {
 	r, err := prepareRead(cmd)
 	if err != nil || r.drv == nil {
-		return 0, err
+		return 0, "", err
 	}
 	p, ok := r.ws.Project(id)
 	if !ok {
-		return 0, nil
+		return 0, "", nil
 	}
 	rs := liveRenames(r.snap, p)
 	if len(rs) == 0 {
-		return 0, nil
+		return 0, "", nil
 	}
 	out := cmd.OutOrStdout()
 	_, _ = fmt.Fprintf(out, "# renamed in tmux, project %s:\n", id)
@@ -254,35 +327,42 @@ func keepRenames(cmd *cobra.Command, id string, write, yes bool) (int, error) {
 		_, _ = fmt.Fprintf(out, "~ %s: %s → %s\n", what, strconv.Quote(x.From), strconv.Quote(x.To))
 	}
 	if !write {
-		return len(rs), nil
+		return len(rs), "", nil
 	}
 	if !yes && interactive(cmd.InOrStdin()) {
 		ok, err := ask(ctxOf(cmd), cmd.InOrStdin(), out, "Keep the new names in project "+id+"?")
 		if err != nil || !ok {
-			return 0, err
+			return 0, "", err
 		}
 	}
 	unlock, err := lockApply(cmd)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	defer unlock()
 	if err := checkProjectRev(id, expectedRevs(cmd)); err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	if _, err := adoptRenames(cmd, id, rs); err != nil {
-		return 0, err
+		return 0, "", err
+	}
+	data, err := wsRoot.ReadFile(projectFile(r.ws.Dirs, id))
+	if err != nil {
+		return 0, "", err
 	}
 	_, _ = fmt.Fprintf(out, "kept %d new names in project %s\n", len(rs), id)
-	return len(rs), nil
+	return len(rs), rev.Of(data), nil
 }
 
 // pokeAdopt adopts every rename in the managed sessions when
 // sync.adopt_tmux_renames is on: the step of cairn system poke tmux.
 func pokeAdopt(cmd *cobra.Command) error {
 	cfg, err := loadValidConfig()
-	if err != nil || !cfg.Sync.AdoptTmuxRenames {
+	if err != nil {
 		return nil
+	}
+	if !cfg.Sync.AdoptTmuxRenames {
+		return writePokeLog(nil)
 	}
 	unlock, err := lockApply(cmd)
 	if err != nil {
@@ -293,15 +373,41 @@ func pokeAdopt(cmd *cobra.Command) error {
 	if err != nil || r.drv == nil {
 		return err
 	}
+	// A project whose renames cannot be kept is skipped, the others are
+	// still adopted; the failures go to the poke log doctor shows.
+	var failed []string
 	for _, p := range r.ws.Projects {
 		if p.Status != workspace.StatusActive || p.Drift == workspace.DriftIgnore {
 			continue
 		}
 		if rs := liveRenames(r.snap, p); len(rs) > 0 {
 			if _, err := adoptRenames(cmd, p.ID, rs); err != nil {
-				return err
+				failed = append(failed, p.ID+": "+err.Error())
 			}
 		}
 	}
-	return nil
+	return writePokeLog(failed)
+}
+
+// pokeLogPath is where cairn system poke tmux notes the renames it could
+// not keep (doctor reads it); no file means none.
+func pokeLogPath(d xdg.Dirs) string { return filepath.Join(d.State, "workspace", "poke-failures.txt") }
+
+func writePokeLog(failed []string) error {
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		return err
+	}
+	path := pokeLogPath(dirs)
+	if len(failed) == 0 {
+		if err := wsRoot.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if err := wsRoot.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	text := time.Now().UTC().Format(time.RFC3339) + " renames made in tmux not kept:\n" + strings.Join(failed, "\n") + "\n"
+	return wsRoot.WriteAtomic(path, []byte(text), 0o600)
 }

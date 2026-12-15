@@ -72,8 +72,15 @@ They are then recorded with origin `tmux`. So that cairn sees hand changes at on
 `cairn sync` sets runtime hooks on the tmux server it manages — never in tmux.conf — at the fixed index
 77: `session-renamed window-renamed window-linked window-unlinked session-closed pane-exited`, each
 running `cairn system poke tmux`. Your own hooks at other indexes are untouched.
-`cairn system tmux hooks status` lists them, `off` removes them and `on` sets them again. `cairn sync`
-sets them again after `off` unless `[sync] tmux_hooks = false`.
+`cairn system tmux hooks status` lists them (and names missing ones), `off` removes them and `on` sets
+them again. `cairn sync` and `cairn up` (so also after a reboot) set them again after `off`; with
+`[sync] tmux_hooks = false` they remove them instead. The hook runs silently (`>/dev/null 2>&1 || true`),
+so a missing cairn never takes over a pane, and it only points at an installed cairn: from the temp
+directory, a Go build directory or a source tree/worktree (a `.git` or `go.mod` above it) cairn refuses
+to set them. `cairn doctor` shows a `tmux hooks` check once they are set: it warns when they run a
+missing cairn, when some are missing, and when renames could not be kept with `adopt_tmux_renames`
+(that project is skipped, the others are kept). A `set-hook -gu session-closed` without an index in your
+tmux.conf (run again by `source-file`) drops cairn's `session-closed[77]` until the next `cairn sync`.
 
 ## Agent windows
 
@@ -96,8 +103,8 @@ records one history event (`cairn undo` takes it back) and changes the live sess
 |---|---|---|
 | add a window | `cairn project window add <p> <name> [--cwd D] [--cmd C] [--at N]` | created at once (placed at N with `--at`) |
 | remove a window | `cairn project window rm <p> <window>` | closed when only idle shells run in it, else left open |
-| rename a window | `cairn project window rename <p> <window> <new-name>` | renamed (the key stays) |
-| move a window | `cairn project window mv <p> <window> --at N` | moved among the managed windows |
+| rename a window | `cairn project window rename <p> <window> <new-name>` | renamed (the key stays; undo renames it back) |
+| move a window | `cairn project window mv <p> <window> --at N` | moved among the managed windows (others keep their order) |
 | more directories | `cairn project dir add <p> <dir>` / `cairn project dir rm <p> <dir>` | — |
 | rename the project | `cairn project rename <p> <new>` | session renamed, markers moved |
 | archive and close | `cairn project archive <p> --kill` | session closed (refused while a conversation runs, unless `--yes`) |

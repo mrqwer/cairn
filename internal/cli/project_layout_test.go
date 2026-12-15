@@ -296,3 +296,56 @@ func TestArchiveKill(t *testing.T) {
 		t.Fatalf("out:\n%s\nsessions %d", out, len(fd.sessions))
 	}
 }
+
+// Undo (and redo) of a window rename renames the live window too, so no
+// rename drift is left that sync could not fix.
+func TestWindowRenameUndoRenamesLive(t *testing.T) {
+	dir, fd := wsTestEnv(t)
+	writeCommented(t, dir)
+	mustRun(t, "", "sync")
+	mustRun(t, "", "project", "window", "rename", "api", "run", "srv")
+	out := mustRun(t, "", "undo")
+	if !strings.Contains(out, "live tmux window was renamed") {
+		t.Fatalf("hint:\n%s", out)
+	}
+	if w := liveWindows(fd, "api"); !slices.Contains(w, "api/run=run") {
+		t.Fatalf("live after undo %v", w)
+	}
+	if plan := mustRun(t, "", "sync", "--plan"); strings.Contains(plan, "renamed") {
+		t.Fatalf("plan:\n%s", plan)
+	}
+	evs := histEvents(t)
+	mustRun(t, "", "undo", evs[0].ID) // redo
+	if w := liveWindows(fd, "api"); !slices.Contains(w, "api/run=srv") {
+		t.Fatalf("live after redo %v", w)
+	}
+}
+
+func TestRenameKeepsTrailingComments(t *testing.T) {
+	dir, _ := wsTestEnv(t)
+	writeFile(t, projectPath(t, "api"), "id = \"api\" # the id\nroot = \""+dir+"\"\ndirs = [\"/a\"] # extra\n\n[[windows]]\nname = \"main\"\n")
+	mustRun(t, "", "project", "rename", "api", "b")
+	mustRun(t, "", "project", "dir", "add", "b", "/c")
+	got := readFile(t, projectPath(t, "b"))
+	if !strings.Contains(got, `id = "b" # the id`) || !strings.Contains(got, `dirs = ["/a", "/c"] # extra`) {
+		t.Fatalf("file:\n%s", got)
+	}
+}
+
+// Moving managed windows keeps the hand-made windows between them in
+// their order and next to each other.
+func TestOrderLiveWindowsMovesLittle(t *testing.T) {
+	dir, fd := wsTestEnv(t)
+	writeCommented(t, dir)
+	mustRun(t, "", "sync")
+	s := fd.session(t, "api")
+	s.windows = append(s.windows, &fWindow{id: "@h1", name: "h1"}, &fWindow{id: "@h2", name: "h2"})
+	mustRun(t, "", "project", "window", "add", "api", "new", "--at", "1")
+	var names []string
+	for _, w := range s.windows {
+		names = append(names, w.name)
+	}
+	if !slices.Equal(names, []string{"new", "code", "run", "h1", "h2"}) {
+		t.Fatalf("live order %v", names)
+	}
+}

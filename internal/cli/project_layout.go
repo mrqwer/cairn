@@ -224,29 +224,51 @@ func liveProject(cmd *cobra.Command, id string) (r *wsRun, p workspace.Project, 
 }
 
 // orderLiveWindows puts the managed windows of session s in the order of
-// p's config, in the index slots they hold now (other windows stay put).
+// p's config: the first goes before the first managed window, each next
+// one right after the one before it, so the windows in between keep
+// their order and move as little as possible.
 func orderLiveWindows(ctx context.Context, drv wsDriver, p workspace.Project, s tmux.Session) error {
 	pos := map[string]int{}
 	for i, w := range p.Windows {
 		pos[p.ID+"/"+w.Key] = i
 	}
-	var cur []tmux.Window // managed configured windows, in tmux order
-	for _, w := range s.Windows {
+	live := slices.Clone(s.Windows) // tmux order, every window
+	var want []tmux.Window
+	for _, w := range live {
 		if _, ok := pos[w.Key]; ok {
-			cur = append(cur, w)
+			want = append(want, w)
 		}
 	}
-	want := slices.Clone(cur)
 	slices.SortStableFunc(want, func(a, b tmux.Window) int { return pos[a.Key] - pos[b.Key] })
-	for i := range want {
-		if cur[i].ID == want[i].ID {
-			continue
-		}
-		j := slices.IndexFunc(cur, func(w tmux.Window) bool { return w.ID == want[i].ID })
-		if err := drv.SwapWindows(ctx, cur[i].ID, cur[j].ID); err != nil {
+	idx := func(id string) int { return slices.IndexFunc(live, func(w tmux.Window) bool { return w.ID == id }) }
+	move := func(src, dst tmux.Window, before bool) error {
+		if err := drv.MoveWindow(ctx, src.ID, dst.ID, before); err != nil {
 			return err
 		}
-		cur[i], cur[j] = cur[j], cur[i]
+		live = slices.Delete(live, idx(src.ID), idx(src.ID)+1)
+		at := idx(dst.ID)
+		if !before {
+			at++
+		}
+		live = slices.Insert(live, at, src)
+		return nil
+	}
+	for i, w := range want {
+		if i == 0 {
+			first := live[slices.IndexFunc(live, func(x tmux.Window) bool { _, ok := pos[x.Key]; return ok })]
+			if first.ID != w.ID {
+				if err := move(w, first, true); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if j := idx(want[i-1].ID); j+1 < len(live) && live[j+1].ID == w.ID {
+			continue
+		}
+		if err := move(w, want[i-1], false); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -382,7 +404,7 @@ func newWindowRmCmd() *cobra.Command {
 					continue
 				}
 				if !windowIdle(r.drv, w, id+"/"+key) {
-					o.say("its tmux window %s still runs something and is left open; close it in tmux when done", w.ID)
+					o.say("its tmux window %s has a pane made by hand or a running process and is left open; close it in tmux when done", w.ID)
 					return nil
 				}
 				if err := r.drv.KillWindow(ctxOf(cmd), w.ID); err != nil {
@@ -421,7 +443,7 @@ func newWindowRenameCmd() *cobra.Command {
 				return fmt.Errorf("the new window name is empty")
 			}
 			var key string
-			changed, err := editProject(cmd, id, "project.window.rename", fmt.Sprintf("rename window %s of project %s to %s", ref, id, name),
+			changed, err := editProject(cmd, id, kindWindowRename, fmt.Sprintf("rename window %s of project %s to %s", ref, id, name),
 				func(raw *workspace.Project, before []byte) (func(workspace.Project) ([]byte, bool), error) {
 					i, err := findWindow(*raw, ref)
 					if err != nil {

@@ -19,6 +19,9 @@ import (
 // import --keep writes it into the config; hooks off removes only cairn's.
 func TestTmuxHooksPokeAndKeep(t *testing.T) {
 	e := newEnv(t)
+	// The built binary is under the test's temp dir, where cairn refuses
+	// to point hooks; another TMPDIR makes it an installed one.
+	e.extra = []string{"TMPDIR=" + e.home + "/tmp"}
 	rt := e.home + "/run/cairn"
 	e.cairn("project", "add", "demo", "--root", e.root)
 	e.cairn("sync", "demo")
@@ -48,6 +51,9 @@ func TestTmuxHooksPokeAndKeep(t *testing.T) {
 			t.Fatal("the rename did not reach the bus through the hook")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	if m := strings.TrimSpace(e.tmux("display-message", "-p", "-t", "=demo:hand", "#{pane_in_mode}")); m != "0" {
+		t.Fatalf("pane in mode %q after a hook ran", m)
 	}
 	if out := e.cairn("sync", "--plan", "demo"); !strings.Contains(out, `window main renamed in tmux: "main"→"hand"`) {
 		t.Fatalf("plan:\n%s", out)
