@@ -127,7 +127,8 @@ its read and its write writes nothing and exits 3 too (run it again).
 
 Scripts get the same check: `cairn agent ls --json` and `cairn project ls --json` show each item's
 `rev`; pass it back with the hidden `--expect-rev <rev>[,<rev>...]` (one per conversation id, in
-the order given, ids only: a name is refused; a project's file for `sync`, `project archive|unarchive|rm`, `project import --keep`
+the order given, ids only: a name is refused; a project's file for `sync`, `project archive|unarchive|rm|rename`, `project window add|rm|rename|mv`,
+`project dir add|rm`, `project import --keep`
 and `account default --project`, `cairn.toml` for `account default` without it). A stale one
 exits 3 with `cairn: changed elsewhere: <what>`:
 
@@ -138,5 +139,6 @@ cairn agent name --expect-rev="$rev" 01JX… "fix login"   # exit 3 if it change
 
 ## History origin
 
-Changes made from the UIs are recorded like CLI ones, with an `origin` field (`tui` or `web`) in
-`cairn history --json`; CLI changes have none. `cairn undo` treats them all the same.
+Changes made from the UIs are recorded like CLI ones, with an `origin` field (`tui` or `web`; `tmux`
+for renames taken in by the tmux hooks with `sync.adopt_tmux_renames`) in `cairn history --json`; CLI
+changes have none. `cairn undo` treats them all the same.

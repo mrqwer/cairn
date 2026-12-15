@@ -8,12 +8,12 @@ import (
 	"github.com/mrqwer/cairn/internal/ui"
 )
 
-// OriginFromEnv is the history origin a child of the terminal UI or the
-// web dashboard records: $CAIRN_ORIGIN when it is exactly "tui" or "web",
-// else "" (the CLI's own events carry none).
+// OriginFromEnv is the history origin a child of the terminal UI, the web
+// dashboard or a tmux hook records: $CAIRN_ORIGIN when it is exactly
+// "tui", "web" or "tmux", else "" (the CLI's own events carry none).
 func OriginFromEnv(getenv func(string) string) string {
 	switch v := getenv("CAIRN_ORIGIN"); v {
-	case "tui", "web":
+	case "tui", "web", "tmux":
 		return v
 	}
 	return ""

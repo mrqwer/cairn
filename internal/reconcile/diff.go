@@ -61,11 +61,16 @@ type Op struct {
 // IsNote reports whether the op only reports something.
 func (o Op) IsNote() bool {
 	switch o.Kind {
-	case KindReportExtra, KindReportDead, KindReportDrift, KindSkipMissingRoot, KindSkipNameClash, KindSkipLayout, KindSkipInvalid, KindNoteMissingCwd, KindNoteConvWindow:
+	case KindReportExtra, KindReportDead, KindReportDrift, KindReportRenamed, KindSkipMissingRoot, KindSkipNameClash, KindSkipLayout, KindSkipInvalid, KindNoteMissingCwd, KindNoteConvWindow:
 		return true
 	}
 	return false
 }
+
+// IsDrift reports a note about what was changed by hand in a managed
+// session that cairn project import --keep takes into the config: a window
+// or pane made by hand, or a rename.
+func (o Op) IsDrift() bool { return o.Kind == KindReportDrift || o.Kind == KindReportRenamed }
 
 // Options tune Plan. RootExists nil checks the filesystem. PaneIdle answers
 // whether a pane process is an idle shell (tmux.Client.PaneIdle); nil means
@@ -134,6 +139,9 @@ func planProject(p workspace.Project, snap tmux.Snapshot, opts Options) []Op {
 	}
 
 	var ops []Op
+	if d.Drift {
+		ops = renameOps(p, *sess)
+	}
 	prefix := d.ID + "/"
 	windows := map[string]tmux.Window{}
 	var extras, convs []tmux.Window

@@ -141,7 +141,7 @@ func renderPlan(w io.Writer, ops []reconcile.Op) {
 	}
 	if !actionable(ops) {
 		msg := "nothing to do"
-		if slices.ContainsFunc(ops, func(op reconcile.Op) bool { return op.Kind == reconcile.KindReportDrift }) {
+		if slices.ContainsFunc(ops, func(op reconcile.Op) bool { return op.IsDrift() }) {
 			msg = "nothing to apply; what was made by hand stays as it is until cairn project import <project> keeps it"
 		}
 		if styled {
@@ -290,6 +290,9 @@ func newWsApplyCmd(sync bool) *cobra.Command {
 			r, err := prepare(cmd)
 			if err != nil {
 				return err
+			}
+			if sync { // spec v3 §5: the hooks on the server cairn manages
+				defer syncTmuxHooks(cmd, r.drv, r.socket)
 			}
 			out := cmd.OutOrStdout()
 			note, err := r.checkOnly(only)
@@ -445,6 +448,8 @@ func newWsUpCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// After a reboot (cairn-up.service) the hooks come back too.
+			defer syncTmuxHooks(cmd, r.drv, r.socket)
 			out := cmd.OutOrStdout()
 			if prune {
 				_, _ = fmt.Fprintln(out, "note: up never removes anything; to prune, run: cairn sync --prune")

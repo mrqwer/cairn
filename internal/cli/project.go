@@ -8,11 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/view"
@@ -25,7 +25,7 @@ func newProjectCmd() *cobra.Command {
 	cmd.AddCommand(newProjectAddCmd(), newProjectLsCmd(), newProjectWhichCmd(), newProjectEditCmd(),
 		newProjectStatusCmd("archive", workspace.StatusArchived, "Archive a project (cairn stops managing it; tmux is not touched)"),
 		newProjectStatusCmd("unarchive", workspace.StatusActive, "Make an archived or paused project active again"),
-		newProjectRmCmd(), newProjectImportCmd(),
+		newProjectRmCmd(), newProjectImportCmd(), newProjectRenameCmd(), newProjectWindowCmd(), newProjectDirCmd(),
 		oldSpelling(newProjectStatusCmd("resume", workspace.StatusActive, "Make an archived or paused project active again"), "resume", "unarchive"))
 	return cmd
 }
@@ -298,32 +298,10 @@ func newProjectEditCmd() *cobra.Command {
 	}
 }
 
-var statusLineRe = regexp.MustCompile(`^\s*status\s*=`)
-
 // rewriteStatus sets the top-level status key in a project file's text,
 // keeping everything else (comments, order) as it is.
 func rewriteStatus(data []byte, status string) []byte {
-	lines := strings.Split(string(data), "\n")
-	header := len(lines)
-	for i, l := range lines {
-		if strings.HasPrefix(strings.TrimSpace(l), "[") {
-			header = i
-			break
-		}
-	}
-	line := fmt.Sprintf("status = %q", status)
-	last := -1
-	for i := 0; i < header; i++ {
-		if statusLineRe.MatchString(lines[i]) {
-			lines[i] = line
-			return []byte(strings.Join(lines, "\n"))
-		}
-		if t := strings.TrimSpace(lines[i]); t != "" && !strings.HasPrefix(t, "#") {
-			last = i
-		}
-	}
-	lines = append(lines[:last+1], append([]string{line}, lines[last+1:]...)...)
-	return []byte(strings.Join(lines, "\n"))
+	return setTopKey(data, "status", fmt.Sprintf("status = %q", status))
 }
 
 // withStatus returns data with status set: a textual edit when it decodes
@@ -343,12 +321,18 @@ func withStatus(data []byte, p workspace.Project, status string) ([]byte, error)
 
 func newProjectStatusCmd(use, status, short string) *cobra.Command {
 	var revs []string
+	var kill, yes bool
 	cmd := &cobra.Command{
 		Use:   use + " <id>",
 		Short: short,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
+			if kill && !yes {
+				if err := refuseRunning(id); err != nil {
+					return err
+				}
+			}
 			unlock, err := lockApply(cmd)
 			if err != nil {
 				return err
@@ -372,6 +356,9 @@ func newProjectStatusCmd(use, status, short string) *cobra.Command {
 			out := cmd.OutOrStdout()
 			if cur == status {
 				_, _ = fmt.Fprintf(out, "project %s is already %s\n", id, status)
+				if kill {
+					return killProjectSession(cmd, id)
+				}
 				return nil
 			}
 			nu, err := withStatus(data, p, status)
@@ -386,6 +373,10 @@ func newProjectStatusCmd(use, status, short string) *cobra.Command {
 				return fmt.Errorf("saved %s but not recorded in history: %w", path, err)
 			}
 			if status == workspace.StatusArchived {
+				if kill {
+					_, _ = fmt.Fprintf(out, "archived project %s\n", id)
+					return killProjectSession(cmd, id)
+				}
 				_, _ = fmt.Fprintf(out, "archived project %s; its tmux session (if any) is left as it is\n", id)
 				return nil
 			}
@@ -393,8 +384,60 @@ func newProjectStatusCmd(use, status, short string) *cobra.Command {
 			return nil
 		},
 	}
+	if status == workspace.StatusArchived {
+		cmd.Flags().BoolVar(&kill, "kill", false, "also close the project's tmux session (refused while one of its conversations runs, unless --yes)")
+		cmd.Flags().BoolVar(&yes, "yes", false, "with --kill: close the session even while conversations run in it")
+	}
 	addExpectRev(cmd, &revs)
 	return cmd
+}
+
+// refuseRunning stops archive --kill while a conversation of project id
+// runs.
+func refuseRunning(id string) error {
+	e, err := loadAgents()
+	if err != nil {
+		return err
+	}
+	cs, err := e.store.List(conv.Filter{Project: id})
+	if err != nil {
+		return err
+	}
+	var running []string
+	for _, c := range cs {
+		if liveState(c.State) {
+			running = append(running, convTitle(c))
+		}
+	}
+	if len(running) > 0 {
+		return fmt.Errorf("project %s has running conversations (%s); closing its session stops them: re-run with --yes", id, strings.Join(running, ", "))
+	}
+	return nil
+}
+
+// killProjectSession closes the live tmux session of project id, if any.
+func killProjectSession(cmd *cobra.Command, id string) error {
+	drv, err := newDriver(socketName(cmd))
+	if errors.Is(err, errNoTmux) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	snap, err := drv.Snapshot(ctxOf(cmd))
+	if err != nil {
+		return err
+	}
+	s, ok := liveSession(snap, id)
+	if !ok {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "project %s has no tmux session to close\n", id)
+		return nil
+	}
+	if err := drv.KillSession(ctxOf(cmd), s.ID); err != nil {
+		return fmt.Errorf("archived, but its tmux session %s was not closed: %w", s.Name, err)
+	}
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "closed its tmux session %s\n", s.Name)
+	return nil
 }
 
 func newProjectRmCmd() *cobra.Command {

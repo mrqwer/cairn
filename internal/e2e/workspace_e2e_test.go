@@ -88,6 +88,8 @@ type env struct {
 	t    *testing.T
 	home string
 	root string // project root directory
+	// extra are more environment variables of every command.
+	extra []string
 }
 
 func newEnv(t *testing.T) *env {
@@ -108,7 +110,7 @@ func newEnv(t *testing.T) *env {
 }
 
 func (e *env) environ() []string {
-	return []string{
+	return append([]string{
 		"PATH=" + fakeBin + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"HOME=" + e.home,
 		"XDG_CONFIG_HOME=" + filepath.Join(e.home, "config"),
@@ -117,7 +119,7 @@ func (e *env) environ() []string {
 		"TMUX_TMPDIR=" + sockDir,
 		"CAIRN_TMUX_SOCKET=" + sock,
 		"TERM=xterm",
-	}
+	}, e.extra...)
 }
 
 func (e *env) cmd(name string, args ...string) (string, error) {

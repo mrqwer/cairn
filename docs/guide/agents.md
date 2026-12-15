@@ -253,6 +253,63 @@ provided yet (one through `run-shell` or `display-popup` is not verified).
 
 Not built: quiet hours and a per-project mute.
 
+## Removing a conversation and the trash
+
+```
+cairn agent rm <id>              # cairn's record only (undoable)
+cairn agent rm <id> --purge      # also moves the transcript to cairn's trash (typed confirm; undoable)
+cairn system trash ls [--json]   # what is in the trash
+cairn system trash restore <entry>...
+cairn system trash empty [<entry>...] [--yes]   # the only delete; asks; not undoable
+```
+
+- **`rm`** changes only cairn's record: it is hidden and its pane binding removed (the pane closes), but
+  kept as a tombstone, so a later import does not bring the conversation back. The transcript stays byte
+  for byte as it was. `cairn undo` brings the record and its binding back. `--expect-rev` makes it act
+  only when the conversation is as the UI showed it (else exit 3).
+- **`--purge`** first shows the transcript's path and size, then asks you to type the end of the
+  conversation's id (the six characters `agent ls` shows for an untitled one; the whole id works too).
+  Off a terminal it needs `--yes`. The transcript is then **moved** to
+  `~/.local/state/cairn/trash/<date>/<entry>/` next to a `manifest.json` (where it was, its size and
+  sha256, the conversation, the history event; manifest and directories are fsynced). Across
+  filesystems it is copied, synced and compared before the original is removed. Files the tool's parser
+  reads beside the transcript (agy's `transcript_full.jsonl`) move with it, each in its own entry of the
+  same event. `cairn undo` puts the record and the transcript back. When the transcript cannot come
+  back (the trash was emptied, or another file is now at its path) the whole undo is refused and the
+  conversation stays removed: free the path and undo again. A conversation without a known transcript
+  is refused with nothing removed, and so is one whose transcript looks in use by a tool cairn did not
+  start (a process holds it open, or it was written in the last 10 seconds): exit the tool, or pass
+  `--force`. A running cairn pane is refused before the confirmation is asked.
+- **`--transcript`** is the old spelling of `--purge`: it no longer deletes anything.
+- **`--native`** (CLI only, never offered in the web) needs `--purge`: after the transcript is in the
+  trash it runs the adapter's `delete` command, which is **not undoable**. It always asks for the typed
+  confirmation on a terminal; `--yes` does not skip it.
+- **`trash restore`** moves an entry back to where it was (making its directory if needed), never over
+  another file; the conversation stays removed and the command prints the `cairn undo <event>` that
+  brings its record back. `cairn undo` of a restore moves the file back to the trash, unless its
+  conversation is back (then it is refused: the conversation would lose its transcript).
+- **`trash empty`** lists what it deletes and asks (off a terminal: `--yes`). It is the only command that
+  deletes a transcript and it cannot be undone; the `agent find` index forgets their text too. An entry
+  whose manifest cannot be read is listed by `trash ls` as `damaged` (its files stay in the entry
+  directory), shown by doctor as a warning, and never emptied. Nothing empties the trash on its own: there is no
+  expiry. `cairn doctor --all` shows how much the trash holds whenever it holds anything.
+- A purge is never done again from history: `cairn history restore` of it, or `cairn undo` of its undo,
+  is refused; run `agent rm --purge` again.
+
+## Conversation settings
+
+```
+cairn agent set <id> --profile <p>     # '' : back to the task's or project's default
+cairn agent set <id> --model <m>       # '' : back to the profile's model
+```
+
+`set` keeps the conversation's own profile and model in its curated record (one history event, `cairn
+undo` reverts, `--expect-rev` as above). They apply from the next launch or resume (`cairn agent open
+<id>`); a running tool is not restarted. The model goes to the tool through its adapter's `model`
+profile flag, over the profile's; a tool whose adapter maps no model flag, an unknown profile and a value
+starting with `-` are refused. Changing the directory is not offered: claude resumes by directory, so a
+moved conversation would not resume; renaming is `agent name`.
+
 ## Forking a conversation
 
 ```
@@ -543,8 +600,8 @@ cairn agent clean [--project p|none] [--older 30d [--empty]] [--yes]
   An unknown `--project` or an age of zero is refused. It lists each one (title, project, age, why) and
   asks on a terminal; without one it archives nothing unless `--yes`. The archive is one history event
   naming the first few: `cairn undo` brings them all back, `agent unarchive` or `agent open` one by
-  one. Archiving an archived conversation again keeps its first archive time. `agent rm` is unchanged
-  and is never part of triage.
+  one. Archiving an archived conversation again keeps its first archive time. `agent rm` (below) is
+  never part of triage.
 - **Titles.** A conversation's title is its first real prompt: claude's "This session is being continued
   from a previous conversation" summary is skipped, and pasted or artifact wrappers (`<pasted_content>`,
   `<artifact-content-authored-by-others/>`) in front of the text are dropped. A conversation continued

@@ -164,8 +164,8 @@ conversations out with `cairn agent migrate-windows` (running tools keep running
 `docs/guide/agents.md`).
 
 **Check:** `cairn agent ls` lists the imported conversations as `stopped`.
-**Undo:** `cairn agent rm <id>` per conversation (undoable; never pass `--native` or
-`--transcript`, those delete the tool's own data).
+**Undo:** `cairn agent rm <id>` per conversation (undoable; it touches only cairn's record, never the
+transcript; never pass `--native`, which deletes the tool's own data).
 
 ## 7. Replace popups and scripts, one key at a time (live: your tmux.conf)
 
@@ -259,6 +259,7 @@ In reverse order of what you did; each line is optional:
 # 5: cairn config rm <item> for items cairn wrote; cairn config release <item> to keep the bytes
 # 4: cairn web service uninstall; cairn system tmux service uninstall
 # 3: cairn project import --release <id> for each project (sessions keep running)
+#    cairn system tmux hooks off   (the runtime hooks cairn sync set at index 77)
 rm -r ~/.config/cairn ~/.local/state/cairn ~/.local/share/cairn ~/.cache/cairn
 rm ~/.local/bin/cairn
 ```

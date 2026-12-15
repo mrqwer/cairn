@@ -18,6 +18,7 @@ type Config struct {
 	Knowledge Knowledge `toml:"knowledge"`
 	Confighub Confighub `toml:"confighub"`
 	UI        UI        `toml:"ui"`
+	Sync      Sync      `toml:"sync"`
 	// Modules turns an optional module on (true) or off (false); an unset
 	// one is on only when its own state exists (internal/modules).
 	Modules map[string]bool `toml:"modules"`
@@ -25,6 +26,18 @@ type Config struct {
 
 // ModuleNames are the optional modules ([modules] keys).
 var ModuleNames = []string{"host", "notes", "hub", "knowledge", "servers", "nvim"}
+
+// Sync configures how cairn follows tmux (spec v3 §5).
+type Sync struct {
+	// TmuxHooks: cairn sync sets runtime hooks at index 77 on the tmux
+	// server it manages, which tell cairn when a session or window
+	// changes; false removes none but sets none either (cairn system tmux
+	// hooks off removes them).
+	TmuxHooks bool `toml:"tmux_hooks"`
+	// AdoptTmuxRenames writes a hand rename of a managed session or window
+	// into the project config at once; off, it shows as drift.
+	AdoptTmuxRenames bool `toml:"adopt_tmux_renames"`
+}
 
 // UI configures the terminal UI and the web dashboard.
 type UI struct {

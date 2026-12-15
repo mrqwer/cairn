@@ -147,7 +147,7 @@ func driftResult(ps []workspace.Project, snap tmux.Snapshot, haveTmux bool, root
 		switch {
 		case op.Kind == reconcile.KindReportExtra && op.Agent != "":
 			orphans++
-		case op.Kind == reconcile.KindReportDrift:
+		case op.IsDrift():
 			byHand[op.Project] = true
 		case !op.IsNote():
 			drifting[op.Project] = true
@@ -229,5 +229,46 @@ func ServiceCheck(units []workspace.UnitStatus) doctor.Check {
 				Fix: "cairn system tmux service install"}
 		}
 		return doctor.Result{Status: doctor.OK, Evidence: "units installed and enabled"}
+	}}
+}
+
+// IDHooks is the check of the tmux hooks cairn sync sets (index 77).
+const IDHooks = "workspace.hooks"
+
+var hookSelfRe = regexp.MustCompile(`(\S+) system poke tmux`)
+
+// HooksCheck reports cairn's tmux hooks: have are the set ones by hook
+// name, want every name cairn sets, exists a file probe and failures what
+// the last poke could not adopt ("" for nothing).
+func HooksCheck(have map[string]string, want []string, exists func(string) bool, failures string) doctor.Check {
+	return check{IDHooks, "tmux hooks", func() doctor.Result {
+		var ev []string
+		bins := map[string]bool{}
+		for _, c := range have {
+			if m := hookSelfRe.FindStringSubmatch(c); m != nil && !exists(m[1]) {
+				bins[m[1]] = true
+			}
+		}
+		for b := range bins {
+			ev = append(ev, "they run "+b+", which is missing")
+		}
+		var missing []string
+		for _, h := range want {
+			if _, ok := have[h]; !ok {
+				missing = append(missing, h)
+			}
+		}
+		if len(have) > 0 && len(missing) > 0 {
+			ev = append(ev, "not set: "+strings.Join(missing, " ")+" (a set-hook -gu without an index, e.g. in tmux.conf, drops them)")
+		}
+		if f := strings.TrimSpace(failures); f != "" {
+			ev = append(ev, strings.ReplaceAll(f, "\n", "; "))
+		}
+		if len(ev) > 0 {
+			sort.Strings(ev)
+			return doctor.Result{Status: doctor.Warn, Evidence: strings.Join(ev, "; "),
+				Fix: "cairn sync sets them again for this cairn (cairn system tmux hooks status lists them; off removes them); renames not kept: cairn sync --plan"}
+		}
+		return doctor.Result{Status: doctor.OK, Evidence: fmt.Sprintf("%d hooks at index %d", len(have), tmux.HookIndex)}
 	}}
 }

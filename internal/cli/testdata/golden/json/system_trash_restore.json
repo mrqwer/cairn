@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "id": "2026-12-01/090000-x-1",
+      "path": "<TMP>/.claude/projects/p/s.jsonl",
+      "file": "s.jsonl",
+      "size": 3,
+      "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+      "mode": 420,
+      "trashed_at": "2026-12-01T09:00:00Z",
+      "conv": "01J9",
+      "tool": "claude",
+      "title": "fix login"
+    }
+  ],
+  "event": "000004"
+}

@@ -23,7 +23,7 @@ func newTmuxCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "tmux", Short: "Manage the tmux server integration"}
 	svc := &cobra.Command{Use: "service", Short: "Optional user service: tmux server plus restore on login"}
 	svc.AddCommand(newSvcInstallCmd(), newSvcUninstallCmd(), newSvcStatusCmd())
-	cmd.AddCommand(svc, newTmuxSyncEnvCmd())
+	cmd.AddCommand(svc, newTmuxSyncEnvCmd(), newTmuxHooksCmd())
 	return cmd
 }
 
