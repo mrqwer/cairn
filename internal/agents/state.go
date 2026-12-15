@@ -17,6 +17,11 @@ type Event struct {
 	Kind         string    `json:"kind"`
 	Reason       string    `json:"reason,omitempty"`
 	NativeID     string    `json:"native_id,omitempty"`
+	// WaitingFor is what a waiting event waits for (conv.WaitingFor).
+	WaitingFor string `json:"waiting_for,omitempty"`
+	// Tool and Summary describe the call of a tool event.
+	Tool    string `json:"tool,omitempty"`
+	Summary string `json:"summary,omitempty"`
 }
 
 // MaxIgnoredEvents caps IgnoredEvents ("at least this many"), so a tool
@@ -28,6 +33,9 @@ const MaxIgnoredEvents = 100
 const (
 	KindActivity = "activity"
 	KindReady    = "ready"
+	// KindTool announces a tool call: the conversation works and the call
+	// becomes its pending tool.
+	KindTool = "tool"
 )
 
 // transitions is the table of spec §9.3: starting → working ⇄ waiting →
@@ -82,6 +90,11 @@ func Fold(c conv.Conversation, ev Event) conv.Conversation {
 		c.LastActivityAt = ev.TS
 		return c
 	}
+	var pending *conv.PendingTool
+	if ev.Kind == KindTool {
+		pending = &conv.PendingTool{Tool: ev.Tool, Summary: ev.Summary, At: ev.TS}
+		ev.Kind = conv.StateWorking
+	}
 	from := c.State
 	if from == "" {
 		from = conv.StateStarting
@@ -95,10 +108,16 @@ func Fold(c conv.Conversation, ev Event) conv.Conversation {
 	if from != ev.Kind && !transitions[from][ev.Kind] {
 		return ignore()
 	}
+	// The pending tool lives from its tool event to the next state event
+	// other than a permission wait (which is about it).
+	keep := ev.Kind == conv.StateWaiting && ev.WaitingFor == conv.WaitingPermission
+	if !keep {
+		c.PendingTool = pending
+	}
 	c.State, c.StateSource, c.LastActivityAt = ev.Kind, conv.SourceHook, ev.TS
-	c.WaitingReason = ""
+	c.WaitingReason, c.WaitingFor = "", ""
 	if ev.Kind == conv.StateWaiting {
-		c.WaitingReason = ev.Reason
+		c.WaitingReason, c.WaitingFor = ev.Reason, ev.WaitingFor
 	}
 	return c
 }
@@ -121,6 +140,7 @@ func Observe(c conv.Conversation, paneDead bool, exitStatus int, idleFor time.Du
 	}
 	if paneDead {
 		c.State, c.StateSource, c.WaitingReason = conv.StateStopped, conv.SourceObserved, ""
+		c.WaitingFor, c.PendingTool = "", nil
 		if exitStatus != 0 {
 			c.State = conv.StateFailed
 		}

@@ -41,6 +41,22 @@ var ErrConflict = errors.New("history: files changed since the event")
 // ErrAlreadyApplied is returned by Undo when the event is already undone.
 var ErrAlreadyApplied = errors.New("history: already undone")
 
+// ErrRecordOnly is returned by Undo and Restore for an event that only
+// records what happened (RecordOnly).
+var ErrRecordOnly = errors.New("history: not undoable: it records keys sent to an agent's pane")
+
+// RecordOnly reports whether events of kind only record that something
+// happened outside any file (an approval, a denial or a reply typed into
+// an agent's pane): there is nothing to undo or restore, and a bare undo
+// skips them.
+func RecordOnly(kind string) bool {
+	switch kind {
+	case "agent.approve", "agent.deny", "agent.send":
+		return true
+	}
+	return false
+}
+
 // FileChange is a snapshot of one file before and after a change. Path is
 // absolute. Before and After are base64 in JSON.
 type FileChange struct {
@@ -618,6 +634,9 @@ func (s Store) Undo(id string) (Event, error) {
 	if err != nil {
 		return Event{}, err
 	}
+	if RecordOnly(e.Kind) {
+		return Event{}, ErrRecordOnly
+	}
 	origin := s.originKind(e)
 	s = s.scoped(origin)
 	if e, err = s.checkPaths(e); err != nil {
@@ -790,6 +809,9 @@ func (s Store) Restore(id string) (Event, error) {
 	e, err := s.Get(id)
 	if err != nil {
 		return Event{}, err
+	}
+	if RecordOnly(e.Kind) {
+		return Event{}, ErrRecordOnly
 	}
 	origin := s.originKind(e)
 	s = s.scoped(origin)

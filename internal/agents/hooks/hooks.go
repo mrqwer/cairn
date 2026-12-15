@@ -19,6 +19,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents"
 	"github.com/mrqwer/cairn/internal/agents/adapter"
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/agents/index"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -279,4 +280,29 @@ func rotate(path string) {
 	if fi, err := os.Stat(path); err == nil && fi.Size() > MaxEventLog {
 		_ = os.Rename(path, path+".1")
 	}
+}
+
+// ToolSummary is what a pending tool call shows and approve checks the
+// screen against: the command of a shell call, the path of a file edit,
+// the URL of a fetch; other tools give "" (an approve then refuses, as it
+// cannot tell which call the screen asks about). It is redacted and cut
+// to maxReason runes like a waiting reason.
+func ToolSummary(tool string, input map[string]any) string {
+	key := map[string]string{"Bash": "command", "Edit": "file_path", "MultiEdit": "file_path", "Write": "file_path",
+		"NotebookEdit": "notebook_path", "WebFetch": "url"}[tool]
+	v, _ := input[key].(string)
+	if key == "" || strings.TrimSpace(v) == "" {
+		return ""
+	}
+	return CleanReason(index.Redact(v))
+}
+
+// Permission reports whether a Notification hook input is a permission
+// prompt: its notification_type says so, or (older tools without the
+// type) its message asks for permission.
+func Permission(notificationType, message string) bool {
+	if notificationType != "" {
+		return notificationType == "permission_prompt"
+	}
+	return strings.Contains(strings.ToLower(message), "permission")
 }

@@ -39,13 +39,14 @@ func newEventCmd() *cobra.Command {
 				note("--conversation is required")
 				return nil
 			}
+			var in hookInput
 			if stdinJSON && !interactive(cmd.InOrStdin()) {
-				msg, sid := readHookInput(cmd.InOrStdin())
+				in = readHookInput(cmd.InOrStdin())
 				if reason == "" {
-					reason = msg
+					reason = in.Message
 				}
 				if nativeID == "" {
-					nativeID = sid
+					nativeID = in.SessionID
 				}
 			}
 			dirs, err := stateDirs()
@@ -54,6 +55,15 @@ func newEventCmd() *cobra.Command {
 				return nil
 			}
 			ev := agents.Event{TS: time.Now().UTC(), Conversation: id, Kind: kind, Reason: reason, NativeID: nativeID}
+			switch kind {
+			case conv.StateWaiting:
+				ev.WaitingFor = conv.WaitingInput
+				if hooks.Permission(in.NotificationType, reason) {
+					ev.WaitingFor = conv.WaitingPermission
+				}
+			case agents.KindTool:
+				ev.Tool, ev.Summary = hooks.CleanReason(in.ToolName), hooks.ToolSummary(in.ToolName, in.ToolInput)
+			}
 			s := agentStore(dirs)
 			if _, err := hooks.Post(s, ev, eventLockWait); err != nil {
 				note("%v", err)
@@ -72,16 +82,25 @@ func newEventCmd() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&id, "conversation", "", "conversation id")
-	f.StringVar(&kind, "kind", "", "working | waiting | idle | done | failed | stopped | ready | activity")
+	f.StringVar(&kind, "kind", "", "working | waiting | idle | done | failed | stopped | ready | activity | tool")
 	f.StringVar(&reason, "reason", "", "why the conversation waits")
 	f.StringVar(&nativeID, "native-id", "", "the tool's own id of the conversation (fills an unknown one)")
 	f.BoolVar(&stdinJSON, "stdin-json", false, "read the hook's JSON input (message, session_id) from stdin")
 	return cmd
 }
 
-// readHookInput reads a hook's JSON input, bounded in size and time, and
-// returns its message and session id; anything unreadable gives "".
-func readHookInput(in io.Reader) (message, sessionID string) {
+// hookInput is the part of a hook's JSON input cairn event reads.
+type hookInput struct {
+	Message          string         `json:"message"`
+	SessionID        string         `json:"session_id"`
+	NotificationType string         `json:"notification_type"`
+	ToolName         string         `json:"tool_name"`
+	ToolInput        map[string]any `json:"tool_input"`
+}
+
+// readHookInput reads a hook's JSON input, bounded in size and time;
+// anything unreadable gives the zero input.
+func readHookInput(in io.Reader) hookInput {
 	done := make(chan []byte, 1)
 	go func() {
 		b, _ := io.ReadAll(io.LimitReader(in, eventStdinMax))
@@ -94,14 +113,11 @@ func readHookInput(in io.Reader) (message, sessionID string) {
 	select {
 	case b = <-done:
 	case <-time.After(eventStdinWait):
-		return "", ""
+		return hookInput{}
 	}
-	var v struct {
-		Message   string `json:"message"`
-		SessionID string `json:"session_id"`
-	}
+	var v hookInput
 	if json.Unmarshal(b, &v) != nil {
-		return "", ""
+		return hookInput{}
 	}
-	return v.Message, v.SessionID
+	return v
 }

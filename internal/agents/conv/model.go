@@ -53,6 +53,13 @@ type Conversation struct {
 	State          string    `json:"state,omitempty"`
 	StateSource    string    `json:"state_source,omitempty"`
 	WaitingReason  string    `json:"waiting_reason,omitempty"`
+	// WaitingFor says what a waiting conversation waits for: "permission"
+	// (a permission prompt) or "input" (empty: unknown).
+	WaitingFor string `json:"waiting_for,omitempty"`
+	// PendingTool is the tool call the tool's hook announced last (claude
+	// PreToolUse), kept while the conversation works or waits for
+	// permission on it; cairn agent approve checks the screen against it.
+	PendingTool *PendingTool `json:"pending_tool,omitempty"`
 	LastActivityAt time.Time `json:"last_activity_at"`
 	Pane           string    `json:"pane,omitempty"`
 	ParentID       string    `json:"parent_id,omitempty"`
@@ -76,6 +83,21 @@ type Conversation struct {
 	// IgnoredEvents counts hook events that were not applied: invalid
 	// transitions, stale or unknown events.
 	IgnoredEvents int `json:"ignored_events,omitempty"`
+}
+
+// What a waiting conversation waits for (Conversation.WaitingFor).
+const (
+	WaitingPermission = "permission"
+	WaitingInput      = "input"
+)
+
+// PendingTool is one announced tool call: the tool's name and a redacted
+// summary of at most 200 runes (the command of a shell call, the path of
+// an edit).
+type PendingTool struct {
+	Tool    string    `json:"tool"`
+	Summary string    `json:"summary,omitempty"`
+	At      time.Time `json:"at"`
 }
 
 // Filter selects conversations; empty fields match everything. Archived
