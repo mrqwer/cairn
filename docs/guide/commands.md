@@ -381,9 +381,16 @@ cairn settings --schema                 # every setting with its type, default a
 
 A list (`tasks.gate_banned`, `knowledge.ignore`, ...) is given comma separated. The value is
 checked before anything is written: a wrong type, a value outside its choices or one that
-`cairn config validate` would reject writes nothing (exit 1). The edit changes only the key's
-line (its trailing comment stays); a new key goes at the end of its table, a new table at the end
-of the file. A key written another way (an inline table) is refused; edit that by hand. Lists of
+`cairn config validate` would reject writes nothing (exit 1); a negative number goes after
+`--` (`cairn settings agents.max_running -- -1`). Only the key's line (or the lines of its
+multi-line value) changes, its trailing comment stays and new lines take the file's line ending; a
+new key goes at the end of its table (beside the dotted keys that define it, when no header does),
+a top-level key above the first table and its comments, a new table at the end of the file.
+Unsetting the last key of a table cairn added (a bare `[table]` after a blank line) removes that
+header too; a table of yours stays. Anything else is checked and refused rather than guessed
+(an inline table, for example): edit that by hand. When `cairn.toml` is a link (dotfiles), the
+file it links to is written and the link stays; the file keeps its mode, and a new `cairn.toml`
+is created 0600. Lists of
 tables (`host.disk.cache`, `host.disk.tmp`, `host.backup.target`) are edited by hand too, and an
 account default is set with `cairn account default <tool> <account>`.
 

@@ -124,7 +124,7 @@ func NewRootCmd() *cobra.Command {
 	system := newSystemCmd(root)
 	system.Hidden = true
 	root.AddCommand(system)
-	annotate(root, annFooter, "\nMore: cairn system --help")
+	annotate(root, annFooter, "\nMore: cairn system --help · change a setting: cairn settings <key> <value>")
 	return root
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,6 +74,16 @@ func newSettingsCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
 	cmd.Flags().BoolVar(&schema, "schema", false, "list every setting with its type, default, group and command")
 	addExpectRev(cmd, &revs) // of cairn.toml
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		// A negative value reads as a flag: say how to give it.
+		msg := err.Error()
+		if i := strings.LastIndex(msg, " in -"); strings.HasPrefix(msg, "unknown shorthand flag") && i >= 0 {
+			if v := msg[i+5:]; v != "" && strings.Trim(v, "0123456789.") == "" {
+				return fmt.Errorf("%w (a negative value goes after --: cairn settings <key> -- -%s)", err, v)
+			}
+		}
+		return err
+	})
 	return cmd
 }
 
@@ -94,13 +105,55 @@ func printSchema(cmd *cobra.Command, asJSON bool) error {
 		if def == "" {
 			def = `""`
 		}
-		_, _ = fmt.Fprintf(out, "  %s  %s  default %s", ui.Pad(f.Key, 40), ui.Pad(f.Type, 8), def)
-		if f.Doc != "" {
-			_, _ = fmt.Fprintf(out, "  # %s", f.Doc)
+		// Within 80 columns: the key line, then the help and choices
+		// indented below it.
+		var more []string
+		if head := fmt.Sprintf("  %s  %s, default %s", f.Key, f.Type, def); len(head) <= 80 {
+			_, _ = fmt.Fprintln(out, head)
+		} else {
+			_, _ = fmt.Fprintf(out, "  %s  %s\n", f.Key, f.Type)
+			more = append(more, "default "+def)
 		}
-		_, _ = fmt.Fprintln(out)
+		if f.Doc != "" {
+			more = append(more, f.Doc)
+		}
+		if f.Enum != nil {
+			more = append(more, "one of: "+strings.Join(quoteEmpty(f.Enum), ", "))
+		}
+		for _, m := range more {
+			for _, l := range wrapWords(m, 74) {
+				_, _ = fmt.Fprintf(out, "      %s\n", l)
+			}
+		}
 	}
 	return nil
+}
+
+// quoteEmpty shows an empty choice as "".
+func quoteEmpty(vs []string) []string {
+	out := make([]string, len(vs))
+	for i, v := range vs {
+		if out[i] = v; v == "" {
+			out[i] = `""`
+		}
+	}
+	return out
+}
+
+// wrapWords breaks s into lines of at most width columns at spaces.
+func wrapWords(s string, width int) []string {
+	var lines []string
+	line := ""
+	for _, w := range strings.Fields(s) {
+		if line != "" && len(line)+1+len(w) > width {
+			lines, line = append(lines, line), ""
+		}
+		if line != "" {
+			line += " "
+		}
+		line += w
+	}
+	return append(lines, line)
 }
 
 // settingsState is what the settings commands read: the merged config with
@@ -235,7 +288,11 @@ func writeSetting(cmd *cobra.Command, key, raw string, unset bool, revs []string
 	case f.Type == "tables":
 		return fmt.Errorf("%s is a list of tables ([[%s]]): edit it in cairn.toml by hand", key, key)
 	case !f.Editable:
-		return fmt.Errorf("%s is not set here; run: %s", ui.SafeLine(key), f.Command)
+		command := f.Command
+		if tool, ok := strings.CutPrefix(key, "agents.account."); ok && !unset {
+			command = "cairn account default " + ui.SafeLine(tool) + " " + ui.SafeLine(raw)
+		}
+		return fmt.Errorf("%s is not set here; run: %s", ui.SafeLine(key), command)
 	}
 	lit := ""
 	if !unset {
@@ -252,8 +309,11 @@ func writeSetting(cmd *cobra.Command, key, raw string, unset bool, revs []string
 		return err
 	}
 	defer unlock()
-	path := config.UserFile(dirs)
-	if err := checkFileRev(path, "cairn.toml", revs); err != nil {
+	if err := checkFileRev(config.UserFile(dirs), "cairn.toml", revs); err != nil {
+		return err
+	}
+	path, perm, err := configTarget(config.UserFile(dirs))
+	if err != nil {
 		return err
 	}
 	before, err := wsRoot.ReadFile(path)
@@ -282,7 +342,7 @@ func writeSetting(cmd *cobra.Command, key, raw string, unset bool, revs []string
 				return fe
 			}
 		}
-		edit := fileEdit{path: path, before: before, beforeExists: existed, after: []byte(after), afterExists: true, perm: 0o644}
+		edit := fileEdit{path: path, before: before, beforeExists: existed, after: []byte(after), afterExists: true, perm: perm}
 		if err := commitEdits(dirs, "settings", summary, []fileEdit{edit}); err != nil {
 			return err
 		}
@@ -300,23 +360,63 @@ func writeSetting(cmd *cobra.Command, key, raw string, unset bool, revs []string
 		return writeJSON(out, settingsJSON{File: s.file, Rev: s.rev, Setting: &e})
 	}
 	_, _ = fmt.Fprintln(out, summary)
+	if key == "profile" && raw != "" && !unset && !wsRoot.Exists(filepath.Join(dirs.Config, "profiles", raw+".toml")) {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: %s does not exist yet; until it does, the profile adds nothing\n", filepath.Join(dirs.Config, "profiles", raw+".toml"))
+	}
 	if e.Layer == "env" || e.Layer == "profile" {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: the %s layer (%s) overrides it: %s = %s\n", e.Layer, e.File, key, e.Value)
 	}
 	return nil
 }
 
-// settingsHooks lets undo and restore of settings events write cairn.toml,
-// and nothing else of the config directory.
+// settingsHooks lets undo and restore of settings events write cairn.toml
+// (or the file it links to), and nothing else of the config directory.
 func settingsHooks(h *history.Store, d xdg.Dirs) {
-	file := config.UserFile(d)
-	h.KindRoots["settings"] = func() ([]string, error) { return []string{d.Config}, nil }
+	h.KindRoots["settings"] = func() ([]string, error) { return configRoots(d), nil }
 	h.KindGuards["settings"] = func() func(string) error {
 		return func(p string) error {
-			if p == file {
+			if isUserConfig(d, p) {
 				return nil
 			}
-			return fmt.Errorf("%s: a settings change writes only %s", p, file)
+			return fmt.Errorf("%s: a settings change writes only %s", p, config.UserFile(d))
 		}
 	}
+}
+
+// configTarget is the file a write of the cairn.toml at path changes: path
+// itself, or the file it links to (dotfiles managers link it; the link
+// stays a link), with the mode to write it with: its own, else 0600 (it
+// may hold a notify.url token).
+func configTarget(path string) (string, fs.FileMode, error) {
+	target := path
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		if target, err = filepath.EvalSymlinks(path); err != nil {
+			return "", 0, fmt.Errorf("%s is a link cairn cannot follow: %w", path, err)
+		}
+	}
+	perm := fs.FileMode(0o600)
+	if fi, err := os.Stat(target); err == nil {
+		perm = fi.Mode().Perm()
+	}
+	return target, perm, nil
+}
+
+// isUserConfig reports p is the user's cairn.toml or the file it links to.
+func isUserConfig(d xdg.Dirs, p string) bool {
+	file := config.UserFile(d)
+	if p == file {
+		return true
+	}
+	t, _, err := configTarget(file)
+	return err == nil && p == t
+}
+
+// configRoots are the directories undo may write cairn.toml in: the config
+// directory and that of the file cairn.toml links to.
+func configRoots(d xdg.Dirs) []string {
+	roots := []string{d.Config}
+	if t, _, err := configTarget(config.UserFile(d)); err == nil && filepath.Dir(t) != d.Config {
+		roots = append(roots, filepath.Dir(t))
+	}
+	return roots
 }

@@ -239,6 +239,18 @@ func Literal(f Field, raw string) (string, error) {
 			return "", fmt.Errorf("%s: %q is not a whole number", f.Key, raw)
 		}
 		v = n
+	case "duration":
+		if _, err := ParseDuration(raw); err != nil && strings.TrimSpace(raw) != "0" {
+			return "", fmt.Errorf("%s: %q is not a duration (e.g. 30s, 15min, 2h)", f.Key, raw)
+		}
+	case "size":
+		if _, err := ParseSize(raw); err != nil {
+			return "", fmt.Errorf("%s: %q is not a size (e.g. 500M, 1G)", f.Key, raw)
+		}
+	case "percent":
+		if _, err := ParsePercent(raw); err != nil {
+			return "", fmt.Errorf("%s: %q is not a percentage from 0%% to 100%% (e.g. 85%%)", f.Key, raw)
+		}
 	case "list":
 		list := []string{}
 		for _, e := range strings.Split(raw, ",") {

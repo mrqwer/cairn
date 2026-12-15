@@ -181,3 +181,77 @@ func TestSettingsSchema(t *testing.T) {
 		}
 	}
 }
+
+// A cairn.toml linked from a dotfiles repo stays a link and its target
+// takes the change (undo too); the file keeps its mode, a new one is 0600.
+func TestSettingsKeepsLinkAndMode(t *testing.T) {
+	dir := hostTestEnv(t)
+	cfg := filepath.Join(dir, "config/cairn/cairn.toml")
+	mustRun(t, "", "settings", "agents.max_running", "2")
+	if fi, err := os.Stat(cfg); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("new cairn.toml: %v %v", fi.Mode(), err)
+	}
+	if err := os.Remove(cfg); err != nil {
+		t.Fatal(err)
+	}
+	dots := filepath.Join(dir, "dots/cairn.toml")
+	if err := os.MkdirAll(filepath.Dir(dots), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dots, []byte("# dots\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dots, cfg); err != nil {
+		t.Fatal(err)
+	}
+	isLink := func() {
+		t.Helper()
+		if fi, err := os.Lstat(cfg); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("cairn.toml is no longer a link: %v", err)
+		}
+		if fi, err := os.Stat(dots); err != nil || fi.Mode().Perm() != 0o640 {
+			t.Fatalf("target mode %v %v", fi.Mode(), err)
+		}
+	}
+	mustRun(t, "", "settings", "ui.web.port", "8080")
+	isLink()
+	if got := readFile(t, dots); got != "# dots\n\n[ui.web]\nport = 8080\n" {
+		t.Fatalf("target:\n%s", got)
+	}
+	mustRun(t, "", "undo")
+	isLink()
+	if got := readFile(t, dots); got != "# dots\n" {
+		t.Fatalf("undo left:\n%s", got)
+	}
+}
+
+func TestSettingsPlainErrors(t *testing.T) {
+	dir := hostTestEnv(t)
+	for args, want := range map[string]string{
+		"agents.max_running -3":         "a negative value goes after --: cairn settings <key> -- -3",
+		"agents.account.claude work":    "run: cairn account default claude work",
+		"agents.notify.min_interval 5x": `agents.notify.min_interval: "5x" is not a duration (e.g. 30s, 15min, 2h)`,
+		"host.wip.size_cap lots":        `host.wip.size_cap: "lots" is not a size`,
+		"host.disk.watch.warn 120%":     `host.disk.watch.warn: "120%" is not a percentage`,
+	} {
+		out, err := runHost(t, "", append([]string{"settings"}, strings.Fields(args)...)...)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("settings %s: %v\n%s", args, err, out)
+		}
+	}
+	// With --, a negative number is a value (refused here by validation).
+	if _, err := runHost(t, "", "settings", "agents.max_running", "--", "-3"); err == nil || !strings.Contains(err.Error(), "negative") {
+		t.Errorf("-- -3: %v", err)
+	}
+	if out := mustRun(t, "", "settings", "profile", "work"); !strings.Contains(out, "note: "+filepath.Join(dir, "config/cairn/profiles/work.toml")+" does not exist yet") {
+		t.Errorf("profile note:\n%s", out)
+	}
+	for _, l := range strings.Split(mustRun(t, "", "settings", "--schema"), "\n") {
+		if len([]rune(l)) > 80 {
+			t.Errorf("schema line over 80 columns: %q", l)
+		}
+	}
+	if !strings.Contains(mustRun(t, "", "settings", "--schema"), "one of: dark, auto") {
+		t.Error("schema text hides the choices")
+	}
+}
