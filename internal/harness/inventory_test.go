@@ -39,9 +39,9 @@ func TestBuildInventory(t *testing.T) {
 	self := selfBin(t)
 	doc, _ := ClaudeInstall(nil, self, claudeEvents)
 	put(t, filepath.Join(cl, "settings.json"), string(doc))
-	// An account sharing everything by link gets no column; one with a
-	// private CLAUDE.md does.
-	same, own := t.TempDir(), t.TempDir()
+	// An account sharing everything by link gets no column, nor does a
+	// fresh one with nothing at all; one with a private CLAUDE.md does.
+	same, own, fresh := t.TempDir(), t.TempDir(), t.TempDir()
 	for _, n := range []string{"skills", "commands", "settings.json"} {
 		for _, acct := range []string{same, own} {
 			if err := os.Symlink(filepath.Join(cl, n), filepath.Join(acct, n)); err != nil {
@@ -57,11 +57,20 @@ func TestBuildInventory(t *testing.T) {
 	put(t, filepath.Join(own, ".claude.json"), `{"mcpServers":{"gh":{"command":"/usr/bin/gh-mcp","args":["stdio"]}}}`)
 	proj := filepath.Join(home, "src", "app")
 	put(t, filepath.Join(proj, "CLAUDE.md"), "one\ntwo\nthree\n")
+	put(t, filepath.Join(home, ".claude.json"), `{"oauthAccount":{"x":1},"mcpServers":{"gh":{"command":"/usr/bin/gh-mcp","args":["stdio"],"env":{"GH_TOKEN":"s3cret"}}},`+
+		`"projects":{"`+proj+`":{"mcpServers":{"pg":{"command":"/usr/bin/pg-mcp"}}},"/elsewhere":{"mcpServers":{"other":{}}}}}`)
 
 	mains := []Source{{Key: "claude", Tool: "claude", Dir: cl, MCP: filepath.Join(home, ".claude.json")}, {Key: "codex", Tool: "codex", Dir: cx}}
 	accts := []Source{{Key: "claude@same", Tool: "claude", Account: "same", Dir: same, MCP: filepath.Join(same, ".claude.json")},
-		{Key: "claude@own", Tool: "claude", Account: "own", Dir: own, MCP: filepath.Join(own, ".claude.json")}}
+		{Key: "claude@own", Tool: "claude", Account: "own", Dir: own, MCP: filepath.Join(own, ".claude.json")},
+		{Key: "claude@fresh", Tool: "claude", Account: "fresh", Dir: fresh, MCP: filepath.Join(fresh, ".claude.json")}}
 	inv := Build(mains, accts, proj)
+	if got := cellOf(inv, "project", "mcp", "pg", "claude"); got != "✓" {
+		t.Errorf("claude's local-scope MCP server of the project: %s", got)
+	}
+	if got := cellOf(inv, "project", "mcp", "other", "claude"); got != "missing row" {
+		t.Errorf("another project's server: %s", got)
+	}
 	var keys []string
 	for _, c := range inv.Columns {
 		keys = append(keys, c.Key)
@@ -92,7 +101,7 @@ func TestBuildInventory(t *testing.T) {
 				t.Errorf("a value shown: %+v", c)
 			}
 		}
-		if r.Kind == KindMCP && !strings.Contains(r.Cells["claude"].Detail, "env GH_TOKEN") {
+		if r.Kind == KindMCP && r.ID == "gh" && !strings.Contains(r.Cells["claude"].Detail, "env GH_TOKEN") {
 			t.Errorf("env names not shown: %+v", r.Cells["claude"])
 		}
 	}

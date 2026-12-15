@@ -327,17 +327,17 @@ func TestWebShots(t *testing.T) {
 	c.waitEval("the harness with a project", `document.querySelectorAll('tbody tr').length > 3`)
 	shots("harness")
 	nav("#/harness/memory")
-	c.waitEval("the memory chain", `document.body.innerText.includes('Memory chain of gateway')`)
+	c.waitEval("the memory chain", `document.body.innerText.toLowerCase().includes('memory chain of gateway')`)
 	shots("harness-memory")
 	nav("#/harness")
 	c.waitEval("the harness again", `document.querySelectorAll('tbody tr').length > 3`)
 	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'I', bubbles: true})); "ok"`)
 	c.waitEval("the hooks picker", `!!document.querySelector('.modal input')`)
 	c.eval(`document.querySelector('.modal input').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); "ok"`)
-	c.waitEval("the install diff", `!!document.querySelector('.modal') && document.querySelector('.modal').innerText.includes('_cairn')`)
+	c.waitEval("the install diff", `!!document.querySelector('.modal') && document.querySelector('.modal').innerText.includes('--from-hook')`)
 	shots("harness-install")
 	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
-	if b, _ := os.ReadFile(filepath.Join(e.home, ".claude", "settings.json")); strings.Contains(string(b), "_cairn") {
+	if b, _ := os.ReadFile(filepath.Join(e.home, ".claude", "settings.json")); strings.Contains(string(b), "--from-hook") {
 		t.Fatal("the install ran without its confirmation")
 	}
 

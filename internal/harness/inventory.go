@@ -39,9 +39,7 @@ const (
 // Source is one column: a tool's directory (an account's for claude and
 // codex) and, for main, the home its user-level files sit in.
 type Source struct {
-	// Key is claude, codex, agy or claude@work ("col" in JSON: output the
-	// web reads is redacted, and a member named key looks like a secret).
-	Key     string `json:"col"`
+	Key     string `json:"key"` // claude, codex, agy, claude@work
 	Tool    string `json:"tool"`
 	Account string `json:"account,omitempty"`
 	Dir     string `json:"dir"`
@@ -197,6 +195,31 @@ func jsonServers(scope, p string) []found {
 	return out
 }
 
+// localServers are claude's local-scope MCP servers of the project at
+// root: projects[root].mcpServers of ~/.claude.json (claude mcp add).
+func localServers(p, root string) []found {
+	if p == "" {
+		return nil
+	}
+	b, ok := readSmall(p)
+	if !ok {
+		return nil
+	}
+	var v struct {
+		Projects map[string]struct {
+			MCPServers map[string]any `json:"mcpServers"`
+		} `json:"projects"`
+	}
+	if json.Unmarshal(b, &v) != nil {
+		return nil
+	}
+	var out []found
+	for id, s := range v.Projects[root].MCPServers {
+		out = append(out, found{KindMCP, id, "project", mcpCell(p, s)})
+	}
+	return out
+}
+
 // codexConfig reads a codex config.toml: MCP servers, plugins and
 // cairn's notify hook.
 func codexConfig(p string) []found {
@@ -286,14 +309,15 @@ func userItems(s Source) []found {
 }
 
 // projectItems are a project's own items for tool (root: its directory).
-func projectItems(tool, root string) []found {
+func projectItems(src Source, root string) []found {
 	var out []found
-	switch tool {
+	switch src.Tool {
 	case "claude":
 		out = append(out, file(KindMemory, "project", "project", filepath.Join(root, "CLAUDE.md"))...)
 		out = append(out, entries(KindSkill, "project", filepath.Join(root, ".claude", "skills"))...)
 		out = append(out, entries(KindCommand, "project", filepath.Join(root, ".claude", "commands"))...)
 		out = append(out, jsonServers("project", filepath.Join(root, ".mcp.json"))...)
+		out = append(out, localServers(src.MCP, root)...)
 	case "codex":
 		out = append(out, file(KindMemory, "project", "project", filepath.Join(root, "AGENTS.md"))...)
 	case "agy":
@@ -314,8 +338,9 @@ var projectKinds = map[string][]string{
 
 // Build reads, never writes or runs anything, the items of main columns
 // (one per tool) and of accounts, and of the project at root ("" none).
-// An account gets its own column only when what it has differs from its
-// tool's main column (accounts share main's entries by symlink).
+// An account gets its own column only when it has an item of its own: one
+// its tool's main column lacks or has with other content (accounts share
+// main's entries by symlink; a fresh account lacks them, and has none).
 func Build(mains []Source, accounts []Source, root string) Inventory {
 	type col struct {
 		s     Source
@@ -326,7 +351,7 @@ func Build(mains []Source, accounts []Source, root string) Inventory {
 	for _, s := range mains {
 		items := userItems(s)
 		if root != "" {
-			items = append(items, projectItems(s.Tool, root)...)
+			items = append(items, projectItems(s, root)...)
 		}
 		byTool[s.Tool] = items
 		cols = append(cols, col{s, items})
@@ -334,9 +359,9 @@ func Build(mains []Source, accounts []Source, root string) Inventory {
 	for _, s := range accounts {
 		items := userItems(s)
 		if root != "" {
-			items = append(items, projectItems(s.Tool, root)...)
+			items = append(items, projectItems(s, root)...)
 		}
-		if !sameItems(items, byTool[s.Tool]) {
+		if ownItems(items, byTool[s.Tool]) {
 			cols = append(cols, col{s, items})
 		}
 	}
@@ -413,16 +438,19 @@ func kindOrder(k string) int {
 	return slices.Index([]string{KindMemory, KindSkill, KindCommand, KindPlugin, KindMCP, KindHook}, k)
 }
 
-func sameItems(a, b []found) bool {
-	key := func(fs []found) []string {
-		out := make([]string, len(fs))
-		for i, f := range fs {
-			out[i] = f.scope + "\x00" + f.kind + "\x00" + f.id + "\x00" + f.cell.hash
-		}
-		sort.Strings(out)
-		return out
+// ownItems: the account has an item of its own, one main lacks or has
+// with other content. An item it lacks is not one (a fresh account).
+func ownItems(acct, main []found) bool {
+	have := map[string]bool{}
+	for _, f := range main {
+		have[f.scope+"\x00"+f.kind+"\x00"+f.id+"\x00"+f.cell.hash] = true
 	}
-	return slices.Equal(key(a), key(b))
+	for _, f := range acct {
+		if !have[f.scope+"\x00"+f.kind+"\x00"+f.id+"\x00"+f.cell.hash] {
+			return true
+		}
+	}
+	return false
 }
 
 // lineDrift is the share of lines of the longer of a and b that the

@@ -7,10 +7,10 @@
         "claude"
       ],
       "lines": 1,
-      "approx_tok": 1
+      "tokens": 1
     }
   ],
-  "approx_tok": {
+  "tokens": {
     "claude": 1
   },
   "drift": []

@@ -91,3 +91,20 @@ func TestRedactSecretAfterProseWord(t *testing.T) {
 		}
 	}
 }
+
+// TestRedactKeepsJSONStructure: a member whose name looks like a secret
+// keeps an object or list value (it is structure, not a secret); a string
+// value is still masked.
+func TestRedactKeepsJSONStructure(t *testing.T) {
+	for in, want := range map[string]string{
+		`"SessionEnd": [`:                  `"SessionEnd": [`,
+		`"claude@session": {"state": "x"}`: `"claude@session": {"state": "x"}`,
+		`{"SessionEnd":[{"hooks":[]}]}`:    `{"SessionEnd":[{"hooks":[]}]}`,
+		`"token": "abc123def"`:             `"token": [redacted]`,
+		`auth=hunter22`:                    `auth=[redacted]`,
+	} {
+		if got := index.Redact(in); got != want {
+			t.Errorf("Redact(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

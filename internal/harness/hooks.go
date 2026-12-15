@@ -22,13 +22,13 @@ import (
 	"github.com/mrqwer/cairn/internal/confighub/tomledit"
 )
 
-// Marker is the member that marks a hook group cairn installed in a
-// claude settings.json: uninstall removes exactly the groups holding it.
-const Marker = "_cairn"
+// legacyMarker marked cairn's claude hook groups before the command
+// itself became the marker; uninstall still removes such groups.
+const legacyMarker = "_cairn"
 
-// FromHook is the flag of the event command an installed hook runs; in a
-// codex notify argv (a list of strings, which holds no marker member) it
-// is what marks the entry as cairn's.
+// FromHook is the flag of the event command an installed hook runs. The
+// command is the marker of cairn's entries: no extra member, which a tool
+// could reject, or drop when it writes its settings back.
 const FromHook = "--from-hook"
 
 // Hook states (status).
@@ -67,15 +67,46 @@ type hookCmd struct {
 	Timeout int    `json:"timeout"`
 }
 
-type markedGroup struct {
-	Cairn int       `json:"_cairn"`
+type hookGroup struct {
 	Hooks []hookCmd `json:"hooks"`
 }
 
-// claudeGroup is the marked hook group cairn adds to each event.
+// claudeGroup is the hook group cairn adds to each event.
 func claudeGroup(self string) []byte {
-	b, _ := json.Marshal(markedGroup{Cairn: 1, Hooks: []hookCmd{{Type: "command", Command: claudeCommand(self), Timeout: hookTimeout}}}) // cannot fail
+	b, _ := json.Marshal(hookGroup{Hooks: []hookCmd{{Type: "command", Command: claudeCommand(self), Timeout: hookTimeout}}}) // cannot fail
 	return b
+}
+
+// cairnGroup reports whether a hook group is cairn's, and its command: a
+// group of exactly one hook {type: command, command: '<any path>' system
+// event --from-hook --tool claude, timeout} and no other member (the path
+// may differ: an older cairn's hooks are still found). A group carrying
+// the legacy marker member is cairn's too.
+func cairnGroup(g json.RawMessage) (string, bool) {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(g, &m) != nil {
+		return "", false
+	}
+	var hs []map[string]json.RawMessage
+	_ = json.Unmarshal(m["hooks"], &hs)
+	cmd := ""
+	if len(hs) > 0 {
+		_ = json.Unmarshal(hs[0]["command"], &cmd)
+	}
+	if _, legacy := m[legacyMarker]; legacy {
+		return cmd, true
+	}
+	if len(m) != 1 || len(hs) != 1 || cmd == "" || cmd != claudeCommand(firstWord(cmd)) {
+		return "", false
+	}
+	var typ string
+	_ = json.Unmarshal(hs[0]["type"], &typ)
+	for k := range hs[0] {
+		if k != "type" && k != "command" && k != "timeout" {
+			return "", false
+		}
+	}
+	return cmd, typ == "command"
 }
 
 // marked is one cairn group found in a settings.json.
@@ -110,20 +141,9 @@ func claudeMarked(doc []byte) ([]marked, error) {
 			return nil, fmt.Errorf("hooks.%s is not a list", n)
 		}
 		for _, g := range groups {
-			var m map[string]json.RawMessage
-			if json.Unmarshal(g, &m) != nil {
-				continue
+			if cmd, ok := cairnGroup(g); ok {
+				out = append(out, marked{event: n, hash: jsonedit.ValueHash(g), command: cmd})
 			}
-			if _, ok := m[Marker]; !ok {
-				continue
-			}
-			var mg markedGroup
-			_ = json.Unmarshal(g, &mg)
-			cmd := ""
-			if len(mg.Hooks) > 0 {
-				cmd = mg.Hooks[0].Command
-			}
-			out = append(out, marked{event: n, hash: jsonedit.ValueHash(json.RawMessage(g)), command: cmd})
 		}
 	}
 	return out, nil
@@ -185,7 +205,8 @@ func ClaudeInstall(doc []byte, self string, events []string) ([]byte, error) {
 }
 
 // ClaudeUninstall removes every cairn group of doc (and an event list or
-// hooks object left empty by that); nothing else changes.
+// hooks object left empty by that, even one that was empty before install:
+// cairn undo restores exact bytes); nothing else changes.
 func ClaudeUninstall(doc []byte) ([]byte, error) {
 	have, err := claudeMarked(doc)
 	if err != nil {

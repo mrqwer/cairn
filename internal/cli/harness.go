@@ -84,7 +84,7 @@ func newConfigLsCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:     "ls [--project P] [--json]",
-		Short:   "What each AI tool is set up with: memory, skills, commands, plugins, MCP servers, cairn's hooks (read-only)",
+		Short:   "What each AI tool has: memory, skills, MCP, hooks (read-only)",
 		Example: "  cairn config ls\n  cairn config ls --project api",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -157,7 +157,7 @@ func newConfigMemoryCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:     "memory [<project>] [--json]",
-		Short:   "The memory files every conversation of a project loads, from ~ to its root: lines, ≈ tokens (read-only)",
+		Short:   "Memory files a project's conversations load, ~ to root (read-only)",
 		Example: "  cairn config memory\n  cairn config memory api",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

@@ -1,17 +1,17 @@
 {
   "columns": [
     {
-      "col": "claude",
+      "key": "claude",
       "tool": "claude",
       "dir": "<TMP>/.claude"
     },
     {
-      "col": "codex",
+      "key": "codex",
       "tool": "codex",
       "dir": "<TMP>/.codex"
     },
     {
-      "col": "agy",
+      "key": "agy",
       "tool": "agy",
       "dir": "<TMP>/.gemini/config"
     }

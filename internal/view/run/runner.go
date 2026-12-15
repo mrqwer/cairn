@@ -456,6 +456,17 @@ func (w *limitWriter) Write(p []byte) (int, error) {
 // When timeout passes the child's group is killed and the error wraps
 // context.DeadlineExceeded.
 func (r *Runner) Output(ctx context.Context, argv []string, limit int64, timeout time.Duration) ([]byte, int, error) {
+	return r.output(ctx, argv, limit, timeout, true)
+}
+
+// OutputJSON is Output without the text redaction, for cairn's own --json
+// output the caller parses: masking a secret-looking name inside the JSON
+// would break it. The caller must redact every string it shows.
+func (r *Runner) OutputJSON(ctx context.Context, argv []string, limit int64, timeout time.Duration) ([]byte, int, error) {
+	return r.output(ctx, argv, limit, timeout, false)
+}
+
+func (r *Runner) output(ctx context.Context, argv []string, limit int64, timeout time.Duration, redact bool) ([]byte, int, error) {
 	if err := r.bin.Check(r.surface); err != nil {
 		return nil, -1, err
 	}
@@ -507,7 +518,11 @@ func (r *Runner) Output(ctx context.Context, argv []string, limit int64, timeout
 	close(exited)
 	r.settle(pgid, readDone, pr)
 	// Sanitised before Redact (see read); newlines and tabs stay.
-	out := []byte(index.Redact(ui.SafeText(lw.buf.String())))
+	text := ui.SafeText(lw.buf.String())
+	if redact {
+		text = index.Redact(text)
+	}
+	out := []byte(text)
 	if killed.Load() {
 		return out, -1, fmt.Errorf("cairn %s: %w", view.QuoteArgv(argv), ctx.Err())
 	}

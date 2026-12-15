@@ -193,8 +193,17 @@ func fromHookEvent(cmd *cobra.Command, tool string, args []string) (string, stri
 	nc := conv.Conversation{ID: conv.NewID(now, nil), Tool: tool, NativeID: in.SessionID, Cwd: index.CleanCwd(in.Cwd),
 		State: conv.StateStarting, StateSource: conv.SourceHook, CreatedAt: now, LastActivityAt: now}
 	added, err := s.InsertNew([]conv.Conversation{nc})
-	if err != nil || len(added) == 0 {
-		return "", "", in, err // removed by agent rm: stays removed
+	if err != nil {
+		return "", "", in, err
+	}
+	if len(added) == 0 {
+		// Another first event of this session won the insert: use its
+		// record. None listed: removed by agent rm, and it stays removed.
+		all, err := s.List(conv.Filter{Tool: tool, Archived: true})
+		if i := slices.IndexFunc(all, func(c conv.Conversation) bool { return c.NativeID == in.SessionID }); err == nil && i >= 0 {
+			return all[i].ID, kind, in, nil
+		}
+		return "", "", in, err
 	}
 	return nc.ID, kind, in, nil
 }

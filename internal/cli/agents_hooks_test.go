@@ -38,7 +38,7 @@ const userClaudeSettings = "{\n  \"model\": \"opus\",\n  \"hooks\": {\n    \"Sto
 func TestAgentHooksInstallUninstallUndo(t *testing.T) {
 	dir, claude, codex := hooksHome(t)
 	plan := mustRun(t, "", "agent", "hooks", "install", "--tool", "claude", "--all-accounts", "--plan")
-	if !strings.Contains(plan, "claude@main,work") || !strings.Contains(plan, `"_cairn": 1,`) || readFile(t, claude) != userClaudeSettings {
+	if !strings.Contains(plan, "claude@main,work") || !strings.Contains(plan, `system event --from-hook --tool claude`) || strings.Contains(plan, "_cairn") || readFile(t, claude) != userClaudeSettings {
 		t.Fatalf("plan:\n%s", plan)
 	}
 	if out, err := runHost(t, "", "agent", "hooks", "install", "--tool", "claude"); err == nil || !strings.Contains(err.Error(), "--yes") {
@@ -46,7 +46,7 @@ func TestAgentHooksInstallUninstallUndo(t *testing.T) {
 	}
 	mustRun(t, "", "agent", "hooks", "install", "--tool", "claude", "--account", "work", "--yes")
 	got := readFile(t, claude)
-	if !strings.Contains(got, `"command": "mine"`) || strings.Count(got, `"_cairn"`) != 7 {
+	if !strings.Contains(got, `"command": "mine"`) || strings.Count(got, "--from-hook") != 7 {
 		t.Fatalf("settings.json:\n%s", got)
 	}
 	if fi, err := os.Lstat(filepath.Join(dir, "data/cairn/accounts/claude/work/settings.json")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
@@ -212,5 +212,73 @@ func TestHookFindingsOnlyInstalledAndBroken(t *testing.T) {
 	exePath = oldExe
 	if fs := hookFindings(); len(fs) != 1 || fs[0].Check != "claude" || !strings.Contains(fs[0].Detail, "not there") {
 		t.Fatalf("broken: %+v", fs)
+	}
+}
+
+// TestAgentHooksBrokenAccountHidesNothing: an account whose settings.json
+// is a dangling link is a broken row of its own; main stays in status,
+// the doctor still warns on main's broken hooks, install skips the bad
+// account, and undo of main's install still works.
+func TestAgentHooksBrokenAccountHidesNothing(t *testing.T) {
+	dir, claude, _ := hooksHome(t)
+	mustRun(t, "", "agent", "hooks", "install", "--tool", "claude", "--yes")
+	dev := filepath.Join(dir, "data", "cairn", "accounts", "claude", "dev")
+	if err := os.MkdirAll(dev, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "gone", "settings.json"), filepath.Join(dev, "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "config", "cairn", "accounts", "accounts.json"), `{"claude": ["work", "dev"]}`)
+	got := readFile(t, claude)
+	i := strings.Index(got, `"'`)
+	j := strings.Index(got[i:], `' system event`)
+	writeFile(t, claude, strings.ReplaceAll(got, got[i+2:i+j], "/gone/cairn"))
+
+	st := mustRun(t, "", "agent", "hooks", "status", "--tool", "claude")
+	if !strings.Contains(st, "main,work") || !strings.Contains(st, "/gone/cairn") || !strings.Contains(st, "dev") || strings.Count(st, "broken") != 2 {
+		t.Fatalf("status:\n%s", st)
+	}
+	if fs := hookFindings(); len(fs) != 1 || !strings.Contains(fs[0].Detail, "main,work") {
+		t.Fatalf("doctor findings %+v", fs)
+	}
+	if out := mustRun(t, "", "agent", "hooks", "install", "--tool", "claude", "--all-accounts", "--plan"); !strings.Contains(out, "claude@dev: skipped") {
+		t.Fatalf("install --all-accounts:\n%s", out)
+	}
+	if out := mustRun(t, "", "undo"); !strings.Contains(out, "cairn agent hooks status") || strings.Contains(out, "cairn sync") {
+		t.Fatalf("undo hint:\n%s", out)
+	}
+	if readFile(t, claude) != userClaudeSettings {
+		t.Fatalf("undo:\n%s", readFile(t, claude))
+	}
+}
+
+// TestHookSelfPrefersThePathLink: a hook runs the cairn on PATH (a link
+// that survives upgrades) when it is this binary, not the link's target.
+func TestHookSelfPrefersThePathLink(t *testing.T) {
+	_, claude, _ := hooksHome(t)
+	oldExe := exePath
+	t.Cleanup(func() { exePath = oldExe })
+	tmp := t.TempDir()
+	real := filepath.Join(tmp, "Cellar", "cairn", "1.0", "cairn")
+	writeFile(t, real, "#!/bin/sh\n")
+	if err := os.Chmod(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, filepath.Join(bin, "cairn")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	exePath = func() (string, error) { return real, nil }
+	mustRun(t, "", "agent", "hooks", "install", "--tool", "claude", "--yes")
+	if got := readFile(t, claude); !strings.Contains(got, "'"+filepath.Join(bin, "cairn")+"' system event") {
+		t.Fatalf("settings.json:\n%s", got)
+	}
+	if st := mustRun(t, "", "agent", "hooks", "status", "--tool", "claude"); !strings.Contains(st, " installed ") {
+		t.Fatalf("status:\n%s", st)
 	}
 }

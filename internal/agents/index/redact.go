@@ -74,8 +74,9 @@ var (
 
 // kvTail is the closing quote of a (possibly escaped) JSON key, the
 // separator ('=', ':' or blanks) and the value: already masked, quoted,
-// escaped-quoted or bare.
-const kvTail = `(\\?["']?)([ \t]*[:=][ \t]*|[ \t]+)(\[redacted\]|\\"(?:[^"\\\n]|\\[^"\n])*\\"|"[^"\n]*"|'[^'\n]*'|[^\s"',;}\]\\]+)`
+// escaped-quoted or bare; a bare value never starts with { or [: an
+// object or a list (JSON structure, "SessionEnd": [) is not a secret.
+const kvTail = `(\\?["']?)([ \t]*[:=][ \t]*|[ \t]+)(\[redacted\]|\\"(?:[^"\\\n]|\\[^"\n])*\\"|"[^"\n]*"|'[^'\n]*'|[^\s"',;}\]\\{\[][^\s"',;}\]\\]*)`
 
 // Redact masks secrets in s and keeps the names around them:
 //   - private key blocks, URL credentials (to the last '@'), bearer, basic

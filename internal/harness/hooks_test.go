@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -168,5 +169,36 @@ func TestCodexRefusesTheUsersNotify(t *testing.T) {
 	}
 	if _, err := CodexInstall([]byte("[x]\nnotify = 1\n"), self); err != nil {
 		t.Fatalf("a table's notify is not codex's: %v", err)
+	}
+}
+
+// TestClaudeCommandIsTheMarker: cairn's group carries no marker member; a
+// group is cairn's only when it is exactly cairn's one hook (any path), and
+// a group of the legacy "_cairn" marker is still removed.
+func TestClaudeCommandIsTheMarker(t *testing.T) {
+	self := selfBin(t)
+	out, err := ClaudeInstall([]byte("{}"), self, claudeEvents)
+	if err != nil || strings.Contains(string(out), "_cairn") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	cmd, _ := json.Marshal(claudeCommand("/old/cairn"))
+	hook := `{"type":"command","command":` + string(cmd) + `,"timeout":5}`
+	foreign := map[string]string{
+		"extra key":     `{"matcher":"Bash","hooks":[` + hook + `]}`,
+		"second hook":   `{"hooks":[` + hook + `,{"type":"command","command":"notify-send"}]}`,
+		"extra in hook": `{"hooks":[` + strings.TrimSuffix(hook, "}") + `,"async":true}]}`,
+		"other args":    `{"hooks":[{"type":"command","command":"'/old/cairn' system event --from-hook --tool claude --x"}]}`,
+	}
+	for name, g := range foreign {
+		doc := `{"hooks":{"Stop":[` + g + `]}}`
+		if back, err := ClaudeUninstall([]byte(doc)); err != nil || string(back) != doc {
+			t.Errorf("%s: treated as cairn's: %v\n%s", name, err, back)
+		}
+	}
+	for name, g := range map[string]string{"older path": `{"hooks":[` + hook + `]}`, "legacy": `{"_cairn":1,"hooks":[{"type":"command","command":"x"}]}`} {
+		doc := `{"a":1,"hooks":{"Stop":[` + g + `]}}`
+		if back, err := ClaudeUninstall([]byte(doc)); err != nil || string(back) != `{"a":1}` {
+			t.Errorf("%s: not removed: %v\n%s", name, err, back)
+		}
 	}
 }

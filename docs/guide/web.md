@@ -106,14 +106,17 @@ left out. agy has no accounts, so it shows only in the chip and in
 
 The Harness page (`g c`; in the rail under System once you opened it) shows what each AI tool is set up
 with, read by `cairn config ls --json`: one row per memory file, skill, slash command, plugin, MCP server
-and cairn hook, one column per tool, and a column for an account only when it has entries of its own.
+and cairn hook, one column per tool, and a column for an account only when it has an item of its own (one main lacks or has with
+other content).
 Cells are ✓ present, ✗ absent, ≠ same name with other content; MCP servers show their program,
 transport and the *names* of their environment variables, never the values. **Project…** adds that
 project's own items and fills the **Memory chain** tab (`cairn config memory <project> --json`): every
 CLAUDE.md / AGENTS.md from `~` to the project root with its lines and ≈ tokens, files over 200 lines
 flagged, and CLAUDE.md and AGENTS.md of one directory flagged when they differ in over 30% of lines.
 
-Above the table, the state of cairn's hooks per tool and account (`cairn agent hooks status --json`).
+In the header, the state of cairn's hooks per tool and account (`cairn agent hooks status --json`;
+the detail in the tooltip), and **Config hub**, the classic hub page (also `config hub` in the
+palette).
 **Install hooks** (`I`) asks for the tool and account, shows the diff
 (`cairn agent hooks install --tool <t> [--account <a>] --plan`), and writes only after you confirm
 (`… --yes`); `cairn undo` reverts it. `Enter` on a row copies the command that opens its file

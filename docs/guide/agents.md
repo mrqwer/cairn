@@ -119,20 +119,28 @@ cairn agent hooks install --tool codex --plan        # show the diff only
 cairn agent hooks install --tool claude --all-accounts
 cairn agent hooks status                             # installed / outdated / broken per tool@account
 cairn agent hooks uninstall --tool claude
+cairn agent hooks install --tool claude --plan --json  # the diff as JSON (--json needs --yes or --plan)
 ```
 
 - install prints the unified diff and writes after `y` (or `--yes`); both install and uninstall are
   history events, so `cairn undo` reverts them. Undoing an install after you edited the file since
   removes cairn's entries from the file as it is now and keeps your edit.
-- claude: one hook group per event, marked `"_cairn": 1`, running
-  `'<cairn>' system event --from-hook --tool claude`. uninstall removes exactly the marked groups (and
-  an event list or `hooks` object left empty). codex: a top-level `notify = ["<cairn>", "system", "event",
+- claude: one hook group per event, `{"hooks": [{"type": "command", "command": "'<cairn>' system
+  event --from-hook --tool claude", "timeout": 10}]}`. The command is the marker (no extra key a tool
+  could reject or drop): a group of exactly that one hook, with any cairn path, is cairn's; a group
+  with a matcher or a second hook of yours never is. uninstall removes exactly those groups, and an
+  event list or `hooks` object left empty, even one that was empty before, and a file install
+  created stays as `{}` (`cairn undo` restores exact bytes). Groups marked `"_cairn"` by an earlier
+  cairn are removed too. codex: a top-level `notify = ["<cairn>", "system", "event",
   "--from-hook", "--tool", "codex"]`; codex runs one notify program, so a `notify` of your own is
   never replaced: install refuses and says so.
 - The edit is surgical: comments (TOML), key order, formatting, line endings and unknown keys stay byte
   for byte. A settings.json that is not strict JSON (comments, trailing commas, duplicate keys) is
   refused, nothing written. An account whose settings file links to main's (accounts share by link)
-  writes main's file, and the link stays a link.
+  writes main's file, and the link stays a link. An account whose file cannot be resolved (no
+  directory, a dangling link) is skipped and shown as broken; main and the others go on.
+- The hook runs the `cairn` on your PATH when that is this binary (a package manager's stable link
+  survives an upgrade), else the binary itself.
 - `--from-hook` keys the event by the tool's session id: a conversation cairn does not know yet is
   recorded (unnamed, its working directory kept), one that had stopped and was resumed by hand comes
   back to life. Conversations cairn started (`CAIRN_CONVERSATION` set) are left to their own

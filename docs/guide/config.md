@@ -16,10 +16,10 @@ change can be undone.
 
 `cairn config ls` needs no hub: it reads each tool's own directory and prints one row per memory file
 (CLAUDE.md, AGENTS.md, GEMINI.md), skill, slash command, plugin, MCP server and cairn hook, one
-column per tool (claude, codex, agy; an account only when it has entries of its own, since accounts
-share main's by link). ✓ present, ✗ absent, ≠ same name with other content. MCP servers show program,
+column per tool (claude, codex, agy; an account only when it has an item of its own, one main lacks or has
+with other content; accounts share main's by link). ✓ present, ✗ absent, ≠ same name with other content. MCP servers show program,
 transport and environment variable *names*, never values. `--project <id|dir>` adds the project's own
-items and flags drift: an item one tool has and another could have but lacks, and CLAUDE.md vs
+items (claude's local-scope MCP servers of `~/.claude.json` included) and flags drift: an item one tool has and another could have but lacks, and CLAUDE.md vs
 AGENTS.md differing in over 30% of lines. `--json` lists every path.
 
 `cairn config memory [<project>]` lists the memory files every conversation there loads, from `~` down

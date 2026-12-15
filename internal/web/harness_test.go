@@ -44,7 +44,7 @@ func TestAppHarness(t *testing.T) {
 	}
 
 	pv := appPreview(t, l, view.ActionHooksInstall, "tool=claude")
-	if pv.Command != "cairn agent hooks install --tool claude --yes" || !strings.Contains(pv.Preview, `"_cairn": 1`) || !pv.Destroys {
+	if pv.Command != "cairn agent hooks install --tool claude --yes" || !strings.Contains(pv.Preview, `system event --from-hook --tool claude`) || !pv.Destroys {
 		t.Fatalf("preview %+v", pv)
 	}
 	if b, _ := os.ReadFile(settings); string(b) != mine {
@@ -63,11 +63,58 @@ func TestAppHarness(t *testing.T) {
 		t.Fatalf("job %+v", j)
 	}
 	b, _ := os.ReadFile(settings)
-	if !strings.Contains(string(b), `"_cairn": 1`) || !strings.Contains(string(b), `"model": "opus"`) {
+	if !strings.Contains(string(b), `system event --from-hook --tool claude`) || !strings.Contains(string(b), `"model": "opus"`) {
 		t.Fatalf("settings.json:\n%s", b)
 	}
 	if hist, _ := os.ReadFile(filepath.Join(home, "state", "cairn", "history.jsonl")); !strings.Contains(string(hist), `"origin":"web"`) ||
 		!strings.Contains(string(hist), "agents.hooks.install") {
 		t.Fatalf("history:\n%s", hist)
+	}
+}
+
+// TestAppHarnessSecretLookingNames: accounts named like secrets (session,
+// auth, token1) keep their columns and cells (the commands' JSON is read
+// raw, then each value redacted), and a real secret in a name is masked.
+func TestAppHarnessSecretLookingNames(t *testing.T) {
+	f := newChildCLI(t, "cli", nil)
+	home := f.dir
+	secret := "ghp_" + strings.Repeat("a1B2", 9)
+	files := map[string]string{
+		".claude/CLAUDE.md":                      "main\n",
+		".claude/skills/" + secret + "/SKILL.md": "x\n",
+		"config/cairn/accounts/accounts.json":    `{"claude": ["session", "auth", "token1"]}`,
+	}
+	for _, a := range []string{"session", "auth", "token1"} {
+		files["data/cairn/accounts/claude/"+a+"/CLAUDE.md"] = a + " only\n"
+	}
+	for p, s := range files {
+		p = filepath.Join(home, p)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l := startActions(t, Options{}, dataFake(), f)
+	resp, body := l.get(t, "/ui/harness")
+	var doc uiHarness
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &doc) != nil || len(doc.Errors) > 0 {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	var cols []string
+	for _, c := range doc.Inventory.Columns {
+		cols = append(cols, c.Key)
+	}
+	if got := strings.Join(cols, " "); got != "claude claude@auth claude@session claude@token1" && got != "claude claude@session claude@auth claude@token1" {
+		t.Fatalf("columns %q", got)
+	}
+	for _, r := range doc.Inventory.Rows {
+		if r.Kind == "memory" && r.Cells["claude@session"].State != "≠" {
+			t.Errorf("memory row %+v", r)
+		}
+	}
+	if strings.Contains(body, secret) || !strings.Contains(body, "[redacted]") {
+		t.Errorf("the secret in a skill name was not masked:\n%s", body)
 	}
 }

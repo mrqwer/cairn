@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -35,7 +36,7 @@ const (
 func newAgentsHooksCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "hooks",
-		Short: "Install cairn's event hooks in a tool's own settings, for agents started by hand (opt-in; undoable)",
+		Short: "cairn's event hooks in a tool's own settings (opt-in; undoable)",
 	}
 	cmd.AddCommand(newHooksEditCmd(true), newHooksEditCmd(false), newHooksStatusCmd())
 	return cmd
@@ -50,6 +51,9 @@ type hookFile struct {
 	Path    string   `json:"path"`
 	Target  string   `json:"target"`
 	perm    fs.FileMode
+	// bad: the account's file cannot be resolved (no directory, a
+	// dangling or looping link); it is reported, never written.
+	bad string
 }
 
 // hookTool is the adapter of tool when cairn can install hooks for it.
@@ -68,7 +72,9 @@ func hookTool(e *agentsEnv, tool string) (adapter.Adapter, string, error) {
 }
 
 // hookFiles are the files of tool's accounts (one, or all with main),
-// each written file once.
+// each written file once. An account whose file cannot be resolved is a
+// file of its own with bad set, so it never hides the others; main's
+// directory missing is an error (the tool is not set up here).
 func hookFiles(e *agentsEnv, tool, acct string, all bool) (adapter.Adapter, []hookFile, error) {
 	a, name, err := hookTool(e, tool)
 	if err != nil {
@@ -91,13 +97,23 @@ func hookFiles(e *agentsEnv, tool, acct string, all bool) (adapter.Adapter, []ho
 	var out []hookFile
 	for _, n := range names {
 		dir := account.Path(a, e.dirs, n)
-		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-			return a, nil, fmt.Errorf("%s account %s: %s is not a directory (log in first: cairn account login %s %s)", tool, n, dir, tool, n)
-		}
 		p := filepath.Join(dir, name)
+		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+			err := fmt.Errorf("%s account %s: %s is not a directory (log in first: cairn account login %s %s)", tool, n, dir, tool, n)
+			if n == account.Main || len(names) == 1 {
+				return a, nil, err
+			}
+			out = append(out, hookFile{Tool: tool, Account: []string{n}, Path: p, Target: p, bad: err.Error()})
+			continue
+		}
 		target, perm, err := configTarget(p)
 		if err != nil {
-			return a, nil, err
+			if len(names) == 1 {
+				return a, nil, err
+			}
+			out = append(out, hookFile{Tool: tool, Account: []string{n}, Path: p, Target: p,
+				bad: err.Error() + " (fix or remove the link; cairn leaves this account alone)"})
+			continue
 		}
 		if i := slices.IndexFunc(out, func(f hookFile) bool { return f.Target == target }); i >= 0 {
 			out[i].Account = append(out[i].Account, n)
@@ -106,6 +122,25 @@ func hookFiles(e *agentsEnv, tool, acct string, all bool) (adapter.Adapter, []ho
 		out = append(out, hookFile{Tool: tool, Account: []string{n}, Path: p, Target: target, perm: perm})
 	}
 	return a, out, nil
+}
+
+// hookSelf is the cairn path a hook runs: the cairn on PATH when it is
+// this binary (a stable link, such as a package manager's bin link, that
+// an upgrade moving the real file does not break), else the resolved
+// binary.
+func hookSelf() (string, error) {
+	self, err := selfPath()
+	if err != nil {
+		return "", err
+	}
+	if p, err := exec.LookPath("cairn"); err == nil {
+		if abs, err := filepath.Abs(p); err == nil {
+			if r, err := filepath.EvalSymlinks(abs); err == nil && r == self && checkSelfPath(abs) == nil {
+				return abs, nil
+			}
+		}
+	}
+	return self, nil
 }
 
 // hookEvents are the claude events cairn hooks (the adapter's).
@@ -137,17 +172,36 @@ func hookEdit(a adapter.Adapter, f hookFile, self string, install bool) (fileEdi
 	return fileEdit{path: f.Target, before: before, beforeExists: exists, after: after, afterExists: exists || install, perm: f.perm}, nil
 }
 
+// hookEditFile is one file of agent hooks install/uninstall --json.
+type hookEditFile struct {
+	Accounts []string `json:"accounts"`
+	Path     string   `json:"path"`
+	Target   string   `json:"target"`
+	Changed  bool     `json:"changed"`
+	Diff     string   `json:"diff,omitempty"`
+	Skipped  string   `json:"skipped,omitempty"`
+}
+
+// hookEditResult is agent hooks install/uninstall --json: what changed
+// (or, with --plan, would) and the history event that undoes it.
+type hookEditResult struct {
+	Tool  string         `json:"tool"`
+	Plan  bool           `json:"plan"`
+	Files []hookEditFile `json:"files"`
+	Event string         `json:"event,omitempty"`
+}
+
 func newHooksEditCmd(install bool) *cobra.Command {
 	var tool, acct string
-	var all, plan, yes bool
+	var all, plan, yes, asJSON bool
 	verb, kind := "install", kindHooksInstall
-	short := "Add cairn's marked hook entries to a tool's settings (shows the diff, asks; undoable)"
+	short := "Add cairn's hooks to a tool's settings (diff, confirm; undoable)"
 	if !install {
 		verb, kind = "uninstall", kindHooksUninstall
-		short = "Remove exactly cairn's marked hook entries from a tool's settings (undoable)"
+		short = "Remove exactly cairn's hooks from a tool's settings (undoable)"
 	}
 	cmd := &cobra.Command{
-		Use:   verb + " --tool claude|codex [--account A | --all-accounts] [--plan] [--yes]",
+		Use:   verb + " --tool T [--account A|--all-accounts]",
 		Short: short,
 		Example: "  cairn agent hooks " + verb + " --tool claude\n" +
 			"  cairn agent hooks " + verb + " --tool codex --all-accounts --plan",
@@ -159,9 +213,15 @@ func newHooksEditCmd(install bool) *cobra.Command {
 			if all && acct != "" {
 				return errors.New("give --account or --all-accounts, not both")
 			}
-			self, err := selfPath()
-			if err != nil {
-				return err
+			if asJSON && !plan && !yes {
+				return errors.New("--json does not ask: pass --yes, or --plan to only show the diff")
+			}
+			self := ""
+			if install { // uninstall finds cairn's entries by their command, any path
+				var err error
+				if self, err = hookSelf(); err != nil {
+					return err
+				}
 			}
 			e, err := loadAgents()
 			if err != nil {
@@ -172,8 +232,21 @@ func newHooksEditCmd(install bool) *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
+			text := func(format string, args ...any) {
+				if !asJSON {
+					_, _ = fmt.Fprintf(out, format, args...)
+				}
+			}
+			res := hookEditResult{Tool: tool, Plan: plan, Files: []hookEditFile{}}
 			var edits []fileEdit
 			for _, f := range files {
+				rf := hookEditFile{Accounts: f.Account, Path: f.Path, Target: f.Target}
+				if f.bad != "" {
+					rf.Skipped = f.bad
+					res.Files = append(res.Files, rf)
+					text("%s@%s: skipped: %s\n", ui.SafeLine(tool), ui.SafeLine(f.Account[0]), ui.SafeLine(f.bad))
+					continue
+				}
 				ed, err := hookEdit(a, f, self, install)
 				if err != nil {
 					return err
@@ -183,19 +256,25 @@ func newHooksEditCmd(install bool) *cobra.Command {
 					where += " (" + f.Path + " links to it)"
 				}
 				if ed.beforeExists == ed.afterExists && bytes.Equal(ed.before, ed.after) {
+					res.Files = append(res.Files, rf)
 					state := "already installed"
 					if !install {
 						state = "no cairn hooks"
 					}
-					_, _ = fmt.Fprintf(out, "%s: %s in %s\n", ui.SafeLine(where), state, ui.SafeLine(f.Target))
+					text("%s: %s in %s\n", ui.SafeLine(where), state, ui.SafeLine(f.Target))
 					continue
 				}
-				_, _ = fmt.Fprintf(out, "%s:\n", ui.SafeLine(where))
-				_, _ = fmt.Fprint(out, ui.SafeText(history.RedactedDiff(history.FileChange{Path: ed.path, Before: ed.before, After: ed.after,
-					BeforeExists: ed.beforeExists, AfterExists: ed.afterExists}, index.Redact)))
+				rf.Changed = true
+				rf.Diff = ui.SafeText(history.RedactedDiff(history.FileChange{Path: ed.path, Before: ed.before, After: ed.after,
+					BeforeExists: ed.beforeExists, AfterExists: ed.afterExists}, index.Redact))
+				res.Files = append(res.Files, rf)
+				text("%s:\n%s", ui.SafeLine(where), rf.Diff)
 				edits = append(edits, ed)
 			}
 			if len(edits) == 0 || plan {
+				if asJSON {
+					return writeJSON(out, res)
+				}
 				return nil
 			}
 			if !yes {
@@ -220,6 +299,9 @@ func newHooksEditCmd(install bool) *cobra.Command {
 			if err := commitEdits(e.dirs, kind, summary, edits); err != nil {
 				return err
 			}
+			if res.Event = lastEvent; asJSON {
+				return writeJSON(out, res)
+			}
 			_, err = fmt.Fprintf(out, "%sed cairn's hooks in %d file(s); cairn undo %s reverts\n", verb, len(edits), lastEvent)
 			return err
 		},
@@ -230,6 +312,7 @@ func newHooksEditCmd(install bool) *cobra.Command {
 	f.BoolVar(&all, "all-accounts", false, "main and every account of the tool")
 	f.BoolVar(&plan, "plan", false, "show the diff, write nothing")
 	f.BoolVar(&yes, "yes", false, "write without asking")
+	f.BoolVar(&asJSON, "json", false, "machine-readable output (needs --yes or --plan)")
 	return cmd
 }
 
@@ -244,7 +327,7 @@ func newHooksStatusCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "status [--tool claude|codex] [--json]",
-		Short: "Show whether cairn's hooks are installed, outdated (cairn moved) or broken, per tool and account",
+		Short: "Show cairn's hooks per tool@account: installed, outdated, broken",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			rows, err := hookStatus(tool)
@@ -274,7 +357,7 @@ func newHooksStatusCmd() *cobra.Command {
 func hookStatus(tool string) ([]hookStatusRow, error) {
 	// A cairn path that does not resolve still compares: every hook of
 	// another path reads outdated, which is what status should say.
-	self, err := selfPath()
+	self, err := hookSelf()
 	if err != nil {
 		if self, err = exePath(); err != nil {
 			return nil, err
@@ -306,6 +389,8 @@ func hookStatus(tool string) ([]hookStatusRow, error) {
 			doc, err := wsRoot.ReadFile(f.Target)
 			var st harness.Status
 			switch {
+			case f.bad != "":
+				st = harness.Status{State: harness.StateBroken, Detail: f.bad}
 			case errors.Is(err, fs.ErrNotExist):
 				st = harness.Status{State: harness.StateNone}
 			case err != nil:
@@ -388,12 +473,12 @@ func hookRoots(d xdg.Dirs) ([]string, error) {
 		if _, _, err := hookTool(e, a.Name); err != nil {
 			continue
 		}
-		_, files, err := hookFiles(e, a.Name, "", true)
-		if err != nil {
-			continue
-		}
+		roots = append(roots, account.Path(a, d, account.Main)) // main, whatever the accounts
+		_, files, _ := hookFiles(e, a.Name, "", true)
 		for _, f := range files {
-			roots = append(roots, filepath.Dir(f.Path), filepath.Dir(f.Target))
+			if f.bad == "" {
+				roots = append(roots, filepath.Dir(f.Path), filepath.Dir(f.Target))
+			}
 		}
 	}
 	slices.Sort(roots)

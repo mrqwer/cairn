@@ -41,6 +41,7 @@ export function actionsFor() {
   add('', 'sync every project (start what is missing)', () => act('ws.up', {}), 'danger', 'cairn sync', 'sync');
   add('', 'undo the last change', undoLast, 'danger', 'cairn undo', 'undo');
   add('g d', 'doctor', () => act('doctor', {}), '', 'cairn doctor');
+  add('', 'config hub (classic page)', () => { location.href = '/config'; }, '', 'cairn config status', 'link');
   for (const j of goEntries(jumps())) add(j.key, j.label, () => go(j.hash), '', '', j.icon);
   add('', 'add account', addAccount, '', 'cairn account add', 'user');
   if (pid) add('', 'default account · ' + pid, () => defaultAccount(pid), '', 'cairn account default', 'key');
