@@ -9,6 +9,7 @@
 package account
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -24,6 +26,8 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents/adapter"
 	agentsdoctor "github.com/mrqwer/cairn/internal/agents/doctor"
+	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/keychain"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -262,7 +266,28 @@ func Seed(a adapter.Adapter, home, dir string) error {
 // LoggedIn reports whether the login file exists in dir (never opened).
 func LoggedIn(a adapter.Adapter, dir string) bool {
 	_, err := os.Lstat(filepath.Join(dir, a.Account.LoggedIn))
+	if err != nil && goos == "darwin" && a.Name == "claude" {
+		// Claude Code on macOS keeps the login in the Keychain: the plain
+		// service for the base dir, else the one of CLAUDE_CONFIG_DIR=dir.
+		home, _ := os.UserHomeDir()
+		configDir := dir
+		if dir == Base(a, home) {
+			configDir = ""
+		}
+		return keychain.Has(context.Background(), execx.OSRunner{}, keychain.ClaudeService(configDir))
+	}
 	return err == nil
+}
+
+// goos is the system LoggedIn assumes (tests replace it).
+var goos = runtime.GOOS
+
+// SetGOOSForTest makes LoggedIn assume system g; only _test.go files may
+// call it. It returns a restore func.
+func SetGOOSForTest(g string) (restore func()) {
+	old := goos
+	goos = g
+	return func() { goos = old }
 }
 
 // Remove deletes account dir dir, which must be a real directory below the

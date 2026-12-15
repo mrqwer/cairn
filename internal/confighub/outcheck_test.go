@@ -3,10 +3,13 @@ package confighub_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -213,11 +216,18 @@ func TestCheckOutputHungCheckerWarnsAndIsKilled(t *testing.T) {
 	pid := strings.TrimSpace(string(raw))
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if _, err := os.Stat("/proc/" + pid); err != nil {
+		n, err := strconv.Atoi(pid)
+		if err != nil {
+			t.Fatalf("pid file %q", pid)
+		}
+		if errors.Is(syscall.Kill(n, 0), syscall.ESRCH) {
 			break
 		}
 		if st, _ := os.ReadFile("/proc/" + pid + "/stat"); bytes.Contains(st, []byte(") Z ")) {
 			break // killed, waiting to be reaped by init
+		}
+		if out, _ := exec.Command("ps", "-o", "stat=", "-p", pid).Output(); strings.HasPrefix(strings.TrimSpace(string(out)), "Z") {
+			break // the same without /proc (macOS)
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("grandchild %s survived the timeout", pid)

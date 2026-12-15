@@ -22,14 +22,22 @@ const IDWebPath = "agents.web-path"
 // service would refresh usage, or launch agents, with another version).
 func webPathCheck(e *agentsEnv) doctor.Check {
 	return check{IDWebPath, "Web service PATH", func(context.Context) doctor.Result {
-		unit, err := os.ReadFile(filepath.Join(host.UserUnitDir(e.dirs), workspace.WebUnit)) //nolint:gosec // cairn's own unit
+		name, file, manager := workspace.WebUnit, filepath.Join(host.UserUnitDir(e.dirs), workspace.WebUnit), "systemd's"
+		if launchd() {
+			name, manager = workspace.LaunchdWeb, "launchd's"
+			file = filepath.Join(workspace.LaunchAgentsDir(e.dirs.Home), workspace.PlistName(name))
+		}
+		unit, err := os.ReadFile(file) //nolint:gosec // cairn's own unit
 		if err != nil {
-			return doctor.Result{Status: doctor.OK, Evidence: "no " + workspace.WebUnit}
+			return doctor.Result{Status: doctor.OK, Evidence: "no " + name}
 		}
 		fix := "cairn web service install --yes (from the shell whose PATH the service should use)"
 		up := workspace.UnitPath(string(unit))
+		if launchd() {
+			up = workspace.PlistPath(unit)
+		}
 		if up == "" {
-			return doctor.Result{Status: doctor.Warn, Evidence: workspace.WebUnit + " sets no PATH: the tools it runs are found on systemd's", Fix: fix}
+			return doctor.Result{Status: doctor.Warn, Evidence: name + " sets no PATH: the tools it runs are found on " + manager, Fix: fix}
 		}
 		var bins, diff []string
 		for _, a := range e.adapters {

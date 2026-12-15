@@ -47,6 +47,16 @@ user manager, into the server's global environment; the tmux unit runs it at sta
 does the same before it creates panes. Panes already running keep their old environment. Units
 installed by an older cairn: run `cairn system tmux service install --yes` again; it rewrites and re-enables them.
 
+On macOS the same commands write launch agents instead of systemd units:
+`~/Library/LaunchAgents/io.github.mrqwer.cairn.tmux.plist` (starts the server and keeps it with
+`exit-empty off`) and `io.github.mrqwer.cairn.up.plist` (starts the server too, since launchd has no
+ordering between agents, then runs `cairn up`). launchd runs them at your next login; nothing is
+loaded now. They set `PATH` to the shell's you install from (Homebrew's tmux is not on launchd's
+own). `status` shows `enabled` while the plist exists and `launchctl print-disabled gui/<uid>` does
+not list it, `active` while it runs or after it exited 0. `uninstall` removes the plists and runs
+`launchctl bootout gui/<uid>/<label>`; the tmux server keeps running. The clipboard needs nothing
+there: `pbcopy` and `pbpaste` work in every pane, so `cairn system tmux sync-env` only says so.
+
 ## Keep an existing tmux session
 
 - `cairn project import --list` shows live sessions cairn does not manage.

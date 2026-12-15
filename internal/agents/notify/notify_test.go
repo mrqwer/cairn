@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -163,7 +164,7 @@ func TestSendArgvSafe(t *testing.T) {
 	r := &execx.FakeRunner{Responses: map[string]execx.Response{
 		strings.Join(append([]string{"/fake/notify-send"}, args...), " "): {},
 	}}
-	if err := Send(context.Background(), r, "/fake/notify-send", n); err != nil {
+	if err := Send(context.Background(), r, Notifier{NotifySend, "/fake/notify-send"}, n); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.Calls) != 1 || r.Calls[0][0] != "/fake/notify-send" {
@@ -282,5 +283,94 @@ func TestPushAllCapsTheWait(t *testing.T) {
 	errs := pushAll(t.Context(), srv.Client(), srv.URL+"/topicSECRET", ns, 200*time.Millisecond)
 	if d := time.Since(start); d > time.Second || len(errs) != 6 {
 		t.Fatalf("%d errors after %v", len(errs), d)
+	}
+}
+
+func look(have ...string) func(string) (string, error) {
+	return func(name string) (string, error) {
+		if slices.Contains(have, name) {
+			return "/bin/" + name, nil
+		}
+		return "", errors.New("not found")
+	}
+}
+
+// Off macOS only notify-send is used; on macOS terminal-notifier when
+// installed, else osascript.
+func TestFindNotifier(t *testing.T) {
+	for _, tc := range []struct {
+		goos string
+		have []string
+		want string
+	}{
+		{"linux", []string{"notify-send", "osascript", "terminal-notifier"}, NotifySend},
+		{"linux", []string{"osascript"}, ""},
+		{"darwin", []string{"notify-send", "osascript", "terminal-notifier"}, TerminalNotifier},
+		{"darwin", []string{"osascript"}, Osascript},
+		{"darwin", nil, ""},
+	} {
+		nf, err := FindNotifier(tc.goos, look(tc.have...))
+		if nf.Kind != tc.want || (err != nil) != (tc.want == "") || (nf.Kind != "" && nf.Bin != "/bin/"+nf.Kind) {
+			t.Errorf("%s %v: %+v %v", tc.goos, tc.have, nf, err)
+		}
+	}
+	if _, err := FindNotifier("linux", look()); err == nil || !strings.Contains(err.Error(), "libnotify") {
+		t.Errorf("linux missing: %v", err)
+	}
+}
+
+// The Linux argv is exactly Args (byte-identical to before macOS support).
+func TestNotifySendArgvUnchanged(t *testing.T) {
+	n := Notice{ID: "01ABC", Name: "fix", Project: "r&d", State: conv.StateFailed, Reason: "x"}
+	want := []string{"--app-name=cairn", "--urgency=critical", "--", "cairn: fix failed", "r&amp;d · x\ncairn agent open 01ABC"}
+	if got := (Notifier{NotifySend, "/x"}).Argv(n); !slices.Equal(got, want) || !slices.Equal(Args(n), want) {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// osascript gets the text as arguments of a fixed script (never as
+// AppleScript source), plain (no markup escapes), redacted, one summary
+// line that never starts with "-".
+func TestOsascriptArgv(t *testing.T) {
+	tok := "ghp_0123456789abcdefABCDEF0123456789abcd"
+	n := Notice{ID: "01ABC", Name: "-x \" & quit app \"Finder\" \x1b[31m" + tok, Project: "r&d <b>", State: conv.StateWaiting, Reason: "Allow?"}
+	got := (Notifier{Osascript, "/usr/bin/osascript"}).Argv(n)
+	script := []string{"-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run"}
+	if !slices.Equal(got[:6], script) || len(got) != 8 {
+		t.Fatalf("argv %q", got)
+	}
+	summary, body := got[6], got[7]
+	if !strings.HasPrefix(summary, "cairn: -x \" & quit app") || strings.ContainsAny(summary, "\x1b\n") || strings.Contains(summary+body, tok) {
+		t.Fatalf("summary %q body %q", summary, body)
+	}
+	if body != "r&d <b> · Allow?\ncairn agent open 01ABC" {
+		t.Fatalf("body %q", body)
+	}
+	failed := (Notifier{Osascript, "/usr/bin/osascript"}).Argv(Notice{ID: "a", State: conv.StateFailed})
+	if failed[3] != script[3]+` sound name "Basso"` {
+		t.Fatalf("failed %q", failed)
+	}
+	r := &execx.FakeRunner{Responses: map[string]execx.Response{strings.Join(append([]string{"/usr/bin/osascript"}, got...), " "): {}}}
+	if err := Send(context.Background(), r, Notifier{Osascript, "/usr/bin/osascript"}, n); err != nil || len(r.Calls) != 1 {
+		t.Fatalf("%v %q", err, r.Calls)
+	}
+	r.Responses = map[string]execx.Response{}
+	if err := Send(context.Background(), r, Notifier{Osascript, "/usr/bin/osascript"}, n); err == nil || !strings.HasPrefix(err.Error(), "osascript: ") {
+		t.Fatalf("failure: %v", err)
+	}
+}
+
+func TestTerminalNotifierArgv(t *testing.T) {
+	n := Notice{ID: "01ABC", Name: "fix", Project: "(odd) <b>", State: conv.StateFailed}
+	got := (Notifier{TerminalNotifier, "/opt/homebrew/bin/terminal-notifier"}).Argv(n)
+	want := []string{"-title", "cairn: fix failed", "-message", "\u2060(odd) <b>\ncairn agent open 01ABC", "-group", "cairn-01ABC", "-sound", "Basso"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+	if got := (Notifier{TerminalNotifier, "/x"}).Argv(Notice{ID: "-a", State: conv.StateDone}); got[3] != "cairn agent open -a" || got[5] != "cairn--a" {
+		t.Fatalf("message %q", got[3])
+	}
+	if got := (Notifier{TerminalNotifier, "/x"}).Argv(Notice{ID: "a", State: conv.StateDone}); slices.Contains(got, "-sound") {
+		t.Fatalf("sound for done: %q", got)
 	}
 }

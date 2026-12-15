@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/agents/account"
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/agents/testtool"
 	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/internal/keychain"
 	"github.com/mrqwer/cairn/internal/modules"
 )
 
@@ -23,6 +25,12 @@ func TestMain(m *testing.M) {
 	testtool.MaybeRun()
 	// The running-tool scan never sees the machine's real processes.
 	confighub.SetRunningToolsForTest(func([]string) ([]string, error) { return nil, nil })
+	// The OS switches are pinned to Linux, so every test means the same on
+	// a Mac (the macOS tests set them to darwin themselves), and no test
+	// reaches a real Keychain.
+	serviceOS, notifyOS = "linux", "linux"
+	account.SetGOOSForTest("linux")
+	keychain.SetRunnerForTest(keychain.NotFoundRunner{})
 	if os.Getenv(cairnTestMainEnv) == "1" {
 		cmd := NewRootCmd()
 		cmd.SetArgs(os.Args[1:])

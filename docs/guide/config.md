@@ -118,6 +118,11 @@ prints each one it gave back. A `history restore` of JSON/TOML entries is final 
 in turn; an undo can). Native targets (`claude mcp add-json`, plugins) have no snapshots, so redo
 and `history restore` leave them alone: apply the hub again.
 
+An apply that writes a running tool's files warns that the tool may rewrite them. The running tools
+are found in `/proc` on Linux; on macOS with `ps`, by program name or, for a tool run by an
+interpreter (node, python, bun, deno, ruby, perl), by its script's name (a script path holding a space
+is not recognised).
+
 ## Dotfiles, tmux and Neovim
 
 A tool directory that is itself a symlink (`~/.claude -> ~/dotfiles/claude`) just works. A link

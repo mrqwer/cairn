@@ -1,5 +1,6 @@
 // Package notify decides when a conversation's live state change deserves
-// a desktop notification and sends it with notify-send (spec §9.4). The
+// a desktop notification and sends it with notify-send, or on macOS with
+// terminal-notifier or osascript (spec §9.4). The
 // decision is pure: a ledger of the last state seen per conversation makes
 // notifications fire on transitions only, de-duplicated and rate-limited.
 package notify
@@ -152,7 +153,11 @@ func body(s string, max int) string { return markup.Replace(plain(s, max)) }
 
 // Message is the notification's summary (plain text: servers show it as
 // is) and body (markup-escaped).
-func Message(n Notice) (summary, text string) {
+func Message(n Notice) (summary, text string) { return message(n, body) }
+
+// message is Message with esc making each free-text piece of the body
+// safe (markup-escaped for notify-send, plain for macOS).
+func message(n Notice, esc func(string, int) string) (summary, text string) {
 	name := n.Name
 	if name == "" {
 		name = n.ID
@@ -164,15 +169,15 @@ func Message(n Notice) (summary, text string) {
 	summary = "cairn: " + plain(name, 80) + " " + verb
 	var parts []string
 	if n.Project != "" {
-		parts = append(parts, body(n.Project, 60))
+		parts = append(parts, esc(n.Project, 60))
 	}
 	if n.Reason != "" {
-		parts = append(parts, body(n.Reason, 200))
+		parts = append(parts, esc(n.Reason, 200))
 	}
 	if len(parts) > 0 {
 		text = strings.Join(parts, " · ") + "\n"
 	}
-	text += "cairn agent open " + body(n.ID, 64)
+	text += "cairn agent open " + esc(n.ID, 64)
 	return summary, text
 }
 
@@ -187,12 +192,84 @@ func Args(n Notice) []string {
 	return []string{"--app-name=cairn", "--urgency=" + urgency, "--", summary, body}
 }
 
-// Send runs notify-send (bin) once for n.
-func Send(ctx context.Context, run execx.Runner, bin string, n Notice) error {
+// The programs that show a notification.
+const (
+	NotifySend       = "notify-send"
+	TerminalNotifier = "terminal-notifier"
+	Osascript        = "osascript"
+)
+
+// Notifier is the program that shows notifications on this system.
+type Notifier struct {
+	// Kind is NotifySend, TerminalNotifier or Osascript; Bin its path.
+	Kind, Bin string
+}
+
+// FindNotifier picks the program for goos with look (exec.LookPath):
+// notify-send off macOS; on macOS terminal-notifier when installed, else
+// osascript (part of macOS). The error is a line saying what is missing.
+func FindNotifier(goos string, look func(string) (string, error)) (Notifier, error) {
+	if goos != "darwin" {
+		if bin, err := look(NotifySend); err == nil && bin != "" {
+			return Notifier{NotifySend, bin}, nil
+		}
+		return Notifier{}, errors.New("notify-send is not installed (package libnotify); no desktop notifications are shown")
+	}
+	for _, k := range []string{TerminalNotifier, Osascript} {
+		if bin, err := look(k); err == nil && bin != "" {
+			return Notifier{k, bin}, nil
+		}
+	}
+	return Notifier{}, errors.New("osascript is not found; no desktop notifications are shown")
+}
+
+// osaScript shows the notification from the script's arguments, so no
+// text ever becomes AppleScript source; failed plays a sound (the
+// critical urgency of notify-send).
+func osaScript(failed bool) []string {
+	show := "display notification (item 2 of argv) with title (item 1 of argv)"
+	if failed {
+		show += ` sound name "Basso"`
+	}
+	return []string{"-e", "on run argv", "-e", show, "-e", "end run"}
+}
+
+// tnSafe keeps a terminal-notifier value from being read as an option or
+// a property list (it parses its arguments as user defaults): one that
+// starts with such a character gets an invisible word joiner first.
+func tnSafe(s string) string {
+	if s != "" && strings.IndexByte("-[({<\"'\\", s[0]) >= 0 {
+		return "\u2060" + s
+	}
+	return s
+}
+
+// Argv is the program's argv after the binary.
+func (nf Notifier) Argv(n Notice) []string {
+	switch nf.Kind {
+	case TerminalNotifier, Osascript:
+		summary, text := message(n, plain)
+		failed := n.State == conv.StateFailed
+		if nf.Kind == Osascript {
+			// No "--": the first argument always starts with "cairn: ",
+			// so osascript reads every argument as one, never an option.
+			return append(osaScript(failed), summary, text)
+		}
+		args := []string{"-title", tnSafe(summary), "-message", tnSafe(text), "-group", tnSafe("cairn-" + plain(n.ID, 64))}
+		if failed {
+			args = append(args, "-sound", "Basso")
+		}
+		return args
+	}
+	return Args(n)
+}
+
+// Send runs the notifier once for n.
+func Send(ctx context.Context, run execx.Runner, nf Notifier, n Notice) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if out, err := run.Run(ctx, bin, Args(n)...); err != nil {
-		return fmt.Errorf("notify-send: %v: %s", err, ui.SafeLine(string(out)))
+	if out, err := run.Run(ctx, nf.Bin, nf.Argv(n)...); err != nil {
+		return fmt.Errorf("%s: %v: %s", nf.Kind, err, ui.SafeLine(string(out)))
 	}
 	return nil
 }

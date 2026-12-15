@@ -21,16 +21,19 @@ func TestAgentsForkJumpWatch(t *testing.T) {
 	e := newEnv(t)
 	before, had := defaultSessions()
 
-	// Fakes: notify-send first on PATH, and a tool with a native fork.
+	// Fakes: the notifiers first on PATH (notify-send; terminal-notifier
+	// and osascript on macOS), and a tool with a native fork.
 	fakes := t.TempDir()
 	notifyLog := filepath.Join(fakes, "notify-send.log")
 	script := "#!/bin/sh\nprintf '%s|' \"$@\" | tr '\\n' '~' >> '" + notifyLog + "'\necho >> '" + notifyLog + "'\n"
-	if err := os.WriteFile(filepath.Join(fakes, "notify-send"), []byte(script), 0o755); err != nil { //nolint:gosec // test executable
-		t.Fatal(err)
-	}
 	t.Setenv("PATH", fakes+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if p, err := exec.LookPath("notify-send"); err != nil || p != filepath.Join(fakes, "notify-send") {
-		t.Fatalf("the fake notify-send is not first on PATH (%q, %v): a real notification would be sent", p, err)
+	for _, n := range []string{"notify-send", "terminal-notifier", "osascript"} {
+		if err := os.WriteFile(filepath.Join(fakes, n), []byte(script), 0o755); err != nil { //nolint:gosec // test executable
+			t.Fatal(err)
+		}
+		if p, err := exec.LookPath(n); err != nil || p != filepath.Join(fakes, n) {
+			t.Fatalf("the fake %s is not first on PATH (%q, %v): a real notification would be sent", n, p, err)
+		}
 	}
 	tool := testtool.Write(t, fakes, testtool.Spec{Name: "forky"})
 	adapterFile := filepath.Join(e.home, "config/cairn/tools/forky.toml")
