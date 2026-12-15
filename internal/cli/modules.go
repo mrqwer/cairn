@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -65,7 +66,14 @@ func writeBaseline() {
 	case stampOK, stampUnreadable:
 		return
 	case stampMissing:
-		b, _ := json.Marshal(stampValue{From: baseline(dirs)})
+		// A fresh home also records its tmux server now, while nothing
+		// shows earlier use (firstRunSocket): a project added next does
+		// not move it.
+		st := stampFile{From: baseline(dirs)}
+		if st.From == modules.BaselineFresh {
+			st.Socket = freshSocket(st, dirs)
+		}
+		b, _ := json.Marshal(st)
 		if err := os.MkdirAll(dirs.State, 0o700); err != nil {
 			return
 		}
@@ -77,16 +85,14 @@ func writeBaseline() {
 		if st.From == "" {
 			st.From = inferBaseline(dirs)
 		}
+		if st.From == modules.BaselineFresh && st.Socket == "" {
+			// A recovered stamp: freshSocket sees the kept copy as earlier
+			// use, so the default server is kept (never cairn's unasked).
+			st.Socket = freshSocket(st, dirs)
+		}
 		b, _ := json.Marshal(st)
 		_ = wsRoot.WriteAtomic(p, append(b, '\n'), 0o600)
 	}
-}
-
-// stampValue is the stamp: where the home came from and (WP7) the tmux
-// server chosen outside tmux.
-type stampValue struct {
-	From   string `json:"from"`
-	Socket string `json:"socket,omitempty"`
 }
 
 // How the stamp read.
@@ -106,19 +112,19 @@ var (
 
 // loadStamp reads the stamp at p. A damaged one comes back with what its
 // bytes still say (salvaged from and socket, each "" when unreadable).
-func loadStamp(p string) (stampValue, []byte, stampKind) {
+func loadStamp(p string) (stampFile, []byte, stampKind) {
 	b, err := os.ReadFile(p)
 	if errors.Is(err, fs.ErrNotExist) {
-		return stampValue{}, nil, stampMissing
+		return stampFile{}, nil, stampMissing
 	}
 	if err != nil {
-		return stampValue{}, nil, stampUnreadable
+		return stampFile{}, nil, stampUnreadable
 	}
-	var v stampValue
+	var v stampFile
 	if json.Unmarshal(b, &v) == nil && (v.From == modules.BaselineV2 || v.From == modules.BaselineFresh) {
 		return v, b, stampOK
 	}
-	v = stampValue{}
+	v = stampFile{}
 	if m := stampFromRe.FindSubmatch(b); m != nil {
 		v.From = string(m[1])
 	}
@@ -239,4 +245,106 @@ func detectModules() modules.Set {
 		Dirs: dirs, Exists: wsRoot.Exists, SysExists: sysRoot.Exists,
 		KnowledgeRoot: kroot, ProjectNote: note, Registry: e.RegistryPath(), Baseline: baseline(dirs), GOOS: goos,
 	})
+}
+
+// cairnSocket is the tmux server cairn uses outside tmux on a home that
+// did not ask for the default one (spec v3 §9.2): tmux -L cairn.
+const cairnSocket = "cairn"
+
+// outsideTmuxSocket is the tmux server of a command run outside tmux with
+// no --socket or $CAIRN_TMUX_SOCKET (a seam). cairn never starts sessions
+// on the default server unasked, so a fresh home gets socket cairn; a
+// home upgraded from v2 (its sessions and cairn-up.service live on the
+// default server) or one with the host module (its tmux service starts
+// the default server) keeps "" as before.
+var outsideTmuxSocket = firstRunSocket
+
+// Values of the stamp's socket field: the decision, once made, holds (a
+// module turned on later must not move a home's sessions).
+const (
+	stampSocketDefault = "default"
+	stampSocketCairn   = cairnSocket
+)
+
+// firstRunSocket decides once per home: a v2 home is never asked (it keeps
+// the default server and its stamp is left as it is); a fresh one records
+// the choice in the stamp the first time, so module detection runs once.
+func firstRunSocket() string {
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		return ""
+	}
+	st := readStamp(dirs)
+	if st.From == modules.BaselineV2 || st.From == "" && earlierState(dirs) == modules.BaselineV2 {
+		return ""
+	}
+	switch st.Socket {
+	case stampSocketDefault:
+		return ""
+	case stampSocketCairn:
+		return cairnSocket
+	}
+	choice := freshSocket(st, dirs)
+	if st.From != "" { // only a written stamp is updated (never created here)
+		st.Socket = choice
+		if b, err := json.Marshal(st); err == nil {
+			_ = wsRoot.WriteAtomic(filepath.Join(dirs.State, modules.BaselineFile), append(b, '\n'), 0o600)
+		}
+	}
+	if choice == stampSocketDefault {
+		return ""
+	}
+	return cairnSocket
+}
+
+// freshSocket is the server a home without a recorded one gets: cairn's
+// own only on a home never used before. A stamp that says fresh beside a
+// damaged one, or over earlier state, may be a rewrite: the owner's
+// sessions stay on the default server (as with the host module on).
+func freshSocket(st stampFile, dirs xdg.Dirs) string {
+	if st.From != modules.BaselineFresh || usedBefore(dirs) || moduleSet().On(modules.Host) {
+		return stampSocketDefault
+	}
+	return stampSocketCairn
+}
+
+// usedBefore reports any sign of an earlier cairn on this home: a damaged
+// stamp kept aside, projects (or a config dir it cannot read), history, accounts, conversation records, or
+// cairn's systemd units.
+func usedBefore(dirs xdg.Dirs) bool {
+	units, _ := filepath.Glob(filepath.Join(host.UserUnitDir(dirs), "cairn-*"))
+	// A config or projects dir that cannot be read (permission, I/O) may
+	// hold projects: it counts as used (Glob would hide the error).
+	for _, d := range []string{dirs.Config, filepath.Join(dirs.Config, "projects")} {
+		if _, err := os.ReadDir(d); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	return earlierState(dirs) == modules.BaselineV2 || len(units) > 0 ||
+		wsRoot.Exists(filepath.Join(dirs.State, modules.BaselineFile+".damaged")) || len(damagedStamps(dirs)) > 0 ||
+		wsRoot.Exists(filepath.Join(dirs.State, "agents", "conversations.jsonl"))
+}
+
+// stampFile is the upgrade stamp: where the home came from and, on a fresh
+// home, the tmux server chosen outside tmux.
+type stampFile struct {
+	From   string `json:"from"`
+	Socket string `json:"socket,omitempty"`
+}
+
+// readStamp reads the stamp (zero when missing or broken).
+func readStamp(dirs xdg.Dirs) stampFile {
+	var v stampFile
+	if b, err := os.ReadFile(filepath.Join(dirs.State, modules.BaselineFile)); err == nil {
+		_ = json.Unmarshal(b, &v)
+	}
+	return v
+}
+
+// attachHint prints how to attach to socket cairn after a command outside
+// tmux put sessions there (§9.2: "tmux -L cairn attach" printed).
+func attachHint(w io.Writer, socket string) {
+	if socket == cairnSocket && os.Getenv("TMUX") == "" {
+		_, _ = fmt.Fprintln(w, "attach with: tmux -L "+cairnSocket+" attach")
+	}
 }

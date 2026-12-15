@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/view"
 )
 
 // writeAgyConversation writes a synthetic agy conversation under the test
@@ -129,8 +130,34 @@ func TestAgentsResumeWithoutProject(t *testing.T) {
 	}
 	mustRun(t, "", "up")
 	mustRun(t, "", "agent", "open", c.ID, "--cwd", sub)
-	if got := onlyConv(t, dir); got.Project != "demo" || got.Cwd != sub {
-		t.Fatalf("not attached: %+v", got)
+	if got := onlyConv(t, dir); got.Project != "demo" || got.Cwd != sub || !got.ProjectManual {
+		t.Fatalf("not attached by hand: %+v", got)
+	}
+}
+
+// --cwd naming the conversation's own directory (what cairn ui passes
+// outside tmux) attaches it to the project holding it, but as found, not
+// by hand; a resume marks the conversation read (Needs you).
+func TestAgentsResumeOwnCwdNotManual(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	sub := filepath.Join(dir, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	putConv(t, dir, conv.Conversation{ID: conv.NewID(findT0, nil), Tool: "fake", NativeID: nativeUUID(9), Cwd: sub, LaunchArgv: []string{"fake"},
+		State: conv.StateStopped, StateSource: conv.SourceNative, CreatedAt: findT0, LastActivityAt: findT0})
+	c := onlyConv(t, dir)
+	mustRun(t, "", "up")
+	mustRun(t, "", "agent", "open", c.ID, "--cwd", sub)
+	if got := onlyConv(t, dir); got.Project != "demo" || got.ProjectManual {
+		t.Fatalf("own directory: %+v", got)
+	}
+	e, err := baseEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := view.ReadSeen(e.Root, e.Dirs)[c.ID]; !ok {
+		t.Fatal("the resume left no read mark")
 	}
 }
 

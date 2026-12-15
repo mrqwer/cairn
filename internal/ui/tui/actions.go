@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/ui/term"
@@ -26,6 +27,9 @@ type Runner interface {
 	Handoff(argv []string, tty *os.File) (int, error)
 	SignalHandoff(sig syscall.Signal) error
 	Exec(argv []string) error
+	// Output runs a read-only command and returns its output and exit
+	// code (the prompt an approve answers).
+	Output(ctx context.Context, argv []string, limit int64, timeout time.Duration) ([]byte, int, error)
 }
 
 // Terminal is what the event loop needs of the terminal (*term.Terminal;
@@ -48,8 +52,15 @@ type Terminal interface {
 type jobRef struct {
 	id     int
 	argv   []string
-	goQuit bool // a go-there in a popup: success ends the UI
-	picks  bool // it acts on the triage selection: success clears it
+	goQuit bool   // a go-there in a popup: success ends the UI
+	picks  bool   // it acts on the triage selection: success clears it
+	why    string // its last "cairn: …" line (why it refused)
+}
+
+// answers is a job answering a conversation from home (cairn agent
+// approve|deny|send): a failure says the CLI's reason, not an exit word.
+func (j *jobRef) answers() bool {
+	return len(j.argv) > 1 && j.argv[0] == "agent" && (j.argv[1] == "approve" || j.argv[1] == "deny" || j.argv[1] == "send")
 }
 
 // commandOf is the command line of argv as the footer shows it.
@@ -162,14 +173,23 @@ func (m *Model) JobEvent(ev run.JobEvent) bool {
 	}
 	if !ev.Done {
 		m.note(ev.Line) // sanitised and redacted by the runner
+		if strings.HasPrefix(ev.Line, "cairn:") {
+			m.job.why = ev.Line
+		}
 		return false
 	}
-	if ev.Code == run.ExitChanged && run.ExpectsRev(m.job.argv) {
+	switch {
+	case ev.Code != 0 && m.job.answers():
+		// Refused (exit 3: the prompt or state changed) or failed: why,
+		// and the screens reload (true below) to show where it stands.
+		m.note(run.ExitLine(ev.Code))
+		m.footer, m.warn = ui.SafeLine(cliReason([]byte(m.job.why), view.PromptGone)), true
+	case ev.Code == run.ExitChanged && run.ExpectsRev(m.job.argv):
 		// Changed elsewhere: nothing was written; the screens reload
 		// (true below) so the user reviews the new state and retries.
 		m.note(run.ChangedLine)
 		m.footer, m.warn = view.ChangedElsewhere, true
-	} else {
+	default:
 		m.note(run.ExitLine(ev.Code))
 	}
 	m.done = m.done || (m.job.goQuit && ev.Code == 0)

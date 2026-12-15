@@ -107,12 +107,16 @@ func isTerminal(f *os.File) bool {
 // wsRoot is the filesystem the workspace commands read and write.
 var wsRoot = fsx.Root{Dir: "/"}
 
-// socketName is --socket, else $CAIRN_TMUX_SOCKET, else "" (default server).
+// socketName is --socket, else $CAIRN_TMUX_SOCKET, else inside tmux ""
+// (the server this runs in: tmux reads $TMUX), else outsideTmuxSocket.
 func socketName(cmd *cobra.Command) string {
 	if s, _ := cmd.Flags().GetString("socket"); s != "" {
 		return s
 	}
-	return os.Getenv("CAIRN_TMUX_SOCKET")
+	if s := os.Getenv("CAIRN_TMUX_SOCKET"); s != "" || os.Getenv("TMUX") != "" {
+		return s
+	}
+	return outsideTmuxSocket()
 }
 
 // wsState is the loaded workspace configuration (view.Workspace).

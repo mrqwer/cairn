@@ -651,3 +651,90 @@ func TestFaultDamagedModulesBaseline(t *testing.T) {
 	}
 	contains(t, e.works(2, "doctor"), stamp+" is not a regular file")
 }
+
+// TestFaultDamagedStampKeepsTheDefaultServer (WP27 with WP7's first-run
+// socket): on an upgraded home with projects, a truncated, unreadable or
+// directory stamp must not move its sessions to socket cairn nor turn its
+// modules off. "The default server" here is an isolated one: a private
+// TMUX_TMPDIR and no $CAIRN_TMUX_SOCKET; it is only ever addressed by its
+// socket path.
+func TestFaultDamagedStampKeepsTheDefaultServer(t *testing.T) {
+	needTmux(t)
+	before, hadDefault := defaultSessions()
+	for _, damage := range []string{"truncated", "chmod000", "directory"} {
+		t.Run(damage, func(t *testing.T) {
+			if damage == "chmod000" && os.Geteuid() == 0 {
+				t.Skip("root reads anything")
+			}
+			e := faultEnv(t, toolPath(t, "tmux"))
+			tmp := t.TempDir()
+			sockDir := filepath.Join(tmp, "tmux-"+strconv.Itoa(os.Getuid()))
+			defSock, cairnSock := filepath.Join(sockDir, "default"), filepath.Join(sockDir, "cairn")
+			e.extra = append(e.extra, "TMUX_TMPDIR="+tmp, "CAIRN_TMUX_SOCKET=")
+			t.Cleanup(func() {
+				for _, s := range []string{defSock, cairnSock} {
+					_, _ = e.cmd("tmux", "-S", s, "kill-server")
+				}
+			})
+			e.works(0, "project", "add", "demo", "--root", e.root)
+			stamp := e.stateFile("modules-baseline.json")
+			writeFile(t, stamp, "{\"from\":\"v2\"}\n", 0o600)
+			ids := func() []string {
+				out, _ := e.run("doctor", "--json")
+				var keep []string
+				for _, m := range regexp.MustCompile(`"id": "([^"]+)"`).FindAllStringSubmatch(out, -1) {
+					if m[1] != "workspace.baseline" && m[1] != "workspace.storage" { // the rows saying what happened
+						keep = append(keep, m[1])
+					}
+				}
+				return keep
+			}
+			modulesOn := func() int {
+				out, _ := e.run("doctor", "--all")
+				return len(regexp.MustCompile(`(?m)^ok +module `).FindAllString(out, -1))
+			}
+			wantMods, wantIDs := modulesOn(), strings.Join(ids(), " ")
+			if wantMods == 0 {
+				t.Fatal("a v2 home shows no module: the fixture proves nothing")
+			}
+			switch damage {
+			case "truncated":
+				writeFile(t, stamp, "{\"from\":\"v2\"", 0o600)
+			case "chmod000":
+				if err := os.Chmod(stamp, 0); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(stamp, 0o600) })
+			case "directory":
+				if err := os.Remove(stamp); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(stamp, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out := e.works(0, "up")
+			if strings.Contains(out, "tmux -L cairn") {
+				t.Fatalf("up moved to socket cairn:\n%s", out)
+			}
+			if got, err := e.cmd("tmux", "-S", defSock, "list-sessions", "-F", "#{session_name}"); err != nil || !strings.Contains(got, "demo") {
+				t.Fatalf("demo is not on the default server: %v\n%s", err, got)
+			}
+			if _, err := e.cmd("tmux", "-S", cairnSock, "list-sessions"); err == nil {
+				t.Fatal("a server runs on socket cairn")
+			}
+			if got := modulesOn(); got != wantMods {
+				t.Fatalf("%d modules on, want %d", got, wantMods)
+			}
+			if got := strings.Join(ids(), " "); got != wantIDs {
+				t.Fatalf("doctor check set changed:\n%s\nwant\n%s", got, wantIDs)
+			}
+			if damage == "truncated" {
+				if b, _ := os.ReadFile(stamp); strings.Contains(string(b), "cairn") || !strings.Contains(string(b), `"from":"v2"`) {
+					t.Fatalf("stamp after recovery: %q", b)
+				}
+			}
+		})
+	}
+	assertDefaultUntouched(t, before, hadDefault)
+}

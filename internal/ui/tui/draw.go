@@ -285,7 +285,25 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 		put(b, x+gap, y, b.W-1, keys, m.th.muted)
 		return
 	case m.mode == modeConfirm && m.confirm != nil:
-		put(b, 1, y, b.W-1, clean(view.ConfirmAsk(*m.confirm, m.confirmObj)), warn)
+		// A long question (the command a prompt runs) wraps upwards over
+		// the body, to three lines; past that its middle gives way.
+		// The command starts a line of its own.
+		ask := view.ConfirmAsk
+		if !m.confirmAt.IsZero() {
+			ask = view.PromptAsk
+		}
+		ls := []string{clean(ask(*m.confirm, m.confirmObj))}
+		if cmd := clean(m.confirm.Command()); ui.Width(ls[0]) > b.W-2 && strings.HasSuffix(ls[0], "  "+cmd) {
+			ls = append(ui.Wrap(strings.TrimSuffix(ls[0], "  "+cmd), b.W-2), ui.Wrap(cmd, b.W-2)...)
+		}
+		if n := len(ls); n > 3 {
+			ls = []string{ls[0], ls[1] + " …", ls[n-1]}
+		}
+		for i, l := range ls {
+			row := y - len(ls) + 1 + i
+			b.Fill(0, row, b.W, 1, term.Style{})
+			put(b, 1, row, b.W-1, l, warn)
+		}
 		return
 	case m.prefix != 0:
 		put(b, 1, y, b.W-1, prefixHint(m.prefix), m.th.muted)

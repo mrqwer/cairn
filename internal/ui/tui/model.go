@@ -38,6 +38,9 @@ type Options struct {
 	// conversation's resume or start switches the client; the UI then
 	// ends once it succeeded, as Enter on a project does.
 	Popup bool
+	// NoTmux: the UI runs outside tmux, so Enter on a conversation ends
+	// it and runs the resume in this terminal (view.ResumeHereAction).
+	NoTmux bool
 	// Pick opens home in filter mode (cairn ui --pick, cairn open): typed
 	// letters filter until Esc.
 	Pick bool
@@ -82,6 +85,13 @@ type Effect struct {
 	Cancel   bool
 	StopQuit bool
 	Choices  bool
+	// Prompt asks the loop to read the permission prompt an approve or
+	// deny answers (its Preview, cairn agent approve|deny <id> --json),
+	// then hand it to SetPrompt with PromptSeq.
+	Prompt    *view.Action
+	PromptSeq int
+	// Seen marks a conversation read (Needs you) off the loop.
+	Seen string
 }
 
 // loadingAfter is how long a screen without data waits before it says it
@@ -164,9 +174,16 @@ type Model struct {
 	tailBusy   map[string]bool   // a check of the transcript is out
 	tailAt     time.Time         // when the selected transcript was last checked
 	confirmObj string            // what the y/N question names
-	goQuit     bool              // the next job is a go-there: a success ends the UI (Popup)
-	done       bool              // a go-there job succeeded: the loop ends
-	pal        []palEntry        // the palette's entries while it is open
+	confirmAt  time.Time         // when a prompt's y/N opened: keys typed ahead are dropped
+	promptSeq  int               // the latest prompt read asked for
+	promptConv string            // the conversation it reads
+	promptBusy map[string]bool   // conversations whose prompt read is out
+	seenID     string            // the conversation (id@At) the preview shows, since seenSince
+	seenSince  time.Time
+	seenDone   string     // the last one (id@At) marked read
+	goQuit     bool       // the next job is a go-there: a success ends the UI (Popup)
+	done       bool       // a go-there job succeeded: the loop ends
+	pal        []palEntry // the palette's entries while it is open
 	psel       int
 	confirm    *view.Action // the action y runs
 	toast      string
@@ -185,7 +202,7 @@ func New(src view.Source, o Options) *Model {
 	}
 	m := &Model{src: src, o: o, panes: map[view.ScreenID]*pane{}, log: run.NewLog(logSize), listH: 10, detH: 10,
 		expanded: map[string]bool{}, tails: map[string]*view.TailJSON{}, tailErr: map[string]string{},
-		tailStamp: map[string]string{}, tailBusy: map[string]bool{}, picked: map[string]view.HomeConv{}}
+		tailStamp: map[string]string{}, tailBusy: map[string]bool{}, promptBusy: map[string]bool{}, picked: map[string]view.HomeConv{}}
 	m.th = newTheme(o.Color)
 	m.cur = o.Start
 	if _, err := view.ParseScreen(string(m.cur)); err != nil || m.cur == "" {
@@ -286,14 +303,14 @@ func (m *Model) Poll() Effect {
 	}
 	// A preview whose transcript was never asked for (the list loaded
 	// under the cursor, no key moved it) asks now.
-	eff := Effect{Loads: append(m.tailCheck(), m.tailReq()...)}
+	eff := Effect{Loads: append(m.tailCheck(), m.tailReq()...), Seen: m.dwell()}
 	p := m.panes[view.ScreenHome]
 	if m.id() != view.ScreenHome || p.pending || p.s == nil || m.o.Now().Sub(m.extrasAt) < extrasEvery {
 		return eff
 	}
 	p.p.Fetch = true
 	e := m.reload(view.ScreenHome)
-	e.Loads = append(e.Loads, eff.Loads...)
+	e.Loads, e.Seen = append(e.Loads, eff.Loads...), eff.Seen
 	return e
 }
 
