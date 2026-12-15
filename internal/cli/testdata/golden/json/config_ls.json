@@ -1,0 +1,57 @@
+{
+  "columns": [
+    {
+      "key": "claude",
+      "tool": "claude",
+      "dir": "<TMP>/.claude"
+    },
+    {
+      "key": "codex",
+      "tool": "codex",
+      "dir": "<TMP>/.codex"
+    },
+    {
+      "key": "agy",
+      "tool": "agy",
+      "dir": "<TMP>/.gemini/config"
+    }
+  ],
+  "rows": [
+    {
+      "kind": "memory",
+      "id": "user",
+      "scope": "user",
+      "cells": {
+        "agy": {
+          "state": "✗"
+        },
+        "claude": {
+          "state": "✓",
+          "path": "<TMP>/.claude/CLAUDE.md"
+        },
+        "codex": {
+          "state": "✗"
+        }
+      }
+    },
+    {
+      "kind": "mcp",
+      "id": "fs",
+      "scope": "user",
+      "cells": {
+        "agy": {
+          "state": "✗"
+        },
+        "claude": {
+          "state": "✗"
+        },
+        "codex": {
+          "state": "✓",
+          "path": "<TMP>/.codex/config.toml",
+          "detail": "fs-mcp · stdio"
+        }
+      }
+    }
+  ],
+  "drift": []
+}

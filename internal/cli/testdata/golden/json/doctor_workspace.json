@@ -10,7 +10,7 @@
     "id": "workspace.config",
     "title": "Workspace config",
     "status": "CRIT",
-    "evidence": "<TMP>/config/cairn/projects/broken.toml: toml: array is incomplete",
+    "evidence": "<TMP>/config/cairn/projects/broken.toml: line 2: toml: array is incomplete",
     "fix": "fix the listed files, or cairn undo the last change"
   },
   {

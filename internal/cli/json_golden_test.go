@@ -292,6 +292,15 @@ func jsonCases() []jsonCase {
 		{name: "agent_find", args: []string{"agent", "find", "login", "--archived", "--json"}},
 		{name: "agent_import", args: []string{"agent", "import", "--dry-run", "--json"}},
 		{name: "agent_doctor", args: []string{"agent", "doctor", "--json"}},
+		{name: "agent_hooks_status", args: []string{"agent", "hooks", "status", "--json"}},
+		{name: "agent_hooks_install_plan", args: []string{"agent", "hooks", "install", "--tool", "claude", "--plan", "--json"}, setup: jsonHookSelf},
+		{name: "agent_hooks_uninstall_plan", args: []string{"agent", "hooks", "uninstall", "--tool", "claude", "--plan", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			jsonHookSelf(t, f)
+			mustRun(t, "", "agent", "hooks", "install", "--tool", "claude", "--yes")
+		}},
+		{name: "config_ls", args: []string{"config", "ls", "--json"}},
+		{name: "config_memory", args: []string{"config", "memory", "demo", "--json"}},
 		{name: "agent_profile_ls", args: []string{"agent", "profile", "ls", "--json"}},
 		{name: "agent_usage_by_project", args: []string{"agent", "usage", "--by", "project", "--json"}},
 		{name: "task_ls", args: []string{"task", "ls", "--json"}},
@@ -778,6 +787,20 @@ func TestJSONGoldenCoversEveryFlag(t *testing.T) {
 	if n == 0 {
 		t.Fatal("no --json flag found")
 	}
+}
+
+// jsonHookSelf makes the fixture's cairn a real executable in its home, so
+// the hook commands resolve (agent hooks install writes only a real path).
+func jsonHookSelf(t *testing.T, f *jsonFix) {
+	t.Helper()
+	self := filepath.Join(f.dir, "bin", "cairn")
+	writeFile(t, self, "#!/bin/sh\n")
+	if err := os.Chmod(self, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := exePath
+	t.Cleanup(func() { exePath = old })
+	exePath = func() (string, error) { return self, nil }
 }
 
 // jsonTrashItem puts one transcript in the trash with a fixed entry id.

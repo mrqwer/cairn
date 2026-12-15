@@ -129,15 +129,23 @@ func (s Store) load() ([]Conversation, error) {
 // loadRaw folds the file to the last record per id, in order of last write.
 // Unparseable lines (including a truncated trailing one) are skipped.
 func (s Store) loadRaw() ([]Conversation, error) {
+	recs, _, err := s.scan()
+	return recs, err
+}
+
+// scan is loadRaw plus the unparseable lines (a truncated tail left by a
+// crash, a damaged record), which compaction keeps in DamagedFile.
+func (s Store) scan() ([]Conversation, [][]byte, error) {
 	data, err := os.ReadFile(s.path(dataFile))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	last := map[string]int{}
 	var recs []Conversation
+	var damaged [][]byte
 	for _, line := range bytes.Split(data, []byte("\n")) {
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 {
@@ -145,6 +153,7 @@ func (s Store) loadRaw() ([]Conversation, error) {
 		}
 		var c Conversation
 		if json.Unmarshal(line, &c) != nil || c.ID == "" {
+			damaged = append(damaged, line)
 			continue
 		}
 		last[c.ID] = len(recs)
@@ -156,7 +165,26 @@ func (s Store) loadRaw() ([]Conversation, error) {
 			out = append(out, c)
 		}
 	}
-	return out, nil
+	return out, damaged, nil
+}
+
+// DamagedFile keeps the record lines compaction could not read, so a
+// damaged record is never dropped unseen (cairn doctor reports them).
+const DamagedFile = "conversations.damaged.jsonl"
+
+// Damaged counts the unreadable record lines: those still in the record
+// file and those compaction moved to DamagedFile (its path is returned).
+func (s Store) Damaged() (int, string, error) {
+	_, inData, err := s.scan()
+	if err != nil {
+		return 0, "", err
+	}
+	p := s.path(DamagedFile)
+	b, err := os.ReadFile(p)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return 0, p, err
+	}
+	return len(inData) + bytes.Count(b, []byte("\n")), p, nil
 }
 
 // appendLocked writes one record with a single write call. Caller holds the lock.
@@ -338,9 +366,14 @@ func (s Store) update(wait time.Duration, id string, fn func(*Conversation) erro
 func (s Store) Compact() error { return s.withLock(s.compactLocked) }
 
 func (s Store) compactLocked() error {
-	recs, err := s.loadRaw()
+	recs, damaged, err := s.scan()
 	if err != nil {
 		return err
+	}
+	if len(damaged) > 0 {
+		if err := s.keepDamaged(damaged); err != nil {
+			return err
+		}
 	}
 	var buf bytes.Buffer
 	for _, c := range recs {
@@ -355,6 +388,26 @@ func (s Store) compactLocked() error {
 		return err
 	}
 	return os.WriteFile(s.path(compactBase), []byte(strconv.Itoa(buf.Len())), 0o600)
+}
+
+// keepDamaged appends the unreadable lines to DamagedFile before a
+// compaction rewrites the record file without them.
+func (s Store) keepDamaged(lines [][]byte) error {
+	f, err := os.OpenFile(s.path(DamagedFile), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	for _, l := range lines {
+		if _, err := f.Write(append(l, '\n')); err != nil {
+			_ = f.Close()
+			return err
+		}
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"

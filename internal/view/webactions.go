@@ -168,6 +168,8 @@ func webAction(ctx context.Context, src Source, id string, p map[string]string) 
 		return webRun(switchAction(p["conv"]).WithFlag("--account=" + p["account"])), nil
 	case ActionAccountAdd, ActionAccountLogin, ActionAccountDefault:
 		return webRun(AccountAction(id, p["tool"], p["account"], p["project"])), nil
+	case ActionHooksInstall:
+		return HooksInstallAction(p["tool"], p["account"]), nil
 	case "history.undo":
 		ev := p["event"]
 		regrants, err := src.Regrants(ctx, []string{ev})
@@ -275,4 +277,20 @@ func AccountAction(id, tool, name, project string) Action {
 		argv = append(argv, "--project", project)
 	}
 	return Action{ID: ActionAccountDefault, Label: "Default account", Argv: argv, Mode: ModeRun, Web: ModeConfirm}
+}
+
+// ActionHooksInstall is the Harness screen's I: cairn's hooks in a tool's
+// own settings (spec §8.2).
+const ActionHooksInstall = "harness.install"
+
+// HooksInstallAction installs cairn's hooks for tool on account ("" or
+// main: the tool's own directory): the preview is the same command with
+// --plan, which prints the diff and writes nothing.
+func HooksInstallAction(tool, account string) Action {
+	argv := []string{"agent", "hooks", "install", "--tool", tool}
+	if account != "" && account != "main" {
+		argv = append(argv, "--account", account)
+	}
+	return Action{ID: ActionHooksInstall, Label: "Install hooks", Key: "I", Argv: argv, Mode: ModeRun, Web: ModeConfirm, Yes: true,
+		Preview: append(append([]string(nil), argv...), "--plan")}
 }

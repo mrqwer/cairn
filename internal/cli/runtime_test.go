@@ -16,6 +16,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/reconcile"
 	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/internal/workspace"
 )
 
 // mustRun runs cairn and fails the test on an error.
@@ -315,7 +316,8 @@ func TestStatusJSON(t *testing.T) {
 		}
 	}
 	want := fmt.Sprint(map[string]any{"id": "api", "session": "api", "running": true, "windows": 2.0,
-		"missing_windows": 1.0, "missing_panes": 0.0, "dead_panes": 1.0, "extra": 1.0, "problem": ""})
+		"missing_windows": 1.0, "missing_panes": 0.0, "dead_panes": 1.0, "extra": 1.0,
+		"problem": "pane api/code/1 exited (status 0), restart=never; fix: tmux respawn-pane -k -t %2, or set restart = \"always\" for it (cairn project edit api) and cairn sync restarts it"})
 	if got := fmt.Sprint(rows[0]); got != want {
 		t.Fatalf("api row = %s\nwant %s", got, want)
 	}
@@ -474,7 +476,7 @@ func TestPlanShowsMissingCwdNote(t *testing.T) {
 	renderPlan(&b, []reconcile.Op{
 		{Kind: reconcile.KindCreateSession, Project: "demo", Detail: "session demo: 1 windows, 2 panes"},
 		{Kind: reconcile.KindNoteMissingCwd, Project: "demo", Detail: "pane demo/main/2: cwd /home/u/gone does not exist"},
-	})
+	}, nil, 1)
 	if out := b.String(); !strings.Contains(out, "note-missing-cwd") || !strings.Contains(out, "/home/u/gone") {
 		t.Fatalf("plan output:\n%s", out)
 	}
@@ -514,4 +516,20 @@ func setAttachTTY(t *testing.T, v bool) {
 	old := attachTTY
 	attachTTY = func() bool { return v }
 	t.Cleanup(func() { attachTTY = old })
+}
+
+// TestPlanNamesSkippedFiles: a plan that skipped a broken project file
+// never says a bare "nothing to do".
+func TestPlanNamesSkippedFiles(t *testing.T) {
+	var b strings.Builder
+	renderPlan(&b, nil, []workspace.LoadError{{File: "/c/projects/broken.toml", Err: errors.New("line 2: x")}}, 3)
+	want := "nothing to do for 3 projects; skipped: /c/projects/broken.toml (fix: cairn project edit broken)\n"
+	if b.String() != want {
+		t.Fatalf("plan output %q, want %q", b.String(), want)
+	}
+	b.Reset()
+	renderPlan(&b, nil, []workspace.LoadError{{File: "/c/projects/broken.toml", Err: errors.New("x")}}, 0)
+	if !strings.HasPrefix(b.String(), "nothing to do: no project file could be read; skipped: ") {
+		t.Fatalf("every project broken: %q", b.String())
+	}
 }

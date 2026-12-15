@@ -288,3 +288,11 @@ key = "main"
 		t.Fatalf("account table missing:\n%s", out)
 	}
 }
+
+// TestDecodeSyntaxErrorNamesLine: a broken project file says on which line.
+func TestDecodeSyntaxErrorNamesLine(t *testing.T) {
+	_, err := workspace.Decode([]byte("id = \"a\"\ngarbage = [\n"))
+	if err == nil || !strings.HasPrefix(err.Error(), "line 2: ") {
+		t.Fatalf("err = %v", err)
+	}
+}

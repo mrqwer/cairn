@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -788,5 +789,20 @@ func TestConvLabelFallback(t *testing.T) {
 	}
 	if got := convLabel(conv.Conversation{Tool: "codex", ID: "01J", Name: "fix\x1blogin"}); strings.ContainsRune(got, 0x1b) {
 		t.Fatalf("label %q", got)
+	}
+}
+
+// TestAgentNewWithoutTmuxRecordsNothing: without tmux agent new fails
+// before writing a record (no conversation left "starting").
+func TestAgentNewWithoutTmuxRecordsNothing(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	old := newDriver
+	t.Cleanup(func() { newDriver = old })
+	newDriver = func(string) (wsDriver, error) { return nil, errNoTmux }
+	if _, _, err := runSplit(t, "agent", "new", "fake", "--project", "demo"); !errors.Is(err, errNoTmux) {
+		t.Fatalf("err = %v", err)
+	}
+	if cs, err := testStore(dir).List(conv.Filter{Archived: true}); err != nil || len(cs) != 0 {
+		t.Fatalf("records left: %+v %v", cs, err)
 	}
 }

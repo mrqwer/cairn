@@ -16,6 +16,9 @@ type Workspace struct {
 	Dirs     xdg.Dirs
 	Projects []workspace.Project
 	LoadErrs []workspace.LoadError
+	// Socket is the tmux server read ("" = the default one): fixes that
+	// name a tmux command use it.
+	Socket string
 }
 
 // LoadWorkspace loads every project file of e.Dirs. A broken file is
@@ -25,7 +28,7 @@ func LoadWorkspace(e Env) (*Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Workspace{Dirs: e.Dirs, Projects: ps, LoadErrs: lerrs}, nil
+	return &Workspace{Dirs: e.Dirs, Projects: ps, LoadErrs: lerrs, Socket: e.Socket}, nil
 }
 
 // Project returns the loaded project id.

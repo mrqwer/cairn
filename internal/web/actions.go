@@ -98,6 +98,8 @@ var Allowlist = map[string]ActionSpec{
 	view.ActionNote:   {ID: view.ActionNote, Params: []ParamSpec{{Name: "project", Kind: ParamProject}}},
 	view.ActionClean:  {ID: view.ActionClean, Params: []ParamSpec{{Name: "project", Kind: ParamProject, None: true, Optional: true}}},
 	view.ActionDoctor: {ID: view.ActionDoctor},
+	view.ActionHooksInstall: {ID: view.ActionHooksInstall, Params: []ParamSpec{{Name: "tool", Kind: ParamChoice, Choices: []string{"claude", "codex"}},
+		{Name: "account", Kind: ParamSlug, Optional: true}}},
 }
 
 // convsParam is the conversations a bulk action acts on.

@@ -203,9 +203,15 @@ func newUndoCmd() *cobra.Command {
 			out := cmd.OutOrStdout()
 			id := optionalArg(args)
 			if id == "" {
+				if err := newestDamaged(s); err != nil {
+					return err
+				}
 				all, err := s.List(0)
 				if err != nil {
 					return err
+				}
+				if d := view.DamagedStop(all); d != "" {
+					return fmt.Errorf("the next event to undo is damaged event %s, so nothing was undone; fix: cairn history lists the events, undo an older one by id: cairn undo <id>", d)
 				}
 				if id = view.LatestUndoable(all); id == "" {
 					_, _ = fmt.Fprintln(out, "nothing to undo")
@@ -297,8 +303,25 @@ func nextStep(kind string) string {
 	if strings.HasPrefix(kind, "config.") {
 		return "To apply the hub again: cairn config apply   (config only; tmux was not changed)"
 	}
+	if strings.HasPrefix(kind, "agents.hooks.") {
+		return "The tool's settings file is written; see: cairn agent hooks status"
+	}
 	if strings.HasPrefix(kind, "trash.") {
 		return "The transcript is back in cairn's trash: cairn system trash ls"
 	}
 	return "Run: cairn sync   (config only; tmux was not changed)"
+}
+
+// newestDamaged refuses a bare undo when the newest history line cannot be
+// read: undoing the newest readable event instead would undo an older one
+// than the user meant.
+func newestDamaged(s history.Store) error {
+	d, err := s.Damaged()
+	if err != nil {
+		return err
+	}
+	if !d.Newest {
+		return nil
+	}
+	return fmt.Errorf("the newest history event is damaged, so nothing was undone; fix: cairn history lists the events that remain, undo one of them by id: cairn undo <id> (cairn doctor reports the damaged lines)")
 }

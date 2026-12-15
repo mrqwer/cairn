@@ -121,11 +121,13 @@ func TestTornLineThenAppend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.ID != "000002" {
-		t.Fatalf("torn line must not count: id %s", e.ID)
+	// The torn line's id stays taken (WP27: a damaged id is never reused);
+	// the line is kept aside and marked by a damaged event.
+	if e.ID != "000003" {
+		t.Fatalf("torn line id reused: id %s", e.ID)
 	}
 	evs, _ := s.List(0)
-	if len(evs) != 2 || evs[0].Summary != "two" || evs[1].Summary != "one" {
+	if len(evs) != 3 || evs[0].Summary != "two" || evs[1].Kind != history.KindDamaged || evs[2].Summary != "one" {
 		t.Fatalf("list = %+v", evs)
 	}
 }
@@ -1318,5 +1320,118 @@ func TestNotifyOnEveryAppend(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "edit 000001,undo 000002,restore 000003" {
 		t.Fatalf("notified %q", got)
+	}
+}
+
+// TestDamagedNewestLine: a truncated newest line is reported, its id is
+// never reused, and the next write moves it aside, leaving a damaged event
+// that cannot be undone.
+func TestDamagedNewestLine(t *testing.T) {
+	s, root := newStore(t)
+	if _, err := s.Append("edit", "first", nil); err != nil {
+		t.Fatal(err)
+	}
+	e2, err := s.Append("edit", "second", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := read(t, root, s.Path)
+	// Truncate the second line in the middle (after its id).
+	cut := strings.Index(full, `"id":"000002"`) + len(`"id":"000002"`) + 5
+	write(t, root, s.Path, full[:cut])
+	d, err := s.Damaged()
+	if err != nil || len(d.Lines) != 1 || d.Lines[0] != 2 || !d.Newest {
+		t.Fatalf("damage %+v %v", d, err)
+	}
+	e3, err := s.Append("edit", "third", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e3.ID != "000003" {
+		t.Fatalf("the damaged id %s was reused: %s", e2.ID, e3.ID)
+	}
+	if kept := read(t, root, s.DamagedPath()); !strings.Contains(kept, `"id":"000002"`) {
+		t.Fatalf("damaged line not kept: %q", kept)
+	}
+	evs, err := s.List(0)
+	if err != nil || len(evs) != 3 || evs[1].Kind != history.KindDamaged || evs[1].ID != "000002" {
+		t.Fatalf("events %+v %v", evs, err)
+	}
+	if d, _ := s.Damaged(); len(d.Lines) != 0 || d.Marked != 1 || d.Newest {
+		t.Fatalf("after the move: %+v", d)
+	}
+	if _, err := s.Undo("000002"); !errors.Is(err, history.ErrDamaged) {
+		t.Fatalf("undo of a damaged event: %v", err)
+	}
+}
+
+// TestDamagedLineWithTakenID: a damaged line whose readable id a valid
+// event already has gets a fresh id on its damaged event, so ids stay unique.
+func TestDamagedLineWithTakenID(t *testing.T) {
+	s, root := newStore(t)
+	if _, err := s.Append("edit", "first", nil); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(root.Path(s.Path), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"id":"000001","ts":"2026-` + "\n")
+	_ = f.Close()
+	e, err := s.Append("edit", "second", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := s.List(0)
+	if err != nil || len(evs) != 3 {
+		t.Fatalf("events %+v %v", evs, err)
+	}
+	seen := map[string]bool{}
+	for _, ev := range evs {
+		if seen[ev.ID] {
+			t.Fatalf("duplicate id %s in %+v", ev.ID, evs)
+		}
+		seen[ev.ID] = true
+	}
+	if d := evs[1]; d.Kind != history.KindDamaged || d.ID != "000002" || !strings.Contains(d.Summary, "had id 000001") {
+		t.Fatalf("damaged event %+v", d)
+	}
+	if e.ID != "000003" {
+		t.Fatalf("next id %s", e.ID)
+	}
+}
+
+// TestRepairFailureStillAppends: when the damaged lines cannot be moved
+// aside the record is still written and the lines stay for the next write.
+func TestRepairFailureStillAppends(t *testing.T) {
+	s, root := newStore(t)
+	if _, err := s.Append("edit", "first", nil); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(root.Path(s.Path), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"id":"000002","ts":"2026-` + "\n")
+	_ = f.Close()
+	// A directory where the damaged file goes makes the move fail.
+	if err := os.Mkdir(root.Path(s.DamagedPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e, err := s.Append("edit", "second", nil)
+	if err != nil || e.ID != "000003" {
+		t.Fatalf("append %+v %v", e, err)
+	}
+	if d, _ := s.Damaged(); len(d.Lines) != 1 {
+		t.Fatalf("damage %+v", d)
+	}
+	if err := os.Remove(root.Path(s.DamagedPath())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Append("edit", "third", nil); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := s.Damaged(); len(d.Lines) != 0 || d.Marked != 1 {
+		t.Fatalf("after the retry %+v", d)
 	}
 }

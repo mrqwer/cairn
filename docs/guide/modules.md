@@ -40,7 +40,16 @@ A module is on when `[modules]` in `~/.config/cairn/cairn.toml` sets it `true`, 
 `~/.local/state/cairn/modules-baseline.json` once: `{"from":"v2"}` when cairn was used before (a
 `history.jsonl`, a project file or the accounts registry), else `{"from":"fresh"}`. With `v2`, an unset
 `host`, `hub`, `knowledge` or `nvim` stays on, as before ("kept from v2" in `cairn doctor --all`), so
-nothing you saw disappears; set it `false` to drop it. `cairn.toml` is never written for this.
+nothing you saw disappears; set it `false` to drop it. `cairn.toml` is never written for this. A stamp
+that cannot be read (no permission, a directory) is left as it is: the home is then judged from its files
+and `cairn doctor` names the file. A damaged one (it reads but does not parse) is recovered: the value its
+bytes still show (`"from":"v2"` survives a truncation), else `v2` when any sign of an earlier cairn exists
+(history, a project file, the accounts registry, `cairn.toml`, a `cairn-up`/`cairn-tmux`/`cairn-web` user
+unit) and `fresh` only when none does. It is rewritten, its bytes kept as
+`modules-baseline.json.damaged-<time>` (never overwritten), and `cairn doctor` says so until you delete
+those; an upgraded home keeps its modules. Its tmux server outside tmux: a stamp whose bytes still say
+`fresh`, on a home with no other sign of use, keeps cairn's own server; a `fresh` inferred from nothing,
+or beside an earlier damaged copy, keeps the default server.
 
 `host` is linux-only: on macOS it is off, and `cairn host …` / `cairn wip …` say so.
 

@@ -9,3 +9,4 @@ export { default as convs } from './conversations.js';
 export { default as project } from './project.js';
 export { default as accounts } from './accounts.js';
 export { default as history } from './history.js';
+export { default as harness } from './harness.js';
