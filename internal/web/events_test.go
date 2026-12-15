@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/events"
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/view/viewtest"
 	"github.com/mrqwer/cairn/internal/workspace"
@@ -697,5 +699,38 @@ func TestJSLiveRefresh(t *testing.T) {
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("cairn.js live refresh: %v\n%s", err, out)
+	}
+}
+
+// A change another cairn command announces on the bus reaches the stream
+// without waiting for a poll, with the bus's seq as the event's id.
+func TestSSEBusChange(t *testing.T) {
+	sh := newSSEHome(t)
+	if _, err := events.Bump(sh.h.Env.Dirs.Runtime, events.ChangeConv); err != nil { // the bus exists
+		t.Fatal(err)
+	}
+	l := startSSE(t, sh)
+	st := openEvents(t, l, "?screen=settings")
+	waitUntil(t, "the poller", func() bool { return sh.ticks.running(pollEvery) == 1 })
+	// Bump until the follower, started with the stream, has seen one.
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer close(stop)
+	wg.Go(func() {
+		for {
+			if _, err := events.Bump(sh.h.Env.Dirs.Runtime, events.ChangeSettings); err != nil {
+				t.Error(err)
+			}
+			select {
+			case <-stop:
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	})
+	got := st.next(t)
+	if !regexp.MustCompile(`^id: [1-9][0-9]*\nevent: changed\ndata: \["settings","config","home"\]\n\n$`).MatchString(got) {
+		t.Fatalf("message %q", got)
 	}
 }

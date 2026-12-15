@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/events"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/ui/tui"
@@ -347,4 +348,28 @@ func TestKnowledgePollKeepsStalePills(t *testing.T) {
 	if s := frame(m, 120, 40).Text(); strings.Contains(s, view.StaleAsOf(checked)) {
 		t.Fatalf("marker kept after r:\n%s", s)
 	}
+}
+
+// A change announced on the bus reloads its screen at once, even one the
+// 1 s poll never watches (Settings).
+func TestAppReloadsOnBus(t *testing.T) {
+	h := viewtest.NewHome(t)
+	var mu sync.Mutex
+	val := "first-value"
+	h.Env.Settings = func() ([]view.SettingJSON, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return []view.SettingJSON{{Key: "ui.theme", Value: val, Layer: "default"}}, nil
+	}
+	out, master, done := startApp(t, h.Source(), tui.Options{Start: view.ScreenSettings}, view.NewWatcher(h.Env, time.Now))
+	out.waitFor(t, "the settings", "first-value")
+	mu.Lock()
+	val = "second-value"
+	mu.Unlock()
+	if _, err := events.Bump(h.Env.Dirs.Runtime, events.ChangeSettings); err != nil {
+		t.Fatal(err)
+	}
+	out.waitFor(t, "the reloaded settings", "second-value")
+	_, _ = master.Write([]byte("qq"))
+	waitDone(t, done)
 }

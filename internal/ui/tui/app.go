@@ -126,7 +126,9 @@ type app struct {
 
 // Run is the TUI's event loop on t until the user quits, a terminating
 // signal arrives (the terminal is then already restored) or ctx ends. It
-// handles terminal events, polls w once a second (w nil: no polling) and
+// handles terminal events, polls w once a second (w nil: no polling),
+// reloads the screens a change on the bus touches as soon as it is
+// announced (view.WatchBus on w's runtime directory) and
 // runs screen loads in goroutines, one in flight per screen (a newer ask
 // waits for it), applying their results on the loop. The Now line's inputs
 // load independently. The first frame is drawn as soon as the start
@@ -167,6 +169,12 @@ func Run(ctx context.Context, t Terminal, m *Model, src view.Source, w *view.Wat
 	defer first.Stop()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	// A change another cairn command announced reloads its screens at
+	// once; the 1 s poll stays as the safety net.
+	var bus <-chan view.BusUpdate
+	if w != nil {
+		bus = w.Bus(ctx)
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -200,6 +208,14 @@ func Run(ctx context.Context, t Terminal, m *Model, src view.Source, w *view.Wat
 			a.ready = true
 		case <-a.loadingC:
 			a.loadingC = nil
+		case u, ok := <-bus:
+			if !ok {
+				bus = nil
+				continue
+			}
+			if a.framed {
+				a.changed(u.Screens)
+			}
 		case <-ticker.C:
 			a.tick()
 			_ = a.apply(a.m.Poll())

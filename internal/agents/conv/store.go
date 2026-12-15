@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/events"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"golang.org/x/sys/unix"
 )
@@ -149,6 +150,7 @@ func (s Store) loadRaw() ([]Conversation, error) {
 // read error is returned rather than skipping that guard. Creating the file
 // fsyncs the parent directory so the new entry survives a power loss.
 func (s Store) appendLocked(c Conversation) error {
+	events.Note(events.ChangeConv, c.ID)
 	b, err := json.Marshal(c)
 	if err != nil {
 		return err

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mrqwer/cairn/internal/events"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/workspace/layout"
@@ -89,6 +90,8 @@ func Apply(ctx context.Context, d Driver, ps []workspace.Project, ops []Op) []Re
 				}
 				states[op.Project] = a
 			}
+			// Even a failed op may have changed tmux part way.
+			events.Note(events.ChangeWindow, op.Project)
 			return a.do(ctx, op)
 		}()
 		var sk skipped
