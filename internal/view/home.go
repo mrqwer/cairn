@@ -64,6 +64,7 @@ type HomeConv struct {
 	Archived        bool
 	Task            string // the task it belongs to (its project follows the task)
 	Account         string // the account it runs on ("" is main)
+	Rev             string // its revision (conv.Rev), passed back by its actions
 }
 
 // HomeWindow is one window of a project: its key and whether it runs.
@@ -75,6 +76,7 @@ type HomeWindow struct {
 // HomeProject is one row of the home view.
 type HomeProject struct {
 	ID, Root    string
+	Rev         string // the project file's revision, passed back by its actions
 	Running     bool
 	Live, Total int
 	State       State
@@ -189,7 +191,7 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 			_, _, bound := BindingOf(w.WS, c.ID)
 			convs[c.Project] = append(convs[c.Project], HomeConv{ID: c.ID, Label: t.Label(c), Tool: ui.SafeLine(c.Tool), Project: ui.SafeLine(c.Project),
 				State: state, At: t.LastActive(c), Live: LiveState(state), Bound: bound, Accounts: t.AccountTools[c.Tool],
-				Title: t.Titles[c.ID].Title, Open: conv.Open(c), Important: conv.Important(c)})
+				Title: t.Titles[c.ID].Title, Open: conv.Open(c), Important: conv.Important(c), Rev: conv.Rev(c)})
 			switch state {
 			case conv.StateWaiting:
 				h.Waiting++
@@ -203,7 +205,7 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 			continue
 		}
 		s, running := sessions[p.ID]
-		hp := HomeProject{ID: ui.SafeLine(p.ID), Root: ui.SafeLine(p.Root), Running: running}
+		hp := HomeProject{ID: ui.SafeLine(p.ID), Root: ui.SafeLine(p.Root), Rev: p.Rev, Running: running}
 		live := map[string]bool{}
 		for _, win := range s.Windows {
 			// The window marker is "<project>/<window>"; the config's key

@@ -116,14 +116,14 @@ func driftOf(id string, ops []reconcile.Op) []reconcile.Op {
 // projectActions are the keys of a project row; known is false when tmux
 // could not be read (the plan is then unknown). Keep is offered only when
 // something was made by hand.
-func projectActions(id string, ops []reconcile.Op, known bool) []Action {
-	apply := applyAction(id, changesOf(id, ops), known)
+func projectActions(id, rev string, ops []reconcile.Op, known bool) []Action {
+	apply := withRev(applyAction(id, changesOf(id, ops), known), rev)
 	as := []Action{planAction(id), apply, openAction(id), editAction(id)}
 	if known && len(driftOf(id, ops)) > 0 {
 		if apply.Disabled == PlanEmpty {
 			as[1].Disabled = PlanNothingToApply
 		}
-		as = append(as, keepAction(id))
+		as = append(as, withRev(keepAction(id), rev))
 	}
 	return as
 }
@@ -175,7 +175,7 @@ func workspacesScreen(ctx context.Context, src Source, p Params) (Screen, error)
 		}
 		s.Rows = append(s.Rows, Row{ID: pr.ID,
 			Cells: []string{ui.SafeLine(pr.ID), ui.SafeLine(pr.Session), layoutWords(len(pr.Windows), paneCount(pr)), st.Word},
-			State: st, Sub: ui.SafeLine(pr.Root), Actions: projectActions(pr.ID, d.Ops, d.SnapErr == nil)})
+			State: st, Sub: ui.SafeLine(pr.Root), Actions: projectActions(pr.ID, pr.Rev, d.Ops, d.SnapErr == nil)})
 	}
 	for _, le := range ws.LoadErrs {
 		id := strings.TrimSuffix(filepath.Base(le.File), ".toml")
@@ -201,7 +201,7 @@ func workspacesScreen(ctx context.Context, src Source, p Params) (Screen, error)
 		}
 		drift.Rows = append(drift.Rows, Row{ID: pr.ID,
 			Cells:   []string{ui.SafeLine(pr.ID), ui.Plural(windows, "window", "windows") + ", " + ui.Plural(len(ops)-windows, "pane", "panes")},
-			Actions: []Action{keepAction(pr.ID), planAction(pr.ID)}})
+			Actions: []Action{withRev(keepAction(pr.ID), pr.Rev), planAction(pr.ID)}})
 	}
 	if len(drift.Rows) > 0 {
 		s.Panels = append(s.Panels, drift)
@@ -236,7 +236,7 @@ func projectDetail(ctx context.Context, src Source, d WorkspaceData, pr workspac
 	if d.SnapErr != nil {
 		st = State{WordUnknown, ToneIdle}
 	}
-	det := &Detail{Title: ui.SafeLine(pr.ID), Actions: projectActions(pr.ID, d.Ops, d.SnapErr == nil)}
+	det := &Detail{Title: ui.SafeLine(pr.ID), Actions: projectActions(pr.ID, pr.Rev, d.Ops, d.SnapErr == nil)}
 	det.Fields = []Field{{"State", st.Word}, {"Root", ui.SafeLine(pr.Root)}, {"Session", ui.SafeLine(pr.Session)}}
 	if len(pr.Dirs) > 0 {
 		det.Fields = append(det.Fields, Field{"Dirs", strings.Join(safeLines(pr.Dirs), ", ")})

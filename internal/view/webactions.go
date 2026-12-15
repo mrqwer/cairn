@@ -23,7 +23,61 @@ var ErrNotWebAction = errors.New("not an action cairn web runs")
 // mode (merge, pr or abandon). An undo that gives approvals back, or
 // whose regrants cannot be checked, comes back with WebDisabled set, as on
 // the History screen.
+//
+// p["rev"] holds the revisions the page showed (comma separated), one per
+// conversation of p["convs"] (or of p["conv"]), else the one of the file
+// the action writes (the project's, or cairn.toml for a default account
+// without a project). The action passes those of the items it changes
+// with --expect-rev (WithPageRevs); without p["rev"] it passes none (the
+// screen's own revisions are left out: they are not what the page saw).
 func WebAction(ctx context.Context, src Source, id string, p map[string]string) (Action, error) {
+	a, err := webAction(ctx, src, id, p)
+	if err != nil {
+		return a, err
+	}
+	return WithPageRevs(a, p)
+}
+
+// ErrRevCount is WebAction's answer for p["rev"] that does not pair up
+// with the conversations given.
+var ErrRevCount = errors.New("rev: want one revision per conversation, in the same order")
+
+// WithPageRevs is a with the revisions of p["rev"] (see WebAction) in
+// place of its own.
+func WithPageRevs(a Action, p map[string]string) (Action, error) {
+	a.Rev = nil
+	if p["rev"] == "" {
+		return a, nil
+	}
+	revs := strings.Split(p["rev"], ",")
+	ids := strings.Split(p["convs"], ",")
+	if p["convs"] == "" {
+		ids = []string{p["conv"]}
+	}
+	if ids[0] == "" { // a project's or cairn.toml's file
+		if len(revs) != 1 {
+			return a, ErrRevCount
+		}
+		a.Rev = revs
+		return a, nil
+	}
+	if len(revs) != len(ids) {
+		return a, ErrRevCount
+	}
+	byID := make(map[string]string, len(ids))
+	for i, id := range ids {
+		byID[id] = revs[i]
+	}
+	for _, w := range a.Argv {
+		if r, ok := byID[w]; ok {
+			a.Rev = append(a.Rev, r)
+			delete(byID, w)
+		}
+	}
+	return a, nil
+}
+
+func webAction(ctx context.Context, src Source, id string, p map[string]string) (Action, error) {
 	switch id {
 	case "ws.up":
 		return upAction(), nil

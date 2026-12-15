@@ -61,7 +61,7 @@ func TestNoViewBindsConflictingKey(t *testing.T) {
 	}
 	h, _ := view.Load(context.Background(), f, view.ScreenHome, view.Params{})
 	for _, p := range h.Home.Projects {
-		check("home "+p.ID, view.ProjectActions(p.ID, 1, true))
+		check("home "+p.ID, view.ProjectActions(p.ID, p.Rev, 1, true))
 		for _, c := range p.Convs {
 			check("home conversation "+c.ID, view.ConvActions(c))
 		}
@@ -107,7 +107,7 @@ func homeModel(t *testing.T) (*tui.Model, *clock) {
 func TestHomeEnterGoesThere(t *testing.T) {
 	m, c := homeModel(t)
 	e := keys(t, m, c, key(term.KeyEnter))
-	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"open", "api"}) || e.Run.Mode != view.ModeExec {
+	if e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"open", "api"}) || e.Run.Mode != view.ModeExec {
 		t.Fatalf("Enter on a project: %+v", e.Run)
 	}
 	// l expands into windows and conversations; Enter on one resumes it.
@@ -119,7 +119,7 @@ func TestHomeEnterGoesThere(t *testing.T) {
 	}
 	contains(t, frame(m, 120, 40), "the login form loops")
 	e = keys(t, m, c, key(term.KeyEnter))
-	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "open", "01C1"}) {
+	if e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"agent", "open", "01C1"}) {
 		t.Fatalf("Enter on a conversation: %+v", e.Run)
 	}
 	// h collapses back onto the project.
@@ -137,7 +137,7 @@ func TestHomeSlashFilters(t *testing.T) {
 	contains(t, b, "/we", "web")
 	lacks(t, b, "login")
 	e := keys(t, m, c, key(term.KeyEnter))
-	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"open", "web"}) {
+	if e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"open", "web"}) {
 		t.Fatalf("Enter after the filter: %+v", e.Run)
 	}
 	// Esc clears the filter and leaves filter mode, a second Esc closes.
@@ -160,7 +160,7 @@ func TestHomePickStartsInFilter(t *testing.T) {
 	run(t, m, c, m.Init())
 	keys(t, m, c, typed("we")...)
 	contains(t, frame(m, 120, 40), "/we")
-	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"open", "web"}) {
+	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"open", "web"}) {
 		t.Fatalf("Enter in the picker: %+v", e.Run)
 	}
 	m = tui.New(dataFake(), tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
@@ -177,7 +177,7 @@ func TestHomeVerbKeys(t *testing.T) {
 	for _, k := range []struct{ key, tool string }{{"nu", "claude"}, {"nc", "codex"}, {"ni", "agy"}} {
 		e := keys(t, m, c, typed(k.key)...)
 		want := []string{"agent", "new", k.tool, "--project=api", "--now"}
-		if e.Run == nil || !slices.Equal(e.Run.Argv, want) || e.Run.Mode != view.ModeRun {
+		if e.Run == nil || !slices.Equal(plain(e.Run.Argv), want) || e.Run.Mode != view.ModeRun {
 			t.Fatalf("%s: %+v, want %q", k.key, e.Run, want)
 		}
 	}
@@ -206,14 +206,14 @@ func TestHomeVerbKeys(t *testing.T) {
 	}
 	keys(t, m, c, typed("d")...)
 	e := keys(t, m, c, typed("y")...)
-	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "archive", "01C1"}) {
+	if e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"agent", "archive", "01C1"}) {
 		t.Fatalf("d y: %+v", e.Run)
 	}
 	keys(t, m, c, typed("r")...)
 	contains(t, frame(m, 120, 40), view.FormRename)
 	m.Key(term.Key{Code: term.KeyPaste, Paste: "-login fix"})
 	e = keys(t, m, c, key(term.KeyEnter))
-	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "name", "--", "01C1", "-login fix"}) {
+	if e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"agent", "name", "--", "01C1", "-login fix"}) {
 		t.Fatalf("rename: %+v", e.Run)
 	}
 	keys(t, m, c, typed("a")...)
@@ -376,7 +376,7 @@ func TestHomeGoThereInPopup(t *testing.T) {
 		run(t, m, c, m.Init())
 		keys(t, m, c, typed("ljjj")...)
 		e := keys(t, m, c, key(term.KeyEnter))
-		if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "open", "01C1"}) {
+		if e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"agent", "open", "01C1"}) {
 			t.Fatalf("Enter on a conversation: %+v", e.Run)
 		}
 		m.JobStarted(1, e.Run.Argv)
@@ -461,7 +461,7 @@ func TestHomePickRanks(t *testing.T) {
 	if s := selected(t, frame(m, 120, 40)); !strings.Contains(s, "binai") {
 		t.Fatalf("bi selects %q:\n%s", s, frame(m, 120, 40).Text())
 	}
-	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"open", "binai"}) {
+	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"open", "binai"}) {
 		t.Fatalf("bi Enter: %+v", e.Run)
 	}
 
@@ -473,7 +473,7 @@ func TestHomePickRanks(t *testing.T) {
 	if s := selected(t, b); !strings.Contains(s, "fix the salary") {
 		t.Fatalf("salary selects %q:\n%s", s, b.Text())
 	}
-	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "open", "01A1"}) {
+	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"agent", "open", "01A1"}) {
 		t.Fatalf("salary Enter: %+v", e.Run)
 	}
 

@@ -66,13 +66,19 @@ type Action struct {
 	Disabled       string
 	WebDisabled    string
 	Yes            bool
+	// Rev holds the revisions of the items the action changes, as the
+	// screen showed them (one per item, in argv order): RunArgv passes
+	// them with --expect-rev, so a change made elsewhere since is a
+	// conflict (exit 3), not a lost write (spec §5). Command, the line a
+	// UI shows, leaves them out.
+	Rev []string
 }
 
 // Command is the exact command line the action runs, as every surface
 // shows it.
 func (a Action) Command() string { return "cairn " + QuoteArgv(a.Argv) }
 
-// WebArgv is the argv the web runs after its confirmation: Argv, with
+// WebArgv is the argv the web runs after its confirmation: RunArgv, with
 // --yes when the command takes it (before a "--" that ends the flags). It
 // is nil when the web does not run the action (its mode is not confirm, or
 // it is disabled).
@@ -81,9 +87,35 @@ func (a Action) WebArgv() []string {
 		return nil
 	}
 	if !a.Yes {
-		return append([]string(nil), a.Argv...)
+		return a.RunArgv()
 	}
-	return beforeDashes(a.Argv, "--yes")
+	return beforeDashes(a.RunArgv(), "--yes")
+}
+
+// RunArgv is the argv a UI runs: Argv with --expect-rev=<Rev> (when it
+// has revisions) right after the command's first two words, or before
+// a "--" that comes sooner: before the ids and a mark's marker, which
+// come after the flags (agent mark takes no flag after its ids).
+func (a Action) RunArgv() []string {
+	argv := append([]string(nil), a.Argv...)
+	if len(a.Rev) == 0 {
+		return argv
+	}
+	at := min(2, len(argv))
+	if i := slices.Index(argv, "--"); i >= 0 && i < at {
+		at = i
+	}
+	return slices.Insert(argv, at, "--expect-rev="+strings.Join(a.Rev, ","))
+}
+
+// withRev is a with the revisions revs of its items; none when one is
+// unknown ("").
+func withRev(a Action, revs ...string) Action {
+	if len(revs) == 0 || slices.Contains(revs, "") {
+		return a
+	}
+	a.Rev = revs
+	return a
 }
 
 // beforeDashes is argv with flag added at the end, or before a "--" that

@@ -364,7 +364,7 @@ func (m *Model) homeActions() []view.Action {
 	if !ok {
 		return nil
 	}
-	return view.ProjectActions(hp.ID, hp.Changes, hp.State.Word != view.WordUnknown)
+	return view.ProjectActions(hp.ID, hp.Rev, hp.Changes, hp.State.Word != view.WordUnknown)
 }
 
 // homeToggle expands (open true) or collapses the selected project or

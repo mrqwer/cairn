@@ -25,6 +25,8 @@ type ProjectJSON struct {
 	Root    string `json:"root"`
 	// Dirs are the project's extra directories (omitted when none).
 	Dirs []string `json:"dirs,omitempty"`
+	// Rev is the project file's revision, for --expect-rev.
+	Rev string `json:"rev"`
 }
 
 // LiveSessions is the set of managed session keys running on e's tmux
@@ -66,7 +68,7 @@ func Projects(w *Workspace, live map[string]bool, known, all bool) []ProjectJSON
 				state = LiveRunning
 			}
 		}
-		out = append(out, ProjectJSON{ID: ui.SafeLine(p.ID), Status: ui.SafeLine(p.Status), Live: state, Windows: len(p.Windows), Root: ui.SafeLine(p.Root), Dirs: safeLines(p.Dirs)})
+		out = append(out, ProjectJSON{ID: ui.SafeLine(p.ID), Status: ui.SafeLine(p.Status), Live: state, Windows: len(p.Windows), Root: ui.SafeLine(p.Root), Dirs: safeLines(p.Dirs), Rev: p.Rev})
 	}
 	return out
 }

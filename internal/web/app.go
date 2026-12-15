@@ -115,6 +115,7 @@ type uiProject struct {
 	Convs   []string   `json:"convs"` // ids, most relevant first (the home's order)
 	Git     *uiGit     `json:"git,omitempty"`
 	Note    *uiNote    `json:"note,omitempty"`
+	Rev     string     `json:"rev"` // the project file's revision: an action passes it back as rev
 }
 
 type uiConv struct {
@@ -134,6 +135,7 @@ type uiConv struct {
 	Task      string `json:"task,omitempty"`
 	Accounts  bool   `json:"accounts"`
 	Account   string `json:"account,omitempty"`
+	Rev       string `json:"rev"` // its revision: an action passes it back as rev
 }
 
 type uiKey struct {
@@ -213,7 +215,7 @@ func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, hp := range h.Projects {
 			up := uiProject{ID: hp.ID, Root: hp.Root, Running: hp.Running, Live: hp.Live, Total: hp.Total,
-				State: uiTone{line(hp.State.Word), tone(hp.State.Tone)}, Changes: hp.Changes, Windows: []uiWindow{}, Convs: ids(hp.Convs)}
+				State: uiTone{line(hp.State.Word), tone(hp.State.Tone)}, Changes: hp.Changes, Windows: []uiWindow{}, Convs: ids(hp.Convs), Rev: hp.Rev}
 			for _, win := range hp.Windows {
 				up.Windows = append(up.Windows, uiWindow{win.Key, win.Live})
 			}
@@ -231,7 +233,7 @@ func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
 		g, t := view.ConvGlyph(c.State)
 		st.Convs = append(st.Convs, uiConv{ID: c.ID, Label: line(c.Label), Title: line(c.Title), Tool: c.Tool, Project: c.Project,
 			State: line(c.State), Glyph: g, Tone: tone(t), At: unixMs(c.At), Live: c.Live, Open: c.Open, Important: c.Important,
-			Archived: c.Archived, Task: line(c.Task), Accounts: c.Accounts, Account: line(c.Account)})
+			Archived: c.Archived, Task: line(c.Task), Accounts: c.Accounts, Account: line(c.Account), Rev: c.Rev})
 	}
 	writeJSON(w, http.StatusOK, st)
 }
