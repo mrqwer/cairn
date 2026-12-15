@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -177,10 +178,17 @@ func freshSocket(st stampFile, dirs xdg.Dirs) string {
 }
 
 // usedBefore reports any sign of an earlier cairn on this home: a damaged
-// stamp kept aside, projects, history, accounts, conversation records, or
+// stamp kept aside, projects (or a config dir it cannot read), history, accounts, conversation records, or
 // cairn's systemd units.
 func usedBefore(dirs xdg.Dirs) bool {
 	units, _ := filepath.Glob(filepath.Join(host.UserUnitDir(dirs), "cairn-*"))
+	// A config or projects dir that cannot be read (permission, I/O) may
+	// hold projects: it counts as used (Glob would hide the error).
+	for _, d := range []string{dirs.Config, filepath.Join(dirs.Config, "projects")} {
+		if _, err := os.ReadDir(d); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
 	return earlierState(dirs) == modules.BaselineV2 || len(units) > 0 ||
 		wsRoot.Exists(filepath.Join(dirs.State, modules.BaselineFile+".damaged")) ||
 		wsRoot.Exists(filepath.Join(dirs.State, "agents", "conversations.jsonl"))

@@ -14,8 +14,6 @@ import (
 // returns what the event loop must do. It never blocks and never reads
 // the source.
 func (m *Model) Key(k term.Key) Effect {
-	now := m.o.Now()
-	m.keyGap, m.keyAt = now.Sub(m.keyAt), now
 	e := m.key(k)
 	if id := m.dwell(); id != "" && e.Seen == "" {
 		e.Seen = id
@@ -739,26 +737,28 @@ func (m *Model) run(a view.Action) Effect {
 // confirmKey answers the y/N question: y runs the action, anything else
 // drops it.
 func (m *Model) confirmKey(k term.Key) Effect {
-	if !m.confirmAt.IsZero() && (m.o.Now().Sub(m.confirmAt) < typeahead ||
-		k.Code == term.KeyRune && (k.Rune == 'y' || k.Rune == 'Y') && m.keyGap < keyRepeat) {
-		return Effect{} // typed before the question was seen, or a held key repeating
+	prompt := !m.confirmAt.IsZero()
+	if prompt && m.o.Now().Sub(m.confirmAt) < typeahead {
+		return Effect{} // typed before the question was seen
 	}
 	a := m.confirm
 	m.confirm, m.mode, m.confirmAt = nil, modeNormal, time.Time{}
-	if a != nil && k.Code == term.KeyRune && (k.Rune == 'y' || k.Rune == 'Y') {
+	switch {
+	case a == nil || k.Code != term.KeyRune:
+	case prompt && k.Rune == 'Y': // only Shift+y answers a prompt: a held y never does
 		return m.runAction(*a)
+	case !prompt && (k.Rune == 'y' || k.Rune == 'Y'):
+		return m.runAction(*a)
+	}
+	if prompt {
+		m.footer, m.warn = view.PromptCancelled, false
 	}
 	return Effect{}
 }
 
-// typeahead is how long after a prompt's y/N opens keys are dropped, and
-// keyRepeat how close after the previous key a y counts as a held key
-// repeating: the answer needs a key pressed, alone, once the question is
-// on screen (a held y never approves).
-const (
-	typeahead = 400 * time.Millisecond
-	keyRepeat = 120 * time.Millisecond
-)
+// typeahead is how long after a prompt's y/N opens keys are dropped: the
+// answer needs a key pressed once the question is on screen.
+const typeahead = 400 * time.Millisecond
 
 // confirmObject is how the y/N question before a names what it acts on:
 // the selected conversation (label, tool, project) or project, or an

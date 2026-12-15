@@ -138,3 +138,34 @@ func TestOutsideTmuxSocketUsedHome(t *testing.T) {
 		t.Fatalf("fresh beside a damaged stamp: %q, want the default server", got)
 	}
 }
+
+// TestOutsideTmuxSocketUnreadableProjects: a projects dir that cannot be
+// read may hold projects: the first stamp records the default server.
+func TestOutsideTmuxSocketUnreadableProjects(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any directory")
+	}
+	dir, _ := wsTestEnv(t)
+	oldSet, oldSys := moduleSet, sysRoot
+	t.Cleanup(func() { moduleSet, sysRoot = oldSet, oldSys })
+	moduleSet, sysRoot = detectModules, fsx.Root{Dir: t.TempDir()}
+	projects := filepath.Join(dir, "config/cairn/projects")
+	if err := os.MkdirAll(projects, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projects, "api.toml"), []byte("id = \"api\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(projects, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(projects, 0o700) })
+	writeBaseline()
+	b, _ := os.ReadFile(filepath.Join(dir, "state/cairn", modules.BaselineFile))
+	if !strings.Contains(string(b), `"socket":"default"`) {
+		t.Fatalf("stamp over an unreadable projects dir: %s", b)
+	}
+	if got := firstRunSocket(); got != "" {
+		t.Fatalf("socket %q, want the default server", got)
+	}
+}

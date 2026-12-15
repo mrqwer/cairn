@@ -27,15 +27,15 @@ On a section row:
 - `Enter` goes there (`cairn agent open <id>`), `d` archives, and `n u` starts a conversation in
   that row's project.
 - On a permission prompt, `y` approves once and `!` denies. Each first reads the prompt with
-  `cairn agent approve|deny <id> --json`, then asks y/N, naming the command on screen and showing
+  `cairn agent approve|deny <id> --json`, then asks, naming the command on screen and showing
   the exact `cairn agent approve <id> --prompt <token>` it will run, wrapped over up to three
-  lines. The question needs a key pressed after it appears: keys typed in the first 400 ms are
-  ignored, and so is a `y` that follows another key within 120 ms (a held `y` repeating never
-  answers; release it and press again). While a prompt is being read, `y` again reads nothing
-  more. If you moved on while the prompt was read (another row, a filter, a form), nothing is
-  asked; press `y` again. If cairn cannot approve that tool's prompts, `y` says so and runs
-  nothing. If the prompt changed before the answer, cairn refuses (exit 3), the footer says why,
-  and home reloads.
+  lines. Only `Y` (Shift+y) confirms: "Y approve once · any other key cancels" (or "Y deny"). Any
+  other key, lowercase `y` and `Enter` included, cancels and says so, so a held `y` never answers.
+  Keys typed in the first 400 ms after the question appears are ignored. While a prompt is being
+  read, `y` again reads nothing more. If you moved on while the prompt was read (another row, a
+  filter, a form), nothing is asked; press `y` again. If cairn cannot approve that tool's prompts,
+  `y` says so and runs nothing. If the prompt changed before the answer, cairn refuses (exit 3),
+  the footer says why, and home reloads. Other questions in the UI still take `y`.
 - `R` asks for one line and runs `cairn agent send <id> -- '<text>'`. The reply text shows in the
   TUI's command log (`L`), as the command it ran; cairn's history keeps only its length.
 

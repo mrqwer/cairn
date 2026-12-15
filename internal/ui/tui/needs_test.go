@@ -136,10 +136,11 @@ func TestHomeAnswerKeys(t *testing.T) {
 	}
 	shown := `{"id":"01C4","tool":"claude","command":"go test ./...","fp":"3f9c","approve":["cairn","agent","approve","01C4","--prompt","3f9c"],"deny":["cairn","agent","deny","01C4","--prompt","3f9c"]}`
 	m.SetPrompt(e.PromptSeq, *e.Prompt, []byte(shown), 0, nil)
-	contains(t, frame(m, 120, 40), `Approve once "go test ./..." in "deploy" (claude · web)?  [y/N]`)
+	contains(t, frame(m, 120, 40), `Approve once "go test ./..." in "deploy" (claude · web)?`)
+	contains(t, frame(m, 120, 40), "Y approve once · any other key cancels")
 	contains(t, frame(m, 120, 40), `cairn agent approve 01C4 --prompt 3f9c`)
 	c.add(time.Second) // a key pressed once the question is on screen
-	e = keys(t, m, c, typed("y")...)
+	e = keys(t, m, c, typed("Y")...)
 	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "approve", "01C4", "--prompt", "3f9c"}) {
 		t.Fatalf("y y: %+v", e.Run)
 	}
@@ -149,7 +150,7 @@ func TestHomeAnswerKeys(t *testing.T) {
 	e = keys(t, m, c, typed("!")...)
 	m.SetPrompt(e.PromptSeq, *e.Prompt, []byte(`{"id":"01C4","command":"rm -rf x","deny":["cairn","agent","deny","01C4","--prompt","77aa"]}`), 0, nil)
 	c.add(time.Second)
-	if e = keys(t, m, c, typed("y")...); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "deny", "01C4", "--prompt", "77aa"}) {
+	if e = keys(t, m, c, typed("Y")...); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "deny", "01C4", "--prompt", "77aa"}) {
 		t.Fatalf("! y: %+v", e.Run)
 	}
 	m.JobStarted(2, e.Run.Argv)
@@ -166,7 +167,7 @@ func TestHomeAnswerKeys(t *testing.T) {
 	e = keys(t, m, c, typed("y")...)
 	m.SetPrompt(e.PromptSeq, *e.Prompt, []byte(`{"id":"01C4","approve":["cairn","agent","approve","01ZZ","--prompt","1"]}`), 0, nil)
 	c.add(time.Second)
-	if e = keys(t, m, c, typed("y")...); e.Run != nil {
+	if e = keys(t, m, c, typed("Y")...); e.Run != nil {
 		t.Fatalf("an argv for another conversation ran: %+v", e.Run)
 	}
 
@@ -247,7 +248,7 @@ func TestHomeLatePrompt(t *testing.T) {
 				t.Fatalf("a typed-ahead key ran %v", e.Run.Argv)
 			}
 		}
-		if strings.Contains(frame(m, 120, 40).Text(), "[y/N]") {
+		if strings.Contains(frame(m, 120, 40).Text(), "Y approve once") {
 			t.Fatalf("a late prompt asked:\n%s", frame(m, 120, 40).Text())
 		}
 	}
@@ -256,7 +257,7 @@ func TestHomeLatePrompt(t *testing.T) {
 		e := keys(t, m, c, typed("y")...) // deploy
 		keys(t, m, c, typed("jR")...)     // reply to login
 		m.SetPrompt(e.PromptSeq, *e.Prompt, shown, 0, nil)
-		noRun(t, m, c, typed("yes")...)
+		noRun(t, m, c, typed("Yes")...)
 		contains(t, frame(m, 120, 40), view.FormReply)
 	})
 	t.Run("filter", func(t *testing.T) {
@@ -264,7 +265,7 @@ func TestHomeLatePrompt(t *testing.T) {
 		e := keys(t, m, c, typed("y")...)
 		keys(t, m, c, typed("/")...)
 		m.SetPrompt(e.PromptSeq, *e.Prompt, shown, 0, nil)
-		noRun(t, m, c, typed("y")...)
+		noRun(t, m, c, typed("Y")...)
 	})
 	t.Run("moved cursor", func(t *testing.T) {
 		m, c := sectionsModel(t, false)
@@ -272,7 +273,7 @@ func TestHomeLatePrompt(t *testing.T) {
 		keys(t, m, c, typed("jj")...)
 		m.SetPrompt(e.PromptSeq, *e.Prompt, shown, 0, nil)
 		contains(t, frame(m, 120, 40), view.PromptMoved)
-		noRun(t, m, c, typed("y")...)
+		noRun(t, m, c, typed("Y")...)
 	})
 	t.Run("asked again while out", func(t *testing.T) {
 		m, c := sectionsModel(t, false)
@@ -281,14 +282,14 @@ func TestHomeLatePrompt(t *testing.T) {
 			t.Fatalf("a second read while one is out: %+v", again.Prompt)
 		}
 		m.SetPrompt(first.PromptSeq, *first.Prompt, shown, 0, nil)
-		contains(t, frame(m, 120, 40), "[y/N]")
+		contains(t, frame(m, 120, 40), "Y approve once · any other key cancels")
 	})
 	t.Run("typeahead", func(t *testing.T) {
 		m, c := sectionsModel(t, false)
 		e := keys(t, m, c, typed("y")...)
 		m.SetPrompt(e.PromptSeq, *e.Prompt, shown, 0, nil)
 		c.add(50 * time.Millisecond)
-		if e := keys(t, m, c, typed("y")...); e.Run != nil {
+		if e := keys(t, m, c, typed("Y")...); e.Run != nil {
 			t.Fatalf("a key 50ms after the question ran %v", e.Run.Argv)
 		}
 		contains(t, frame(m, 120, 40), `"rm -rf /important" in "deploy" (claude · web)`)
@@ -296,40 +297,76 @@ func TestHomeLatePrompt(t *testing.T) {
 		contains(t, narrow, `"rm -rf /important"`)
 		contains(t, narrow, "cairn agent approve 01C4 --prompt 3f9c")
 		c.add(400 * time.Millisecond)
-		if e := keys(t, m, c, typed("y")...); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "approve", "01C4", "--prompt", "3f9c"}) {
+		if e := keys(t, m, c, typed("Y")...); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "approve", "01C4", "--prompt", "3f9c"}) {
 			t.Fatalf("a fresh y: %+v", e.Run)
 		}
 	})
 }
 
-// TestHomeHeldY: a held y (repeats every 33 ms for a second) reads the
-// prompt once and approves nothing; released, a press then answers.
+// TestHomeHeldY: a held y (500 ms to the first repeat, then every 33 ms,
+// 2 s in all) approves nothing, whatever the prompt reads return in
+// between: only Y (Shift+y) answers, and it does.
 func TestHomeHeldY(t *testing.T) {
 	m, c := sectionsModel(t, false)
 	shown := []byte(`{"id":"01C4","command":"rm -rf /important","approve":["cairn","agent","approve","01C4","--prompt","3f9c"]}`)
-	reads, runs := 0, 0
-	var asked tui.Effect
-	for i := 0; i*33 < 1000; i++ {
+	asking := func() bool {
+		return strings.Contains(frame(m, 120, 40).Text(), "Y approve once · any other key cancels")
+	}
+	runs := 0
+	var out *tui.Effect // the read still out
+	var outAt time.Time
+	for at := time.Duration(0); at <= 2*time.Second; {
+		if out != nil && c.now().Sub(outAt) >= 80*time.Millisecond { // the read is back
+			m.SetPrompt(out.PromptSeq, *out.Prompt, shown, 0, nil)
+			out = nil
+		}
 		e := keys(t, m, c, typed("y")...)
 		if e.Prompt != nil {
-			reads++
-			asked = e
+			out, outAt = &e, c.now()
 		}
 		if e.Run != nil {
 			runs++
 		}
-		if i == 3 { // the read is back after ~100 ms
-			m.SetPrompt(asked.PromptSeq, *asked.Prompt, shown, 0, nil)
+		step := 33 * time.Millisecond
+		if at == 0 {
+			step = 500 * time.Millisecond
 		}
-		c.add(33 * time.Millisecond)
+		at += step
+		c.add(step)
+		if out != nil && c.now().Sub(outAt) >= 80*time.Millisecond {
+			m.SetPrompt(out.PromptSeq, *out.Prompt, shown, 0, nil)
+			out = nil
+		}
 	}
-	if reads != 1 || runs != 0 {
-		t.Fatalf("held y: %d reads, %d approvals; want 1 and 0", reads, runs)
+	if runs != 0 {
+		t.Fatalf("held y: %d approvals", runs)
 	}
-	contains(t, frame(m, 120, 40), "[y/N]")
-	c.add(300 * time.Millisecond) // released, then pressed
-	if e := keys(t, m, c, typed("y")...); e.Run == nil {
-		t.Fatal("a fresh y after the release did not answer")
+	// Released; the question asked (again if a y closed it), then Y.
+	c.add(time.Second)
+	if !asking() {
+		e := keys(t, m, c, typed("y")...)
+		if e.Prompt == nil {
+			t.Fatalf("no read on y:\n%s", frame(m, 120, 40).Text())
+		}
+		m.SetPrompt(e.PromptSeq, *e.Prompt, shown, 0, nil)
+		c.add(500 * time.Millisecond)
+	}
+	if e := keys(t, m, c, typed("Y")...); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "approve", "01C4", "--prompt", "3f9c"}) {
+		t.Fatalf("Y did not answer: %+v", e.Run)
+	}
+	// Any other key, Esc or n among them, cancels and says so.
+	for _, k := range []term.Key{key(term.KeyEsc), typed("n")[0], typed("y")[0], key(term.KeyEnter)} {
+		m.JobEvent(vrun.JobEvent{Job: 0, Done: true})
+		e := keys(t, m, c, typed("y")...)
+		if e.Prompt == nil {
+			continue // the approve job above is still running: no new read
+		}
+		m.SetPrompt(e.PromptSeq, *e.Prompt, shown, 0, nil)
+		c.add(500 * time.Millisecond)
+		if e := keys(t, m, c, k); e.Run != nil || e.Quit {
+			t.Fatalf("%+v answered: %+v", k, e)
+		}
+		contains(t, frame(m, 120, 40), view.PromptCancelled)
 	}
 }
 
@@ -340,7 +377,7 @@ func TestHomeAnswerRefused(t *testing.T) {
 	e := keys(t, m, c, typed("y")...)
 	m.SetPrompt(e.PromptSeq, *e.Prompt, []byte(`{"id":"01C4","command":"x","approve":["cairn","agent","approve","01C4","--prompt","3f9c"]}`), 0, nil)
 	c.add(time.Second)
-	e = keys(t, m, c, typed("y")...)
+	e = keys(t, m, c, typed("Y")...)
 	m.JobStarted(1, e.Run.Argv)
 	m.JobEvent(vrun.JobEvent{Job: 1, Line: "cairn: the prompt changed since it was read: press y again"})
 	if !m.JobEvent(vrun.JobEvent{Job: 1, Done: true, Code: 3}) {

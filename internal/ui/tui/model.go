@@ -178,9 +178,7 @@ type Model struct {
 	promptSeq  int               // the latest prompt read asked for
 	promptConv string            // the conversation it reads
 	promptBusy map[string]bool   // conversations whose prompt read is out
-	keyAt      time.Time         // the last key, and the gap before it
-	keyGap     time.Duration
-	seenID     string // the conversation (id@At) the preview shows, since seenSince
+	seenID     string            // the conversation (id@At) the preview shows, since seenSince
 	seenSince  time.Time
 	seenDone   string     // the last one (id@At) marked read
 	goQuit     bool       // the next job is a go-there: a success ends the UI (Popup)

@@ -20,7 +20,7 @@ var KeyMap = []KeyHelp{
 	{"r", "rename the conversation"},
 	{"a", "switch the conversation's account"},
 	{"d", "archive (asks y/N; cairn undo brings it back)"},
-	{"y / !", "approve a permission prompt once / deny it (asks y/N)"},
+	{"y / !", "approve a permission prompt once / deny it (Y confirms)"},
 	{"R", "reply one line to a conversation (cairn agent send)"},
 	{"Space", "triage: select a conversation (the keys below act on all selected)"},
 	{"x", "triage: clear the selection (also Esc when no filter is set)"},
@@ -218,6 +218,19 @@ func ConfirmAsk(a Action, object string) string {
 	}
 	return q + "?  [y/N]  " + a.Command()
 }
+
+// PromptAsk is the question before an approve or deny runs: only Y
+// (Shift+y) confirms, so a held y never answers.
+func PromptAsk(a Action, object string) string {
+	return a.Label + " " + object + "?  Y " + strings.ToLower(a.Label) + PromptKeys + "  " + a.Command()
+}
+
+// PromptKeys follows "Y <verb>" in PromptAsk; PromptCancelled is the
+// footer once another key closed it.
+const (
+	PromptKeys      = " · any other key cancels"
+	PromptCancelled = "cancelled: Y (Shift+y) answers"
+)
 
 // ConvObject is how a question names conversation c: its label in quotes,
 // then its tool and project ("unassigned" when it has none).

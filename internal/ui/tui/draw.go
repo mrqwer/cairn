@@ -288,9 +288,13 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 		// A long question (the command a prompt runs) wraps upwards over
 		// the body, to three lines; past that its middle gives way.
 		// The command starts a line of its own.
-		ls := []string{clean(view.ConfirmAsk(*m.confirm, m.confirmObj))}
-		if q, cmd, ok := strings.Cut(ls[0], "  [y/N]  "); ok && ui.Width(ls[0]) > b.W-2 {
-			ls = append(ui.Wrap(q+"  [y/N]", b.W-2), ui.Wrap(cmd, b.W-2)...)
+		ask := view.ConfirmAsk
+		if !m.confirmAt.IsZero() {
+			ask = view.PromptAsk
+		}
+		ls := []string{clean(ask(*m.confirm, m.confirmObj))}
+		if cmd := clean(m.confirm.Command()); ui.Width(ls[0]) > b.W-2 && strings.HasSuffix(ls[0], "  "+cmd) {
+			ls = append(ui.Wrap(strings.TrimSuffix(ls[0], "  "+cmd), b.W-2), ui.Wrap(cmd, b.W-2)...)
 		}
 		if n := len(ls); n > 3 {
 			ls = []string{ls[0], ls[1] + " …", ls[n-1]}

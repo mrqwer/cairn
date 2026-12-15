@@ -26,8 +26,9 @@ explicitly, inside tmux or not. A home that used cairn before v3 (its sessions a
 `cairn-up.service` are on the default server), or one with the host module on (its
 `cairn-tmux.service` starts the default server), keeps using the default server outside tmux.
 So does any home that shows earlier use when the choice is made: projects, history, accounts,
-conversation records, installed cairn units, or a damaged stamp kept aside
-(`modules-baseline.json.damaged`). Socket `cairn` is chosen only on a home never used before, and
+conversation records, installed cairn units, a damaged stamp kept aside
+(`modules-baseline.json.damaged`), or a config or projects directory it cannot read. Socket
+`cairn` is chosen only on a home never used before, and
 a recorded `"default"` never changes.
 
 ## After a reboot

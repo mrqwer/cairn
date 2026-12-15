@@ -14,7 +14,7 @@
  r                  rename the conversation                                                                             
  a                  switch the conversation's account                                                                   
  d                  archive (asks y/N; cairn undo brings it back)                                                       
- y / !              approve a permission prompt once / deny it (asks y/N)                                               
+ y / !              approve a permission prompt once / deny it (Y confirms)                                             
  R                  reply one line to a conversation (cairn agent send)                                                 
  Space              triage: select a conversation (the keys below act on all selected)                                  
  x                  triage: clear the selection (also Esc when no filter is set)                                        
