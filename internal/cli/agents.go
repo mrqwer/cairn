@@ -174,6 +174,8 @@ type agentsEnv struct {
 	store    conv.Store
 	adapters map[string]adapter.Adapter
 	lerrs    []adapter.LoadError
+	// editHeld: this command holds the conversation edit lock (lockEdit).
+	editHeld bool
 }
 
 func loadAgents() (*agentsEnv, error) {
@@ -301,26 +303,49 @@ func (f fileEdit) put(data []byte, exists bool) error {
 }
 
 // commitEdits writes the edits and records them as one history event. A
-// failed write rolls back the files already written.
+// failed write rolls back the files already written. It is a
+// compare-and-swap: holding the conversation store lock (which
+// UpdateCurated and SeedCurated hold too), it writes only when every file
+// is still as read (its before); else nothing is written and the command
+// exits 3 (changed elsewhere), so no change made meanwhile is lost.
 func commitEdits(dirs xdg.Dirs, kind, summary string, edits []fileEdit) error {
-	var done []fileEdit
-	var changes []history.FileChange
+	var todo []fileEdit
 	for _, f := range edits {
-		if f.beforeExists == f.afterExists && bytes.Equal(f.before, f.after) {
-			continue
+		if f.beforeExists != f.afterExists || !bytes.Equal(f.before, f.after) {
+			todo = append(todo, f)
 		}
-		if err := f.put(f.after, f.afterExists); err != nil {
-			for _, d := range done {
-				_ = d.put(d.before, d.beforeExists)
-			}
-			return fmt.Errorf("write %s: %w", f.path, err)
-		}
-		done = append(done, f)
-		changes = append(changes, history.FileChange{Path: f.path, Before: f.before, After: f.after,
-			BeforeExists: f.beforeExists, AfterExists: f.afterExists})
 	}
-	if len(changes) == 0 {
+	if len(todo) == 0 {
 		return nil
+	}
+	var changes []history.FileChange
+	err := agentStore(dirs).Locked(func() error {
+		for _, f := range todo {
+			now, err := wsRoot.ReadFile(f.path)
+			exists := err == nil
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			if exists != f.beforeExists || !bytes.Equal(now, f.before) {
+				return &ChangedError{What: ui.SafeLine(f.path) + " changed while this command ran; nothing was written, try again"}
+			}
+		}
+		var done []fileEdit
+		for _, f := range todo {
+			if err := f.put(f.after, f.afterExists); err != nil {
+				for _, d := range done {
+					_ = d.put(d.before, d.beforeExists)
+				}
+				return fmt.Errorf("write %s: %w", f.path, err)
+			}
+			done = append(done, f)
+			changes = append(changes, history.FileChange{Path: f.path, Before: f.before, After: f.after,
+				BeforeExists: f.beforeExists, AfterExists: f.afterExists})
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	if _, err := historyStore(dirs).Append(kind, summary, changes); err != nil {
 		return fmt.Errorf("changes written but not recorded in history: %w", err)
@@ -520,6 +545,11 @@ func (e *agentsEnv) unbind(cmd *cobra.Command, c conv.Conversation, curated func
 
 // unbindMany is unbind of several conversations as one history event.
 func (e *agentsEnv) unbindMany(cmd *cobra.Command, cs []conv.Conversation, curated func(*conv.Curated), kind, summary string, drv func() (wsDriver, error)) error {
+	relEdit, err := e.lockEdit() // until the overlays are written
+	if err != nil {
+		return err
+	}
+	defer relEdit()
 	unlock, err := lockApply(cmd)
 	if err != nil {
 		return err
@@ -567,6 +597,7 @@ func (e *agentsEnv) unbindMany(cmd *cobra.Command, cs []conv.Conversation, curat
 	if err := commitEdits(e.dirs, kind, summary, edits); err != nil {
 		return err
 	}
+	relEdit()
 	for _, c := range cs {
 		_, _ = e.store.Update(c.ID, func(r *conv.Conversation) error { r.Pane = ""; return nil })
 	}
@@ -1056,19 +1087,28 @@ func newAgentsResumeCmd() *cobra.Command {
 					}
 					// An overlay that holds a project (an import moved it)
 					// would hide the attach.
-					if b, ok, err := e.store.ReadCurated(c.ID); err == nil && ok {
-						var cu conv.Curated
-						if cu.Decode(b) == nil && cu.Project != nil {
+					if _, ok, err := e.store.ReadCurated(c.ID); err == nil && ok {
+						_ = e.store.UpdateCurated(c.ID, func(cu *conv.Curated) bool {
+							if cu.Project == nil {
+								return false
+							}
 							cu.Project = &p.ID
-							_ = e.store.WriteCurated(c.ID, cu)
-						}
+							return true
+						})
 					}
 				} else {
 					here = dir // this resume only; the record keeps its directory
 				}
 			}
 			var extra []fileEdit
+			relEdit := func() {}
 			if c.ArchivedAt != nil {
+				// Un-archiving writes the overlay: under the edit lock
+				// from its read to its write.
+				if relEdit, err = e.lockEdit(); err != nil {
+					return err
+				}
+				defer relEdit()
 				ce, err := e.curatedEdit(c.ID, func(cu *conv.Curated) { cu.ArchivedAt = nil })
 				if err != nil {
 					return err
@@ -1080,6 +1120,7 @@ func newAgentsResumeCmd() *cobra.Command {
 				if err := commitEdits(e.dirs, "agents.resume", summary, extra); err != nil {
 					return err
 				}
+				relEdit()
 				out := cmd.OutOrStdout()
 				where := "here"
 				if os.Getenv("TMUX") != "" {
@@ -1108,6 +1149,7 @@ func newAgentsResumeCmd() *cobra.Command {
 					return err
 				}
 			}
+			relEdit()
 			// Start at once unless the tool already runs in its pane.
 			if rel, err := e.notRunning(c); err == nil {
 				rel()
@@ -1351,6 +1393,7 @@ func newAgentsShowCmd() *cobra.Command {
 func newAgentsNameCmd() *cobra.Command {
 	var purpose string
 	var apply bool
+	var revs []string
 	cmd := &cobra.Command{
 		Use:   "name <id> [<name>]",
 		Short: "Name a conversation; without a name, suggest one from its first prompt",
@@ -1362,10 +1405,12 @@ func newAgentsNameCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := e.resolve(args[0])
+			cs, release, err := e.lockResolve(args[:1], revs)
 			if err != nil {
 				return err
 			}
+			defer release()
+			c := cs[0]
 			out := cmd.OutOrStdout()
 			name, setPurpose := "", cmd.Flags().Changed("purpose")
 			if len(args) == 2 {
@@ -1433,6 +1478,7 @@ func newAgentsNameCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&purpose, "purpose", "", "one-line purpose")
 	cmd.Flags().BoolVar(&apply, "apply", false, "apply the suggested name")
+	addExpectRev(cmd, &revs)
 	return cmd
 }
 
@@ -1469,6 +1515,11 @@ func newAgentsTagCmd() *cobra.Command {
 				ops = append(ops, o)
 			}
 			var tags []string
+			release, err := e.lockEdit()
+			if err != nil {
+				return err
+			}
+			defer release()
 			ce, err := e.curatedEdit(c.ID, func(cu *conv.Curated) {
 				for _, o := range ops {
 					i := -1

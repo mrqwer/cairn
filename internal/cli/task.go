@@ -279,9 +279,7 @@ func (e *agentsEnv) dropTaskConvs(id string) {
 		return
 	}
 	for _, c := range cs {
-		cu := conv.CuratedOf(c)
-		cu.Removed = true
-		_ = e.store.WriteCurated(c.ID, cu)
+		_ = e.store.UpdateCurated(c.ID, func(cu *conv.Curated) bool { cu.Removed = true; return true })
 	}
 }
 
@@ -863,6 +861,11 @@ func newTaskOpenCmd() *cobra.Command {
 					}
 				}
 				var extra []fileEdit
+				release, err := e.lockEdit() // from the overlay's read to its write
+				if err != nil {
+					return err
+				}
+				defer release()
 				if c.ArchivedAt != nil {
 					ce, err := e.curatedEdit(c.ID, func(cu *conv.Curated) { cu.ArchivedAt = nil })
 					if err != nil {
@@ -873,6 +876,7 @@ func newTaskOpenCmd() *cobra.Command {
 				if key, err = e.bindIn(cmd, c, t.Window(), windowName(t), extra, "task.open", "open task "+t.Slug); err != nil {
 					return err
 				}
+				release()
 				e.admitNew(cmd.OutOrStdout(), cmd.ErrOrStderr(), c)
 			}
 			return openTaskWindow(cmd, e, t, c, key, true)
@@ -986,9 +990,7 @@ func (e *agentsEnv) archiveTaskConvs(cs []conv.Conversation, out io.Writer) {
 		if c.ArchivedAt != nil {
 			continue
 		}
-		cu := conv.CuratedOf(c)
-		cu.ArchivedAt = &now
-		if e.store.WriteCurated(c.ID, cu) == nil {
+		if e.store.UpdateCurated(c.ID, func(cu *conv.Curated) bool { cu.ArchivedAt = &now; return true }) == nil {
 			n++
 		}
 	}

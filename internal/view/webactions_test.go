@@ -89,6 +89,16 @@ func TestWebActionHomeAndTriage(t *testing.T) {
 		{"agents.clean", map[string]string{}, []string{"agent", "clean", "--yes"}, []string{"agent", "clean"}},
 		{"agents.clean", map[string]string{"project": "none"}, []string{"agent", "clean", "--project=none", "--yes"}, []string{"agent", "clean", "--project=none"}},
 		{"doctor", nil, []string{"doctor"}, nil},
+		// The page's revisions (rev), of the items the command changes,
+		// right after the command's words (spec §5).
+		{"agents.name", map[string]string{"conv": "01C1", "name": "-login", "rev": "a1"}, []string{"agent", "name", "--expect-rev=a1", "--", "01C1", "-login"}, nil},
+		{"agents.mark.open", map[string]string{"convs": "01C1,01C2", "rev": "a1,a2"}, []string{"agent", "mark", "--expect-rev=a1,a2", "01C1", "01C2", "open"}, nil},
+		{"agents.archive", map[string]string{"convs": "01C1,01C3,01C2", "rev": "a1,a3,a2"}, []string{"agent", "archive", "--expect-rev=a1,a2", "01C1", "01C2"}, nil},
+		{"agents.move", map[string]string{"convs": "01C2", "project": "none", "rev": "a2"}, []string{"agent", "move", "--expect-rev=a2", "01C2", "--project=none"}, nil},
+		{"accounts.default", map[string]string{"tool": "claude", "account": "work", "rev": "f0"}, []string{"account", "default", "--expect-rev=f0", "claude", "work"}, nil},
+	}
+	if _, err := view.WebAction(context.Background(), src, "agents.mark.open", map[string]string{"convs": "01C1,01C2", "rev": "a1"}); !errors.Is(err, view.ErrRevCount) {
+		t.Errorf("one revision for two conversations: %v", err)
 	}
 	for _, c := range cases {
 		a, err := view.WebAction(context.Background(), src, c.id, c.p)

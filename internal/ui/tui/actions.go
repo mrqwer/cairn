@@ -138,7 +138,8 @@ func (m *Model) dispatch(a view.Action) Effect {
 		m.show(a.Command())
 		return Effect{}
 	}
-	a.Argv = append([]string(nil), a.Argv...)
+	// What runs passes the revisions the screen showed (--expect-rev).
+	a.Argv, a.Rev = a.RunArgv(), nil
 	// The selection goes once the command acting on it succeeded.
 	m.pickRun = m.triage() && len(m.picked) > 0 && a.ID != view.ActionResume
 	return Effect{Run: &a}
@@ -163,7 +164,14 @@ func (m *Model) JobEvent(ev run.JobEvent) bool {
 		m.note(ev.Line) // sanitised and redacted by the runner
 		return false
 	}
-	m.note(run.ExitLine(ev.Code))
+	if ev.Code == run.ExitChanged && run.ExpectsRev(m.job.argv) {
+		// Changed elsewhere: nothing was written; the screens reload
+		// (true below) so the user reviews the new state and retries.
+		m.note(run.ChangedLine)
+		m.footer, m.warn = view.ChangedElsewhere, true
+	} else {
+		m.note(run.ExitLine(ev.Code))
+	}
 	m.done = m.done || (m.job.goQuit && ev.Code == 0)
 	if m.job.picks && ev.Code == 0 {
 		clear(m.picked)

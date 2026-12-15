@@ -85,6 +85,9 @@ type Project struct {
 	Drift   string        `toml:"drift"`
 	Windows []Window      `toml:"windows"`
 	Agents  ProjectAgents `toml:"agents"`
+	// Rev is the revision of the file Load read it from (rev.Of of its
+	// content), which a UI passes back with --expect-rev; not in the file.
+	Rev string `toml:"-" json:"-"`
 }
 
 // ProjectAgents are the agent settings of a project ([agents]): the

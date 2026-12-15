@@ -18,14 +18,14 @@ func TestTriageKeys(t *testing.T) {
 	keys(t, m, c, typed("ga")...)
 	b := frame(m, 160, 40)
 	contains(t, b, "Triage", "project api", "login", "cache", "older")
-	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "open", "01C1"}) {
+	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"agent", "open", "01C1"}) {
 		t.Fatalf("Enter: %+v", e.Run)
 	}
 	keys(t, m, c, typed("  ")...) // login and cache
 	contains(t, frame(m, 160, 40), "✓")
 	contains(t, frame(m, 160, 40), "2 selected")
 	e := keys(t, m, c, typed("*")...)
-	if e.Run == nil || strings.Join(e.Run.Argv, " ") != "agent mark 01C1 01C3 important" {
+	if e.Run == nil || strings.Join(plain(e.Run.Argv), " ") != "agent mark 01C1 01C3 important" {
 		t.Fatalf("*: %+v", e.Run)
 	}
 	m.JobStarted(1, e.Run.Argv) // a failed run keeps the selection
@@ -38,14 +38,14 @@ func TestTriageKeys(t *testing.T) {
 	keys(t, m, c, typed("m")...) // on older, the selection was used
 	contains(t, frame(m, 160, 40), "move to project · web", "move to project · none")
 	e = keys(t, m, c, append(typed("web"), key(term.KeyEnter))...)
-	if e.Run == nil || strings.Join(e.Run.Argv, " ") != "agent move 01C0 --project=web" {
+	if e.Run == nil || strings.Join(plain(e.Run.Argv), " ") != "agent move 01C0 --project=web" {
 		t.Fatalf("m: %+v", e.Run)
 	}
 	if e := keys(t, m, c, typed("d")...); e.Run != nil {
 		t.Fatalf("d ran without asking: %+v", e.Run)
 	}
 	contains(t, frame(m, 160, 40), `"older" (codex · api)`)
-	if e := keys(t, m, c, typed("y")...); e.Run == nil || strings.Join(e.Run.Argv, " ") != "agent archive 01C0" {
+	if e := keys(t, m, c, typed("y")...); e.Run == nil || strings.Join(plain(e.Run.Argv), " ") != "agent archive 01C0" {
 		t.Fatalf("d y: %+v", e.Run)
 	}
 	if e := keys(t, m, c, typed("u")...); e.Run != nil || !strings.Contains(lines(frame(m, 160, 40))[39], view.NothingArchived) {

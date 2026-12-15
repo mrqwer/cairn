@@ -137,7 +137,7 @@ func convActions(d TasksData, c conv.Conversation, st State) []Action {
 	}
 	out := []Action{r}
 	if !convArchived(d, c) {
-		out = append(out, RenameAction(c.ID), archiveAction(c.ID))
+		out = append(out, withRev(RenameAction(c.ID), conv.Rev(c)), withRev(archiveAction(c.ID), conv.Rev(c)))
 	}
 	return out
 }
@@ -349,7 +349,7 @@ func conversationsTab(d TasksData, s Screen) Screen {
 		r := Row{ID: c.ID, Cells: []string{Safe(d.Label(c)), ui.SafeLine(tool), ui.SafeLine(c.Project), ui.SafeLine(tk), word},
 			State: st, Actions: convActions(d, c, pill[c.Task])}
 		if d.AccountTools[c.Tool] {
-			r.Actions = append(r.Actions, switchAction(c.ID))
+			r.Actions = append(r.Actions, withRev(switchAction(c.ID), conv.Rev(c)))
 		}
 		if c.Risk {
 			r.Pills = append(r.Pills, Pill{Label: RiskyMark, State: State{RiskyMark, ToneWarn}})

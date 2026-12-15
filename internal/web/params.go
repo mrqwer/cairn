@@ -14,6 +14,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/confighub"
 	"github.com/mrqwer/cairn/internal/knowledge"
+	"github.com/mrqwer/cairn/internal/rev"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/workspace"
@@ -48,6 +49,9 @@ const (
 	// ParamSlug is a tool or account name (view.CheckID); the command
 	// checks that it exists.
 	ParamSlug
+	// ParamRev is 1–maxConvs revisions (rev.Valid: lowercase hex),
+	// separated by commas: those the page showed (view.WebAction).
+	ParamRev
 )
 
 // maxConvs bounds the conversations one bulk action names.
@@ -216,6 +220,11 @@ func checkParam(ctx context.Context, ps ParamSpec, v string, src view.Source) (s
 	case ParamSlug:
 		if err := view.CheckID(v); err != nil {
 			return "", err
+		}
+	case ParamRev:
+		rs := strings.Split(v, ",")
+		if len(rs) > maxConvs || slices.ContainsFunc(rs, func(r string) bool { return !rev.Valid(r) }) {
+			return "", errors.New("want revisions (lowercase hex) separated by commas")
 		}
 	case ParamChoice:
 		if !slices.Contains(ps.Choices, v) {

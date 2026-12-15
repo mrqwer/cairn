@@ -1001,3 +1001,37 @@ func strconvQuote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+// TestRevParam: rev is lowercase hex revisions separated by commas, on
+// the actions that change an item; any other value is refused.
+func TestRevParam(t *testing.T) {
+	spec, _ := (&Server{d: Deps{Tools: testTools}}).specOf("ws.apply")
+	if !slices.ContainsFunc(spec.Params, func(p ParamSpec) bool { return p.Name == "rev" }) {
+		t.Fatal("ws.apply takes no rev")
+	}
+	src := dataFake()
+	for _, bad := range []string{"-x", "AB", "a,,b", "a b", "a/b"} {
+		q := url.Values{"project": {"api"}, "rev": {bad}}
+		if _, err := ValidateParams(t.Context(), spec, q, src); err == nil {
+			t.Errorf("rev %q accepted", bad)
+		}
+	}
+	q := url.Values{"project": {"api"}, "rev": {"0af3"}}
+	if p, err := ValidateParams(t.Context(), spec, q, src); err != nil || p["rev"] != "0af3" {
+		t.Fatalf("rev 0af3: %v %v", p, err)
+	}
+}
+
+// A job that exits 3 with --expect-rev says its item changed elsewhere;
+// another exit 3 keeps its usual word.
+func TestJobViewChangedElsewhere(t *testing.T) {
+	s := &Server{}
+	j := &run.Job{ID: 1, Argv: []string{"agent", "mark", "--expect-rev=a1", "01C1", "open"}, Done: true, Code: 3}
+	if jv := s.jobViewOf(j); jv.Word != view.WebJobChanged {
+		t.Fatalf("word %q", jv.Word)
+	}
+	j.Argv = []string{"config", "apply", "--exit-code"}
+	if jv := s.jobViewOf(j); jv.Word != run.ExitWord(3) {
+		t.Fatalf("word %q", jv.Word)
+	}
+}

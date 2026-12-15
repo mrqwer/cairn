@@ -153,6 +153,7 @@ func newProjectImportCmd() *cobra.Command {
 	cmd.Flags().StringVar(&release, "release", "", "remove the markers of this project from its live session (the config stays)")
 	cmd.Flags().BoolVar(&list, "list", false, "list the live sessions cairn does not manage")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "with --list: print the sessions as JSON")
+	addExpectRev(cmd, new([]string)) // with --keep: the project file's (read by captureDrift)
 	return cmd
 }
 

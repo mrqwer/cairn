@@ -153,6 +153,8 @@ type ConvJSON struct {
 	// no transcript is found.
 	Title      string     `json:"title,omitempty"`
 	LastActive *time.Time `json:"last_active,omitempty"`
+	// Rev is its revision (conv.Rev), for --expect-rev.
+	Rev string `json:"rev"`
 }
 
 // Conversations is agents ls --json: the records f selects ([] when none).
@@ -184,7 +186,7 @@ func Conversations(e Env, f conv.Filter) ([]ConvJSON, error) {
 		rows = append(rows, ConvJSON{ID: c.ID, Name: ui.SafeLine(c.Name), Purpose: ui.SafeLine(c.Purpose), Tool: ui.SafeLine(c.Tool), Account: ui.SafeLine(c.Account),
 			NativeID: ui.SafeLine(c.NativeID), Project: ui.SafeLine(c.Project), Task: c.Task, State: ui.SafeLine(c.State), Tags: tags,
 			Pane: ui.SafeLine(c.Pane), Profile: ui.SafeLine(c.Profile), Risk: c.Risk,
-			Archived: c.ArchivedAt != nil || c.State == conv.StateArchived, ForkedFrom: c.ForkedFrom, CreatedAt: c.CreatedAt, LastActivityAt: c.LastActivityAt})
+			Archived: c.ArchivedAt != nil || c.State == conv.StateArchived, ForkedFrom: c.ForkedFrom, CreatedAt: c.CreatedAt, LastActivityAt: c.LastActivityAt, Rev: conv.Rev(c)})
 		if ti, ok := titles[c.ID]; ok {
 			rows[len(rows)-1].Title, rows[len(rows)-1].LastActive = ti.Title, &ti.LastActive
 		}

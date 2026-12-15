@@ -172,6 +172,9 @@ func captureDrift(cmd *cobra.Command, drv wsDriver, snap tmux.Snapshot, s tmux.S
 	if warn != "" {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), warn)
 	}
+	if err := checkProjectRev(id, expectedRevs(cmd)); err != nil {
+		return err
+	}
 	if now, err := wsRoot.ReadFile(path); err != nil || string(now) != string(f.before) {
 		return fmt.Errorf("%s changed while the proposal was shown; nothing was written, run cairn project import %s --print again", path, id)
 	}

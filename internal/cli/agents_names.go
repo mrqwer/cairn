@@ -88,6 +88,11 @@ func (e *agentsEnv) importCurated(path, tool string, ws *wsState, all, dryRun bo
 		}
 	}
 	var edits []fileEdit
+	release, err := e.lockEdit() // from the overlays' read to their write
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
 	for _, id := range ids {
 		mv, move := moved[id]
 		if move {
@@ -127,19 +132,13 @@ func (e *agentsEnv) nameImported(id string) bool {
 // so undo restores it even after a later record update copied the new one
 // into the record.
 func (e *agentsEnv) pinProject(id, from string) error {
-	if err := e.store.SeedCurated(id); err != nil {
-		return err
-	}
-	b, _, err := e.store.ReadCurated(id)
-	if err != nil {
-		return err
-	}
-	var cu conv.Curated
-	if err := cu.Decode(b); err != nil || cu.Project != nil {
-		return err
-	}
-	cu.Project = &from
-	return e.store.WriteCurated(id, cu)
+	return e.store.UpdateCurated(id, func(cu *conv.Curated) bool {
+		if cu.Project != nil {
+			return false
+		}
+		cu.Project = &from
+		return true
+	})
 }
 
 // convPaths are the directories that make a conversation's cwd belong to

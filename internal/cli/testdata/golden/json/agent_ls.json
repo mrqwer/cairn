@@ -18,7 +18,8 @@
     "created_at": "2026-11-02T07:30:00Z",
     "last_activity_at": "2026-11-02T09:29:00Z",
     "title": "write the docs",
-    "last_active": "2026-11-02T09:30:00Z"
+    "last_active": "2026-11-02T09:30:00Z",
+    "rev": "b0227393e4532e79"
   },
   {
     "id": "01JW00000000000000000000W1",
@@ -37,6 +38,7 @@
     "created_at": "2026-11-02T08:30:00Z",
     "last_activity_at": "2026-11-02T09:30:00Z",
     "title": "fix the login flow",
-    "last_active": "2026-11-02T09:30:00Z"
+    "last_active": "2026-11-02T09:30:00Z",
+    "rev": "3191b21132bd969d"
   }
 ]
