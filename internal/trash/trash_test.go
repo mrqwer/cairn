@@ -266,3 +266,19 @@ func TestPutRestoreAcrossFilesystems(t *testing.T) {
 		t.Fatalf("restored %q", got)
 	}
 }
+
+// A symlink at the original path that points at the trashed copy must not
+// count as "already back": removing the copy would lose the bytes.
+func TestRestoreRefusesALinkToTheCopy(t *testing.T) {
+	dir, path, it := put(t, "keep me\n")
+	src := filepath.Join(dir, it.ID, it.File)
+	if err := os.Symlink(src, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Restore(dir, it.ID); !errors.Is(err, ErrExists) {
+		t.Fatalf("Restore = %v, want ErrExists", err)
+	}
+	if b, err := os.ReadFile(src); err != nil || string(b) != "keep me\n" {
+		t.Fatalf("trashed copy lost: %q %v", b, err)
+	}
+}

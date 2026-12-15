@@ -227,7 +227,13 @@ func Restore(dir, id string) (Item, error) {
 	}
 	entry := filepath.Join(dir, id)
 	src := filepath.Join(entry, it.File)
-	if _, err := os.Lstat(it.Path); err == nil {
+	if fi, err := os.Lstat(it.Path); err == nil {
+		// Only a regular file that is not the trashed copy itself (a hard or
+		// symbolic link to it) can be "already back"; anything else at the
+		// path is another file, and removing src would lose the bytes.
+		if sfi, serr := os.Stat(src); !fi.Mode().IsRegular() || (serr == nil && os.SameFile(fi, sfi)) {
+			return it, fmt.Errorf("%s: %w; both are kept, the trashed copy in %s", it.Path, ErrExists, entry)
+		}
 		at, herr := hashFile(it.Path)
 		copySum, cerr := hashFile(src)
 		switch {
