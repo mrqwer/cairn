@@ -42,10 +42,10 @@ var (
 // TestAppCSSPalette: app.css holds no colour literal but the palette's
 // tokens (the hex once, in its token's declaration, in the dark or the
 // light block), no rgb()/hsl()/named colour, and uses no var() it does not
-// define (or app.js does not set).
+// define (or the app's modules do not set).
 func TestAppCSSPalette(t *testing.T) {
 	css := string(mustStatic("app.css"))
-	for _, bad := range paletteOffenders(css, string(mustStatic("app.js"))) {
+	for _, bad := range paletteOffenders(css, appJS(t)) {
 		t.Error(bad)
 	}
 	for _, theme := range appPalette {

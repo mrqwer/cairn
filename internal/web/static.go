@@ -5,14 +5,18 @@ import (
 	"embed"
 	"encoding/hex"
 	"io/fs"
+	"maps"
 	"net/http"
 	"path"
+	"regexp"
+	"slices"
 	"strings"
 )
 
 // staticFS is the dashboard's design system: cairn.css, cairn.js and the
-// cairn mark. Everything served from it is in the binary; nothing comes
-// from another origin.
+// cairn mark; and the app: app.css, app.js and its modules in js/.
+// Everything served from it is in the binary; nothing comes from another
+// origin.
 //
 //go:embed static
 var staticFS embed.FS
@@ -38,21 +42,68 @@ var staticTypes = map[string]string{
 }
 
 func init() {
-	ents, err := fs.ReadDir(staticFS, "static")
+	files := map[string][]byte{}
+	err := fs.WalkDir(staticFS, "static", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(staticFS, p)
+		files[strings.TrimPrefix(p, "static/")] = b
+		return err
+	})
 	if err != nil {
 		panic(err)
 	}
-	for _, e := range ents {
-		b, err := fs.ReadFile(staticFS, "static/"+e.Name())
-		if err != nil {
-			panic(err)
+	// The app's ES modules import each other by name, cycles included: one
+	// hash over all of them names every module, so a change to any one
+	// renames its importers too and no cached module imports a stale one.
+	mods := sha256.New()
+	names := slices.Sorted(maps.Keys(files))
+	for _, n := range names {
+		if isModule(n) {
+			mods.Write([]byte(n + "\x00"))
+			mods.Write(files[n])
+			mods.Write([]byte{0})
 		}
-		ext := path.Ext(e.Name())
-		sum := sha256.Sum256(b)
-		hashed := strings.TrimSuffix(e.Name(), ext) + "." + hex.EncodeToString(sum[:])[:10] + ext
-		staticByHash[hashed] = staticFile{body: b, ctype: staticTypes[ext]}
-		staticPaths[e.Name()] = "/static/" + hashed
 	}
+	modSum := hex.EncodeToString(mods.Sum(nil))[:10]
+	for _, n := range names {
+		sum := sha256.Sum256(files[n])
+		h := hex.EncodeToString(sum[:])[:10]
+		if isModule(n) {
+			h = modSum
+		}
+		ext := path.Ext(n)
+		staticPaths[n] = "/static/" + strings.TrimSuffix(n, ext) + "." + h + ext
+	}
+	for _, n := range names {
+		b := files[n]
+		if isModule(n) {
+			b = linkModule(n, b)
+		}
+		staticByHash[strings.TrimPrefix(staticPaths[n], "/static/")] = staticFile{body: b, ctype: staticTypes[path.Ext(n)]}
+	}
+}
+
+// isModule reports whether embedded file name is one of the app's ES
+// modules: app.js and js/*.js.
+func isModule(name string) bool { return name == "app.js" || strings.HasPrefix(name, "js/") }
+
+// importRE is a module's relative import: from './x.js' or from './js/x.js'.
+var importRE = regexp.MustCompile(`(\b(?:from|import) ')(\./[a-z/]+\.js)'`)
+
+// linkModule points the relative imports of module name at the served
+// (content-hashed) paths; an import of a file that is not embedded panics.
+func linkModule(name string, b []byte) []byte {
+	return importRE.ReplaceAllFunc(b, func(m []byte) []byte {
+		sub := importRE.FindSubmatch(m)
+		target := path.Join(path.Dir(name), string(sub[2]))
+		p, ok := staticPaths[target]
+		if !ok {
+			panic("static: " + name + " imports " + target + ", which is not embedded")
+		}
+		return []byte(string(sub[1]) + p + "'")
+	})
 }
 
 // StaticPath is the served path of embedded file name:
@@ -60,13 +111,21 @@ func init() {
 // that is not embedded.
 func StaticPath(name string) string { return staticPaths[name] }
 
+// staticJSPattern is the route of the app's modules.
+const staticJSPattern = "GET /static/js/{name}"
+
 // staticCache is Cache-Control of a content-hashed file: its name changes
 // with its bytes, so it never needs to be asked for again.
 const staticCache = "public, max-age=31536000, immutable"
 
 // static serves a content-hashed embedded file; any other name is 404.
+// The app's modules are under /static/js/.
 func (s *Server) static(w http.ResponseWriter, r *http.Request) {
-	f, ok := staticByHash[r.PathValue("name")]
+	name := r.PathValue("name")
+	if r.Pattern == staticJSPattern {
+		name = "js/" + name
+	}
+	f, ok := staticByHash[name]
 	if !ok {
 		notFound(w)
 		return

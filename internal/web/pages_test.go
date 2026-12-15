@@ -370,11 +370,12 @@ func TestNoExternalURLs(t *testing.T) {
 }
 
 func TestStaticBudget60KiB(t *testing.T) {
-	// The classic pages' files keep their 60 KiB; the app (app.js,
-	// app.css) has its own 192 KiB. Neither may parse markup from data.
+	// The classic pages' files keep their 60 KiB; the app (app.css,
+	// app.js and its modules in js/) has its own 192 KiB. Neither may parse
+	// markup from data.
 	total, app := 0, 0
 	for name, f := range staticByHash {
-		if strings.HasPrefix(name, "app.") {
+		if strings.HasPrefix(name, "app.") || strings.HasPrefix(name, "js/") {
 			app += len(f.body)
 		} else {
 			total += len(f.body)
@@ -383,15 +384,15 @@ func TestStaticBudget60KiB(t *testing.T) {
 			t.Errorf("%s: no content type", name)
 		}
 	}
-	// 192 KiB until a later work package splits app.js into modules.
-	if total > 60<<10 || app > 192<<10 || len(staticByHash) != 5 {
+	// cairn.css, cairn.js, cairn.svg, app.css and the modules.
+	if total > 60<<10 || app > 192<<10 || len(staticByHash) != 4+len(appModules(t)) {
 		t.Fatalf("static: %d files, %d bytes (budget 60 KiB), app %d bytes (budget 192 KiB)", len(staticByHash), total, app)
 	}
 	js := string(mustStatic("cairn.js"))
 	if n := strings.Count(js, "\n"); n > 400 {
 		t.Errorf("cairn.js has %d lines (at most 400)", n)
 	}
-	for _, f := range []string{"cairn.js", "app.js"} {
+	for _, f := range append([]string{"cairn.js"}, appModules(t)...) {
 		src := strings.ReplaceAll(string(mustStatic(f)), "const SVGNS = 'http://www.w3.org/2000/svg';", "")
 		for _, bad := range []string{"eval(", "Function(", "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "setAttribute('on",
 			"http://", "https://"} {
@@ -413,6 +414,68 @@ func TestStaticBudget60KiB(t *testing.T) {
 	}
 	if p := StaticPath("cairn.css"); !regexp.MustCompile(`^/static/cairn\.[0-9a-f]{10}\.css$`).MatchString(p) {
 		t.Errorf("StaticPath: %q", p)
+	}
+}
+
+// appModules are the app's ES modules: app.js, then js/*.js.
+func appModules(t *testing.T) []string {
+	t.Helper()
+	ents, err := fs.ReadDir(staticFS, "static/js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := []string{"app.js"}
+	for _, e := range ents {
+		out = append(out, "js/"+e.Name())
+	}
+	return out
+}
+
+// appJS is the source of every app module.
+func appJS(t *testing.T) string {
+	var b strings.Builder
+	for _, f := range appModules(t) {
+		b.Write(mustStatic(f))
+	}
+	return b.String()
+}
+
+// TestAppModulesLinked: app.js and its modules are served under one
+// content hash with every relative import pointed at a served module, and
+// every module is reached from app.js.
+func TestAppModulesLinked(t *testing.T) {
+	l := start(t, Options{}, nil)
+	served := regexp.MustCompile(`\b(?:from|import) '(/static/js/[a-z]+\.[0-9a-f]{10}\.js)'`)
+	reached, todo := map[string]bool{}, []string{StaticPath("app.js")}
+	for len(todo) > 0 {
+		p := todo[0]
+		todo = todo[1:]
+		if reached[p] {
+			continue
+		}
+		reached[p] = true
+		resp, body := l.get(t, p)
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/javascript; charset=utf-8" ||
+			resp.Header.Get("Cache-Control") != staticCache {
+			t.Fatalf("%s: %d %v", p, resp.StatusCode, resp.Header)
+		}
+		if strings.Contains(body, " from './") || strings.Contains(body, "import './") {
+			t.Errorf("%s keeps a relative import", p)
+		}
+		for _, m := range served.FindAllStringSubmatch(body, -1) {
+			todo = append(todo, m[1])
+		}
+	}
+	hash := regexp.MustCompile(`\.[0-9a-f]{10}\.js$`).FindString(StaticPath("app.js"))
+	for _, f := range appModules(t) {
+		if p := StaticPath(f); !reached[p] || !strings.HasSuffix(p, hash) {
+			t.Errorf("%s: served as %q, reached from app.js %v", f, p, reached[p])
+		}
+	}
+	for _, p := range []string{"/static/js/core.js", "/static/js/" + strings.TrimPrefix(StaticPath("cairn.css"), "/static/")} {
+		if resp, _ := l.get(t, p); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: %d", p, resp.StatusCode)
+		}
 	}
 }
 
