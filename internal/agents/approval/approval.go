@@ -38,7 +38,7 @@ type Prompt struct {
 	// Block is the matched prompt, normalized (see Normalize).
 	Block string `json:"-"`
 	// Command is the command or path the prompt asks about ("" when no
-	// command_regex matched), redacted.
+	// command_regex matched), redacted, its lines joined with " · ".
 	Command string `json:"command"`
 	// FP is the fingerprint of Block, passed back as --prompt.
 	FP string `json:"fp"`
@@ -113,7 +113,7 @@ func Find(ap adapter.Approval, capture string) (Prompt, bool) {
 		}
 		if m := r.FindStringSubmatch(block); m != nil {
 			p.raw = strings.TrimSpace(m[r.SubexpIndex("cmd")])
-			p.Command = index.Redact(p.raw)
+			p.Command = index.Redact(oneLine(p.raw))
 			break
 		}
 	}
@@ -121,6 +121,18 @@ func Find(ap adapter.Approval, capture string) (Prompt, bool) {
 		p.Option, _ = OptionLabel(block, ap.ApproveKeys[0])
 	}
 	return p, true
+}
+
+// oneLine joins the non-empty lines of s with " · " (a wrapped command and
+// its description, shown on one line).
+func oneLine(s string) string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, " · ")
 }
 
 // OptionLabel is the label of numbered option digit in a prompt block

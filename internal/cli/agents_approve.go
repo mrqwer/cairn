@@ -15,11 +15,13 @@ import (
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/internal/view/run"
 )
 
 // exitChanged is the exit status of an approve, deny or send refused
-// because the pane no longer shows what the user saw (spec §8.1).
-const exitChanged = 3
+// because the pane no longer shows what the user saw (spec §8.1): the
+// same 3 as a stale --expect-rev.
+const exitChanged = run.ExitChanged
 
 // History kinds of answers sent to a pane: recorded, never undone.
 const (
@@ -37,8 +39,10 @@ type tmuxPane struct {
 func (p tmuxPane) Capture(ctx context.Context) (string, error) {
 	return p.c.CapturePane(ctx, p.id, approval.CaptureStart)
 }
-func (p tmuxPane) Keys(ctx context.Context, keys ...string) error { return p.c.SendKeys(ctx, p.id, keys...) }
-func (p tmuxPane) Line(ctx context.Context, text string) error   { return p.c.SendLine(ctx, p.id, text) }
+func (p tmuxPane) Keys(ctx context.Context, keys ...string) error {
+	return p.c.SendKeys(ctx, p.id, keys...)
+}
+func (p tmuxPane) Line(ctx context.Context, text string) error { return p.c.SendLine(ctx, p.id, text) }
 
 // approvalPane opens the pane paneID of the tmux server socket (a seam
 // for tests).
@@ -170,12 +174,8 @@ func newAgentsAnswerCmd(deny bool) *cobra.Command {
 	var fp string
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use:   verb + " <id|name> [--prompt FP]",
-		Short: map[bool]string{false: "Approve the permission prompt a conversation shows, once", true: "Deny the permission prompt a conversation shows"}[deny],
-		Long: "Without --prompt: show the permission prompt on the conversation's pane, its fingerprint and the\n" +
-			"command that answers it. With --prompt: answer it only if the pane still shows exactly that prompt\n" +
-			"(and, for claude, the command its hook recorded); otherwise exit 3 and send nothing.\n" +
-			"Approve presses the tool's one-time yes, never an \"always allow\" choice; deny presses Escape.",
+		Use:     verb + " <id|name> [--prompt FP]",
+		Short:   map[bool]string{false: "Approve the permission prompt a conversation shows, once", true: "Deny the permission prompt a conversation shows"}[deny],
 		Example: "  cairn agent " + verb + " 01J9\n  cairn agent " + verb + " 01J9 --prompt 3f9c2a1b7d4e5f60",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -262,11 +262,8 @@ func (t answerTarget) show(cmd *cobra.Command, asJSON bool) error {
 // conversation waiting for input.
 func newAgentsSendCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "send <id|name> -- <text>",
-		Short: "Type one line and Enter into a conversation waiting for input",
-		Long: "Types the text and Enter into the conversation's pane, only if it is idle or waiting for input and\n" +
-			"the pane shows the tool's input line (never while a permission prompt or a menu shows); otherwise\n" +
-			"exit 3 and send nothing.",
+		Use:     "send <id|name> -- <text>",
+		Short:   "Type one line and Enter into a conversation waiting for input",
 		Example: "  cairn agent send 01J9 -- 'yes, use the second approach'",
 		Args:    cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {

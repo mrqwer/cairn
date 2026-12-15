@@ -108,11 +108,53 @@ you (a permission prompt, or input).
   state (`state_source = observed`). It comes from the pane: output means working, no output for 2
   minutes means idle, and the tool's exit means stopped or failed.
 
-Which events map to which kind is adapter data (`[hooks]` in `tools/<name>.toml`). Besides the states, two
-kinds exist: `ready` (the tool is up and waits for input; it only moves `starting` to `idle`, so a restart
+Which events map to which kind is adapter data (`[hooks]` in `tools/<name>.toml`). Besides the states, three
+kinds exist: `tool` (a tool call is about to run: the conversation works, and the call is kept for
+Approvals below), `ready` (the tool is up and waits for input; it only moves `starting` to `idle`, so a restart
 signal in the middle of a turn changes nothing) and `activity` (only the time moves). When a tool's hooks
 never report `working` (codex reports only finished turns), new output in the pane moves it from `idle`
 back to `working`.
+
+## Approvals
+
+When a conversation waits on a permission prompt you can answer it without opening the pane:
+
+```
+cairn agent approve fix-login              # what it asks, the fingerprint, the commands below
+cairn agent approve fix-login --prompt 3f9c2a1b7d4e5f60   # press the one-time yes
+cairn agent deny fix-login --prompt 3f9c2a1b7d4e5f60      # press Escape
+cairn agent send fix-login -- 'use the second approach'  # type a reply when it waits for input
+```
+
+How cairn knows what is asked:
+
+- **claude** (hooks cairn passes at launch): `PreToolUse` records the pending call (tool name and a
+  redacted summary of at most 200 characters: the command of a Bash call, the path of an edit, the URL
+  of a fetch). The `Notification` that follows, when it is a permission prompt, sets
+  `waiting` / `waiting_for = permission`. A pending call without that notification is never used.
+- **codex**: no per-call hook, so the prompt on screen is the only source; the conversation must be
+  running.
+- **agy**: no approvals; open the pane.
+
+What the pane must show for keys to be sent: the last 40 lines of scrollback plus the screen are captured
+(`tmux capture-pane -p -J -S -40`), box borders and indentation stripped, and the adapter's
+`[approval] prompt_regex` must match a prompt ending in the last lines. The fingerprint is a hash of that
+match: the UI shows it with the command, and `--prompt` passes it back. On approve or deny cairn
+captures twice and sends keys only if both captures match, give the same fingerprint, option 1 reads
+as a one-time yes, and for claude the command on screen is the recorded one. Anything else exits 3
+("prompt changed — open it") with zero keys sent. One answer per conversation runs at a time; a prompt
+still on screen 2 s after its answer is refused for 30 s, so a second approve cannot press `1` into the
+next screen.
+
+There is no "always allow": approve keys must be one option digit (optionally then `Enter`), the
+`approve_option` regex may not match any standing-permission label ("don't ask again", "this session",
+"always"), deny keys must be `["Escape"]`, and any other key in `[approval]` is a load error. The
+built-in tables send `1` without `Enter` (the digit chooses at once; a stray Enter could answer the next
+prompt). Answers are history events (`agent.approve`, `agent.deny`, `agent.send`) and cannot be undone
+or restored; `send` records the reply's length, not its text. The web runs these only on a server that
+is not `--read-only`, from an allowed origin.
+
+The codex table is not verified against a real codex: a screen that does not match is refused.
 
 ## Status line
 

@@ -112,6 +112,23 @@ never waits for the network: a cache older than a minute is refreshed in the bac
 is the tmux popup (`r` refreshes, `q` closes); `--json` prints the cache with the live counts.
 Details: guide/agents.md, Accounts.
 
+## `cairn agent approve` / `cairn agent deny`
+
+`cairn agent approve <id>` shows the permission prompt on the conversation's pane, its
+fingerprint and the exact commands that answer it (`--json` for UIs). `cairn agent approve
+<id> --prompt <fp>` presses the tool's one-time yes (claude and codex: `1`); `deny` presses
+Escape. Either sends keys only when the pane, captured twice, still shows exactly that
+prompt, its option 1 reads as a one-time yes, and (claude) the command matches the one its
+hook recorded; otherwise it exits 3 with "prompt changed — open it" and sends nothing. The
+answer is a history event that cannot be undone. Details: guide/agents.md, Approvals.
+
+## `cairn agent send`
+
+`cairn agent send <id> -- <text>` types one line and Enter into a conversation that is idle
+or waiting for input, only when its pane shows the tool's input line and no permission
+prompt or menu; otherwise exit 3, nothing typed. History records the reply's length, not
+its text.
+
 ## `cairn agent show`
 
 Prints the last --tail lines (1..200, default 20) of the conversation's transcript, read

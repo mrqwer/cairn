@@ -48,21 +48,21 @@ type Conversation struct {
 	// Risk is set when the conversation was launched (or created) with
 	// flags that skip the tool's permission checks or sandbox, allowed by
 	// the project's i_understand_the_risk; it is shown as a "!" badge.
-	Risk           bool      `json:"risk,omitempty"`
-	LaunchArgv     []string  `json:"launch_argv,omitempty"`
-	State          string    `json:"state,omitempty"`
-	StateSource    string    `json:"state_source,omitempty"`
-	WaitingReason  string    `json:"waiting_reason,omitempty"`
+	Risk          bool     `json:"risk,omitempty"`
+	LaunchArgv    []string `json:"launch_argv,omitempty"`
+	State         string   `json:"state,omitempty"`
+	StateSource   string   `json:"state_source,omitempty"`
+	WaitingReason string   `json:"waiting_reason,omitempty"`
 	// WaitingFor says what a waiting conversation waits for: "permission"
 	// (a permission prompt) or "input" (empty: unknown).
 	WaitingFor string `json:"waiting_for,omitempty"`
 	// PendingTool is the tool call the tool's hook announced last (claude
 	// PreToolUse), kept while the conversation works or waits for
 	// permission on it; cairn agent approve checks the screen against it.
-	PendingTool *PendingTool `json:"pending_tool,omitempty"`
-	LastActivityAt time.Time `json:"last_activity_at"`
-	Pane           string    `json:"pane,omitempty"`
-	ParentID       string    `json:"parent_id,omitempty"`
+	PendingTool    *PendingTool `json:"pending_tool,omitempty"`
+	LastActivityAt time.Time    `json:"last_activity_at"`
+	Pane           string       `json:"pane,omitempty"`
+	ParentID       string       `json:"parent_id,omitempty"`
 	// ForkedFrom is the id of the conversation this one was forked from,
 	// and ForkedFromNative the tool's id of it at the fork: the first
 	// launch runs the tool's fork command on it.
