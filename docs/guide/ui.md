@@ -13,13 +13,25 @@ opens home, `M-p` the picker (`cairn ui --pick --popup`: home already filtering,
 starting a conversation closes the UI once the client switched; full screen it keeps running.
 
 **Home** starts with two sections, each shown only when it has rows. **Needs you** lists the
-conversations waiting for you: permission prompts first (`claude needs your permission to use
-Bash`), then questions (`waiting for input`), then turns that finished or failed in the last day
-(cairn keeps no read marks: such a row leaves once you resume or archive it, or after a day).
+conversations waiting for you. Permission prompts come first (`Bash: go test ./...`, or
+`permission: Bash`), then questions (`waiting for input`), then turns that ended (idle, done or
+failed) since you last looked, within the last day. "Looked" means you resumed it (`cairn agent
+open`) or its preview was shown; the read marks are kept in `$XDG_STATE_HOME/cairn/agents/seen.json`.
 Each row is the state glyph · `tool@account` (just the tool on its own login) · project · label
 · what it waits on · how long it waited. **Working** lists the conversations at work or starting,
-newest first. `Enter` on a row goes there (`cairn agent open <id>`), `d` archives, `n u` starts a
-conversation in that row's project; a title line has no action. Both hide while a filter is typed.
+newest first. The cursor never stops on a section title; it starts on the first row.
+
+On a section row:
+- `Enter` goes there (`cairn agent open <id>`), `d` archives, and `n u` starts a conversation in
+  that row's project.
+- On a permission prompt, `y` approves once and `!` denies. Each first reads the prompt with
+  `cairn agent approve|deny <id> --json`, then asks y/N, naming the command on screen and showing
+  the exact `cairn agent approve <id> --prompt <token>` it will run. If cairn cannot approve that
+  tool's prompts, `y` says so and runs nothing.
+- `R` asks for one line and runs `cairn agent send <id> -- '<text>'`.
+
+`g i` jumps to the first Needs you row. Both sections hide while a filter is typed, and in the
+picker (`cairn ui --pick`, `M-p`), which stays a project switcher.
 
 Below them, one row per project: live/total windows (a conversation's own window counts as the
 conversation), its most relevant 1–2 conversations (`●` waiting,
@@ -77,8 +89,10 @@ The strip names the tmux server when it is not the default (`--socket`, `CAIRN_T
 
 **Outside tmux** the UI runs as well (it reads without tmux). `Enter` on a conversation ends the UI
 and resumes the conversation in this terminal, in its own directory: `cairn agent open <id>
---cwd=<dir>` (the preview and the log show that command). A conversation already running in a
-tmux pane is attached to instead (`cairn agent open <id>`, which runs `tmux attach`).
+--cwd=<dir>` (the preview and the log show that command). If that directory is gone, the footer
+says so and the UI stays. A conversation bound to a tmux pane is attached to instead (`cairn agent
+open <id>`, which runs `tmux attach`). A conversation without a project gets `cairn agent open <id>`,
+which resumes it in its own directory anyway.
 `NO_COLOR` turns colour off; truecolour is used when `COLORTERM=truecolor`.
 
 ## Web dashboard

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/ui/term"
@@ -26,6 +27,9 @@ type Runner interface {
 	Handoff(argv []string, tty *os.File) (int, error)
 	SignalHandoff(sig syscall.Signal) error
 	Exec(argv []string) error
+	// Output runs a read-only command and returns its output and exit
+	// code (the prompt an approve answers).
+	Output(ctx context.Context, argv []string, limit int64, timeout time.Duration) ([]byte, int, error)
 }
 
 // Terminal is what the event loop needs of the terminal (*term.Terminal;

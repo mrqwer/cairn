@@ -85,6 +85,10 @@ type Effect struct {
 	Cancel   bool
 	StopQuit bool
 	Choices  bool
+	// Prompt asks the loop to read the permission prompt an approve or
+	// deny answers (its Preview, cairn agent approve|deny <id> --json),
+	// then hand it to SetPrompt.
+	Prompt *view.Action
 }
 
 // loadingAfter is how long a screen without data waits before it says it

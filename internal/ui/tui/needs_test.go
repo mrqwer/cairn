@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,8 @@ import (
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/ui/tui"
 	"github.com/mrqwer/cairn/internal/view"
+	vrun "github.com/mrqwer/cairn/internal/view/run"
+	"github.com/mrqwer/cairn/internal/workspace"
 )
 
 // sectionsModel is home on dataFake with a permission prompt (01C4, on
@@ -22,7 +25,12 @@ func sectionsModel(t *testing.T, noTmux bool) (*tui.Model, *clock) {
 	f.TasksData.Convs = append(f.TasksData.Convs, conv.Conversation{ID: "01C4", Name: "deploy", Tool: "claude", Account: "work", Project: "web",
 		Cwd: "/src/web", WaitingReason: "Claude needs your permission to use Bash", LastActivityAt: t0.Add(-time.Minute)})
 	f.TasksData.States["01C4"] = conv.StateWaiting
-	f.TasksData.Convs[1].Cwd = "/src/api" // older: stopped
+	f.TasksData.Convs[1].Cwd = os.TempDir() // older: stopped, in a directory that exists
+	// deploy and login run in panes (bound): they can be answered.
+	f.WS.WS.Projects[1].Windows = append(f.WS.WS.Projects[1].Windows, workspace.Window{Key: workspace.ConvWindowPrefix + "01C4",
+		Panes: []workspace.Pane{{Role: workspace.RoleAgent, Agent: "01C4"}}})
+	f.WS.WS.Projects[0].Windows = append(f.WS.WS.Projects[0].Windows, workspace.Window{Key: workspace.ConvWindowPrefix + "01C1",
+		Panes: []workspace.Pane{{Role: workspace.RoleAgent, Agent: "01C1"}}})
 	c := &clock{t: t0}
 	m := tui.New(f, tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{}), NoTmux: noTmux,
 		Tools: []string{"claude", "codex", "agy"}})
@@ -31,8 +39,8 @@ func sectionsModel(t *testing.T, noTmux bool) (*tui.Model, *clock) {
 }
 
 // TestHomeSections: Needs you (permission first) and Working sit above
-// the projects; a title line has no action; Enter on a row resumes it;
-// a filter hides both sections.
+// the projects; titles never take the cursor; Enter on a row resumes it;
+// a filter and the picker hide both sections.
 func TestHomeSections(t *testing.T) {
 	m, c := sectionsModel(t, false)
 	b := frame(m, 120, 40)
@@ -48,18 +56,25 @@ func TestHomeSections(t *testing.T) {
 		}
 	}
 	perm := ls[2]
-	for _, w := range []string{"●", "claude@work", "web", "deploy", "Claude needs your permission to use Bash"} {
+	for _, w := range []string{"▌", "●", "claude@work", "web", "deploy", "permission: Bash"} {
 		if !strings.Contains(perm, w) {
-			t.Errorf("permission row %q lacks %q", perm, w)
+			t.Errorf("permission row %q lacks %q (and the cursor starts on it)", perm, w)
 		}
 	}
 	if !strings.Contains(ls[3], "login") || !strings.Contains(ls[3], "waiting for input") {
 		t.Errorf("second row %q, want login waiting for input", ls[3])
 	}
-	if e := keys(t, m, c, key(term.KeyEnter)); e.Run != nil {
-		t.Fatalf("Enter on a title ran %+v", e.Run)
+	// Titles are skipped both ways.
+	keys(t, m, c, typed("gg")...)
+	keys(t, m, c, typed("k")...)
+	if s := selected(t, frame(m, 120, 40)); !strings.Contains(s, "deploy") {
+		t.Fatalf("gg k left the first row for %q", s)
 	}
-	keys(t, m, c, typed("j")...)
+	keys(t, m, c, typed("jj")...)
+	if s := selected(t, frame(m, 120, 40)); !strings.Contains(s, "cache") {
+		t.Fatalf("j over the Working title: %q", s)
+	}
+	keys(t, m, c, typed("kk")...)
 	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"agent", "open", "01C4"}) || e.Run.Mode != view.ModeRun {
 		t.Fatalf("Enter on a Needs you row: %+v", e.Run)
 	}
@@ -71,15 +86,28 @@ func TestHomeSections(t *testing.T) {
 	lacks(t, frame(m, 120, 40), "Needs you", "Working (")
 }
 
+// TestHomePickerWithoutSections: M-p (cairn ui --pick) is a project
+// switcher: no sections, and Enter on the empty filter opens the first
+// project, as before v3.
+func TestHomePickerWithoutSections(t *testing.T) {
+	c := &clock{t: t0}
+	m := tui.New(dataFake(), tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
+	run(t, m, c, m.Init())
+	lacks(t, frame(m, 120, 40), "Needs you", "Working (")
+	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"open", "api"}) || e.Run.Mode != view.ModeExec {
+		t.Fatalf("Enter in the picker: %+v", e.Run)
+	}
+}
+
 // TestHomeSectionSelectionByIdentity: a refresh keeps the cursor on the
-// same section row, and when that conversation left the section, on the
-// section's title.
+// same section row; when that conversation left the section, on the
+// section's first row.
 func TestHomeSectionSelectionByIdentity(t *testing.T) {
 	f := dataFake()
 	c := &clock{t: t0}
 	m := tui.New(f, tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{})})
 	run(t, m, c, m.Init())
-	keys(t, m, c, typed("jjj")...) // Working: cache
+	keys(t, m, c, typed("j")...) // Working: cache
 	if !strings.Contains(selected(t, frame(m, 120, 40)), "cache") {
 		t.Fatalf("not on cache:\n%s", frame(m, 120, 40).Text())
 	}
@@ -88,11 +116,89 @@ func TestHomeSectionSelectionByIdentity(t *testing.T) {
 	if s := selected(t, frame(m, 120, 40)); !strings.Contains(s, "cache") {
 		t.Fatalf("the refresh moved the selection to %q", s)
 	}
-	keys(t, m, c, typed("kk")...)               // Needs you: login
-	f.TasksData.States["01C1"] = conv.StateIdle // login leaves it
+	keys(t, m, c, typed("k")...)                   // Needs you: login, below older
+	f.TasksData.States["01C1"] = conv.StateStopped // login leaves it
 	run(t, m, c, m.Refresh(view.ScreenHome))
-	if s := selected(t, frame(m, 120, 40)); !strings.Contains(s, "Needs you (1)") {
-		t.Fatalf("selection %q, want the Needs you title once login left it", s)
+	if s := selected(t, frame(m, 120, 40)); !strings.Contains(s, "older") {
+		t.Fatalf("selection %q, want Needs you's first row once login left it", s)
+	}
+}
+
+// TestHomeAnswerKeys: on a permission row y and ! first read the prompt
+// (the CLI's --json), then ask y/N naming the command and run exactly the
+// argv the CLI printed; an approve it does not offer runs nothing; R asks
+// for a reply line; g i jumps to Needs you.
+func TestHomeAnswerKeys(t *testing.T) {
+	m, c := sectionsModel(t, false)
+	e := keys(t, m, c, typed("y")...)
+	if e.Prompt == nil || !slices.Equal(e.Prompt.Preview, []string{"agent", "approve", "01C4", "--json"}) {
+		t.Fatalf("y: %+v", e)
+	}
+	shown := `{"id":"01C4","tool":"claude","command":"go test ./...","fp":"3f9c","approve":["cairn","agent","approve","01C4","--prompt","3f9c"],"deny":["cairn","agent","deny","01C4","--prompt","3f9c"]}`
+	m.SetPrompt(*e.Prompt, []byte(shown), 0, nil)
+	contains(t, frame(m, 120, 40), `Approve once "go test ./..." (claude@work · deploy)?  [y/N]  cairn agent approve 01C4 --prompt 3f9c`)
+	e = keys(t, m, c, typed("y")...)
+	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "approve", "01C4", "--prompt", "3f9c"}) {
+		t.Fatalf("y y: %+v", e.Run)
+	}
+	m.JobStarted(1, e.Run.Argv)
+	m.JobEvent(vrun.JobEvent{Job: 1, Done: true, Code: 0})
+
+	e = keys(t, m, c, typed("!")...)
+	m.SetPrompt(*e.Prompt, []byte(`{"id":"01C4","command":"rm -rf x","deny":["cairn","agent","deny","01C4","--prompt","77aa"]}`), 0, nil)
+	if e = keys(t, m, c, typed("y")...); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "deny", "01C4", "--prompt", "77aa"}) {
+		t.Fatalf("! y: %+v", e.Run)
+	}
+	m.JobStarted(2, e.Run.Argv)
+	m.JobEvent(vrun.JobEvent{Job: 2, Done: true, Code: 0})
+
+	// Not approvable (no approve argv), refused (exit 3), or an argv for
+	// another conversation: nothing runs.
+	e = keys(t, m, c, typed("y")...)
+	m.SetPrompt(*e.Prompt, []byte(`{"id":"01C4","command":"x","deny":["cairn","agent","deny","01C4","--prompt","1"]}`), 0, nil)
+	contains(t, frame(m, 120, 40), view.ApproveOff)
+	e = keys(t, m, c, typed("y")...)
+	m.SetPrompt(*e.Prompt, []byte("cairn: the prompt changed (no permission prompt on screen)\n"), 3, nil)
+	contains(t, frame(m, 120, 40), "the prompt changed")
+	e = keys(t, m, c, typed("y")...)
+	m.SetPrompt(*e.Prompt, []byte(`{"id":"01C4","approve":["cairn","agent","approve","01ZZ","--prompt","1"]}`), 0, nil)
+	if e = keys(t, m, c, typed("y")...); e.Run != nil {
+		t.Fatalf("an argv for another conversation ran: %+v", e.Run)
+	}
+
+	// R on login (waiting for input, in its pane) asks for one line.
+	keys(t, m, c, typed("j")...)
+	keys(t, m, c, typed("R")...)
+	contains(t, frame(m, 120, 40), view.FormReply)
+	m.Key(term.Key{Code: term.KeyPaste, Paste: "-use the second one"})
+	e = keys(t, m, c, key(term.KeyEnter))
+	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "send", "01C1", "--", "-use the second one"}) {
+		t.Fatalf("R: %+v", e.Run)
+	}
+	m.JobStarted(3, e.Run.Argv)
+	m.JobEvent(vrun.JobEvent{Job: 3, Done: true, Code: 0})
+
+	// g i from another screen: home, on Needs you's first row.
+	keys(t, m, c, typed("gd")...)
+	keys(t, m, c, typed("gi")...)
+	if s := selected(t, frame(m, 120, 40)); !strings.Contains(s, "deploy") {
+		t.Fatalf("g i: %q", s)
+	}
+}
+
+// TestHomePreviewMarksRead: a conversation's preview, once shown, is
+// marked read (it leaves Needs you's finished turns).
+func TestHomePreviewMarksRead(t *testing.T) {
+	f := dataFake()
+	c := &clock{t: t0}
+	m := tui.New(f, tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{})})
+	run(t, m, c, m.Init())
+	m.SetSize(120, 40)
+	e := keys(t, m, c, typed("j")...) // cache
+	keys(t, m, c, typed("k")...)      // login: its transcript is read for the preview
+	_ = e
+	if !slices.Contains(f.Marked, "01C1") {
+		t.Fatalf("marked %v, want 01C1 after its preview", f.Marked)
 	}
 }
 
@@ -101,14 +207,13 @@ func TestHomeSectionSelectionByIdentity(t *testing.T) {
 // one (waiting in its pane) is gone to as it is.
 func TestHomeResumeOutsideTmux(t *testing.T) {
 	m, c := sectionsModel(t, true)
-	keys(t, m, c, typed("j")...)
 	e := keys(t, m, c, key(term.KeyEnter))
 	if e.Run == nil || e.Run.Mode != view.ModeExec || !slices.Equal(plain(e.Run.Argv), []string{"agent", "open", "01C4"}) {
 		t.Fatalf("Enter on a waiting conversation outside tmux: %+v", e.Run)
 	}
-	keys(t, m, c, typed("/older")...) // stopped, in /src/api
+	keys(t, m, c, typed("/older")...) // stopped, in os.TempDir()
 	e = keys(t, m, c, key(term.KeyEnter))
-	if e.Run == nil || e.Run.Mode != view.ModeExec || !slices.Equal(plain(e.Run.Argv), []string{"agent", "open", "01C0", "--cwd=/src/api"}) {
+	if e.Run == nil || e.Run.Mode != view.ModeExec || !slices.Equal(plain(e.Run.Argv), []string{"agent", "open", "01C0", "--cwd=" + os.TempDir()}) {
 		t.Fatalf("Enter on a stopped conversation outside tmux: %+v", e.Run)
 	}
 	// The triage view too.

@@ -1085,6 +1085,8 @@ func newAgentsResumeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// Resumed: read for Needs you (a lost mark only shows it again).
+			_ = view.MarkSeen(e.store.Root, e.dirs, c.ID, time.Now())
 			here := ""
 			if c.Project == "" || cwdFlag != "" {
 				dir, err := resumeDir(cwdFlag, c.Cwd, e.dirs.Home)
@@ -1095,7 +1097,9 @@ func newAgentsResumeCmd() *cobra.Command {
 					// Attach: the conversation now belongs to the project.
 					if c, err = e.store.Update(c.ID, func(r *conv.Conversation) error {
 						r.Project, r.Cwd = p.ID, dir
-						r.ProjectManual = r.ProjectManual || cwdFlag != ""
+						// Its own directory (the TUI resuming outside tmux)
+						// is no choice of the user's.
+						r.ProjectManual = r.ProjectManual || cwdFlag != "" && dir != c.Cwd
 						return nil
 					}); err != nil {
 						return err

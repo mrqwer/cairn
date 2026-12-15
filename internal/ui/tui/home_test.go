@@ -133,6 +133,16 @@ func TestHomeEnterGoesThere(t *testing.T) {
 	if !strings.Contains(selected(t, frame(m, 120, 40)), "login") {
 		t.Fatalf("not on login:\n%s", frame(m, 120, 40).Text())
 	}
+	// Moving onto a conversation loads its transcript (here: login in
+	// Needs you, where a fresh home view starts).
+	fm := &clock{t: t0}
+	fc := tui.New(dataFake(), tui.Options{Modules: modules.All(), Now: fm.now, Runner: newFakeRunner(&recorder{})})
+	run(t, fc, fm, fc.Init())
+	fc.SetSize(120, 40) // the preview is on
+	press(t, fc, fm, typed("j")...)
+	if e := fc.Key(term.Key{Code: term.KeyRune, Rune: 'k'}); len(e.Loads) != 1 || e.Loads[0].Screen != tui.ScreenTail || e.Loads[0].Params.ID != "01C1" {
+		t.Fatalf("moving onto a conversation loads %+v, want its transcript", e.Loads)
+	}
 	contains(t, frame(m, 120, 40), "the login form loops")
 	e = keys(t, m, c, key(term.KeyEnter))
 	if e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"agent", "open", "01C1"}) {
@@ -286,7 +296,7 @@ func TestHomeExtrasOnTheirOwnClock(t *testing.T) {
 	}
 	contains(t, frame(m, 120, 40), "main*", "Api-Gateway", "today 2/3 MUST") // kept
 	c.add(5 * time.Second)
-	if e := m.Poll(); len(e.Loads) != 0 {
+	if e := m.Poll(); slices.ContainsFunc(e.Loads, func(r tui.LoadReq) bool { return r.Screen != tui.ScreenTail }) {
 		t.Fatalf("extras reread after 5 s: %+v", e.Loads)
 	}
 	c.add(11 * time.Second)
@@ -412,6 +422,7 @@ func TestHomeUnassigned(t *testing.T) {
 	f := dataFake()
 	f.TasksData.Convs = append(f.TasksData.Convs, conv.Conversation{ID: "01C9", Name: "stray", Tool: "codex", LastActivityAt: t0})
 	f.TasksData.States["01C9"] = conv.StateIdle
+	f.TasksData.Seen = map[string]time.Time{"01C9": t0} // read: not in Needs you
 	c := &clock{t: t0}
 	m := tui.New(f, tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{})})
 	run(t, m, c, m.Init())
@@ -511,6 +522,7 @@ func TestHomeGoQuitNotInherited(t *testing.T) {
 	c := &clock{t: t0}
 	m := tui.New(dataFake(), tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{}), Popup: true})
 	run(t, m, c, m.Init())
+	onProject(t, m, c, "api")
 	keys(t, m, c, typed("ljjj")...)
 	e := keys(t, m, c, key(term.KeyEnter))
 	m.Failed(e.Run.Argv, errDenied)

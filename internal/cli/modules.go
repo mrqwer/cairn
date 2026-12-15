@@ -122,12 +122,61 @@ const cairnSocket = "cairn"
 // the default server) keeps "" as before.
 var outsideTmuxSocket = firstRunSocket
 
+// Values of the stamp's socket field: the decision, once made, holds (a
+// module turned on later must not move a home's sessions).
+const (
+	stampSocketDefault = "default"
+	stampSocketCairn   = cairnSocket
+)
+
+// firstRunSocket decides once per home: a v2 home is never asked (it keeps
+// the default server and its stamp is left as it is); a fresh one records
+// the choice in the stamp the first time, so module detection runs once.
 func firstRunSocket() string {
 	dirs, err := xdg.Resolve(os.Getenv)
-	if err != nil || baseline(dirs) == modules.BaselineV2 || moduleSet().On(modules.Host) {
+	if err != nil {
+		return ""
+	}
+	st := readStamp(dirs)
+	if st.From == modules.BaselineV2 || st.From == "" && earlierState(dirs) == modules.BaselineV2 {
+		return ""
+	}
+	switch st.Socket {
+	case stampSocketDefault:
+		return ""
+	case stampSocketCairn:
+		return cairnSocket
+	}
+	choice := stampSocketCairn
+	if moduleSet().On(modules.Host) {
+		choice = stampSocketDefault
+	}
+	if st.From != "" { // only a written stamp is updated (never created here)
+		st.Socket = choice
+		if b, err := json.Marshal(st); err == nil {
+			_ = wsRoot.WriteAtomic(filepath.Join(dirs.State, modules.BaselineFile), append(b, '\n'), 0o600)
+		}
+	}
+	if choice == stampSocketDefault {
 		return ""
 	}
 	return cairnSocket
+}
+
+// stampFile is the upgrade stamp: where the home came from and, on a fresh
+// home, the tmux server chosen outside tmux.
+type stampFile struct {
+	From   string `json:"from"`
+	Socket string `json:"socket,omitempty"`
+}
+
+// readStamp reads the stamp (zero when missing or broken).
+func readStamp(dirs xdg.Dirs) stampFile {
+	var v stampFile
+	if b, err := os.ReadFile(filepath.Join(dirs.State, modules.BaselineFile)); err == nil {
+		_ = json.Unmarshal(b, &v)
+	}
+	return v
 }
 
 // attachHint prints how to attach to socket cairn after a command outside

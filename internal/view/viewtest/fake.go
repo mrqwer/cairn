@@ -20,6 +20,8 @@ import (
 // the context ends (a slow load).
 type Fake struct {
 	At time.Time
+	// Marked are the conversations MarkSeen was called for.
+	Marked []string
 
 	WS          view.WorkspaceData
 	WSErr       error
@@ -185,6 +187,17 @@ func (f *Fake) Transcript(ctx context.Context, id string, _ int) (view.TailJSON,
 		return view.TailJSON{}, err
 	}
 	return f.Tails[id], f.TailErr
+}
+
+// MarkSeen counts the read mark; Seen records the ids marked.
+func (f *Fake) MarkSeen(ctx context.Context, id string) error {
+	if err := f.enter(ctx, "MarkSeen"); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Marked = append(f.Marked, id)
+	return nil
 }
 
 func (f *Fake) TranscriptStamp(ctx context.Context, id string) (string, error) {

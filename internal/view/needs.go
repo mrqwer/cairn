@@ -1,11 +1,13 @@
 package view
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/ui"
 )
 
 // The two sections above home's project rows (spec v3 §3.2, §3.3): Needs
@@ -19,36 +21,48 @@ const (
 	WaitingInput      = "input"
 )
 
-// DoneFresh is how long a done or failed conversation stays in Needs you:
-// cairn keeps no read marks, so a finished turn counts as unread for a
-// day (or until it is resumed or archived).
+// DoneFresh is how far back Needs you looks for finished turns (idle,
+// done, failed) not yet read: newer than their read mark (seen.go).
 const DoneFresh = 24 * time.Hour
 
-// waitingFor is what conversation c in state waits for: a permission prompt
-// when the tool's waiting reason says so (claude's Notification:
-// "Claude needs your permission to use Bash"), else input.
-//
-// Hook point for the approvals capture (spec v3 WP14): once the record
-// carries what it waits for (conv.WaitingFor), that wins over the reason.
+// waitingFor is what conversation c in state waits for: what its hook
+// recorded (conv.WaitingFor), else a permission prompt when the tool's
+// reason says so ("Claude needs your permission to use Bash"), else input.
 func waitingFor(c conv.Conversation, state string) string {
-	if state != conv.StateWaiting {
+	switch {
+	case state != conv.StateWaiting:
 		return ""
-	}
-	if strings.Contains(strings.ToLower(c.WaitingReason), "permission") {
+	case c.WaitingFor != "":
+		return c.WaitingFor
+	case strings.Contains(strings.ToLower(c.WaitingReason), "permission"):
 		return WaitingPermission
 	}
 	return WaitingInput
 }
 
-// needRank orders Needs you: permission, then input, then done or failed
-// (-1: not in it).
+// pendingOf is the call a conversation waiting for permission waits on,
+// as its hook announced it (the approvals capture): "Bash: go test ./...".
+func pendingOf(c conv.Conversation, waiting string) string {
+	if waiting == WaitingPermission && c.PendingTool != nil && c.PendingTool.Summary != "" {
+		return c.PendingTool.Tool + ": " + c.PendingTool.Summary
+	}
+	return ""
+}
+
+// finished reports a state whose turn is over: the user's move.
+func finished(state string) bool {
+	return state == conv.StateIdle || state == conv.StateDone || state == conv.StateFailed
+}
+
+// needRank orders Needs you: permission, then input, then finished turns
+// not read yet within DoneFresh (-1: not in it).
 func needRank(c HomeConv, now time.Time) int {
 	switch {
 	case c.State == conv.StateWaiting && c.Waiting == WaitingPermission:
 		return 0
 	case c.State == conv.StateWaiting:
 		return 1
-	case (c.State == conv.StateDone || c.State == conv.StateFailed) && now.Sub(c.At) < DoneFresh:
+	case finished(c.State) && c.Unread && now.Sub(c.At) < DoneFresh:
 		return 2
 	}
 	return -1
@@ -115,41 +129,101 @@ func ToolAt(c HomeConv) string {
 }
 
 // NeedWhat is what a Needs you row says the conversation waits on: the
-// pending command or the tool's reason, else the kind of wait or the
-// state.
+// pending call, else the tool's reason with claude's boilerplate cut
+// ("Claude needs your permission to use Bash" → "permission: Bash"), else
+// the kind of wait or how the turn ended.
 func NeedWhat(c HomeConv) string {
+	r := c.Reason
+	lr := strings.ToLower(r)
 	switch {
-	case c.Reason != "":
-		return c.Reason
-	case c.State == conv.StateWaiting && c.Waiting == WaitingPermission:
-		return "permission"
-	case c.State == conv.StateWaiting:
+	case c.Waiting == WaitingPermission && c.Pending != "":
+		return c.Pending
+	case c.Waiting == WaitingPermission:
+		if i := strings.Index(lr, "permission to use "); i >= 0 {
+			r = r[i+len("permission to use "):]
+		}
+		if r == "" {
+			return "permission"
+		}
+		return "permission: " + r
+	case c.State == conv.StateWaiting && (r == "" || strings.Contains(lr, "waiting for your input")):
 		return "waiting for input"
+	case c.State == conv.StateWaiting:
+		return r
+	case c.State == conv.StateFailed:
+		return "failed"
 	}
-	return c.State
+	return "finished"
 }
 
 // ResumeHereAction is Enter on a conversation when cairn runs outside
 // tmux (spec v3 §3.3, §9.2): the UI exits and the resume runs in this
-// terminal (exec). A live conversation is gone to as it is (its pane is
-// attached); any other resumes in its own directory, so it never opens a
-// tmux session the user did not ask for.
+// terminal (exec). One running in its pane (bound and live) is gone to as
+// it is (the pane is attached); any other with a project resumes in its
+// own directory, so no tmux session or pane is opened unasked; one without
+// a project resumes in its own directory anyway (agent open does that for
+// it). A directory that is gone is refused before the UI exits.
 func ResumeHereAction(c HomeConv) Action {
 	a := resumeAction(c.ID)
 	a.Mode = ModeExec
-	if c.Cwd != "" && !c.Live {
-		a.Argv = argThen([]string{"agent", "open"}, c.ID, "--cwd="+c.Cwd)
+	if c.Bound && c.Live || c.Cwd == "" || c.Project == "" {
+		return a
 	}
+	if fi, err := os.Stat(c.Cwd); err != nil || !fi.IsDir() {
+		a.Disabled = "its directory " + ui.SafeLine(c.Cwd) + " is gone; resume it elsewhere: cairn agent open " + c.ID + " --cwd <dir>"
+		return a
+	}
+	a.Argv = argThen([]string{"agent", "open"}, c.ID, "--cwd="+c.Cwd)
 	return a
 }
 
-// Section titles and their previews.
+// Section titles.
 const (
 	NeedsYouTitle   = "Needs you"
 	WorkingNowTitle = "Working"
-	NeedsYouHelp    = "permission prompts first, then questions, then turns finished in the last day · Enter goes there · d archives"
-	WorkingNowHelp  = "conversations at work right now · Enter goes there"
+	NothingNeedsYou = "nothing needs you"
 )
 
 // SectionRow is a section's title line: "Needs you (3)".
 func SectionRow(title string, n int) string { return title + " (" + itoa(n) + ")" }
+
+// Action ids of answering a conversation from home (spec v3 §3.2, §8.1).
+const (
+	ActionApprove = "agents.approve"
+	ActionDeny    = "agents.deny"
+	ActionReply   = "agents.send"
+)
+
+// AnswerActions are the answers a Needs you row offers: y approve once
+// and ! deny for a permission prompt, R reply for a conversation in its
+// pane waiting for input or done with its turn. Approve and deny first
+// read the prompt (Preview: the CLI shows it, checked, with the token
+// that answers exactly it); the run is the command it printed.
+func AnswerActions(c HomeConv) []Action {
+	if !c.Bound {
+		return nil
+	}
+	switch {
+	case c.Waiting == WaitingPermission:
+		return []Action{
+			{ID: ActionApprove, Label: "Approve once", Key: "y", Argv: withArg([]string{"agent", "approve"}, c.ID),
+				Preview: argThen([]string{"agent", "approve"}, c.ID, "--json"), Mode: ModeRun, Web: ModeConfirm, NotUndoable: true},
+			{ID: ActionDeny, Label: "Deny", Key: "!", Argv: withArg([]string{"agent", "deny"}, c.ID),
+				Preview: argThen([]string{"agent", "deny"}, c.ID, "--json"), Mode: ModeRun, Web: ModeConfirm, NotUndoable: true},
+		}
+	case c.State == conv.StateWaiting || c.State == conv.StateIdle:
+		return []Action{{ID: ActionReply, Label: "Reply", Key: "R", Argv: append(withArg([]string{"agent", "send"}, c.ID), "--"),
+			Mode: ModeRun, Web: ModeShow, NotUndoable: true}}
+	}
+	return nil
+}
+
+// Words of answering from home.
+const (
+	FormReply  = "Reply (one line, then Enter)"
+	FieldReply = "Reply"
+	ReplyEmpty = "type the reply first"
+	ApproveOff = "cairn does not approve this tool's prompts yet: answer in its pane, or ! denies"
+	PromptGone = "no permission prompt to answer"
+	ReadingAsk = "reading the prompt…"
+)

@@ -67,8 +67,9 @@ const otherKey = "\x00other"
 var sectKeys = [...]string{sectNeed: "\x00need", sectWork: "\x00work"}
 
 // sectionItems are the Needs you and Working sections (spec v3 §3.3):
-// each a title line and its conversations, left out when empty and while
-// a filter is typed (it looks for projects).
+// each a title line (never selected: homeFix) and its conversations, left
+// out when empty, while a filter is typed and in the picker (both look for
+// projects).
 func sectionItems(h *view.Home) []homeItem {
 	var out []homeItem
 	for _, s := range []struct {
@@ -264,7 +265,7 @@ func (m *Model) homeItems() []homeItem {
 		return rows
 	}
 	var out []homeItem
-	if len(ws) == 0 {
+	if len(ws) == 0 && !m.o.Pick {
 		out = sectionItems(h)
 	}
 	for _, r := range rowsOf(h.Projects, 0) {
@@ -349,10 +350,26 @@ func (m *Model) keyOf(it homeItem) homeKey {
 func (m *Model) homeSel() (homeItem, bool) {
 	items := m.homeItems()
 	p := m.panes[view.ScreenHome]
+	homeFix(p, items, 1)
 	if p.sel < len(items) {
 		return items[p.sel], true
 	}
 	return homeItem{}, false
+}
+
+// homeFix keeps the home selection off section titles: it moves from a
+// title in direction dir (±1), and the other way when there is no row
+// there.
+func homeFix(p *pane, items []homeItem, dir int) {
+	p.sel = min(max(p.sel, 0), max(len(items)-1, 0))
+	for _, d := range []int{dir, -dir} {
+		for i := p.sel; i >= 0 && i < len(items); i += d {
+			if items[i].kind != itemSection {
+				p.sel = i
+				return
+			}
+		}
+	}
 }
 
 // homeSelect moves the home selection to the line k (else, for a window
@@ -445,9 +462,7 @@ func (m *Model) homeActions() []view.Action {
 		return nil
 	}
 	if it.kind == itemConv {
-		// Hook point for the approvals (spec v3 WP14/15): a Needs you
-		// row waiting for permission adds y approve, ! deny, R reply.
-		return view.ConvActions(it.c)
+		return append(view.ConvActions(it.c), view.AnswerActions(it.c)...)
 	}
 	hp, ok := m.projOf(it)
 	if !ok {
@@ -605,6 +620,9 @@ func (m *Model) FetchTail(ctx context.Context, req LoadReq) (t Tail, err error) 
 		return Tail{Stamp: stamp, Same: true}, nil
 	}
 	tl, err := m.src.Transcript(ctx, req.Params.ID, tailLines)
+	if err == nil { // shown: the conversation is read (Needs you)
+		_ = m.src.MarkSeen(ctx, req.Params.ID)
+	}
 	return Tail{T: tl, Stamp: stamp}, err
 }
 
@@ -714,7 +732,7 @@ func (m *Model) drawHomeList(b *term.Buffer, h *view.Home, items []homeItem, x0,
 	}
 	n := y1 - y
 	m.listH = max(n, 1)
-	p.sel = min(p.sel, max(len(items)-1, 0))
+	homeFix(p, items, 1)
 	if p.sel < p.top {
 		p.top = p.sel
 	}
@@ -841,10 +859,7 @@ func (m *Model) sectLine(h *view.Home, it homeItem, w int) line {
 	if pr == "" {
 		pr = view.Unassigned
 	}
-	colW := 14 // tool@account and project; narrower below 100 columns
-	if w < 100 {
-		colW = 10
-	}
+	colW := min(max(w/8, 10), 22) // tool@account and project grow with the width
 	lw := min(treeLabel-8, max((w-2-2-2*(colW+2)-6)/2, 10))
 	l := line{{"  ", term.Style{}}, {g + " ", m.tone(tone)},
 		{ui.Pad(ui.Truncate(clean(view.ToolAt(c)), colW), colW) + "  ", m.th.muted},
@@ -999,12 +1014,6 @@ func (m *Model) previewLines(it homeItem, w int) []line {
 	}
 	hp, ok := m.projOf(it)
 	if !ok {
-		switch {
-		case it.kind == itemSection && it.sect == sectNeed:
-			return []line{{{view.NeedsYouHelp, m.th.muted}}}
-		case it.kind == itemSection:
-			return []line{{{view.WorkingNowHelp, m.th.muted}}}
-		}
 		if it.kind == itemOther {
 			return []line{{{view.OtherReposHelp(len(m.home().Implicit)), m.th.muted}}}
 		}

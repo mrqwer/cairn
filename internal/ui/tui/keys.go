@@ -125,6 +125,10 @@ func (m *Model) runeKey(r rune) Effect {
 		return m.openNote()
 	case 'e', 'r', 'a', 'd':
 		return m.action(string(r))
+	case 'y', '!', 'R':
+		if m.id() == view.ScreenHome {
+			return m.action(string(r))
+		}
 	case 'm', 'o', 'u', '*':
 		if m.triage() {
 			return m.action(string(r))
@@ -156,6 +160,9 @@ func (m *Model) prefixKey(pre rune, k term.Key) Effect {
 	if pre == 'g' {
 		if k.Rune == 'g' {
 			return m.move(-1 << 30)
+		}
+		if k.Rune == 'i' {
+			return m.toNeeds()
 		}
 		if to, ok := view.JumpTo(k.Rune); ok {
 			return m.enter(to)
@@ -419,9 +426,15 @@ func (m *Model) detailOpen() bool {
 func (m *Model) move(d int) Effect {
 	p := m.pane()
 	if m.id() == view.ScreenHome {
-		n := len(m.homeItems())
+		items := m.homeItems()
+		homeFix(p, items, 1) // where the cursor really is
 		old := p.sel
-		p.sel = min(max(p.sel+d, 0), max(n-1, 0))
+		p.sel = min(max(p.sel+d, 0), max(len(items)-1, 0))
+		dir := 1
+		if d < 0 {
+			dir = -1
+		}
+		homeFix(p, items, dir) // over a section's title
 		if p.sel != old {
 			p.dtop = 0
 		}
@@ -662,7 +675,7 @@ func (m *Model) action(key string) Effect {
 		if _, ok := m.triageCur(); !ok {
 			m.footer = view.NoConversation
 		}
-	case "r", "a", "d", "m", "o", "*":
+	case "r", "a", "d", "m", "o", "*", "y", "!", "R":
 		m.footer, m.warn = view.NoConversation, true
 	case "e":
 		m.footer, m.warn = view.NoProject, true
@@ -683,6 +696,15 @@ func (m *Model) run(a view.Action) Effect {
 	}
 	if m.o.Runner == nil {
 		m.show(a.Command())
+		return Effect{}
+	}
+	if (a.ID == view.ActionApprove || a.ID == view.ActionDeny) && a.Preview != nil {
+		m.footer, m.warn = view.ReadingAsk, false
+		return Effect{Prompt: &a} // SetPrompt asks y/N with the command it printed
+	}
+	if a.ID == view.ActionReply {
+		m.form = &form{title: view.FormReply, act: a, arg: true, fields: []field{{label: view.FieldReply, text: true}}}
+		m.mode = modeForm
 		return Effect{}
 	}
 	if m.job == nil && view.Confirms(a) {

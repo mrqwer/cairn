@@ -183,6 +183,9 @@ func (m *Model) submit() Effect {
 			if f.arg {
 				m.footer = view.NameEmpty
 			}
+			if f.act.ID == view.ActionReply {
+				m.footer = view.ReplyEmpty
+			}
 			return Effect{}
 		}
 		if f.act.ID == view.ActionAddProject {

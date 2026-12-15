@@ -60,6 +60,7 @@ type fakeRunner struct {
 	code     int // Handoff's exit code
 	execErr  error
 	startErr error
+	out      []byte // Output's answer
 }
 
 func newFakeRunner(rec *recorder) *fakeRunner {
@@ -74,6 +75,12 @@ func (f *fakeRunner) Start(_ context.Context, argv []string) (*vrun.Job, error) 
 	}
 	f.nextID++
 	return &vrun.Job{ID: f.nextID, Argv: argv}, nil
+}
+
+// Output records a read and answers out (code 0).
+func (f *fakeRunner) Output(_ context.Context, argv []string, _ int64, _ time.Duration) ([]byte, int, error) {
+	f.rec.add("output " + strings.Join(argv, " "))
+	return f.out, 0, nil
 }
 
 func (f *fakeRunner) Cancel() error {

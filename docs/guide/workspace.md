@@ -18,8 +18,10 @@ project's session. `open` switches to it (or attaches). Templates: `dev`, `servi
 
 Inside tmux, cairn uses the server you are in. Outside tmux, reading needs no tmux at all, and on
 a new home cairn never adds sessions to your default tmux server: `cairn sync`, `cairn open`,
-`cairn agent new` and the rest use a server of their own, socket `cairn`, and `sync` prints how to
-get there: `tmux -L cairn attach`. `--socket NAME` or `CAIRN_TMUX_SOCKET=NAME` picks a server
+`cairn agent new` and the rest use a server of their own, socket `cairn`. `sync` and `up` print how
+to get there: `tmux -L cairn attach`. The choice is made once and recorded in
+`$XDG_STATE_HOME/cairn/modules-baseline.json` (`"socket"`), so turning on a module later does not
+move your sessions. `--socket NAME` or `CAIRN_TMUX_SOCKET=NAME` picks a server
 explicitly, inside tmux or not. A home that used cairn before v3 (its sessions and
 `cairn-up.service` are on the default server), or one with the host module on (its
 `cairn-tmux.service` starts the default server), keeps using the default server outside tmux.

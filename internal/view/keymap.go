@@ -20,6 +20,8 @@ var KeyMap = []KeyHelp{
 	{"r", "rename the conversation"},
 	{"a", "switch the conversation's account"},
 	{"d", "archive (asks y/N; cairn undo brings it back)"},
+	{"y / !", "approve a permission prompt once / deny it (asks y/N)"},
+	{"R", "reply one line to a conversation (cairn agent send)"},
 	{"Space", "triage: select a conversation (the keys below act on all selected)"},
 	{"x", "triage: clear the selection (also Esc when no filter is set)"},
 	{"/ … Enter", "triage: keep the filter and go back to the list (Space selects)"},
@@ -30,6 +32,7 @@ var KeyMap = []KeyHelp{
 	{": Ctrl-P", "command palette: every action and its command"},
 	{"g d h t k c s o w", "jump: doctor history tasks knowledge config settings host workspaces"},
 	{"g a", "jump: triage (every conversation)"},
+	{"g i", "jump: Needs you on home"},
 	{"Tab Shift-Tab", "next / previous tab of a screen"},
 	{"J K", "scroll the preview or detail"},
 	{"Ctrl-L", "refresh now"},
@@ -40,7 +43,7 @@ var KeyMap = []KeyHelp{
 
 // MapKeys are the printable keys the map binds outside the filter (/
 // starts the filter; other letters do nothing there).
-const MapKeys = "jkgGlhnNradeLJKq?:/mou*x"
+const MapKeys = "jkgGlhnNradeLJKq?:/mou*xy!R"
 
 // ActionKeys are, per key, the actions that may carry it: the verb the
 // key means on every view.
@@ -53,6 +56,9 @@ var ActionKeys = map[string][]string{
 	"*": {ActionImportant},
 	"o": {ActionOpen},
 	"u": {ActionUnarchive},
+	"y": {ActionApprove},
+	"!": {ActionDeny},
+	"R": {ActionReply},
 }
 
 // KeyAllowed reports whether action id may carry key: "" always, else a
