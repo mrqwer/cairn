@@ -101,7 +101,7 @@ func codexRateLimits(ctx context.Context, bin string, env []string) (rpcAnswer, 
 	c.Env = env
 	// Its own group, killed whole when done; and killed when cairn dies
 	// first (a closed popup).
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	c.SysProcAttr = groupKilledWithParent()
 	in, err := c.StdinPipe()
 	if err != nil {
 		return rpcAnswer{}, err
