@@ -317,7 +317,7 @@ func TestStatusJSON(t *testing.T) {
 	}
 	want := fmt.Sprint(map[string]any{"id": "api", "session": "api", "running": true, "windows": 2.0,
 		"missing_windows": 1.0, "missing_panes": 0.0, "dead_panes": 1.0, "extra": 1.0,
-		"problem": "pane api/code/1 exited (status 0), restart=never; fix: cairn sync --plan, then cairn sync"})
+		"problem": "pane api/code/1 exited (status 0), restart=never; fix: tmux respawn-pane -k -t %2, or set restart = \"always\" for it (cairn project edit api) and cairn sync restarts it"})
 	if got := fmt.Sprint(rows[0]); got != want {
 		t.Fatalf("api row = %s\nwant %s", got, want)
 	}
@@ -526,5 +526,10 @@ func TestPlanNamesSkippedFiles(t *testing.T) {
 	want := "nothing to do for 3 projects; skipped: /c/projects/broken.toml (fix: cairn project edit broken)\n"
 	if b.String() != want {
 		t.Fatalf("plan output %q, want %q", b.String(), want)
+	}
+	b.Reset()
+	renderPlan(&b, nil, []workspace.LoadError{{File: "/c/projects/broken.toml", Err: errors.New("x")}}, 0)
+	if !strings.HasPrefix(b.String(), "nothing to do: no project file could be read; skipped: ") {
+		t.Fatalf("every project broken: %q", b.String())
 	}
 }

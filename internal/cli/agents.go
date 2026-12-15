@@ -895,7 +895,7 @@ func newAgentsNewCmd() *cobra.Command {
 			"  cairn agent new codex --project api --name \"fix login\"\n" +
 			"  bind -n M-u run-shell -b -c \"#{pane_current_path}\" \"cairn agent new claude --client '#{client_name}' >/dev/null\"",
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			e, err := loadAgents()
 			if err != nil {
 				return err
@@ -978,9 +978,9 @@ func newAgentsNewCmd() *cobra.Command {
 					return err
 				}
 			}
-			// The pane needs tmux: without it nothing is recorded (no
-			// conversation left "starting" that can never start).
-			if _, err := newDriver(socketName(cmd)); errors.Is(err, errNoTmux) {
+			// The pane needs a usable tmux: without one nothing is recorded
+			// (no conversation left "starting" that can never start).
+			if err := probeTmux(cmd); err != nil {
 				return err
 			}
 			t := time.Now().UTC()
@@ -998,6 +998,19 @@ func newAgentsNewCmd() *cobra.Command {
 			if err := e.store.Put(c); err != nil {
 				return err
 			}
+			// Any later failure (the pane, the session) leaves the record
+			// failed, never "starting".
+			defer func() {
+				if err != nil {
+					_, _ = e.store.Update(c.ID, func(r *conv.Conversation) error {
+						if r.State != conv.StateStarting {
+							return conv.ErrNoChange
+						}
+						r.State = conv.StateFailed
+						return nil
+					})
+				}
+			}()
 			if err := e.store.SeedCurated(c.ID); err != nil {
 				return err
 			}
@@ -1050,6 +1063,22 @@ func newAgentsNewCmd() *cobra.Command {
 	f.StringVar(&acctFlag, "account", "", "account to run on (default: [agents.account] of the project, else of cairn.toml, else main; see: cairn account ls)")
 	addSwitchFlags(cmd)
 	return cmd
+}
+
+// probeTmux checks that the tmux server agent panes go to can be used:
+// tmux installed and its socket reachable (a missing server is fine: it is
+// started). A seam for tests.
+var probeTmux = func(cmd *cobra.Command) error {
+	e, err := viewEnv(cmd)
+	if err != nil {
+		return err
+	}
+	drv, err := newDriver(e.Socket)
+	if err != nil {
+		return err
+	}
+	_, err = drv.Snapshot(ctxOf(cmd))
+	return err
 }
 
 // checkConvName rejects names a tool could misread: control characters,

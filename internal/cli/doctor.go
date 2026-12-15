@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -161,16 +162,24 @@ var workspaceChecks = func(ctx context.Context, socket string) ([]doctor.Check, 
 	if snapErr != nil {
 		// Without a snapshot there is nothing to compare: say so, skip drift.
 		ev := "cannot read tmux state: " + snapErr.Error()
-		kept := []doctor.Check{check{wsdoctor.IDTmux, "tmux available", func(context.Context) doctor.Result {
-			return doctor.Result{Status: doctor.Warn, Evidence: ev, Fix: "cairn up starts the server again if it stopped; " +
-				strings.Join(tmuxListSessions(socket), " ") + " shows tmux's own error"}
-		}}}
+		res := doctor.Result{Status: doctor.Warn, Evidence: ev, Fix: "cairn up starts the server again if it stopped; " +
+			strings.Join(tmuxListSessions(socket), " ") + " shows tmux's own error"}
+		var te *tmux.Error
+		if errors.As(snapErr, &te) {
+			if fix, unusable := tmuxFix(te.Msg); unusable {
+				res.Status, res.Fix = doctor.Crit, fix // no server can be reached at all
+			}
+		}
+		kept := []doctor.Check{check{wsdoctor.IDTmux, "tmux available", func(context.Context) doctor.Result { return res }}}
 		for _, c := range checks {
 			if c.ID() != wsdoctor.IDTmux && c.ID() != wsdoctor.IDDrift {
 				kept = append(kept, c)
 			}
 		}
 		checks = kept
+	}
+	if version != "" && snapErr == nil {
+		checks = append(checks, deadPaneChecks(ws.Projects, snap, socket)...)
 	}
 	// The tmux service keeps projects alive: advice only once one exists.
 	if slices.ContainsFunc(ws.Projects, func(p workspace.Project) bool { return p.Status == workspace.StatusActive }) {
@@ -337,6 +346,7 @@ func doctorResults(ctx context.Context, socket, scope string) ([]doctor.Result, 
 		if dirs, err := xdg.Resolve(os.Getenv); err == nil {
 			wc = append(wc, storageChecks(dirs)...)
 			wc = append(wc, baselineChecks(dirs)...)
+			wc = append(wc, historyChecks(dirs)...)
 		}
 		wc = append(wc, configChecks()...)
 		if !in("workspace", modules.Notes) {

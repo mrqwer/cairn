@@ -14,6 +14,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/tmux"
 )
 
@@ -35,14 +36,19 @@ func TestExplain(t *testing.T) {
 		{"missing binary", fmt.Errorf("start: %w", &exec.Error{Name: "git", Err: exec.ErrNotFound}), "install git"},
 		{"full disk", fmt.Errorf("save: %w", &fs.PathError{Op: "write", Path: "/s/x.tmp", Err: syscall.ENOSPC}), "free space"},
 		{"quota", &fs.PathError{Op: "write", Path: "/s/x", Err: syscall.EDQUOT}, "free space"},
-		{"eacces", &fs.PathError{Op: "open", Path: "/c/p.toml", Err: syscall.EACCES}, "/c/p.toml"},
-		{"read-only fs", &fs.PathError{Op: "open", Path: "/c/p.toml", Err: syscall.EROFS}, "/c/p.toml"},
+		{"eacces on a temp file names its directory", &fs.PathError{Op: "open", Path: "/c/.p.toml.tmp123", Err: syscall.EACCES}, "chmod u+rwx /c "},
+		{"read-only fs", &fs.PathError{Op: "open", Path: "/c/.p.toml.tmp1", Err: syscall.EROFS}, "the file system of /c is mounted read-only: remount it read-write, or set XDG_CONFIG_HOME"},
+		{"a directory where a file belongs", &fs.PathError{Op: "read", Path: "/s/history.jsonl", Err: syscall.EISDIR}, "mv /s/history.jsonl /s/history.jsonl.old"},
+		{"damaged history event", fmt.Errorf("%w: 000003 (x)", history.ErrDamaged), "undo another event by id"},
 		{"toml", fmt.Errorf("config: parse /c/cairn.toml: %w", tomlErr), "correct the file"},
 		{"tmux server", fmt.Errorf("snapshot: %w", &tmux.Error{Cmd: "list-sessions", Err: errors.New("exit status 1"), Msg: "server exited unexpectedly"}), "cairn up"},
 		{"network", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}, "network"},
 		{"already has a fix", fmt.Errorf("pane x is not running; see: cairn sync --plan demo: %w", &tmux.Error{Cmd: "x", Err: errors.New("e")}), ""},
 		{"dns", &url.Error{Op: "Get", URL: "https://x", Err: &net.DNSError{Err: "no such host", Name: "x"}}, "network"},
 		{"timeout is not the network", fmt.Errorf("wait: %w", context.DeadlineExceeded), ""},
+		{"tmux socket dir not creatable", &tmux.Error{Cmd: "new-session", Err: errors.New("exit status 1"), Msg: "couldn't create directory /t/ro/tmux-1000 (Permission denied)"}, "make /t/ro writable"},
+		{"tmux socket dir unsafe", &tmux.Error{Cmd: "list-sessions", Err: errors.New("exit status 1"), Msg: "directory /t/tmux-1000 has unsafe permissions"}, "chmod 700 /t/tmux-1000"},
+		{"tmux socket unreachable", &tmux.Error{Cmd: "list-sessions", Err: errors.New("exit status 1"), Msg: "error connecting to /t/tmux-1000/x (Permission denied)"}, "chmod 700 /t/tmux-1000"},
 		{"usage", errors.New(`unknown command "attach" for "cairn"`), ""},
 	}
 	for _, c := range cases {

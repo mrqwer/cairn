@@ -203,6 +203,9 @@ func newUndoCmd() *cobra.Command {
 			out := cmd.OutOrStdout()
 			id := optionalArg(args)
 			if id == "" {
+				if err := newestDamaged(s); err != nil {
+					return err
+				}
 				all, err := s.List(0)
 				if err != nil {
 					return err
@@ -301,4 +304,18 @@ func nextStep(kind string) string {
 		return "The transcript is back in cairn's trash: cairn system trash ls"
 	}
 	return "Run: cairn sync   (config only; tmux was not changed)"
+}
+
+// newestDamaged refuses a bare undo when the newest history line cannot be
+// read: undoing the newest readable event instead would undo an older one
+// than the user meant.
+func newestDamaged(s history.Store) error {
+	d, err := s.Damaged()
+	if err != nil {
+		return err
+	}
+	if !d.Newest {
+		return nil
+	}
+	return fmt.Errorf("the newest history event is damaged, so nothing was undone; fix: cairn history lists the events that remain, undo one of them by id: cairn undo <id> (cairn doctor reports the damaged lines)")
 }

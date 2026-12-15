@@ -9,6 +9,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/doctor"
+	"github.com/mrqwer/cairn/internal/host"
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -116,10 +117,8 @@ func TestConfigChecks(t *testing.T) {
 	}
 }
 
-// TestDamagedBaselineNeverTurnsModulesOn: a damaged modules-baseline.json
-// on a home whose files imply v2 reads as fresh, is moved aside and
-// rewritten, and doctor says so.
-func TestDamagedBaselineNeverTurnsModulesOn(t *testing.T) {
+func baselineHome(t *testing.T) xdg.Dirs {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
@@ -129,39 +128,109 @@ func TestDamagedBaselineNeverTurnsModulesOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(dirs.State, "modules-baseline.json")
-	// history.jsonl alone implies an upgraded (v2) home.
-	for f, body := range map[string]string{p: "{x", filepath.Join(dirs.State, "history.jsonl"): ""} {
-		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(f, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := baseline(dirs); got != "fresh" {
-		t.Fatalf("a damaged stamp reads %q", got)
-	}
-	if cs := baselineChecks(dirs); len(cs) != 0 {
-		t.Fatal("doctor row before anything was moved")
-	}
-	writeBaseline()
-	if b, _ := os.ReadFile(p + ".damaged"); string(b) != "{x" {
-		t.Fatalf("damaged stamp not kept: %q", b)
-	}
-	if v, ok := readBaseline(p); !ok || v != "fresh" {
-		t.Fatalf("rewritten stamp %q %v", v, ok)
-	}
-	r := runOnly(t, baselineChecks(dirs))
-	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, p+".damaged") || !strings.Contains(r.Fix, "cairn settings modules.") {
-		t.Fatalf("doctor: %+v", r)
-	}
-	// The stamp moved aside but not yet rewritten (a crash between): fresh.
-	if err := os.Remove(p); err != nil {
+	if err := os.MkdirAll(dirs.State, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got := baseline(dirs); got != "fresh" {
-		t.Fatalf("after a crash %q", got)
+	return dirs
+}
+
+// TestDamagedBaselineRecovers: a stamp that reads but does not parse keeps
+// what its bytes still say, else resolves from the home's evidence (v2
+// while cairn's config or projects exist); the damaged bytes are kept
+// under names of their own, and doctor says so.
+func TestDamagedBaselineRecovers(t *testing.T) {
+	cases := []struct {
+		name, stamp string
+		evidence    string // a file under state or config ("" none)
+		want        string
+	}{
+		{"truncated v2 salvaged", `{"from":"v2"`, "", "v2"},
+		{"truncated fresh salvaged", `{"from":"fresh","soc`, "history.jsonl", "fresh"},
+		{"garbage, history", "{x", "history.jsonl", "v2"},
+		{"garbage, cairn.toml", "{x", "config:cairn.toml", "v2"},
+		{"garbage, unit", "{x", "unit", "v2"},
+		{"garbage, nothing", "{x", "", "fresh"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dirs := baselineHome(t)
+			p := filepath.Join(dirs.State, "modules-baseline.json")
+			switch {
+			case c.evidence == "unit":
+				writeTestFile(t, filepath.Join(host.UserUnitDir(dirs), "cairn-up.service"), "[Unit]\n")
+			case strings.HasPrefix(c.evidence, "config:"):
+				writeTestFile(t, filepath.Join(dirs.Config, strings.TrimPrefix(c.evidence, "config:")), "")
+			case c.evidence != "":
+				writeTestFile(t, filepath.Join(dirs.State, c.evidence), "")
+			}
+			writeTestFile(t, p, c.stamp)
+			if got := baseline(dirs); got != c.want {
+				t.Fatalf("baseline = %q, want %q", got, c.want)
+			}
+			writeBaseline()
+			if st, _, kind := loadStamp(p); kind != stampOK || st.From != c.want {
+				t.Fatalf("rewritten stamp %+v kind %d", st, kind)
+			}
+			kept := damagedStamps(dirs)
+			if len(kept) != 1 {
+				t.Fatalf("kept %v", kept)
+			}
+			if b, _ := os.ReadFile(kept[0]); string(b) != c.stamp {
+				t.Fatalf("kept bytes %q", b)
+			}
+			r := runOnly(t, baselineChecks(dirs))
+			if r.Status != doctor.Warn || !strings.Contains(r.Evidence, kept[0]) || !strings.Contains(r.Fix, "cairn settings modules.") {
+				t.Fatalf("doctor: %+v", r)
+			}
+			// A second damage keeps both copies.
+			writeTestFile(t, p, "{y")
+			writeBaseline()
+			if n := len(damagedStamps(dirs)); n != 2 {
+				t.Fatalf("copies after a second damage: %d", n)
+			}
+		})
+	}
+}
+
+// TestUnreadableBaselineIsLeftAlone: a stamp that cannot be read (a
+// directory, mode 000) is never renamed or rewritten; the home resolves
+// from its evidence, and the cairn directories row names the file.
+func TestUnreadableBaselineIsLeftAlone(t *testing.T) {
+	for _, kind := range []string{"dir", "chmod000"} {
+		t.Run(kind, func(t *testing.T) {
+			if kind == "chmod000" && os.Geteuid() == 0 {
+				t.Skip("root reads anything")
+			}
+			dirs := baselineHome(t)
+			writeTestFile(t, filepath.Join(dirs.Config, "projects", "demo.toml"), "")
+			p := filepath.Join(dirs.State, "modules-baseline.json")
+			if kind == "dir" {
+				if err := os.Mkdir(p, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeTestFile(t, p, `{"from":"v2"}`)
+				if err := os.Chmod(p, 0); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(p, 0o600) })
+			}
+			if got := baseline(dirs); got != "v2" {
+				t.Fatalf("baseline = %q", got)
+			}
+			writeBaseline()
+			if len(damagedStamps(dirs)) != 0 {
+				t.Fatal("an unreadable stamp was moved")
+			}
+			fi, err := os.Lstat(p)
+			if err != nil || (kind == "dir") != fi.IsDir() {
+				t.Fatalf("stamp changed: %v %v", fi, err)
+			}
+			r := runOnly(t, storageChecks(dirs))
+			if r.Status != doctor.Crit || !strings.Contains(r.Evidence, p) {
+				t.Fatalf("doctor: %+v", r)
+			}
+		})
 	}
 }
 
@@ -180,5 +249,15 @@ func TestConfigChecksBadValue(t *testing.T) {
 	r := runOnly(t, configChecks())
 	if r.Status != doctor.Crit || !strings.Contains(r.Fix, "cairn settings ui.web.port --unset") {
 		t.Fatalf("bad value: %+v", r)
+	}
+}
+
+func writeTestFile(t *testing.T, p, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

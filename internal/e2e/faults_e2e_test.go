@@ -180,12 +180,28 @@ func TestFaultDeadServerAndPane(t *testing.T) {
 	real, _ := exec.LookPath("tmux")
 	e := faultEnv(t, toolPath(t, "tmux"))
 	e.works(0, "project", "add", "demo", "--root", e.root)
-	e.editProject("demo", "[[windows.panes]]", "[[windows.panes]]\nrun = [\"sh\", \"-c\", \"exit 3\"]\nrestart = \"on-failure\"")
+	e.editProject("demo", "[[windows.panes]]", "[[windows.panes]]\nrun = [\"/bin/sh\", \"-c\", \"exit 3\"]\nrestart = \"on-failure\"")
+	// quiet: a pane that ends well, which on-failure leaves dead.
+	e.works(0, "project", "add", "quiet", "--root", e.root)
+	e.editProject("quiet", "[[windows.panes]]", "[[windows.panes]]\nrun = [\"/bin/sh\", \"-c\", \"exit 0\"]\nrestart = \"on-failure\"")
 	e.works(0, "up")
-	// A dead pane is reported, with the command that restarts it.
-	waitFor(t, "the pane to die", func() bool { return strings.Contains(e.tmux("list-panes", "-a", "-F", "#{pane_dead}"), "1") })
-	contains(t, e.works(0, "status"), "pane demo/main/1 exited (status ", "fix: cairn sync --plan, then cairn sync")
-	contains(t, e.works(0, "doctor"), "Workspace in sync", "fix: cairn sync")
+	waitFor(t, "the panes to die", func() bool {
+		return strings.Count(e.tmux("list-panes", "-a", "-F", "#{pane_dead}"), "1") == 2
+	})
+	// A dead pane sync restarts: sync is the fix. The table stays short;
+	// --json has the whole text.
+	st := e.works(0, "status")
+	contains(t, st, "dead pane demo/main/1 · cairn doctor")
+	for _, l := range strings.Split(st, "\n") {
+		if len(l) > 110 {
+			t.Errorf("status row of %d columns: %q", len(l), l)
+		}
+	}
+	js := e.works(0, "status", "--json")
+	contains(t, js, "pane demo/main/1 exited (status ", "fix: cairn sync --plan, then cairn sync",
+		"pane quiet/main/1 exited (status 0), restart=on-failure; fix: tmux -L "+sock+" respawn-pane -k -t %")
+	// One sync does not restart: never offered sync, doctor names what does.
+	contains(t, e.works(0, "doctor"), "Workspace in sync", "fix: cairn sync", "Dead panes", "quiet: pane quiet/main/1", "respawn-pane -k -t %", `restart = "always"`)
 
 	// The server killed under cairn: everything reads it as stopped.
 	e.tmux("kill-server")
@@ -200,6 +216,35 @@ func TestFaultDeadServerAndPane(t *testing.T) {
 		e.fails(args, "server exited unexpectedly", "cairn doctor", "cairn up")
 	}
 	contains(t, e.works(0, "doctor"), "cannot read tmux state", "fix: cairn up")
+
+	// A server that dies in the middle of a sync: after the first session
+	// is made it is killed, and the rest fails.
+	mid := t.TempDir()
+	writeFile(t, filepath.Join(mid, "tmux"), "#!/bin/sh\n"+real+" \"$@\"; rc=$?\ncase \"$*\" in *new-session*) "+real+" -L "+sock+" kill-server;; esac\nexit $rc\n", 0o755)
+	e.extra = []string{"PATH=" + fakeBin + string(os.PathListSeparator) + mid}
+	for _, args := range [][]string{{"sync", "--yes"}, {"up"}} {
+		e.fails(args, "cairn: tmux server stopped during sync; fix: cairn up")
+	}
+}
+
+func TestFaultUnusableTmuxSocketDir(t *testing.T) {
+	needTmux(t)
+	e := faultEnv(t, toolPath(t, "tmux"))
+	e.works(0, "project", "add", "demo", "--root", e.root)
+	// tmux refuses a socket directory others may write.
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, "tmux-"+strconv.Itoa(os.Getuid()))
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	e.extra = append(e.extra, "TMUX_TMPDIR="+tmp)
+	e.fails([]string{"up"}, "unsafe permissions", "chmod 700 "+dir, "TMUX_TMPDIR")
+	e.fails([]string{"agent", "new", "claude", "--project", "demo"}, "chmod 700 "+dir)
+	contains(t, e.works(0, "agent", "ls"), "no conversations")
+	contains(t, e.works(2, "doctor"), "CRIT  tmux available", "fix: tmux's socket directory "+dir)
 }
 
 func TestFaultCorruptFiles(t *testing.T) {
@@ -243,11 +288,40 @@ func TestFaultCorruptFiles(t *testing.T) {
 	contains(t, e.works(0, "agent", "ls"), "keep", "also")
 	contains(t, e.works(2, "doctor"), "Conversation records", "1 unreadable record line", "fix: cairn agent import")
 
-	// history.jsonl and the change bus: damaged lines are skipped.
+	// history.jsonl with its newest line torn: a bare undo refuses (never
+	// an older event in its place), doctor names it, and the next change
+	// moves the line aside without reusing its id.
 	hist := e.stateFile("history.jsonl")
 	b, _ := os.ReadFile(hist)
-	writeFile(t, hist, "GARBAGE{\n"+string(b)+"{\"id\":", 0o600)
+	writeFile(t, hist, "GARBAGE{\n"+string(b)+"{\"id\":\"000009\",\"kind\":\"proj", 0o600)
 	contains(t, e.works(0, "history"), "add project other")
+	e.fails([]string{"undo"}, "the newest history event is damaged, so nothing was undone")
+	contains(t, e.works(2, "doctor"), "History", "2 unreadable line(s)", "a bare cairn undo refuses")
+	e.works(0, "project", "add", "fourth", "--root", e.root)
+	h := e.works(0, "history")
+	contains(t, h, "000010", "damaged", "add project fourth")
+	if b, _ := os.ReadFile(e.stateFile("history.damaged.jsonl")); !strings.Contains(string(b), "GARBAGE") {
+		t.Fatalf("damaged history lines not kept: %q", b)
+	}
+
+	// Cairn's own files turned into directories: one clear line each,
+	// and doctor's directories row names them.
+	for _, f := range []string{hist, e.stateFile("agents/conversations.jsonl")} {
+		_ = os.Rename(f, f+".bak")
+		if err := os.Mkdir(f, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"history"}
+		if strings.HasSuffix(f, "conversations.jsonl") {
+			args = []string{"agent", "ls"}
+		}
+		e.fails(args, "is a directory", "mv "+f+" "+f+".old")
+		contains(t, e.works(2, "doctor"), "CRIT  cairn directories", f+" is not a regular file")
+		if err := os.Remove(f); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Rename(f+".bak", f)
+	}
 	bus := filepath.Join(e.home, "run", "cairn", "bus", "changes.jsonl")
 	writeFile(t, bus, "zz{\n", 0o600)
 	e.works(0, "project", "add", "third", "--root", e.root)
@@ -257,6 +331,14 @@ func TestFaultCorruptFiles(t *testing.T) {
 // unshareWorks reports whether this kernel lets an unprivileged user make
 // a user namespace with the given extra flag (-m mount, -n network).
 func unshareWorks(flag string) bool {
+	if flag == "-m" { // a mount namespace is no use unless a tmpfs mounts in it
+		dir, err := os.MkdirTemp("", "cairn-mnt-probe-")
+		if err != nil {
+			return false
+		}
+		defer os.RemoveAll(dir)
+		return exec.Command("unshare", "-rm", "sh", "-c", "mount -t tmpfs -o size=64k none "+dir).Run() == nil
+	}
 	return exec.Command("unshare", "-r", flag, "true").Run() == nil
 }
 
@@ -490,6 +572,9 @@ func TestFaultPlanSkipsBrokenFile(t *testing.T) {
 	for _, args := range [][]string{{"plan"}, {"sync", "--plan"}, {"sync"}} {
 		out := e.works(0, args...)
 		contains(t, out, want)
+		if n := strings.Count(out, "other.toml"); n != 1 {
+			t.Errorf("cairn %v names the skipped file %d times:\n%s", args, n, out)
+		}
 		if strings.Contains(out, "nothing to do\n") {
 			t.Errorf("cairn %v: a bare nothing to do:\n%s", args, out)
 		}
@@ -500,17 +585,69 @@ func TestFaultPlanSkipsBrokenFile(t *testing.T) {
 
 func TestFaultDamagedModulesBaseline(t *testing.T) {
 	e := faultEnv(t, fakeBin)
-	// A used home (history, a project): a missing stamp would read v2 and
-	// keep host, hub, knowledge and nvim on.
 	e.works(0, "project", "add", "demo", "--root", e.root)
 	stamp := e.stateFile("modules-baseline.json")
-	writeFile(t, stamp, "{\"from\":", 0o600)
-	all := e.works(2, "doctor", "--all")
-	if regexp.MustCompile(`(?m)^ok +module `).MatchString(all) {
-		t.Fatalf("a damaged baseline turned modules on:\n%s", all)
+	ids := func(skip string) string {
+		out, _ := e.run("doctor", "--json")
+		var keep []string
+		for _, m := range regexp.MustCompile(`"id": "([^"]+)"`).FindAllStringSubmatch(out, -1) {
+			if m[1] != skip {
+				keep = append(keep, m[1])
+			}
+		}
+		return strings.Join(keep, " ")
 	}
-	contains(t, all, "Modules baseline", stamp+".damaged", "fix: turn on each module you use: cairn settings modules.")
-	if b, _ := os.ReadFile(stamp); string(b) != "{\"from\":\"fresh\"}\n" {
+	modulesOn := func() int {
+		out, _ := e.run("doctor", "--all")
+		return len(regexp.MustCompile(`(?m)^ok +module `).FindAllString(out, -1))
+	}
+	// An upgraded (v2) home: its kept modules are on.
+	writeFile(t, stamp, "{\"from\":\"v2\"}\n", 0o600)
+	want, wantIDs := modulesOn(), ids("")
+	if want == 0 {
+		t.Fatal("a v2 home shows no module: the fixture proves nothing")
+	}
+	// Truncated: salvaged as v2, rewritten, its bytes kept, doctor says so.
+	writeFile(t, stamp, "{\"from\":\"v2\"", 0o600)
+	if got := modulesOn(); got != want {
+		t.Fatalf("truncated stamp: %d modules on, want %d", got, want)
+	}
+	if got := ids("workspace.baseline"); got != wantIDs {
+		t.Fatalf("check set changed:\n%s\nwant\n%s", got, wantIDs)
+	}
+	contains(t, e.works(2, "doctor", "--all"), "Modules baseline", "recovered as \"v2\"", "fix: check that cairn doctor --all lists the modules you use")
+	if b, _ := os.ReadFile(stamp); string(b) != "{\"from\":\"v2\"}\n" {
 		t.Fatalf("stamp not rewritten: %q", b)
 	}
+	// Garbage: nothing to salvage; the projects say v2.
+	writeFile(t, stamp, "{x", 0o600)
+	if got := modulesOn(); got != want {
+		t.Fatalf("garbage stamp: %d modules on, want %d", got, want)
+	}
+	// Unreadable (mode 000, a directory): left alone, modules kept, the
+	// directories row names it.
+	writeFile(t, stamp, "{\"from\":\"v2\"}\n", 0o600)
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(stamp, 0); err != nil {
+			t.Fatal(err)
+		}
+		if got := modulesOn(); got != want {
+			t.Fatalf("chmod 000 stamp: %d modules on, want %d", got, want)
+		}
+		contains(t, e.works(2, "doctor"), stamp+" cannot be read and written by you", "chmod u+rw "+stamp)
+		_ = os.Chmod(stamp, 0o600)
+	}
+	if err := os.Remove(stamp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(stamp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := modulesOn(); got != want {
+		t.Fatalf("directory stamp: %d modules on, want %d", got, want)
+	}
+	if fi, err := os.Stat(stamp); err != nil || !fi.IsDir() {
+		t.Fatalf("a directory stamp was replaced: %v", err)
+	}
+	contains(t, e.works(2, "doctor"), stamp+" is not a regular file")
 }

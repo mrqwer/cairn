@@ -55,6 +55,9 @@ type HistoryFileJSON struct {
 func LatestUndoable(evs []history.Event) string {
 	undone := history.UndoneIDs(evs)
 	for _, e := range evs {
+		if e.Kind == history.KindDamaged {
+			return "" // never past a damaged event to an older one
+		}
 		if e.Kind != history.KindUndo && e.Kind != history.KindRestore && !history.RecordOnly(e.Kind) && !undone[e.ID] {
 			return e.ID
 		}

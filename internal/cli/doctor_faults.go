@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,8 +15,12 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/doctor"
+	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/modules"
+	"github.com/mrqwer/cairn/internal/reconcile"
+	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -39,12 +45,15 @@ var (
 		}
 		return st.Bavail * uint64(st.Bsize), nil //nolint:gosec // block size is positive
 	}
-	writable = func(path string) error { return unix.Access(path, unix.W_OK) }
+	writable     = func(path string) error { return unix.Access(path, unix.W_OK) }
+	readWritable = func(path string) error { return unix.Access(path, unix.R_OK|unix.W_OK) }
 )
 
 // storageChecks is one "cairn directories" check when the config, state or
 // runtime directory (or the nearest one that exists, which cairn creates
-// them in) cannot be written or its disk is (nearly) full.
+// them in) cannot be written, is on a read-only file system or its disk is
+// (nearly) full, or when one of cairn's own files (cairnFiles) is not a
+// regular file it can read and write.
 func storageChecks(dirs xdg.Dirs) []doctor.Check {
 	var crit, warn, fixes []string
 	seen := map[string]bool{}
@@ -57,7 +66,11 @@ func storageChecks(dirs xdg.Dirs) []doctor.Check {
 			continue
 		}
 		seen[at] = true
-		if err := writable(at); err != nil {
+		if err := writable(at); errors.Is(err, unix.EROFS) {
+			crit = append(crit, at+" is on a read-only file system")
+			fixes = append(fixes, "remount it read-write, or set XDG_CONFIG_HOME / XDG_STATE_HOME / XDG_RUNTIME_DIR to a writable directory")
+			continue
+		} else if err != nil {
 			crit = append(crit, fmt.Sprintf("%s is not writable (%v)", at, err))
 			fixes = append(fixes, "chmod u+rwx "+at)
 			continue
@@ -73,6 +86,23 @@ func storageChecks(dirs xdg.Dirs) []doctor.Check {
 			fixes = append(fixes, "free space on the disk of "+at+" (df -h "+at+")")
 		}
 	}
+	for _, f := range cairnFiles(dirs) {
+		fi, err := os.Stat(f)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			crit = append(crit, fmt.Sprintf("%s cannot be read (%v)", f, err))
+			fixes = append(fixes, "chmod u+rwx "+filepath.Dir(f))
+		case !fi.Mode().IsRegular():
+			crit = append(crit, f+" is not a regular file")
+			fixes = append(fixes, "move it away: mv "+f+" "+f+".old (cairn writes a new one)")
+		default:
+			if err := readWritable(f); err != nil && !errors.Is(err, unix.EROFS) { // EROFS: the directory row says it
+				crit = append(crit, fmt.Sprintf("%s cannot be read and written by you (%v)", f, err))
+				fixes = append(fixes, "chmod u+rw "+f)
+			}
+		}
+	}
 	if len(crit)+len(warn) == 0 {
 		return nil
 	}
@@ -80,8 +110,15 @@ func storageChecks(dirs xdg.Dirs) []doctor.Check {
 	if len(crit) > 0 {
 		st = doctor.Crit
 	}
-	r := doctor.Result{Status: st, Evidence: strings.Join(append(crit, warn...), "; "), Fix: strings.Join(dedupe(fixes), "; ")}
+	r := doctor.Result{Status: st, Evidence: strings.Join(dedupe(append(crit, warn...)), "; "), Fix: strings.Join(dedupe(fixes), "; ")}
 	return []doctor.Check{check{"workspace.storage", "cairn directories", func(context.Context) doctor.Result { return r }}}
+}
+
+// cairnFiles are the files every cairn command reads: when one is a
+// directory or unreadable, commands fail on it.
+func cairnFiles(dirs xdg.Dirs) []string {
+	return []string{filepath.Join(dirs.Config, "cairn.toml"), filepath.Join(dirs.State, "history.jsonl"),
+		filepath.Join(dirs.State, "agents", "conversations.jsonl"), filepath.Join(dirs.State, modules.BaselineFile)}
 }
 
 // existing is d, else its nearest ancestor that exists.
@@ -119,8 +156,8 @@ func recordsChecks(dirs xdg.Dirs, now time.Time) []doctor.Check {
 	n, kept, err := s.Damaged()
 	switch {
 	case err != nil:
-		probs = append(probs, "cannot read the records: "+err.Error())
-		fixes = append(fixes, "make "+filepath.Join(dirs.State, "agents")+" readable by you")
+		// The file itself is broken (a directory, unreadable): the cairn
+		// directories row names it and its fix.
 	case n > 0:
 		probs = append(probs, fmt.Sprintf("%d unreadable record line(s) (kept in %s after the next compaction)", n, kept))
 		fixes = append(fixes, "cairn agent import finds those conversations again from their transcripts")
@@ -152,7 +189,8 @@ var badValueRe = regexp.MustCompile(`^config: ([a-z0-9_.]+) \(set by user layer`
 // host module nothing else would say so.
 func configChecks() []doctor.Check {
 	_, _, err := loadConfig()
-	if err == nil {
+	var pe *fs.PathError
+	if err == nil || errors.As(err, &pe) { // a file that cannot be read: the cairn directories row
 		return nil
 	}
 	fix := "correct the file at the line named (cairn settings shows and changes values once it reads); until then commands that read it fail or use the defaults"
@@ -165,15 +203,67 @@ func configChecks() []doctor.Check {
 }
 
 // baselineChecks is one "Modules baseline" check when a damaged
-// modules-baseline.json was moved aside: it was rewritten "fresh", so a
-// module kept on from an earlier cairn is off until it is set.
+// modules-baseline.json was recovered (its bytes kept aside). An
+// unreadable stamp is the cairn directories row's (cairnFiles).
 func baselineChecks(dirs xdg.Dirs) []doctor.Check {
-	p := filepath.Join(dirs.State, modules.BaselineFile) + damagedSuffix
-	if !wsRoot.Exists(p) {
+	kept := damagedStamps(dirs)
+	if len(kept) == 0 {
 		return nil
 	}
 	r := doctor.Result{Status: doctor.Warn,
-		Evidence: "the modules baseline was damaged: kept as " + p + " and rewritten as fresh; modules kept from an earlier cairn are off unless set",
-		Fix:      "turn on each module you use: cairn settings modules.<name> true (cairn doctor --all lists those on), then rm " + p}
+		Evidence: fmt.Sprintf("the modules baseline was damaged and recovered as %q; the damaged bytes are kept in %s", baseline(dirs), strings.Join(kept, ", ")),
+		Fix:      "check that cairn doctor --all lists the modules you use (change one: cairn settings modules.<name> true|false), then rm " + strings.Join(kept, " ")}
 	return []doctor.Check{check{"workspace.baseline", "Modules baseline", func(context.Context) doctor.Result { return r }}}
+}
+
+// deadPaneChecks is one "Dead panes" check when panes are dead that cairn
+// sync does not restart (no command, or a policy that keeps them dead):
+// sync would answer "nothing to do", so the row names what restarts them.
+// Panes sync restarts are the Workspace in sync row's.
+func deadPaneChecks(ps []workspace.Project, snap tmux.Snapshot, socket string) []doctor.Check {
+	var dead []reconcile.Op
+	for _, op := range reconcile.Plan(ps, snap, reconcile.Options{RootExists: wsRoot.Exists}) {
+		if op.Kind == reconcile.KindReportDead {
+			dead = append(dead, op)
+		}
+	}
+	if len(dead) == 0 {
+		return nil
+	}
+	ev := make([]string, 0, len(dead))
+	fixes := make([]string, 0, len(dead))
+	for i, op := range dead {
+		if i == 3 {
+			ev = append(ev, fmt.Sprintf("+%d more (cairn status --json)", len(dead)-3))
+			break
+		}
+		ev = append(ev, op.Project+": "+op.Detail)
+		fixes = append(fixes, view.DeadPaneFix(op, socket))
+	}
+	r := doctor.Result{Status: doctor.Warn, Evidence: strings.Join(ev, "; "), Fix: strings.Join(fixes, "; ")}
+	return []doctor.Check{check{"workspace.deadpanes", "Dead panes", func(context.Context) doctor.Result { return r }}}
+}
+
+// historyChecks is one "History" check when history lines cannot be read
+// (the next change moves them aside) or damaged events mark where some
+// were; a bare cairn undo stops at a damaged newest event.
+func historyChecks(dirs xdg.Dirs) []doctor.Check {
+	s := history.Store{Root: wsRoot, Path: filepath.Join(dirs.State, "history.jsonl")}
+	d, err := s.Damaged()
+	if err != nil || len(d.Lines)+d.Marked == 0 { // an unreadable file: the cairn directories row
+		return nil
+	}
+	var ev []string
+	if n := len(d.Lines); n > 0 {
+		ev = append(ev, fmt.Sprintf("%d unreadable line(s) in %s (moved to %s at the next change)", n, s.Path, s.DamagedPath()))
+	}
+	if d.Marked > 0 {
+		ev = append(ev, fmt.Sprintf("%d damaged event(s), their lines kept in %s", d.Marked, s.DamagedPath()))
+	}
+	fix := "cairn history lists the events that remain; undo one by id: cairn undo <id>"
+	if d.Newest {
+		fix = "the newest event is damaged, so a bare cairn undo refuses; " + fix
+	}
+	r := doctor.Result{Status: doctor.Warn, Evidence: strings.Join(ev, "; "), Fix: fix + "; delete " + s.DamagedPath() + " once checked"}
+	return []doctor.Check{check{"workspace.history", "History", func(context.Context) doctor.Result { return r }}}
 }

@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,7 +33,14 @@ import (
 const (
 	KindUndo    = "undo"
 	KindRestore = "restore"
+	// KindDamaged marks where an unreadable line was: the line itself is
+	// kept in the damaged file (DamagedPath); its id, when readable, stays
+	// taken. It is neither undone nor restored, and a bare undo stops at it.
+	KindDamaged = "damaged"
 )
+
+// ErrDamaged is returned by Undo and Restore for a damaged event.
+var ErrDamaged = errors.New("history: the event is damaged")
 
 // ErrConflict is returned by Undo when a file is neither at the event's After
 // nor at its Before state.
@@ -230,6 +238,16 @@ type header struct {
 // scanPath streams the valid lines of the history file (a missing file is
 // empty). Lines of any length are supported; unparsable lines are skipped.
 func (s Store) scanPath(fn func(h header, line []byte)) error {
+	return s.scanAll(func(_ int, h header, line []byte, ok bool) {
+		if ok {
+			fn(h, line)
+		}
+	})
+}
+
+// scanAll streams every non-empty line with its number (from 1) and
+// whether it parses as an event.
+func (s Store) scanAll(fn func(n int, h header, line []byte, ok bool)) error {
 	f, err := os.Open(s.Root.Path(s.Path))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -239,11 +257,12 @@ func (s Store) scanPath(fn func(h header, line []byte)) error {
 	}
 	defer f.Close() //nolint:errcheck // read only
 	br := bufio.NewReader(f)
-	for {
+	for n := 1; ; n++ {
 		line, err := br.ReadBytes('\n')
-		var h header
-		if len(line) > 0 && json.Unmarshal(line, &h) == nil && h.ID != "" {
-			fn(h, line)
+		if len(bytes.TrimSpace(line)) > 0 {
+			var h header
+			ok := json.Unmarshal(line, &h) == nil && h.ID != ""
+			fn(n, h, line, ok)
 		}
 		if errors.Is(err, io.EOF) {
 			return nil
@@ -254,12 +273,104 @@ func (s Store) scanPath(fn func(h header, line []byte)) error {
 	}
 }
 
-// nextID is max(numeric ID of every valid event)+1, so a deleted or corrupt
-// line never causes a duplicate.
+// idRe finds the id still readable in a damaged line.
+var idRe = regexp.MustCompile(`"id"\s*:\s*"(\d+)"`)
+
+// DamagedPath is where unreadable history lines are kept
+// (history.damaged.jsonl beside history.jsonl).
+func (s Store) DamagedPath() string {
+	return strings.TrimSuffix(s.Path, ".jsonl") + ".damaged.jsonl"
+}
+
+// Damage is what Damaged found.
+type Damage struct {
+	// Lines are the numbers of the lines that do not parse (not yet moved
+	// aside: the next write moves them).
+	Lines []int
+	// Newest: the last line of the file is one of them, or a damaged event.
+	Newest bool
+	// Marked counts damaged events (lines already moved aside).
+	Marked int
+}
+
+// Damaged scans for unreadable lines and damaged events.
+func (s Store) Damaged() (Damage, error) {
+	var d Damage
+	err := s.scanAll(func(n int, h header, _ []byte, ok bool) {
+		switch {
+		case !ok:
+			d.Lines = append(d.Lines, n)
+			d.Newest = true
+		case h.Kind == KindDamaged:
+			d.Marked++
+			d.Newest = true
+		default:
+			d.Newest = false
+		}
+	})
+	return d, err
+}
+
+// repairLocked moves unreadable lines to DamagedPath (appended, fsynced
+// first) and rewrites the file with a damaged event in place of each, so
+// no id is reused and a bare undo stops there. Caller holds the flock; the
+// file is replaced, so the caller must lock again (lock checks the inode).
+// It reports whether it rewrote the file.
+func (s Store) repairLocked() (bool, error) {
+	var out, bad bytes.Buffer
+	damaged := 0
+	err := s.scanAll(func(n int, _ header, line []byte, ok bool) {
+		if ok {
+			out.Write(line)
+			if !bytes.HasSuffix(line, []byte("\n")) {
+				out.WriteByte('\n')
+			}
+			return
+		}
+		damaged++
+		bad.Write(bytes.TrimRight(line, "\n"))
+		bad.WriteByte('\n')
+		id := fmt.Sprintf("damaged-%d", n)
+		if m := idRe.FindSubmatch(line); m != nil {
+			id = string(m[1])
+		}
+		b, _ := json.Marshal(Event{ID: id, TS: time.Now().UTC().Truncate(time.Second), Kind: KindDamaged,
+			Summary: fmt.Sprintf("unreadable line %d, kept in %s", n, filepath.Base(s.DamagedPath()))})
+		out.Write(append(b, '\n'))
+	})
+	if err != nil || damaged == 0 {
+		return false, err
+	}
+	kf, err := os.OpenFile(s.Root.Path(s.DamagedPath()), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return false, err
+	}
+	if _, err := kf.Write(bad.Bytes()); err != nil {
+		_ = kf.Close()
+		return false, err
+	}
+	if err := kf.Sync(); err != nil {
+		_ = kf.Close()
+		return false, err
+	}
+	if err := kf.Close(); err != nil {
+		return false, err
+	}
+	return true, s.Root.WriteAtomic(s.Path, out.Bytes(), 0o600)
+}
+
+// nextID is max(numeric ID of every event)+1, so a deleted or corrupt
+// line never causes a duplicate: a damaged line's id still readable counts.
 func (s Store) nextID() (string, error) {
 	maxID := 0
-	err := s.scanPath(func(h header, _ []byte) {
-		if n, err := strconv.Atoi(h.ID); err == nil && n > maxID {
+	err := s.scanAll(func(_ int, h header, line []byte, ok bool) {
+		id := h.ID
+		if !ok {
+			if m := idRe.FindSubmatch(line); m != nil {
+				id = string(m[1])
+			}
+		}
+		if n, err := strconv.Atoi(id); err == nil && n > maxID {
 			maxID = n
 		}
 	})
@@ -267,20 +378,41 @@ func (s Store) nextID() (string, error) {
 }
 
 // lock opens the history file (creating it 0600) and takes the exclusive
-// flock; the returned func releases it.
+// flock; the returned func releases it. A file another process replaced
+// meanwhile (repairLocked) is opened again, and unreadable lines are moved
+// aside before the caller writes.
 func (s Store) lock() (*os.File, func(), error) {
 	if err := s.Root.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
 		return nil, nil, err
 	}
-	f, err := os.OpenFile(s.Root.Path(s.Path), os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, nil, err
+	for range 10 {
+		f, err := os.OpenFile(s.Root.Path(s.Path), os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil {
+			_ = f.Close()
+			return nil, nil, fmt.Errorf("lock history: %w", err)
+		}
+		unlock := func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }
+		held, err1 := f.Stat()
+		now, err2 := os.Stat(s.Root.Path(s.Path))
+		if err1 != nil || err2 != nil || !os.SameFile(held, now) {
+			unlock()
+			continue
+		}
+		repaired, err := s.repairLocked()
+		if err != nil {
+			unlock()
+			return nil, nil, fmt.Errorf("move damaged history lines aside: %w", err)
+		}
+		if repaired {
+			unlock()
+			continue
+		}
+		return f, unlock, nil
 	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil {
-		_ = f.Close()
-		return nil, nil, fmt.Errorf("lock history: %w", err)
-	}
-	return f, func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }, nil
+	return nil, nil, errors.New("history: the file keeps changing under the lock; try again")
 }
 
 // Append records an event and fsyncs. The file is locked exclusively while the
@@ -634,6 +766,9 @@ func (s Store) Undo(id string) (Event, error) {
 	if err != nil {
 		return Event{}, err
 	}
+	if e.Kind == KindDamaged {
+		return Event{}, fmt.Errorf("%w: %s (%s)", ErrDamaged, id, e.Summary)
+	}
 	if RecordOnly(e.Kind) {
 		return Event{}, ErrRecordOnly
 	}
@@ -809,6 +944,9 @@ func (s Store) Restore(id string) (Event, error) {
 	e, err := s.Get(id)
 	if err != nil {
 		return Event{}, err
+	}
+	if e.Kind == KindDamaged {
+		return Event{}, fmt.Errorf("%w: %s (%s)", ErrDamaged, id, e.Summary)
 	}
 	if RecordOnly(e.Kind) {
 		return Event{}, ErrRecordOnly

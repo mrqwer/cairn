@@ -124,6 +124,10 @@ func (l *loader) applyFile(layer, file string) error {
 		return nil
 	}
 	if err != nil {
+		var pe *fs.PathError
+		if errors.As(err, &pe) { // it names the file and the operation already
+			return fmt.Errorf("config: %w", err)
+		}
 		return fmt.Errorf("config: read %s: %w", file, err)
 	}
 	var m map[string]any

@@ -143,7 +143,10 @@ func renderPlan(w io.Writer, ops []reconcile.Op, skipped []workspace.LoadError, 
 	}
 	if !actionable(ops) {
 		msg := "nothing to do"
-		if len(skipped) > 0 {
+		switch {
+		case len(skipped) > 0 && n == 0:
+			msg += ": no project file could be read"
+		case len(skipped) > 0:
 			msg += " for " + ui.Plural(n, "project", "projects")
 		}
 		if slices.ContainsFunc(ops, func(op reconcile.Op) bool { return op.IsDrift() }) {
@@ -227,9 +230,57 @@ func renderResults(w io.Writer, results []reconcile.Result) error {
 		return &ExitError{Code: exitInterrupted}
 	}
 	if failed {
-		return &ExitError{Code: 1}
+		return opsFailed(results, 0)
 	}
 	return nil
+}
+
+// opsFailed is the closing line of a sync, up or open whose ops failed
+// (exit 1): a tmux server that stopped meanwhile is said as such, with
+// cairn up as the fix; otherwise how many projects (of total; 0: unknown)
+// failed and that a rerun only creates what is missing.
+func opsFailed(results []reconcile.Result, total int) error {
+	failed := map[string]bool{}
+	gone := false
+	for _, r := range results {
+		if r.Err == nil || notRun(r) {
+			continue
+		}
+		failed[r.Op.Project] = true
+		var te *tmux.Error
+		if errors.As(r.Err, &te) && serverGone(te.Msg) {
+			gone = true
+		}
+	}
+	if gone {
+		return errors.New("tmux server stopped during sync; fix: cairn up starts it again and creates what is missing (cairn doctor checks the tmux server)")
+	}
+	n := ui.Plural(len(failed), "project", "projects")
+	if total > 0 {
+		n = fmt.Sprintf("%d of %d projects", len(failed), total)
+	}
+	return fmt.Errorf("%s failed; fix: run cairn sync again (it only creates what is missing); cairn doctor checks the tmux server", n)
+}
+
+// activeCount is the number of active projects in ps.
+func activeCount(ps []workspace.Project) int {
+	n := 0
+	for _, p := range ps {
+		if p.Status == workspace.StatusActive {
+			n++
+		}
+	}
+	return n
+}
+
+// serverGone reports tmux saying its server is not there (any more).
+func serverGone(msg string) bool {
+	for _, s := range []string{"no server running", "server exited", "lost server", "No such file or directory)"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // writeJSON is every --json document: two-space indent, one trailing newline.
@@ -270,12 +321,15 @@ func newWsPlanCmd() *cobra.Command {
 				pj := view.PlanJSONOf(r.ws, ops, note)
 				return writeJSON(cmd.OutOrStdout(), pj)
 			}
-			printLoadErrors(cmd.ErrOrStderr(), r.ws.LoadErrs)
 			if note != "" {
+				printLoadErrors(cmd.ErrOrStderr(), r.ws.LoadErrs)
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s; nothing to do (resume it: cairn project unarchive %s)\n", note, only)
 				return nil
 			}
-			renderPlan(cmd.OutOrStdout(), ops, skippedFor(only, r.ws), len(r.ws.Projects))
+			if actionable(ops) || only != "" { // else the plan's last line names them
+				printLoadErrors(cmd.ErrOrStderr(), r.ws.LoadErrs)
+			}
+			renderPlan(cmd.OutOrStdout(), ops, skippedFor(only, r.ws), activeCount(r.ws.Projects))
 			return nil
 		},
 	}
@@ -324,7 +378,6 @@ func newWsApplyCmd(sync bool) *cobra.Command {
 				_, _ = fmt.Fprintf(out, "%s; nothing to do (resume it: cairn project unarchive %s)\n", note, only)
 				return nil
 			}
-			printLoadErrors(cmd.ErrOrStderr(), r.ws.LoadErrs)
 			if sync {
 				// As up: the panes it creates get the display variables.
 				if _, err := syncSessionEnv(ctxOf(cmd), r.drv, len(r.snap.Sessions) > 0); err != nil {
@@ -332,7 +385,10 @@ func newWsApplyCmd(sync bool) *cobra.Command {
 				}
 			}
 			ops := r.plan(only, prune)
-			renderPlan(out, ops, skippedFor(only, r.ws), len(r.ws.Projects))
+			if actionable(ops) || only != "" { // else the plan's last line names them
+				printLoadErrors(cmd.ErrOrStderr(), r.ws.LoadErrs)
+			}
+			renderPlan(out, ops, skippedFor(only, r.ws), activeCount(r.ws.Projects))
 			if !actionable(ops) {
 				return nil
 			}
@@ -498,7 +554,7 @@ func newWsUpCmd() *cobra.Command {
 				return &ExitError{Code: exitInterrupted}
 			}
 			if failed > 0 {
-				return &ExitError{Code: 1}
+				return opsFailed(results, activeCount(r.ws.Projects))
 			}
 			return nil
 		},
@@ -658,6 +714,10 @@ func attachLine(socket, session string) string {
 	return attach + "attach -t =" + session
 }
 
+// problemWidth bounds the PROBLEM cell of the status table so a row stays
+// near 100 columns; status --json has the full text.
+const problemWidth = 40
+
 func newWsStatusCmd() *cobra.Command {
 	var asJSON, forTmux, withUsage bool
 	cmd := &cobra.Command{
@@ -710,6 +770,10 @@ func newWsStatusCmd() *cobra.Command {
 				}
 				windows := fmt.Sprintf("%d/%d", row.Windows-row.MissingWindows, row.Windows)
 				problem := row.Problem
+				if row.Short != "" {
+					problem = row.Short
+				}
+				problem = ui.Truncate(problem, problemWidth) // the full text: status --json
 				if problem == "" && row.MissingPanes > 0 {
 					problem = ui.Plural(row.MissingPanes, "pane missing", "panes missing")
 				}

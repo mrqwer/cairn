@@ -47,7 +47,7 @@ func TestStatusRowsCounts(t *testing.T) {
 	snap := tmux.Snapshot{Sessions: []tmux.Session{{Name: "live", Key: "live"}}}
 	ops := []reconcile.Op{
 		{Project: "new", Kind: reconcile.KindCreateSession},
-		{Project: "live", Kind: reconcile.KindRespawnPane, Detail: "pane live/a/1 exited (status 3), restart=on-failure"},
+		{Project: "live", Kind: reconcile.KindRespawnPane, PaneKey: "a/1", Detail: "pane live/a/1 exited (status 3), restart=on-failure"},
 		{Project: "live", Kind: reconcile.KindReportDead},
 		{Project: "live", Kind: reconcile.KindReportExtra},
 		{Project: "live", Kind: reconcile.KindCreatePane},
@@ -61,7 +61,8 @@ func TestStatusRowsCounts(t *testing.T) {
 	want := []StatusRow{
 		{ID: "new", Session: "new", Windows: 3, MissingWindows: 3},
 		{ID: "live", Session: "live", Running: true, Windows: 2, MissingWindows: 1, MissingPanes: 1, DeadPanes: 2, Extra: 1,
-			Problem: "pane live/a/1 exited (status 3), restart=on-failure; fix: cairn sync --plan, then cairn sync"},
+			Problem: "pane live/a/1 exited (status 3), restart=on-failure; fix: cairn sync --plan, then cairn sync",
+			Short:   "dead pane a/1 · cairn doctor"},
 		{ID: "gone", Session: "gone", Windows: 1, Problem: "root is missing"},
 	}
 	for i := range want {
@@ -95,5 +96,21 @@ func TestLoadWorkspaceReportsBrokenFile(t *testing.T) {
 	}
 	if got := LoadErrorsJSON(w); len(got) != 1 || got[0].File != filepath.Join(e.Dirs.Config, "projects", "broken.toml") {
 		t.Fatalf("load errors %+v", got)
+	}
+}
+
+// TestDeadPaneFix: only a pane sync restarts gets the sync fix.
+func TestDeadPaneFix(t *testing.T) {
+	respawn := reconcile.Op{Kind: reconcile.KindRespawnPane, Project: "p", Target: "%3"}
+	if got := DeadPaneFix(respawn, "lab"); got != "cairn sync --plan, then cairn sync" {
+		t.Fatalf("respawn: %q", got)
+	}
+	bare := reconcile.Op{Kind: reconcile.KindReportDead, Project: "p", Target: "%3", Detail: "pane m/1 exited (status 0) and has no command to restart"}
+	if got := DeadPaneFix(bare, "lab"); got != "tmux -L lab respawn-pane -k -t %3" {
+		t.Fatalf("no command: %q", got)
+	}
+	kept := reconcile.Op{Kind: reconcile.KindReportDead, Project: "p", Target: "%3", Detail: "pane m/1 exited (status 0), restart=never"}
+	if got := DeadPaneFix(kept, ""); !strings.HasPrefix(got, "tmux respawn-pane -k -t %3, or set restart = \"always\"") || !strings.Contains(got, "cairn project edit p") {
+		t.Fatalf("policy: %q", got)
 	}
 }
