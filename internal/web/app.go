@@ -75,6 +75,9 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /ui/action/{id}", s.uiPreview)
 	mux.HandleFunc("POST /ui/action/{id}", s.uiRun)
 	mux.HandleFunc("POST /ui/jobs/{n}/cancel", s.uiCancel)
+	mux.HandleFunc("POST /ui/prompt", s.uiPrompt)
+	mux.HandleFunc("POST /ui/answer", s.uiAnswer)
+	mux.HandleFunc("POST /ui/seen", s.uiSeen)
 }
 
 // The documents of the app. Every string comes from the view models,
@@ -137,6 +140,12 @@ type uiConv struct {
 	Accounts  bool   `json:"accounts"`
 	Account   string `json:"account,omitempty"`
 	Rev       string `json:"rev"` // its revision: an action passes it back as rev
+	ToolAt    string `json:"toolAt"`
+	// Of a Needs you row (view.NeedWhat, view.AnswerActions): what it waits
+	// for, what it waits on, the answers it takes (action ids).
+	Waiting string   `json:"waiting,omitempty"`
+	Need    string   `json:"need,omitempty"`
+	Answers []string `json:"answers,omitempty"`
 }
 
 type uiKey struct {
@@ -154,6 +163,8 @@ type uiState struct {
 	Projects   []uiProject `json:"projects"`
 	Unassigned []string    `json:"unassigned"`
 	Convs      []uiConv    `json:"convs"`
+	Needs      []string    `json:"needs"`   // Needs you, in its order (view.Home.NeedsYou)
+	Working    []string    `json:"working"` // Working, in its order (view.Home.WorkingNow)
 	Problems   []uiProblem `json:"problems"`
 	Empty      string      `json:"empty"`
 	Tools      []string    `json:"tools"`
@@ -193,7 +204,7 @@ func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := uiState{Empty: sc.Empty, Tools: s.d.Tools, ReadOnly: s.o.ReadOnly, At: unixMs(s.d.Source.Now()),
-		Projects: []uiProject{}, Unassigned: []string{}, Convs: make([]uiConv, 0, len(all)), Problems: []uiProblem{}, Now: []uiTone{}}
+		Projects: []uiProject{}, Unassigned: []string{}, Convs: make([]uiConv, 0, len(all)), Problems: []uiProblem{}, Now: []uiTone{}, Needs: []string{}, Working: []string{}}
 	for _, k := range view.KeyMap {
 		st.Keys = append(st.Keys, uiKey{k.Key, k.Label})
 	}
@@ -208,7 +219,12 @@ func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
 	for _, p := range sc.Problems {
 		st.Problems = append(st.Problems, uiProblem{line(p.Msg), line(p.Fix)})
 	}
+	needs := map[string]view.HomeConv{}
 	if h := sc.Home; h != nil {
+		st.Needs, st.Working = ids(h.NeedsYou), ids(h.WorkingNow)
+		for _, c := range h.NeedsYou {
+			needs[c.ID] = c
+		}
 		s.mu.Lock()
 		in := view.NowInputs{Doctor: s.doctor, Import: s.importing, NoNotes: s.d.NoNotes}
 		s.mu.Unlock()
@@ -238,9 +254,16 @@ func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, c := range all {
 		g, t := view.ConvGlyph(c.State)
-		st.Convs = append(st.Convs, uiConv{ID: c.ID, Label: line(c.Label), Title: line(c.Title), Tool: c.Tool, Project: c.Project,
+		uc := uiConv{ID: c.ID, Label: line(c.Label), Title: line(c.Title), Tool: c.Tool, Project: c.Project,
 			State: line(c.State), Glyph: g, Tone: tone(t), At: unixMs(c.At), Live: c.Live, Open: c.Open, Important: c.Important,
-			Archived: c.Archived, Task: line(c.Task), Accounts: c.Accounts, Account: line(c.Account), Rev: c.Rev})
+			Archived: c.Archived, Task: line(c.Task), Accounts: c.Accounts, Account: line(c.Account), Rev: c.Rev, ToolAt: line(view.ToolAt(c))}
+		if n, ok := needs[c.ID]; ok {
+			uc.Waiting, uc.Need = n.Waiting, line(view.NeedWhat(n))
+			for _, a := range view.AnswerActions(n) {
+				uc.Answers = append(uc.Answers, a.ID)
+			}
+		}
+		st.Convs = append(st.Convs, uc)
 	}
 	writeJSON(w, http.StatusOK, st)
 }

@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -32,6 +34,9 @@ type Config struct {
 	MinInterval time.Duration
 	// MaxPerMinute caps notifications over all conversations; 0 is no cap.
 	MaxPerMinute int
+	// URL is notify.url: each notification is also pushed there ("" none),
+	// whether or not the desktop ones are enabled.
+	URL string
 }
 
 // Entry is what the ledger knows of one conversation.
@@ -186,6 +191,46 @@ func Send(ctx context.Context, run execx.Runner, bin string, n Notice) error {
 	defer cancel()
 	if out, err := run.Run(ctx, bin, Args(n)...); err != nil {
 		return fmt.Errorf("notify-send: %v: %s", err, ui.SafeLine(string(out)))
+	}
+	return nil
+}
+
+// PushText is the push of n to notify.url: a title and a plain-text body
+// of labels only (the name, the state, the project and the command that
+// opens it), never the tool's reason, transcript text or the command a
+// prompt asks about.
+func PushText(n Notice) (title, text string) {
+	title, _ = Message(Notice{ID: n.ID, Name: n.Name, State: n.State})
+	if n.Project != "" {
+		text = plain(n.Project, 60) + "\n"
+	}
+	return title, text + "cairn agent open " + plain(n.ID, 64)
+}
+
+// Push POSTs n to target (notify.url): the body is PushText's text, the
+// title goes in the Title header (ntfy shows it; any webhook gets the
+// text). An error never holds the URL, which may carry a token.
+func Push(ctx context.Context, client *http.Client, target string, n Notice) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	title, text := PushText(n)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(text))
+	if err != nil {
+		return errors.New("notify.url: not a URL cairn can send to")
+	}
+	req.Header.Set("Content-Type", "text/plain; charset=utf-8")
+	req.Header.Set("Title", title)
+	resp, err := client.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return fmt.Errorf("notify.url: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("notify.url answered %s", resp.Status)
 	}
 	return nil
 }

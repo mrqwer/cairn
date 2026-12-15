@@ -18,7 +18,8 @@ var ErrNotWebAction = errors.New("not an action cairn web runs")
 // confirm, spec §5) built from its parameters p as its screen builds it,
 // so the web runs the argv a screen shows (WebArgv) and nothing else. The
 // caller validated p: ids that exist, values that are never flags. The
-// parameter names are project, task, conv, note, item and event; a new
+// parameter names are project, task, conv, note, item and event (a reply
+// also has text, the line it types); a new
 // task also has title, tool and checkout (worktree or here), a finish
 // mode (merge, pr or abandon). An undo that gives approvals back, or
 // whose regrants cannot be checked, comes back with WebDisabled set, as on
@@ -138,6 +139,17 @@ func webAction(ctx context.Context, src Source, id string, p map[string]string) 
 			}
 		}
 		return Action{ID: id, Label: "Unarchive", Disabled: NothingArchived}, nil
+	case ActionReply:
+		c, ok, err := FindHomeConv(ctx, src, p["conv"])
+		if err != nil {
+			return Action{}, err
+		}
+		for _, a := range AnswerActions(c) {
+			if ok && a.ID == ActionReply {
+				return webRun(a.WithArg(p["text"])), nil
+			}
+		}
+		return Action{ID: id, Label: "Reply", Disabled: ReplyOff}, nil
 	case ActionNewConv:
 		return webRun(NewConvAction(p["project"], p["tool"])), nil
 	case "ws.open":

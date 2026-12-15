@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"path"
 	"regexp"
 	"slices"
@@ -46,6 +47,11 @@ func (c *Config) Validate() []FieldError {
 	errs = append(errs, c.validateConfighub()...)
 	if p := c.UI.Web.Port; p < 0 || p > 65535 {
 		errs = append(errs, FieldError{"ui.web.port", fmt.Sprintf("%d must be a port from 0 (any free port) to 65535", p)})
+	}
+	if u := c.Notify.URL; u != "" {
+		if pu, err := url.Parse(u); err != nil || (pu.Scheme != "https" && pu.Scheme != "http") || pu.Host == "" {
+			errs = append(errs, FieldError{"notify.url", "must be an http(s) URL such as https://ntfy.sh/<topic>"})
+		}
 	}
 	if t := c.UI.Web.Theme; t != "" && t != "dark" && t != "auto" {
 		errs = append(errs, FieldError{"ui.web.theme", fmt.Sprintf("%q must be dark or auto", t)})

@@ -80,6 +80,33 @@ A tab runs its actions one after another: a key pressed while one runs is queued
 tab's command shows "waiting". A link that names a selection and an action
 (`#/conversations/all?sel=<ids>&do=<action>`) always asks first.
 
+## Needs you
+
+Home starts with **Needs you**: the conversations waiting for you, as cards (two rows of cards on a
+wide screen, then "+n more need you"), each with what it waits for (the tool and its command for a
+permission prompt) and its buttons. Under it, **Working** lists the conversations still running.
+The rows are the terminal UI's (`cairn status`); a finished conversation stays until you read it.
+
+- **Approve** (`y`) and **Deny** (`!`) first read the prompt: `cairn agent approve <id> --json`. The
+  dialog then names the conversation, the tool's command and the exact command it will run,
+  `cairn agent approve <id> --prompt <token>` (or `cairn agent deny <id> --prompt <token>`). Only
+  `Y` or the dialog's own button answers, and only after 400 ms; any other key cancels. The page
+  never types into a pane itself: it runs only the command the CLI printed, once, and the CLI checks
+  again that the same prompt is still on screen. Approve is not offered when the CLI says the
+  prompt cannot be approved here. A read that comes back after you moved to another row or opened
+  a dialog is dropped.
+- **Reply** (`R`) types one line into a conversation waiting in its pane:
+  `cairn agent send <id> -- '<text>'`, after a confirm that shows the command.
+- **Read** marks a finished conversation read (`<state>/agents/seen.json`, as the terminal UI);
+  previewing it for a second does the same.
+
+## On a phone
+
+Below 700 px wide the page is one column: the rail, the top strip and the preview hide, and a bar at
+the bottom leads to Home (with the Needs you count), Conversations, Accounts and the palette (More).
+Buttons are at least 44 px tall. On Home the cards come first and each has **Open**; Approve and
+Deny open a sheet at the bottom whose own button answers, so a double tap on the card never approves.
+
 ## Accounts
 
 The Accounts page lists every account per tool (`cairn account ls --json`): logged in or not,
@@ -115,8 +142,9 @@ remembers the choice. Drag the top edge of the Commands panel to resize it.
 ## Security
 
 Loopback only; a token per launch (or the kept one); actions need the page's own origin, a
-same-origin fetch and the CSRF field, and run only what the preview showed. `--read-only` refuses
-every action. Output passes the same redaction as the terminal UI. See the web section of the
+same-origin fetch and the CSRF field, and run only what the preview showed (an answer to a prompt
+runs only the command the CLI printed for that prompt, once). `--read-only` refuses every action,
+answers and read marks included. Output passes the same redaction as the terminal UI. See the web section of the
 [UI guide](ui.md) for the rest.
 
 If the app cannot start (a module failed to load, for example during an upgrade), the page says

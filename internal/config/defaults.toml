@@ -121,6 +121,10 @@ enabled = true
 min_interval = "30s"
 max_per_minute = 6
 
+[notify]
+# Phone push: an ntfy topic URL or a webhook; empty sends none.
+url = ""
+
 [confighub]
 tools = []
 follow_roots = []

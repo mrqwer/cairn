@@ -1,6 +1,9 @@
 package view
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"os"
 	"slices"
 	"strings"
@@ -227,4 +230,85 @@ const (
 	PromptGone  = "no permission prompt to answer"
 	ReadingAsk  = "reading the prompt…"
 	PromptMoved = "the prompt came back after the cursor moved: press y again"
+	ReplyOff    = "it is not waiting for a reply in its pane"
 )
+
+// PromptRead is a prompt as cairn agent approve|deny <id> --json showed
+// it: the argv that answers exactly it (from "cairn" on, word by word as
+// the CLI printed it), its --prompt token, the command the prompt asks
+// about and the tool.
+type PromptRead struct {
+	Argv          []string
+	Token         string
+	Command, Tool string
+}
+
+// ReadPrompt checks the output out (exit code) of the prompt read of
+// action id (ActionApprove or ActionDeny) on conversation convID, as
+// every surface checks it before it asks: the answer is the CLI's argv
+// for this conversation and verb, "cairn agent <verb> <id> --prompt
+// <token>" exactly. Refused, the second result says why (the CLI's own
+// reason, ApproveOff when the CLI offers deny only, else PromptGone).
+func ReadPrompt(out []byte, code int, convID, id string) (PromptRead, string) {
+	if code != 0 {
+		return PromptRead{}, CLIReason(out, PromptGone)
+	}
+	var j struct {
+		ID      string   `json:"id"`
+		Tool    string   `json:"tool"`
+		Command string   `json:"command"`
+		Approve []string `json:"approve"`
+		Deny    []string `json:"deny"`
+	}
+	if i, k := bytes.IndexByte(out, '{'), bytes.LastIndexByte(out, '}'); i < 0 || k < i || json.Unmarshal(out[i:k+1], &j) != nil {
+		return PromptRead{}, PromptGone
+	}
+	argv, verb := j.Approve, "approve"
+	if id == ActionDeny {
+		argv, verb = j.Deny, "deny"
+	}
+	if j.ID != convID || len(argv) != 6 || argv[0] != "cairn" || argv[1] != "agent" || argv[2] != verb ||
+		argv[3] != j.ID || argv[4] != "--prompt" || argv[5] == "" {
+		if verb == "approve" && len(j.Approve) == 0 && len(j.Deny) > 0 {
+			return PromptRead{}, ApproveOff
+		}
+		return PromptRead{}, PromptGone
+	}
+	return PromptRead{Argv: argv, Token: argv[5], Command: j.Command, Tool: j.Tool}, ""
+}
+
+// CLIReason is the first line of a cairn command's output without its
+// "cairn:" prefix (why it refused), else def.
+func CLIReason(out []byte, def string) string {
+	for _, l := range strings.Split(string(out), "\n") {
+		if l = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l), "cairn:")); l != "" {
+			return l
+		}
+	}
+	return def
+}
+
+// FindHomeConv is conversation id as home shows it (its project, pane
+// and what it waits for), read now; false when home does not show it
+// (archived, unknown).
+func FindHomeConv(ctx context.Context, src Source, id string) (HomeConv, bool, error) {
+	wd, err := src.Workspace(ctx)
+	if err != nil {
+		return HomeConv{}, false, err
+	}
+	td, err := src.Tasks(ctx)
+	if err != nil {
+		return HomeConv{}, false, err
+	}
+	h := BuildHome(&wd, &td)
+	all := slices.Clone(h.Unassigned)
+	for _, hp := range homeRowsOf(&h) {
+		all = append(all, hp.Convs...)
+	}
+	for _, c := range all {
+		if c.ID == id {
+			return c, true, nil
+		}
+	}
+	return HomeConv{}, false, nil
+}

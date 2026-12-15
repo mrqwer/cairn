@@ -2,6 +2,9 @@ package notify
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -216,5 +219,41 @@ func TestSummaryNotEscaped(t *testing.T) {
 	}
 	if !strings.Contains(body, "r&amp;d") {
 		t.Fatalf("body not escaped: %q", body)
+	}
+}
+
+// TestPushLabelsOnly: the push to notify.url is a POST of labels (name,
+// state, project, the open command) with the title in its header; the
+// tool's reason (which may name a command) is never in it, and an error
+// never shows the URL, which may hold a token.
+func TestPushLabelsOnly(t *testing.T) {
+	var got struct{ method, title, body, ctype string }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got.method, got.title, got.body, got.ctype = r.Method, r.Header.Get("Title"), string(b), r.Header.Get("Content-Type")
+		if strings.Contains(r.URL.Path, "fail") {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+	n := Notice{ID: "01J9", Name: "fix <login>", Project: "api", State: conv.StateWaiting, Reason: "Bash: rm -rf /tmp/x"}
+	if err := Push(t.Context(), srv.Client(), srv.URL+"/topicSECRET", n); err != nil {
+		t.Fatal(err)
+	}
+	if got.method != http.MethodPost || got.title != "cairn: fix <login> is waiting for you" || got.body != "api\ncairn agent open 01J9" ||
+		!strings.HasPrefix(got.ctype, "text/plain") {
+		t.Fatalf("push %+v", got)
+	}
+	if strings.Contains(got.title+got.body, "rm -rf") {
+		t.Fatalf("the reason leaked: %+v", got)
+	}
+	err := Push(t.Context(), srv.Client(), srv.URL+"/failSECRET", n)
+	if err == nil || strings.Contains(err.Error(), "SECRET") || !strings.Contains(err.Error(), "500") {
+		t.Fatalf("error %v", err)
+	}
+	srv.Close()
+	err = Push(context.Background(), http.DefaultClient, srv.URL+"/goneSECRET", n)
+	if err == nil || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("error %v", err)
 	}
 }

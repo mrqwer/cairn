@@ -19,6 +19,7 @@ type Config struct {
 	Confighub Confighub `toml:"confighub"`
 	UI        UI        `toml:"ui"`
 	Sync      Sync      `toml:"sync"`
+	Notify    Push      `toml:"notify"`
 	// Modules turns an optional module on (true) or off (false); an unset
 	// one is on only when its own state exists (internal/modules).
 	Modules map[string]bool `toml:"modules"`
@@ -121,6 +122,15 @@ type Notify struct {
 	MinInterval Duration `toml:"min_interval"`
 	// MaxPerMinute caps notifications over all conversations (at least 1).
 	MaxPerMinute int `toml:"max_per_minute"`
+}
+
+// Push is the phone push of cairn agent watch (spec v3 §4.1): one URL
+// (an ntfy topic or a webhook) that receives a POST per notification.
+type Push struct {
+	// URL receives the notifications; "" sends none. The payload holds
+	// labels only (conversation name, project, state), never transcript
+	// text or a command.
+	URL string `toml:"url"`
 }
 
 // Host holds settings for the host module.

@@ -305,6 +305,44 @@ func TestWebShots(t *testing.T) {
 		t.Fatalf("a queued action failed: %s", c.eval(`document.querySelector('.toast.crit').textContent`))
 	}
 
+	// Needs you with answers (spec v3 §3.2): a permission prompt and a
+	// question in panes of gateway (bound; written after the last sync, so
+	// no tool starts), at the three sizes and on a phone (390×844): the
+	// cards, a reply box, and the approve question (drawn from the read a
+	// real prompt would give; nothing is answered).
+	bindNeeds(t, e, projects[0])
+	nav("#/")
+	c.call("Page.reload", nil)
+	c.waitEval("the bound cards", ready+` && !!document.querySelector('.need .btn.go')`)
+	shots("needs")
+	phone := func() {
+		c.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": true})
+	}
+	phone()
+	c.waitEval("the phone home", `getComputedStyle(document.querySelector('.mbar')).display === 'flex' && getComputedStyle(document.querySelector('.rail')).display === 'none'`)
+	shot("home-phone-390x844")
+	c.eval(`[...document.querySelectorAll('.need .btn')].find(b => b.textContent.startsWith('Reply')).click(); "ok"`)
+	c.waitEval("the reply box", `!!document.querySelector('.reply input')`)
+	shot("reply-phone-390x844")
+	c.eval(`document.querySelector('.reply input').dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
+	ask := `import(performance.getEntriesByType('resource').map(r => r.name).find(n => /\/js\/home\.[^/]*js$/.test(n))).then(m => { m.confirmAnswer({conv: ` + jsString(shotID(0)) +
+		`, verb: 'approve', label: 'довести до продакшна пул соединений', tool: 'claude', project: 'gateway', command: 'go test ./internal/...',
+		runs: 'cairn agent approve ` + shotID(0) + ` --prompt 3f9c2a1b7d4e5f60', prompt: '3f9c2a1b7d4e5f60'}); return "ok" })`
+	c.eval(ask)
+	c.waitEval("the approve question", `!!document.querySelector('.modal.answer') && !document.querySelector('.modal.answer .btn.go').disabled`)
+	shot("approve-phone-390x844")
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
+	nav("#/conversations/all")
+	c.waitEval("the phone conversations", ready)
+	shot("conversations-phone-390x844")
+	nav("#/")
+	size(1440, 900)
+	c.eval(ask)
+	c.waitEval("the approve question", `!!document.querySelector('.modal.answer') && !document.querySelector('.modal.answer .btn.go').disabled`)
+	shot("approve-1440x900")
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'x', bubbles: true})); "ok"`)
+	c.waitEval("any other key to cancel", `!document.querySelector('.modal')`)
+
 	// The empty state: a home with no projects and no conversations.
 	empty := newEnv(t)
 	esrv := exec.Command(binPath, "web", "--no-open", "--port", "0")
@@ -386,6 +424,38 @@ func seedConvs(t *testing.T, e *env, projects []string, n int) {
 		}
 		if i%17 == 2 {
 			e.cairn("agents", "mark", c.ID, "open")
+		}
+	}
+}
+
+// shotID is seedConvs' id of conversation i.
+func shotID(i int) string { return fmt.Sprintf("01JSHOT%019d", i) }
+
+// bindNeeds puts conversations 0 (waiting for permission on a Bash call)
+// and 12 (now waiting for input) in panes of project p's config, so home
+// offers their answers. No sync runs after it.
+func bindNeeds(t *testing.T, e *env, p string) {
+	t.Helper()
+	s := conv.Store{Dir: filepath.Join(e.home, "state", "cairn", "agents"), Root: fsx.Root{Dir: "/"}}
+	for i, set := range map[int]func(*conv.Conversation){
+		0: func(c *conv.Conversation) {
+			c.WaitingFor = conv.WaitingPermission
+			c.PendingTool = &conv.PendingTool{Tool: "Bash", Kind: "command", Summary: "go test ./internal/...", At: time.Now()}
+		},
+		12: func(c *conv.Conversation) { c.WaitingReason, c.WaitingFor = "", conv.WaitingInput },
+	} {
+		if _, err := s.Update(shotID(i), func(c *conv.Conversation) error { set(c); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := os.OpenFile(filepath.Join(e.home, "config", "cairn", "projects", p+".toml"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	for _, i := range []int{0, 12} {
+		if _, err := fmt.Fprintf(f, "\n[[windows]]\nkey = \"agent-%s\"\n\n[[windows.panes]]\nrole = \"agent\"\nagent = \"%s\"\n", strings.ToLower(shotID(i)), shotID(i)); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
