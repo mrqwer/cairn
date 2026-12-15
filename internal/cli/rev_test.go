@@ -197,3 +197,25 @@ func TestUndoWaitsForConversationEdit(t *testing.T) {
 		t.Fatalf("undo after the lock: %+v", c)
 	}
 }
+
+// commitEdits is a compare-and-swap: an overlay that changed after it was
+// read is not written over (exit 3), and nothing is recorded.
+func TestCommitEditsRefusesChangedFile(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	putConvs(t, dir, conv.Conversation{ID: "01A", Tool: "fake", Name: "alpha", State: conv.StateStopped})
+	e, err := loadAgents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ed, err := e.curatedEdit("01A", func(cu *conv.Curated) { cu.Tags = []string{"mine"} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testStore(dir).UpdateCurated("01A", func(cu *conv.Curated) bool { cu.Tags = []string{"theirs"}; return true }); err != nil {
+		t.Fatal(err)
+	}
+	wantChanged(t, commitEdits(e.dirs, "agents.tag", "tag", []fileEdit{ed}), "changed while this command ran")
+	if c := convByID(t, dir)["01A"]; len(c.Tags) != 1 || c.Tags[0] != "theirs" {
+		t.Fatalf("the other write was lost: %+v", c.Tags)
+	}
+}

@@ -94,6 +94,38 @@ func (s Store) WriteCurated(id string, cu Curated) error {
 // so that a later recorded change has a "before" state that undo can return
 // to. An existing overlay is left as it is.
 func (s Store) SeedCurated(id string) error {
+	return s.withLock(func() error { return s.seedCurated(id) })
+}
+
+// UpdateCurated changes the overlay of id (seeded from its record when
+// there is none) by fn, writing it when fn reports a change. The read and
+// the write hold the store lock, which commitEdits' compare-and-swap of
+// overlay files holds too, so neither writes over the other.
+func (s Store) UpdateCurated(id string, fn func(*Curated) bool) error {
+	return s.withLock(func() error {
+		if err := s.seedCurated(id); err != nil {
+			return err
+		}
+		b, _, err := s.ReadCurated(id)
+		if err != nil {
+			return err
+		}
+		var cu Curated
+		if err := cu.Decode(b); err != nil {
+			return err
+		}
+		if !fn(&cu) {
+			return nil
+		}
+		return s.WriteCurated(id, cu)
+	})
+}
+
+// Locked runs fn holding the store lock. fn must not call a Store method
+// that takes it (SeedCurated, UpdateCurated, Put, Update...).
+func (s Store) Locked(fn func() error) error { return s.withLock(fn) }
+
+func (s Store) seedCurated(id string) error {
 	if _, ok, err := s.ReadCurated(id); err != nil || ok {
 		return err
 	}

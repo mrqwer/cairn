@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"sync"
 
 	"github.com/spf13/cobra"
 
@@ -56,6 +57,30 @@ func checkRevCount(revs []string, n int) error {
 	return nil
 }
 
+// errEditBusy is a conversation edit lock still taken after its wait.
+var errEditBusy = errors.New("another cairn command is changing conversations; try again in a moment")
+
+// lockEdit takes the conversation edit lock, which every writer of
+// conversation overlays takes before it reads what it changes: a command
+// that checked a revision then writes over no change made meanwhile. When
+// this command holds it already, it is not taken again (release is then a
+// no-op). release may be called more than once.
+func (e *agentsEnv) lockEdit() (func(), error) {
+	if e.editHeld {
+		return func() {}, nil
+	}
+	rel, err := e.store.LockEdit()
+	if errors.Is(err, conv.ErrBusy) {
+		return nil, errEditBusy
+	}
+	if err != nil {
+		return nil, err
+	}
+	e.editHeld = true
+	var once sync.Once
+	return func() { once.Do(func() { e.editHeld = false; rel() }) }, nil
+}
+
 // lockResolve takes the conversation edit lock, then resolves refs to
 // distinct conversations, in order, and checks revs (none, or one
 // per ref) against them as they are now; release frees the lock. With
@@ -64,10 +89,7 @@ func (e *agentsEnv) lockResolve(refs, revs []string) ([]conv.Conversation, func(
 	if err := checkRevCount(revs, len(refs)); err != nil {
 		return nil, nil, err
 	}
-	release, err := e.store.LockEdit()
-	if errors.Is(err, conv.ErrBusy) {
-		return nil, nil, errors.New("another cairn command is changing conversations; try again in a moment")
-	}
+	release, err := e.lockEdit()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -167,7 +189,7 @@ func lockWriters(cmd *cobra.Command) (func(), error) {
 	}
 	relEdit, err := agentStore(dirs).LockEdit()
 	if errors.Is(err, conv.ErrBusy) {
-		return nil, errors.New("another cairn command is changing conversations; try again in a moment")
+		return nil, errEditBusy
 	}
 	if err != nil {
 		return nil, err

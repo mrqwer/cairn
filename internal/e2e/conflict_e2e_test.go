@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	stdmaps "maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/agents/testtool"
 	"github.com/mrqwer/cairn/internal/fsx"
 )
 
@@ -133,4 +135,127 @@ func TestConcurrentActionsConflict(t *testing.T) {
 	if len(hist.Events) != ops/2 {
 		t.Fatalf("history has %d events, want %d", len(hist.Events), ops/2)
 	}
+}
+
+// TestUncheckedWritersLoseNothing (acceptance #7, review I1): commands
+// that pass no revision and write a conversation's overlay (agent tag,
+// agent open of an archived conversation, which un-archives it) race a
+// checked mark on the same conversation. The unchecked command always
+// succeeds; the mark succeeds or exits 3; no write is ever lost.
+// CAIRN_MIXED_ROUNDS sets the number of rounds (default 200).
+func TestUncheckedWritersLoseNothing(t *testing.T) {
+	e := newEnv(t)
+	before, had := defaultSessions()
+	rounds := 200
+	if v, err := strconv.Atoi(os.Getenv("CAIRN_MIXED_ROUNDS")); err == nil && v > 0 {
+		rounds = v
+	}
+	fakes := t.TempDir()
+	tool := testtool.Write(t, fakes, testtool.Spec{Name: "racy"})
+	adapterFile := filepath.Join(e.home, "config/cairn/tools/racy.toml")
+	if err := os.MkdirAll(filepath.Dir(adapterFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(adapterFile, []byte(`name = "racy"
+binary = "racy"
+
+[capabilities]
+preassign_id = true
+resume_by_id = true
+hooks = "none"
+
+[commands]
+start = ["`+tool+`", "start", "{id}"]
+resume = ["`+tool+`", "resume", "{native_id}"]
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.cairn("project", "add", "demo", "--root", e.root)
+	e.cairn("up")
+	e.cairn("agents", "new", "racy", "--project", "demo", "--name", "one")
+	st := conv.Store{Dir: filepath.Join(e.home, "state", "cairn", "agents"), Root: fsx.Root{Dir: "/"}}
+	cs, err := st.List(conv.Filter{Archived: true})
+	if err != nil || len(cs) != 1 {
+		t.Fatalf("conversations: %v %v", cs, err)
+	}
+	id := cs[0].ID
+
+	run := func(argv ...string) (int, string) {
+		cmd := exec.Command(binPath, argv...)
+		cmd.Env, cmd.Dir = append(e.environ(), "CAIRN_NO_SWITCH=1"), e.home
+		out, err := cmd.CombinedOutput()
+		var ee *exec.ExitError
+		switch {
+		case errors.As(err, &ee):
+			return ee.ExitCode(), string(out)
+		case err != nil:
+			return -1, err.Error()
+		}
+		return 0, string(out)
+	}
+	tags := map[string]bool{}
+	archived := false
+	for round := range rounds {
+		resume := round%10 == 0
+		if resume {
+			// Archive first (no race); the tool of the last open may
+			// still be starting in its pane.
+			waitFor(t, "the archive before round "+strconv.Itoa(round), func() bool { code, _ := run("agent", "archive", id); return code == 0 })
+			archived = true
+		}
+		c, _, err := st.Get(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		word := conv.MarkImportant
+		if tags[conv.MarkImportant] {
+			word = "-" + conv.MarkImportant
+		}
+		other := []string{"agent", "tag", id, fmt.Sprintf("+t%d", round)}
+		if resume {
+			other = []string{"agent", "open", id}
+		}
+		checked := []string{"agent", "mark", "--expect-rev=" + conv.Rev(c), id, word}
+		type res struct {
+			code int
+			out  string
+		}
+		var oc, cc res
+		done := make(chan struct{}, 2)
+		go func() { oc.code, oc.out = run(other...); done <- struct{}{} }()
+		go func() { cc.code, cc.out = run(checked...); done <- struct{}{} }()
+		<-done
+		<-done
+		if oc.code != 0 {
+			t.Fatalf("round %d: %q exited %d:\n%s", round, other, oc.code, oc.out)
+		}
+		if resume {
+			archived = false
+		} else {
+			tags[fmt.Sprintf("t%d", round)] = true
+		}
+		switch cc.code {
+		case 0:
+			if tags[conv.MarkImportant] {
+				delete(tags, conv.MarkImportant)
+			} else {
+				tags[conv.MarkImportant] = true
+			}
+		case 3:
+		default:
+			t.Fatalf("round %d: %q exited %d:\n%s", round, checked, cc.code, cc.out)
+		}
+		c, _, err = st.Get(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, tg := range c.Tags {
+			got[tg] = true
+		}
+		if !stdmaps.Equal(got, tags) || (c.ArchivedAt != nil) != archived {
+			t.Fatalf("round %d (mark exit %d): tags %v archived %v, want %v %v (a lost write)", round, cc.code, c.Tags, c.ArchivedAt != nil, tags, archived)
+		}
+	}
+	assertDefaultUntouched(t, before, had)
 }
