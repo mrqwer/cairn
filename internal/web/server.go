@@ -58,7 +58,17 @@ type Deps struct {
 	// (force: even a cache just written; nil: none, the page shows the
 	// cache as it is).
 	RefreshUsage func(force bool)
+	// Import adopts the transcripts not recorded yet (the auto-import,
+	// spec v3 §9.2), calling progress after each batch; MaybeImport runs
+	// it in the background at most every ImportEvery (nil: never).
+	Import func(ctx context.Context, progress func(view.ImportProgress)) error
+	// NoNotes: the notes (DevLog) module is off; the Now line leaves out
+	// the daily.
+	NoNotes bool
 }
+
+// ImportEvery is how often page loads may run Deps.Import.
+var ImportEvery = 30 * time.Second
 
 // ErrRemoteNeedsFlag refuses a non-loopback address without
 // --insecure-remote.
@@ -91,6 +101,11 @@ type Server struct {
 	// the last doctor run's verdict and the knowledge root's stale count.
 	doctor *view.DoctorVerdict
 	stale  *int
+	// importing is the background import's progress (nil: none runs);
+	// importAt when MaybeImport last started one, importRuns while it runs.
+	importing  *view.ImportProgress
+	importAt   time.Time
+	importRuns bool
 	// The last doctor run's results (plain /doctor shows them, spec
 	// §5.6) and each screen's last good data (a failed refresh keeps it,
 	// §5.7).
@@ -183,6 +198,40 @@ func parseListen(addr string) (bind string, remote bool, err error) {
 
 // ReadOnly reports whether every write is refused.
 func (s *Server) ReadOnly() bool { return s.o.ReadOnly }
+
+// MaybeImport starts Deps.Import in the background unless it runs or
+// ran less than ImportEvery ago: the server calls it at start and on each
+// home state load, so conversations started by hand appear while it runs.
+func (s *Server) MaybeImport() {
+	if s.d.Import == nil {
+		return
+	}
+	now := s.d.Now()
+	s.mu.Lock()
+	if s.importRuns || !s.importAt.IsZero() && now.Sub(s.importAt) < ImportEvery {
+		s.mu.Unlock()
+		return
+	}
+	s.importRuns, s.importAt = true, now
+	s.mu.Unlock()
+	go func() {
+		defer func() {
+			_ = recover() // a failed import shows nothing; cairn agent import says why
+			s.mu.Lock()
+			s.importing, s.importRuns = nil, false
+			s.mu.Unlock()
+		}()
+		_ = s.d.Import(s.jobCtx, func(p view.ImportProgress) { s.SetImport(&p) })
+	}()
+}
+
+// SetImport sets the background import's progress the Now line shows
+// (nil: it ended).
+func (s *Server) SetImport(p *view.ImportProgress) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.importing = p
+}
 
 // Token is the launch token.
 func (s *Server) Token() string { return s.token }

@@ -66,12 +66,7 @@ func newAgentsImportCmd() *cobra.Command {
 			opt := index.ImportOptions{Home: e.dirs.Home, Tool: tool, DryRun: dryRun}
 			ws, wsErr := loadWorkspace()
 			if wsErr == nil {
-				opt.ProjectOf = func(cwd string) string {
-					if p, ok := projectOfDirIn(ws, cwd, convPaths); ok {
-						return p.ID
-					}
-					return ""
-				}
+				opt.ProjectOf = importProjectOf(ws)
 			}
 			rep, err := index.Import(cmd.Context(), wsRoot, e.adapterList(), e.store, opt)
 			if err != nil {

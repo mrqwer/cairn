@@ -140,6 +140,7 @@ func newProjectLsCmd() *cobra.Command {
 			}
 			if len(rows) == 0 {
 				_, _ = fmt.Fprintln(out, "no projects; add one: cairn project add <id> --root <dir>")
+				printImplicitRepos(out, e, ws)
 				return nil
 			}
 			st, styled := styleFor(out)

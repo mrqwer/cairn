@@ -228,7 +228,9 @@ func (m *Model) drawStrip(b *term.Buffer) {
 	// are left out from the right (no part cut in the middle). The Doctor
 	// screen does not repeat its own verdict.
 	var parts []line
-	for _, pt := range view.StripLine(m.home(), m.nowIn, m.o.Now()).Parts {
+	in := m.nowIn
+	in.NoNotes = !m.notesOn()
+	for _, pt := range view.StripLine(m.home(), in, m.o.Now()).Parts {
 		if pt.Screen == view.ScreenDoctor && m.id() == view.ScreenDoctor {
 			continue
 		}

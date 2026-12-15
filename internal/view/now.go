@@ -78,6 +78,10 @@ type NowInputs struct {
 	Stale     *int
 	Hub       *HubState
 	Doctor    *DoctorVerdict
+	// Import is a background import's progress (nil: none running).
+	Import *ImportProgress
+	// NoNotes leaves out the DevLog daily part (the notes module is off).
+	NoNotes bool
 }
 
 // Doctor verdict words (the Doctor screen's header pill).
