@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/doctor"
@@ -102,21 +103,46 @@ func TestLaunchdWebServiceInstallStatusUninstall(t *testing.T) {
 	if !called(r, bootstrap) || !strings.Contains(out, "127.0.0.1:7878") {
 		t.Fatalf("not loaded: %v\n%s", r.Calls, out)
 	}
-	// Unchanged: nothing is reloaded.
-	n := len(r.Calls)
-	if out, err := runHost(t, "", "web", "service", "install", "--yes"); err != nil || len(r.Calls) != n {
-		t.Fatalf("reinstall unchanged: %v %v\n%s", err, r.Calls[n:], out)
-	}
 	dom := "gui/" + strconv.Itoa(os.Getuid())
-	r.Responses["launchctl print "+dom+"/"+workspace.LaunchdWeb] = execx.Response{Out: []byte("\tstate = running\n")}
+	printKey := "launchctl print " + dom + "/" + workspace.LaunchdWeb
+	count := func(line string) int {
+		n := 0
+		for _, c := range r.Calls {
+			if strings.Join(c, " ") == line {
+				n++
+			}
+		}
+		return n
+	}
+	// Unchanged and loaded: nothing is reloaded.
+	r.Responses[printKey] = execx.Response{Out: []byte("\tstate = running\n")}
+	if out, err := runHost(t, "", "web", "service", "install", "--yes"); err != nil || count(bootstrap) != 1 {
+		t.Fatalf("reinstall unchanged: %v %v\n%s", err, r.Calls, out)
+	}
 	if out, err := runHost(t, "", "web", "service", "status", "--json"); err != nil || !strings.Contains(out, `"active": "active"`) || !strings.Contains(out, workspace.LaunchdWeb) {
 		t.Fatalf("status: %v\n%s", err, out)
 	}
-	// A failed load is reported.
-	r.Responses[bootstrap] = execx.Response{Err: errors.New("exit status 5")}
+	// Unchanged but not loaded (a failed load, a manual bootout): loaded.
+	r.Responses[printKey] = execx.Response{Err: errors.New("exit status 113")}
+	if out, err := runHost(t, "", "web", "service", "install", "--yes"); err != nil || count(bootstrap) != 2 || !strings.Contains(out, "it was not loaded") {
+		t.Fatalf("reload of an unloaded agent: %v %v\n%s", err, r.Calls, out)
+	}
+	// Error 5 (the old job still going away) is retried, then reported
+	// with the command to run by hand.
+	oldDelay := launchctlRetryDelay
+	t.Cleanup(func() { launchctlRetryDelay = oldDelay })
+	launchctlRetryDelay = time.Millisecond
+	r.Responses[bootstrap] = execx.Response{Out: []byte("Bootstrap failed: 5: Input/output error\n"), Err: errors.New("exit status 5")}
 	writeFile(t, filepath.Join(dir, "config/cairn/cairn.toml"), "[ui.web]\nport = 9001\n")
-	if _, err := runHost(t, "", "web", "service", "install", "--yes"); err == nil || !strings.Contains(err.Error(), "launchctl could not load") {
-		t.Fatalf("failed bootstrap: %v", err)
+	_, err = runHost(t, "", "web", "service", "install", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "load it by hand: "+bootstrap) || count(bootstrap) != 2+launchctlTries {
+		t.Fatalf("failed bootstrap: %v (%d tries)", err, count(bootstrap)-2)
+	}
+	// Another error is not retried.
+	r.Responses[bootstrap] = execx.Response{Err: errors.New("exit status 1")}
+	before := count(bootstrap)
+	if _, err := runHost(t, "", "web", "service", "install", "--yes"); err == nil || count(bootstrap) != before+1 {
+		t.Fatalf("exit 1 retried: %v %d", err, count(bootstrap)-before)
 	}
 	if out, err = runHost(t, "", "web", "service", "uninstall", "--yes"); err != nil {
 		t.Fatalf("uninstall: %v\n%s", err, out)

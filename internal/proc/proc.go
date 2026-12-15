@@ -13,7 +13,9 @@ import (
 )
 
 // Proc is one process as ps reports it. Comm is the program's base name
-// (macOS ps prints the full path; a login shell keeps its leading "-").
+// (macOS ps prints argv[0], a path or not; a login shell keeps its leading
+// "-"; a name with spaces, such as tmux's "tmux: server (…)", is kept
+// whole unless it is an absolute path).
 type Proc struct {
 	PID, PPID, PGID, TPGID, UID int
 	Comm                        string
@@ -49,7 +51,7 @@ func Parse(out []byte) []Proc {
 			rest = rest[strings.IndexAny(rest, " \t"):]
 		}
 		comm := strings.TrimSpace(rest)
-		if strings.HasPrefix(comm, "/") {
+		if strings.HasPrefix(comm, "/") || !strings.ContainsAny(comm, " \t") {
 			comm = filepath.Base(comm)
 		}
 		ps = append(ps, Proc{PID: n[0], PPID: n[1], PGID: n[2], TPGID: n[3], UID: n[4], Comm: comm})
@@ -87,4 +89,48 @@ func Children(ps []Proc, pid int) []Proc {
 		}
 	}
 	return out
+}
+
+// ArgsPS is the ps argv listing each process's pid and full command line.
+var ArgsPS = []string{"-axww", "-o", "pid=,args="}
+
+// interpreters run a script named by their first non-option argument. On
+// Linux such a process's comm is the script's name (the kernel runs the
+// shebang); macOS ps shows the interpreter.
+var interpreters = map[string]bool{"node": true, "nodejs": true, "bun": true, "deno": true, "python": true, "python3": true, "ruby": true, "perl": true}
+
+// ParseScripts reads ps ArgsPS output: for each interpreter process, the
+// base name of the script it runs (the first argument that is not an
+// option). Arguments are split at spaces, so a script path with a space
+// is cut there.
+func ParseScripts(out []byte) map[int]string {
+	m := map[int]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 {
+			continue
+		}
+		pid, err := strconv.Atoi(f[0])
+		if err != nil || !interpreters[strings.TrimRight(filepath.Base(f[1]), "0123456789.")] && !interpreters[filepath.Base(f[1])] {
+			continue
+		}
+		for _, a := range f[2:] {
+			if !strings.HasPrefix(a, "-") {
+				m[pid] = filepath.Base(a)
+				break
+			}
+		}
+	}
+	return m
+}
+
+// Scripts runs ps ArgsPS through r and parses it (ParseScripts).
+func Scripts(ctx context.Context, r execx.Runner) (map[int]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := r.Run(ctx, "ps", ArgsPS...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseScripts(out), nil
 }

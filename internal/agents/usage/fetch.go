@@ -2,6 +2,7 @@ package usage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -68,17 +69,41 @@ func (f Fetcher) goos() string {
 	return runtime.GOOS
 }
 
-func (f Fetcher) keychain(ctx context.Context, service string) ([]byte, error) {
-	if f.Keychain != nil {
-		return f.Keychain(ctx, service)
-	}
-	return defaultKeychain(ctx, service)
-}
+// Bounds of a Keychain read: macOS may hold security on a prompt (allow
+// cairn, or unlock) that nobody answers in a background refresh. A read
+// that times out is not tried again for keychainBackoff (per process: the
+// web service keeps refreshing), so refreshes never block on it.
+var (
+	keychainTimeout = 5 * time.Second
+	keychainBackoff = 10 * time.Minute
+	keychainLocked  sync.Map // service → time.Time until which it is skipped
+)
 
-// defaultKeychain is the Keychain reader of a zero Fetcher (tests replace
-// it so none reads a real Keychain).
-var defaultKeychain = func(ctx context.Context, service string) ([]byte, error) {
-	return keychain.Find(ctx, execx.OSRunner{}, service)
+// errKeychainLocked is a Keychain that did not answer in time.
+var errKeychainLocked = errors.New("the Keychain did not answer in time (locked, or asking to allow security): " +
+	"unlock it or answer the prompt, then cairn account usage --refresh")
+
+func (f Fetcher) keychain(ctx context.Context, service string) ([]byte, error) {
+	if until, ok := keychainLocked.Load(service); ok && f.now().Before(until.(time.Time)) {
+		return nil, errKeychainLocked
+	}
+	read := f.Keychain
+	if read == nil {
+		read = func(ctx context.Context, service string) ([]byte, error) {
+			return keychain.Find(ctx, execx.OSRunner{}, service)
+		}
+	}
+	kctx, cancel := context.WithTimeout(ctx, keychainTimeout)
+	defer cancel()
+	b, err := read(kctx, service)
+	if err != nil && ctx.Err() == nil && errors.Is(kctx.Err(), context.DeadlineExceeded) {
+		keychainLocked.Store(service, f.now().Add(keychainBackoff))
+		return nil, errKeychainLocked
+	}
+	if err == nil {
+		keychainLocked.Delete(service)
+	}
+	return b, err
 }
 
 func (f Fetcher) now() time.Time {

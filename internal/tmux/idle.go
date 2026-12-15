@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/proc"
 )
@@ -18,10 +20,12 @@ import (
 // procFS reads files under /proc; tests replace it.
 var procFS = os.ReadFile
 
-// Where there is no /proc (macOS), PaneIdle asks ps; tests replace both.
+// Where there is no /proc (macOS), PaneIdle asks ps; tests replace all
+// three.
 var (
-	hasProcFS = runtime.GOOS == "linux"
-	psList    = func() ([]proc.Proc, error) { return proc.List(context.Background(), execx.OSRunner{}) }
+	hasProcFS   = runtime.GOOS == "linux"
+	psList      = func() ([]proc.Proc, error) { return proc.List(context.Background(), execx.OSRunner{}) }
+	processGone = func(pid int) bool { return errors.Is(unix.Kill(pid, 0), unix.ESRCH) }
 )
 
 // shells are the program names accepted as an interactive shell, besides the
@@ -97,7 +101,9 @@ func paneIdlePS(pid int) (bool, error) {
 	}
 	p, ok := proc.Find(ps, pid)
 	if !ok {
-		return true, nil
+		// A listing is weaker proof than a missing /proc entry: gone only
+		// when the kernel says so, else not idle (never prune on doubt).
+		return processGone(pid), nil
 	}
 	if p.TPGID != p.PGID || !isShell(p.Comm) {
 		return false, nil

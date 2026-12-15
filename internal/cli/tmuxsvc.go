@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -100,6 +101,40 @@ func launchd() bool { return serviceOS == "darwin" }
 func launchctl(ctx context.Context, argv []string) error {
 	_, err := hostRunner.Run(ctx, argv[0], argv[1:]...)
 	return err
+}
+
+// launchctlRetry is how often and how long apart a bootstrap is retried
+// when launchd still tears the old job down ("5: Input/output error").
+var (
+	launchctlTries      = 3
+	launchctlRetryDelay = 300 * time.Millisecond
+)
+
+// agentLoaded reports whether launchd has the agent label loaded.
+func agentLoaded(ctx context.Context, label string) bool {
+	_, err := hostRunner.Run(ctx, "launchctl", "print", workspace.LaunchctlDomain(os.Getuid())+"/"+label)
+	return err == nil
+}
+
+// bootstrapAgent loads the agent plist, retrying while launchd answers
+// with error 5 (the job of a bootout just before is still going away).
+// The error names the command to run by hand.
+func bootstrapAgent(ctx context.Context, plist string) error {
+	argv := workspace.LaunchctlBootstrap(os.Getuid(), plist)
+	var out []byte
+	var err error
+	for i := 0; i < launchctlTries; i++ {
+		if i > 0 {
+			time.Sleep(launchctlRetryDelay)
+		}
+		if out, err = hostRunner.Run(ctx, argv[0], argv[1:]...); err == nil {
+			return nil
+		}
+		if !strings.Contains(err.Error(), "exit status 5") && !strings.Contains(string(out), "Input/output error") {
+			break
+		}
+	}
+	return fmt.Errorf("the agent file is written, but launchctl could not load it (%v); load it by hand: %s", err, strings.Join(argv, " "))
 }
 
 // serviceUnits is the state of the tmux service's units or launch agents.

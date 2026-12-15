@@ -47,9 +47,36 @@ func FindArgs(service string) []string {
 // HasArgs: see FindArgs.
 func HasArgs(service string) []string { return []string{"find-generic-password", "-s", service} }
 
+// testRunner, when set, replaces every runner (SetRunnerForTest).
+var testRunner execx.Runner
+
+// SetRunnerForTest makes every lookup use r, so no test reaches a real
+// Keychain; only _test.go files may call it. It returns a restore func.
+func SetRunnerForTest(r execx.Runner) (restore func()) {
+	old := testRunner
+	testRunner = r
+	return func() { testRunner = old }
+}
+
+// NotFoundRunner answers every lookup "no such item" (for tests).
+type NotFoundRunner struct{}
+
+// Run implements execx.Runner.
+func (NotFoundRunner) Run(context.Context, string, ...string) ([]byte, error) {
+	return nil, fmt.Errorf("exit status %d", notFound)
+}
+
+// run asks security; a ctx without a deadline gets 30 s (macOS may ask
+// the user first).
 func run(ctx context.Context, r execx.Runner, args []string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second) // macOS may ask the user first
-	defer cancel()
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+	}
+	if testRunner != nil {
+		r = testRunner
+	}
 	out, err := r.Run(ctx, "security", args...)
 	if err == nil {
 		return out, nil

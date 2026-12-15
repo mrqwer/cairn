@@ -12,7 +12,7 @@ import (
 
 // No test reads a real Keychain (the macOS CI runner has one).
 func init() {
-	defaultKeychain = func(context.Context, string) ([]byte, error) { return nil, keychain.ErrNotFound }
+	keychain.SetRunnerForTest(keychain.NotFoundRunner{})
 }
 
 // TestClaudeKeychainOnMacOS: on darwin a claude login without a
@@ -60,5 +60,33 @@ func TestClaudeKeychainOnMacOS(t *testing.T) {
 	f.Keychain = kc
 	if a := f.Fetch(context.Background(), claudeTarget(t, "main")); a.State != StateLoggedOut || len(asked) != 0 {
 		t.Fatalf("linux: %+v asked %q", a, asked)
+	}
+}
+
+// TestKeychainTimeoutBacksOff: a Keychain that does not answer (a prompt
+// nobody sees in a background refresh) fails within keychainTimeout, and
+// the next refreshes skip it for keychainBackoff instead of blocking again.
+func TestKeychainTimeoutBacksOff(t *testing.T) {
+	oldT := keychainTimeout
+	t.Cleanup(func() { keychainTimeout = oldT; keychainLocked.Delete("svc-locked") })
+	keychainTimeout = 20 * time.Millisecond
+	calls := 0
+	clock := now
+	f := Fetcher{Now: func() time.Time { return clock }, Keychain: func(ctx context.Context, _ string) ([]byte, error) {
+		calls++
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	start := time.Now()
+	if _, err := f.keychain(context.Background(), "svc-locked"); !errors.Is(err, errKeychainLocked) || time.Since(start) > 2*time.Second {
+		t.Fatalf("%v after %v", err, time.Since(start))
+	}
+	if _, err := f.keychain(context.Background(), "svc-locked"); !errors.Is(err, errKeychainLocked) || calls != 1 {
+		t.Fatalf("not backed off: %v, %d calls", err, calls)
+	}
+	clock = clock.Add(keychainBackoff + time.Second)
+	f.Keychain = func(context.Context, string) ([]byte, error) { calls++; return []byte("x"), nil }
+	if b, err := f.keychain(context.Background(), "svc-locked"); err != nil || string(b) != "x" || calls != 2 {
+		t.Fatalf("after the backoff: %q %v %d", b, err, calls)
 	}
 }

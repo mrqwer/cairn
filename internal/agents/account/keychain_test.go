@@ -1,6 +1,8 @@
 package account
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,11 +18,11 @@ import (
 func TestLoggedInKeychain(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	oldOS, oldHas := goos, keychainHas
-	t.Cleanup(func() { goos, keychainHas = oldOS, oldHas })
+	oldOS := goos
+	t.Cleanup(func() { goos = oldOS })
 	have := map[string]bool{}
 	var asked []string
-	keychainHas = func(s string) bool { asked = append(asked, s); return have[s] }
+	t.Cleanup(keychain.SetRunnerForTest(fakeSecurity(func(s string) bool { asked = append(asked, s); return have[s] })))
 	claude := adapter.Adapter{Name: "claude", Account: adapter.Account{Base: "~/.claude", LoggedIn: ".credentials.json"}}
 	main, work := filepath.Join(home, ".claude"), filepath.Join(home, "acc", "work")
 
@@ -52,4 +54,20 @@ func TestLoggedInKeychain(t *testing.T) {
 	if !LoggedIn(claude, work) || len(asked) != n {
 		t.Fatal("file not enough")
 	}
+}
+
+// fakeSecurity answers security find-generic-password -s <svc> with has.
+type fakeSecurity func(service string) bool
+
+func (f fakeSecurity) Run(_ context.Context, _ string, args ...string) ([]byte, error) {
+	if len(args) == 3 && f(args[2]) {
+		return []byte("attributes"), nil
+	}
+	return nil, errors.New("exit status 44")
+}
+
+// No test of this package reaches a real Keychain.
+func TestMain(m *testing.M) {
+	keychain.SetRunnerForTest(keychain.NotFoundRunner{})
+	os.Exit(m.Run())
 }

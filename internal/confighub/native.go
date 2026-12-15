@@ -49,6 +49,7 @@ var (
 	// Where there is no /proc (macOS) the scan asks ps; tests replace it.
 	hasProcFS = runtime.GOOS == "linux"
 	psList    = func() ([]proc.Proc, error) { return proc.List(context.Background(), execx.OSRunner{}) }
+	psScripts = func() (map[int]string, error) { return proc.Scripts(context.Background(), execx.OSRunner{}) }
 )
 
 // SetRunningToolsForTest is a test seam: only _test.go files may call it.
@@ -541,18 +542,29 @@ func scanRunning(binaries []string) ([]string, error) {
 	return sortedKeys(found), nil
 }
 
-// scanRunningPS is scanRunning from ps: a process's program base name
-// equals one of binaries.
+// scanRunningPS is scanRunning from ps: a process's program base name,
+// or for an interpreter (node, python…) the script it runs, with or
+// without its extension, equals one of binaries.
 func scanRunningPS(binaries []string) ([]string, error) {
 	ps, err := psList()
 	if err != nil {
 		return nil, err
 	}
+	scripts, _ := psScripts() // without it only program names match
 	self := os.Getpid()
 	found := map[string]bool{}
 	for _, p := range ps {
-		if p.PID != self && slices.Contains(binaries, p.Comm) {
-			found[p.Comm] = true
+		if p.PID == self {
+			continue
+		}
+		names := []string{p.Comm}
+		if sc := scripts[p.PID]; sc != "" {
+			names = append(names, sc, strings.TrimSuffix(sc, filepath.Ext(sc)))
+		}
+		for _, b := range binaries {
+			if slices.Contains(names, b) {
+				found[b] = true
+			}
 		}
 	}
 	return sortedKeys(found), nil

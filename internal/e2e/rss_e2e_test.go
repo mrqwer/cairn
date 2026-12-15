@@ -24,25 +24,8 @@ const (
 	webRSSBudgetKiB = 2 * 50 << 10
 )
 
-// vmRSS is the resident set of pid in KiB (/proc/<pid>/status VmRSS).
-func vmRSS(t *testing.T, pid int) int {
-	t.Helper()
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, l := range strings.Split(string(b), "\n") {
-		if f := strings.Fields(l); len(f) >= 2 && f[0] == "VmRSS:" {
-			n, err := strconv.Atoi(f[1])
-			if err != nil {
-				t.Fatal(err)
-			}
-			return n
-		}
-	}
-	t.Fatalf("no VmRSS for %d", pid)
-	return 0
-}
+// vmRSS is the resident set of pid in KiB (rssKiB).
+func vmRSS(t *testing.T, pid int) int { return rssKiB(t, pid) }
 
 // populate fills e's home with the reference data set.
 func (e *env) populate() {
@@ -83,8 +66,8 @@ func TestUIWebRSS(t *testing.T) {
 	e.tmux("send-keys", "-t", "ui", "C-c")
 	gone := func(pid string) func() bool {
 		return func() bool {
-			_, err := os.Stat("/proc/" + pid)
-			return os.IsNotExist(err)
+			n, err := strconv.Atoi(pid)
+			return err == nil && pidGone(n)
 		}
 	}
 	waitFor(t, "cairn ui to exit", gone(strconv.Itoa(pid)))

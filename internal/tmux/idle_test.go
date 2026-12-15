@@ -3,6 +3,7 @@ package tmux
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"testing"
 
 	"github.com/mrqwer/cairn/internal/proc"
@@ -92,9 +93,10 @@ func TestPaneIdle(t *testing.T) {
 // listing.
 func TestPaneIdlePS(t *testing.T) {
 	t.Setenv("SHELL", "/opt/bin/myshell")
-	oldHas, oldList := hasProcFS, psList
-	t.Cleanup(func() { hasProcFS, psList = oldHas, oldList })
+	oldHas, oldList, oldGone := hasProcFS, psList, processGone
+	t.Cleanup(func() { hasProcFS, psList, processGone = oldHas, oldList, oldGone })
 	hasProcFS = false
+	processGone = func(pid int) bool { return pid == 999 }
 	ps := proc.Parse([]byte(`  100     1   100   100   501 -zsh
   102     1   102   205   501 bash
   205   102   205   205   501 /usr/bin/vim
@@ -108,6 +110,15 @@ func TestPaneIdlePS(t *testing.T) {
 		if got, err := (Client{}).PaneIdle(pid); err != nil || got != want {
 			t.Errorf("pid %d: idle %v err %v, want %v", pid, got, err, want)
 		}
+	}
+	// Missing from the listing but alive (a garbled ps line): not idle.
+	if idle, err := (Client{}).PaneIdle(998); err != nil || idle {
+		t.Errorf("a live pid missing from ps reads as idle: %v %v", idle, err)
+	}
+	// The real check: this process is not gone, an unused high pid is.
+	processGone = oldGone
+	if processGone(os.Getpid()) || !processGone(1<<22-7) {
+		t.Error("processGone")
 	}
 	psList = func() ([]proc.Proc, error) { return nil, errors.New("no ps") }
 	if idle, err := (Client{}).PaneIdle(100); err == nil || idle {

@@ -60,17 +60,30 @@ func newWebSvcInstallCmd() *cobra.Command {
 			if launchd() {
 				acts = workspace.LaunchdWebActions(self, socket, s.unitDir, port, os.Getenv("PATH"))
 			}
-			applied, err := s.applyPlan(cmd, plan.Resolve(acts, wsRoot, s.inv), "web user service", yes, force)
+			p := plan.Resolve(acts, wsRoot, s.inv)
+			unchanged := len(p.Pending()) == 0
+			applied, err := s.applyPlan(cmd, p, "web user service", yes, force)
 			if err != nil {
 				return err
 			}
-			if applied && launchd() {
-				// The plist changed: unload the old job (none loaded is
-				// fine) and load the new one, which starts it.
+			if launchd() && (applied || unchanged) {
 				ctx := ctxOf(cmd)
-				_ = launchctl(ctx, workspace.LaunchctlBootout(os.Getuid(), workspace.LaunchdWeb))
-				if err := launchctl(ctx, workspace.LaunchctlBootstrap(os.Getuid(), filepath.Join(s.unitDir, workspace.PlistName(workspace.LaunchdWeb)))); err != nil {
-					return fmt.Errorf("installed, but launchctl could not load %s: %v", workspace.LaunchdWeb, err)
+				plist := filepath.Join(s.unitDir, workspace.PlistName(workspace.LaunchdWeb))
+				switch {
+				case applied:
+					// The plist changed: unload the old job (none loaded is
+					// fine) and load the new one, which starts it.
+					_ = launchctl(ctx, workspace.LaunchctlBootout(os.Getuid(), workspace.LaunchdWeb))
+				case agentLoaded(ctx, workspace.LaunchdWeb) || !wsRoot.Exists(plist):
+					return nil
+				}
+				// Unchanged but not loaded (a failed load, a manual bootout):
+				// load it now.
+				if err := bootstrapAgent(ctx, plist); err != nil {
+					return err
+				}
+				if !applied {
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "loaded %s (it was not loaded); started on 127.0.0.1:%d\n", workspace.LaunchdWeb, port)
 				}
 			}
 			if applied {

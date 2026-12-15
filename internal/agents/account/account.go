@@ -274,18 +274,21 @@ func LoggedIn(a adapter.Adapter, dir string) bool {
 		if dir == Base(a, home) {
 			configDir = ""
 		}
-		return keychainHas(keychain.ClaudeService(configDir))
+		return keychain.Has(context.Background(), execx.OSRunner{}, keychain.ClaudeService(configDir))
 	}
 	return err == nil
 }
 
-// The system and the Keychain lookup of LoggedIn (tests replace both).
-var (
-	goos        = runtime.GOOS
-	keychainHas = func(service string) bool {
-		return keychain.Has(context.Background(), execx.OSRunner{}, service)
-	}
-)
+// goos is the system LoggedIn assumes (tests replace it).
+var goos = runtime.GOOS
+
+// SetGOOSForTest makes LoggedIn assume system g; only _test.go files may
+// call it. It returns a restore func.
+func SetGOOSForTest(g string) (restore func()) {
+	old := goos
+	goos = g
+	return func() { goos = old }
+}
 
 // Remove deletes account dir dir, which must be a real directory below the
 // accounts root: links in it are unlinked, never followed, and private
