@@ -179,6 +179,13 @@ func (f *fakeDriver) SetOption(_ context.Context, scope, target, name, value str
 	if k := f.liveKey(scope, target); k != nil {
 		*k = value
 	}
+	if scope == "session" && name == "@cairn_s" {
+		for _, s := range f.sessions {
+			if s.id == target {
+				s.key = value
+			}
+		}
+	}
 	if scope == "window" && name == "@cairn_w" {
 		for _, s := range f.sessions {
 			for _, w := range s.windows {
@@ -266,6 +273,36 @@ func (f *fakeDriver) RenameWindow(_ context.Context, id, name string) error {
 		}
 	}
 	return fmt.Errorf("no window %s", id)
+}
+
+func (f *fakeDriver) RenameSession(_ context.Context, id, name string) error {
+	f.rec("RenameSession %s %s", id, name)
+	for _, s := range f.sessions {
+		if s.id == id {
+			s.name = name
+			return nil
+		}
+	}
+	return fmt.Errorf("no session %s", id)
+}
+
+func (f *fakeDriver) SwapWindows(_ context.Context, a, b string) error {
+	f.rec("SwapWindows %s %s", a, b)
+	for _, s := range f.sessions {
+		ia := slices.IndexFunc(s.windows, func(w *fWindow) bool { return w.id == a })
+		ib := slices.IndexFunc(s.windows, func(w *fWindow) bool { return w.id == b })
+		if ia >= 0 && ib >= 0 {
+			s.windows[ia], s.windows[ib] = s.windows[ib], s.windows[ia]
+			return nil
+		}
+	}
+	return fmt.Errorf("no windows %s %s in one session", a, b)
+}
+
+func (f *fakeDriver) KillSession(_ context.Context, id string) error {
+	f.rec("KillSession %s", id)
+	f.sessions = slices.DeleteFunc(f.sessions, func(s *fSession) bool { return s.id == id })
+	return nil
 }
 
 func (f *fakeDriver) BreakPane(_ context.Context, paneID, name string) (string, error) {

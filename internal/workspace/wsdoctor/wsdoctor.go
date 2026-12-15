@@ -147,7 +147,7 @@ func driftResult(ps []workspace.Project, snap tmux.Snapshot, haveTmux bool, root
 		switch {
 		case op.Kind == reconcile.KindReportExtra && op.Agent != "":
 			orphans++
-		case op.Kind == reconcile.KindReportDrift:
+		case op.IsDrift():
 			byHand[op.Project] = true
 		case !op.IsNote():
 			drifting[op.Project] = true

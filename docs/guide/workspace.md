@@ -56,6 +56,25 @@ show the project as "N made by hand" with a "Made by hand in a managed session" 
 - To stop the report for a project, set `drift = "ignore"` in its file (default `"report"`; `"enforce"` is not built).
 - There is no revert: cairn never kills what it does not manage. Close the window or pane yourself.
 
+## Renamed in tmux
+
+A managed session or window you rename by hand (`prefix ,`, `rename-window`) is drift too: `cairn sync --plan`
+shows `report-renamed` (`window api renamed in tmux: "api"→"api2"`), and `sync` never renames it back.
+`cairn project import <project> --keep` writes the new names into the project file (`K` in the UIs; one
+history event); `--print` lists them first. To take renames in at once, set in `cairn.toml`:
+
+```toml
+[sync]
+adopt_tmux_renames = true   # default false: renames are drift until you keep them
+```
+
+They are then recorded with origin `tmux`. So that cairn sees hand changes at once (not within 2 s),
+`cairn sync` sets runtime hooks on the tmux server it manages — never in tmux.conf — at the fixed index
+77: `session-renamed window-renamed window-linked window-unlinked session-closed pane-exited`, each
+running `cairn system poke tmux`. Your own hooks at other indexes are untouched.
+`cairn system tmux hooks status` lists them, `off` removes them and `on` sets them again. `cairn sync`
+sets them again after `off` unless `[sync] tmux_hooks = false`.
+
 ## Agent windows
 
 Each agent conversation of a project has a window of its own, `✻ <name>`, after the configured
@@ -70,7 +89,25 @@ not go there, and `cairn agent migrate-windows` moves its conversations out. Ins
 
 ## Change the layout
 
-Edit with `cairn project edit <id>`. Then `cairn sync --plan` to preview and `cairn sync` to apply.
+The common changes have their own commands. Each edits the project file as text (your comments stay),
+records one history event (`cairn undo` takes it back) and changes the live session where it says so:
+
+| Change | Command | Live session |
+|---|---|---|
+| add a window | `cairn project window add <p> <name> [--cwd D] [--cmd C] [--at N]` | created at once (placed at N with `--at`) |
+| remove a window | `cairn project window rm <p> <window>` | closed when only idle shells run in it, else left open |
+| rename a window | `cairn project window rename <p> <window> <new-name>` | renamed (the key stays) |
+| move a window | `cairn project window mv <p> <window> --at N` | moved among the managed windows |
+| more directories | `cairn project dir add <p> <dir>` / `cairn project dir rm <p> <dir>` | — |
+| rename the project | `cairn project rename <p> <new>` | session renamed, markers moved |
+| archive and close | `cairn project archive <p> --kill` | session closed (refused while a conversation runs, unless `--yes`) |
+
+`<window>` is a window's key or name. `--cmd` is split on spaces; with shell syntax (`&&`, quotes, `$`)
+it is run by `sh -c`. `project rename` also moves the project's conversations (the session follows the
+id unless the file sets `session`); it is refused while the project has tasks. When the DevLog registry
+still names the old id it says so: the session switcher reads it.
+
+For anything else, edit with `cairn project edit <id>`. Then `cairn sync --plan` to preview and `cairn sync` to apply.
 `sync` only adds and fixes managed windows and panes. Hand-made windows are reported, not touched.
 Hand-made panes inside a managed window are never killed or restarted; they only stop the layout from
 being applied (a skip-layout note). One exception: when a managed pane has to be re-created and the

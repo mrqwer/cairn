@@ -507,3 +507,56 @@ func EscFormat(s string) string { return escFormat(s) }
 // EscSemi escapes a trailing ';' of a pane argv element for callers
 // outside this package.
 func EscSemi(s string) string { return escSemi(s) }
+
+// RenameSession names session id name (taken literally, not as a format).
+func (c Client) RenameSession(ctx context.Context, id, name string) error {
+	return c.run(ctx, "rename-session", "-t", sessionTarget(id), "--", escFormat(name))
+}
+
+// SwapWindows swaps the places (indexes) of windows a and b; neither is
+// selected.
+func (c Client) SwapWindows(ctx context.Context, a, b string) error {
+	return c.run(ctx, "swap-window", "-d", "-s", a, "-t", b)
+}
+
+// HookIndex is the array index of the global hooks cairn sets: fixed, so
+// setting them again replaces them and the user's own hooks at other
+// indexes are never touched.
+const HookIndex = 77
+
+func hookName(hook string) string { return hook + "[" + strconv.Itoa(HookIndex) + "]" }
+
+// SetHook sets the global hook hook[HookIndex] to the tmux command command.
+func (c Client) SetHook(ctx context.Context, hook, command string) error {
+	return c.run(ctx, "set-hook", "-g", hookName(hook), command)
+}
+
+// UnsetHook removes the global hook hook[HookIndex]; one that is not set
+// is no error.
+func (c Client) UnsetHook(ctx context.Context, hook string) error {
+	return c.run(ctx, "set-hook", "-gu", hookName(hook))
+}
+
+// Hooks returns the commands of the global hooks set at HookIndex, by hook
+// name. A server that is not running has none.
+func (c Client) Hooks(ctx context.Context) (map[string]string, error) {
+	// set-hook -g files a hook under its own scope; show-hooks lists
+	// window and pane hooks (window-renamed, pane-exited) only with -w.
+	var lines []string
+	for _, scope := range []string{"-g", "-gw"} {
+		ls, _, err := c.list(ctx, "show-hooks", scope)
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, ls...)
+	}
+	out := map[string]string{}
+	suffix := "[" + strconv.Itoa(HookIndex) + "]"
+	for _, l := range lines {
+		name, command, _ := strings.Cut(l, " ")
+		if h, ok := strings.CutSuffix(name, suffix); ok {
+			out[h] = command
+		}
+	}
+	return out, nil
+}

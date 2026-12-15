@@ -1,0 +1,8 @@
+{
+  "project": "demo",
+  "rev": "<VOLATILE>",
+  "changed": true,
+  "lines": [
+    "renamed window main of project demo to shell"
+  ]
+}

@@ -128,3 +128,9 @@ follow_roots = []
 [ui.web]
 port = 0
 theme = "dark"
+
+[sync]
+# cairn sync sets tmux hooks (index 77) so hand renames show at once.
+tmux_hooks = true
+# Off: a hand rename of a managed session or window shows as drift.
+adopt_tmux_renames = false

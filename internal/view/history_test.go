@@ -10,9 +10,9 @@ import (
 	"github.com/mrqwer/cairn/internal/history"
 )
 
-func TestOriginOnlyTUIOrWeb(t *testing.T) {
+func TestOriginOnlyTUIWebOrTmux(t *testing.T) {
 	for v, want := range map[string]string{
-		"tui": "tui", "web": "web", "": "", "cli": "", "TUI": "", "web\n": "", " web": "", "tui,web": "",
+		"tui": "tui", "web": "web", "tmux": "tmux", "hook": "", "": "", "cli": "", "TUI": "", "web\n": "", " web": "", "tui,web": "",
 	} {
 		got := OriginFromEnv(func(k string) string {
 			if k != "CAIRN_ORIGIN" {

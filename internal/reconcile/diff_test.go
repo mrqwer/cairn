@@ -363,6 +363,30 @@ func TestPlan(t *testing.T) {
 				s.Name = "renamed"
 				return tmux.Snapshot{Sessions: []tmux.Session{s}}
 			},
+			want: "demo:report-renamed", // drift (spec v3 §5), never renamed back
+		},
+		{
+			name: "window renamed by hand is drift",
+			ps:   []workspace.Project{demo},
+			snap: func() tmux.Snapshot {
+				s := live(t, demo, 1)
+				s.Windows[1].Name = "run2"
+				return tmux.Snapshot{Sessions: []tmux.Session{s}}
+			},
+			want: "demo:report-renamed:run",
+		},
+		{
+			name: "drift ignore hides renames",
+			ps: func() []workspace.Project {
+				p := devProject("demo")
+				p.Drift = workspace.DriftIgnore
+				return []workspace.Project{p}
+			}(),
+			snap: func() tmux.Snapshot {
+				s := live(t, demo, 1)
+				s.Name, s.Windows[0].Name = "x", "y"
+				return tmux.Snapshot{Sessions: []tmux.Session{s}}
+			},
 			want: "",
 		},
 	}

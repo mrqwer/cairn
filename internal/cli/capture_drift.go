@@ -87,6 +87,11 @@ func captureDrift(cmd *cobra.Command, drv wsDriver, snap tmux.Snapshot, s tmux.S
 		return fmt.Errorf("tmux session %q carries the marker of project %s, which is not in the config; remove the markers with: cairn project import --release %s",
 			s.Name, id, id)
 	}
+	// Renames are kept first (their own event), then what was made by hand.
+	renamed, err := keepRenames(cmd, id, write, yes)
+	if err != nil {
+		return err
+	}
 	dirs, path, before, err := readProjectFile(id, write)
 	if err != nil {
 		return err
@@ -100,6 +105,12 @@ func captureDrift(cmd *cobra.Command, drv wsDriver, snap tmux.Snapshot, s tmux.S
 		return err == nil && ok
 	}
 	res, err := capture.Drift(raw, s, capture.Options{Root: def.Root, IsIdle: isIdle})
+	if renamed > 0 && errors.Is(err, capture.ErrNothing) {
+		if !write {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\n# keep them: cairn project import %s --keep\n", id)
+		}
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -172,8 +183,11 @@ func captureDrift(cmd *cobra.Command, drv wsDriver, snap tmux.Snapshot, s tmux.S
 	if warn != "" {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), warn)
 	}
-	if err := checkProjectRev(id, expectedRevs(cmd)); err != nil {
-		return err
+	// The revision was checked by keepRenames when it wrote the renames.
+	if renamed == 0 {
+		if err := checkProjectRev(id, expectedRevs(cmd)); err != nil {
+			return err
+		}
 	}
 	if now, err := wsRoot.ReadFile(path); err != nil || string(now) != string(f.before) {
 		return fmt.Errorf("%s changed while the proposal was shown; nothing was written, run cairn project import %s --print again", path, id)

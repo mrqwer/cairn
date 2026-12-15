@@ -271,6 +271,9 @@ func newUndoCmd() *cobra.Command {
 			if err := syncDriftMarks(cmd, s, e, s.OriginKind(undoing)); err != nil {
 				return err
 			}
+			if s.OriginKind(undoing) == kindProjectRename {
+				afterRenameUndo(cmd, e)
+			}
 			if undoing.Kind == "adopt" && len(undoing.Files) == 1 {
 				project := strings.TrimSuffix(filepath.Base(undoing.Files[0].Path), ".toml")
 				_, _ = fmt.Fprintf(out, "markers on the live session remain; run: cairn project import --release %s\n", project)
