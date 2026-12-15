@@ -114,6 +114,21 @@ never waits for the network: a cache older than a minute is refreshed in the bac
 is the tmux popup (`r` refreshes, `q` closes); `--json` prints the cache with the live counts.
 Details: guide/agents.md, Accounts.
 
+## `cairn agent rm`
+
+Removes the conversation from cairn's lists and closes its pane; only cairn's record changes (kept as
+a tombstone, so imports skip it) and the transcript stays byte for byte. cairn undo brings it back.
+--purge also moves the transcript to cairn's trash after you type the end of its id (--yes off a
+terminal); cairn undo puts both back. --transcript is the old spelling of --purge. --native (with
+--purge, always asks) then deletes the conversation in the tool: not undoable. Details:
+[agents.md](agents.md#removing-a-conversation-and-the-trash).
+
+## `cairn agent set`
+
+Sets the conversation's own --profile and --model ('' clears either). One history event (cairn
+undo reverts); applies from the next launch or resume. Refused: an unknown profile, a tool whose
+adapter maps no model flag, a value starting with "-".
+
 ## `cairn agent show`
 
 Prints the last --tail lines (1..200, default 20) of the conversation's transcript, read
@@ -387,6 +402,13 @@ be kept is skipped and noted in `<state>/workspace/poke-failures.txt`, which `ca
 default renames are drift that `cairn project import <p> --keep` keeps. Refused: a cairn path or socket
 name that would need quoting, and a cairn in the temp directory, a Go build directory or a source
 tree/worktree.
+
+## `cairn system trash`
+
+`ls [--json]` lists the transcripts agent rm --purge moved to the trash (newest first; id, time,
+size, conversation, original path). `restore <id>...` moves them back, never over another file
+(cairn undo moves them to the trash again). `empty [<id>...]` deletes them for good after asking
+(--yes off a terminal); it is the only delete and cannot be undone. Nothing expires on its own.
 
 ## `cairn system tmux service install`
 

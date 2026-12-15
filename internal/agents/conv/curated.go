@@ -36,6 +36,11 @@ type Curated struct {
 	// ProjectManual marks a project the owner chose (agents move): an
 	// import never re-derives it.
 	ProjectManual bool `json:"project_manual,omitempty"`
+	// Profile, when set (even to ""), wins over the record's profile
+	// (agent set --profile); Model is the model agent set --model chose
+	// (none when unset). Both apply on the next launch.
+	Profile *string `json:"profile,omitempty"`
+	Model   string  `json:"model,omitempty"`
 }
 
 // CuratedOf returns the curated fields of c.
@@ -49,6 +54,11 @@ func (cu Curated) apply(c *Conversation) {
 		c.Project = *cu.Project
 	}
 	c.ProjectManual = c.ProjectManual || cu.ProjectManual
+	if cu.Profile != nil {
+		c.recProfile, c.ovProfile = c.Profile, cu.Profile
+		c.Profile = *cu.Profile
+	}
+	c.Model = cu.Model // only ever set here: a model copied into the record does not count
 }
 
 // Encode renders the overlay file content.

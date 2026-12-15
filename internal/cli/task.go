@@ -398,7 +398,7 @@ func newTaskNewCmd() *cobra.Command {
 			if err := checkProfileFlag(profileName); err != nil {
 				return err
 			}
-			setup, err := e.launchProfile(a, p, "", profileName)
+			setup, err := e.launchProfile(a, p, "", profileName, "")
 			if err != nil {
 				return err
 			}

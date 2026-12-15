@@ -335,6 +335,7 @@ func doctorResults(ctx context.Context, socket, scope string) ([]doctor.Result, 
 			}}}
 		}
 		checks = append(checks, ac...)
+		checks = append(checks, trashChecks()...)
 	}
 	if in("confighub", modules.Hub) {
 		cc, err := confighubChecks(ctx)
