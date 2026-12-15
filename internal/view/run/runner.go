@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents/index"
 	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/proc"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/view"
 )
@@ -579,26 +581,16 @@ func (r *Runner) SignalHandoff(sig syscall.Signal) error {
 }
 
 // groupTree is root and its descendants that share root's process group,
-// read from /proc (root alone where /proc cannot be read).
+// read from /proc, or ps where there is none (root alone when neither can
+// be read).
 func groupTree(root int) []int {
 	pgrp, err := syscall.Getpgid(root)
 	if err != nil {
 		return nil
 	}
-	ents, err := os.ReadDir("/proc")
-	if err != nil {
+	parent, ok := groupParents(pgrp)
+	if !ok {
 		return []int{root}
-	}
-	parent := map[int]int{}
-	for _, e := range ents {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-		ppid, pg, ok := procStat(pid)
-		if ok && pg == pgrp {
-			parent[pid] = ppid
-		}
 	}
 	out := []int{root}
 	for pid := range parent {
@@ -613,6 +605,44 @@ func groupTree(root int) []int {
 		}
 	}
 	return out
+}
+
+// Where there is no /proc (macOS) groupTree asks ps; tests replace both.
+var (
+	hasProcFS = runtime.GOOS == "linux"
+	psList    = func() ([]proc.Proc, error) { return proc.List(context.Background(), execx.OSRunner{}) }
+)
+
+// groupParents maps each process of group pgrp to its parent.
+func groupParents(pgrp int) (map[int]int, bool) {
+	parent := map[int]int{}
+	if !hasProcFS {
+		ps, err := psList()
+		if err != nil {
+			return nil, false
+		}
+		for _, p := range ps {
+			if p.PGID == pgrp {
+				parent[p.PID] = p.PPID
+			}
+		}
+		return parent, true
+	}
+	ents, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, false
+	}
+	for _, e := range ents {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		ppid, pg, ok := procStat(pid)
+		if ok && pg == pgrp {
+			parent[pid] = ppid
+		}
+	}
+	return parent, true
 }
 
 // procStat is the parent pid and process group of pid from /proc.

@@ -1,17 +1,28 @@
 package tmux
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/proc"
 )
 
 // procFS reads files under /proc; tests replace it.
 var procFS = os.ReadFile
+
+// Where there is no /proc (macOS), PaneIdle asks ps; tests replace both.
+var (
+	hasProcFS = runtime.GOOS == "linux"
+	psList    = func() ([]proc.Proc, error) { return proc.List(context.Background(), execx.OSRunner{}) }
+)
 
 // shells are the program names accepted as an interactive shell, besides the
 // basename of $SHELL.
@@ -35,6 +46,9 @@ func isShell(comm string) bool {
 // foreground process group (tpgid == pgrp) and it has no children. A process
 // that no longer exists counts as idle.
 func (c Client) PaneIdle(pid int) (bool, error) {
+	if !hasProcFS {
+		return paneIdlePS(pid)
+	}
 	statPath := fmt.Sprintf("/proc/%d/stat", pid)
 	stat, err := procFS(statPath)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -73,6 +87,22 @@ func (c Client) PaneIdle(pid int) (bool, error) {
 		return gone, err
 	}
 	return strings.TrimSpace(children) == "", nil
+}
+
+// paneIdlePS is PaneIdle from one ps listing.
+func paneIdlePS(pid int) (bool, error) {
+	ps, err := psList()
+	if err != nil {
+		return false, err
+	}
+	p, ok := proc.Find(ps, pid)
+	if !ok {
+		return true, nil
+	}
+	if p.TPGID != p.PGID || !isShell(p.Comm) {
+		return false, nil
+	}
+	return len(proc.Children(ps, pid)) == 0, nil
 }
 
 // readMore reads another /proc file of a process whose stat was readable.

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -16,7 +17,9 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/index"
+	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/inventory"
+	"github.com/mrqwer/cairn/internal/proc"
 	"github.com/mrqwer/cairn/internal/ui"
 )
 
@@ -43,6 +46,9 @@ var (
 	nativeBudget      = 2 * time.Minute
 	afterNativeRemove func()
 	runningTools      = scanRunning
+	// Where there is no /proc (macOS) the scan asks ps; tests replace it.
+	hasProcFS = runtime.GOOS == "linux"
+	psList    = func() ([]proc.Proc, error) { return proc.List(context.Background(), execx.OSRunner{}) }
 )
 
 // SetRunningToolsForTest is a test seam: only _test.go files may call it.
@@ -504,6 +510,9 @@ func warnRunning(ds []Descriptor, gs []*group, res *Result) {
 // scanRunning lists which of binaries run now: /proc/<pid>/exe's base name
 // or /proc/<pid>/comm equals one. Processes it cannot read are skipped.
 func scanRunning(binaries []string) ([]string, error) {
+	if !hasProcFS {
+		return scanRunningPS(binaries)
+	}
 	ents, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil, err
@@ -527,6 +536,23 @@ func scanRunning(binaries []string) ([]string, error) {
 			if slices.Contains(names, b) {
 				found[b] = true
 			}
+		}
+	}
+	return sortedKeys(found), nil
+}
+
+// scanRunningPS is scanRunning from ps: a process's program base name
+// equals one of binaries.
+func scanRunningPS(binaries []string) ([]string, error) {
+	ps, err := psList()
+	if err != nil {
+		return nil, err
+	}
+	self := os.Getpid()
+	found := map[string]bool{}
+	for _, p := range ps {
+		if p.PID != self && slices.Contains(binaries, p.Comm) {
+			found[p.Comm] = true
 		}
 	}
 	return sortedKeys(found), nil

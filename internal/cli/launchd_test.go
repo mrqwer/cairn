@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -209,5 +210,43 @@ func TestWatchNotifiesMacOS(t *testing.T) {
 	want := "-e|on run argv|-e|display notification (item 2 of argv) with title (item 1 of argv)|-e|end run|cairn: name A1 finished|demo~cairn agent open A1|"
 	if len(calls) != 1 || calls[0] != want || strings.Join(looked, " ") != "terminal-notifier osascript" {
 		t.Fatalf("calls %q looked %q\n%s", calls, looked, out)
+	}
+}
+
+// TestLsofOpenBy: without /proc the purge's in-use check asks lsof, which
+// prints the pids holding the file; this process does not count.
+func TestLsofOpenBy(t *testing.T) {
+	oldFS, oldRun := openByProcFS, lsofRunner
+	t.Cleanup(func() { openByProcFS, lsofRunner = oldFS, oldRun })
+	openByProcFS = false
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	writeFile(t, p, "x")
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := "lsof -t -- " + real
+	self := strconv.Itoa(os.Getpid())
+	r := &execx.FakeRunner{Responses: map[string]execx.Response{key: {Out: []byte(self + "\n4242\n")}}}
+	lsofRunner = r
+	if got := procOpenBy(p); got != 4242 {
+		t.Fatalf("procOpenBy = %d (%v)", got, r.Calls)
+	}
+	r.Responses[key] = execx.Response{Err: errors.New("exit status 1")}
+	if got := procOpenBy(p); got != 0 {
+		t.Fatalf("none open: %d", got)
+	}
+	// The real lsof, where installed (macOS has it), sees a file this
+	// process holds as nobody else's.
+	if _, err := exec.LookPath("lsof"); err == nil {
+		lsofRunner = execx.OSRunner{}
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		if got := procOpenBy(p); got != 0 {
+			t.Fatalf("real lsof: own open file reported as process %d", got)
+		}
 	}
 }

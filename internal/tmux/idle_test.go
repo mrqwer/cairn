@@ -1,13 +1,17 @@
 package tmux
 
 import (
+	"errors"
 	"io/fs"
 	"testing"
+
+	"github.com/mrqwer/cairn/internal/proc"
 )
 
 func fakeProc(t *testing.T, files map[string]string) {
 	t.Helper()
-	old := procFS
+	old, oldHas := procFS, hasProcFS
+	hasProcFS = true
 	procFS = func(p string) ([]byte, error) {
 		s, ok := files[p]
 		if !ok {
@@ -15,7 +19,7 @@ func fakeProc(t *testing.T, files map[string]string) {
 		}
 		return []byte(s), nil
 	}
-	t.Cleanup(func() { procFS = old })
+	t.Cleanup(func() { procFS, hasProcFS = old, oldHas })
 }
 
 func TestPaneIdle(t *testing.T) {
@@ -81,5 +85,32 @@ func TestPaneIdle(t *testing.T) {
 		if (err != nil) != tc.wantErr || idle != tc.idle {
 			t.Errorf("pid %d: idle %v err %v, want idle %v err %v", tc.pid, idle, err, tc.idle, tc.wantErr)
 		}
+	}
+}
+
+// TestPaneIdlePS: without /proc (macOS) the same rules hold on one ps
+// listing.
+func TestPaneIdlePS(t *testing.T) {
+	t.Setenv("SHELL", "/opt/bin/myshell")
+	oldHas, oldList := hasProcFS, psList
+	t.Cleanup(func() { hasProcFS, psList = oldHas, oldList })
+	hasProcFS = false
+	ps := proc.Parse([]byte(`  100     1   100   100   501 -zsh
+  102     1   102   205   501 bash
+  205   102   205   205   501 /usr/bin/vim
+  103     1   103   103   501 /bin/bash
+  300   103   300   103   501 sleep
+  104     1   104   104   501 /usr/bin/python3
+  105     1   105   105   501 /opt/bin/myshell
+`))
+	psList = func() ([]proc.Proc, error) { return ps, nil }
+	for pid, want := range map[int]bool{100: true, 102: false, 103: false, 104: false, 105: true, 999: true} {
+		if got, err := (Client{}).PaneIdle(pid); err != nil || got != want {
+			t.Errorf("pid %d: idle %v err %v, want %v", pid, got, err, want)
+		}
+	}
+	psList = func() ([]proc.Proc, error) { return nil, errors.New("no ps") }
+	if idle, err := (Client{}).PaneIdle(100); err == nil || idle {
+		t.Errorf("a failed ps must not read as idle: %v %v", idle, err)
 	}
 }
