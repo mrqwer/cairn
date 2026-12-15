@@ -118,3 +118,42 @@ Loopback only; a token per launch (or the kept one); actions need the page's own
 same-origin fetch and the CSRF field, and run only what the preview showed. `--read-only` refuses
 every action. Output passes the same redaction as the terminal UI. See the web section of the
 [UI guide](ui.md) for the rest.
+
+If the app cannot start (a module failed to load, for example during an upgrade), the page says
+"cairn did not load" after 4 seconds, with a reload link and a link to the classic pages.
+
+## Adding a screen (developers)
+
+The app is ES modules in `internal/web/static/`: `app.js` boots, `js/` holds the core, router,
+keys, table, palette, commands and one module per screen. A new screen is one file,
+`js/<screen>.js`, whose default export is the screen object, plus one line in `js/screens.js`:
+
+```js
+export { default as stats } from './stats.js';
+```
+
+The name (`stats`) is the route's `view`. The screen object:
+
+| Field | What it does |
+|---|---|
+| `route(parts)` | the route (`{ view, id?, tab? }`) when the hash parts are this screen's, else nothing |
+| `head()` | the page header |
+| `hash`, `rail`, `jump` | the rail item (`{ label, icon, order, section: 'top'\|'system', module?, badge? }`) and the `g` jump (`{ key, label, icon, order }`), both going to `hash`; the palette lists the jump as "go: label" |
+| `tabs()` | the tab bar: `[{ id, label, n, icon, hash }]`; `Tab` / `Shift-Tab` cycle through it |
+| `cols()`, `rows()` | the table: columns `[label, class, width?]`; rows `{ key, kind, id, … }` |
+| `cells(r)`, `sig(r)`, `previewRow(r)`, `empty()` | the screen's own row kinds: cells, change key, preview, empty state (the table draws conversation and window rows itself) |
+| `sortable()`, `sorts` | whether the headers sort; extra comparators by column class, merged over the table's (`rows()` sorts by `S.sort` itself) |
+| `preview()`, `panel()`, `panelBody()`, `above()`, `below()`, `before()`, `after()` | the preview pane, a page without a table, parts around the table, hooks around each render |
+| `enter(r)` | `Enter` (and double-click) on row `r`; return true when it took the row |
+| `actions(r, add, pid)` | adds the row's actions to the palette and the context menu: `add(key, label, fn, cls, cli, icon)` |
+| `load()` | loads the screen's data each time the state is loaded |
+| `onEvent(kind)` | data arrived: `accounts`, `usage`, or `changed` (the event stream) |
+
+Every screen needs `head` and `route` (home has no `route`: it is the fallback); a table screen also needs `cols`, a panel screen `panel` and `panelBody`. Rules the tests
+hold you to:
+
+- no `g` key twice and none of the built-in ones (g d t k c s o); the page also refuses to boot with a clash
+- every named import is exported by its module (`TestAppImportsExported`); imports are written
+  `from './name.js'`, and the linker refuses any other relative form
+- the owner palette only (`TestAppCSSPalette`) and the byte budget (`TestStaticBudget60KiB`)
+- the rail check of the browser test reads the screens, so a new rail item needs no test change

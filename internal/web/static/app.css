@@ -74,7 +74,13 @@ h1,h2,h3,h4,p{margin:0}
 .muted{color:var(--muted)}.faint{color:var(--faint)}.strong{color:var(--strong)}.small{font-size:var(--fs-caption)}
 .ok{color:var(--ok)}.warn{color:var(--warn)}.crit{color:var(--crit)}.info{color:var(--accent)}.idle{color:var(--idle)}
 .grow{flex:1}
-.boot{display:grid;place-items:center;height:100vh;color:var(--muted);font-family:var(--mono)}
+.boot{grid-column:1/-1;grid-row:1/-1;display:grid;place-items:center;align-content:center;gap:var(--s4);height:100vh;text-align:center;color:var(--muted);font-family:var(--mono)}
+/* The app replaces .boot when it starts; if a module fails to load, this
+   line shows after 4 s (no JS needed). A step, not motion: it stays on
+   with reduced motion. */
+.boot .bootfail{visibility:hidden;margin:0;color:var(--warn);animation:bootfail 0s 4s forwards!important}
+.boot .bootfail a{color:var(--accent)}
+@keyframes bootfail{to{visibility:visible}}
 .noscript{padding:var(--s4)}
 
 /* icons: one set, 1.75 stroke; 20 px default, 16 in tables, 24 in the top bar and rail */
