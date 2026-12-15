@@ -317,6 +317,34 @@ a project; --project P or --all widen or set that explicitly.
 
 Register it, e.g.: claude mcp add cairn-knowledge -- cairn note mcp
 
+## `cairn settings`
+
+Your settings in `~/.config/cairn/cairn.toml`, git-config style:
+
+```
+cairn settings                          # every setting: key = value, and the layer when not the default
+cairn settings ui.web.port              # one value
+cairn settings ui.web.port 8080         # write it (comments and layout of the file kept)
+cairn settings ui.web.port --unset      # remove it: the default applies again
+cairn settings modules.servers true     # turn a module on (false: off; --unset: detect it)
+cairn settings --schema                 # every setting with its type, default and group
+```
+
+A list (`tasks.gate_banned`, `knowledge.ignore`, ...) is given comma separated. The value is
+checked before anything is written: a wrong type, a value outside its choices or one that
+`cairn config validate` would reject writes nothing (exit 1). The edit changes only the key's
+line (its trailing comment stays); a new key goes at the end of its table, a new table at the end
+of the file. A key written another way (an inline table) is refused; edit that by hand. Lists of
+tables (`host.disk.cache`, `host.disk.tmp`, `host.backup.target`) are edited by hand too, and an
+account default is set with `cairn account default <tool> <account>`.
+
+Each change is one `settings` history event (`cairn undo` restores the file's bytes) and shows in
+every open view. When the environment (`CAIRN_…`) or a profile sets the same key, the write still
+lands in `cairn.toml` and a note says which layer wins. `--json` prints the setting (or every
+setting) with its layer, default and group, plus the file and its `rev` for `--expect-rev`
+(exit 3 when `cairn.toml` changed since). Setting a value it already has, or unsetting one that is
+not in the file, writes nothing.
+
 ## `cairn system event`
 
 Appends the event to <state>/agents/events/<id>.jsonl and updates the conversation's state.

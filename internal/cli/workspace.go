@@ -212,6 +212,7 @@ func historyStoreCtx(ctx context.Context, d xdg.Dirs) history.Store {
 			return fmt.Errorf("%s: an account default writes only cairn.toml and project files", p)
 		}
 	}}
+	settingsHooks(&h, d)
 	hook := configUndoHook
 	if hook == nil {
 		hook = func(ev history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {

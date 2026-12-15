@@ -50,5 +50,8 @@ host = true     # always on
 nvim = false    # off even though the plugin is installed
 ```
 
+Or from the command line, without opening the file: `cairn settings modules.servers true`,
+`cairn settings modules.nvim false`, `cairn settings modules.nvim --unset` (back to detection).
+
 `cairn doctor <area>` runs that area's checks whether its module is on or not
 (`host`, `confighub`, `knowledge`, `nvim`, `workspace`, `agents`).

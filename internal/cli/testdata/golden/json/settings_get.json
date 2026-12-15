@@ -1,0 +1,13 @@
+{
+  "file": "<TMP>/config/cairn/cairn.toml",
+  "rev": "146eb98d5d3f2aea",
+  "setting": {
+    "key": "tasks.branch_prefix",
+    "value": "wip",
+    "layer": "user",
+    "file": "<TMP>/config/cairn/cairn.toml",
+    "changed": true,
+    "default": "task",
+    "group": "Agents"
+  }
+}
