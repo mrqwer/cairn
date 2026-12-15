@@ -97,14 +97,18 @@ func triageScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 		return failed(s, err, FixAgents)
 	}
 	t := &Triage{Convs: map[string]HomeConv{}}
-	if wd, err := src.Workspace(ctx); err == nil {
+	wd, werr := src.Workspace(ctx)
+	if werr == nil {
 		t.Projects = NewTaskProjects(wd)
-	} else if cancelled(err) {
-		return Screen{}, err
+	} else if cancelled(werr) {
+		return Screen{}, werr
 	}
 	now := src.Now()
 	var cs []HomeConv
 	for _, hc := range AllConvs(d) {
+		if werr == nil && wd.WS != nil {
+			_, _, hc.Bound = BindingOf(wd.WS, hc.ID)
+		}
 		if triageKeep(s.Tab, p.ID, hc) {
 			cs = append(cs, hc)
 		}
@@ -138,7 +142,7 @@ func AllConvs(d TasksData) []HomeConv {
 		hc := HomeConv{ID: c.ID, Label: d.Label(c), Tool: ui.SafeLine(c.Tool), Project: ui.SafeLine(c.Project), State: state,
 			At: d.LastActive(c), Live: LiveState(state), Accounts: d.AccountTools[c.Tool],
 			Title: d.Titles[c.ID].Title, Open: conv.Open(c), Important: conv.Important(c), Archived: convArchived(d, c),
-			Task: c.Task, Account: ui.SafeLine(c.Account), Rev: conv.Rev(c)}
+			Task: c.Task, Account: ui.SafeLine(c.Account), Rev: conv.Rev(c), Cwd: c.Cwd}
 		if hc.Archived {
 			hc.State = conv.StateArchived
 		}

@@ -14,6 +14,23 @@ cairn open api
 The root directory must exist. `project add` writes `~/.config/cairn/projects/api.toml`. `sync` creates every active
 project's session. `open` switches to it (or attaches). Templates: `dev`, `service`, `shell`.
 
+## Which tmux server
+
+Inside tmux, cairn uses the server you are in. Outside tmux, reading needs no tmux at all, and on
+a new home cairn never adds sessions to your default tmux server: `cairn sync`, `cairn open`,
+`cairn agent new` and the rest use a server of their own, socket `cairn`. `sync` and `up` print how
+to get there: `tmux -L cairn attach`. The choice is made once and recorded in
+`$XDG_STATE_HOME/cairn/modules-baseline.json` (`"socket"`), so turning on a module later does not
+move your sessions. `--socket NAME` or `CAIRN_TMUX_SOCKET=NAME` picks a server
+explicitly, inside tmux or not. A home that used cairn before v3 (its sessions and
+`cairn-up.service` are on the default server), or one with the host module on (its
+`cairn-tmux.service` starts the default server), keeps using the default server outside tmux.
+So does any home that shows earlier use when the choice is made: projects, history, accounts,
+conversation records, installed cairn units, a damaged stamp kept aside
+(`modules-baseline.json.damaged`), or a config or projects directory it cannot read. Socket
+`cairn` is chosen only on a home never used before, and
+a recorded `"default"` never changes.
+
 ## After a reboot
 
 Run `cairn sync`. It rebuilds sessions from config, never replays old processes, never kills anything.

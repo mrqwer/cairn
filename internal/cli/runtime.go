@@ -313,6 +313,9 @@ func newWsApplyCmd(sync bool) *cobra.Command {
 			ops := r.plan(only, prune)
 			renderPlan(out, ops)
 			if !actionable(ops) {
+				if sync && len(r.snap.Sessions) > 0 {
+					attachHint(out, r.socket)
+				}
 				return nil
 			}
 			destructive := false
@@ -362,6 +365,7 @@ func newWsApplyCmd(sync bool) *cobra.Command {
 					summary = st.Bold(summary)
 				}
 				_, _ = fmt.Fprintln(out, summary)
+				attachHint(out, r.socket)
 			}
 			return err
 		},
@@ -471,6 +475,7 @@ func newWsUpCmd() *cobra.Command {
 			for _, pr := range problems {
 				_, _ = fmt.Fprintln(out, "  "+pr)
 			}
+			attachHint(out, r.socket)
 			printLoadErrors(out, r.ws.LoadErrs)
 			if interruptedN > 0 {
 				interruptedLine(out, interruptedN)

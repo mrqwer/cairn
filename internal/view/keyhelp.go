@@ -57,7 +57,7 @@ const (
 	PaletteTitle      = "Actions"
 	PaletteKeys       = "type to filter · ↑ ↓ move · Enter run · Esc close"
 	HelpKeys          = "type to search · Esc closes"
-	PrefixG           = "g: g top · d doctor · h history · t tasks · k knowledge · c config · s settings · o host · w workspaces · a triage"
+	PrefixG           = "g: g top · d doctor · h history · t tasks · k knowledge · c config · s settings · o host · w workspaces · a triage · i needs you"
 	PrefixN           = "n: u claude · c codex · i agy"
 	NoProject         = "select a project first"
 	NoNote            = "no DevLog note for this project (99_System/system/project_registry.json)"

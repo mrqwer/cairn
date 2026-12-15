@@ -146,7 +146,7 @@ func stamp(t *testing.T, dir string) string {
 func TestFreshHomeStaysFresh(t *testing.T) {
 	dir := realModules(t)
 	addProject(t, "api", dir)
-	if got := stamp(t, dir); got != `{"from":"fresh"}` {
+	if got := stamp(t, dir); !strings.HasPrefix(got, `{"from":"fresh"`) {
 		t.Fatalf("stamp %s", got)
 	}
 	out, _ := runDoctor(t, "doctor", "--all")
@@ -227,7 +227,7 @@ func TestBaselineStampRace(t *testing.T) {
 		go func() { defer wg.Done(); writeBaseline() }()
 	}
 	wg.Wait()
-	if got := stamp(t, dir); got != `{"from":"fresh"}` {
+	if got := stamp(t, dir); !strings.HasPrefix(got, `{"from":"fresh"`) {
 		t.Fatalf("stamp %q", got)
 	}
 	ents, _ := os.ReadDir(filepath.Join(dir, "state/cairn"))

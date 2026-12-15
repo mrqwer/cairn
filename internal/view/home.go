@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/agents/index"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/workspace"
@@ -65,6 +66,14 @@ type HomeConv struct {
 	Task            string // the task it belongs to (its project follows the task)
 	Account         string // the account it runs on ("" is main)
 	Rev             string // its revision (conv.Rev), passed back by its actions
+	// Waiting is what a waiting conversation waits for (WaitingPermission
+	// or WaitingInput), Reason the tool's words for it and Pending the
+	// call it asks permission for; Unread: its last activity is newer than
+	// its read mark (seen.go). Cwd is its working directory, raw (a resume
+	// outside tmux runs there; sanitise it to show it).
+	Waiting, Reason, Pending string
+	Unread                   bool
+	Cwd                      string
 }
 
 // HomeWindow is one window of a project: its key and whether it runs.
@@ -95,6 +104,11 @@ type Home struct {
 	Projects   []HomeProject
 	Implicit   []HomeProject // the implicit projects, newest first (implicit.go)
 	Unassigned []HomeConv    // conversations of no project and no working directory, sorted like a row's
+	// NeedsYou and WorkingNow are home's two sections above the projects
+	// (needs.go): conversations waiting for the user or just finished,
+	// and those at work.
+	NeedsYou   []HomeConv
+	WorkingNow []HomeConv
 	Daily      *Daily
 	Waiting    int
 	Working    int
@@ -193,9 +207,12 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 			}
 			_, _, bound := BindingOf(w.WS, c.ID)
 			project := shownProjectOf(w.WS.Projects, c)
+			waiting, at := waitingFor(c, state), t.LastActive(c)
 			convs[project] = append(convs[project], HomeConv{ID: c.ID, Label: t.Label(c), Tool: ui.SafeLine(c.Tool), Project: ui.SafeLine(project),
-				State: state, At: t.LastActive(c), Live: LiveState(state), Bound: bound, Accounts: t.AccountTools[c.Tool],
-				Title: t.Titles[c.ID].Title, Open: conv.Open(c), Important: conv.Important(c), Rev: conv.Rev(c)})
+				State: state, At: at, Live: LiveState(state), Bound: bound, Accounts: t.AccountTools[c.Tool],
+				Title: t.Titles[c.ID].Title, Open: conv.Open(c), Important: conv.Important(c), Rev: conv.Rev(c),
+				Account: ui.SafeLine(c.Account), Waiting: waiting, Reason: ui.SafeLine(index.Redact(c.WaitingReason)),
+				Pending: ui.SafeLine(index.Redact(pendingOf(c, waiting))), Unread: at.After(t.Seen[c.ID]), Cwd: c.Cwd})
 			switch state {
 			case conv.StateWaiting:
 				h.Waiting++
@@ -321,6 +338,7 @@ func loadHome(ctx context.Context, src Source, fetch bool) (Screen, []HomeConv, 
 		all = AllConvs(*td)
 	}
 	h := BuildHome(wd, td)
+	h.sections(src.Now())
 	if fetch {
 		loadExtras(ctx, src, wd.WS, &h)
 		if err := ctx.Err(); err != nil {

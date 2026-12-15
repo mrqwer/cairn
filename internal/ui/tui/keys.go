@@ -3,6 +3,7 @@ package tui
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/ui/term"
@@ -13,6 +14,14 @@ import (
 // returns what the event loop must do. It never blocks and never reads
 // the source.
 func (m *Model) Key(k term.Key) Effect {
+	e := m.key(k)
+	if id := m.dwell(); id != "" && e.Seen == "" {
+		e.Seen = id
+	}
+	return e
+}
+
+func (m *Model) key(k term.Key) Effect {
 	m.touched = true
 	m.footer, m.warn = "", false
 	if k.Code == term.KeyCtrlC {
@@ -125,6 +134,10 @@ func (m *Model) runeKey(r rune) Effect {
 		return m.openNote()
 	case 'e', 'r', 'a', 'd':
 		return m.action(string(r))
+	case 'y', '!', 'R':
+		if m.id() == view.ScreenHome {
+			return m.action(string(r))
+		}
 	case 'm', 'o', 'u', '*':
 		if m.triage() {
 			return m.action(string(r))
@@ -157,6 +170,9 @@ func (m *Model) prefixKey(pre rune, k term.Key) Effect {
 		if k.Rune == 'g' {
 			return m.move(-1 << 30)
 		}
+		if k.Rune == 'i' {
+			return m.toNeeds()
+		}
 		if to, ok := view.JumpTo(k.Rune); ok {
 			return m.enter(to)
 		}
@@ -178,8 +194,14 @@ func (m *Model) prefixKey(pre rune, k term.Key) Effect {
 // goThere runs a; one that brings the client to a conversation (resume,
 // a new one: the command switches the tmux client) ends the UI in a popup
 // once its job succeeded. Full screen the UI keeps running and the job's
-// end refreshes it. Keys and the palette both come here.
+// end refreshes it. Outside tmux a resume execs in this terminal instead
+// (view.ResumeHereAction). Keys and the palette both come here.
 func (m *Model) goThere(a view.Action) Effect {
+	if m.o.NoTmux && a.ID == view.ActionResume {
+		if c, ok := m.curConv(); ok && slices.Contains(a.Argv, c.ID) {
+			a = view.ResumeHereAction(c)
+		}
+	}
 	eff := m.run(a)
 	m.goQuit = m.o.Popup && eff.Run != nil && eff.Run.Mode == view.ModeRun && bringsClient(a)
 	return eff
@@ -363,6 +385,9 @@ func (m *Model) enterKey() Effect {
 		if !ok {
 			return Effect{}
 		}
+		if it.kind == itemSection {
+			return Effect{}
+		}
 		if it.kind == itemGroup || it.kind == itemOther {
 			return m.homeToggle(!m.expanded[m.keyOf(it).project])
 		}
@@ -410,9 +435,15 @@ func (m *Model) detailOpen() bool {
 func (m *Model) move(d int) Effect {
 	p := m.pane()
 	if m.id() == view.ScreenHome {
-		n := len(m.homeItems())
+		items := m.homeItems()
+		homeFix(p, items, 1) // where the cursor really is
 		old := p.sel
-		p.sel = min(max(p.sel+d, 0), max(n-1, 0))
+		p.sel = min(max(p.sel+d, 0), max(len(items)-1, 0))
+		dir := 1
+		if d < 0 {
+			dir = -1
+		}
+		homeFix(p, items, dir) // over a section's title
 		if p.sel != old {
 			p.dtop = 0
 		}
@@ -653,7 +684,7 @@ func (m *Model) action(key string) Effect {
 		if _, ok := m.triageCur(); !ok {
 			m.footer = view.NoConversation
 		}
-	case "r", "a", "d", "m", "o", "*":
+	case "r", "a", "d", "m", "o", "*", "y", "!", "R":
 		m.footer, m.warn = view.NoConversation, true
 	case "e":
 		m.footer, m.warn = view.NoProject, true
@@ -676,8 +707,28 @@ func (m *Model) run(a view.Action) Effect {
 		m.show(a.Command())
 		return Effect{}
 	}
+	if (a.ID == view.ActionApprove || a.ID == view.ActionDeny) && a.Preview != nil {
+		// SetPrompt asks y/N with the command it printed, if this read is
+		// still the latest and the cursor still on its conversation.
+		c, _ := m.curConv()
+		if m.promptBusy[a.Argv[len(a.Argv)-1]] {
+			m.footer, m.warn = view.ReadingAsk, false
+			return Effect{} // one read at a time per conversation
+		}
+		m.promptBusy[a.Argv[len(a.Argv)-1]] = true
+		m.promptSeq++
+		m.promptConv = c.ID
+		m.footer, m.warn = view.ReadingAsk, false
+		return Effect{Prompt: &a, PromptSeq: m.promptSeq}
+	}
+	if a.ID == view.ActionReply {
+		m.form = &form{title: view.FormReply, act: a, arg: true, fields: []field{{label: view.FieldReply, text: true}}}
+		m.mode = modeForm
+		c, _ := m.curConv()
+		return Effect{Seen: c.ID} // answering it reads it
+	}
 	if m.job == nil && view.Confirms(a) {
-		m.confirm, m.confirmObj, m.mode = &a, m.confirmObject(a), modeConfirm
+		m.confirm, m.confirmObj, m.mode, m.confirmAt = &a, m.confirmObject(a), modeConfirm, time.Time{}
 		return Effect{}
 	}
 	return m.runAction(a)
@@ -686,13 +737,28 @@ func (m *Model) run(a view.Action) Effect {
 // confirmKey answers the y/N question: y runs the action, anything else
 // drops it.
 func (m *Model) confirmKey(k term.Key) Effect {
+	prompt := !m.confirmAt.IsZero()
+	if prompt && m.o.Now().Sub(m.confirmAt) < typeahead {
+		return Effect{} // typed before the question was seen
+	}
 	a := m.confirm
-	m.confirm, m.mode = nil, modeNormal
-	if a != nil && k.Code == term.KeyRune && (k.Rune == 'y' || k.Rune == 'Y') {
+	m.confirm, m.mode, m.confirmAt = nil, modeNormal, time.Time{}
+	switch {
+	case a == nil || k.Code != term.KeyRune:
+	case prompt && k.Rune == 'Y': // only Shift+y answers a prompt: a held y never does
 		return m.runAction(*a)
+	case !prompt && (k.Rune == 'y' || k.Rune == 'Y'):
+		return m.runAction(*a)
+	}
+	if prompt {
+		m.footer, m.warn = view.PromptCancelled, false
 	}
 	return Effect{}
 }
+
+// typeahead is how long after a prompt's y/N opens keys are dropped: the
+// answer needs a key pressed once the question is on screen.
+const typeahead = 400 * time.Millisecond
 
 // confirmObject is how the y/N question before a names what it acts on:
 // the selected conversation (label, tool, project) or project, or an
