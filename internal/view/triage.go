@@ -138,7 +138,7 @@ func AllConvs(d TasksData) []HomeConv {
 		hc := HomeConv{ID: c.ID, Label: d.Label(c), Tool: ui.SafeLine(c.Tool), Project: ui.SafeLine(c.Project), State: state,
 			At: d.LastActive(c), Live: LiveState(state), Accounts: d.AccountTools[c.Tool],
 			Title: d.Titles[c.ID].Title, Open: conv.Open(c), Important: conv.Important(c), Archived: convArchived(d, c),
-			Task: c.Task, Account: ui.SafeLine(c.Account)}
+			Task: c.Task, Account: ui.SafeLine(c.Account), Rev: conv.Rev(c)}
 		if hc.Archived {
 			hc.State = conv.StateArchived
 		}
@@ -158,16 +158,16 @@ func AllConvs(d TasksData) []HomeConv {
 // (*), open (o), archive (d) and unarchive (u) of the targets (the
 // selection, else cur). A mark that every target has is cleared.
 func TriageActions(cur HomeConv, targets []HomeConv) []Action {
-	ids := make([]string, len(targets))
-	var live, arch []string
+	ids, revs := make([]string, len(targets)), make([]string, len(targets))
+	var live, arch, liveRevs, archRevs []string
 	allImp, allOpen := true, true
 	for i, c := range targets {
-		ids[i] = c.ID
+		ids[i], revs[i] = c.ID, c.Rev
 		allImp, allOpen = allImp && c.Important, allOpen && c.Open
 		if c.Archived {
-			arch = append(arch, c.ID)
+			arch, archRevs = append(arch, c.ID), append(archRevs, c.Rev)
 		} else {
-			live = append(live, c.ID)
+			live, liveRevs = append(live, c.ID), append(liveRevs, c.Rev)
 		}
 	}
 	with := func(words ...string) []string { return append(append([]string(nil), words...), ids...) }
@@ -179,8 +179,9 @@ func TriageActions(cur HomeConv, targets []HomeConv) []Action {
 	if allOpen {
 		open.Label, open.Argv = "Mark done", append(with("agent", "mark"), "done")
 	}
-	as := []Action{resumeAction(cur.ID), RenameAction(cur.ID),
-		{ID: ActionMove, Label: "Move to project", Key: "m", Argv: with("agent", "move"), Mode: ModeRun, Web: ModeShow}, imp, open}
+	as := []Action{resumeAction(cur.ID), withRev(RenameAction(cur.ID), cur.Rev),
+		withRev(Action{ID: ActionMove, Label: "Move to project", Key: "m", Argv: with("agent", "move"), Mode: ModeRun, Web: ModeShow}, revs...),
+		withRev(imp, revs...), withRev(open, revs...)}
 	// Archive and unarchive name only the targets they change (an
 	// archived one keeps its archive time).
 	if len(live) > 0 {
@@ -188,10 +189,10 @@ func TriageActions(cur HomeConv, targets []HomeConv) []Action {
 		if len(live) > 1 {
 			label = "Archive"
 		}
-		as = append(as, Action{ID: ActionArchive, Label: label, Key: "d", Argv: append([]string{"agent", "archive"}, live...), Mode: ModeRun, Web: ModeConfirm})
+		as = append(as, withRev(Action{ID: ActionArchive, Label: label, Key: "d", Argv: append([]string{"agent", "archive"}, live...), Mode: ModeRun, Web: ModeConfirm}, liveRevs...))
 	}
 	if len(arch) > 0 {
-		as = append(as, Action{ID: ActionUnarchive, Label: "Unarchive", Key: "u", Argv: append([]string{"agent", "unarchive"}, arch...), Mode: ModeRun, Web: ModeShow})
+		as = append(as, withRev(Action{ID: ActionUnarchive, Label: "Unarchive", Key: "u", Argv: append([]string{"agent", "unarchive"}, arch...), Mode: ModeRun, Web: ModeShow}, archRevs...))
 	}
 	return as
 }

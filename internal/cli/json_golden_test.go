@@ -241,6 +241,9 @@ var volatile = map[string][]string{
 	// History events are stamped with the time they were recorded.
 	"history":      {"/events/*/ts"},
 	"history_show": {"/ts"},
+	// A project file holds its root, which is under the fixture's temp
+	// root: its revision differs on every run.
+	"project_ls": {"/*/rev"},
 }
 
 func jsonCases() []jsonCase {

@@ -4,13 +4,15 @@
     "status": "active",
     "live": "running",
     "windows": 1,
-    "root": "<TMP>/src/demo"
+    "root": "<TMP>/src/demo",
+    "rev": "<VOLATILE>"
   },
   {
     "id": "old",
     "status": "archived",
     "live": "stopped",
     "windows": 1,
-    "root": "<TMP>/src/demo"
+    "root": "<TMP>/src/demo",
+    "rev": "<VOLATILE>"
   }
 ]

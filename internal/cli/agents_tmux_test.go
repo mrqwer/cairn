@@ -31,10 +31,22 @@ func TestMain(m *testing.M) {
 			if errors.As(err, &ee) {
 				os.Exit(ee.Code)
 			}
+			var ce *ChangedError // as cmd/cairn/main.go
+			if errors.As(err, &ce) {
+				fmt.Fprintln(os.Stderr, "cairn:", ce)
+				os.Exit(ce.ExitCode())
+			}
 			fmt.Fprintln(os.Stderr, "cairn:", err)
 			os.Exit(1)
 		}
 		os.Exit(0)
+	}
+	// Hermetic: run from an agent's pane, the session's variables (its
+	// tmux client, its conversation, no-switch, its account's tool
+	// directories) must not reach the commands under test.
+	for _, k := range []string{"TMUX", "TMUX_PANE", "CAIRN_NO_SWITCH", "CAIRN_CONVERSATION", "CAIRN_ORIGIN",
+		"CAIRN_PROFILE", "CLAUDE_CONFIG_DIR", "CODEX_HOME"} {
+		_ = os.Unsetenv(k)
 	}
 	// Every module is on, as before modules existed, and no stamp is
 	// written; modules_test.go turns both on where it tests them.

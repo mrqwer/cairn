@@ -141,6 +141,10 @@ const (
 	// Refused is why an argv is never run from a UI (apply --prune,
 	// --force, sudo): the CLI keeps those to a terminal.
 	Refused = "not run from the UI; run it in a terminal"
+	// ChangedElsewhere is the footer after an action whose item changed
+	// since the screen showed it (exit 3 of --expect-rev): nothing was
+	// written and the screen shows the new state.
+	ChangedElsewhere = "changed in the terminal — review and retry"
 )
 
 // Running is the footer while a job runs: "running: cairn apply api ·

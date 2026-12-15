@@ -168,21 +168,22 @@ func NewConvAction(project, tool string) Action {
 		Mode: ModeRun, Web: ModeShow}
 }
 
-// ProjectActions are the actions of project id on the home view: go
-// there (Enter), edit its config (e), plan, apply.
-func ProjectActions(id string, changes int, known bool) []Action {
-	return []Action{openAction(id), editAction(id), planAction(id), applyAction(id, changes, known)}
+// ProjectActions are the actions of project id (its file at revision
+// rev) on the home view: go there (Enter), edit its config (e), plan,
+// apply.
+func ProjectActions(id, rev string, changes int, known bool) []Action {
+	return []Action{openAction(id), editAction(id), planAction(id), withRev(applyAction(id, changes, known), rev)}
 }
 
 // ConvActions are the actions of a home conversation: resume (Enter, it
 // jumps to a live pane), rename (r), switch account (a, when its tool
 // has accounts), archive (d).
 func ConvActions(c HomeConv) []Action {
-	as := []Action{resumeAction(c.ID), RenameAction(c.ID)}
+	as := []Action{resumeAction(c.ID), withRev(RenameAction(c.ID), c.Rev)}
 	if c.Accounts {
-		as = append(as, switchAction(c.ID))
+		as = append(as, withRev(switchAction(c.ID), c.Rev))
 	}
-	return append(as, archiveAction(c.ID))
+	return append(as, withRev(archiveAction(c.ID), c.Rev))
 }
 
 // Confirms reports an action that asks y/N before it runs from a key or

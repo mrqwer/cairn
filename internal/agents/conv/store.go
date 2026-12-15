@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mrqwer/cairn/internal/events"
@@ -55,14 +56,25 @@ func (s Store) withLock(fn func() error) error { return s.withLockWait(-1, fn) }
 // withLockWait runs fn holding the exclusive store lock, waiting at most
 // wait for it (blocking when wait < 0); a lock still taken is ErrBusy.
 func (s Store) withLockWait(wait time.Duration, fn func() error) error {
-	if err := s.ensureDir(); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(s.path(storeLock), os.O_RDWR|os.O_CREATE, 0o600)
+	release, err := s.flock(storeLock, wait)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }()
+	defer release()
+	return fn()
+}
+
+// flock takes the exclusive flock on the file name in Dir, waiting at
+// most wait for it (blocking when wait < 0); a lock still taken is
+// ErrBusy.
+func (s Store) flock(name string, wait time.Duration) (func(), error) {
+	if err := s.ensureDir(); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(s.path(name), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
 	deadline := time.Now().Add(wait)
 	for {
 		if wait < 0 {
@@ -71,7 +83,8 @@ func (s Store) withLockWait(wait time.Duration, fn func() error) error {
 			err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 			if errors.Is(err, unix.EWOULDBLOCK) {
 				if time.Now().After(deadline) {
-					return ErrBusy
+					_ = f.Close()
+					return nil, ErrBusy
 				}
 				time.Sleep(5 * time.Millisecond)
 				continue
@@ -82,10 +95,11 @@ func (s Store) withLockWait(wait time.Duration, fn func() error) error {
 		}
 	}
 	if err != nil {
-		return err
+		_ = f.Close()
+		return nil, err
 	}
-	defer func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN) }()
-	return fn()
+	var once sync.Once
+	return func() { once.Do(func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }) }, nil
 }
 
 // load is the visible view: the last record per id with its curated

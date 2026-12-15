@@ -303,6 +303,9 @@ const (
 	WebJobTitle = "Job"
 	// WebJobRunning is a job's word until it exits.
 	WebJobRunning = "running"
+	// WebJobChanged is the word of a job whose item changed since the page
+	// showed it (exit 3 of --expect-rev): nothing was written.
+	WebJobChanged = "changed elsewhere — reload and retry"
 	// WebJobCancel is the button that interrupts a running job.
 	WebJobCancel = "Stop after this step"
 	// WebJobEmpty stands in for a job that printed nothing yet.

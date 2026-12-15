@@ -48,6 +48,11 @@ func run() int {
 		if errors.As(err, &ee) {
 			return ee.Code
 		}
+		var ce *cli.ChangedError
+		if errors.As(err, &ce) {
+			fmt.Fprintln(os.Stderr, "cairn:", ce)
+			return ce.ExitCode()
+		}
 		fmt.Fprintln(os.Stderr, "cairn:", err)
 		return 1
 	}

@@ -345,7 +345,7 @@ func TestEveryTUIActionArgvAndMode(t *testing.T) {
 			t.Errorf("%s %s: nothing to run (footer %q)", tc.screen, what, lines(frame(m, 120, 40))[39])
 			continue
 		}
-		if !slices.Equal(e.Run.Argv, tc.argv) || e.Run.Mode != tc.mode {
+		if !slices.Equal(plain(e.Run.Argv), tc.argv) || e.Run.Mode != tc.mode {
 			t.Errorf("%s %s: %q %s, want %q %s", tc.screen, what, e.Run.Argv, e.Run.Mode, tc.argv, tc.mode)
 		}
 	}
@@ -360,7 +360,7 @@ func TestEveryTUIActionArgvAndMode(t *testing.T) {
 	}
 	press(t, m, c, key(term.KeyRight))
 	e = m.Key(key(term.KeyEnter))
-	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"task", "finish", "fix-login", "--pr"}) || e.Run.Mode != view.ModeHandoff {
+	if e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"task", "finish", "fix-login", "--pr"}) || e.Run.Mode != view.ModeHandoff {
 		t.Fatalf("finish form: %+v", e.Run)
 	}
 
@@ -375,7 +375,7 @@ func TestEveryTUIActionArgvAndMode(t *testing.T) {
 	}
 	press(t, m, c, typed("work")...)
 	e = m.Key(key(term.KeyEnter))
-	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "switch", "01C1", "--account=work"}) || e.Run.Mode != view.ModeRun {
+	if e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"agent", "switch", "01C1", "--account=work"}) || e.Run.Mode != view.ModeRun {
 		t.Fatalf("switch form: %+v", e.Run)
 	}
 
@@ -612,7 +612,7 @@ func TestTaskNewFormArgv(t *testing.T) {
 	contains(t, frame(m, 120, 40), `cairn task new --project web --tool codex --here -- "-rf now please"`)
 	e = m.Key(key(term.KeyEnter))
 	want := []string{"task", "new", "--project", "web", "--tool", "codex", "--here", "--", "-rf now please"}
-	if e.Run == nil || !slices.Equal(e.Run.Argv, want) || e.Run.Mode != view.ModeHandoff {
+	if e.Run == nil || !slices.Equal(plain(e.Run.Argv), want) || e.Run.Mode != view.ModeHandoff {
 		t.Fatalf("form ran %+v, want %q as handoff", e.Run, want)
 	}
 

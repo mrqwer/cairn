@@ -63,8 +63,8 @@ func flagWords(flags []string) []string {
 // restore. A new task's tool choices are the server's (Deps.Tools).
 var Allowlist = map[string]ActionSpec{
 	"ws.up":    {ID: "ws.up"},
-	"ws.apply": {ID: "ws.apply", Params: []ParamSpec{{Name: "project", Kind: ParamProject}}},
-	"ws.keep":  {ID: "ws.keep", Params: []ParamSpec{{Name: "project", Kind: ParamProject}}},
+	"ws.apply": {ID: "ws.apply", Params: []ParamSpec{{Name: "project", Kind: ParamProject}, revParam}},
+	"ws.keep":  {ID: "ws.keep", Params: []ParamSpec{{Name: "project", Kind: ParamProject}, revParam}},
 	view.ActionNewTask: {ID: view.ActionNewTask, Params: []ParamSpec{{Name: "title", Kind: ParamTitle},
 		{Name: "project", Kind: ParamProject}, {Name: "tool", Kind: ParamChoice},
 		{Name: "checkout", Kind: ParamChoice, Choices: checkoutChoices}}},
@@ -72,24 +72,24 @@ var Allowlist = map[string]ActionSpec{
 	view.ActionFinish: {ID: view.ActionFinish, Params: []ParamSpec{{Name: "task", Kind: ParamTask},
 		{Name: "mode", Kind: ParamChoice, Choices: finishChoices}}, NotUndoable: finishNotUndoable, Refuse: finishRefuse},
 	"agents.archive": {ID: "agents.archive", Params: []ParamSpec{{Name: "conv", Kind: ParamConv, Optional: true},
-		{Name: "convs", Kind: ParamConvs, Optional: true}}},
+		{Name: "convs", Kind: ParamConvs, Optional: true}, revParam}},
 	"knowledge.confirm": {ID: "knowledge.confirm", Params: []ParamSpec{{Name: "note", Kind: ParamNote}}},
 	"knowledge.archive": {ID: "knowledge.archive", Params: []ParamSpec{{Name: "note", Kind: ParamNote}}},
 	"config.apply":      {ID: "config.apply", Params: []ParamSpec{{Name: "item", Kind: ParamItem, Optional: true}}},
 	"config.untrust":    {ID: "config.untrust", Params: []ParamSpec{{Name: "item", Kind: ParamItem}}},
 	"history.undo":      {ID: "history.undo", Params: []ParamSpec{{Name: "event", Kind: ParamEvent}}},
 	// The home and triage actions (the terminal UI's keys).
-	view.ActionRename:       {ID: view.ActionRename, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}, {Name: "name", Kind: ParamTitle}}},
-	view.ActionMove:         {ID: view.ActionMove, Params: []ParamSpec{convsParam, {Name: "project", Kind: ParamProject, None: true}}},
-	view.ActionImportant:    {ID: view.ActionImportant, Params: []ParamSpec{convsParam}},
-	view.ActionOpen:         {ID: view.ActionOpen, Params: []ParamSpec{convsParam}},
-	view.ActionUnarchive:    {ID: view.ActionUnarchive, Params: []ParamSpec{convsParam}},
+	view.ActionRename:       {ID: view.ActionRename, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}, {Name: "name", Kind: ParamTitle}, revParam}},
+	view.ActionMove:         {ID: view.ActionMove, Params: []ParamSpec{convsParam, {Name: "project", Kind: ParamProject, None: true}, revParam}},
+	view.ActionImportant:    {ID: view.ActionImportant, Params: []ParamSpec{convsParam, revParam}},
+	view.ActionOpen:         {ID: view.ActionOpen, Params: []ParamSpec{convsParam, revParam}},
+	view.ActionUnarchive:    {ID: view.ActionUnarchive, Params: []ParamSpec{convsParam, revParam}},
 	view.ActionNewConv:      {ID: view.ActionNewConv, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, {Name: "tool", Kind: ParamChoice}}},
-	view.ActionSwitch:       {ID: view.ActionSwitch, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}, {Name: "account", Kind: ParamSlug}}},
+	view.ActionSwitch:       {ID: view.ActionSwitch, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}, {Name: "account", Kind: ParamSlug}, revParam}},
 	view.ActionAccountAdd:   {ID: view.ActionAccountAdd, Params: []ParamSpec{{Name: "tool", Kind: ParamChoice}, {Name: "account", Kind: ParamSlug}}},
 	view.ActionAccountLogin: {ID: view.ActionAccountLogin, Params: []ParamSpec{{Name: "tool", Kind: ParamChoice}, {Name: "account", Kind: ParamSlug}}},
 	view.ActionAccountDefault: {ID: view.ActionAccountDefault, Params: []ParamSpec{{Name: "tool", Kind: ParamChoice}, {Name: "account", Kind: ParamSlug},
-		{Name: "project", Kind: ParamProject, Optional: true}}},
+		{Name: "project", Kind: ParamProject, Optional: true}, revParam}},
 	"ws.open":         {ID: "ws.open", Params: []ParamSpec{{Name: "project", Kind: ParamProject}}},
 	"ws.plan":         {ID: "ws.plan", Params: []ParamSpec{{Name: "project", Kind: ParamProject}}},
 	"ws.edit":         {ID: "ws.edit", Params: []ParamSpec{{Name: "project", Kind: ParamProject}}},
@@ -100,6 +100,11 @@ var Allowlist = map[string]ActionSpec{
 
 // convsParam is the conversations a bulk action acts on.
 var convsParam = ParamSpec{Name: "convs", Kind: ParamConvs}
+
+// revParam is the revisions the page showed of the items an action
+// changes (spec §5): the action passes them with --expect-rev and exits 3
+// when one changed since (view.WebAction).
+var revParam = ParamSpec{Name: "rev", Kind: ParamRev, Optional: true}
 
 // finishNotUndoable: any step of the finish cannot be undone.
 func finishNotUndoable(preview []byte) bool {
@@ -739,6 +744,9 @@ func runHref(a view.Action) string {
 		q.Set("item", last())
 	case "history.undo":
 		q.Set("event", last())
+	}
+	if len(a.Rev) > 0 { // what the screen showed: a change since is a conflict
+		q.Set("rev", strings.Join(a.Rev, ","))
 	}
 	if len(q) == 0 {
 		return "/actions/" + a.ID
