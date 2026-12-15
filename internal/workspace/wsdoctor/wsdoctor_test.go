@@ -41,14 +41,30 @@ func TestTmuxVersion(t *testing.T) {
 		{"3.1", doctor.Warn}, {"next-3.8", doctor.OK}, {"3.3a", doctor.OK}, {"3.8", doctor.OK},
 		{"tmux 3.2", doctor.OK}, {"2.9", doctor.Warn}, {"", doctor.Crit}, {"master", doctor.Warn},
 	} {
-		r := byID(t, Checks(nil, nil, tmux.Snapshot{}, tc.ver, exists), IDTmux)
+		r := byID(t, Checks([]workspace.Project{proj("api", "/srv/api")}, nil, tmux.Snapshot{}, tc.ver, exists), IDTmux)
 		if r.Status != tc.want {
 			t.Errorf("%q: got %v (%s), want %v", tc.ver, r.Status, r.Evidence, tc.want)
 		}
 	}
-	if r := byID(t, Checks(nil, nil, tmux.Snapshot{}, "", exists), IDTmux); r.Fix == "" {
+	if r := byID(t, Checks([]workspace.Project{proj("api", "/srv/api")}, nil, tmux.Snapshot{}, "", exists), IDTmux); r.Fix == "" {
 		t.Error("missing tmux has no fix")
 	}
+	// Without a declared project nothing needs tmux: reading works, so a
+	// missing tmux is skipped (a fresh macOS or VPS).
+	for _, ps := range [][]workspace.Project{nil, {archived(proj("old", "/srv/old"))}} {
+		r := byID(t, Checks(ps, nil, tmux.Snapshot{}, "", exists), IDTmux)
+		if r.Status != doctor.Skip || !strings.Contains(r.Evidence, "3.2") {
+			t.Errorf("no projects, no tmux: %+v", r)
+		}
+		if r := byID(t, Checks(ps, nil, tmux.Snapshot{}, "", exists), IDDrift); r.Status != doctor.Skip {
+			t.Errorf("no projects, no tmux, drift: %+v", r)
+		}
+	}
+}
+
+func archived(p workspace.Project) workspace.Project {
+	p.Status = workspace.StatusArchived
+	return p
 }
 
 func TestConfig(t *testing.T) {

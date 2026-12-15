@@ -16,8 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/mrqwer/cairn/internal/agents/testtool"
 )
 
@@ -237,22 +235,8 @@ func (c *cenv) wantStates(want map[string]string) {
 // every "[y/N]" question with "y". Skipped when no pty can be opened.
 func (c *cenv) runOnPTY(args ...string) (string, int, int) {
 	c.t.Helper()
-	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
-	if err != nil {
-		c.t.Skipf("no pseudo-terminal: %v", err)
-	}
+	ptmx, pts := openPTY(c.t)
 	defer func() { _ = ptmx.Close() }()
-	if err := unix.IoctlSetPointerInt(int(ptmx.Fd()), unix.TIOCSPTLCK, 0); err != nil {
-		c.t.Skipf("pty unlock: %v", err)
-	}
-	n, err := unix.IoctlGetInt(int(ptmx.Fd()), unix.TIOCGPTN)
-	if err != nil {
-		c.t.Skipf("pty number: %v", err)
-	}
-	pts, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|unix.O_NOCTTY, 0)
-	if err != nil {
-		c.t.Skipf("pty slave: %v", err)
-	}
 	go func() { _, _ = bytes.NewBuffer(nil).ReadFrom(ptmx) }() // drain the echo
 
 	cmd := exec.Command(binPath, args...)

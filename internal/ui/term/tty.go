@@ -55,7 +55,7 @@ type Terminal struct {
 }
 
 func isTTY(f *os.File) bool {
-	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
+	_, err := unix.IoctlGetTermios(int(f.Fd()), IoctlGetTermios)
 	return err == nil
 }
 
@@ -67,7 +67,7 @@ func Open(in, out *os.File, getenv func(string) string) (*Terminal, error) {
 	if getenv("TERM") == "dumb" || !isTTY(in) || !isTTY(out) {
 		return nil, ErrNotTerminal
 	}
-	saved, err := unix.IoctlGetTermios(int(in.Fd()), unix.TCGETS)
+	saved, err := unix.IoctlGetTermios(int(in.Fd()), IoctlGetTermios)
 	if err != nil {
 		return nil, ErrNotTerminal
 	}
@@ -97,7 +97,7 @@ func (t *Terminal) setRaw() error {
 	if t.saved == nil {
 		return nil
 	}
-	return unix.IoctlSetTermios(t.inFd, unix.TCSETS, makeRaw(*t.saved))
+	return unix.IoctlSetTermios(t.inFd, IoctlSetTermios, makeRaw(*t.saved))
 }
 
 func (t *Terminal) enterLocked() error {
@@ -119,7 +119,7 @@ func (t *Terminal) leaveLocked(to state) error {
 	}
 	_, err := io.WriteString(t.w, leaveSeq)
 	if t.saved != nil {
-		err = errors.Join(err, unix.IoctlSetTermios(t.inFd, unix.TCSETS, t.saved))
+		err = errors.Join(err, unix.IoctlSetTermios(t.inFd, IoctlSetTermios, t.saved))
 	}
 	t.state = to
 	return err
@@ -273,10 +273,10 @@ var ErrHangup = errors.New("the terminal went away")
 // reads the terminal meanwhile.
 func (t *Terminal) ReadKey(ctx context.Context) error {
 	if t.saved != nil {
-		if err := unix.IoctlSetTermios(t.inFd, unix.TCSETS, makeRaw(*t.saved)); err != nil {
+		if err := unix.IoctlSetTermios(t.inFd, IoctlSetTermios, makeRaw(*t.saved)); err != nil {
 			return err
 		}
-		defer func() { _ = unix.IoctlSetTermios(t.inFd, unix.TCSETS, t.saved) }()
+		defer func() { _ = unix.IoctlSetTermios(t.inFd, IoctlSetTermios, t.saved) }()
 	}
 	buf := make([]byte, 64)
 	for {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/ui/tui"
 	"github.com/mrqwer/cairn/internal/view"
@@ -75,7 +76,7 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 	}
 	if g.state == "pick" { // cairn ui --pick: the first frame, filtering
 		c := &clock{t: t0}
-		m := tui.New(src, tui.Options{Start: g.screen, Color: g.color, Now: c.now, Pick: true})
+		m := tui.New(src, tui.Options{Modules: modules.All(), Start: g.screen, Color: g.color, Now: c.now, Pick: true})
 		run(t, m, c, m.Init())
 		return m
 	}

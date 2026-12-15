@@ -11,6 +11,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/confighub"
 	"github.com/mrqwer/cairn/internal/knowledge"
+	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/reconcile"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/ui/term"
@@ -194,7 +195,7 @@ var partialExtra = view.Problem{Msg: "2 checks could not run", Fix: "cairn docto
 
 // newModel is a model over src at clock c, opening on id, in colour or not.
 func newModel(src view.Source, c *clock, id view.ScreenID, color bool) *tui.Model {
-	m := tui.New(src, tui.Options{Start: id, Color: color, Now: c.now})
+	m := tui.New(src, tui.Options{Modules: modules.All(), Start: id, Color: color, Now: c.now})
 	m.SetInputs(view.NowInputs{Agents: &view.AgentsStatus{Counts: map[string]int{"waiting": 1, "working": 1}},
 		Doctor: &view.DoctorVerdict{Word: view.VerdictAttention, At: t0}})
 	return m

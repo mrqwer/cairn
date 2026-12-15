@@ -1,3 +1,5 @@
+//go:build linux
+
 package tui_test
 
 import (
@@ -16,6 +18,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/events"
+	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/ui/tui"
@@ -163,7 +166,7 @@ func TestAppFirstFrameWithoutNowParts(t *testing.T) {
 	f.HubData = hubData()
 	release := make(chan struct{})
 	f.Block = map[string]chan struct{}{"Hub": release}
-	out, master, done := startApp(t, f, tui.Options{}, nil)
+	out, master, done := startApp(t, f, tui.Options{Modules: modules.All()}, nil)
 
 	// The first frame does not wait for the hub: the strip has its other
 	// parts, and home its data.
@@ -185,7 +188,7 @@ func TestAppFirstFrameWithoutNowParts(t *testing.T) {
 func TestAppStartsOnHome(t *testing.T) {
 	f := dataFake()
 	f.AgentsData = view.AgentsStatus{Counts: map[string]int{conv.StateWaiting: 1}}
-	out, master, done := startApp(t, f, tui.Options{}, nil)
+	out, master, done := startApp(t, f, tui.Options{Modules: modules.All()}, nil)
 	out.waitFor(t, "the home view", "login", "● 1 waiting", "Api-Gateway")
 	_, _ = master.Write([]byte("q"))
 	waitDone(t, done)
@@ -196,7 +199,7 @@ func TestAppSlowStartShowsLoading(t *testing.T) {
 	f.SettingList = []view.SettingJSON{{Key: "tasks.branch_prefix", Value: "task", Layer: "defaults", File: "embedded"}}
 	release := make(chan struct{})
 	f.Block = map[string]chan struct{}{"Workspace": release}
-	out, master, done := startApp(t, f, tui.Options{}, nil)
+	out, master, done := startApp(t, f, tui.Options{Modules: modules.All()}, nil)
 	out.waitFor(t, "the loading state after 150 ms", view.LoadingText(view.ScreenHome))
 	// Keys work while the load is out.
 	_, _ = master.Write([]byte("gs"))
@@ -210,7 +213,7 @@ func TestAppKnowledgeListBeforeStaleness(t *testing.T) {
 	f := dataFake()
 	release := make(chan struct{})
 	f.Block = map[string]chan struct{}{"Staleness": release}
-	out, master, done := startApp(t, f, tui.Options{Start: view.ScreenKnowledge}, nil)
+	out, master, done := startApp(t, f, tui.Options{Modules: modules.All(), Start: view.ScreenKnowledge}, nil)
 	// The list comes from the loader goroutine before staleness ends; the
 	// loop applies it (the race detector checks it is the loop).
 	out.waitFor(t, "the note list", "Pool sizing", "Deploy steps")
@@ -221,7 +224,7 @@ func TestAppKnowledgeListBeforeStaleness(t *testing.T) {
 
 func TestAppQuitsOnHangup(t *testing.T) {
 	f := emptyFake()
-	out, master, done := startApp(t, f, tui.Options{}, nil)
+	out, master, done := startApp(t, f, tui.Options{Modules: modules.All()}, nil)
 	out.waitFor(t, "the first frame", "No projects yet")
 	_ = master.Close() // the popup closed: the terminal is gone
 	select {
@@ -267,7 +270,7 @@ func TestAppStartupReadsTmuxOnce(t *testing.T) {
 	atFirst := make(chan int, 1)
 	restore := tui.SetFirstFrameHook(func() { atFirst <- st.count() })
 	t.Cleanup(restore) // runs after Run ended (cleanups run last-in first-out)
-	out, master, done := startApp(t, h.Source(), tui.Options{}, view.NewWatcher(h.Env, time.Now))
+	out, master, done := startApp(t, h.Source(), tui.Options{Modules: modules.All()}, view.NewWatcher(h.Env, time.Now))
 	select {
 	case n := <-atFirst:
 		if n != 2 { // home reads the workspace and the tasks side by side
@@ -285,7 +288,7 @@ func TestAppStartupReadsTmuxOnce(t *testing.T) {
 
 func TestAppStaleOnlyOnKnowledge(t *testing.T) {
 	f := dataFake() // one stale note of three
-	out, master, done := startApp(t, f, tui.Options{Start: view.ScreenWorkspaces}, nil)
+	out, master, done := startApp(t, f, tui.Options{Modules: modules.All(), Start: view.ScreenWorkspaces}, nil)
 	out.waitFor(t, "the first frame", "Workspaces", "api")
 	time.Sleep(200 * time.Millisecond)
 	if n := f.Calls("Staleness"); n != 0 {
@@ -305,7 +308,7 @@ func TestAppPollsProjectFiles(t *testing.T) {
 	h.AddProject(workspace.Project{ID: "alpha", Session: "alpha", Root: h.Dir, Status: workspace.StatusActive,
 		Windows: []workspace.Window{{Key: "main", Panes: []workspace.Pane{{Title: "shell", Restart: "never"}}}}})
 	src := h.Source()
-	out, master, done := startApp(t, src, tui.Options{}, view.NewWatcher(h.Env, time.Now))
+	out, master, done := startApp(t, src, tui.Options{Modules: modules.All()}, view.NewWatcher(h.Env, time.Now))
 	out.waitFor(t, "the first project", "alpha")
 	h.AddProject(workspace.Project{ID: "bravo", Session: "bravo", Root: h.Dir, Status: workspace.StatusActive,
 		Windows: []workspace.Window{{Key: "main", Panes: []workspace.Pane{{Title: "shell", Restart: "never"}}}}})
@@ -361,7 +364,7 @@ func TestAppReloadsOnBus(t *testing.T) {
 		defer mu.Unlock()
 		return []view.SettingJSON{{Key: "ui.theme", Value: val, Layer: "default"}}, nil
 	}
-	out, master, done := startApp(t, h.Source(), tui.Options{Start: view.ScreenSettings}, view.NewWatcher(h.Env, time.Now))
+	out, master, done := startApp(t, h.Source(), tui.Options{Modules: modules.All(), Start: view.ScreenSettings}, view.NewWatcher(h.Env, time.Now))
 	out.waitFor(t, "the settings", "first-value")
 	mu.Lock()
 	val = "second-value"
