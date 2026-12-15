@@ -1206,6 +1206,9 @@ func newAgentsLsCmd() *cobra.Command {
 			if all {
 				f.Archived = true
 			}
+			if err := firstOpenImport(cmd, e, asJSON); err != nil {
+				return err
+			}
 			out := cmd.OutOrStdout()
 			if asJSON {
 				rows, err := view.Conversations(envFor(e.dirs), f)

@@ -257,3 +257,46 @@ func TestImportLongFirstLine(t *testing.T) {
 		t.Fatalf("record %+v", c)
 	}
 }
+
+func TestImportProgressBatchesNewestFirst(t *testing.T) {
+	e, st, opt := importEnv(t)
+	n := index.ImportBatch + 8
+	for i := 1; i <= n; i++ {
+		p := e.writeClaude(t, uuid(i), "/w", t0, "prompt")
+		at := t0.Add(time.Duration(i) * time.Minute)
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var steps []index.ImportProgress
+	var firstBatch []conv.Conversation
+	opt.Progress = func(p index.ImportProgress) {
+		steps = append(steps, p)
+		if len(steps) == 1 {
+			firstBatch = all(t, st)
+		}
+	}
+	rep, err := index.Import(context.Background(), fsx.Root{Dir: "/"}, []adapter.Adapter{claudeAdapter()}, st, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Created) != n || len(steps) != 2 {
+		t.Fatalf("created %d, steps %+v", len(rep.Created), steps)
+	}
+	if steps[0].Done != index.ImportBatch || steps[1].Done != n || steps[1].Total != n || steps[0].ByTool["claude"] != n {
+		t.Fatalf("steps %+v", steps)
+	}
+	if len(firstBatch) != index.ImportBatch {
+		t.Fatalf("first batch recorded %d", len(firstBatch))
+	}
+	for _, c := range firstBatch { // the newest ones: uuid 9..40
+		if c.NativeID <= uuid(8) {
+			t.Fatalf("old transcript %s in the first batch", c.NativeID)
+		}
+	}
+	// Nothing new: no batch, no progress.
+	steps = nil
+	if _, err := index.Import(context.Background(), fsx.Root{Dir: "/"}, []adapter.Adapter{claudeAdapter()}, st, opt); err != nil || len(steps) != 0 {
+		t.Fatalf("second import: %v %+v", err, steps)
+	}
+}

@@ -186,6 +186,10 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 		}
 	}
 	go usageLoop(ctx, trigger)
+	go func() {
+		defer s.SetImport(nil)
+		_, _ = autoImport(ctx, func(p view.ImportProgress) { s.SetImport(&p) })
+	}()
 	return s.Serve(ctx, ln)
 }
 

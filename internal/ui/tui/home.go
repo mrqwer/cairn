@@ -22,10 +22,12 @@ const (
 	itemWindow
 	itemConv
 	itemGroup // the unassigned conversations' row
+	itemOther // the implicit projects' row (other repos), when declared ones exist
 )
 
-// homeItem is one line of the home list. p is the index in Home.Projects,
-// -1 for the unassigned group and its conversations.
+// homeItem is one line of the home list. p is the index in homeRows,
+// -1 for the unassigned group and its conversations and the other repos'
+// row.
 type homeItem struct {
 	kind     int
 	p        int
@@ -47,6 +49,14 @@ type homeKey struct {
 // unassignedKey is the expand key of the unassigned group (no project id
 // can be it).
 const unassignedKey = "\x00unassigned"
+
+// otherKey is the expand key of the other repos' group.
+const otherKey = "\x00other"
+
+// homeRows are the declared projects, then the implicit ones.
+func homeRows(h *view.Home) []view.HomeProject {
+	return append(slices.Clip(h.Projects), h.Implicit...)
+}
 
 // inlineConvs is how many conversations a project row shows; inlineLabel
 // caps each one's label.
@@ -181,35 +191,51 @@ func (m *Model) homeItems() []homeItem {
 		rank  int
 		items []homeItem
 	}
-	var rows []ranked
-	for i, hp := range h.Projects {
-		r, ok := projectRank(hp, ws)
-		if ok || len(ws) == 0 {
-			its := []homeItem{{kind: itemProject, p: i}}
-			if m.expanded[hp.ID] {
-				for _, w := range hp.Windows {
-					its = append(its, homeItem{kind: itemWindow, p: i, win: w})
+	rowsOf := func(hps []view.HomeProject, off int) []ranked {
+		var rows []ranked
+		for j, hp := range hps {
+			i := off + j
+			r, ok := projectRank(hp, ws)
+			if ok || len(ws) == 0 {
+				its := []homeItem{{kind: itemProject, p: i}}
+				if m.expanded[hp.ID] {
+					for _, w := range hp.Windows {
+						its = append(its, homeItem{kind: itemWindow, p: i, win: w})
+					}
+					for _, c := range hp.Convs {
+						its = append(its, homeItem{kind: itemConv, p: i, c: c})
+					}
 				}
-				for _, c := range hp.Convs {
-					its = append(its, homeItem{kind: itemConv, p: i, c: c})
-				}
+				rows = append(rows, ranked{r, its})
+				continue
 			}
-			rows = append(rows, ranked{r, its})
-			continue
+			cs, rank := mixedMatches(hp, ws)
+			if len(cs) == 0 {
+				continue
+			}
+			its := []homeItem{{kind: itemProject, p: i, viaLabel: true}}
+			for _, c := range cs {
+				its = append(its, homeItem{kind: itemConv, p: i, c: c})
+			}
+			rows = append(rows, ranked{rank, its})
 		}
-		cs, rank := mixedMatches(hp, ws)
-		if len(cs) == 0 {
-			continue
-		}
-		its := []homeItem{{kind: itemProject, p: i, viaLabel: true}}
-		for _, c := range cs {
-			its = append(its, homeItem{kind: itemConv, p: i, c: c})
-		}
-		rows = append(rows, ranked{rank, its})
+		slices.SortStableFunc(rows, func(a, b ranked) int { return a.rank - b.rank })
+		return rows
 	}
-	slices.SortStableFunc(rows, func(a, b ranked) int { return a.rank - b.rank })
 	var out []homeItem
-	for _, r := range rows {
+	for _, r := range rowsOf(h.Projects, 0) {
+		out = append(out, r.items...)
+	}
+	// The implicit projects: under the other repos' row (collapsed until
+	// l, open while a filter matches some) once a declared one exists.
+	implicit := rowsOf(h.Implicit, len(h.Projects))
+	if len(h.Projects) > 0 && len(implicit) > 0 {
+		out = append(out, homeItem{kind: itemOther, p: -1, viaLabel: len(ws) > 0})
+		if len(ws) == 0 && !m.expanded[otherKey] {
+			implicit = nil
+		}
+	}
+	for _, r := range implicit {
 		out = append(out, r.items...)
 	}
 	if len(h.Unassigned) == 0 {
@@ -244,18 +270,22 @@ func (m *Model) filterSel() {
 	}
 }
 
-// projOf is the project of a home line (false for the unassigned ones).
+// projOf is the project of a home line (false for the unassigned ones
+// and the other repos' row).
 func (m *Model) projOf(it homeItem) (view.HomeProject, bool) {
 	h := m.home()
-	if h == nil || it.p < 0 || it.p >= len(h.Projects) {
+	if h == nil || it.p < 0 || it.p >= len(h.Projects)+len(h.Implicit) {
 		return view.HomeProject{}, false
 	}
-	return h.Projects[it.p], true
+	return homeRows(h)[it.p], true
 }
 
 // keyOf is the identity of a home line.
 func (m *Model) keyOf(it homeItem) homeKey {
 	k := homeKey{kind: it.kind, project: unassignedKey}
+	if it.kind == itemOther {
+		k.project = otherKey
+	}
 	if hp, ok := m.projOf(it); ok {
 		k.project = hp.ID
 	}
@@ -290,7 +320,7 @@ func (m *Model) homeSelect(k homeKey) {
 			p.sel = i
 			return
 		}
-		if k.hasParent && x.project == k.project && (x.kind == itemProject || x.kind == itemGroup) {
+		if k.hasParent && x.project == k.project && (x.kind == itemProject || x.kind == itemGroup || x.kind == itemOther) {
 			parent = i
 		}
 	}
@@ -305,7 +335,9 @@ func (m *Model) homeSelect(k homeKey) {
 func (m *Model) selProject() (view.HomeProject, bool) {
 	if m.id() == view.ScreenHome {
 		if it, ok := m.homeSel(); ok {
-			return m.projOf(it)
+			if hp, ok := m.projOf(it); ok && !hp.Implicit {
+				return hp, true
+			}
 		}
 		return view.HomeProject{}, false
 	}
@@ -350,8 +382,9 @@ func (m *Model) selProject() (view.HomeProject, bool) {
 }
 
 // homeActions are the actions of the home selection: a project's (go,
-// edit, plan, apply), a conversation's (resume, rename, account,
-// archive); a window goes to its project; the group row has none.
+// edit, plan, apply), an implicit project's (promote), a conversation's
+// (resume, rename, account, archive); a window goes to its project; the
+// group rows have none.
 func (m *Model) homeActions() []view.Action {
 	it, ok := m.homeSel()
 	if !ok {
@@ -363,6 +396,9 @@ func (m *Model) homeActions() []view.Action {
 	hp, ok := m.projOf(it)
 	if !ok {
 		return nil
+	}
+	if hp.Implicit {
+		return []view.Action{view.PromoteAction(hp.Root)}
 	}
 	return view.ProjectActions(hp.ID, hp.Changes, hp.State.Word != view.WordUnknown)
 }
@@ -380,6 +416,9 @@ func (m *Model) homeToggle(open bool) Effect {
 		kind := itemProject
 		if it.p < 0 {
 			kind = itemGroup
+		}
+		if k.project == otherKey {
+			kind = itemOther
 		}
 		m.homeSelect(homeKey{kind: kind, project: k.project})
 	}
@@ -543,7 +582,7 @@ func (m *Model) drawHome(b *term.Buffer, y0, y1 int) {
 	items := m.homeItems()
 	var head []string // what stands for an empty list
 	switch {
-	case len(h.Projects) == 0 && len(h.Unassigned) == 0 && p.s.Empty != "":
+	case len(h.Projects) == 0 && len(h.Implicit) == 0 && len(h.Unassigned) == 0 && p.s.Empty != "":
 		head = ui.Wrap(clean(p.s.Empty), x1-x0)
 	case len(items) == 0:
 		head = []string{view.NothingMatches}
@@ -649,14 +688,23 @@ func (m *Model) homeLine(h *view.Home, it homeItem, idW, noteW, w int) line {
 			mark = "▾ "
 		}
 		return line{{mark, m.th.muted}, {view.UnassignedRow(len(h.Unassigned)), m.th.muted}}
+	case itemOther:
+		mark := "▸ "
+		if m.expanded[otherKey] {
+			mark = "▾ "
+		}
+		return line{{mark, m.th.muted}, {view.OtherReposRow(len(h.Implicit)), m.th.muted}}
 	}
-	hp := h.Projects[it.p]
+	hp := homeRows(h)[it.p]
 	mark := "▸ "
 	if m.expanded[hp.ID] {
 		mark = "▾ "
 	}
-	head := line{{mark, m.th.muted}, {ui.Pad(ui.Truncate(clean(hp.ID), idW), idW) + "  ", m.th.strong},
-		{ui.Pad(itoa(hp.Live)+"/"+itoa(hp.Total), 5) + " ", m.windowsStyle(hp)}}
+	idSt, win := m.th.strong, seg{ui.Pad(itoa(hp.Live)+"/"+itoa(hp.Total), 5) + " ", m.windowsStyle(hp)}
+	if hp.Implicit { // no windows of its own: the glyph stands in the windows column
+		idSt, win = term.Style{}, seg{ui.Pad(view.ImplicitGlyph, 5) + " ", m.th.muted}
+	}
+	head := line{{mark, m.th.muted}, {ui.Pad(ui.Truncate(clean(hp.ID), idW), idW) + "  ", idSt}, win}
 	var right line
 	if hp.Git != nil {
 		br := clean(hp.Git.Branch)
@@ -834,7 +882,29 @@ func (m *Model) previewLines(it homeItem, w int) []line {
 	}
 	hp, ok := m.projOf(it)
 	if !ok {
+		if it.kind == itemOther {
+			return []line{{{view.OtherReposHelp(len(m.home().Implicit)), m.th.muted}}}
+		}
 		return []line{{{view.UnassignedHelp(len(m.home().Unassigned)), m.th.muted}}}
+	}
+	lastConv := func() []line {
+		if len(hp.Convs) == 0 {
+			return nil
+		}
+		last := hp.Convs[0]
+		for _, c := range hp.Convs {
+			if c.At.After(last.At) {
+				last = c
+			}
+		}
+		return []line{{label("last conversation:"), {"\"" + clean(last.Label) + "\"", term.Style{}},
+			{" " + view.ShortAge(now.Sub(last.At)) + " ago", m.th.muted}}}
+	}
+	if hp.Implicit {
+		out = append(out, line{label("root:"), {clean(hp.Root), term.Style{}}})
+		out = append(out, lastConv()...)
+		return append(out, line{{view.ImplicitHelp, m.th.muted}},
+			line{label("promote:"), {view.PromoteAction(hp.Root).Command(), m.th.muted}})
 	}
 	callout := func(name string, ts []string) {
 		for i, t := range ts {
@@ -868,16 +938,7 @@ func (m *Model) previewLines(it homeItem, w int) []line {
 		out = append(out, line{label("drift:"), {view.DriftLine(hp.Changes), m.tone(view.ToneWarn)},
 			{"  cairn sync " + clean(hp.ID) + " --plan", m.th.muted}})
 	}
-	if len(hp.Convs) > 0 {
-		last := hp.Convs[0]
-		for _, c := range hp.Convs {
-			if c.At.After(last.At) {
-				last = c
-			}
-		}
-		out = append(out, line{label("last conversation:"), {"\"" + clean(last.Label) + "\"", term.Style{}},
-			{" " + view.ShortAge(now.Sub(last.At)) + " ago", m.th.muted}})
-	}
+	out = append(out, lastConv()...)
 	if hp.Changes > 0 { // the state is the drift
 		return append(out, line{label("root:"), {clean(hp.Root), m.th.muted}})
 	}

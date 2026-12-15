@@ -376,3 +376,30 @@ func TestAppReloadsOnBus(t *testing.T) {
 	_, _ = master.Write([]byte("qq"))
 	waitDone(t, done)
 }
+
+// TestAppAutoImport: Options.Import runs in the background from the
+// start; the strip shows its progress until it ends, and each batch
+// reloads home (the conversations it recorded appear).
+func TestAppAutoImport(t *testing.T) {
+	f := dataFake()
+	step := make(chan struct{})
+	imp := func(ctx context.Context, progress func(view.ImportProgress)) error {
+		progress(view.ImportProgress{Done: 32, Total: 214, ByTool: map[string]int{"claude": 180, "codex": 34}})
+		select {
+		case <-step:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		f.SetTasks(func(d *view.TasksData) {
+			d.Convs = append(d.Convs, conv.Conversation{ID: "01NEWIMP", Name: "imported one", Tool: "claude", Project: "api", LastActivityAt: t0})
+		})
+		progress(view.ImportProgress{Done: 214, Total: 214})
+		return nil
+	}
+	out, master, done := startApp(t, f, tui.Options{Modules: modules.All(), Import: imp}, nil)
+	out.waitFor(t, "the import line", "importing 214 conversations… (claude 180 · codex 34)")
+	close(step)
+	out.waitFor(t, "the imported conversation", "imported one")
+	_, _ = master.Write([]byte("q"))
+	waitDone(t, done)
+}

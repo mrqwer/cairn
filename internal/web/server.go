@@ -91,6 +91,8 @@ type Server struct {
 	// the last doctor run's verdict and the knowledge root's stale count.
 	doctor *view.DoctorVerdict
 	stale  *int
+	// importing is the background import's progress (nil: none runs).
+	importing *view.ImportProgress
 	// The last doctor run's results (plain /doctor shows them, spec
 	// §5.6) and each screen's last good data (a failed refresh keeps it,
 	// §5.7).
@@ -183,6 +185,14 @@ func parseListen(addr string) (bind string, remote bool, err error) {
 
 // ReadOnly reports whether every write is refused.
 func (s *Server) ReadOnly() bool { return s.o.ReadOnly }
+
+// SetImport sets the background import's progress the Now line shows
+// (nil: it ended).
+func (s *Server) SetImport(p *view.ImportProgress) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.importing = p
+}
 
 // Token is the launch token.
 func (s *Server) Token() string { return s.token }

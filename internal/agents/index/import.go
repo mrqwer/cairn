@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 
 	"golang.org/x/sys/unix"
@@ -39,6 +40,20 @@ type ImportOptions struct {
 	Tool      string
 	DryRun    bool
 	ProjectOf func(cwd string) string
+	// Progress, when set, makes the import record in batches of
+	// ImportBatch, newest transcripts first, and is called after each
+	// batch is written (so a view shows the first rows at once).
+	Progress func(ImportProgress)
+}
+
+// ImportBatch is how many records an import with Progress writes at once.
+const ImportBatch = 32
+
+// ImportProgress is how far an import is: Done of Total new transcripts
+// read, Total split by tool.
+type ImportProgress struct {
+	Done, Total int
+	ByTool      map[string]int
 }
 
 // ImportReport lists the records created (or, on a dry run, that would be),
@@ -72,7 +87,15 @@ type ProjectMove struct {
 func Import(ctx context.Context, root fsx.Root, adapters []adapter.Adapter, store conv.Store, opt ImportOptions) (ImportReport, error) {
 	rep := ImportReport{Created: []conv.Conversation{}, Skipped: []Skip{}}
 	parsers := Parsers()
-	var cands []conv.Conversation
+	type todo struct {
+		a     adapter.Adapter
+		p     Parser
+		path  string
+		id    string
+		mtime time.Time
+	}
+	var todos []todo
+	byTool := map[string]int{}
 	for _, a := range adapters {
 		if opt.Tool != "" && a.Name != opt.Tool {
 			continue
@@ -105,9 +128,6 @@ func Import(ctx context.Context, root fsx.Root, adapters []adapter.Adapter, stor
 			return rep, err
 		}
 		for _, path := range matches {
-			if err := ctx.Err(); err != nil {
-				return rep, err
-			}
 			id := agents.NativeIDFromPath(a, path)
 			if !agents.ValidNativeID(id) {
 				rep.Skipped = append(rep.Skipped, Skip{Path: path, Reason: "file name holds no usable native id"})
@@ -117,26 +137,53 @@ func Import(ctx context.Context, root fsx.Root, adapters []adapter.Adapter, stor
 				rep.Existing++
 				continue
 			}
-			c, err := importOne(a, p, path, id, opt)
-			if err != nil {
-				rep.Skipped = append(rep.Skipped, Skip{Path: path, Reason: err.Error()})
-				continue
-			}
 			known[id] = true
-			cands = append(cands, c)
+			t := todo{a: a, p: p, path: path, id: id}
+			if opt.Progress != nil {
+				if fi, err := os.Lstat(path); err == nil {
+					t.mtime = fi.ModTime()
+				}
+			}
+			todos = append(todos, t)
+			byTool[a.Name]++
 		}
 	}
-	if opt.DryRun {
-		rep.Created = append(rep.Created, cands...)
-		return rep, nil
+	batch := len(todos)
+	if opt.Progress != nil {
+		// Newest first: the conversations a user looks for come in the
+		// first batch.
+		sort.SliceStable(todos, func(i, j int) bool { return todos[i].mtime.After(todos[j].mtime) })
+		batch = ImportBatch
 	}
-	added, err := store.InsertNew(cands)
-	if err != nil {
-		return rep, err
+	for start := 0; start < len(todos); start += batch {
+		var cands []conv.Conversation
+		end := min(start+batch, len(todos))
+		for _, t := range todos[start:end] {
+			if err := ctx.Err(); err != nil {
+				return rep, err
+			}
+			c, err := importOne(t.a, t.p, t.path, t.id, opt)
+			if err != nil {
+				rep.Skipped = append(rep.Skipped, Skip{Path: t.path, Reason: err.Error()})
+				continue
+			}
+			cands = append(cands, c)
+		}
+		if opt.DryRun {
+			rep.Created = append(rep.Created, cands...)
+		} else {
+			added, err := store.InsertNew(cands)
+			if err != nil {
+				return rep, err
+			}
+			rep.Created = append(rep.Created, added...)
+			// Recorded by a concurrent import in the meantime.
+			rep.Existing += len(cands) - len(added)
+		}
+		if opt.Progress != nil {
+			opt.Progress(ImportProgress{Done: end, Total: len(todos), ByTool: byTool})
+		}
 	}
-	rep.Created = append(rep.Created, added...)
-	// Recorded by a concurrent import in the meantime.
-	rep.Existing += len(cands) - len(added)
 	return rep, nil
 }
 

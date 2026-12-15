@@ -41,7 +41,9 @@ projects change as one recorded event: cairn undo restores them.
 ## `cairn agent ls`
 
 Lists conversations newest first (by the transcript's time): name or else the first prompt,
-tool, project, state and age. Archived conversations and those without a user prompt are
+tool, project, state and age. When no conversation is recorded at all (a first run), it first
+imports the transcripts on disk as cairn agent import does (without the old registry's
+names) and says how many on stderr. Archived conversations and those without a user prompt are
 hidden unless --all; --ids adds the id column. ◆ marks an important conversation, ◇ an open
 one (agent mark); --open and --important list only those (either, when both are given).
 A conversation with neither shows as `<tool> conversation <last 6 of its id>`

@@ -133,7 +133,16 @@ func (f *Fake) Tasks(ctx context.Context) (view.TasksData, error) {
 	if err := f.enter(ctx, "Tasks"); err != nil {
 		return view.TasksData{}, err
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.TasksData, f.TasksErr
+}
+
+// SetTasks changes TasksData while a UI may be reading it.
+func (f *Fake) SetTasks(change func(*view.TasksData)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(&f.TasksData)
 }
 
 func (f *Fake) Agents(ctx context.Context) (view.AgentsStatus, error) {

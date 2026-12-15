@@ -206,7 +206,7 @@ func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
 	}
 	if h := sc.Home; h != nil {
 		s.mu.Lock()
-		in := view.NowInputs{Doctor: s.doctor}
+		in := view.NowInputs{Doctor: s.doctor, Import: s.importing}
 		s.mu.Unlock()
 		for _, p := range view.StripLine(h, in, s.d.Source.Now()).Parts {
 			st.Now = append(st.Now, uiTone{line(p.Text), tone(p.Tone)})
@@ -225,7 +225,12 @@ func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
 			}
 			st.Projects = append(st.Projects, up)
 		}
+		// The page has no implicit projects yet: their conversations
+		// stay in its unassigned list.
 		st.Unassigned = ids(h.Unassigned)
+		for _, ip := range h.Implicit {
+			st.Unassigned = append(st.Unassigned, ids(ip.Convs)...)
+		}
 	}
 	for _, c := range all {
 		g, t := view.ConvGlyph(c.State)

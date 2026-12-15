@@ -83,6 +83,7 @@ type HomeProject struct {
 	Convs       []HomeConv // by relevance: waiting, working, then the most recent
 	Git         *GitInfo
 	Note        *Cockpit
+	Implicit    bool // a repository of conversations without a project file (implicit.go)
 }
 
 // Home is the home view's data. Extras (git, the cockpit notes, the
@@ -90,7 +91,8 @@ type HomeProject struct {
 // last ones in between (KeepExtras).
 type Home struct {
 	Projects   []HomeProject
-	Unassigned []HomeConv // conversations of no project, sorted like a row's
+	Implicit   []HomeProject // the implicit projects, newest first (implicit.go)
+	Unassigned []HomeConv    // conversations of no project and no working directory, sorted like a row's
 	Daily      *Daily
 	Waiting    int
 	Working    int
@@ -163,7 +165,7 @@ func convRank(c HomeConv) int {
 // BuildHome is the home view of the workspace w and the tasks t (either
 // may be missing: its parts are then left out). Archived conversations
 // are left out; those without a project (or of a project not shown) go
-// to Unassigned.
+// to their implicit project (t.Roots), else to Unassigned.
 func BuildHome(w *WorkspaceData, t *TasksData) Home {
 	var h Home
 	if w == nil || w.WS == nil {
@@ -233,10 +235,16 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 		delete(convs, p.ID)
 		h.Projects = append(h.Projects, hp)
 	}
-	for _, cs := range convs { // no project, or one that is not shown
-		h.Unassigned = append(h.Unassigned, cs...)
+	// No project, or one that is not shown.
+	taken := map[string]bool{}
+	for _, p := range w.WS.Projects {
+		taken[p.ID] = true
 	}
-	h.Unassigned = sortConvs(h.Unassigned)
+	var roots map[string]string
+	if t != nil {
+		roots = t.Roots
+	}
+	h.Implicit, h.Unassigned = implicitProjects(convs, roots, w.WS.Dirs.Home, taken)
 	return h
 }
 
@@ -315,7 +323,7 @@ func loadHome(ctx context.Context, src Source, fetch bool) (Screen, []HomeConv, 
 			return Screen{}, nil, err
 		}
 	}
-	if len(h.Projects) == 0 {
+	if len(h.Projects) == 0 && len(h.Implicit) == 0 {
 		s.Empty = HomeEmpty
 	}
 	s.Home = &h
@@ -370,6 +378,9 @@ func StripLine(h *Home, in NowInputs, now time.Time) Now {
 	}
 	if drift < 0 && in.Workspace != nil && in.Workspace.WS != nil && in.Workspace.SnapErr == nil {
 		drift = projectsToApply(*in.Workspace)
+	}
+	if p := in.Import; p != nil && p.Done < p.Total {
+		n.Parts = append(n.Parts, NowPart{Text: ImportingLine(*p), Tone: ToneInfo})
 	}
 	if waiting > 0 {
 		n.Parts = append(n.Parts, NowPart{Text: "● " + itoa(waiting) + " waiting", Screen: ScreenHome, Tone: ToneWarn})
