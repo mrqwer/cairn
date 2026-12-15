@@ -244,6 +244,14 @@ var volatile = map[string][]string{
 	// A project file holds its root, which is under the fixture's temp
 	// root: its revision differs on every run.
 	"project_ls": {"/*/rev"},
+	// The layout commands print the file's revision after the change.
+	"project_window_add":    {"/rev"},
+	"project_window_rm":     {"/rev"},
+	"project_window_rename": {"/rev"},
+	"project_window_mv":     {"/rev"},
+	"project_dir_add":       {"/rev"},
+	"project_dir_rm":        {"/rev"},
+	"project_rename":        {"/rev"},
 }
 
 func jsonCases() []jsonCase {
@@ -398,6 +406,19 @@ func jsonCases() []jsonCase {
 			}
 		}},
 		{name: "config_adopt_items_yes", args: []string{"config", "adopt", "--item", "codex:mcp.fs", "--yes", "--json"}},
+		{name: "project_window_add", args: []string{"project", "window", "add", "demo", "logs", "--cmd", "tail -f x.log", "--json"}},
+		{name: "project_window_rm", args: []string{"project", "window", "rm", "demo", "logs", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			mustRun(t, "", "project", "window", "add", "demo", "logs")
+		}},
+		{name: "project_window_rename", args: []string{"project", "window", "rename", "demo", "main", "shell", "--json"}},
+		{name: "project_window_mv", args: []string{"project", "window", "mv", "demo", "logs", "--at", "1", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			mustRun(t, "", "project", "window", "add", "demo", "logs")
+		}},
+		{name: "project_dir_add", args: []string{"project", "dir", "add", "demo", "~/docs", "--json"}},
+		{name: "project_dir_rm", args: []string{"project", "dir", "rm", "demo", "~/docs", "--json"}},
+		{name: "project_rename", args: []string{"project", "rename", "old", "older", "--json"}},
 		{name: "note_add", args: []string{"note", "add", "Retry budget", "--project", "demo", "--type", "decision",
 			"--text-file", "-", "--json"}, stdin: "Three retries, then fail.\n"},
 		{name: "note_edit", args: []string{"note", "edit", "foreign", "--json"}, setup: func(t *testing.T, f *jsonFix) {

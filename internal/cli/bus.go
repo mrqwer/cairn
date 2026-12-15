@@ -61,13 +61,15 @@ func newPokeCmd() *cobra.Command {
 		Example:   "  cairn system poke tmux   # also: project window conv account settings ...",
 		Args:      cobra.MinimumNArgs(1),
 		ValidArgs: events.ChangeKinds,
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			dirs, err := stateDirs()
 			if err != nil {
 				return err
 			}
-			_, err = events.Bump(dirs.Runtime, args[0], args[1:]...)
-			return err
+			if _, err = events.Bump(dirs.Runtime, args[0], args[1:]...); err != nil || args[0] != events.ChangeTmux {
+				return err
+			}
+			return pokeAdopt(cmd)
 		},
 	}
 }

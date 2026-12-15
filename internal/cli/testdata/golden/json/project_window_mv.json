@@ -1,0 +1,8 @@
+{
+  "project": "demo",
+  "rev": "<VOLATILE>",
+  "changed": true,
+  "lines": [
+    "moved window logs of project demo to position 1"
+  ]
+}

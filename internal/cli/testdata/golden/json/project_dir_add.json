@@ -1,0 +1,8 @@
+{
+  "project": "demo",
+  "rev": "<VOLATILE>",
+  "changed": true,
+  "lines": [
+    "added dir ~/docs in project demo"
+  ]
+}

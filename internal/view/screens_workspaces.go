@@ -106,7 +106,7 @@ func keepAction(id string) Action {
 func driftOf(id string, ops []reconcile.Op) []reconcile.Op {
 	var out []reconcile.Op
 	for _, op := range ops {
-		if op.Project == id && op.Kind == reconcile.KindReportDrift {
+		if op.Project == id && op.IsDrift() {
 			out = append(out, op)
 		}
 	}

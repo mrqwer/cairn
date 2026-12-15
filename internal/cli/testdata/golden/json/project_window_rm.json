@@ -1,0 +1,9 @@
+{
+  "project": "demo",
+  "rev": "<VOLATILE>",
+  "changed": true,
+  "lines": [
+    "removed window logs from project demo",
+    "its tmux window @2 has a pane made by hand or a running process and is left open; close it in tmux when done"
+  ]
+}
