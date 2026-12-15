@@ -158,10 +158,10 @@ func TestClaudeExpiredAndRefused(t *testing.T) {
 	// A server error and a plain-HTTP endpoint.
 	s5, _, _ := claudeServer(t, 500, ``)
 	creds(t, tg2(t, &tg), now.Add(time.Hour).UnixMilli(), 0o600)
-	if a = (Fetcher{Client: s5.Client(), ClaudeURL: s5.URL}).Fetch(context.Background(), tg); a.State != StateError || !strings.Contains(a.Note, "500") {
+	if a = (Fetcher{Client: s5.Client(), ClaudeURL: s5.URL, Now: f.Now}).Fetch(context.Background(), tg); a.State != StateError || !strings.Contains(a.Note, "500") {
 		t.Fatalf("%+v", a)
 	}
-	if a = (Fetcher{ClaudeURL: "http://127.0.0.1:1/x"}).Fetch(context.Background(), tg); a.State != StateError || !strings.Contains(a.Note, "https") {
+	if a = (Fetcher{ClaudeURL: "http://127.0.0.1:1/x", Now: f.Now}).Fetch(context.Background(), tg); a.State != StateError || !strings.Contains(a.Note, "https") {
 		t.Fatalf("%+v", a)
 	}
 }
