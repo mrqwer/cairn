@@ -363,8 +363,11 @@ func (m *Model) enterKey() Effect {
 		if !ok {
 			return Effect{}
 		}
-		if it.kind == itemGroup {
-			return m.homeToggle(!m.expanded[unassignedKey])
+		if it.kind == itemGroup || it.kind == itemOther {
+			return m.homeToggle(!m.expanded[m.keyOf(it).project])
+		}
+		if hp, ok := m.projOf(it); ok && it.kind == itemProject && hp.Implicit {
+			return m.homeToggle(!m.expanded[hp.ID]) // nothing to go to: Enter opens its conversations
 		}
 		if hp, ok := m.projOf(it); ok && it.kind == itemProject && hp.State.Word == view.WordInvalid {
 			return Effect{}

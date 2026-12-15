@@ -153,7 +153,9 @@ cairn agent find <words>            # search them; open one with: cairn agent op
 ```
 
 `import` creates cairn records only, never touches transcripts or project files, and is safe to
-run again. A conversation whose directory lies inside a project root belongs to that project;
+run again. From v3 the terminal UI and `cairn web` also run it in the background, so transcripts you
+have not imported yet are adopted the first time you open them; those outside your project roots
+appear collapsed under `~ other repos (n)` after your projects. A conversation whose directory lies inside a project root belongs to that project;
 `cairn agent open <id>` opens it in a window of its own (`✻ <name>`) in that project's session. When a per-tool session
 (`claude-api`) has nothing left you need, close it yourself.
 

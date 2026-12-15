@@ -8,6 +8,7 @@
 package tui
 
 import (
+	"context"
 	"os"
 	"strings"
 	"time"
@@ -46,6 +47,11 @@ type Options struct {
 	// Modules are the optional modules: the palette leaves out the
 	// entries of those that are off. nil shows every module.
 	Modules modules.Set
+	// Import, when set, runs once in the background from the start: the
+	// auto-import of transcripts not yet recorded (spec v3 §9.2). It calls
+	// progress after each batch it recorded; the strip shows it and home
+	// reloads.
+	Import func(ctx context.Context, progress func(view.ImportProgress)) error
 }
 
 // LoadReq is one screen load the event loop runs: view.Load of Screen

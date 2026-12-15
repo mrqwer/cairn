@@ -16,8 +16,22 @@ starting a conversation closes the UI once the client switched; full screen it k
 conversation), its most relevant 1–2 conversations (`●` waiting,
 `◐` working, `·` idle, `○` stopped, with their age; `◆` important and `◇` open ones come right after the
 live ones), git branch (`*` = uncommitted changes) and the
-DevLog note. Conversations without a project are under the last row, `— unassigned (n)` (`l`
-opens it). The top strip counts waiting and working agents, config drift, the doctor's verdict
+DevLog note. Conversations of no project file are grouped by the repository they ran in (the git
+root of their working directory, else that directory): these *implicit* projects are rows marked
+`~` in the windows column, newest first. Once you have a project file they sit after your projects
+under one collapsed row, `~ other repos (n)` (`l` or `Enter` opens it and lists them indented; a
+filter finds them inside it). A conversation recorded without a project whose directory lies in a
+project's root or dirs shows under that project, so a promoted repository takes its conversations at
+once. `Enter` on a repo opens its conversations; its only action is `cairn project add <id>
+--root <dir> --template=shell` (palette, asks y/N), which promotes it. Conversations with no working
+directory are under the last row, `— unassigned (n)`. Opening the UI imports the transcripts no
+record holds yet in the background, newest first (`cairn web` does too, at start and on page loads,
+at most every 30 s), and the strip says so while it runs (`importing 64/214 conversations… (claude
+180 · codex 34)`); rows fill in as each batch lands. It reads the tools' files only and writes
+conversation records only, like `cairn agent import`. It leaves alone a transcript in a directory
+where a launch is still being identified, and does not reread a transcript that failed until it
+changes. The DevLog parts (the daily in the strip, the note in a preview) show only with the notes
+module on. The top strip counts waiting and working agents, config drift, the doctor's verdict
 and today's MUST items (`today 2/3 MUST`, or `no daily → /day`). The preview (on the right from
 160 columns, else right under the list) shows the
 note's `Сейчас` / `Следующий шаг`, git status and the last conversation; on a conversation, the

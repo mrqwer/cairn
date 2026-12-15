@@ -646,6 +646,13 @@ type discovery struct {
 	finished   chan struct{}
 }
 
+// DiscoverLockKey is the key of the "discover" lock a launch in cwd holds
+// until its conversation is identified (symlinks resolved).
+func DiscoverLockKey(cwd string) string {
+	sum := sha256.Sum256([]byte(resolvePath(cwd)))
+	return hex.EncodeToString(sum[:8])
+}
+
 // startDiscovery serialises launches in one cwd (symlinks resolved) with
 // a lock held until the id is found or the tool exits (waiting for another
 // launch is ctx-aware and announced; after 10 s the tool starts without
@@ -654,8 +661,7 @@ type discovery struct {
 // its native lock taken; an id another record already has is never taken.
 // An error means ctx ended while waiting.
 func startDiscovery(ctx context.Context, env PaneEnv, a adapter.Adapter, c conv.Conversation) (*discovery, error) {
-	sum := sha256.Sum256([]byte(resolvePath(c.Cwd)))
-	key := hex.EncodeToString(sum[:8])
+	key := DiscoverLockKey(c.Cwd)
 	d := &discovery{env: env, a: a, c: c, done: make(chan struct{}), finished: make(chan struct{})}
 	announced := false
 	for deadline := time.Now().Add(10 * time.Second); ; {
