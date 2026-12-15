@@ -102,8 +102,14 @@ func Redact(s string) string { return RedactFields(s, nil) }
 
 // A list, object or YAML block under a secret-named key may span lines;
 // it is masked to its closer (or the end of its block) over at most
-// maxValueLines lines, each masked line keeping its indent and line break.
-const maxValueLines = 200
+// maxValueLines lines after the key's line and maxValueBytes bytes of
+// them, each masked line keeping its indent and line break. A value not
+// closed by then is masked through that limit (Redact and LineRedactor
+// alike).
+const (
+	maxValueLines = 200
+	maxValueBytes = 64 << 10
+)
 
 // RedactFields is Redact that also masks the values of the given field
 // names (an adapter's history.secret_fields, validated as [A-Za-z0-9_.-]).
@@ -128,6 +134,11 @@ type openValue struct {
 
 func redact(s string, fields []string) (string, openValue) {
 	var open openValue
+	// The bracket scans of one call share a budget, so a text full of
+	// openers that never close stays linear: once it is spent a value is
+	// masked to the end of its line, as v5 did.
+	budget := 4*len(s) + 256<<10
+	var lines lineCache
 	// Each pattern runs only when the text holds a literal it needs: most
 	// text (diffs, prose, file bodies) holds none, and the regexps cost
 	// about half a second per MiB. Masking only removes text and adds
@@ -187,7 +198,10 @@ func redact(s string, fields []string) (string, openValue) {
 			return indent + sub[2] + next + Mask
 		})
 		s = yamlBlocks(s, &open)
-		s = replaceKVTail(secretKV, s, func(key, sep, val, rest string) int { return maskKVTail(key, sep, val, rest, &open) })
+		lines.total = len(s)
+		s = replaceKVTail(secretKV, s, func(key, sep, val, rest, quote string) int {
+			return maskKVTail(key, sep, val, rest, quote, &open, &budget, lines.of)
+		})
 		s = replaceKV(argFlag, s, func(key, _, v, _ string) bool {
 			v = unquote(v)
 			return v != "" && v != Mask && classify(key) != keyWeak
@@ -232,7 +246,7 @@ func hasTokenRun(s string, n int) bool {
 // quote, separator, value) for which mask(key, separator, value, rest)
 // holds; rest is the text after the value.
 func replaceKV(re *regexp.Regexp, s string, mask func(key, sep, val, rest string) bool) string {
-	return replaceKVTail(re, s, func(key, sep, val, rest string) int {
+	return replaceKVTail(re, s, func(key, sep, val, rest, _ string) int {
 		if mask(key, sep, val, rest) {
 			return 0
 		}
@@ -242,8 +256,9 @@ func replaceKV(re *regexp.Regexp, s string, mask func(key, sep, val, rest string
 
 // replaceKVTail is replaceKV where mask also says how much of rest to
 // mask with the value: -1 keeps the value, 0 masks the value only, n > 0
-// masks the value and the first n bytes of rest.
-func replaceKVTail(re *regexp.Regexp, s string, mask func(key, sep, val, rest string) int) string {
+// masks the value and the first n bytes of rest; quote is the key's
+// closing quote (", ', \" or none: "api_key" [).
+func replaceKVTail(re *regexp.Regexp, s string, mask func(key, sep, val, rest, quote string) int) string {
 	idx := re.FindAllStringSubmatchIndex(s, -1)
 	if idx == nil {
 		return s
@@ -255,7 +270,7 @@ func replaceKVTail(re *regexp.Regexp, s string, mask func(key, sep, val, rest st
 		if m[10] < last {
 			continue // inside a tail already masked
 		}
-		n := mask(g(2), g(4), g(5), s[m[11]:])
+		n := mask(g(2), g(4), g(5), s[m[11]:], g(3))
 		if n < 0 {
 			continue
 		}
@@ -372,13 +387,23 @@ func secretFlagName(k string) bool {
 // argv flag (-password=…).
 var flagKey = regexp.MustCompile(`^[A-Za-z0-9_.-]+[=:]`)
 
+type scanStatus int
+
+const (
+	scanClosed    scanStatus = iota // the closer bringing the depth to 0 was found
+	scanEOF                         // the text ended first
+	scanCapped                      // maxValueLines or maxValueBytes were reached first
+	scanExhausted                   // the budget was spent first
+)
+
 // scanValue scans a then b (one text in two parts, so neither is
 // copied), d brackets deep, for the closer that brings the depth to 0;
-// quoted strings are skipped within a line. It stops after maxValueLines
-// lines. It returns the index after the closer, else -1 with the depth
-// reached and whether the text ended (not the line cap).
-func scanValue(a, b string, d int) (end, depth int, eof bool) {
-	quote, lines, n := byte(0), 0, len(a)+len(b)
+// quoted strings are skipped within a line. It returns the index after the
+// closer (scanClosed), or where it stopped: the end of the text, the
+// newline ending the last line within the limits (scanCapped), or the
+// budget; the depth reached; and the bytes read.
+func scanValue(a, b string, d, budget int) (end, depth int, st scanStatus) {
+	quote, lines, n, cont := byte(0), 0, len(a)+len(b), -1
 	at := func(i int) byte {
 		if i < len(a) {
 			return a[i]
@@ -386,11 +411,17 @@ func scanValue(a, b string, d int) (end, depth int, eof bool) {
 		return b[i-len(a)]
 	}
 	for i := 0; i < n; i++ {
+		if i >= budget {
+			return i, d, scanExhausted
+		}
 		c := at(i)
 		switch {
 		case c == '\n':
-			if lines++; lines > maxValueLines {
-				return -1, d, false
+			if cont < 0 {
+				cont = i + 1
+			}
+			if lines++; lines > maxValueLines || i+1-cont > maxValueBytes {
+				return i, d, scanCapped
 			}
 			quote = 0
 		case quote != 0:
@@ -399,22 +430,40 @@ func scanValue(a, b string, d int) (end, depth int, eof bool) {
 			} else if c == quote {
 				quote = 0
 			}
+		case c == '\\' && i+1 < n && at(i+1) != '\n':
+			i++ // an escaped character (\" inside a JSON string) is no quote
 		case c == '"' || c == '\'':
 			quote = c
 		case c == '[' || c == '{':
 			d++
 		case c == ']' || c == '}':
 			if d--; d <= 0 {
-				return i + 1, 0, false
+				return i + 1, 0, scanClosed
 			}
 		}
 	}
-	return -1, d, true
+	return n, d, scanEOF
 }
 
 // secretLeaf reports whether a list or object holds a secret-shaped value
 // (secretShaped), its keys skipped.
-func secretLeaf(v string) bool {
+func secretLeaf(v string) bool { return anyLeaf(v, secretShaped) }
+
+// textLeaf reports whether a list or object holds a value that is not a
+// number, a boolean or null (usage counters: "tokens": {"input": 1200}).
+func textLeaf(v string) bool {
+	return anyLeaf(v, func(l string) bool {
+		switch l {
+		case "true", "false", "null", "":
+			return false
+		}
+		return strings.Trim(l, "0123456789.+-eE") != ""
+	})
+}
+
+// anyLeaf reports whether f holds for a value (quoted or bare, keys
+// skipped) of a list or object.
+func anyLeaf(v string, f func(string) bool) bool {
 	for i := 0; i < len(v); {
 		c := v[i]
 		var leaf string
@@ -439,7 +488,7 @@ func secretLeaf(v string) bool {
 		if strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, "=") {
 			continue // a key
 		}
-		if secretShaped(leaf) {
+		if f(leaf) {
 			return true
 		}
 	}
@@ -529,7 +578,7 @@ func yamlKey(line string) (openValue, bool) {
 		return openValue{}, false
 	}
 	if words := strings.Fields(strings.Trim(pre, "{[(,\"' \t+-")); len(words) > 0 && (len(words) > 1 || words[0] != "export") &&
-		!quoted && !strings.ContainsAny(key, "_.@-") && !hasUpper(key) {
+		!quoted && !strings.ContainsAny(key, "_.@-") && (!hasUpper(key) || key[0] < 'a' || key[0] > 'z') {
 		return openValue{}, false
 	}
 	strict := secretName(key)
@@ -592,29 +641,48 @@ func maskYAMLLine(l string, ov openValue) (string, bool) {
 // matching closer on a later line too; under a key that only mentions a
 // secret (SESSION_ID, password_file) it is masked whole when it holds a
 // secret-shaped value. A value still open when s ends sets open.
-func maskKVTail(key, sep, val, rest string, open *openValue) int {
+func maskKVTail(key, sep, val, rest, quote string, open *openValue, budget *int, lineOf func(string) string) int {
+	line := lineOf(rest)
 	if strings.HasPrefix(val, "[") || strings.HasPrefix(val, "{") {
-		end, depth, eof := scanValue(val, rest, 0)
+		// A value continues past its line only in key-value syntax ("key":
+		// [, key = {, KEY=[, --key [), never after a bare blank (range keys
+		// {, switch key {, if a == token {, func … Session {); a quoted
+		// key or a flag is one ("api_key" [, --token {).
+		multi := (strings.Trim(sep, " \t") != "" || quote != "" || strings.HasPrefix(key, "-")) &&
+			goesOn(val, line)
+		body := rest
+		if !multi {
+			body = line
+		}
+		end, depth, st := scanValue(val, body, 0, *budget)
+		*budget -= end
+		n := min(max(0, end-len(val)), len(rest))
+		eof := st == scanEOF && len(body) == len(rest)
+		span := func() string { return val + rest[:n] }
 		if secretName(key) {
 			switch {
-			case end >= 0:
-				return max(0, end-len(val))
-			case eof:
-				*open = openValue{depth: depth}
-				return len(rest)
+			case st == scanClosed && n <= len(line):
+				return n
+			case eof && multi:
+				*open = openValue{depth: depth, leaves: collectionName(key)}
+				fallthrough
+			case st == scanClosed && multi, st == scanCapped:
+				if keepBlock(key, span()) {
+					return len(line)
+				}
+				return n
 			}
-			line, _, _ := strings.Cut(rest, "\n")
 			return len(line)
 		}
 		if classify(key) != keyWeak {
-			if end >= 0 && secretLeaf(val+rest[:max(0, end-len(val))]) {
-				return max(0, end-len(val))
+			if st == scanClosed && (multi || n <= len(line)) && secretLeaf(span()) {
+				return n
 			}
-			if eof {
+			if eof && multi {
 				*open = openValue{depth: depth, leaves: true}
 			}
 		}
-		if structural(val, rest) {
+		if structural(val, rest, line) {
 			return -1
 		}
 	}
@@ -625,7 +693,6 @@ func maskKVTail(key, sep, val, rest string, open *openValue) int {
 		}
 		return -1
 	}
-	line, _, _ := strings.Cut(rest, "\n")
 	k := strings.ToLower(key)
 	strict := strings.Contains(k, "api") || strings.Contains(k, "auth") || classify(key) == keyMedium
 	if !strict && !credentialLikeIn(line) {
@@ -684,11 +751,84 @@ func maskKV(key, sep, val, rest string) bool {
 	}
 }
 
-// secretName reports whether key names a secret by its last word (split
-// at case changes and _ - . @): DB_PASSWORD, api_key, sessionToken,
-// claude@session, not SessionEnd. A list or object under such a key is
-// masked whole.
-func secretName(key string) bool {
+// goesOn reports whether the first line of a list or object value (val,
+// then the rest of its line) ends as one that goes on to the next line
+// does: after the opener, items and a comma, or another opener, with its
+// quotes balanced and no ')' or '`' (the opener inside a string or code:
+// `"key": [`, f("api_key" [)). A line over 1 KiB does not go on (minified
+// JSON), so the matches on one long line cost no scan of it each.
+func goesOn(val, line string) bool {
+	if len(line) > 1<<10 {
+		return false
+	}
+	first := strings.TrimRight(val+line, " \t\r")
+	if !strings.ContainsAny(first[len(first)-1:], "[{,") || strings.ContainsAny(first, ")`") {
+		return false
+	}
+	dq, sq := 0, 0
+	for i := 0; i < len(first); i++ {
+		switch first[i] {
+		case '\\':
+			i++
+		case '"':
+			dq++
+		case '\'':
+			sq++
+		}
+	}
+	return dq%2 == 0 && sq%2 == 0
+}
+
+// lineCache finds the rest of the line of a suffix of one text (total
+// bytes long), remembering the last line end found: the matches on one
+// long line share one search, not one each (which was quadratic).
+type lineCache struct{ total, start, end int }
+
+func (c *lineCache) of(rest string) string {
+	at := c.total - len(rest)
+	if at < c.start || at > c.end || c.end == 0 {
+		i := strings.IndexByte(rest, '\n')
+		if i < 0 {
+			i = len(rest)
+		}
+		c.start, c.end = at, at+i
+	}
+	return rest[:c.end-at]
+}
+
+// keepBlock reports whether a value under a secret-named key that spans
+// lines is masked on its first line only, as v5 did: when it holds only
+// numbers (usage counters), or when the key is a word that also names
+// ordinary collections (keys, tokens, session) and no value in it is
+// secret-shaped.
+func keepBlock(key, span string) bool {
+	return !textLeaf(span) || collectionName(key) && !secretLeaf(span)
+}
+
+// collectionName reports whether key's last word also names ordinary data
+// (stages_by_key, TITLE_TOKENS, "session": {"id": …}).
+// A word before it that marks a credential (api_key, private_key,
+// SSH_KEY, x-auth-token) makes the key a secret again.
+func collectionName(key string) bool {
+	w := lastWord(key)
+	switch w {
+	case "key", "keys", "tokens", "session", "sessions", "private":
+	default:
+		return false
+	}
+	pre := strings.ToLower(key[:len(key)-len(w)])
+	for _, m := range []string{"api", "secret", "priv", "access", "ssh", "sign", "crypt", "client", "master", "auth",
+		"pass", "pwd", "credential", "cookie", "token", "bearer", "license", "deploy"} {
+		if strings.Contains(pre, m) {
+			return false
+		}
+	}
+	return true
+}
+
+// lastWord is key's last word, lowercased, split at case changes and
+// _ - . @.
+func lastWord(key string) string {
 	k := strings.TrimLeft(key, "-")
 	i := strings.LastIndexAny(k, "_-.@")
 	w := k[i+1:]
@@ -698,8 +838,16 @@ func secretName(key string) bool {
 			break
 		}
 	}
-	switch strings.ToLower(w) {
-	case "secret", "secrets", "password", "passwd", "pass", "pwd", "token", "tokens", "key", "keys", "apikey",
+	return strings.ToLower(w)
+}
+
+// secretName reports whether key names a secret by its last word (split
+// at case changes and _ - . @): DB_PASSWORD, api_key, sessionToken,
+// claude@session, not SessionEnd. A list or object under such a key is
+// masked whole.
+func secretName(key string) bool {
+	switch lastWord(key) {
+	case "secret", "secrets", "password", "passwords", "passwd", "pass", "pwd", "token", "tokens", "key", "keys", "apikey",
 		"auth", "authorization", "cookie", "cookies", "credential", "credentials", "session", "private", "privatekey":
 		return true
 	}
@@ -711,11 +859,10 @@ func secretName(key string) bool {
 // stays readable: one opener ([ or {) ending its
 // line ("SessionEnd": [), or a run of openers followed by a quote
 // ("SessionEnd":[{"hooks"). Anything else after an opener is masked.
-func structural(val, rest string) bool {
+func structural(val, rest, line string) bool {
 	if val == "" || strings.Trim(val, "[{") != "" {
 		return false
 	}
-	line, _, _ := strings.Cut(rest, "\n")
 	if strings.TrimRight(line, " \t\r") == "" {
 		return true
 	}
@@ -945,50 +1092,58 @@ func secretFlag(a string) bool {
 }
 
 // LineRedactor redacts a text that arrives one line at a time (a command's
-// output) as Redact redacts it whole: a list, object or YAML block under
-// a secret key that a line leaves open is masked on the lines after it,
-// to its closer or the end of its block, over at most maxValueLines lines.
-// Under a key that only mentions a secret (SESSION_ID: [) the lines that
-// hold a secret-shaped value are masked, since the whole value is not seen
-// at once. The zero value is ready to use; it is not safe for concurrent
-// use.
+// output) as Redact redacts it whole: every line gets Redact's rules, and a
+// list, object or YAML block under a secret key that a line leaves open is
+// masked on the lines after it, to its closer or the end of its block,
+// within maxValueLines lines and maxValueBytes bytes as Redact. Under a key
+// that only mentions a secret (SESSION_ID: [) or names ordinary data too
+// (tokens: [) the lines that hold a secret-shaped value are masked, since
+// the whole value is not seen at once. The zero value is ready to use; it
+// is not safe for concurrent use.
 type LineRedactor struct {
-	open  openValue
-	lines int
+	open         openValue
+	lines, bytes int
 }
 
 // Line redacts the next line l (without its newline).
 func (r *LineRedactor) Line(l string) string {
 	switch {
 	case r.open.depth > 0:
-		r.lines++
-		end, depth, _ := scanValue(l, "", r.open.depth)
-		part := l
-		if end >= 0 {
-			part = l[:end]
+		r.count(l)
+		end, depth, st := scanValue(l, "", r.open.depth, len(l)+1)
+		part, tail := l, ""
+		if st == scanClosed {
+			part, tail = l[:end], l[end:]
 		}
-		masked := part
+		var out string
 		if !r.open.leaves || secretLeaf(part) {
-			masked = maskLine(part)
+			out = maskLine(part)
+		} else {
+			out, _ = redact(part, nil)
 		}
-		if end < 0 {
-			if r.open.depth = depth; r.lines >= maxValueLines {
+		if st != scanClosed {
+			if r.open.depth = depth; r.full() {
 				r.open = openValue{}
 			}
-			return masked
+			return out
 		}
 		r.open = openValue{}
-		return masked + r.Line(l[end:])
+		return out + r.Line(tail)
 	case r.open.yaml:
-		r.lines++
-		if m, inside := maskYAMLLine(l, r.open); inside {
-			if r.lines >= maxValueLines {
+		red, _ := redact(l, nil)
+		if m, inside := maskYAMLLine(red, r.open); inside {
+			if r.count(l); r.full() {
 				r.open = openValue{}
 			}
 			return m
 		}
 	}
 	out, open := redact(l, nil)
-	r.open, r.lines = open, 0
+	r.open, r.lines, r.bytes = open, 0, 0
 	return out
 }
+
+func (r *LineRedactor) count(l string) { r.lines, r.bytes = r.lines+1, r.bytes+len(l)+1 }
+
+// full reports whether the open value reached Redact's limits.
+func (r *LineRedactor) full() bool { return r.lines >= maxValueLines || r.bytes > maxValueBytes }

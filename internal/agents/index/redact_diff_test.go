@@ -3,9 +3,11 @@ package index_test
 import (
 	"fmt"
 	"math/rand"
+	"os"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/index"
 	"github.com/mrqwer/cairn/internal/agents/index/internal/redactv5"
@@ -15,6 +17,10 @@ import (
 type diffRecord struct {
 	text, class string
 	secrets     []string
+	// bare: a multi-line list or object after an unquoted key and a blank
+	// ("api_key [⏎"), which is not key-value syntax (range keys {⏎), so
+	// only its first line is masked, as in v5 (review I2).
+	bare bool
 }
 
 // The differential corpus crosses key spellings, key forms, separators,
@@ -75,7 +81,9 @@ func diffCorpus(n int) []diffRecord {
 		case "indent":
 			text = "+    " + strings.ReplaceAll(kv, "\n", "\n+    ")
 		}
-		out = append(out, diffRecord{text: text, class: w.name, secrets: []string{s}})
+		bare := strings.HasPrefix(w.name, "ml-") && strings.Trim(sep, " \t") == "" &&
+			(strings.HasPrefix(key, "- ") || !strings.ContainsAny(key[:1], `"'\-`))
+		out = append(out, diffRecord{text: text, class: w.name, secrets: []string{s}, bare: bare})
 	}
 	return out
 }
@@ -97,7 +105,7 @@ func leaks(out string, secrets []string) bool {
 // corpus. The remaining leaks are logged by wrapping.
 func TestRedactDifferentialV5(t *testing.T) {
 	corpus := diffCorpus(50000)
-	var regress, v5Leak, curLeak int
+	var regress, v5Leak, curLeak, bareLeak int
 	byClass := map[string]int{}
 	var samples []string
 	for _, r := range corpus {
@@ -105,6 +113,9 @@ func TestRedactDifferentialV5(t *testing.T) {
 		ol, cl := leaks(old, r.secrets), leaks(cur, r.secrets)
 		if ol {
 			v5Leak++
+		}
+		if cl && r.bare {
+			bareLeak++
 		}
 		if cl {
 			curLeak++
@@ -128,8 +139,9 @@ func TestRedactDifferentialV5(t *testing.T) {
 	for _, c := range classes {
 		fmt.Fprintf(&b, " %s=%d", c, byClass[c])
 	}
-	t.Logf("corpus %d: v5 leaks %d, current leaks %d (%.2f%%), regressions %d; by wrapping:%s",
-		len(corpus), v5Leak, curLeak, 100*float64(curLeak)/float64(len(corpus)), regress, b.String())
+	t.Logf("corpus %d: v5 leaks %d, current leaks %d (%.2f%%; %d of them a multi-line value after a bare blank, kept "+
+		"as v5), regressions %d; by wrapping:%s", len(corpus), v5Leak, curLeak,
+		100*float64(curLeak)/float64(len(corpus)), bareLeak, regress, b.String())
 	if testing.Verbose() {
 		for _, s := range samples {
 			t.Log(s)
@@ -138,8 +150,8 @@ func TestRedactDifferentialV5(t *testing.T) {
 	if regress > 0 {
 		t.Errorf("%d records v5 masks leak now", regress)
 	}
-	if curLeak*100 >= len(corpus) {
-		t.Errorf("%d of %d records leak (target under 1%%)", curLeak, len(corpus))
+	if (curLeak-bareLeak)*100 >= len(corpus) {
+		t.Errorf("%d of %d records leak besides the bare-blank class (target under 1%%)", curLeak-bareLeak, len(corpus))
 	}
 }
 
@@ -177,4 +189,133 @@ max_tokens=4096 session demo_2 created; commit 3f786850e387550fdab836ed7e6dc881d
 			index.Redact(in)
 		}
 	})
+}
+
+// lineCorpus is multi-line records whose continuation lines hold secrets
+// that Redact's other rules catch on their own (prefixed tokens, AWS
+// secrets, Bearer headers, URL credentials, base64), under secret keys,
+// keys that only mention a secret, and ordinary keys.
+func lineCorpus(n int) []diffRecord {
+	rng := rand.New(rand.NewSource(2))
+	kinds := []func() (string, string){ // the text placed in a value, the secret in it
+		func() (string, string) { s := "gh" + "p_" + strings.Repeat("aB3", 12); return s, s },
+		func() (string, string) { s := "wJalrXUtnFEMI/K7MDENG/bPxRfiCY" + "zEXAMPLEKEY"; return s, s },
+		func() (string, string) { s := "sk" + "-proj-AbCdEf0123456789xyz"; return s, s },
+		func() (string, string) { s := "q8Fz2KbW0Lr7XyN3vTm5Ap9Hd1" + "Cs6Ej4Ug=="; return s, s },
+		func() (string, string) { return "Authorization: Bearer abcDEF123" + "ghiJKL", "abcDEF123ghiJKL" },
+		func() (string, string) { return "postgres://u:Sup3rS3" + "cret@db/x", "Sup3rS3cret" },
+		func() (string, string) {
+			return "curl -H \"Authorization: Bearer abcDEF123" + "ghiJKL\" https://x", "abcDEF123ghiJKL"
+		},
+		func() (string, string) { s := diffSecrets[rng.Intn(len(diffSecrets))]; return s, s },
+	}
+	keys := []string{"api_key", "SESSION_ID", "password", "tokens", "session", "hooks", "env", "secretKeyRef"}
+	wraps := []string{"[\n  \"S\"\n]", "[\n  \"D\",\n  \"S\"\n]", "{\n  \"v\": \"S\"\n}", "{\n  \"a\": {\n    \"b\": \"S\"\n  }\n}",
+		"\n  - S", "\n  u: D\n  v: S", "\n  url: S", ": |\n  S", "[\n  S\n]"}
+	out := make([]diffRecord, 0, n)
+	for len(out) < n {
+		key := keys[rng.Intn(len(keys))]
+		w := wraps[rng.Intn(len(wraps))]
+		val, secret := kinds[rng.Intn(len(kinds))]()
+		sep := []string{": ", "=", " = ", `": `}[rng.Intn(4)]
+		if strings.HasPrefix(w, "\n") || strings.HasPrefix(w, ":") {
+			sep = ":"
+			if strings.HasPrefix(w, ":") {
+				sep = ""
+			}
+		}
+		k := key
+		if sep == `": ` {
+			k = `"` + key
+		}
+		text := k + sep + strings.NewReplacer("S", val, "D", "plainword").Replace(w)
+		if rng.Intn(2) == 0 {
+			text = "+    " + strings.ReplaceAll(text, "\n", "\n+    ")
+		}
+		out = append(out, diffRecord{text: text, class: w, secrets: []string{secret}})
+	}
+	return out
+}
+
+// TestLineRedactorDifferential: a text redacted line by line through
+// LineRedactor leaks nothing that Redact masks, on the whole text or on
+// each line alone (what a stream got before LineRedactor).
+func TestLineRedactorDifferential(t *testing.T) {
+	corpus := append(lineCorpus(20000), diffCorpus(20000)...)
+	bad := 0
+	for _, rec := range corpus {
+		lines := strings.Split(rec.text, "\n")
+		var r index.LineRedactor
+		lr, per := make([]string, len(lines)), make([]string, len(lines))
+		for i, l := range lines {
+			lr[i], per[i] = r.Line(l), index.Redact(l)
+		}
+		got := strings.Join(lr, "\n")
+		if !leaks(got, rec.secrets) {
+			continue
+		}
+		whole, each := !leaks(index.Redact(rec.text), rec.secrets), !leaks(strings.Join(per, "\n"), rec.secrets)
+		if whole || each {
+			if bad++; bad <= 20 {
+				t.Errorf("LineRedactor leaks what Redact masks (whole %v, per line %v): %q -> %q", whole, each, rec.text, got)
+			}
+		}
+	}
+	if bad > 0 {
+		t.Errorf("%d of %d records", bad, len(corpus))
+	}
+}
+
+// pathological are the review's inputs that made a bracket scan per opener
+// quadratic: openers that never close, on one line, and openers before a
+// quote; and openers each ending a line.
+func pathological(size int) map[string]string {
+	out := map[string]string{}
+	for name, unit := range map[string]string{
+		"open one line": "session_id: [ x ", "open quote": `password_file: [ "`,
+		"open lines": "session_id: [\n", "secret open lines": "\"api_key\": [\n",
+	} {
+		out[name] = strings.Repeat(unit, size/len(unit))
+	}
+	return out
+}
+
+// TestRedactPathologicalLinear: on those inputs Redact stays within twice
+// v5's time (and 100 ms): 256 KiB always, 1 MiB under CAIRN_PERF=1.
+func TestRedactPathologicalLinear(t *testing.T) {
+	if raceEnabled {
+		t.Skip("timed; skipped under -race")
+	}
+	size := 256 << 10
+	if os.Getenv("CAIRN_PERF") == "1" {
+		size = 1 << 20
+	}
+	for name, in := range pathological(size) {
+		start := time.Now()
+		redactv5.Redact(in)
+		old := time.Since(start)
+		start = time.Now()
+		index.Redact(in)
+		cur := time.Since(start)
+		t.Logf("%s, %d KiB: v5 %v, current %v", name, size>>10, old, cur)
+		if cur > 2*old+100*time.Millisecond {
+			t.Errorf("%s: %v, v5 %v", name, cur, old)
+		}
+	}
+}
+
+func BenchmarkRedactPathological(b *testing.B) {
+	for name, in := range pathological(1 << 20) {
+		for _, v := range []struct {
+			name string
+			f    func(string) string
+		}{{"v5", redactv5.Redact}, {"current", index.Redact}} {
+			b.Run(name+"/"+v.name, func(b *testing.B) {
+				b.SetBytes(int64(len(in)))
+				for i := 0; i < b.N; i++ {
+					v.f(in)
+				}
+			})
+		}
+	}
 }

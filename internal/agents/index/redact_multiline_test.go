@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/mrqwer/cairn/internal/agents/index"
+	"github.com/mrqwer/cairn/internal/agents/index/internal/redactv5"
 )
 
 // mustMaskV6 are the leak classes the WP21 re-review found (R1): a value
@@ -43,6 +44,14 @@ var mustMaskV6 = map[string]string{
 	`-private_key "Zq7hunt3r"`:               "Zq7hunt3r",
 	`-password_file = ["Zq7hunt3r"]`:         "Zq7hunt3r",
 	"-password_file\t{\"v\": \"Zq7hunt3r\"}": "Zq7hunt3r",
+	// Review M1: the plural is a secret name too.
+	"\"passwords\": [\n  \"abcdefghij\",\n  \"hunterpasswd\"\n]": "hunterpasswd",
+	// Review I1: continuation lines get every other rule too.
+	"SESSION_ID=[\n  \"gh" + "p_" + "aB3aB3aB3aB3aB3aB3aB3aB3aB3aB3aB3aB3\",\n  \"wJalrXUtnFEMI/K7MDENG/bPxRfiCYzEXAMPLEKEY\"\n]": "aB3aB3aB3aB3",
+	"session_id:\n  url: postgres://u:Sup3rS3" + "cret@db/x\n  - curl -H \"Authorization: Bearer abcDEF123ghiJKL\"":               "Sup3rS3cret",
+	"session_id:\n  - curl -H \"Authorization: Bearer abcDEF" + "123ghiJKL\" https://x":                                           "abcDEF123ghiJKL",
+	"api_key:\n  - curl -H \"Authorization: Bearer abcDEF" + "123ghiJKL\" https://x":                                              "abcDEF123ghiJKL",
+	"SESSION_ID=[\n  \"plain\",\n  \"wJalrXUtnFEMI/K7MDENG/bPxRf" + "iCYzEXAMPLEKEY\"\n]":                                         "bPxRfiCYzEXAMPLEKEY",
 }
 
 func TestRedactMultiLineAndNestedValues(t *testing.T) {
@@ -102,15 +111,66 @@ func TestRedactMultiLineKeeps(t *testing.T) {
 			t.Errorf("Redact(%q)\n changed to %q", in, got)
 		}
 	}
+	// Code whose secret word is no key (review I2): Go range, switch,
+	// comparisons, signatures, a hunk header; Python and JS collections;
+	// usage counters. Only what v5 masked (the opener on the first line)
+	// is masked, and LineRedactor masks no more.
+	for _, in := range []string{
+		"for _, k := range keys {\n\tfmt.Println(k, \"x2y3z4\")\n}",
+		"switch key {\ncase \"a1b2c3\":\n\treturn 1\n}",
+		"if a.Key == key {\n\treturn a, \"v2alpha1\"\n}",
+		"if a == token {\n\tok = check(\"t0ken9\")\n}",
+		"if s.Name == d.Session {\n\treturn s\n}",
+		"if marks[i].Scope != \"session\" {\n\tcontinue\n}",
+		"for _, g := range ac.Private {\n\tuse(g, \"r2d2c3po\")\n}",
+		"func Sessions(snap tmux.Snapshot, id string) []tmux.Session {\n\tvar out []tmux.Session\n\treturn out\n}",
+		"@@ -10,3 +10,4 @@ func (m *Model) keyOf(it homeItem) homeKey {\n+\treturn homeKey{kind: it.kind, v: \"k3y0f\"}\n }",
+		"class Session:\n    pass\n    name = \"s3ss\"",
+		"GENERIC_TITLE_TOKENS = {\n    \"the\",\n    \"a\",\n}",
+		"topic_tokens = {\n    \"go\": 3,\n    \"rust\": 1,\n}",
+		"stages_by_key = {\n    \"build\": stage_build,\n    \"test\": stage_test,\n}",
+		"const GENERATOR_STAGE_KEYS = [\n  \"plan\",\n  \"build\",\n];",
+		"const tokens = [\n  \"the\",\n  \"cat\",\n];",
+		"\"tokens\": {\n  \"input\": 1200,\n  \"output\": 300\n}",
+		"MAX_TOKENS = {\n  \"gpt\": 4096,\n  \"claude\": 8192,\n}",
+		"\"session\": {\n  \"id\": \"0b9e3c1a-5d2f-4e8a-9c71-2f3a4b5c6d7e\",\n  \"cwd\": \"/home/u/x\"\n}",
+	} {
+		want := redactv5.Redact(in)
+		if got := index.Redact(in); got != want {
+			t.Errorf("Redact(%q)\n got %q\n  v5 %q", in, got, want)
+		}
+		var r index.LineRedactor
+		var ls []string
+		for _, l := range strings.Split(in, "\n") {
+			ls = append(ls, r.Line(l))
+		}
+		if got := strings.Join(ls, "\n"); got != want {
+			t.Errorf("LineRedactor(%q)\n got %q\n  v5 %q", in, got, want)
+		}
+	}
 }
 
-// A value not closed in maxValueLines lines is masked on its first line
-// only: an opener with no closer is not taken to hide the rest of a text.
+// A value not closed within maxValueLines lines is masked through the
+// 200th line after its key, the lines after it kept; LineRedactor, which
+// cannot look ahead, does the same. A closer on line 200 closes it.
 func TestRedactMultiLineCap(t *testing.T) {
-	in := "\"api_key\": [\n" + strings.Repeat("  \"word\",\n", 250) + "]\nafter"
-	got := index.Redact(in)
-	if !strings.HasPrefix(got, "\"api_key\": [redacted]\n  \"word\",") || !strings.HasSuffix(got, "]\nafter") {
-		t.Errorf("past the cap: %q…", got[:80])
+	for _, items := range []int{199, 250} {
+		in := "\"api_key\": [\n" + strings.Repeat("  \"Zq7hunt3r\",\n", items) + "]\nafter"
+		var r index.LineRedactor
+		var lines []string
+		for _, l := range strings.Split(in, "\n") {
+			lines = append(lines, r.Line(l))
+		}
+		for name, got := range map[string]string{"Redact": index.Redact(in), "LineRedactor": strings.Join(lines, "\n")} {
+			ls := strings.Split(got, "\n")
+			shown := strings.Count(got, "Zq7hunt3r")
+			if want := max(0, items-200); shown != want || ls[len(ls)-1] != "after" {
+				t.Errorf("%s, %d items: %d shown, want %d; last lines %q", name, items, shown, want, ls[len(ls)-3:])
+			}
+			if items == 199 && ls[200] != index.Mask {
+				t.Errorf("%s: closer line %q", name, ls[200])
+			}
+		}
 	}
 	// A text that ends inside the value (a cut transcript) is masked to
 	// its end.
