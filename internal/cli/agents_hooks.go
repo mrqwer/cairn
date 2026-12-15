@@ -36,10 +36,6 @@ func newAgentsHooksCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "hooks",
 		Short: "Install cairn's event hooks in a tool's own settings, for agents started by hand (opt-in; undoable)",
-		Long: "cairn starts its own conversations with hooks passed per process; no file of yours changes.\n" +
-			"For claude or codex started by hand, install adds entries marked as cairn's to the account's\n" +
-			"settings.json (claude) or config.toml (codex), after showing the diff; uninstall removes\n" +
-			"exactly those. Both are recorded in history: cairn undo reverts them.",
 	}
 	cmd.AddCommand(newHooksEditCmd(true), newHooksEditCmd(false), newHooksStatusCmd())
 	return cmd
@@ -276,9 +272,13 @@ func newHooksStatusCmd() *cobra.Command {
 // hookStatus reads the hook state of every account of tool ("" each tool
 // with hooks). It never writes.
 func hookStatus(tool string) ([]hookStatusRow, error) {
+	// A cairn path that does not resolve still compares: every hook of
+	// another path reads outdated, which is what status should say.
 	self, err := selfPath()
 	if err != nil {
-		return nil, err
+		if self, err = exePath(); err != nil {
+			return nil, err
+		}
 	}
 	e, err := loadAgents()
 	if err != nil {

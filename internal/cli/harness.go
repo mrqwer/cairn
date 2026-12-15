@@ -83,11 +83,8 @@ func newConfigLsCmd() *cobra.Command {
 	var project string
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use:   "ls [--project P] [--json]",
-		Short: "What each AI tool is set up with: memory, skills, commands, plugins, MCP servers, cairn's hooks (read-only)",
-		Long: "One row per item, one column per tool (an account only when it has entries of its own):\n" +
-			"✓ present, ✗ absent, ≠ same name with other content. MCP servers show their program and\n" +
-			"the names of their environment variables, never the values. Nothing is run or written.",
+		Use:     "ls [--project P] [--json]",
+		Short:   "What each AI tool is set up with: memory, skills, commands, plugins, MCP servers, cairn's hooks (read-only)",
 		Example: "  cairn config ls\n  cairn config ls --project api",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
