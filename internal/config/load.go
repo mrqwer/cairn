@@ -124,10 +124,20 @@ func (l *loader) applyFile(layer, file string) error {
 		return nil
 	}
 	if err != nil {
+		var pe *fs.PathError
+		if errors.As(err, &pe) { // it names the file and the operation already
+			return fmt.Errorf("config: %w", err)
+		}
 		return fmt.Errorf("config: read %s: %w", file, err)
 	}
 	var m map[string]any
 	if err := toml.Unmarshal(data, &m); err != nil {
+		var de *toml.DecodeError
+		if errors.As(err, &de) {
+			if row, _ := de.Position(); row > 0 {
+				return fmt.Errorf("config: parse %s: line %d: %w", file, row, err)
+			}
+		}
 		return fmt.Errorf("config: parse %s: %w", file, err)
 	}
 	leaves := flatten("", m, nil)

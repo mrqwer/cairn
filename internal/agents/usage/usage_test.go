@@ -536,3 +536,22 @@ func TestSaveBumpsBus(t *testing.T) {
 		t.Fatalf("bus %+v %v", cs, err)
 	}
 }
+
+// TestClaudeNoNetwork: no network is a one-line note on the account (the
+// cached figures stay, marked stale), never an error of the command.
+func TestClaudeNoNetwork(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := l.Addr().String()
+	_ = l.Close()
+	f := Fetcher{ClaudeURL: "https://" + closed + "/usage", Now: func() time.Time { return now }}
+	tg := claudeTarget(t, "work")
+	creds(t, tg, now.Add(time.Hour).UnixMilli(), 0o600)
+	a := f.Fetch(context.Background(), tg)
+	if a.State != StateError || !strings.HasPrefix(a.Note, "cannot reach the usage endpoint: ") || strings.Contains(a.Note, "\n") {
+		t.Fatalf("%+v", a)
+	}
+	noSecret(t, a)
+}

@@ -340,6 +340,66 @@ written are not changed. It writes trust.json and one `config.trust` event; `cai
 gives the approvals back. Exit codes: 0 done or nothing to revoke, 1 error.
 
 
+## `cairn doctor`
+
+What is wrong, each problem with its fix (`--all`: every check; `--json`; an area: `cairn doctor agents`).
+Exit code 2 when a check is critical. These checks show only when something is wrong, so a healthy home
+keeps the same list:
+
+- **cairn directories**: the config, state or runtime directory is not writable or is on a read-only file
+  system, its disk has under 64 MiB free (critical under 1 MiB), or one of cairn's own files
+  (`cairn.toml`, `history.jsonl`, `history.damaged.jsonl`, `agents/conversations.jsonl`,
+  `modules-baseline.json`) is not a regular file you can read and write. A read-only `cairn.toml` is a
+  warning only: cairn reads it, and only `cairn settings` needs to write it.
+- **cairn config**: `cairn.toml` does not parse (named with its line), or a value has the wrong type (fix:
+  `cairn settings <key> --unset`).
+- **Modules baseline**: a damaged `modules-baseline.json` was recovered (see [modules.md](modules.md)).
+- **History**: unreadable `history.jsonl` lines, or their copies kept in `history.damaged.jsonl`
+  (delete that file once checked; the `damaged` events left behind show nothing).
+- **Conversation records**: unreadable record lines, or conversations with times in the future.
+- **Dead panes**: panes cairn sync does not restart, with what restarts them.
+
+When a command fails, its last line is one `cairn: …` line; when the cause is the environment it ends in
+the fix, which `cairn doctor` checks too:
+
+| Failure | The line ends with |
+|---|---|
+| no tmux | `fix: install tmux 3.2 or newer (cairn doctor checks it)` |
+| tmux server died while asked | `fix: cairn doctor checks the tmux server; cairn up starts it again` |
+| tmux server stopped during a sync or up | `cairn: tmux server stopped during sync; fix: cairn up starts it again and creates what is missing …` |
+| some projects failed to sync | `cairn: 1 of 3 projects failed; fix: run cairn sync again (it only creates what is missing); …` |
+| tmux's socket directory unusable | `fix: tmux's socket directory <dir> must be owned by you with mode 0700: chmod 700 <dir> (or set TMUX_TMPDIR …)` |
+| full disk (`no space left on device`) | `fix: the disk is full: free space there and retry (cairn doctor shows the space left)` |
+| permission denied | `fix: make <dir> writable by you: chmod u+rwx <dir> …` (a file: `chmod u+rw <file>`) |
+| read-only file system | `fix: the file system of <dir> is mounted read-only: remount it read-write, or set XDG_CONFIG_HOME / XDG_STATE_HOME …` |
+| a directory where cairn's file belongs | `fix: <path> is not a regular file: move it away (mv <path> <path>.old) and retry …` |
+| broken TOML | the file and line, then `fix: correct the file (cairn doctor lists every file it cannot read), or cairn undo the last change` |
+| a program cairn runs is missing | `fix: install <program> or add it to PATH (cairn doctor --all lists the programs cairn uses)` |
+| no network | `fix: check the network connection; cairn works offline except for what needs it (cairn doctor)` |
+| a bug (panic) | `internal error: …; run cairn doctor, and report it with the trace from CAIRN_DEBUG=1 cairn …` |
+
+A broken project file is skipped by every command with `skipped <file>: line N: …; fix: cairn project
+edit <id>`; the other projects keep working, and `plan`/`sync` with nothing to do end in `nothing to do
+for N projects; skipped: <file> (fix: cairn project edit <id>)` instead of a bare `nothing to do` (exit 0;
+each skipped file is named once). `status` names a dead pane in PROBLEM (`dead pane demo/main/1 · cairn
+doctor`; the whole text with the fix is in `status --json`): `cairn sync` for a pane its config restarts,
+otherwise `tmux respawn-pane -k -t <pane>` or a restart policy.
+
+`agent new` checks that tmux can be used before it records anything; a later failure leaves the
+conversation `failed`, never `starting`. An agent tool that is not installed ends its pane with
+`<name>: claude is not installed or not on PATH; fix: install it, then r resumes`. Damaged lines of the
+conversation records never cost more than themselves: compaction moves them to
+`<state>/agents/conversations.damaged.jsonl` and `cairn agent import` finds those conversations again
+from their transcripts. Damaged history lines are moved to `<state>/history.damaged.jsonl` at the next
+change, each replaced by a `damaged` event that keeps its id taken (a fresh id, naming the old one, when
+another event has that id); if the move fails the change is still recorded and the next change tries
+again. A bare `cairn undo` never undoes past a damaged event to an older one: it refuses and names
+`cairn undo <id>`. After upgrading, restart cairn's services (`cairn-web`, open TUIs): a process of the
+older version still running could lose an event it appends while a newer one moves damaged lines aside.
+Times from the future read as age
+`0 s`. Several cairn processes at once are safe: writers take locks, and a command that waited too long
+says so (`try again in a moment`).
+
 ## `cairn note confirm`
 
 Re-bases the stale anchors of a managed note (or only the --anchor ones) to the

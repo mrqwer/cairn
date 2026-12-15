@@ -8,6 +8,8 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/spf13/cobra"
+
 	"github.com/mrqwer/cairn/internal/cli"
 )
 
@@ -39,7 +41,7 @@ func run() int {
 	}()
 	cmd := cli.NewRootCmd()
 	cmd.SetOut(os.Stdout)
-	err := cmd.ExecuteContext(ctx)
+	err := execute(ctx, cmd)
 	cli.FlushChanges() // what the command wrote, announced once at exit
 	close(finished)
 	stop()
@@ -53,8 +55,21 @@ func run() int {
 			fmt.Fprintln(os.Stderr, "cairn:", ce)
 			return ce.ExitCode()
 		}
-		fmt.Fprintln(os.Stderr, "cairn:", err)
+		fmt.Fprintln(os.Stderr, "cairn:", cli.Explain(err))
 		return 1
 	}
 	return 0
+}
+
+// execute runs the command; a panic on its goroutine ends as one line
+// (cli.ExplainPanic), not a trace, unless CAIRN_DEBUG is set.
+func execute(ctx context.Context, cmd *cobra.Command) (err error) {
+	if os.Getenv("CAIRN_DEBUG") == "" {
+		defer func() {
+			if p := recover(); p != nil {
+				err = errors.New(cli.ExplainPanic(p))
+			}
+		}()
+	}
+	return cmd.ExecuteContext(ctx)
 }

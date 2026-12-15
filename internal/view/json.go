@@ -4,6 +4,7 @@ import (
 	"github.com/mrqwer/cairn/internal/reconcile"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/workspace"
+	"strings"
 )
 
 // JSON output. In --json mode a command writes exactly one JSON document to
@@ -86,6 +87,8 @@ type StatusRow struct {
 	DeadPanes      int    `json:"dead_panes"`
 	Extra          int    `json:"extra"`
 	Problem        string `json:"problem"`
+	// Short is Problem for the status table (the full text is in --json).
+	Short string `json:"-"`
 }
 
 // StatusRows is one row per active project of w ([] when none), counted
@@ -113,13 +116,35 @@ func StatusRows(w *Workspace, snap tmux.Snapshot, ops []reconcile.Op) []StatusRo
 				row.MissingPanes++
 			case op.Kind == reconcile.KindRespawnPane || op.Kind == reconcile.KindReportDead:
 				row.DeadPanes++
+				if row.Problem == "" { // the first dead pane, with what restarts it
+					row.Problem = op.Detail + "; fix: " + DeadPaneFix(op, w.Socket)
+					row.Short = "dead pane " + op.PaneKey + " · cairn doctor"
+				}
 			case op.Kind == reconcile.KindReportExtra:
 				row.Extra++
 			case IsSkip(op):
-				row.Problem = op.Detail
+				row.Problem, row.Short = op.Detail, "" // a skip says why nothing else can be done
 			}
 		}
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+// DeadPaneFix is what restarts a dead pane: cairn sync for one its config
+// restarts (respawn-pane op); otherwise tmux's respawn-pane on the server
+// read (socket), or a restart policy so that sync restarts it next time.
+func DeadPaneFix(op reconcile.Op, socket string) string {
+	if op.Kind == reconcile.KindRespawnPane {
+		return "cairn sync --plan, then cairn sync"
+	}
+	tm := "tmux"
+	if socket != "" {
+		tm += " -L " + socket
+	}
+	fix := tm + " respawn-pane -k -t " + op.Target
+	if strings.Contains(op.Detail, "restart=") { // it has a command: a policy makes sync restart it
+		fix += `, or set restart = "always" for it (cairn project edit ` + op.Project + `) and cairn sync restarts it`
+	}
+	return fix
 }

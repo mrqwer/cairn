@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/internal/reconcile"
+	"github.com/mrqwer/cairn/internal/tmux"
 )
 
 func countCalls(fd *fakeDriver, prefix string) int {
@@ -115,9 +116,16 @@ func TestRenderResultsInterruptedIsOneLine(t *testing.T) {
 		t.Fatalf("output:\n%s", out)
 	}
 	b.Reset()
+	// A failed op ends in one clear line (exit 1 in main), with the fix.
 	err = renderResults(&b, []reconcile.Result{{Op: op(reconcile.KindCreateSession), Err: errors.New("boom")}})
-	if !errors.As(err, &ee) || ee.Code != 1 || !strings.Contains(b.String(), "FAIL") {
+	if err == nil || errors.As(err, &ee) || !strings.Contains(err.Error(), "1 project failed; fix: run cairn sync again") || !strings.Contains(b.String(), "FAIL") {
 		t.Fatalf("err %v\n%s", err, b.String())
+	}
+	b.Reset()
+	gone := &tmux.Error{Cmd: "new-window", Err: errors.New("exit status 1"), Msg: "no server running on /tmp/tmux-1/x"}
+	err = renderResults(&b, []reconcile.Result{{Op: op(reconcile.KindCreateWindow), Err: gone}})
+	if err == nil || !strings.HasPrefix(err.Error(), "tmux server stopped during sync; fix: cairn up") {
+		t.Fatalf("server gone: %v", err)
 	}
 	b.Reset()
 	if err := renderResults(&b, []reconcile.Result{{Op: op(reconcile.KindCreateWindow), Note: "window demo/logs already exists (@1); not created twice"}}); err != nil || !strings.Contains(b.String(), "not created twice") {

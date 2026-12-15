@@ -73,10 +73,22 @@ func (c Client) base() []string {
 func (c Client) output(ctx context.Context, args ...string) (string, error) {
 	out, err := c.runner().Run(ctx, "tmux", append(c.base(), args...)...)
 	if err != nil {
-		return string(out), fmt.Errorf("tmux %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+		return string(out), &Error{Cmd: args[0], Err: err, Msg: strings.TrimSpace(string(out))}
 	}
 	return string(out), nil
 }
+
+// Error is a failed tmux command: the subcommand, how it ended and tmux's
+// message. Callers tell a tmux failure from others with errors.As.
+type Error struct {
+	Cmd string
+	Err error
+	Msg string
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("tmux %s: %v: %s", e.Cmd, e.Err, e.Msg) }
+
+func (e *Error) Unwrap() error { return e.Err }
 
 func (c Client) run(ctx context.Context, args ...string) error {
 	_, err := c.output(ctx, args...)

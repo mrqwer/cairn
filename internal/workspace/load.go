@@ -116,6 +116,9 @@ func friendlyDecodeError(err error) error {
 		if key != "" {
 			return fmt.Errorf("%s: %s", key, strings.TrimPrefix(de.Error(), "toml: "))
 		}
+		if row, _ := de.Position(); row > 0 {
+			return fmt.Errorf("line %d: %w", row, err)
+		}
 	}
 	return err
 }

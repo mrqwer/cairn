@@ -103,3 +103,18 @@ func TestHistoryShowJSONRedactsNeverSnapshots(t *testing.T) {
 		}
 	}
 }
+
+func TestDamagedStop(t *testing.T) {
+	evs := []history.Event{ // newest first
+		{ID: "000004", Kind: "undo", Summary: "undo 000003: x"},
+		{ID: "000003", Kind: "edit"},
+		{ID: "000002", Kind: history.KindDamaged},
+		{ID: "000001", Kind: "edit"},
+	}
+	if LatestUndoable(evs) != "" || DamagedStop(evs) != "000002" {
+		t.Fatalf("latest %q stop %q", LatestUndoable(evs), DamagedStop(evs))
+	}
+	if DamagedStop(evs[2:]) != "000002" || DamagedStop(evs[3:]) != "" || LatestUndoable(evs[3:]) != "000001" {
+		t.Fatal("stop without newer events")
+	}
+}
