@@ -1,5 +1,5 @@
 // Conversations: every conversation, by tab, sortable, with a selection.
-import { S, btn, convFields, convOf, fact, h, head, icon, lastProject, matches, words } from './core.js';
+import { S, count, btn, convFields, convOf, fact, h, head, icon, lastProject, matches, words } from './core.js';
 import { go } from './router.js';
 import { SORTS, tabBtn } from './table.js';
 import { act } from './commands.js';
@@ -38,7 +38,16 @@ export function convsTabs() {
   const ic = { all: 'chat', project: 'folder', unassigned: 'dash', open: 'flag', important: 'star', archived: 'archive' };
   return h('div', { class: 'tabs', role: 'tablist' }, TABS.map(([t, label]) => tabBtn(r.tab === t, t === 'project' ? 'project ' + pid : label, tabCount(t, pid), ic[t], () => go('#/conversations/' + t))));
 }
+// convsBadge is the rail's count: the waiting ones, else the live ones.
+export function convsBadge() {
+  const live = S.data.convs.filter((c) => !c.archived);
+  const waiting = live.filter((c) => c.state === 'waiting').length;
+  return waiting ? count(waiting, 'warn', icon('bell'), waiting + ' waiting for you') : count(live.length);
+}
 export default {
+  hash: '#/conversations/all',
+  rail: { label: 'Conversations', icon: 'chat', order: 1, section: 'top', badge: convsBadge },
+  jump: { key: 'a', label: 'conversations', icon: 'chat', order: 1 },
   route: (p) => p[0] === 'conversations' && { view: 'convs', tab: p[1] || 'all' },
   head: convsHead, tabs: convsTabs, preview: () => true,
   cols: () => [['', 'g'], ['', 'g'], ['Conversation', 'label'], ['Tool', 'tool', '104px'], ['Project', 'project', '136px'], ['State', 'state', '124px'], ['Age', 'age', '72px']],

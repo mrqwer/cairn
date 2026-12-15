@@ -1,6 +1,7 @@
 // The router: the hash routes (each screen in screens.js names its own),
 // the rail, and what a route change does.
 import * as SCREENS from './screens.js';
+import { navOf } from './nav.js';
 import { RAIL, S, avatar, convOf, count, fades, h, icon, ids, render, replace, tip } from './core.js';
 import { renderMain, setCur } from './table.js';
 import { act, targets } from './commands.js';
@@ -25,7 +26,7 @@ export function railItem(hash, ic, name, right, on) {
 }
 export function railSig() {
   return JSON.stringify([viewKey(), S.data && S.data.projects.map((p) => [p.id, p.state.tone, p.convs.length]), S.data && S.data.convs.length,
-    S.accounts && S.accounts.accounts.map((a) => a.name + a.logged_in)]);
+    S.accounts && S.accounts.accounts.map((a) => a.name + a.logged_in), S.data && S.data.modules]);
 }
 export let lastRail = '';
 export function renderRail() {
@@ -35,13 +36,10 @@ export function renderRail() {
   lastRail = sig;
   const r = S.route;
   if (!d) { replace(RAIL, [0, 1, 2, 3, 4, 5].map(() => h('div', { class: 'ritem skelr' }, h('span', { class: 'sk av' }), h('span', { class: 'sk' })))); return; }
-  const live = d.convs.filter((c) => !c.archived);
-  const waiting = live.filter((c) => c.state === 'waiting').length;
-  const items = [
-    railItem('#/', icon('home'), 'Home', count(d.projects.length), r.view === 'home'),
-    railItem('#/conversations/all', icon('chat'), 'Conversations', waiting ? count(waiting, 'warn', icon('bell'), waiting + ' waiting for you') : count(live.length), r.view === 'convs'),
-    d.projects.length ? h('h4', {}, 'Projects') : null,
-  ].filter(Boolean);
+  const { rail } = navOf(SCREENS, d.modules);
+  const item = (x) => railItem(x.hash, icon(x.icon), x.label, x.badge ? x.badge() : null, r.view === x.view);
+  const items = rail.filter((x) => x.section === 'top').map(item);
+  if (d.projects.length) items.push(h('h4', {}, 'Projects'));
   for (const p of d.projects) {
     const cs = p.convs.map(convOf).filter(Boolean);
     const nw = cs.filter((c) => !c.archived && c.state === 'waiting').length, nk = cs.filter((c) => !c.archived && c.state === 'working').length;
@@ -50,10 +48,7 @@ export function renderRail() {
     it.classList.add('pj');
     items.push(tip(it, p.id + ' · ' + p.state.text));
   }
-  const accts = (S.accounts && S.accounts.accounts) || [];
-  const out = accts.filter((a) => !a.logged_in).length;
-  items.push(h('h4', {}, 'System'), railItem('#/accounts', icon('users'), 'Accounts', accts.length ? (out ? count(out + ' out', 'warn', null, out + ' not logged in') : count(accts.length)) : null, r.view === 'accounts'),
-    railItem('#/history', icon('history'), 'History', null, r.view === 'history'),
+  items.push(h('h4', {}, 'System'), ...rail.filter((x) => x.section === 'system').map(item),
     h('a', { class: 'ritem', href: '#', onclick: (e) => { e.preventDefault(); act('doctor', {}); } }, icon('pulse'), h('span', { class: 'name' }, 'Doctor'), h('span', { class: 'kbd' }, 'g d')),
     h('a', { class: 'ritem', href: '/workspaces' }, icon('layers'), h('span', { class: 'name' }, 'Classic pages'), icon('link', 'sm muted')));
   replace(RAIL, items);

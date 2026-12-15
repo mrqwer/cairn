@@ -92,7 +92,16 @@ export function accountsEmpty() {
     : S.accounts ? empty('users', 'No accounts', 'Add account logs a second claude or codex in, beside main.', btn('Add account', 'plus', '', addAccount, 'primary'))
       : empty('users', 'Loading the accounts…', '');
 }
+// accountsBadge is the rail's count: the logged-out ones, else all.
+export function accountsBadge() {
+  const accts = (S.accounts && S.accounts.accounts) || [];
+  const out = accts.filter((a) => !a.logged_in).length;
+  return accts.length ? (out ? count(out + ' out', 'warn', null, out + ' not logged in') : count(accts.length)) : null;
+}
 export default {
+  hash: '#/accounts',
+  rail: { label: 'Accounts', icon: 'users', order: 0, section: 'system', badge: accountsBadge },
+  jump: { key: 'u', label: 'accounts', icon: 'users', order: 3 },
   route: (p) => p[0] === 'accounts' && { view: 'accounts' },
   head: accountsHead, cells: accountCells, sig: accountSig, previewRow: accountPreview, empty: accountsEmpty,
   rows: accountRows, preview: () => true,

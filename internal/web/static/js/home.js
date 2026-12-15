@@ -1,5 +1,5 @@
 // Home: the projects with their conversations, the "needs you" cards.
-import { MAIN, S, age, avatar, btn, chev, convFields, convOf, empty, fact, h, head, icon, kv, labelCell, matches, pathText, projectOf, pvHead, replace, stateIcon, statePill, tip, toolMark, words } from './core.js';
+import { MAIN, S, count, age, avatar, btn, chev, convFields, convOf, empty, fact, h, head, icon, kv, labelCell, matches, pathText, projectOf, pvHead, replace, stateIcon, statePill, tip, toolMark, words } from './core.js';
 import { LIST, PREVIEW, renderMain, setCur } from './table.js';
 import { act, copyBtn } from './commands.js';
 export function homeRows() {
@@ -162,6 +162,9 @@ export function homeEmpty() {
   }
 }
 export default {
+  hash: '#/',
+  rail: { label: 'Home', icon: 'home', order: 0, section: 'top', badge: () => count(S.data.projects.length) },
+  jump: { key: 'w', label: 'home', icon: 'home', order: 0 },
   head: homeHead, cells: homeCells, sig: homeSig, previewRow: homePreview, empty: homeEmpty,
   rows: homeRows, cols: () => homeCols().cols, preview: () => true, sortable: () => false,
   above: () => h('div', { class: 'needslot' }),

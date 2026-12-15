@@ -1,0 +1,69 @@
+package web
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestJSScreensNav runs testdata/screens_nav.mjs over js/nav.js: a screen
+// added to screens.js gets its rail item, g jump and palette entry, a
+// module gate hides them, and a g key taken twice throws. It needs node,
+// which is no dependency of the build: without it the test skips.
+func TestJSScreensNav(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	js := filepath.Join(t.TempDir(), "nav.mjs")
+	if err := os.WriteFile(js, mustStatic("js/nav.js"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, filepath.Join("testdata", "screens_nav.mjs"), js)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("nav.js: %v\n%s", err, out)
+	}
+}
+
+// TestScreenJumpsUnique: the screens' g keys (jump: { key: … }) differ
+// from each other and from the built-in ones (BUILTIN_JUMPS in keys.js);
+// each screen with a jump has a hash and a rail item.
+func TestScreenJumpsUnique(t *testing.T) {
+	keyRE := regexp.MustCompile(`\bjump: \{ key: '([^']+)'`)
+	builtin := regexp.MustCompile(`(?ms)^export const BUILTIN_JUMPS = \{(.*?) \};$`).FindStringSubmatch(string(mustStatic("js/keys.js")))
+	if builtin == nil {
+		t.Fatal("keys.js: no BUILTIN_JUMPS")
+	}
+	taken := map[string]string{}
+	for _, m := range regexp.MustCompile(`\b([a-z]): \(\) =>`).FindAllStringSubmatch(builtin[1], -1) {
+		taken[m[1]] = "keys.js"
+	}
+	if len(taken) != 7 {
+		t.Fatalf("built-in jumps: %v", taken)
+	}
+	screens := 0
+	for _, f := range appModules(t) {
+		src := string(mustStatic(f))
+		for _, m := range keyRE.FindAllStringSubmatch(src, -1) {
+			screens++
+			if was, ok := taken[m[1]]; ok {
+				t.Errorf("g %s: %s and %s", m[1], was, f)
+			}
+			taken[m[1]] = f
+			if !strings.Contains(src, "  hash: '#/") || !strings.Contains(src, "  rail: { label: ") {
+				t.Errorf("%s: a jump without a hash or a rail item", f)
+			}
+		}
+	}
+	if screens != 4 {
+		t.Errorf("%d screens with a jump, want 4 (home, conversations, accounts, history)", screens)
+	}
+}

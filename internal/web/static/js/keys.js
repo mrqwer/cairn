@@ -1,4 +1,6 @@
 // The keys (view.KeyMap): the same as the terminal UI.
+import * as SCREENS from './screens.js';
+import { navOf } from './nav.js';
 import { FILTER, S, ids, loadJobs, loadState, store } from './core.js';
 import { back, cycleTab, go } from './router.js';
 import { PREVIEW, curRow, move, renderMain, setCur, toggleOpen, togglePick } from './table.js';
@@ -22,9 +24,14 @@ export function filterKey(e) {
     if (FILTER.value) { FILTER.value = ''; S.filter = ''; renderMain(); } else FILTER.blur();
   } else if (e.key === 'Enter') { e.preventDefault(); FILTER.blur(); } else if (e.key === 'ArrowDown') { e.preventDefault(); move(1); } else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
 }
+// BUILTIN_JUMPS are the g keys that go to no screen of screens.js.
+export const BUILTIN_JUMPS = { g: () => move(-1e9), d: () => act('doctor', {}),
+  t: () => { location.href = '/tasks'; }, k: () => { location.href = '/knowledge'; }, c: () => { location.href = '/config'; }, s: () => { location.href = '/settings'; }, o: () => { location.href = '/host'; } };
+// jumps are the screens' g jumps (nav.js), checked against the built-in ones.
+export const jumps = () => navOf(SCREENS, S.data && S.data.modules, Object.keys(BUILTIN_JUMPS)).jumps;
 export function onKey(e) {
   if (OVER) {
-    if (e.key === 'Escape') { e.preventDefault(); closeOverlay(); }
+    if (e.key === 'Escape') { e.preventDefault(); closeOverlay(); return; }
     const primary = OVER.scrim.querySelector('.modal:not(.pal) footer .primary');
     if (e.key === 'Enter' && primary && !e.target.closest('button')) { e.preventDefault(); if (!primary.disabled) primary.click(); }
     return;
@@ -35,8 +42,8 @@ export function onKey(e) {
     const pre = S.prefix;
     S.prefix = null;
     if (pre === 'g') {
-      const to = { g: () => move(-1e9), a: () => go('#/conversations/all'), u: () => go('#/accounts'), h: () => go('#/history'), w: () => go('#/'), d: () => act('doctor', {}),
-        t: () => { location.href = '/tasks'; }, k: () => { location.href = '/knowledge'; }, c: () => { location.href = '/config'; }, s: () => { location.href = '/settings'; }, o: () => { location.href = '/host'; } }[k];
+      const j = jumps().find((x) => x.key === k);
+      const to = BUILTIN_JUMPS[k] || (j && (() => go(j.hash)));
       if (to) { e.preventDefault(); to(); }
     } else if (pre === 'n') {
       const t = newTools().find(([key]) => key === k);

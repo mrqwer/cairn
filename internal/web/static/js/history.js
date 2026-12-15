@@ -20,6 +20,9 @@ else {
   return body;
 }
 export default {
+  hash: '#/history',
+  rail: { label: 'History', icon: 'history', order: 1, section: 'system' },
+  jump: { key: 'h', label: 'history', icon: 'history', order: 2 },
   route: (p) => p[0] === 'history' && { view: 'history' },
   head: () => head('History', icon('history', 'lead'), 'History', [h('span', {}, 'every change cairn recorded; undo takes one back')], [btn('Undo last', 'undo', '', undoLast, 'danger')]),
   panel: () => true, panelBody: historyBody,

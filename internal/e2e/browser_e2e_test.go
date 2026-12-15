@@ -281,6 +281,25 @@ func TestBrowserRunsAPlanAction(t *testing.T) {
 	c.waitEval("the app's project", `[...document.querySelectorAll(".head .btn")].some(b => b.textContent.startsWith("Plan"))`)
 	c.eval(`[...document.querySelectorAll(".head .btn")].find(b => b.textContent.startsWith("Plan")).click(); "ok"`)
 	c.waitEval("the plan in the Commands panel", `[...document.querySelectorAll(".task.done")].some(r => /\$ cairn --socket \S+ sync demo --plan/.test(r.textContent)) && document.querySelector(".dock .out").textContent.includes("exit 0")`)
+	// Esc closes a dialog without an error (it used to throw after
+	// closing); the rail and the g jumps come from the screens (screens.js).
+	key := func(k string) {
+		c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: ` + jsString(k) + `, bubbles: true})); "ok"`)
+	}
+	c.eval(`window.__errs = []; addEventListener('error', (e) => __errs.push(String(e.message))); "ok"`)
+	key("?")
+	c.waitEval("the help", `!!document.querySelector('.modal')`)
+	key("Escape")
+	c.waitEval("the help to close", `!document.querySelector('.modal')`)
+	if errs := c.eval(`JSON.stringify(__errs)`); errs != "[]" {
+		t.Errorf("Esc on a dialog: %s", errs)
+	}
+	if rail := c.eval(`[...document.querySelectorAll('.rail .ritem:not(.pj) .name')].map((n) => n.textContent).join(',')`); rail != "Home,Conversations,Accounts,History,Doctor,Classic pages" {
+		t.Errorf("rail: %s", rail)
+	}
+	key("g")
+	key("u")
+	c.waitEval("g u to the accounts", `location.hash === '#/accounts'`)
 	// The server goes away: the page says so and keeps trying.
 	_ = srv.Process.Signal(os.Interrupt)
 	c.waitEval("the reconnecting part", `[...document.querySelectorAll(".top .part")].some(p => p.textContent.includes("reconnecting"))`)

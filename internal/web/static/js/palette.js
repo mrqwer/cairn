@@ -3,6 +3,8 @@
 import { DENSE, S, h, hideTip, icon, iconBtn, ids, matches, replace, stateIcon, toggleDensity, toolMark } from './core.js';
 import { go } from './router.js';
 import { curRow } from './table.js';
+import { jumps } from './keys.js';
+import { goEntries } from './nav.js';
 import { act, convObject, copyBtn, curProject, hintOf, moveTo, newTools, rename, targets, toggleDock, undoLast } from './commands.js';
 import { addAccount, defaultAccount, switchAccount } from './accounts.js';
 
@@ -39,10 +41,7 @@ export function actionsFor() {
   add('', 'sync every project (start what is missing)', () => act('ws.up', {}), 'danger', 'cairn sync', 'sync');
   add('', 'undo the last change', undoLast, 'danger', 'cairn undo', 'undo');
   add('g d', 'doctor', () => act('doctor', {}), '', 'cairn doctor');
-  add('g w', 'go: home', () => go('#/'), '', '', 'home');
-  add('g a', 'go: conversations', () => go('#/conversations/all'), '', '', 'chat');
-  add('g h', 'go: history', () => go('#/history'), '', '', 'history');
-  add('g u', 'go: accounts', () => go('#/accounts'), '', '', 'users');
+  for (const j of goEntries(jumps())) add(j.key, j.label, () => go(j.hash), '', '', j.icon);
   add('', 'add account', addAccount, '', 'cairn account add', 'user');
   if (pid) add('', 'default account · ' + pid, () => defaultAccount(pid), '', 'cairn account default', 'key');
   add('', DENSE() ? 'comfortable rows' : 'compact rows', toggleDensity, '', '', DENSE() ? 'rows' : 'rowsTight');
