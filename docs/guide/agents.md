@@ -265,6 +265,10 @@ never calls tmux or a tool. The notification names the conversation, its project
   is needed. A config that does not load, or an invalid `agents.notify` value (`min_interval` below 0,
   `max_per_minute` below 1), never turns notifications on: `watch` says so and keeps the last good
   settings, or stays quiet when it has none yet. Without `notify-send` (package `libnotify`) it says so once and goes on.
+- On macOS it uses `terminal-notifier` when it is installed (`brew install terminal-notifier`; one
+  notification per conversation, replaced by its next), else `osascript`, which macOS has: the text is
+  passed as arguments of a fixed `display notification` script, never as AppleScript. `failed` plays
+  a sound instead of the critical urgency. The text is plain (no markup escapes), redacted as on Linux.
 - One watcher runs at a time (a lock in `~/.local/state/cairn/agents/watch.lock`).
 
 ```toml
@@ -283,7 +287,8 @@ systemctl --user start cairn-agents-watch.service
 cairn agent watch uninstall       # disables it and removes exactly the file cairn wrote
 ```
 
-The unit runs `cairn agent watch` and restarts it if it fails. Its file is recorded in its own inventory
+The unit runs `cairn agent watch` and restarts it if it fails. It is a systemd unit (Linux only for
+now); on macOS run `cairn agent watch` in a tmux window. Its file is recorded in its own inventory
 (`~/.local/state/cairn/agents/managed.json`), so `cairn system tmux service uninstall` does not touch it.
 
 `jump` selects the conversation's pane and switches your tmux client to its session (outside tmux it
@@ -319,7 +324,8 @@ cairn system trash empty [<entry>...] [--yes]   # the only delete; asks; not und
   back (the trash was emptied, or another file is now at its path) the whole undo is refused and the
   conversation stays removed: free the path and undo again. A conversation without a known transcript
   is refused with nothing removed, and so is one whose transcript looks in use by a tool cairn did not
-  start (a process holds it open, or it was written in the last 10 seconds): exit the tool, or pass
+  start (a process holds it open, seen in `/proc`, on macOS with `lsof -t`, or it was written in the
+  last 10 seconds): exit the tool, or pass
   `--force`. A running cairn pane is refused before the confirmation is asked.
 - **`--transcript`** is the old spelling of `--purge`: it no longer deletes anything.
 - **`--native`** (CLI only, never offered in the web) needs `--purge`: after the transcript is in the
@@ -821,7 +827,13 @@ switch <id> --account work` (a conversation running or waiting on it), else `cai
 - **Where the figures come from** (the adapter's `limits` key):
   - claude (`claude-oauth@1`): the endpoint Claude Code's `/usage` asks,
     `GET https://api.anthropic.com/api/oauth/usage`, with the account's OAuth token from its
-    `.credentials.json` (main: `~/.claude/.credentials.json`). Only a token the endpoint refuses
+    `.credentials.json` (main: `~/.claude/.credentials.json`). On macOS, where Claude Code keeps the
+    login in the Keychain, an account without that file is read with `security find-generic-password
+    -s <service> -w` (argv, no shell; the item is never printed or cached): service `Claude
+    Code-credentials` for main, `Claude Code-credentials-<first 8 hex digits of sha256 of the
+    account dir>` for an account (its `CLAUDE_CONFIG_DIR`). macOS may ask once to allow it; `Always
+    Allow` keeps a background refresh from asking again. `account ls` counts such an item as logged
+    in (`security find-generic-password -s <service>`, which prints no password). Only a token the endpoint refuses
     (401/403), or a credential file cairn cannot read, shows `login expired — cairn account login
     claude <name>`. A token past its own expiry is not a broken login: claude renews it the next
     time it runs on the account, so such an account is `idle`: nothing is asked, its last figures
@@ -838,7 +850,7 @@ switch <id> --account work` (a conversation running or waiting on it), else `cai
     of at most 1 MiB at a time; the app-server is killed with its process group when done, when
     the popup closes, or when cairn dies.
   - agy (`agy-language-server@1`): the local API of a running `agy` of this home (its loopback
-    ports, found in `/proc`); `not running` when there is none. agy has one account, main.
+    ports, found in `/proc`; Linux only for now); `not running` when there is none. agy has one account, main.
 - **Credentials.** A credential file is opened without following a link and must be a regular file
   of yours that group and others cannot read (`chmod 600`); anything else is refused, and nothing is
   asked. The token is read in-process and sent only to the tool's own HTTPS endpoint (codex reads

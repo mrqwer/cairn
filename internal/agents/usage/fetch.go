@@ -2,14 +2,18 @@ package usage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/keychain"
 	"github.com/mrqwer/cairn/internal/ui"
 )
 
@@ -50,6 +54,56 @@ type Fetcher struct {
 	// LookPath finds a tool's program (default exec.LookPath).
 	LookPath func(string) (string, error)
 	Now      func() time.Time
+	// GOOS is the system (default runtime.GOOS): on darwin a claude login
+	// without a credentials file is read from the Keychain.
+	GOOS string
+	// Keychain returns the Keychain password of a service (default
+	// security find-generic-password, keychain.Find).
+	Keychain func(ctx context.Context, service string) ([]byte, error)
+}
+
+func (f Fetcher) goos() string {
+	if f.GOOS != "" {
+		return f.GOOS
+	}
+	return runtime.GOOS
+}
+
+// Bounds of a Keychain read: macOS may hold security on a prompt (allow
+// cairn, or unlock) that nobody answers in a background refresh. A read
+// that times out is not tried again for keychainBackoff (per process: the
+// web service keeps refreshing), so refreshes never block on it.
+var (
+	keychainTimeout = 5 * time.Second
+	keychainBackoff = 10 * time.Minute
+	keychainLocked  sync.Map // service → time.Time until which it is skipped
+)
+
+// errKeychainLocked is a Keychain that did not answer in time.
+var errKeychainLocked = errors.New("the Keychain did not answer in time (locked, or asking to allow security): " +
+	"unlock it or answer the prompt, then cairn account usage --refresh")
+
+func (f Fetcher) keychain(ctx context.Context, service string) ([]byte, error) {
+	if until, ok := keychainLocked.Load(service); ok && f.now().Before(until.(time.Time)) {
+		return nil, errKeychainLocked
+	}
+	read := f.Keychain
+	if read == nil {
+		read = func(ctx context.Context, service string) ([]byte, error) {
+			return keychain.Find(ctx, execx.OSRunner{}, service)
+		}
+	}
+	kctx, cancel := context.WithTimeout(ctx, keychainTimeout)
+	defer cancel()
+	b, err := read(kctx, service)
+	if err != nil && ctx.Err() == nil && errors.Is(kctx.Err(), context.DeadlineExceeded) {
+		keychainLocked.Store(service, f.now().Add(keychainBackoff))
+		return nil, errKeychainLocked
+	}
+	if err == nil {
+		keychainLocked.Delete(service)
+	}
+	return b, err
 }
 
 func (f Fetcher) now() time.Time {
