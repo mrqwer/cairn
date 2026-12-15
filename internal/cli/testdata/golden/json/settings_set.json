@@ -1,0 +1,13 @@
+{
+  "file": "<TMP>/config/cairn/cairn.toml",
+  "rev": "5f6da5c9823cd437",
+  "setting": {
+    "key": "agents.max_running",
+    "value": "2",
+    "layer": "user",
+    "file": "<TMP>/config/cairn/cairn.toml",
+    "changed": true,
+    "default": "4",
+    "group": "Agents"
+  }
+}

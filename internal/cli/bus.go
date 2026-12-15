@@ -45,7 +45,7 @@ func noteHistory(d xdg.Dirs) func(history.Event) {
 				events.Note(events.ChangeConv)
 			case below(f.Path, account.RegistryDir(d)):
 				events.Note(events.ChangeAccount)
-			case f.Path == filepath.Join(d.Config, "cairn.toml"):
+			case isUserConfig(d, f.Path):
 				events.Note(events.ChangeSettings)
 			}
 		}

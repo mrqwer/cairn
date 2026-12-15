@@ -225,6 +225,10 @@ func newAccountsDefaultCmd() *cobra.Command {
 // configAccountEdit sets [agents.account] tool = name in the user's
 // cairn.toml (created when missing), keeping every other line.
 func configAccountEdit(path, tool, name string) (fileEdit, error) {
+	path, perm, err := configTarget(path)
+	if err != nil {
+		return fileEdit{}, err
+	}
 	before, err := wsRoot.ReadFile(path)
 	existed := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -239,7 +243,7 @@ func configAccountEdit(path, tool, name string) (fileEdit, error) {
 	if err := toml.Unmarshal([]byte(after), &got); err != nil || got.Agents.Account[tool] != name {
 		return fileEdit{}, fmt.Errorf("%s: cannot set [agents.account] %s in place (is it written another way?); edit it by hand", path, tool)
 	}
-	return fileEdit{path: path, before: before, beforeExists: existed, after: []byte(after), afterExists: true, perm: 0o644}, nil
+	return fileEdit{path: path, before: before, beforeExists: existed, after: []byte(after), afterExists: true, perm: perm}, nil
 }
 
 func newAccountsAddCmd() *cobra.Command {

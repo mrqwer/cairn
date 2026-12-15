@@ -20,4 +20,4 @@ Flags:
       --socket string   tmux socket (-L); default $CAIRN_TMUX_SOCKET
   -v, --version         version for cairn
 
-More: cairn system --help
+More: cairn system --help · change a setting: cairn settings <key> <value>

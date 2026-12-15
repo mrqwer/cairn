@@ -129,7 +129,8 @@ Scripts get the same check: `cairn agent ls --json` and `cairn project ls --json
 `rev`; pass it back with the hidden `--expect-rev <rev>[,<rev>...]` (one per conversation id, in
 the order given, ids only: a name is refused; a project's file for `sync`, `project archive|unarchive|rm|rename`, `project window add|rm|rename|mv`,
 `project dir add|rm`, `project import --keep`
-and `account default --project`, `cairn.toml` for `account default` without it). A stale one
+and `account default --project`, `cairn.toml` for `account default` without it and for
+`settings`, whose `--json` shows its `rev`). A stale one
 exits 3 with `cairn: changed elsewhere: <what>`:
 
 ```sh
