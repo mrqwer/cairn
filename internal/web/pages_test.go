@@ -372,7 +372,8 @@ func TestNoExternalURLs(t *testing.T) {
 
 func TestStaticBudget60KiB(t *testing.T) {
 	// The classic pages' files keep their 60 KiB; the app (app.css,
-	// app.js and its modules in js/) has its own 192 KiB. Neither may parse
+	// app.js and its modules in js/) has its own 200 KiB (192, plus 8 for
+	// the screen file js/harness.js). Neither may parse
 	// markup from data.
 	total, app := 0, 0
 	for name, f := range staticByHash {
@@ -386,8 +387,8 @@ func TestStaticBudget60KiB(t *testing.T) {
 		}
 	}
 	// cairn.css, cairn.js, cairn.svg, app.css and the modules.
-	if total > 60<<10 || app > 192<<10 || len(staticByHash) != 4+len(appModules(t)) {
-		t.Fatalf("static: %d files, %d bytes (budget 60 KiB), app %d bytes (budget 192 KiB)", len(staticByHash), total, app)
+	if total > 60<<10 || app > 200<<10 || len(staticByHash) != 4+len(appModules(t)) {
+		t.Fatalf("static: %d files, %d bytes (budget 60 KiB), app %d bytes (budget 200 KiB)", len(staticByHash), total, app)
 	}
 	js := string(mustStatic("cairn.js"))
 	if n := strings.Count(js, "\n"); n > 400 {

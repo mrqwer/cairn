@@ -2,8 +2,8 @@
 // the phone layout's bottom bar.
 import { MAIN, READONLY, S, count, age, avatar, btn, chev, convFields, convOf, empty, fact, h, head, icon, jobsSoon, kv, labelCell, matches, pathText, postForm, projectOf, pvHead, refreshSoon, replace, stateIcon, statePill, tip, toolMark, words } from './core.js';
 import { LIST, PREVIEW, curRow, renderMain, setCur, toggleOpen } from './table.js';
-import { OVER, ask, closeOverlay, dialog, openAction, overlay, palette } from './palette.js';
-import { act, convObject, copyBtn, renderDock, toast, toggleDock } from './commands.js';
+import { OVER, closeOverlay, dialog, openAction, overlay, palette } from './palette.js';
+import { act, copyBtn, renderDock, toast, toggleDock } from './commands.js';
 import { viewKey } from './router.js';
 export function homeRows() {
   const d = S.data;
@@ -57,14 +57,8 @@ export function chip(x) {
   return tip(h('span', { class: 'cv ' + x.tone }, stateIcon(x), h('span', { class: 'lab' }, x.label), toolMark(x.tool, true), h('span', { class: 'age' }, age(x.at))),
     (x.title || x.label) + ' · ' + x.tool + ' · ' + x.state);
 }
-// Needs you and Working (spec v3 §3.2): the view model's two sections,
-// in its order (permission, then input, then finished turns not read;
-// working newest first). A Needs you card says tool@account, project,
-// label, what it waits on and how long, and offers the answers the view
-// model gives it: y approve once and ! deny a permission prompt (the CLI
-// reads the prompt and prints the answer; the page asks, naming the
-// conversation and the command, and runs exactly that), R reply one line
-// (cairn agent send), Enter open. On a phone the home is these two only.
+// Needs you and Working (spec v3 §3.2), in the view model's order; a card
+// offers the answers the view model gives it.
 const needsOf = () => ((S.data && S.data.needs) || []).map(convOf).filter((c) => c && !c.archived);
 const workingOf = () => ((S.data && S.data.working) || []).map(convOf).filter((c) => c && !c.archived);
 const has = (c, id) => (c.answers || []).includes(id);
@@ -78,8 +72,7 @@ export function renderNeeds() {
   const per = Math.max(1, Math.floor((wdt + 12) / (288 + 12)));
   const fit = narrow() || S.needsAll ? 1e9 : per, wfit = narrow() ? 1e9 : Math.max(1, Math.floor((wdt - 120) / 228));
   const show = ns.length > fit ? ns.slice(0, fit - 1) : ns, wshow = ws.length > wfit ? ws.slice(0, wfit - 1) : ws;
-  const sig = JSON.stringify([fit, wfit, S.replyTo, READONLY, show.map((c) => [c.id, c.state, c.label, c.need, c.answers, c.toolAt, c.project, age(c.at)]), ns.length,
-    wshow.map((c) => [c.id, c.label, c.toolAt, age(c.at)]), ws.length]);
+  const sig = JSON.stringify([S.replyTo, ns.length, ws.length, [...show, ...wshow].map((c) => [c.id, c.state, c.label, c.need, c.answers, c.toolAt, c.project, age(c.at)])]);
   if (slot.dataset.sig === sig) return;
   slot.dataset.sig = sig;
   const title = (t, n) => h('div', { class: 'nh' }, h('span', { class: 'nt' }, t), h('span', { class: 'count' }, n));
@@ -89,7 +82,6 @@ export function renderNeeds() {
     h('span', { class: 'lab' }, c.label), h('span', { class: 'tat' }, c.toolAt), h('span', { class: 'age' }, age(c.at))), (c.title || c.label) + ' · ' + c.toolAt + ' · ' + (c.project || 'unassigned'))),
   ws.length > wshow.length ? h('a', { class: 'wk more', href: '#/conversations/all' }, '+' + (ws.length - wshow.length) + ' working') : null) : null);
 }
-// needCard is one Needs you row as a card with its answer buttons.
 export function needCard(c) {
   const b = (label, ic, key, fn, cls, tipText) => tip(btn(label, ic, narrow() ? '' : key, (e) => { e.stopPropagation(); fn(); }, cls), tipText || label);
   const acts = [];
@@ -104,7 +96,6 @@ export function needCard(c) {
     c.need ? tip(h('div', { class: 'nw' + (c.waiting === 'permission' ? ' mono' : '') }, c.need), c.need) : null,
     h('div', { class: 'na' }, acts), S.replyTo === c.id ? replyForm(c) : null);
 }
-// replyForm is the reply box of a card: one line, then the question.
 export function replyForm(c) {
   const inp = h('input', { 'aria-label': 'Reply to ' + c.label, placeholder: 'reply, one line', maxlength: '200', autocomplete: 'off', spellcheck: 'false' });
   const send = () => {
@@ -119,16 +110,13 @@ export function replyForm(c) {
   setTimeout(() => inp.focus());
   return h('form', { class: 'reply', onsubmit: (e) => { e.preventDefault(); send(); } }, inp, h('button', { class: 'btn primary', type: 'submit', disabled: READONLY }, 'Send'));
 }
-// markSeen sets c's read mark: its finished turn leaves Needs you.
 export function markSeen(c) {
   if (READONLY) return;
   postForm('/ui/seen', { conv: c.id }).then(() => refreshSoon(0), (e) => toast('warn', e.message));
 }
-// answer reads the prompt of c (POST /ui/prompt: the CLI reads and checks
-// it) and asks before verb runs. A read that comes back after a newer
-// one, once the user moved (another screen or row) or while a dialog is
-// open is dropped: a key typed meanwhile never answers a question the
-// user did not see.
+// answer reads c's prompt through the CLI, then asks. A read that is not
+// the latest, or comes back after the user moved or opened a dialog, is
+// dropped.
 let promptSeq = 0;
 export async function answer(c, verb) {
   if (READONLY) { toast('warn', 'read-only: this server refuses actions'); return; }
@@ -147,9 +135,8 @@ export async function answer(c, verb) {
   }
   confirmAnswer(doc);
 }
-// confirmAnswer asks before an answer runs: the command on screen in the
-// conversation, and the exact cairn command. Only Y or the button answers,
-// and only after 400 ms (a double tap never does); any other key cancels.
+// confirmAnswer names the conversation and the exact command; only Y or
+// the button answers, after 400 ms; any other key cancels.
 export function confirmAnswer(doc) {
   const ok = doc.verb === 'approve', what = ok ? 'Approve once' : 'Deny';
   let armed = false;
@@ -172,7 +159,6 @@ export function confirmAnswer(doc) {
   no.focus();
   setTimeout(() => { armed = true; yes.disabled = false; }, 400);
 }
-// sendAnswer runs the answer the read printed; the Commands panel shows it.
 export async function sendAnswer(doc) {
   try {
     const job = await postForm('/ui/answer', { conv: doc.conv, verb: doc.verb, prompt: doc.prompt });
@@ -184,11 +170,7 @@ export async function sendAnswer(doc) {
     jobsSoon();
   } catch (e) { toast('crit', e.message, doc.runs); }
 }
-// replyTo asks for a reply to c (R), then runs cairn agent send.
-export function replyTo(c) {
-  ask('Reply to ' + convObject([c]), '', 'Reply (one line)', (v) => act('agents.send', { conv: c.id, text: v }, [c], { ask: true }));
-}
-// homeKey is y, ! and R on home: the focused card, else the cursor's row.
+// homeKey: y ! R on the focused card, else the cursor's row.
 export function homeKey(e) {
   if (OVER || S.prefix || e.ctrlKey || e.metaKey || e.altKey || S.route.view !== 'home' || !['y', '!', 'R'].includes(e.key) || e.target.closest('input, textarea, select')) return;
   const card = e.target.closest && e.target.closest('.need[data-conv]'), r = curRow();
@@ -196,11 +178,11 @@ export function homeKey(e) {
   const id = { y: 'agents.approve', '!': 'agents.deny', R: 'agents.send' }[e.key];
   e.preventDefault();
   if (!c || !has(c, id)) { toast('warn', e.key === 'R' ? 'R replies to a conversation waiting for input in its pane' : 'y / ! answer a conversation waiting for permission in its pane'); return; }
-  if (e.key === 'R') replyTo(c); else answer(c, e.key === 'y' ? 'approve' : 'deny');
+  if (e.key !== 'R') answer(c, e.key === 'y' ? 'approve' : 'deny');
+  else { S.replyTo = c.id; S.needsAll = true; renderNeeds(); }
 }
 addEventListener('keydown', homeKey);
-// The phone's bottom bar (< 700 px): Home · Conversations · Accounts ·
-// More (the palette: every screen and action).
+// The phone's bottom bar (< 700 px).
 const MBAR = h('nav', { class: 'mbar', 'aria-label': 'sections' });
 document.body.append(MBAR);
 export function renderBar() {
@@ -219,8 +201,7 @@ export function goConv(c) {
   renderMain();
   setCur('c:' + c.id, true);
 }
-// seeLater marks a finished Needs you row read after a second of preview
-// on it (as the terminal UI does).
+// seeLater marks a finished Needs you row read after 1 s of preview (TUI).
 let seenFor = '', seenT = 0;
 function seeLater(r) {
   if (seenFor === r.key) return;
