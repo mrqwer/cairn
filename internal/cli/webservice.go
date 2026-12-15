@@ -15,7 +15,7 @@ import (
 )
 
 func newWebServiceCmd() *cobra.Command {
-	svc := &cobra.Command{Use: "service", Short: "Keep cairn web running: a systemd user service on a fixed loopback port"}
+	svc := &cobra.Command{Use: "service", Short: "Keep cairn web running: a user service (systemd; launchd on macOS) on a fixed loopback port"}
 	svc.AddCommand(newWebSvcInstallCmd(), newWebSvcUninstallCmd(), newWebSvcStatusCmd())
 	return svc
 }

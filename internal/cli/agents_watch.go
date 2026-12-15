@@ -270,6 +270,9 @@ func newAgentsWatchInstallCmd() *cobra.Command {
 		Short: "Install and enable the opt-in user unit " + watchUnit + " (nothing is started)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if launchd() {
+				return errors.New("the watch unit is a systemd unit; on macOS run cairn agent watch in a tmux window")
+			}
 			self, err := selfPath()
 			if err != nil {
 				return err

@@ -250,3 +250,16 @@ func TestLsofOpenBy(t *testing.T) {
 		}
 	}
 }
+
+// TestWatchInstallRefusedOnMacOS: the watch unit is systemd-only; macOS
+// gets a line saying what to do instead and nothing is written or run.
+func TestWatchInstallRefusedOnMacOS(t *testing.T) {
+	dir, r := launchdEnv(t)
+	_, err := runHost(t, "", "agent", "watch", "install", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "cairn agent watch in a tmux window") || len(r.Calls) != 0 {
+		t.Fatalf("%v %v", err, r.Calls)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "config/systemd")); err == nil {
+		t.Error("unit written")
+	}
+}

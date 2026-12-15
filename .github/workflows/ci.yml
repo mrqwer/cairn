@@ -1,0 +1,71 @@
+# Unit and e2e tests on Linux and macOS, with a real tmux on both. The
+# tests never touch a user's tmux server, systemd, launchd or Keychain:
+# private sockets and temp HOME/XDG only (spec §13 #1, WP28).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install tmux (Ubuntu)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y tmux
+
+      - name: Install tmux (macOS)
+        if: runner.os == 'macOS'
+        run: brew install tmux
+
+      - name: Versions
+        run: |
+          go version
+          tmux -V
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet (also for the other system and the e2e tag)
+        run: |
+          go vet ./...
+          go vet -tags e2e ./internal/e2e/
+          GOOS=darwin go vet ./...
+          GOOS=linux go vet ./...
+
+      - name: Launch agent plists are valid
+        if: runner.os == 'macOS'
+        run: plutil -lint testdata/launchd/*.plist
+
+      - name: Unit tests
+        run: go test -p 4 ./...
+
+      - name: e2e tests (real tmux, private sockets)
+        run: go test -p 4 -tags e2e ./internal/e2e/
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: latest
