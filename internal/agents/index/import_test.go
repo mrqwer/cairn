@@ -300,3 +300,81 @@ func TestImportProgressBatchesNewestFirst(t *testing.T) {
 		t.Fatalf("second import: %v %+v", err, steps)
 	}
 }
+
+// TestImportLeavesPendingLaunch: while a launch in a directory is not
+// identified yet (its record has no native id, or its discover lock is
+// held) import leaves that directory's new transcripts alone, so the
+// launch's discovery can bind the id; once it did, the next import counts
+// the transcript as recorded.
+func TestImportLeavesPendingLaunch(t *testing.T) {
+	e, st, opt := importEnv(t)
+	ad := []adapter.Adapter{claudeAdapter()}
+	launch := conv.Conversation{ID: conv.NewID(time.Now(), nil), Tool: "claude", Cwd: "/w/app", State: conv.StateStarting, CreatedAt: time.Now()}
+	if err := st.Put(launch); err != nil {
+		t.Fatal(err)
+	}
+	e.writeClaude(t, uuid(1), "/w/app", t0, "the launch's own prompt")
+	e.writeClaude(t, uuid(2), "/w/other", t0, "unrelated")
+	rep, err := index.Import(context.Background(), fsx.Root{Dir: "/"}, ad, st, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Created) != 1 || rep.Created[0].NativeID != uuid(2) || len(rep.Skipped) != 1 {
+		t.Fatalf("report %+v", rep)
+	}
+	if ids, _ := st.NativeIDs("claude"); ids[uuid(1)] {
+		t.Fatal("the pending launch's id was taken")
+	}
+	// Discovery binds it (agents.discovery.record); import then knows it.
+	if _, err := st.Update(launch.ID, func(c *conv.Conversation) error { c.NativeID = uuid(1); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = index.Import(context.Background(), fsx.Root{Dir: "/"}, ad, st, opt)
+	if err != nil || len(rep.Created) != 0 || rep.Existing != 2 {
+		t.Fatalf("after the bind: %v %+v", err, rep)
+	}
+
+	// A held discover lock (a launch whose record is older) also holds it back.
+	e.writeClaude(t, uuid(3), "/w/slow", t0, "slow launch")
+	release, err := st.AcquireLock("discover", agents.DiscoverLockKey("/w/slow"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := index.Import(context.Background(), fsx.Root{Dir: "/"}, ad, st, opt); err != nil || len(rep.Created) != 0 {
+		t.Fatalf("under the lock: %v %+v", err, rep)
+	}
+	release()
+	if rep, err := index.Import(context.Background(), fsx.Root{Dir: "/"}, ad, st, opt); err != nil || len(rep.Created) != 1 {
+		t.Fatalf("after the lock: %v %+v", err, rep)
+	}
+}
+
+// TestImportSkipCache: a transcript that failed is not read again (nor
+// reported) until its size or time changes.
+func TestImportSkipCache(t *testing.T) {
+	e, st, opt := importEnv(t)
+	opt.SkipCache = filepath.Join(t.TempDir(), "skips.json")
+	ad := []adapter.Adapter{claudeAdapter()}
+	bad := filepath.Join(e.home, ".claude/projects/-w", uuid(9)+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(bad), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bad, []byte("\x00 not json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := index.Import(context.Background(), fsx.Root{Dir: "/"}, ad, st, opt)
+	if err != nil || len(rep.Skipped) != 1 {
+		t.Fatalf("first: %v %+v", err, rep)
+	}
+	rep, err = index.Import(context.Background(), fsx.Root{Dir: "/"}, ad, st, opt)
+	if err != nil || len(rep.Skipped) != 0 || len(rep.Created) != 0 {
+		t.Fatalf("cached: %v %+v", err, rep)
+	}
+	e.writeClaude(t, uuid(9), "/w", t0, "now a transcript")
+	later := time.Now().Add(time.Minute)
+	_ = os.Chtimes(bad, later, later)
+	rep, err = index.Import(context.Background(), fsx.Root{Dir: "/"}, ad, st, opt)
+	if err != nil || len(rep.Created) != 1 {
+		t.Fatalf("changed: %v %+v", err, rep)
+	}
+}

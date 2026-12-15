@@ -38,7 +38,8 @@ func TestHomeOtherRepos(t *testing.T) {
 	keys(t, m, c, typed("G")...)
 	keys(t, m, c, key(term.KeyEnter))
 	contains(t, frame(m, 120, 40), "▾ "+view.OtherReposRow(2), "side", "blog")
-	keys(t, m, c, typed("j")...) // side: the newest
+	contains(t, frame(m, 120, 40), "    ▸ blog") // indented inside the group
+	keys(t, m, c, typed("j")...)                 // side: the newest
 	contains(t, frame(m, 200, 40), "promote:", "cairn project add side --root=/home/u/side --template=shell", view.ImplicitHelp)
 	if e := keys(t, m, c, typed("nu")...); e.Run != nil {
 		t.Fatalf("n on an implicit project ran %v (it has no project file)", e.Run.Argv)
@@ -68,4 +69,19 @@ func TestHomeImplicitOnly(t *testing.T) {
 	if side < 0 || blog < 0 || side > blog {
 		t.Fatalf("rows side %d blog %d, want both, newest first:\n%s", side, blog, b.Text())
 	}
+}
+
+// TestHomeWithoutNotesModule: a fresh HOME (notes module off) shows no
+// DevLog daily in the strip and no DevLog line in a project's preview.
+func TestHomeWithoutNotesModule(t *testing.T) {
+	f := implicitFake()
+	f.Cockpits, f.DailyNote = nil, view.Daily{}
+	c := &clock{t: t0}
+	m := tui.New(f, tui.Options{Modules: modules.Set{}, Now: c.now, Runner: newFakeRunner(&recorder{})})
+	run(t, m, c, m.Init())
+	run(t, m, c, m.Refresh(view.ScreenHome))
+	keys(t, m, c, key(term.KeyCtrlL))
+	b := frame(m, 200, 40)
+	lacks(t, b, view.NoDaily, "DevLog")
+	contains(t, b, "api")
 }

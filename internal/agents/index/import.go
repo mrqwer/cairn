@@ -2,9 +2,12 @@ package index
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -44,7 +47,16 @@ type ImportOptions struct {
 	// ImportBatch, newest transcripts first, and is called after each
 	// batch is written (so a view shows the first rows at once).
 	Progress func(ImportProgress)
+	// SkipCache, when set, is a file remembering the transcripts that
+	// failed to import by size and time: they are not read again (nor
+	// reported) until they change.
+	SkipCache string
 }
+
+// pendingFor is how long a new record without a native id counts as a
+// launch still being identified (the discover lock covers a launch whose
+// discovery runs longer).
+const pendingFor = 10 * time.Minute
 
 // ImportBatch is how many records an import with Progress writes at once.
 const ImportBatch = 32
@@ -93,8 +105,18 @@ func Import(ctx context.Context, root fsx.Root, adapters []adapter.Adapter, stor
 		path  string
 		id    string
 		mtime time.Time
+		stamp string // size and time, for the skip cache
 	}
 	var todos []todo
+	failed, err := readSkipCache(opt.SkipCache)
+	if err != nil {
+		return rep, err
+	}
+	stillFailed := map[string]string{}
+	pending, err := pendingLaunches(store, time.Now())
+	if err != nil {
+		return rep, err
+	}
 	byTool := map[string]int{}
 	for _, a := range adapters {
 		if opt.Tool != "" && a.Name != opt.Tool {
@@ -139,10 +161,15 @@ func Import(ctx context.Context, root fsx.Root, adapters []adapter.Adapter, stor
 			}
 			known[id] = true
 			t := todo{a: a, p: p, path: path, id: id}
-			if opt.Progress != nil {
+			if opt.Progress != nil || opt.SkipCache != "" {
 				if fi, err := os.Lstat(path); err == nil {
 					t.mtime = fi.ModTime()
+					t.stamp = fmt.Sprintf("%d %d", fi.Size(), fi.ModTime().UnixNano())
 				}
+			}
+			if t.stamp != "" && failed[path] == t.stamp {
+				stillFailed[path] = t.stamp // failed before, unchanged since
+				continue
 			}
 			todos = append(todos, t)
 			byTool[a.Name]++
@@ -165,7 +192,20 @@ func Import(ctx context.Context, root fsx.Root, adapters []adapter.Adapter, stor
 			c, err := importOne(t.a, t.p, t.path, t.id, opt)
 			if err != nil {
 				rep.Skipped = append(rep.Skipped, Skip{Path: t.path, Reason: err.Error()})
+				if t.stamp != "" {
+					stillFailed[t.path] = t.stamp
+				}
 				continue
+			}
+			if c.Cwd != "" {
+				// A launch in this directory may be waiting for this very
+				// transcript to bind its record (agents.startDiscovery):
+				// adopting it now would take the id from that record.
+				key := agents.DiscoverLockKey(c.Cwd)
+				if pending[c.Tool+"\x00"+key] || store.LockLive("discover", key) {
+					rep.Skipped = append(rep.Skipped, Skip{Path: t.path, Reason: "a launch in " + c.Cwd + " is not identified yet; a later import adopts it"})
+					continue
+				}
 			}
 			cands = append(cands, c)
 		}
@@ -184,7 +224,75 @@ func Import(ctx context.Context, root fsx.Root, adapters []adapter.Adapter, stor
 			opt.Progress(ImportProgress{Done: end, Total: len(todos), ByTool: byTool})
 		}
 	}
+	if opt.SkipCache != "" && !opt.DryRun && !maps.Equal(failed, stillFailed) {
+		if err := writeSkipCache(opt.SkipCache, stillFailed); err != nil {
+			return rep, err
+		}
+	}
 	return rep, nil
+}
+
+// pendingLaunches are the launches that may still be identified, by tool
+// and discover key of their cwd: records without a native id younger than
+// pendingFor.
+func pendingLaunches(store conv.Store, now time.Time) (map[string]bool, error) {
+	cs, err := store.List(conv.Filter{})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, c := range cs {
+		if c.NativeID != "" || c.Cwd == "" {
+			continue
+		}
+		if now.Sub(c.CreatedAt) < pendingFor {
+			out[c.Tool+"\x00"+agents.DiscoverLockKey(c.Cwd)] = true
+		}
+	}
+	return out, nil
+}
+
+// readSkipCache reads the skip cache at path (none: empty).
+func readSkipCache(path string) (map[string]string, error) {
+	m := map[string]string{}
+	if path == "" {
+		return m, nil
+	}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return m, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if json.Unmarshal(b, &m) != nil {
+		return map[string]string{}, nil // a broken cache is rebuilt
+	}
+	return m, nil
+}
+
+// writeSkipCache replaces the skip cache at path with m.
+func writeSkipCache(path string, m map[string]string) error {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".import-skips-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := tmp.Write(b); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // readHead parses the head of the transcript at path (a regular file, not

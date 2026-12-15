@@ -146,8 +146,8 @@ func newest(p HomeProject) (t time.Time) {
 	return t
 }
 
-// ImportingLine is the strip's part while an import runs: "importing 214
-// conversations… (claude 180 · codex 34)".
+// ImportingLine is the strip's part while an import runs: "importing
+// 64/214 conversations… (claude 180 · codex 34)" (recorded so far / all).
 func ImportingLine(p ImportProgress) string {
 	tools := make([]string, 0, len(p.ByTool))
 	for t := range p.ByTool {
@@ -158,7 +158,11 @@ func ImportingLine(p ImportProgress) string {
 	for _, t := range tools {
 		by = append(by, ui.SafeLine(t)+" "+itoa(p.ByTool[t]))
 	}
-	s := "importing " + itoa(p.Total) + " conversations…"
+	noun := "conversations…"
+	if p.Total == 1 {
+		noun = "conversation…"
+	}
+	s := "importing " + itoa(p.Done) + "/" + itoa(p.Total) + " " + noun
 	if len(by) > 1 {
 		s += " (" + strings.Join(by, " · ") + ")"
 	}
@@ -198,14 +202,13 @@ func ImplicitRepos(e Env, ws *Workspace) ([]HomeProject, error) {
 	if err != nil {
 		return nil, err
 	}
-	taken, shown := map[string]bool{}, map[string]bool{}
+	taken := map[string]bool{}
 	for _, p := range ws.Projects {
 		taken[p.ID] = true
-		shown[p.ID] = p.Status == workspace.StatusActive
 	}
 	free := cs[:0]
 	for _, c := range cs {
-		if !shown[c.Project] {
+		if shownProjectOf(ws.Projects, c) == "" {
 			free = append(free, c)
 		}
 	}
@@ -215,4 +218,38 @@ func ImplicitRepos(e Env, ws *Workspace) ([]HomeProject, error) {
 	}
 	ps, _ := implicitProjects(hcs, ImplicitRoots(e.Root, e.Dirs.Home, free), e.Dirs.Home, taken)
 	return ps, nil
+}
+
+// shownProjectOf is the project home lists conversation c under: its own
+// when that one is shown (active), else the active project whose root or
+// one of its dirs holds c's cwd (the deepest wins, a root over another
+// project's dir), so a promoted repository takes its conversations at
+// once; "" for none.
+func shownProjectOf(ps []workspace.Project, c conv.Conversation) string {
+	best, bestScore := "", -1
+	for _, p := range ps {
+		if p.Status != workspace.StatusActive {
+			continue
+		}
+		if p.ID == c.Project {
+			return p.ID
+		}
+		if c.Cwd == "" {
+			continue
+		}
+		for i, d := range p.Paths() {
+			rel, err := filepath.Rel(d, c.Cwd)
+			if d == "" || err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+				continue
+			}
+			score := 2 * len(filepath.Clean(d))
+			if i == 0 {
+				score++
+			}
+			if score > bestScore {
+				best, bestScore = p.ID, score
+			}
+		}
+	}
+	return best
 }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/view/run"
 	"github.com/mrqwer/cairn/internal/web"
@@ -147,6 +148,11 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 	trigger := make(chan bool, 1)
 	s, err := web.New(o, web.Deps{Source: view.NewSource(e), Dirs: dirs, Now: time.Now, Watcher: view.NewWatcher(e, time.Now),
 		Runner: run.NewRunner(bin, "web", "web", e.Socket, os.Environ()), Stderr: errOut, Tools: uiTools(e),
+		NoNotes: !moduleSet().On(modules.Notes),
+		Import: func(ctx context.Context, progress func(view.ImportProgress)) error {
+			_, err := autoImport(ctx, progress)
+			return err
+		},
 		RefreshUsage: func(force bool) {
 			select {
 			case trigger <- force:
@@ -186,10 +192,7 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 		}
 	}
 	go usageLoop(ctx, trigger)
-	go func() {
-		defer s.SetImport(nil)
-		_, _ = autoImport(ctx, func(p view.ImportProgress) { s.SetImport(&p) })
-	}()
+	s.MaybeImport()
 	return s.Serve(ctx, ln)
 }
 

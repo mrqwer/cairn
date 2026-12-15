@@ -165,7 +165,8 @@ func convRank(c HomeConv) int {
 // BuildHome is the home view of the workspace w and the tasks t (either
 // may be missing: its parts are then left out). Archived conversations
 // are left out; those without a project (or of a project not shown) go
-// to their implicit project (t.Roots), else to Unassigned.
+// to the shown project holding their cwd (shownProjectOf), else to their
+// implicit project (t.Roots), else to Unassigned.
 func BuildHome(w *WorkspaceData, t *TasksData) Home {
 	var h Home
 	if w == nil || w.WS == nil {
@@ -189,7 +190,8 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 				continue
 			}
 			_, _, bound := BindingOf(w.WS, c.ID)
-			convs[c.Project] = append(convs[c.Project], HomeConv{ID: c.ID, Label: t.Label(c), Tool: ui.SafeLine(c.Tool), Project: ui.SafeLine(c.Project),
+			project := shownProjectOf(w.WS.Projects, c)
+			convs[project] = append(convs[project], HomeConv{ID: c.ID, Label: t.Label(c), Tool: ui.SafeLine(c.Tool), Project: ui.SafeLine(project),
 				State: state, At: t.LastActive(c), Live: LiveState(state), Bound: bound, Accounts: t.AccountTools[c.Tool],
 				Title: t.Titles[c.ID].Title, Open: conv.Open(c), Important: conv.Important(c)})
 			switch state {
@@ -394,7 +396,7 @@ func StripLine(h *Home, in NowInputs, now time.Time) Now {
 	if d := in.Doctor; d != nil && d.Word != VerdictOK {
 		n.Parts = append(n.Parts, NowPart{Text: d.Text(), Screen: ScreenDoctor, Tone: VerdictTone(d.Word)})
 	}
-	if h != nil && h.Extras {
+	if h != nil && h.Extras && !in.NoNotes {
 		switch d := h.Daily; {
 		case d == nil || !d.Found:
 			n.Parts = append(n.Parts, NowPart{Text: NoDaily, Tone: ToneIdle})

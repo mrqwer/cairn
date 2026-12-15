@@ -180,6 +180,7 @@ func unixMs(t time.Time) int64 {
 // terminal UI's model) with every conversation.
 func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	s.MaybeImport()
 	sc, all, err := view.LoadHome(ctx, s.d.Source)
 	if ctx.Err() != nil {
 		return
@@ -207,7 +208,7 @@ func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
 	}
 	if h := sc.Home; h != nil {
 		s.mu.Lock()
-		in := view.NowInputs{Doctor: s.doctor, Import: s.importing}
+		in := view.NowInputs{Doctor: s.doctor, Import: s.importing, NoNotes: s.d.NoNotes}
 		s.mu.Unlock()
 		for _, p := range view.StripLine(h, in, s.d.Source.Now()).Parts {
 			st.Now = append(st.Now, uiTone{line(p.Text), tone(p.Tone)})

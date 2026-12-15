@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/view"
@@ -52,6 +53,14 @@ const unassignedKey = "\x00unassigned"
 
 // otherKey is the expand key of the other repos' group.
 const otherKey = "\x00other"
+
+// notesOn reports whether the notes (DevLog) module is on: off, home
+// says nothing of DevLog notes or dailies. nil Modules is every module.
+func (m *Model) notesOn() bool { return m.o.Modules == nil || m.o.Modules.On(modules.Notes) }
+
+// nested reports whether row p is an implicit project shown inside the
+// other repos' group (declared projects exist).
+func nested(h *view.Home, p int) bool { return len(h.Projects) > 0 && p >= len(h.Projects) }
 
 // homeRows are the declared projects, then the implicit ones.
 func homeRows(h *view.Home) []view.HomeProject {
@@ -681,6 +690,9 @@ func (m *Model) homeLine(h *view.Home, it homeItem, idW, noteW, w int) line {
 		return m.treeLine(seg{"▫ ", m.th.muted}, it.win.Key, view.WindowKind, word, st, "", w)
 	case itemConv:
 		g, tone := view.ConvGlyph(it.c.State)
+		if nested(h, it.p) {
+			return append(line{{"  ", term.Style{}}}, m.treeLine(seg{g + " ", m.tone(tone)}, markLabel(it.c), it.c.Tool, it.c.State, m.tone(tone), view.ShortAge(now.Sub(it.c.At)), w-2)...)
+		}
 		return m.treeLine(seg{g + " ", m.tone(tone)}, markLabel(it.c), it.c.Tool, it.c.State, m.tone(tone), view.ShortAge(now.Sub(it.c.At)), w)
 	case itemGroup:
 		mark := "▸ "
@@ -703,6 +715,9 @@ func (m *Model) homeLine(h *view.Home, it homeItem, idW, noteW, w int) line {
 	idSt, win := m.th.strong, seg{ui.Pad(itoa(hp.Live)+"/"+itoa(hp.Total), 5) + " ", m.windowsStyle(hp)}
 	if hp.Implicit { // no windows of its own: the glyph stands in the windows column
 		idSt, win = term.Style{}, seg{ui.Pad(view.ImplicitGlyph, 5) + " ", m.th.muted}
+	}
+	if nested(h, it.p) { // a repository inside the other repos' group
+		mark = "  " + mark
 	}
 	head := line{{mark, m.th.muted}, {ui.Pad(ui.Truncate(clean(hp.ID), idW), idW) + "  ", idSt}, win}
 	var right line
@@ -903,8 +918,15 @@ func (m *Model) previewLines(it homeItem, w int) []line {
 	if hp.Implicit {
 		out = append(out, line{label("root:"), {clean(hp.Root), term.Style{}}})
 		out = append(out, lastConv()...)
-		return append(out, line{{view.ImplicitHelp, m.th.muted}},
-			line{label("promote:"), {view.PromoteAction(hp.Root).Command(), m.th.muted}})
+		out = append(out, line{{view.ImplicitHelp, m.th.muted}})
+		for i, wl := range ui.Wrap(view.PromoteAction(hp.Root).Command(), max(w-10, 20)) {
+			k := label("promote:")
+			if i > 0 {
+				k.text = strings.Repeat(" ", ui.Width(k.text))
+			}
+			out = append(out, line{k, {wl, m.th.muted}})
+		}
+		return out
 	}
 	callout := func(name string, ts []string) {
 		for i, t := range ts {
@@ -921,7 +943,7 @@ func (m *Model) previewLines(it homeItem, w int) []line {
 		if len(n.Now) == 0 && len(n.Next) == 0 {
 			out = append(out, line{label("note:"), {"no Сейчас / Следующий шаг callouts", m.th.muted}})
 		}
-	} else if m.home().Extras {
+	} else if m.home().Extras && m.notesOn() {
 		out = append(out, line{label("note:"), {"none in the DevLog registry", m.th.muted}})
 	}
 	if g := hp.Git; g != nil {

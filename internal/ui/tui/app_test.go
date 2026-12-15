@@ -397,7 +397,7 @@ func TestAppAutoImport(t *testing.T) {
 		return nil
 	}
 	out, master, done := startApp(t, f, tui.Options{Modules: modules.All(), Import: imp}, nil)
-	out.waitFor(t, "the import line", "importing 214 conversations… (claude 180 · codex 34)")
+	out.waitFor(t, "the import line", "importing 32/214 conversations… (claude 180 · codex 34)")
 	close(step)
 	out.waitFor(t, "the imported conversation", "imported one")
 	_, _ = master.Write([]byte("q"))

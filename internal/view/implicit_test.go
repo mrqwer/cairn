@@ -10,6 +10,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/internal/workspace"
 )
 
 func TestImplicitRoot(t *testing.T) {
@@ -109,10 +110,10 @@ func TestImplicitRoots(t *testing.T) {
 
 func TestImportingLine(t *testing.T) {
 	p := view.ImportProgress{Done: 32, Total: 214, ByTool: map[string]int{"codex": 34, "claude": 180}}
-	if got, want := view.ImportingLine(p), "importing 214 conversations… (claude 180 · codex 34)"; got != want {
+	if got, want := view.ImportingLine(p), "importing 32/214 conversations… (claude 180 · codex 34)"; got != want {
 		t.Errorf("line %q, want %q", got, want)
 	}
-	if got := view.ImportingLine(view.ImportProgress{Total: 3, ByTool: map[string]int{"claude": 3}}); got != "importing 3 conversations…" {
+	if got := view.ImportingLine(view.ImportProgress{Total: 1, ByTool: map[string]int{"claude": 1}}); got != "importing 0/1 conversation…" {
 		t.Errorf("one tool: %q", got)
 	}
 	strip := view.StripLine(&view.Home{Waiting: 1}, view.NowInputs{Import: &p}, time.Time{}).String()
@@ -132,5 +133,48 @@ func TestPromoteAction(t *testing.T) {
 	}
 	if !view.Confirms(a) {
 		t.Error("promote runs without a confirm")
+	}
+}
+
+// TestHomePromoteTakesConversations: once a project file declares an
+// implicit repository's root (cairn project add, the promote action), its
+// project-less conversations sit under that project and the repository
+// leaves the implicit ones, with no record rewritten.
+func TestHomePromoteTakesConversations(t *testing.T) {
+	at := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	f := homeFake()
+	f.TasksData.Convs = append(f.TasksData.Convs,
+		conv.Conversation{ID: "01S1", Name: "flaky", Tool: "claude", Cwd: "/home/u/side/sub", LastActivityAt: at},
+		conv.Conversation{ID: "01B1", Name: "blog", Tool: "codex", Cwd: "/home/u/blog", LastActivityAt: at})
+	f.TasksData.Roots = map[string]string{"01S1": "/home/u/side", "01B1": "/home/u/blog"}
+	if h := view.BuildHome(&f.WS, &f.TasksData); len(h.Implicit) != 2 {
+		t.Fatalf("before: implicit %+v", h.Implicit)
+	}
+	f.WS.WS.Projects = append(f.WS.WS.Projects, workspace.Project{ID: "side", Root: "/home/u/side", Status: workspace.StatusActive})
+	h := view.BuildHome(&f.WS, &f.TasksData)
+	if len(h.Implicit) != 1 || h.Implicit[0].ID != "blog" {
+		t.Fatalf("after: implicit %+v", h.Implicit)
+	}
+	var side *view.HomeProject
+	for i := range h.Projects {
+		if h.Projects[i].ID == "side" {
+			side = &h.Projects[i]
+		}
+	}
+	if side == nil || len(side.Convs) != 1 || side.Convs[0].ID != "01S1" || side.Convs[0].Project != "side" {
+		t.Fatalf("side = %+v", side)
+	}
+}
+
+// TestStripLineNoNotes: with the notes module off the strip says nothing
+// of the DevLog daily.
+func TestStripLineNoNotes(t *testing.T) {
+	h := &view.Home{Extras: true}
+	if got := view.StripLine(h, view.NowInputs{NoNotes: true}, time.Time{}); len(got.Parts) != 0 {
+		t.Errorf("parts %q", got.String())
+	}
+	h.Daily = &view.Daily{Found: true, Done: 1, Total: 2}
+	if got := view.StripLine(h, view.NowInputs{NoNotes: true}, time.Time{}); len(got.Parts) != 0 {
+		t.Errorf("parts %q", got.String())
 	}
 }

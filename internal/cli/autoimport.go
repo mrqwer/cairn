@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -44,7 +45,7 @@ func autoImport(ctx context.Context, progress func(index.ImportProgress)) (index
 	if err != nil {
 		return index.ImportReport{}, err
 	}
-	opt := index.ImportOptions{Home: e.dirs.Home, Progress: func(p index.ImportProgress) {
+	opt := index.ImportOptions{Home: e.dirs.Home, SkipCache: filepath.Join(e.dirs.Cache, "agents", "import-skips.json"), Progress: func(p index.ImportProgress) {
 		if progress != nil {
 			progress(p)
 		}
@@ -75,7 +76,7 @@ func autoImported(w io.Writer, rep index.ImportReport) {
 	for _, t := range tools {
 		by = append(by, fmt.Sprintf("%s %d", ui.SafeLine(t), n[t]))
 	}
-	_, _ = fmt.Fprintf(w, "imported %d conversations (%s)\n", len(rep.Created), strings.Join(by, " · "))
+	_, _ = fmt.Fprintf(w, "imported %s (%s)\n", ui.Plural(len(rep.Created), "conversation", "conversations"), strings.Join(by, " · "))
 }
 
 // firstOpenImport auto-imports before agent ls lists when no conversation
@@ -109,7 +110,8 @@ func printImplicitRepos(w io.Writer, e view.Env, ws *wsState) {
 	}
 	_, _ = fmt.Fprintf(w, "%s with conversations (home lists them as %s rows):\n", ui.Plural(len(ps), "repository", "repositories"), view.ImplicitGlyph)
 	for _, p := range ps[:min(len(ps), implicitShown)] {
-		_, _ = fmt.Fprintf(w, "  %s %s  %s\n", view.ImplicitGlyph, ui.Pad(p.ID, 20), view.PromoteAction(p.Root).Command())
+		_, _ = fmt.Fprintf(w, "  %s %s  %s\n      %s\n", view.ImplicitGlyph, ui.SafeLine(p.ID), ui.Plural(len(p.Convs), "conversation", "conversations"),
+			view.PromoteAction(p.Root).Command())
 	}
 	if len(ps) > implicitShown {
 		_, _ = fmt.Fprintf(w, "  … %d more\n", len(ps)-implicitShown)

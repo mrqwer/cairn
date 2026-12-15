@@ -24,7 +24,7 @@ func TestAgentLsFirstOpenImports(t *testing.T) {
 	cfgBefore := projectText(t, dir)
 	evBefore := len(historyEvents(t))
 	out := mustRun(t, "", "agent", "ls")
-	if !strings.Contains(out, "imported 1 conversations (claude 1)") || !strings.Contains(out, "fix the login flow") {
+	if !strings.Contains(out, "imported 1 conversation (claude 1)") || !strings.Contains(out, "fix the login flow") {
 		t.Fatalf("first agent ls:\n%s", out)
 	}
 	if c := onlyConv(t, dir); c.Project != "demo" || c.NativeID != nativeUUID(1) {
@@ -64,15 +64,17 @@ func TestProjectLsListsImplicitRepos(t *testing.T) {
 	writeClaudeTranscript(t, dir, nativeUUID(1), filepath.Join(repo, "cmd"), findT0, "flaky test")
 	mustRun(t, "", "agent", "import")
 	out := mustRun(t, "", "project", "ls")
-	want := "~ side                  cairn project add side --root=" + repo + " --template=shell"
+	want := "  ~ side  1 conversation\n      cairn project add side --root=" + repo + " --template=shell\n"
 	if !strings.Contains(out, "no projects") || !strings.Contains(out, "1 repository with conversations") || !strings.Contains(out, want) {
 		t.Fatalf("project ls:\n%s\nwant %q", out, want)
 	}
 }
 
-// TestAutoImportTimeToValue (spec v3 acceptance #2): 300 transcripts over
-// 6 repositories; the first batch is recorded within 2 s, all within 10 s,
-// and every conversation lands in its repository's implicit project.
+// TestAutoImportTimeToValue (spec v3 acceptance #2): 300 realistic
+// transcripts (150 claude, 150 codex, long first prompts, 20 messages)
+// over 6 repositories, cwd at a repo root or below it. Home shows a
+// conversation within 2 s of the import's start and all of them within
+// 10 s; every one sits in its repository's implicit project.
 func TestAutoImportTimeToValue(t *testing.T) {
 	dir, _ := wsTestEnv(t)
 	var repos []string
@@ -83,25 +85,51 @@ func TestAutoImportTimeToValue(t *testing.T) {
 		}
 		repos = append(repos, r)
 	}
+	texts := []string{strings.Repeat("a long first prompt with pasted logs ", 900)} // ~32 KB
+	for i := range 19 {
+		texts = append(texts, fmt.Sprintf("message %d ", i)+strings.Repeat("words of a reply ", 250))
+	}
 	want := map[string]string{}
 	for i := 1; i <= 300; i++ {
 		r := repos[i%len(repos)]
-		writeClaudeTranscript(t, dir, nativeUUID(i), filepath.Join(r, "pkg", "x"), findT0.Add(time.Duration(i)*time.Minute), "prompt", "reply")
+		cwd := r
+		if i%3 == 0 {
+			cwd = filepath.Join(r, "internal", "pkg")
+		}
+		at := findT0.Add(time.Duration(i) * time.Minute)
+		if i%2 == 0 {
+			writeClaudeTranscript(t, dir, nativeUUID(i), cwd, at, texts...)
+		} else {
+			writeCodexRollout(t, dir, nativeUUID(i), cwd, at, texts...)
+		}
 		want[nativeUUID(i)] = r
+	}
+	src := view.NewSource(envFor(testDirs(t)))
+	homeConvs := func() int {
+		s, err := view.Load(context.Background(), src, view.ScreenHome, view.Params{})
+		if err != nil || s.Home == nil {
+			t.Fatalf("home: %v", err)
+		}
+		n := len(s.Home.Unassigned)
+		for _, p := range append(s.Home.Projects, s.Home.Implicit...) {
+			n += len(p.Convs)
+		}
+		return n
 	}
 	start := time.Now()
 	var first time.Duration
 	rep, err := autoImport(context.Background(), func(p index.ImportProgress) {
-		if first == 0 {
+		if first == 0 && homeConvs() > 0 {
 			first = time.Since(start)
 		}
 	})
-	total := time.Since(start)
-	if err != nil || len(rep.Created) != 300 {
-		t.Fatalf("import: %v, created %d", err, len(rep.Created))
+	if err != nil || len(rep.Created) != 300 || len(rep.Skipped) != 0 {
+		t.Fatalf("import: %v, created %d, skipped %+v", err, len(rep.Created), rep.Skipped)
 	}
-	if first > 2*time.Second || total > 10*time.Second {
-		t.Fatalf("first batch after %v, all after %v", first, total)
+	n := homeConvs()
+	total := time.Since(start)
+	if first == 0 || first > 2*time.Second || total > 10*time.Second || n != 300 {
+		t.Fatalf("home showed a conversation after %v, %d after %v", first, n, total)
 	}
 	cs, err := testStore(dir).List(conv.Filter{Archived: true})
 	if err != nil {
