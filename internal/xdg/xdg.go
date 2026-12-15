@@ -37,7 +37,7 @@ func Resolve(getenv func(string) string) (Dirs, error) {
 	}
 	runtime := filepath.Join(getenv("XDG_RUNTIME_DIR"), app)
 	if !filepath.IsAbs(getenv("XDG_RUNTIME_DIR")) {
-		runtime = filepath.Join(fallbackBase(getenv), app+"-"+strconv.Itoa(os.Getuid()))
+		runtime = filepath.Join(fallbackBase(getenv), app+"-"+strconv.Itoa(getuid()))
 		if err := privateDir(runtime); err != nil {
 			return Dirs{}, err
 		}
@@ -52,12 +52,21 @@ func Resolve(getenv func(string) string) (Dirs, error) {
 	}, nil
 }
 
-// fallbackBase is $TMPDIR when absolute, else /tmp.
+// Seams for tests: the user id and the base used without a usable $TMPDIR.
+var (
+	getuid  = os.Getuid
+	tmpBase = "/tmp"
+)
+
+// fallbackBase is $TMPDIR when it is an absolute, existing directory
+// (a stale one passed over ssh is not), else /tmp.
 func fallbackBase(getenv func(string) string) string {
 	if t := getenv("TMPDIR"); filepath.IsAbs(t) {
-		return t
+		if fi, err := os.Stat(t); err == nil && fi.IsDir() {
+			return t
+		}
 	}
-	return "/tmp"
+	return tmpBase
 }
 
 // privateDir makes dir a directory only this user can enter: created 0700
@@ -74,7 +83,7 @@ func privateDir(dir string) error {
 	if !fi.IsDir() {
 		return fmt.Errorf("xdg: runtime dir %s is not a directory (a symlink or a file); remove it or set XDG_RUNTIME_DIR", dir)
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != getuid() {
 		return fmt.Errorf("xdg: runtime dir %s belongs to another user; remove it or set XDG_RUNTIME_DIR", dir)
 	}
 	if fi.Mode().Perm() != 0o700 {

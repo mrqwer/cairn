@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/ui/tui"
 	"github.com/mrqwer/cairn/internal/view"
@@ -36,7 +37,7 @@ func perfOnly(t *testing.T) {
 // Source, and the frame is drawn at 120×40.
 func firstFrame(t *testing.T, src view.Source, id view.ScreenID) time.Duration {
 	start := time.Now()
-	m := tui.New(src, tui.Options{Start: id, Color: true})
+	m := tui.New(src, tui.Options{Modules: modules.All(), Start: id, Color: true})
 	loads := m.Init().Loads
 	for _, req := range loads {
 		s, err := m.Fetch(context.Background(), req, func(view.Screen) {})

@@ -36,9 +36,10 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
-	// Every module is on, as before modules existed; modules_test.go
-	// turns detection on where it tests it.
-	moduleSet = func() modules.Set { return nil }
+	// Every module is on, as before modules existed, and no stamp is
+	// written; modules_test.go turns both on where it tests them.
+	moduleSet = modules.All
+	stampBaseline = func() {}
 	// No test ever reaches a real tmux client (the owner's terminal).
 	handoffTmux = func(string) handoffClient { return &fakeHandoff{} }
 	// Agent probes must never run a real tool: only fake tools, which

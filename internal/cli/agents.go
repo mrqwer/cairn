@@ -733,7 +733,7 @@ func jumpToPane(cmd *cobra.Command, project, key string) error {
 func newAgentsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "agent",
-		Short: "AI agent conversations: list, start, open, name, move, mark, archive, clean",
+		Short: "AI agent conversations: list, start, open, name, move, archive",
 	}
 	cmd.AddCommand(newAgentsNewCmd(), newAgentsOpenCmd(), newAgentsLsCmd(), newAgentsNameCmd(), newAgentsShowCmd(),
 		newAgentsTagCmd(), newAgentsMoveCmd(), newAgentsMarkCmd(), newAgentsArchiveCmd(), newAgentsUnarchiveCmd(), newAgentsCleanCmd(), newAgentsRmCmd(), silent(newAgentsPaneCmd()), newAgentsDoctorCmd(),

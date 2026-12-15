@@ -296,7 +296,11 @@ func doctorResults(ctx context.Context, socket, scope string) ([]doctor.Result, 
 		return scope == area || (scope == "" && (module == "" || mods.On(module)))
 	}
 	var checks []doctor.Check
-	if in("host", modules.Host) {
+	if in("host", modules.Host) && goos != "linux" {
+		checks = append(checks, check{"host", "Host", func(context.Context) doctor.Result {
+			return doctor.Result{Status: doctor.Skip, Evidence: errHostLinuxOnly.Error()}
+		}})
+	} else if in("host", modules.Host) {
 		hc, err := hostChecks(ctx)
 		if err != nil {
 			return nil, err
@@ -358,7 +362,7 @@ func newDoctorCmd() *cobra.Command {
 	var asJSON, all bool
 	cmd := &cobra.Command{
 		Use:   "doctor [area]",
-		Short: "Show what is wrong (core checks, and modules that are on); --all: every check",
+		Short: "What is wrong (core checks, modules on); --all: every check",
 		Example: "  cairn doctor\n" +
 			"  cairn doctor agents\n" +
 			"  cairn doctor --all",

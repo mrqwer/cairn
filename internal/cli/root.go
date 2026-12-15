@@ -62,6 +62,11 @@ func NewRootCmd() *cobra.Command {
 		// main cancels the context on SIGINT/SIGTERM; a command that has
 		// not started yet does not start.
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			// Before anything is written: the one-time upgrade stamp.
+			stampBaseline()
+			if err := linuxOnly(cmd); err != nil {
+				return err
+			}
 			running.Store(cmd)
 			noteDeprecated(cmd)
 			return ctxOf(cmd).Err()
@@ -82,7 +87,7 @@ func NewRootCmd() *cobra.Command {
 	root.SetUsageTemplate("{{if .HasParent}}" + root.UsageTemplate() + "{{else}}" + rootUsage + "{{end}}" +
 		`{{with index .Annotations "` + annFooter + `"}}{{.}}
 {{end}}`)
-	root.PersistentFlags().String("socket", "", "tmux server socket name (tmux -L); default $CAIRN_TMUX_SOCKET, else tmux's default server")
+	root.PersistentFlags().String("socket", "", "tmux socket (-L); default $CAIRN_TMUX_SOCKET")
 	root.AddGroup(&cobra.Group{ID: "daily", Title: "Daily:"}, &cobra.Group{ID: "nouns", Title: "Nouns:"})
 	// The daily set (spec ux-v2 §6, owner's addendum): all the main help
 	// shows, in this order.

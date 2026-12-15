@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -81,9 +82,41 @@ func TestRuntimeFallbackRefusesSymlinkAndFile(t *testing.T) {
 	}
 }
 
+// withTmpBase points the no-$TMPDIR base at a temp dir.
+func withTmpBase(t *testing.T) string {
+	t.Helper()
+	dir, old := t.TempDir(), tmpBase
+	tmpBase = dir
+	t.Cleanup(func() { tmpBase = old })
+	return dir
+}
+
+// TestRuntimeFallbackDefaultTmp: no $TMPDIR, a relative one or one that
+// does not exist (stale, passed over ssh) all fall back to /tmp.
 func TestRuntimeFallbackDefaultTmp(t *testing.T) {
-	if got := fallbackBase(env(map[string]string{"TMPDIR": "rel"})); got != "/tmp" {
-		t.Fatalf("base %q, want /tmp", got)
+	base := withTmpBase(t)
+	for _, tmp := range []string{"", "rel", filepath.Join(base, "gone")} {
+		d, err := Resolve(env(map[string]string{"HOME": "/h", "TMPDIR": tmp}))
+		if err != nil || d.Runtime != filepath.Join(base, "cairn-"+strconv.Itoa(os.Getuid())) {
+			t.Fatalf("TMPDIR %q: %+v %v", tmp, d, err)
+		}
+	}
+}
+
+// TestRuntimeFallbackRefusesOtherUsersDir: a dir another user made in a
+// shared /tmp is never used.
+func TestRuntimeFallbackRefusesOtherUsersDir(t *testing.T) {
+	tmp := t.TempDir()
+	old := getuid
+	t.Cleanup(func() { getuid = old })
+	getuid = func() int { return os.Getuid() + 1 }
+	// The dir exists and is owned by the real uid: "another user" to the seam.
+	if err := os.Mkdir(filepath.Join(tmp, "cairn-"+strconv.Itoa(getuid())), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Resolve(env(map[string]string{"HOME": "/h", "TMPDIR": tmp}))
+	if err == nil || !strings.Contains(err.Error(), "another user") {
+		t.Fatalf("got %v", err)
 	}
 }
 

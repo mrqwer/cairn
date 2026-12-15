@@ -7,9 +7,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mrqwer/cairn/internal/doctor"
+	"github.com/mrqwer/cairn/internal/modules"
 )
 
 // realModules runs a test with module detection on (TestMain turns every
@@ -18,9 +20,9 @@ func realModules(t *testing.T) string {
 	t.Helper()
 	dir, _ := wsTestEnv(t)
 	stubWorkspaceEnv(t, &roRunner{version: "3.4"})
-	old, oldHost := moduleSet, hostChecks
-	t.Cleanup(func() { moduleSet, hostChecks = old, oldHost })
-	moduleSet = detectModules
+	old, oldHost, oldStamp := moduleSet, hostChecks, stampBaseline
+	t.Cleanup(func() { moduleSet, hostChecks, stampBaseline = old, oldHost, oldStamp })
+	moduleSet, stampBaseline = detectModules, writeBaseline
 	hostChecks = func(context.Context) ([]doctor.Check, error) {
 		return []doctor.Check{stubCheck{doctor.Result{ID: "host.x", Title: "HostCheck", Status: doctor.Warn}}}, nil
 	}
@@ -127,5 +129,138 @@ func TestHelpNamesNoModuleThatIsOff(t *testing.T) {
 	// Hidden from help, a module's command still runs.
 	if _, err := runDoctor(t, "system", "nvim", "--help"); err != nil {
 		t.Errorf("system nvim: %v", err)
+	}
+}
+
+func stamp(t *testing.T, dir string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "state/cairn", modules.BaselineFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// TestFreshHomeStaysFresh: the first command stamps a fresh home before it
+// writes, so the history and project it creates never turn modules on.
+func TestFreshHomeStaysFresh(t *testing.T) {
+	dir := realModules(t)
+	addProject(t, "api", dir)
+	if got := stamp(t, dir); got != `{"from":"fresh"}` {
+		t.Fatalf("stamp %s", got)
+	}
+	out, _ := runDoctor(t, "doctor", "--all")
+	if strings.Contains(out, "module") || strings.Contains(out, "HostCheck") {
+		t.Fatalf("fresh home after project add:\n%s", out)
+	}
+}
+
+// ownerHome is a home shaped like a v2 user's: history, a project file and
+// the DevLog registry, written by a binary that knew no stamp.
+func ownerHome(t *testing.T) string {
+	t.Helper()
+	dir := realModules(t)
+	stampBaseline = func() {}
+	addProject(t, "api", dir)
+	reg := filepath.Join(dir, "DevLog/99_System/system/project_registry.json")
+	if err := os.MkdirAll(filepath.Dir(reg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(reg, []byte(`{"projects":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stampBaseline = writeBaseline
+	return dir
+}
+
+// TestUpgradedHomeKeepsItsSurface: an owner-shaped v2 home gets the doctor
+// check set, system help and palette modules of before (spec v3 §13 #4),
+// with zero steps and no cairn.toml.
+func TestUpgradedHomeKeepsItsSurface(t *testing.T) {
+	dir := ownerHome(t)
+	checks := func() string {
+		var kept []string
+		for _, id := range doctorIDs(t) {
+			if !strings.HasPrefix(id, "module.") {
+				kept = append(kept, id)
+			}
+		}
+		return strings.Join(kept, " ")
+	}
+	kept := checks()
+	if got := stamp(t, dir); got != `{"from":"v2"}` {
+		t.Fatalf("stamp %s", got)
+	}
+	moduleSet = modules.All
+	if before := checks(); kept != before {
+		t.Fatalf("check set\n got %v\nwant %v", kept, before)
+	}
+	wantHelp, _ := runDoctor(t, "system", "--help")
+	moduleSet = detectModules
+	if help, _ := runDoctor(t, "system", "--help"); help != wantHelp {
+		t.Fatalf("system help\n got %s\nwant %s", help, wantHelp)
+	}
+	s := detectModules()
+	for _, n := range []string{modules.Host, modules.Hub, modules.Knowledge, modules.Notes, modules.Nvim} {
+		if !s.On(n) {
+			t.Errorf("palette/doctor module %s off: %+v", n, s)
+		}
+	}
+	if st := s[modules.Host]; st.How != "kept from v2" {
+		t.Errorf("host %+v", st)
+	}
+	out, _ := runDoctor(t, "doctor", "--all")
+	if !strings.Contains(out, "module host  on (kept from v2)") {
+		t.Errorf("--all:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "config/cairn/cairn.toml")); err == nil {
+		t.Error("cairn.toml written")
+	}
+}
+
+// TestBaselineStampRace: concurrent first runs leave exactly one whole stamp.
+func TestBaselineStampRace(t *testing.T) {
+	dir, _ := wsTestEnv(t)
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Add(1)
+		go func() { defer wg.Done(); writeBaseline() }()
+	}
+	wg.Wait()
+	if got := stamp(t, dir); got != `{"from":"fresh"}` {
+		t.Fatalf("stamp %q", got)
+	}
+	ents, _ := os.ReadDir(filepath.Join(dir, "state/cairn"))
+	if len(ents) != 1 {
+		t.Fatalf("leftovers %v", ents)
+	}
+}
+
+// TestHostIsLinuxOnly: off linux the host commands refuse and doctor host
+// says why (spec v3 §9.1).
+func TestHostIsLinuxOnly(t *testing.T) {
+	realModules(t)
+	old := goos
+	t.Cleanup(func() { goos = old })
+	goos = "darwin"
+	for _, args := range [][]string{{"host", "plan"}, {"wip", "ls"}} {
+		if _, err := runDoctor(t, args...); err == nil || !strings.Contains(err.Error(), "linux-only") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	out, err := runDoctor(t, "doctor", "host", "--all")
+	if err != nil || !strings.Contains(out, "linux-only") || strings.Contains(out, "HostCheck") {
+		t.Fatalf("doctor host: %v\n%s", err, out)
+	}
+}
+
+// TestMainHelpFits80Columns: the main help reads on an 80-column terminal.
+func TestMainHelpFits80Columns(t *testing.T) {
+	realModules(t)
+	out, _ := runDoctor(t, "--help")
+	for _, l := range strings.Split(out, "\n") {
+		if len(l) > 80 {
+			t.Errorf("%d columns: %q", len(l), l)
+		}
 	}
 }

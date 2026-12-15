@@ -7,8 +7,9 @@
 package modules
 
 import (
-	"fmt"
 	"path/filepath"
+	"runtime"
+	"slices"
 
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/plan"
@@ -28,30 +29,41 @@ const (
 // Names are the modules in display order.
 var Names = config.ModuleNames
 
-// State is one module's state: How is "set" ([modules]) or "detected".
+// State is one module's state: How is "set" ([modules]), "detected" or
+// "kept from v2" (an upgraded home, see Baseline).
 type State struct {
 	On  bool
 	How string
 }
 
-// Set is every module's state. A nil Set has every module on (callers
-// that never resolved modules, such as tests, show everything).
+// Set is every module's state; a missing (or nil) entry is off.
 type Set map[string]State
 
 // On reports whether module name is on.
-func (s Set) On(name string) bool { return s == nil || s[name].On }
+func (s Set) On(name string) bool { return s[name].On }
 
-// Lines are "module <name>: on (<how>)" for each module that is on, in
-// Names order (cairn doctor --all).
-func (s Set) Lines() []string {
-	var out []string
+// All is every module on (How "set"): for callers that must show
+// everything, such as tests of the full surface.
+func All() Set {
+	s := Set{}
 	for _, n := range Names {
-		if st := s[n]; st.On {
-			out = append(out, fmt.Sprintf("module %s: on (%s)", n, st.How))
-		}
+		s[n] = State{On: true, How: "set"}
 	}
-	return out
+	return s
 }
+
+// Baselines (the upgrade stamp, BaselineFile): a home that had cairn
+// state before modules existed keeps the modules v2 always showed.
+const (
+	BaselineV2    = "v2"
+	BaselineFresh = "fresh"
+	// BaselineFile is the stamp in the state dir, written once.
+	BaselineFile = "modules-baseline.json"
+)
+
+// keptFromV2 are the modules v2 showed unconditionally (notes keeps its
+// own signal, servers is new).
+var keptFromV2 = []string{Host, Hub, Knowledge, Nvim}
 
 // Probe is what detection reads: Exists answers for the user's paths,
 // SysExists (nil: Exists) for the system's; the rest come from the loaded
@@ -66,6 +78,10 @@ type Probe struct {
 	ProjectNote bool
 	// Registry is the DevLog project registry the home reads.
 	Registry string
+	// Baseline is BaselineV2 for a home upgraded from v2, else fresh.
+	Baseline string
+	// GOOS is the OS ("" runtime.GOOS): host is linux-only.
+	GOOS string
 }
 
 // Detect resolves every module from set ([modules]) and p.
@@ -94,11 +110,21 @@ func Detect(set map[string]bool, p Probe) Set {
 	}
 	s := Set{}
 	for _, n := range Names {
-		if v, ok := set[n]; ok {
+		switch v, ok := set[n]; {
+		case ok:
 			s[n] = State{On: v, How: "set"}
-		} else if found[n] {
+		case found[n]:
 			s[n] = State{On: true, How: "detected"}
+		case p.Baseline == BaselineV2 && slices.Contains(keptFromV2, n):
+			s[n] = State{On: true, How: "kept from v2"}
 		}
+	}
+	goos := p.GOOS
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if goos != "linux" {
+		delete(s, Host) // §9.1: host is linux-only
 	}
 	return s
 }

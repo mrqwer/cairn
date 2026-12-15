@@ -13,7 +13,7 @@ func probe(paths ...string) Probe {
 	for _, p := range paths {
 		have[p] = true
 	}
-	return Probe{Dirs: dirs, Exists: func(p string) bool { return have[p] }, Registry: "/h/DevLog/reg.json"}
+	return Probe{Dirs: dirs, Exists: func(p string) bool { return have[p] }, Registry: "/h/DevLog/reg.json", GOOS: "linux"}
 }
 
 func TestFreshHomeHasNoModule(t *testing.T) {
@@ -22,9 +22,6 @@ func TestFreshHomeHasNoModule(t *testing.T) {
 		if s.On(n) {
 			t.Errorf("%s on in a fresh home", n)
 		}
-	}
-	if len(s.Lines()) != 0 {
-		t.Errorf("lines %v", s.Lines())
 	}
 }
 
@@ -61,14 +58,40 @@ func TestSettingWins(t *testing.T) {
 	if s.On(Host) || !s.On(Servers) || s[Servers].How != "set" || s[Host].How != "set" {
 		t.Fatalf("%+v", s)
 	}
-	if got := s.Lines(); len(got) != 1 || got[0] != "module servers: on (set)" {
-		t.Fatalf("lines %q", got)
+}
+
+func TestNilSetIsAllOff(t *testing.T) {
+	var s Set
+	if s.On(Host) || !All().On(Servers) {
+		t.Fatal("nil must be all off, All all on")
 	}
 }
 
-func TestAllOn(t *testing.T) {
-	var s Set
-	if !s.On(Host) {
-		t.Fatal("a nil set shows every module")
+// TestBaselineV2KeepsWhatV2Showed: an upgraded home keeps host, hub,
+// knowledge and nvim with zero steps; [modules] still wins; a fresh one
+// does not.
+func TestBaselineV2KeepsWhatV2Showed(t *testing.T) {
+	p := probe()
+	p.Baseline = BaselineV2
+	s := Detect(map[string]bool{"nvim": false}, p)
+	for _, n := range []string{Host, Hub, Knowledge} {
+		if st := s[n]; !st.On || st.How != "kept from v2" {
+			t.Errorf("%s: %+v", n, st)
+		}
+	}
+	if s.On(Nvim) || s.On(Notes) || s.On(Servers) {
+		t.Errorf("%+v", s)
+	}
+	p.Baseline = BaselineFresh
+	if s := Detect(nil, p); len(s) != 0 {
+		t.Errorf("fresh: %+v", s)
+	}
+}
+
+func TestHostIsLinuxOnly(t *testing.T) {
+	p := probe("/etc/cairn")
+	p.GOOS = "darwin"
+	if Detect(map[string]bool{"host": true}, p).On(Host) {
+		t.Fatal("host on darwin")
 	}
 }

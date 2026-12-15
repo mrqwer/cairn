@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/knowledge"
+	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/ui/term"
@@ -586,7 +587,7 @@ func TestLogRingBounded(t *testing.T) {
 
 func TestStartAtOnlyBeforeKeys(t *testing.T) {
 	c := &clock{t: t0}
-	m := tui.New(dataFake(), tui.Options{Now: c.now})
+	m := tui.New(dataFake(), tui.Options{Modules: modules.All(), Now: c.now})
 	e := m.Init()
 	if len(e.Loads) != 1 || e.Loads[0].Screen != view.ScreenHome {
 		t.Fatalf("init %+v", e.Loads)
@@ -605,11 +606,11 @@ func TestStartAtOnlyBeforeKeys(t *testing.T) {
 }
 
 func TestServerNamedInHeader(t *testing.T) {
-	m := tui.New(dataFake(), tui.Options{Start: view.ScreenHost, Server: "work", Now: func() time.Time { return t0 }})
+	m := tui.New(dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenHost, Server: "work", Now: func() time.Time { return t0 }})
 	if l := lines(frame(m, 120, 40))[0]; !strings.Contains(l, "· server work") {
 		t.Fatalf("nav %q", l)
 	}
-	m = tui.New(dataFake(), tui.Options{Start: view.ScreenHost, Now: func() time.Time { return t0 }})
+	m = tui.New(dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenHost, Now: func() time.Time { return t0 }})
 	if l := lines(frame(m, 120, 40))[0]; strings.Contains(l, "server") {
 		t.Fatalf("nav %q", l)
 	}
@@ -713,7 +714,7 @@ func TestRefreshSkipsOnDemandLoads(t *testing.T) {
 
 func TestProjectOptionOpensDetail(t *testing.T) {
 	c := &clock{t: t0}
-	m := tui.New(dataFake(), tui.Options{Start: view.ScreenWorkspaces, Project: "api", Now: c.now})
+	m := tui.New(dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenWorkspaces, Project: "api", Now: c.now})
 	e := m.Init()
 	if len(e.Loads) != 1 || e.Loads[0].Params.ID != "api" {
 		t.Fatalf("init %+v", e.Loads)

@@ -1,13 +1,83 @@
 package cli
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 
+	"github.com/spf13/cobra"
+
+	"github.com/mrqwer/cairn/internal/agents/account"
 	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
+
+// goos is the OS (a seam): the host module is linux-only (spec v3 §9.1).
+var goos = runtime.GOOS
+
+// errHostLinuxOnly refuses a host command off linux.
+var errHostLinuxOnly = errors.New("the host module (sleep, disk, backups, WIP) is linux-only")
+
+// linuxOnly refuses cmd when it belongs to the host module and this is not
+// linux.
+func linuxOnly(cmd *cobra.Command) error {
+	for c := cmd; c != nil; c = c.Parent() {
+		if c.Annotations[annModule] == modules.Host && goos != "linux" {
+			return errHostLinuxOnly
+		}
+	}
+	return nil
+}
+
+// stampBaseline writes the upgrade stamp (modules.BaselineFile) once; root
+// PersistentPreRunE runs it before any command writes. A seam: tests that
+// run with the real environment must not write there.
+var stampBaseline = writeBaseline
+
+// writeBaseline creates the stamp when it is missing: "v2" when cairn state
+// from before modules exists (history, a project file, the accounts
+// registry), else "fresh". It is created exclusively and atomically, so a
+// race or a crash leaves no stamp or a whole one; any error is ignored
+// (the next run tries again, and baseline reads the same signals).
+func writeBaseline() {
+	dirs, err := stateDirs()
+	if err != nil || wsRoot.Exists(filepath.Join(dirs.State, modules.BaselineFile)) {
+		return
+	}
+	b, _ := json.Marshal(struct {
+		From string `json:"from"`
+	}{earlierState(dirs)})
+	if err := os.MkdirAll(dirs.State, 0o700); err != nil {
+		return
+	}
+	_ = wsRoot.CreateExclusiveBeneath(dirs.State, modules.BaselineFile, append(b, '\n'), 0o600)
+}
+
+// earlierState is the baseline the current files imply.
+func earlierState(dirs xdg.Dirs) string {
+	projects, _ := filepath.Glob(filepath.Join(dirs.Config, "projects", "*.toml"))
+	if len(projects) > 0 || wsRoot.Exists(filepath.Join(dirs.State, "history.jsonl")) ||
+		wsRoot.Exists(account.RegistryPath(dirs)) {
+		return modules.BaselineV2
+	}
+	return modules.BaselineFresh
+}
+
+// baseline is the stamp's value; without a readable stamp, what the files
+// imply now.
+func baseline(dirs xdg.Dirs) string {
+	var v struct {
+		From string `json:"from"`
+	}
+	if b, err := os.ReadFile(filepath.Join(dirs.State, modules.BaselineFile)); err == nil && json.Unmarshal(b, &v) == nil && v.From != "" {
+		return v.From
+	}
+	return earlierState(dirs)
+}
 
 // moduleSet resolves the optional modules (spec v3 §4.2) for what doctor
 // runs and what help and the palette list. It is read lazily, only by
@@ -34,6 +104,6 @@ func detectModules() modules.Set {
 	}
 	return modules.Detect(set, modules.Probe{
 		Dirs: dirs, Exists: wsRoot.Exists, SysExists: sysRoot.Exists,
-		KnowledgeRoot: kroot, ProjectNote: note, Registry: e.RegistryPath(),
+		KnowledgeRoot: kroot, ProjectNote: note, Registry: e.RegistryPath(), Baseline: baseline(dirs), GOOS: goos,
 	})
 }

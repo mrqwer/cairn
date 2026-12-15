@@ -473,7 +473,7 @@ func newWsOpenCmd() *cobra.Command {
 	var note bool
 	cmd := &cobra.Command{
 		Use:   "open [project] [--note]",
-		Short: "Start a project if needed and switch to (or attach) its session; no project: pick one",
+		Short: "Start a project if needed and switch to its session; none: pick",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if note {
