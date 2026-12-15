@@ -1,0 +1,25 @@
+{
+  "id": "01JW00000000000000000000W1",
+  "tool": "claude",
+  "call": "Bash",
+  "summary": "rm -rf build",
+  "command": "rm -rf build · Remove the build directory",
+  "option": "Yes",
+  "fp": "461b496851275387",
+  "approve": [
+    "cairn",
+    "agent",
+    "approve",
+    "01JW00000000000000000000W1",
+    "--prompt",
+    "461b496851275387"
+  ],
+  "deny": [
+    "cairn",
+    "agent",
+    "deny",
+    "01JW00000000000000000000W1",
+    "--prompt",
+    "461b496851275387"
+  ]
+}

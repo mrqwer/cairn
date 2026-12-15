@@ -219,6 +219,7 @@ func (a Adapter) Validate() []FieldError {
 		add("capabilities.hooks", fmt.Sprintf("must be none, settings-file or config-override, got %q", c.Hooks))
 	}
 	errs = append(errs, a.validateHooks()...)
+	errs = append(errs, a.validateApproval()...)
 	switch c.Discovery {
 	case "none", "dir-diff", "list", "state-file":
 	case "":

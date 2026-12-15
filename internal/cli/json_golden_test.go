@@ -286,6 +286,8 @@ func jsonCases() []jsonCase {
 			}
 			writeFile(t, file, string(b))
 		}},
+		{name: "agent_approve", args: []string{"agent", "approve", jsonConvWaiting, "--json"}, setup: permissionPrompt},
+		{name: "agent_deny", args: []string{"agent", "deny", jsonConvWaiting, "--json"}, setup: permissionPrompt},
 		{name: "agent_ls_archived", args: []string{"agent", "ls", "--archived", "--json"}},
 		{name: "agent_find", args: []string{"agent", "find", "login", "--archived", "--json"}},
 		{name: "agent_import", args: []string{"agent", "import", "--dry-run", "--json"}},

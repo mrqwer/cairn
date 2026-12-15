@@ -58,11 +58,36 @@ format = "claude-settings@1"
 
 [hooks.events]
 SessionStart = "ready"
+# PreToolUse keeps the tool name and command as the pending tool; a
+# following permission notification makes it what cairn agent approve
+# checks the screen against.
+PreToolUse = "tool"
 UserPromptSubmit = "working"
 PostToolUse = "working"
 Notification = "waiting"
 Stop = "idle"
 SessionEnd = "stopped"
+
+# How cairn agent approve|deny|send read the pane (spec §8.1). The pane's
+# last lines are captured (box borders and indentation stripped) and read
+# from the bottom up: footer lines, the numbered options, the question,
+# then up to the nearest header; between header and question is the
+# command, which must hold no option or question line. The fingerprint is
+# the hash of header..options and the pending call. Approve presses option
+# 1 only when its label is a one-time yes ("2. Yes, and don't ask again"
+# is never pressed, and no table can name it); deny presses Escape. No
+# Enter after "1": the digit chooses at once, and a stray Enter could
+# answer the next prompt. Each regex matches one whole line.
+[approval]
+prompt_regex = 'Bash command|Edit file|Create file|Write file|Update file|Fetch|Tool use'
+question_regex = 'Do you want to [^?]*\?'
+footer_regex = ['Esc to cancel(?: · .*)?', 'Tab to add additional instructions']
+approve = true
+approve_keys = ["1"]
+approve_option = '^Yes$'
+deny_keys = ["Escape"]
+# The input line of the prompt box: ">" alone or followed by text.
+input_prompt = '(?m)^>(?: [^\n]*)?$'
 
 # Several logged-in accounts (cairn accounts): an account is a directory
 # passed in CLAUDE_CONFIG_DIR holding the private entries and a link to every

@@ -47,7 +47,7 @@ func restoreAction(id string) Action {
 // undoable reports an event undo can be offered for: not undone, and not
 // itself an undo or a restore (as a bare cairn undo judges).
 func undoable(e HistoryEvent) bool {
-	return !e.Undone && e.Kind != history.KindUndo && e.Kind != history.KindRestore
+	return !e.Undone && e.Kind != history.KindUndo && e.Kind != history.KindRestore && !history.RecordOnly(e.Kind)
 }
 
 // eventActions are the keys of event e; regrants nil means they could not
@@ -56,6 +56,9 @@ func eventActions(e HistoryEvent, regrants map[string][]string) []Action {
 	var out []Action
 	if undoable(e) {
 		out = append(out, undoAction(e.ID, regrants[e.ID], regrants == nil))
+	}
+	if history.RecordOnly(e.Kind) {
+		return out
 	}
 	return append(out, restoreAction(e.ID))
 }

@@ -28,8 +28,10 @@ rec="$XDG_STATE_HOME/cairn/agents/conversations.jsonl"
 c=$(cmd_for UserPromptSubmit)
 echo '{"prompt":"fix it"}' | sh -c "$c"
 tail -n 1 "$rec" > "$OUT/working.json"
+c=$(cmd_for PreToolUse)
+echo '{"tool_name":"Bash","tool_input":{"command":"rm -rf build","description":"Remove it"}}' | sh -c "$c"
 c=$(cmd_for Notification)
-echo '{"message":"needs your permission to use Bash"}' | sh -c "$c"
+echo '{"message":"Claude needs your permission to use Bash","notification_type":"permission_prompt"}' | sh -c "$c"
 tail -n 1 "$rec" > "$OUT/waiting.json"
 `
 
@@ -66,6 +68,7 @@ format = "claude-settings@1"
 
 [hooks.events]
 UserPromptSubmit = "working"
+PreToolUse = "tool"
 Notification = "waiting"
 `
 	p := filepath.Join(dir, "config/cairn/tools/hooky.toml")
@@ -98,7 +101,8 @@ Notification = "waiting"
 		t.Fatalf("after UserPromptSubmit: %+v", w)
 	}
 	wt := read("waiting.json")
-	if wt.State != conv.StateWaiting || wt.StateSource != conv.SourceHook || wt.WaitingReason != "needs your permission to use Bash" {
+	if wt.State != conv.StateWaiting || wt.StateSource != conv.SourceHook || wt.WaitingReason != "Claude needs your permission to use Bash" ||
+		wt.WaitingFor != conv.WaitingPermission || wt.PendingTool == nil || wt.PendingTool.Tool != "Bash" || wt.PendingTool.Summary != "rm -rf build" {
 		t.Fatalf("after Notification: %+v", wt)
 	}
 	hookFile := filepath.Join(dir, "state/cairn/agents/hooks", c.ID+".json")
