@@ -106,7 +106,7 @@ func newConfigLsCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&project, "project", "", "also the project's own items (a project id or a directory)")
+	cmd.Flags().StringVar(&project, "project", "", "add a project's own items (an id or a directory)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
 	return cmd
 }

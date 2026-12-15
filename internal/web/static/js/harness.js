@@ -52,7 +52,11 @@ function openFile(r) {
 // commands that failed.
 function hookFacts() {
   const errs = ((H && H.errors) || []).map((e) => tip(h('span', { class: 'crit' }, icon('alert', 'sm'), 'cannot read'), e));
-  return [...errs, ...((H && H.hooks) || []).map((x) => tip(h('span', { class: 'pill ' + ({ installed: 'ok', outdated: 'warn', broken: 'crit' }[x.state] || 'quiet idle') }, icon('bell', 'sm'), x.tool + '@' + x.accounts.join(',') + ' · ' + x.state), x.target + (x.detail ? ' — ' + x.detail : '')))];
+  const mark = { installed: ['✓', 'ok'], outdated: ['≠', 'warn'], broken: ['⚠', 'crit'] };
+  const short = (as) => (as.length > 2 ? as.slice(0, 2).join(',') + ' +' + (as.length - 2) : as.join(','));
+  // Short on purpose (the header must not wrap): the state and why are in the tooltip.
+  return [...errs, ...((H && H.hooks) || []).map((x) => { const [m, tone] = mark[x.state] || ['✗', 'faint'];
+    return tip(h('span', {}, icon('bell', 'sm'), x.tool + ' ' + short(x.accounts) + ' ', h('b', { class: tone }, m)), 'cairn hooks ' + x.tool + '@' + x.accounts.join(',') + ': ' + x.state + ' — ' + x.target + (x.detail ? ' — ' + x.detail : '')); })];
 }
 function memoryPanel() {
   const m = H && H.memory;

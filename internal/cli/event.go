@@ -111,8 +111,8 @@ func newEventCmd() *cobra.Command {
 	f.StringVar(&reason, "reason", "", "why the conversation waits")
 	f.StringVar(&nativeID, "native-id", "", "the tool's own id of the conversation (fills an unknown one)")
 	f.BoolVar(&stdinJSON, "stdin-json", false, "read the hook's JSON input (message, session_id) from stdin")
-	f.BoolVar(&fromHook, "from-hook", false, "run by a hook of the tool's own settings (agent hooks install): key by its session id, record an unknown conversation")
-	f.StringVar(&tool, "tool", "", "with --from-hook: the tool whose hook runs (claude reads stdin, codex its last argument)")
+	f.BoolVar(&fromHook, "from-hook", false, "run by an installed hook: key by session id")
+	f.StringVar(&tool, "tool", "", "with --from-hook: claude or codex")
 	return cmd
 }
 

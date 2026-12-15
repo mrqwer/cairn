@@ -14,7 +14,7 @@ const Mask = "[redacted]"
 
 // RedactorVersion changes whenever the rules below change, so index
 // entries written under older rules are redacted again.
-const RedactorVersion = "4"
+const RedactorVersion = "5"
 
 // Secret patterns. Order matters: whole blocks first, then credentials in
 // URLs and command lines, prefixed tokens, assignments, and last anything
@@ -74,9 +74,10 @@ var (
 
 // kvTail is the closing quote of a (possibly escaped) JSON key, the
 // separator ('=', ':' or blanks) and the value: already masked, quoted,
-// escaped-quoted or bare; a bare value never starts with { or [: an
-// object or a list (JSON structure, "SessionEnd": [) is not a secret.
-const kvTail = `(\\?["']?)([ \t]*[:=][ \t]*|[ \t]+)(\[redacted\]|\\"(?:[^"\\\n]|\\[^"\n])*\\"|"[^"\n]*"|'[^'\n]*'|[^\s"',;}\]\\{\[][^\s"',;}\]\\]*)`
+// escaped-quoted, a one-line object, an opener and the quoted string after
+// it ("password": ["x"]), or bare. maskKV keeps a bare run of openers
+// that is only structure (see structural).
+const kvTail = `(\\?["']?)([ \t]*[:=][ \t]*|[ \t]+)(\[redacted\]|\\"(?:[^"\\\n]|\\[^"\n])*\\"|"[^"\n]*"|'[^'\n]*'|\{[^{}\n]*\}|[\[{][ \t]*(?:"[^"\n]*"|'[^'\n]*')|[^\s"',;}\]\\]+)`
 
 // Redact masks secrets in s and keeps the names around them:
 //   - private key blocks, URL credentials (to the last '@'), bearer, basic
@@ -312,6 +313,9 @@ func credentialLikeIn(line string) bool {
 // maskKV decides whether the value of a secret-sounding key is masked;
 // rest is the text after the value.
 func maskKV(key, sep, val, rest string) bool {
+	if structural(val, rest) {
+		return false
+	}
 	v := unquote(val)
 	if v == "" || v == Mask {
 		return false
@@ -341,6 +345,21 @@ func maskKV(key, sep, val, rest string) bool {
 		}
 		return class == keyStrong || credentialLike(v)
 	}
+}
+
+// structural reports whether a bare value is only JSON structure, kept so
+// a diff of a settings file stays readable: one opener ([ or {) ending its
+// line ("SessionEnd": [), or a run of openers followed by a quote
+// ("SessionEnd":[{"hooks"). Anything else after an opener is masked.
+func structural(val, rest string) bool {
+	if val == "" || strings.Trim(val, "[{") != "" {
+		return false
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	if strings.TrimRight(line, " \t\r") == "" {
+		return true
+	}
+	return len(val) >= 2 && strings.HasPrefix(rest, `"`)
 }
 
 // errorChain reports whether a value after ':' is a word of error prose
