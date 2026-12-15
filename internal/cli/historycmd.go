@@ -210,6 +210,9 @@ func newUndoCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				if d := view.DamagedStop(all); d != "" {
+					return fmt.Errorf("the next event to undo is damaged event %s, so nothing was undone; fix: cairn history lists the events, undo an older one by id: cairn undo <id>", d)
+				}
 				if id = view.LatestUndoable(all); id == "" {
 					_, _ = fmt.Fprintln(out, "nothing to undo")
 					return nil

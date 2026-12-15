@@ -53,16 +53,35 @@ type HistoryFileJSON struct {
 // first): the newest event that is neither an undo nor a restore and is not
 // undone; "" when there is none.
 func LatestUndoable(evs []history.Event) string {
+	id, damaged := latestUndoable(evs)
+	if damaged {
+		return ""
+	}
+	return id
+}
+
+// DamagedStop is the id of the damaged event a bare undo stops at ("" when
+// none stops it).
+func DamagedStop(evs []history.Event) string {
+	if id, damaged := latestUndoable(evs); damaged {
+		return id
+	}
+	return ""
+}
+
+// latestUndoable is the newest event a bare undo would undo, or the damaged
+// event it stops at first (damaged true): never past one to an older event.
+func latestUndoable(evs []history.Event) (string, bool) {
 	undone := history.UndoneIDs(evs)
 	for _, e := range evs {
 		if e.Kind == history.KindDamaged {
-			return "" // never past a damaged event to an older one
+			return e.ID, true
 		}
 		if e.Kind != history.KindUndo && e.Kind != history.KindRestore && !history.RecordOnly(e.Kind) && !undone[e.ID] {
-			return e.ID
+			return e.ID, false
 		}
 	}
-	return ""
+	return "", false
 }
 
 // historyEvent is e as listed, every string Safe.

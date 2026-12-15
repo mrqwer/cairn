@@ -303,6 +303,10 @@ func TestFaultCorruptFiles(t *testing.T) {
 	if b, _ := os.ReadFile(e.stateFile("history.damaged.jsonl")); !strings.Contains(string(b), "GARBAGE") {
 		t.Fatalf("damaged history lines not kept: %q", b)
 	}
+	// A bare undo undoes the newest change; the next one stops at the
+	// damaged event and names the way past it.
+	e.works(0, "undo")
+	e.fails([]string{"undo"}, "the next event to undo is damaged event 000009", "cairn undo <id>")
 
 	// Cairn's own files turned into directories: one clear line each,
 	// and doctor's directories row names them.
@@ -737,4 +741,34 @@ func TestFaultDamagedStampKeepsTheDefaultServer(t *testing.T) {
 		})
 	}
 	assertDefaultUntouched(t, before, hadDefault)
+}
+
+// TestFaultRepairedHistoryLeavesDoctorAsBefore: once the damaged history
+// lines are moved aside and their kept file deleted, the damaged events
+// left behind add no doctor row: the check set is a healthy home's.
+func TestFaultRepairedHistoryLeavesDoctorAsBefore(t *testing.T) {
+	e := faultEnv(t, fakeBin)
+	e.works(0, "project", "add", "demo", "--root", e.root)
+	ids := func() string {
+		out, _ := e.run("doctor", "--json")
+		var keep []string
+		for _, m := range regexp.MustCompile(`"id": "([^"]+)"`).FindAllStringSubmatch(out, -1) {
+			keep = append(keep, m[1])
+		}
+		return strings.Join(keep, " ")
+	}
+	want := ids()
+	hist := e.stateFile("history.jsonl")
+	b, _ := os.ReadFile(hist)
+	writeFile(t, hist, string(b)+"{\"id\":\"000001\",\"kind\":\"proj\n", 0o600)
+	contains(t, e.works(2, "doctor"), "History", "1 unreadable line(s)")
+	e.works(0, "project", "add", "other", "--root", e.root)
+	contains(t, e.works(2, "doctor"), "History", "unreadable lines kept in", "delete "+e.stateFile("history.damaged.jsonl"))
+	if err := os.Remove(e.stateFile("history.damaged.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(); got != want {
+		t.Fatalf("doctor checks after the repair:\n got %s\nwant %s", got, want)
+	}
+	contains(t, e.works(0, "history"), "damaged", "had id 000001")
 }

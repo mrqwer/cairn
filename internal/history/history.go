@@ -311,88 +311,108 @@ func (s Store) Damaged() (Damage, error) {
 	return d, err
 }
 
-// repairLocked moves unreadable lines to DamagedPath (appended, fsynced
-// first) and rewrites the file with a damaged event in place of each, so
-// no id is reused and a bare undo stops there. Caller holds the flock; the
-// file is replaced, so the caller must lock again (lock checks the inode).
-// It reports whether it rewrote the file.
-func (s Store) repairLocked() (bool, error) {
-	var out, bad bytes.Buffer
-	damaged := 0
-	err := s.scanAll(func(n int, _ header, line []byte, ok bool) {
-		if ok {
-			out.Write(line)
-			if !bytes.HasSuffix(line, []byte("\n")) {
-				out.WriteByte('\n')
-			}
-			return
-		}
-		damaged++
-		bad.Write(bytes.TrimRight(line, "\n"))
-		bad.WriteByte('\n')
-		id := fmt.Sprintf("damaged-%d", n)
-		if m := idRe.FindSubmatch(line); m != nil {
-			id = string(m[1])
-		}
-		b, _ := json.Marshal(Event{ID: id, TS: time.Now().UTC().Truncate(time.Second), Kind: KindDamaged,
-			Summary: fmt.Sprintf("unreadable line %d, kept in %s", n, filepath.Base(s.DamagedPath()))})
-		out.Write(append(b, '\n'))
-	})
-	if err != nil || damaged == 0 {
-		return false, err
+// prepareLocked reads the file once under the flock. It returns the next id
+// (max numeric id of every event, a damaged line's readable id included,
+// +1, so no id is ever reused) and moves unreadable lines to DamagedPath
+// (appended, fsynced first), rewriting the file with a damaged event in
+// place of each so a bare undo stops there. A damaged event keeps the
+// line's readable id unless a readable event or another damaged line has it
+// too; then it gets a fresh id and its summary names the original. On
+// repair the file is replaced, so the caller must lock again (lock checks
+// the inode). A failed repair comes back as repairErr with next still
+// valid: the caller appends anyway and the next write tries again.
+func (s Store) prepareLocked() (next string, repaired bool, repairErr, err error) {
+	type damagedLine struct {
+		at, n int // index in lines, line number
+		id    string
 	}
-	kf, err := os.OpenFile(s.Root.Path(s.DamagedPath()), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
-	if err != nil {
-		return false, err
-	}
-	if _, err := kf.Write(bad.Bytes()); err != nil {
-		_ = kf.Close()
-		return false, err
-	}
-	if err := kf.Sync(); err != nil {
-		_ = kf.Close()
-		return false, err
-	}
-	if err := kf.Close(); err != nil {
-		return false, err
-	}
-	return true, s.Root.WriteAtomic(s.Path, out.Bytes(), 0o600)
-}
-
-// nextID is max(numeric ID of every event)+1, so a deleted or corrupt
-// line never causes a duplicate: a damaged line's id still readable counts.
-func (s Store) nextID() (string, error) {
+	var lines [][]byte
+	var bad []damagedLine
+	used := map[string]int{}
 	maxID := 0
-	err := s.scanAll(func(_ int, h header, line []byte, ok bool) {
+	err = s.scanAll(func(n int, h header, line []byte, ok bool) {
 		id := h.ID
 		if !ok {
+			id = ""
 			if m := idRe.FindSubmatch(line); m != nil {
 				id = string(m[1])
 			}
+			bad = append(bad, damagedLine{at: len(lines), n: n, id: id})
 		}
-		if n, err := strconv.Atoi(id); err == nil && n > maxID {
-			maxID = n
+		if id != "" {
+			used[id]++
 		}
+		if v, err := strconv.Atoi(id); err == nil && v > maxID {
+			maxID = v
+		}
+		lines = append(lines, bytes.TrimRight(line, "\n"))
 	})
-	return fmt.Sprintf("%06d", maxID+1), err
+	next = fmt.Sprintf("%06d", maxID+1)
+	if err != nil || len(bad) == 0 {
+		return next, false, nil, err
+	}
+	var kept bytes.Buffer
+	fresh := maxID
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, d := range bad {
+		kept.Write(lines[d.at])
+		kept.WriteByte('\n')
+		sum := fmt.Sprintf("unreadable line %d, kept in %s", d.n, filepath.Base(s.DamagedPath()))
+		id := d.id
+		if id == "" || used[id] > 1 {
+			fresh++
+			if id != "" {
+				sum += fmt.Sprintf("; it had id %s, which another event has", id)
+			}
+			id = fmt.Sprintf("%06d", fresh)
+		}
+		b, _ := json.Marshal(Event{ID: id, TS: now, Kind: KindDamaged, Summary: sum})
+		lines[d.at] = b
+	}
+	if err := s.keepDamagedLines(kept.Bytes()); err != nil {
+		return next, false, err, nil
+	}
+	if err := s.Root.WriteAtomic(s.Path, append(bytes.Join(lines, []byte("\n")), '\n'), 0o600); err != nil {
+		return next, false, err, nil
+	}
+	return fmt.Sprintf("%06d", fresh+1), true, nil, nil
 }
 
-// lock opens the history file (creating it 0600) and takes the exclusive
-// flock; the returned func releases it. A file another process replaced
-// meanwhile (repairLocked) is opened again, and unreadable lines are moved
-// aside before the caller writes.
-func (s Store) lock() (*os.File, func(), error) {
+// keepDamagedLines appends b to DamagedPath and fsyncs.
+func (s Store) keepDamagedLines(b []byte) error {
+	kf, err := os.OpenFile(s.Root.Path(s.DamagedPath()), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := kf.Write(b); err != nil {
+		_ = kf.Close()
+		return err
+	}
+	if err := kf.Sync(); err != nil {
+		_ = kf.Close()
+		return err
+	}
+	return kf.Close()
+}
+
+// lock opens the history file (creating it 0600), takes the exclusive flock
+// and returns the next event id; the returned func releases it. A file
+// another process replaced meanwhile (a repair) is opened again, and
+// unreadable lines are moved aside before the caller writes. If moving them
+// fails the caller still writes (the record is never lost) and the next
+// write tries again; cairn doctor's History row names the lines left.
+func (s Store) lock() (*os.File, func(), string, error) {
 	if err := s.Root.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	for range 10 {
 		f, err := os.OpenFile(s.Root.Path(s.Path), os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, "", err
 		}
 		if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil {
 			_ = f.Close()
-			return nil, nil, fmt.Errorf("lock history: %w", err)
+			return nil, nil, "", fmt.Errorf("lock history: %w", err)
 		}
 		unlock := func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }
 		held, err1 := f.Stat()
@@ -401,18 +421,18 @@ func (s Store) lock() (*os.File, func(), error) {
 			unlock()
 			continue
 		}
-		repaired, err := s.repairLocked()
+		next, repaired, _, err := s.prepareLocked()
 		if err != nil {
 			unlock()
-			return nil, nil, fmt.Errorf("move damaged history lines aside: %w", err)
+			return nil, nil, "", err
 		}
 		if repaired {
 			unlock()
 			continue
 		}
-		return f, unlock, nil
+		return f, unlock, next, nil
 	}
-	return nil, nil, errors.New("history: the file keeps changing under the lock; try again")
+	return nil, nil, "", errors.New("history: the file keeps changing under the lock; try again")
 }
 
 // Append records an event and fsyncs. The file is locked exclusively while the
@@ -431,20 +451,16 @@ func (s Store) AppendOps(kind, summary string, files []FileChange, ops json.RawM
 	if kind == KindUndo {
 		return Event{}, errors.New("history: undo events are written by Undo only")
 	}
-	f, unlock, err := s.lock()
+	f, unlock, id, err := s.lock()
 	if err != nil {
 		return Event{}, err
 	}
 	defer unlock()
-	return s.appendLocked(f, kind, summary, files, ops)
+	return s.appendLocked(f, id, kind, summary, files, ops)
 }
 
 // appendLocked appends while the caller holds the flock on f.
-func (s Store) appendLocked(f *os.File, kind, summary string, files []FileChange, ops json.RawMessage) (Event, error) {
-	id, err := s.nextID()
-	if err != nil {
-		return Event{}, err
-	}
+func (s Store) appendLocked(f *os.File, id, kind, summary string, files []FileChange, ops json.RawMessage) (Event, error) {
 	e := Event{ID: id, TS: time.Now().UTC().Truncate(time.Second), Kind: kind, Summary: summary, Files: files, Ops: ops, Origin: s.Origin}
 	b, err := json.Marshal(e)
 	if err != nil {
@@ -757,7 +773,7 @@ func (s Store) Undo(id string) (Event, error) {
 		}
 		defer release()
 	}
-	f, unlock, err := s.lock()
+	f, unlock, next, err := s.lock()
 	if err != nil {
 		return Event{}, err
 	}
@@ -795,7 +811,7 @@ func (s Store) Undo(id string) (Event, error) {
 		}
 	}
 	if hook := s.hookFor(e.Kind); hook != nil {
-		return s.undoWithHook(f, e, undone, hook)
+		return s.undoWithHook(f, next, e, undone, hook)
 	}
 	var conflicts []string
 	var todo []FileChange
@@ -825,7 +841,7 @@ func (s Store) Undo(id string) (Event, error) {
 	if err := s.writeAll(todo); err != nil {
 		return Event{}, err
 	}
-	return s.appendLocked(f, KindUndo, fmt.Sprintf("%s %s: %s", KindUndo, e.ID, e.Summary), rev, nil)
+	return s.appendLocked(f, next, KindUndo, fmt.Sprintf("%s %s: %s", KindUndo, e.ID, e.Summary), rev, nil)
 }
 
 // hookFor returns the undo hook of the longest kind prefix matching kind.
@@ -853,7 +869,7 @@ func (s Store) hookFor(kind string) UndoHook {
 // Native runs while the writer locks (confighub, knowledge) and the history
 // flock are held, so every cairn writer waits for it: Native steps must be
 // bounded (Task 13: the 30 s native argv timeout).
-func (s Store) undoWithHook(f *os.File, e Event, undone bool, hook UndoHook) (Event, error) {
+func (s Store) undoWithHook(f *os.File, next string, e Event, undone bool, hook UndoHook) (Event, error) {
 	if undone {
 		return Event{}, fmt.Errorf("%w: event %s", ErrAlreadyApplied, e.ID)
 	}
@@ -913,7 +929,7 @@ func (s Store) undoWithHook(f *os.File, e Event, undone bool, hook UndoHook) (Ev
 			return Event{}, nativeErr
 		}
 	}
-	ev, err := s.appendLocked(f, KindUndo, fmt.Sprintf("%s %s: %s", KindUndo, e.ID, e.Summary), todo, ops)
+	ev, err := s.appendLocked(f, next, KindUndo, fmt.Sprintf("%s %s: %s", KindUndo, e.ID, e.Summary), todo, ops)
 	if err != nil {
 		return Event{}, err
 	}
@@ -936,7 +952,7 @@ func (s Store) Restore(id string) (Event, error) {
 		}
 		defer release()
 	}
-	f, unlock, err := s.lock()
+	f, unlock, next, err := s.lock()
 	if err != nil {
 		return Event{}, err
 	}
@@ -979,7 +995,7 @@ func (s Store) Restore(id string) (Event, error) {
 	if err := s.writeAll(todo); err != nil {
 		return Event{}, err
 	}
-	return s.appendLocked(f, KindRestore, fmt.Sprintf("%s %s: %s", KindRestore, e.ID, e.Summary), ch, nil)
+	return s.appendLocked(f, next, KindRestore, fmt.Sprintf("%s %s: %s", KindRestore, e.ID, e.Summary), ch, nil)
 }
 
 // writeAll applies each change's After state; on failure it best-effort rolls

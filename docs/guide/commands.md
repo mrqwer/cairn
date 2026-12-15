@@ -348,12 +348,14 @@ keeps the same list:
 
 - **cairn directories**: the config, state or runtime directory is not writable or is on a read-only file
   system, its disk has under 64 MiB free (critical under 1 MiB), or one of cairn's own files
-  (`cairn.toml`, `history.jsonl`, `agents/conversations.jsonl`, `modules-baseline.json`) is not a regular
-  file you can read and write.
+  (`cairn.toml`, `history.jsonl`, `history.damaged.jsonl`, `agents/conversations.jsonl`,
+  `modules-baseline.json`) is not a regular file you can read and write. A read-only `cairn.toml` is a
+  warning only: cairn reads it, and only `cairn settings` needs to write it.
 - **cairn config**: `cairn.toml` does not parse (named with its line), or a value has the wrong type (fix:
   `cairn settings <key> --unset`).
 - **Modules baseline**: a damaged `modules-baseline.json` was recovered (see [modules.md](modules.md)).
-- **History**: unreadable `history.jsonl` lines, or damaged events where some were.
+- **History**: unreadable `history.jsonl` lines, or their copies kept in `history.damaged.jsonl`
+  (delete that file once checked; the `damaged` events left behind show nothing).
 - **Conversation records**: unreadable record lines, or conversations with times in the future.
 - **Dead panes**: panes cairn sync does not restart, with what restarts them.
 
@@ -389,8 +391,12 @@ conversation `failed`, never `starting`. An agent tool that is not installed end
 conversation records never cost more than themselves: compaction moves them to
 `<state>/agents/conversations.damaged.jsonl` and `cairn agent import` finds those conversations again
 from their transcripts. Damaged history lines are moved to `<state>/history.damaged.jsonl` at the next
-change, each replaced by a `damaged` event that keeps its id taken; a bare `cairn undo` refuses while the
-newest event is damaged (it never undoes an older event in its place). Times from the future read as age
+change, each replaced by a `damaged` event that keeps its id taken (a fresh id, naming the old one, when
+another event has that id); if the move fails the change is still recorded and the next change tries
+again. A bare `cairn undo` never undoes past a damaged event to an older one: it refuses and names
+`cairn undo <id>`. After upgrading, restart cairn's services (`cairn-web`, open TUIs): a process of the
+older version still running could lose an event it appends while a newer one moves damaged lines aside.
+Times from the future read as age
 `0 s`. Several cairn processes at once are safe: writers take locks, and a command that waited too long
 says so (`try again in a moment`).
 

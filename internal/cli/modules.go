@@ -82,13 +82,21 @@ func writeBaseline() {
 		if keepDamagedStamp(p, raw) != nil {
 			return // never rewrite what could not be kept
 		}
-		if st.From == "" {
+		salvaged := st.From != ""
+		if !salvaged {
 			st.From = inferBaseline(dirs)
 		}
 		if st.From == modules.BaselineFresh && st.Socket == "" {
-			// A recovered stamp: freshSocket sees the kept copy as earlier
-			// use, so the default server is kept (never cairn's unasked).
-			st.Socket = freshSocket(st, dirs)
+			// A stamp whose bytes still say fresh keeps cairn's server
+			// while nothing else shows earlier use (the copy just kept
+			// is not use; an earlier damaged copy is). An inferred one
+			// keeps the default server: freshSocket sees the kept copy as
+			// earlier use.
+			if salvaged && len(damagedStamps(dirs)) == 1 && !usedBeforeBesidesStamps(dirs) && !moduleSet().On(modules.Host) {
+				st.Socket = stampSocketCairn
+			} else {
+				st.Socket = freshSocket(st, dirs)
+			}
 		}
 		b, _ := json.Marshal(st)
 		_ = wsRoot.WriteAtomic(p, append(b, '\n'), 0o600)
@@ -312,6 +320,12 @@ func freshSocket(st stampFile, dirs xdg.Dirs) string {
 // stamp kept aside, projects (or a config dir it cannot read), history, accounts, conversation records, or
 // cairn's systemd units.
 func usedBefore(dirs xdg.Dirs) bool {
+	return len(damagedStamps(dirs)) > 0 || usedBeforeBesidesStamps(dirs)
+}
+
+// usedBeforeBesidesStamps is usedBefore without the damaged stamps kept
+// aside.
+func usedBeforeBesidesStamps(dirs xdg.Dirs) bool {
 	units, _ := filepath.Glob(filepath.Join(host.UserUnitDir(dirs), "cairn-*"))
 	// A config or projects dir that cannot be read (permission, I/O) may
 	// hold projects: it counts as used (Glob would hide the error).
@@ -321,7 +335,7 @@ func usedBefore(dirs xdg.Dirs) bool {
 		}
 	}
 	return earlierState(dirs) == modules.BaselineV2 || len(units) > 0 ||
-		wsRoot.Exists(filepath.Join(dirs.State, modules.BaselineFile+".damaged")) || len(damagedStamps(dirs)) > 0 ||
+		wsRoot.Exists(filepath.Join(dirs.State, modules.BaselineFile+".damaged")) ||
 		wsRoot.Exists(filepath.Join(dirs.State, "agents", "conversations.jsonl"))
 }
 

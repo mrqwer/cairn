@@ -9,7 +9,10 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/doctor"
+	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/host"
+	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/view"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -259,5 +262,98 @@ func writeTestFile(t *testing.T, p, body string) {
 	}
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestReadOnlyCairnTomlWarns: cairn only reads cairn.toml on every
+// command, so read-only is a warning (cairn settings cannot change it);
+// unreadable stays critical.
+func TestReadOnlyCairnTomlWarns(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	d := faultDirs(t)
+	oldFree := freeSpace
+	freeSpace = func(string) (uint64, error) { return 10 << 30, nil }
+	t.Cleanup(func() { freeSpace = oldFree })
+	p := filepath.Join(d.Config, "cairn.toml")
+	writeTestFile(t, p, "")
+	if err := os.Chmod(p, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p, 0o600) })
+	r := runOnly(t, storageChecks(d))
+	if r.Status != doctor.Warn || !strings.Contains(r.Evidence, "read-only") || !strings.Contains(r.Fix, "chmod u+w "+p) {
+		t.Fatalf("read-only cairn.toml: %+v", r)
+	}
+	if err := os.Chmod(p, 0); err != nil {
+		t.Fatal(err)
+	}
+	if r := runOnly(t, storageChecks(d)); r.Status != doctor.Crit {
+		t.Fatalf("unreadable cairn.toml: %+v", r)
+	}
+}
+
+// TestHistoryRowOnlyWhileDamageRemains: unreadable lines, or their kept
+// file, show the History row; damaged events alone do not.
+func TestHistoryRowOnlyWhileDamageRemains(t *testing.T) {
+	d := faultDirs(t)
+	s := history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl")}
+	if _, err := s.Append("edit", "one", nil); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(s.Path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("GARBAGE{\n")
+	_ = f.Close()
+	if r := runOnly(t, historyChecks(d)); !strings.Contains(r.Evidence, "1 unreadable line") {
+		t.Fatalf("torn: %+v", r)
+	}
+	if _, err := s.Append("edit", "two", nil); err != nil {
+		t.Fatal(err)
+	}
+	if r := runOnly(t, historyChecks(d)); !strings.Contains(r.Fix, "delete "+s.DamagedPath()) {
+		t.Fatalf("kept: %+v", r)
+	}
+	if err := os.Remove(s.DamagedPath()); err != nil {
+		t.Fatal(err)
+	}
+	if cs := historyChecks(d); len(cs) != 0 {
+		t.Fatalf("damaged events alone show %d checks", len(cs))
+	}
+}
+
+// TestDamagedFreshStampSocket: a damaged stamp whose bytes still say fresh,
+// on a home with no other sign of use, keeps cairn's own server (the copy
+// just kept is not use); an inferred fresh one, or one beside an earlier
+// damaged copy, keeps the default server.
+func TestDamagedFreshStampSocket(t *testing.T) {
+	cases := []struct {
+		name, stamp string
+		earlier     bool
+		want        string
+	}{
+		{"salvaged fresh, unused", `{"from":"fresh","soc`, false, cairnSocket},
+		{"salvaged fresh, earlier copy", `{"from":"fresh","soc`, true, "default"},
+		{"inferred fresh", "{x", false, "default"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dirs := baselineHome(t)
+			oldSet, oldSys := moduleSet, sysRoot
+			t.Cleanup(func() { moduleSet, sysRoot = oldSet, oldSys })
+			moduleSet, sysRoot = detectModules, fsx.Root{Dir: t.TempDir()} // no system host state
+			if c.earlier {
+				writeTestFile(t, filepath.Join(dirs.State, damagedStampPrefix+"20260101T000000Z"), "{y")
+			}
+			p := filepath.Join(dirs.State, "modules-baseline.json")
+			writeTestFile(t, p, c.stamp)
+			writeBaseline()
+			if st := readStamp(dirs); st.From != modules.BaselineFresh || st.Socket != c.want {
+				t.Fatalf("stamp %+v, want socket %q", st, c.want)
+			}
+		})
 	}
 }
