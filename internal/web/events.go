@@ -62,6 +62,7 @@ type broker struct {
 	mu     sync.Mutex
 	subs   []*subscriber // oldest first
 	stop   context.CancelFunc
+	run    *sync.WaitGroup // the poller and bus reader started with stop
 	closed bool
 }
 
@@ -72,6 +73,10 @@ type subscriber struct {
 	detail bool
 	joined time.Time
 	done   bool
+	// stopped is the run (poller, bus reader) its end stopped: its
+	// unsubscribe waits for those goroutines, so none still writes below
+	// the runtime dir once it returns.
+	stopped *sync.WaitGroup
 }
 
 // newBroker is a broker over w (nil: streams carry heartbeats only) on the
@@ -115,14 +120,16 @@ func (b *broker) SubscribeOn(ctx context.Context, screen view.ScreenID, detail b
 	b.subs = append(b.subs, s)
 	if b.stop == nil && (b.poll != nil || b.bus != nil) {
 		pctx, cancel := context.WithCancel(context.Background())
-		b.stop = cancel
+		b.stop, b.run = cancel, &sync.WaitGroup{}
 		if b.poll != nil {
 			b.wg.Add(1)
-			go b.run(pctx)
+			b.run.Add(1)
+			go b.runPoll(pctx, b.run)
 		}
 		if b.bus != nil {
 			b.wg.Add(1)
-			go b.follow(pctx)
+			b.run.Add(1)
+			go b.follow(pctx, b.run)
 		}
 	}
 	b.mu.Unlock()
@@ -130,6 +137,12 @@ func (b *broker) SubscribeOn(ctx context.Context, screen view.ScreenID, detail b
 	return s.ch, func() {
 		stopCtx()
 		b.remove(s)
+		b.mu.Lock()
+		run := s.stopped
+		b.mu.Unlock()
+		if run != nil {
+			run.Wait()
+		}
 	}
 }
 
@@ -166,7 +179,7 @@ func (b *broker) endLocked(s *subscriber) {
 	}
 	if len(b.subs) == 0 && b.stop != nil {
 		b.stop()
-		b.stop = nil
+		s.stopped, b.stop, b.run = b.run, nil, nil
 	}
 }
 
@@ -199,7 +212,7 @@ func (b *broker) Close() {
 	}
 	if b.stop != nil {
 		b.stop()
-		b.stop = nil
+		b.stop, b.run = nil, nil
 	}
 	b.mu.Unlock()
 	b.wg.Wait()
@@ -227,9 +240,10 @@ func (b *broker) focus() (view.ScreenID, bool) {
 	return active, false
 }
 
-// run is the poller: one watcher tick per pollEvery until ctx ends.
-func (b *broker) run(ctx context.Context) {
+// runPoll is the poller: one watcher tick per pollEvery until ctx ends.
+func (b *broker) runPoll(ctx context.Context, run *sync.WaitGroup) {
 	defer b.wg.Done()
+	defer run.Done()
 	c, stop := b.tick(pollEvery)
 	defer stop()
 	for {
@@ -246,8 +260,9 @@ func (b *broker) run(ctx context.Context) {
 
 // follow hands every change announced on the bus to the clients at once
 // (the poller stays as the safety net) until ctx ends.
-func (b *broker) follow(ctx context.Context) {
+func (b *broker) follow(ctx context.Context, run *sync.WaitGroup) {
 	defer b.wg.Done()
+	defer run.Done()
 	ch := b.bus(ctx)
 	if ch == nil {
 		return
