@@ -2,15 +2,20 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/internal/agents"
+	"github.com/mrqwer/cairn/internal/agents/adapter"
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/agents/hooks"
+	"github.com/mrqwer/cairn/internal/agents/index"
 )
 
 // Bounds of one cairn event run: a hook must never stall its tool.
@@ -24,23 +29,39 @@ const (
 // prints to stdout (a tool may read a hook's stdout as input): problems are
 // one line on stderr and exit status 0, so a hook never breaks the tool.
 func newEventCmd() *cobra.Command {
-	var id, kind, reason, nativeID string
-	var stdinJSON bool
+	var id, kind, reason, nativeID, tool string
+	var stdinJSON, fromHook bool
 	cmd := &cobra.Command{
 		Use:                "event --conversation <id> --kind <kind>",
 		Short:              "Record a state event of an agent conversation (run by tool hooks)",
 		Args:               cobra.ArbitraryArgs,
 		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			note := func(format string, a ...any) {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "cairn event: "+format+"\n", a...)
+			}
+			var in hookInput
+			if fromHook {
+				// A hook of the user's settings (agent hooks install): the
+				// conversation is found, or recorded, by the tool's session id.
+				if os.Getenv("CAIRN_CONVERSATION") != "" {
+					return nil // cairn started it: its own per-process hook reports
+				}
+				var err error
+				if id, kind, in, err = fromHookEvent(cmd, tool, args); err != nil {
+					note("%v", err)
+					return nil
+				}
+				if id == "" {
+					return nil // an event cairn does not track
+				}
+				reason, nativeID = in.Message, in.SessionID
 			}
 			if id == "" {
 				note("--conversation is required")
 				return nil
 			}
-			var in hookInput
-			if stdinJSON && !interactive(cmd.InOrStdin()) {
+			if stdinJSON && !fromHook && !interactive(cmd.InOrStdin()) {
 				in = readHookInput(cmd.InOrStdin())
 				if reason == "" {
 					reason = in.Message
@@ -90,7 +111,92 @@ func newEventCmd() *cobra.Command {
 	f.StringVar(&reason, "reason", "", "why the conversation waits")
 	f.StringVar(&nativeID, "native-id", "", "the tool's own id of the conversation (fills an unknown one)")
 	f.BoolVar(&stdinJSON, "stdin-json", false, "read the hook's JSON input (message, session_id) from stdin")
+	f.BoolVar(&fromHook, "from-hook", false, "run by a hook of the tool's own settings (agent hooks install): key by its session id, record an unknown conversation")
+	f.StringVar(&tool, "tool", "", "with --from-hook: the tool whose hook runs (claude reads stdin, codex its last argument)")
 	return cmd
+}
+
+// fromHookEvent reads the input of a hook installed in the tool's own
+// settings (claude: JSON on stdin, the event in hook_event_name; codex:
+// the notify JSON as the last argument) and returns the conversation id
+// for its session (recording a new one, unnamed, when cairn has none),
+// the event kind and the input. An event cairn does not track gives no
+// id.
+func fromHookEvent(cmd *cobra.Command, tool string, args []string) (string, string, hookInput, error) {
+	var in hookInput
+	var kind string
+	dirs, err := stateDirs()
+	if err != nil {
+		return "", "", in, err
+	}
+	as, _, err := adapter.Load(wsRoot, dirs)
+	if err != nil {
+		return "", "", in, err
+	}
+	i := slices.IndexFunc(as, func(a adapter.Adapter) bool { return a.Name == tool })
+	if i < 0 {
+		return "", "", in, fmt.Errorf("unknown tool %q", tool)
+	}
+	a := as[i]
+	switch a.Capabilities.Hooks {
+	case "settings-file":
+		if interactive(cmd.InOrStdin()) {
+			return "", "", in, errors.New("--from-hook reads the hook's JSON from stdin")
+		}
+		in = readHookInput(cmd.InOrStdin())
+		kind = a.Hooks.Events[in.HookEvent]
+	case "config-override":
+		if len(args) == 0 {
+			return "", "", in, errors.New("--from-hook: no notify payload")
+		}
+		var p struct {
+			Type     string `json:"type"`
+			ThreadID string `json:"thread-id"`
+			Cwd      string `json:"cwd"`
+		}
+		if json.Unmarshal([]byte(args[len(args)-1]), &p) != nil {
+			return "", "", in, errors.New("--from-hook: the notify payload is not JSON")
+		}
+		in.SessionID, in.Cwd = p.ThreadID, p.Cwd
+		if p.Type == "agent-turn-complete" {
+			kind = a.Hooks.Kind
+		}
+	default:
+		return "", "", in, fmt.Errorf("%s has no hooks", tool)
+	}
+	if kind == "" || !agents.ValidNativeID(in.SessionID) {
+		return "", "", in, nil
+	}
+	s := agentStore(dirs)
+	all, err := s.List(conv.Filter{Tool: tool, Archived: true})
+	if err != nil {
+		return "", "", in, err
+	}
+	for _, c := range all {
+		if c.NativeID != in.SessionID {
+			continue
+		}
+		// Resumed by hand: a live event of a conversation that had ended
+		// is a new launch, which starts over (spec §9.3).
+		switch c.State {
+		case conv.StateStopped, conv.StateDone, conv.StateFailed:
+			if kind != c.State && kind != conv.StateStopped {
+				_, err = s.TryUpdate(c.ID, eventLockWait, func(r *conv.Conversation) error {
+					r.State, r.WaitingReason, r.WaitingFor = conv.StateStarting, "", ""
+					return nil
+				})
+			}
+		}
+		return c.ID, kind, in, err
+	}
+	now := time.Now().UTC()
+	nc := conv.Conversation{ID: conv.NewID(now, nil), Tool: tool, NativeID: in.SessionID, Cwd: index.CleanCwd(in.Cwd),
+		State: conv.StateStarting, StateSource: conv.SourceHook, CreatedAt: now, LastActivityAt: now}
+	added, err := s.InsertNew([]conv.Conversation{nc})
+	if err != nil || len(added) == 0 {
+		return "", "", in, err // removed by agent rm: stays removed
+	}
+	return nc.ID, kind, in, nil
 }
 
 // hookInput is the part of a hook's JSON input cairn event reads.
@@ -101,6 +207,8 @@ type hookInput struct {
 	ToolName         string         `json:"tool_name"`
 	ToolInput        map[string]any `json:"tool_input"`
 	ToolUseID        string         `json:"tool_use_id"`
+	HookEvent        string         `json:"hook_event_name"`
+	Cwd              string         `json:"cwd"`
 }
 
 // readHookInput reads a hook's JSON input, bounded in size and time;
