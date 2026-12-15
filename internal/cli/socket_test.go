@@ -74,3 +74,67 @@ func TestOutsideTmuxSocket(t *testing.T) {
 		t.Fatalf("host module on: socket %q, want the default server its tmux service starts", fd.socket)
 	}
 }
+
+// TestOutsideTmuxSocketUsedHome: cairn's own server only on a home never
+// used before. A damaged, empty, {} or cut stamp, or one rewritten as
+// fresh (even beside a .damaged copy) over a home with projects, keeps the
+// default server, and a recorded default never flips.
+func TestOutsideTmuxSocketUsedHome(t *testing.T) {
+	for _, body := range []string{"", "{}", `{"fr`, "\x00garbage", `{"from":"fresh"}`} {
+		t.Run(body, func(t *testing.T) {
+			dir, fd := wsTestEnv(t)
+			oldSet, oldStamp, oldRule, oldSys := moduleSet, stampBaseline, outsideTmuxSocket, sysRoot
+			t.Cleanup(func() { moduleSet, stampBaseline, outsideTmuxSocket, sysRoot = oldSet, oldStamp, oldRule, oldSys })
+			moduleSet, stampBaseline, outsideTmuxSocket = detectModules, writeBaseline, firstRunSocket
+			sysRoot = fsx.Root{Dir: t.TempDir()}
+			addProject(t, "api", dir)
+			stampFile := filepath.Join(dir, "state/cairn", modules.BaselineFile)
+			if err := os.WriteFile(stampFile, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				fd.socket = "unset"
+				if out := mustRun(t, "", "sync"); fd.socket != "" || strings.Contains(out, "attach with") {
+					t.Fatalf("stamp %q on a used home: socket %q\n%s", body, fd.socket, out)
+				}
+			}
+			if body == `{"from":"fresh"}` {
+				if b, _ := os.ReadFile(stampFile); !strings.Contains(string(b), `"socket":"default"`) {
+					t.Fatalf("default not recorded: %s", b)
+				}
+				// Recorded, it holds even once the projects are gone.
+				if err := os.RemoveAll(filepath.Join(dir, "config/cairn/projects")); err != nil {
+					t.Fatal(err)
+				}
+				fd.socket = "unset"
+				if mustRun(t, "", "sync"); fd.socket != "" {
+					t.Fatalf("a recorded default flipped to %q", fd.socket)
+				}
+			}
+		})
+	}
+	// Fresh on an otherwise empty home, beside a damaged stamp kept aside.
+	dir, _ := wsTestEnv(t)
+	oldSet, oldSys := moduleSet, sysRoot
+	t.Cleanup(func() { moduleSet, sysRoot = oldSet, oldSys })
+	moduleSet, sysRoot = detectModules, fsx.Root{Dir: t.TempDir()}
+	state := filepath.Join(dir, "state/cairn")
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, modules.BaselineFile), []byte(`{"from":"fresh"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := firstRunSocket(); got != cairnSocket {
+		t.Fatalf("an unused fresh home: %q, want cairn", got)
+	}
+	if err := os.WriteFile(filepath.Join(state, modules.BaselineFile), []byte(`{"from":"fresh"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, modules.BaselineFile+".damaged"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := firstRunSocket(); got != "" {
+		t.Fatalf("fresh beside a damaged stamp: %q, want the default server", got)
+	}
+}

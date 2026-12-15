@@ -218,6 +218,20 @@ func TestHomePreviewMarksRead(t *testing.T) {
 	if e := m.Poll(); e.Seen != "" {
 		t.Fatalf("marked again: %q", e.Seen)
 	}
+	// A new turn ends while the cursor stays: a second later it is marked again.
+	for i := range f.TasksData.Convs {
+		if f.TasksData.Convs[i].ID == "01C1" {
+			f.TasksData.Convs[i].LastActivityAt = c.now()
+		}
+	}
+	run(t, m, c, m.Refresh(view.ScreenHome))
+	if e := m.Poll(); e.Seen != "" {
+		t.Fatalf("marked %q as the turn ended", e.Seen)
+	}
+	c.add(1100 * time.Millisecond)
+	if e := m.Poll(); e.Seen != "01C1" {
+		t.Fatalf("after a new turn: marked %q, want 01C1", e.Seen)
+	}
 }
 
 // TestHomeLatePrompt: a prompt read that comes back once the user moved
@@ -260,13 +274,13 @@ func TestHomeLatePrompt(t *testing.T) {
 		contains(t, frame(m, 120, 40), view.PromptMoved)
 		noRun(t, m, c, typed("y")...)
 	})
-	t.Run("older read", func(t *testing.T) {
+	t.Run("asked again while out", func(t *testing.T) {
 		m, c := sectionsModel(t, false)
-		old := keys(t, m, c, typed("y")...)
-		e := keys(t, m, c, typed("y")...) // asked again
-		m.SetPrompt(old.PromptSeq, *old.Prompt, shown, 0, nil)
-		noRun(t, m, c)
-		m.SetPrompt(e.PromptSeq, *e.Prompt, shown, 0, nil)
+		first := keys(t, m, c, typed("y")...)
+		if again := keys(t, m, c, typed("y")...); again.Prompt != nil {
+			t.Fatalf("a second read while one is out: %+v", again.Prompt)
+		}
+		m.SetPrompt(first.PromptSeq, *first.Prompt, shown, 0, nil)
 		contains(t, frame(m, 120, 40), "[y/N]")
 	})
 	t.Run("typeahead", func(t *testing.T) {
@@ -281,11 +295,42 @@ func TestHomeLatePrompt(t *testing.T) {
 		narrow := frame(m, 80, 24) // wrapped, not cut: the command and the argv it runs
 		contains(t, narrow, `"rm -rf /important"`)
 		contains(t, narrow, "cairn agent approve 01C4 --prompt 3f9c")
-		c.add(200 * time.Millisecond)
+		c.add(400 * time.Millisecond)
 		if e := keys(t, m, c, typed("y")...); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "approve", "01C4", "--prompt", "3f9c"}) {
 			t.Fatalf("a fresh y: %+v", e.Run)
 		}
 	})
+}
+
+// TestHomeHeldY: a held y (repeats every 33 ms for a second) reads the
+// prompt once and approves nothing; released, a press then answers.
+func TestHomeHeldY(t *testing.T) {
+	m, c := sectionsModel(t, false)
+	shown := []byte(`{"id":"01C4","command":"rm -rf /important","approve":["cairn","agent","approve","01C4","--prompt","3f9c"]}`)
+	reads, runs := 0, 0
+	var asked tui.Effect
+	for i := 0; i*33 < 1000; i++ {
+		e := keys(t, m, c, typed("y")...)
+		if e.Prompt != nil {
+			reads++
+			asked = e
+		}
+		if e.Run != nil {
+			runs++
+		}
+		if i == 3 { // the read is back after ~100 ms
+			m.SetPrompt(asked.PromptSeq, *asked.Prompt, shown, 0, nil)
+		}
+		c.add(33 * time.Millisecond)
+	}
+	if reads != 1 || runs != 0 {
+		t.Fatalf("held y: %d reads, %d approvals; want 1 and 0", reads, runs)
+	}
+	contains(t, frame(m, 120, 40), "[y/N]")
+	c.add(300 * time.Millisecond) // released, then pressed
+	if e := keys(t, m, c, typed("y")...); e.Run == nil {
+		t.Fatal("a fresh y after the release did not answer")
+	}
 }
 
 // TestHomeAnswerRefused: an approve, deny or reply the CLI refuses (exit

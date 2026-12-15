@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/internal/agents/account"
+	"github.com/mrqwer/cairn/internal/host"
 	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
@@ -50,9 +51,13 @@ func writeBaseline() {
 	if err != nil || wsRoot.Exists(filepath.Join(dirs.State, modules.BaselineFile)) {
 		return
 	}
-	b, _ := json.Marshal(struct {
-		From string `json:"from"`
-	}{earlierState(dirs)})
+	// A fresh home also records its tmux server now, while nothing shows
+	// earlier use (firstRunSocket): a project added next does not move it.
+	st := stampFile{From: earlierState(dirs)}
+	if st.From == modules.BaselineFresh {
+		st.Socket = freshSocket(st, dirs)
+	}
+	b, _ := json.Marshal(st)
 	if err := os.MkdirAll(dirs.State, 0o700); err != nil {
 		return
 	}
@@ -147,10 +152,7 @@ func firstRunSocket() string {
 	case stampSocketCairn:
 		return cairnSocket
 	}
-	choice := stampSocketCairn
-	if moduleSet().On(modules.Host) {
-		choice = stampSocketDefault
-	}
+	choice := freshSocket(st, dirs)
 	if st.From != "" { // only a written stamp is updated (never created here)
 		st.Socket = choice
 		if b, err := json.Marshal(st); err == nil {
@@ -161,6 +163,27 @@ func firstRunSocket() string {
 		return ""
 	}
 	return cairnSocket
+}
+
+// freshSocket is the server a home without a recorded one gets: cairn's
+// own only on a home never used before. A stamp that says fresh beside a
+// damaged one, or over earlier state, may be a rewrite: the owner's
+// sessions stay on the default server (as with the host module on).
+func freshSocket(st stampFile, dirs xdg.Dirs) string {
+	if st.From != modules.BaselineFresh || usedBefore(dirs) || moduleSet().On(modules.Host) {
+		return stampSocketDefault
+	}
+	return stampSocketCairn
+}
+
+// usedBefore reports any sign of an earlier cairn on this home: a damaged
+// stamp kept aside, projects, history, accounts, conversation records, or
+// cairn's systemd units.
+func usedBefore(dirs xdg.Dirs) bool {
+	units, _ := filepath.Glob(filepath.Join(host.UserUnitDir(dirs), "cairn-*"))
+	return earlierState(dirs) == modules.BaselineV2 || len(units) > 0 ||
+		wsRoot.Exists(filepath.Join(dirs.State, modules.BaselineFile+".damaged")) ||
+		wsRoot.Exists(filepath.Join(dirs.State, "agents", "conversations.jsonl"))
 }
 
 // stampFile is the upgrade stamp: where the home came from and, on a fresh

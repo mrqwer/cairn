@@ -36,6 +36,9 @@ func (m *Model) toNeeds() Effect {
 // moved on (another mode, screen or row), is dropped: a key typed meanwhile
 // must never answer a question the user did not see.
 func (m *Model) SetPrompt(seq int, a view.Action, out []byte, code int, err error) {
+	if len(a.Argv) == 3 {
+		delete(m.promptBusy, a.Argv[2])
+	}
 	c, onIt := m.curConv()
 	if seq != m.promptSeq || m.mode != modeNormal || m.prefix != 0 || m.id() != view.ScreenHome ||
 		!onIt || c.ID != m.promptConv || len(a.Argv) != 3 || a.Argv[2] != c.ID {

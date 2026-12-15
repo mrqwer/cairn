@@ -17,7 +17,8 @@ conversations waiting for you. Permission prompts come first (`Bash: go test ./.
 `permission: Bash`), then questions (`waiting for input`), then turns that ended (idle, done or
 failed) since you last looked, within the last day. "Looked" means you resumed it (`cairn agent
 open`, or `Enter`), replied with `R`, or kept its preview on screen for a second (moving the
-cursor past a row does not count); the read marks are kept in `$XDG_STATE_HOME/cairn/agents/seen.json`.
+cursor past a row does not count; a turn that ends while it stays on screen is read a second
+later); the read marks are kept in `$XDG_STATE_HOME/cairn/agents/seen.json`.
 Each row is the state glyph · `tool@account` (just the tool on its own login) · project · label
 · what it waits on · how long it waited. **Working** lists the conversations at work or starting,
 newest first. The cursor never stops on a section title; it starts on the first row.
@@ -28,9 +29,11 @@ On a section row:
 - On a permission prompt, `y` approves once and `!` denies. Each first reads the prompt with
   `cairn agent approve|deny <id> --json`, then asks y/N, naming the command on screen and showing
   the exact `cairn agent approve <id> --prompt <token>` it will run, wrapped over up to three
-  lines. The question needs a key pressed after it appears: keys typed in the first 150 ms are
-  ignored. If you moved on while the prompt was read (another row, a filter, a form), nothing
-  is asked; press `y` again. If cairn cannot approve that tool's prompts, `y` says so and runs
+  lines. The question needs a key pressed after it appears: keys typed in the first 400 ms are
+  ignored, and so is a `y` that follows another key within 120 ms (a held `y` repeating never
+  answers; release it and press again). While a prompt is being read, `y` again reads nothing
+  more. If you moved on while the prompt was read (another row, a filter, a form), nothing is
+  asked; press `y` again. If cairn cannot approve that tool's prompts, `y` says so and runs
   nothing. If the prompt changed before the answer, cairn refuses (exit 3), the footer says why,
   and home reloads.
 - `R` asks for one line and runs `cairn agent send <id> -- '<text>'`. The reply text shows in the

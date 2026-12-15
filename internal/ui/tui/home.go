@@ -635,17 +635,19 @@ func (m *Model) MarkSeen(ctx context.Context, id string) {
 const seenAfter = time.Second
 
 // dwell is the unread conversation whose preview has been shown, its
-// transcript loaded, for seenAfter (to mark read), else "".
+// transcript loaded, for seenAfter (to mark read), else "". A turn that
+// ends while the cursor stays starts the second again (its At changed).
 func (m *Model) dwell() string {
 	c, ok := m.selConv()
+	key := c.ID + "@" + c.At.String()
 	now := m.o.Now()
 	switch {
 	case !ok:
 		m.seenID = ""
-	case c.ID != m.seenID:
-		m.seenID, m.seenSince = c.ID, now
-	case c.Unread && m.seenDone != c.ID && m.tails[c.ID] != nil && now.Sub(m.seenSince) >= seenAfter:
-		m.seenDone = c.ID
+	case key != m.seenID:
+		m.seenID, m.seenSince = key, now
+	case c.Unread && m.seenDone != key && m.tails[c.ID] != nil && now.Sub(m.seenSince) >= seenAfter:
+		m.seenDone = key
 		return c.ID
 	}
 	return ""

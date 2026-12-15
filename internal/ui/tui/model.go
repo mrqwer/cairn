@@ -177,9 +177,12 @@ type Model struct {
 	confirmAt  time.Time         // when a prompt's y/N opened: keys typed ahead are dropped
 	promptSeq  int               // the latest prompt read asked for
 	promptConv string            // the conversation it reads
-	seenID     string            // the conversation the preview shows, since seenSince
+	promptBusy map[string]bool   // conversations whose prompt read is out
+	keyAt      time.Time         // the last key, and the gap before it
+	keyGap     time.Duration
+	seenID     string // the conversation (id@At) the preview shows, since seenSince
 	seenSince  time.Time
-	seenDone   string     // the last one marked read
+	seenDone   string     // the last one (id@At) marked read
 	goQuit     bool       // the next job is a go-there: a success ends the UI (Popup)
 	done       bool       // a go-there job succeeded: the loop ends
 	pal        []palEntry // the palette's entries while it is open
@@ -201,7 +204,7 @@ func New(src view.Source, o Options) *Model {
 	}
 	m := &Model{src: src, o: o, panes: map[view.ScreenID]*pane{}, log: run.NewLog(logSize), listH: 10, detH: 10,
 		expanded: map[string]bool{}, tails: map[string]*view.TailJSON{}, tailErr: map[string]string{},
-		tailStamp: map[string]string{}, tailBusy: map[string]bool{}, picked: map[string]view.HomeConv{}}
+		tailStamp: map[string]string{}, tailBusy: map[string]bool{}, promptBusy: map[string]bool{}, picked: map[string]view.HomeConv{}}
 	m.th = newTheme(o.Color)
 	m.cur = o.Start
 	if _, err := view.ParseScreen(string(m.cur)); err != nil || m.cur == "" {
