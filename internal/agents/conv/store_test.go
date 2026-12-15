@@ -826,3 +826,42 @@ func TestFilterMatchExported(t *testing.T) {
 		t.Fatal("Match disagrees with List")
 	}
 }
+
+// TestCompactKeepsDamagedLines: a damaged record line is never dropped
+// unseen: compaction moves it to DamagedFile and Damaged counts it before
+// and after.
+func TestCompactKeepsDamagedLines(t *testing.T) {
+	s, root := newStore(t)
+	if err := s.Put(conv.Conversation{ID: "a", Name: "one"}); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(root, "state/agents/conversations.jsonl")
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("{\"id\":\"b\",\"name\":\x00garbage\n")
+	_ = f.Close()
+	if err := s.Put(conv.Conversation{ID: "c", Name: "two"}); err != nil {
+		t.Fatal(err)
+	}
+	if n, _, err := s.Damaged(); err != nil || n != 1 {
+		t.Fatalf("before compaction: %d %v", n, err)
+	}
+	if err := s.Compact(); err != nil {
+		t.Fatal(err)
+	}
+	n, kept, err := s.Damaged()
+	if err != nil || n != 1 || kept != filepath.Join(root, "state/agents", conv.DamagedFile) {
+		t.Fatalf("after compaction: %d %q %v", n, kept, err)
+	}
+	if b, _ := os.ReadFile(kept); !bytes.Contains(b, []byte("garbage")) {
+		t.Fatalf("damaged line not kept: %q", b)
+	}
+	if data, _ := os.ReadFile(p); bytes.Contains(data, []byte("garbage")) {
+		t.Fatalf("damaged line left in the record file: %s", data)
+	}
+	if cs, _ := s.List(conv.Filter{}); len(cs) != 2 {
+		t.Fatalf("records: %+v", cs)
+	}
+}

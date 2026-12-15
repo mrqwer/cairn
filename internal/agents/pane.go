@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -406,7 +407,12 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) (_ c
 		}
 	}
 	status := code
-	if runErr != nil {
+	var notFound *exec.Error
+	switch {
+	case errors.As(runErr, &notFound) && errors.Is(runErr, exec.ErrNotFound):
+		env.printf("%s: %s is not installed or not on PATH; fix: install it, then r resumes (cairn doctor agents checks the tool)\n", title(c), notFound.Name)
+		status = -1
+	case runErr != nil:
 		env.printf("%s: %v\n", strings.Join(argv, " "), runErr)
 		status = -1
 	}
@@ -420,7 +426,9 @@ func launch(ctx context.Context, env PaneEnv, a adapter.Adapter, id string) (_ c
 		}
 		return c, false
 	}
-	env.printf("\n%s exited (status %d)\n", title(c), code)
+	if runErr == nil {
+		env.printf("\n%s exited (status %d)\n", title(c), code)
+	}
 	if u, err := env.Store.Update(id, func(r *conv.Conversation) error {
 		*r = Observe(*r, true, status, 0, env.now())
 		r.LastActivityAt = env.now()

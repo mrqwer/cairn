@@ -829,3 +829,30 @@ func TestPaneForkPendingRetriesDiscovery(t *testing.T) {
 		t.Fatalf("record %+v", c)
 	}
 }
+
+// TestPaneMissingToolOneLine: a tool that is not installed ends in one
+// line naming it and the fix, not exec's message and a false status 0.
+func TestPaneMissingToolOneLine(t *testing.T) {
+	f := newPaneFixture(t, 0, "x")
+	base := f.env.Adapter
+	f.env.Adapter = func(n string) (adapter.Adapter, bool) {
+		a, ok := base(n)
+		a.Commands = map[string][]string{"start": {"cairn-no-such-tool", "start", "{id}"}, "resume": {"cairn-no-such-tool", "resume", "{native_id}"}}
+		return a, ok
+	}
+	f.put(t, conv.Conversation{ID: "C1", NativeID: uuid, Name: "gone", State: conv.StateStarting})
+	f.env.Now = true
+	if err := agents.RunPane(context.Background(), f.env, "C1"); err != nil {
+		t.Fatal(err)
+	}
+	out := f.out.String()
+	if !strings.Contains(out, "gone: cairn-no-such-tool is not installed or not on PATH; fix: install it, then r resumes (cairn doctor agents checks the tool)") {
+		t.Fatalf("no clear line:\n%s", out)
+	}
+	if strings.Contains(out, "exec:") || strings.Contains(out, "status 0") {
+		t.Fatalf("raw exec error or a false status:\n%s", out)
+	}
+	if c, _, _ := f.store.Get("C1"); c.State != conv.StateFailed {
+		t.Fatalf("state %q", c.State)
+	}
+}

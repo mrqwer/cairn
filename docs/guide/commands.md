@@ -340,6 +340,37 @@ written are not changed. It writes trust.json and one `config.trust` event; `cai
 gives the approvals back. Exit codes: 0 done or nothing to revoke, 1 error.
 
 
+## `cairn doctor`
+
+What is wrong, each problem with its fix (`--all`: every check; `--json`; an area: `cairn doctor agents`).
+Exit code 2 when a check is critical. Three checks show only when something is wrong, so a healthy home
+keeps the same list: **cairn directories** (the config, state or runtime directory is not writable, or its
+disk has under 64 MiB free, critical under 1 MiB), **cairn config** (`cairn.toml` cannot be read; named with
+its line) and **Conversation records** (unreadable record lines, or conversations with times in the future
+from a skewed clock).
+
+When a command fails, its last line is one `cairn: …` line; when the cause is the environment it ends in
+the fix, which `cairn doctor` checks too:
+
+| Failure | The line ends with |
+|---|---|
+| no tmux | `fix: install tmux 3.2 or newer (cairn doctor checks it)` |
+| tmux server died while asked | `fix: cairn doctor checks the tmux server; cairn up starts it again` |
+| full disk (`no space left on device`) | `fix: the disk is full: free space there and retry (cairn doctor shows the space left)` |
+| permission denied, read-only file system | `fix: make <path> readable and writable by you (cairn doctor checks cairn's directories)` |
+| broken TOML | the file and line, then `fix: correct the file (cairn doctor lists every file it cannot read), or cairn undo the last change` |
+| a program cairn runs is missing | `fix: install <program> or add it to PATH (cairn doctor --all lists the programs cairn uses)` |
+| no network | `fix: check the network connection; cairn works offline except for what needs it (cairn doctor)` |
+| a bug (panic) | `internal error: …; run cairn doctor, and report it with the trace from CAIRN_DEBUG=1 cairn …` |
+
+A broken project file is skipped by every command with `skipped <file>: line N: …; fix: cairn project
+edit <id>`; the other projects keep working. An agent tool that is not installed ends its pane with
+`<name>: claude is not installed or not on PATH; fix: install it, then r resumes`. Damaged lines of the
+conversation records never cost more than themselves: compaction moves them to
+`<state>/agents/conversations.damaged.jsonl` and `cairn agent import` finds those conversations again
+from their transcripts. Times from the future read as age `0 s`. Several cairn processes at once are
+safe: writers take locks, and a command that waited too long says so (`try again in a moment`).
+
 ## `cairn note confirm`
 
 Re-bases the stale anchors of a managed note (or only the --anchor ones) to the

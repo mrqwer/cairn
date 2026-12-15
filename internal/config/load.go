@@ -127,6 +127,12 @@ func (l *loader) applyFile(root fsx.Root, layer, file string) error {
 	}
 	var m map[string]any
 	if err := toml.Unmarshal(data, &m); err != nil {
+		var de *toml.DecodeError
+		if errors.As(err, &de) {
+			if row, _ := de.Position(); row > 0 {
+				return fmt.Errorf("config: parse %s: line %d: %w", file, row, err)
+			}
+		}
 		return fmt.Errorf("config: parse %s: %w", file, err)
 	}
 	leaves := flatten("", m, nil)

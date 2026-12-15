@@ -24,7 +24,7 @@
   "load_errors": [
     {
       "file": "<TMP>/config/cairn/projects/broken.toml",
-      "error": "toml: array is incomplete"
+      "error": "line 2: toml: array is incomplete"
     }
   ],
   "notes": []

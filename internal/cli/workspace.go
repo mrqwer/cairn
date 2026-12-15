@@ -132,11 +132,12 @@ func loadWorkspace() (*wsState, error) {
 func printLoadErrors(w io.Writer, lerrs []workspace.LoadError) {
 	st, styled := styleFor(w)
 	for _, le := range lerrs {
+		line := le.Error() + "; fix: cairn project edit " + strings.TrimSuffix(filepath.Base(le.File), ".toml") + " (cairn doctor lists every broken file)"
 		if styled {
-			_, _ = fmt.Fprintf(w, " %s %s\n", st.Yellow("!"), le.Error())
+			_, _ = fmt.Fprintf(w, " %s %s\n", st.Yellow("!"), line)
 			continue
 		}
-		_, _ = fmt.Fprintf(w, "skipped %s\n", le.Error())
+		_, _ = fmt.Fprintf(w, "skipped %s\n", line)
 	}
 }
 

@@ -134,9 +134,9 @@ func TestUnknownKeyIsError(t *testing.T) {
 
 func TestMalformedTOMLNamesFile(t *testing.T) {
 	root := fsx.Root{Dir: t.TempDir()}
-	write(t, root, "/etc/cairn/cairn.toml", "[host.sleep\n")
+	write(t, root, "/etc/cairn/cairn.toml", "# a comment\n[host.sleep\n")
 	_, _, err := config.Load(root, testDirs, env(nil))
-	if err == nil || !strings.Contains(err.Error(), "/etc/cairn/cairn.toml") {
+	if err == nil || !strings.Contains(err.Error(), "/etc/cairn/cairn.toml: line 2:") {
 		t.Fatalf("err = %v", err)
 	}
 }

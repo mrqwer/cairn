@@ -160,8 +160,11 @@ var workspaceChecks = func(ctx context.Context, socket string) ([]doctor.Check, 
 	checks := wsdoctor.Checks(ws.Projects, ws.LoadErrs, snap, version, wsRoot.Exists)
 	if snapErr != nil {
 		// Without a snapshot there is nothing to compare: say so, skip drift.
-		kept := []doctor.Check{wsdoctor.Failed(wsdoctor.IDTmux, "tmux available", doctor.Warn,
-			fmt.Errorf("cannot read tmux state: %w", snapErr))}
+		ev := "cannot read tmux state: " + snapErr.Error()
+		kept := []doctor.Check{check{wsdoctor.IDTmux, "tmux available", func(context.Context) doctor.Result {
+			return doctor.Result{Status: doctor.Warn, Evidence: ev, Fix: "cairn up starts the server again if it stopped; " +
+				strings.Join(tmuxListSessions(socket), " ") + " shows tmux's own error"}
+		}}}
 		for _, c := range checks {
 			if c.ID() != wsdoctor.IDTmux && c.ID() != wsdoctor.IDDrift {
 				kept = append(kept, c)
@@ -185,6 +188,15 @@ var workspaceChecks = func(ctx context.Context, socket string) ([]doctor.Check, 
 		checks = append(checks, wsdoctor.HooksCheck(have, tmuxHookEvents, wsRoot.Exists, string(failures)))
 	}
 	return checks, nil
+}
+
+// tmuxListSessions is the argv that asks the server of socket ("" = the
+// default one) directly, shown as advice.
+func tmuxListSessions(socket string) []string {
+	if socket == "" {
+		return []string{"tmux", "list-sessions"}
+	}
+	return []string{"tmux", "-L", socket, "list-sessions"}
 }
 
 // IDRegistry is the doctor check comparing the DevLog project registry
@@ -322,6 +334,10 @@ func doctorResults(ctx context.Context, socket, scope string) ([]doctor.Result, 
 		if err != nil {
 			wc = []doctor.Check{wsdoctor.Failed(wsdoctor.IDConfig, "Workspace config", doctor.Crit, err)}
 		}
+		if dirs, err := xdg.Resolve(os.Getenv); err == nil {
+			wc = append(wc, storageChecks(dirs)...)
+		}
+		wc = append(wc, configChecks()...)
 		if !in("workspace", modules.Notes) {
 			wc = slices.DeleteFunc(wc, func(c doctor.Check) bool { return c.ID() == IDRegistry })
 		}
@@ -336,6 +352,9 @@ func doctorResults(ctx context.Context, socket, scope string) ([]doctor.Result, 
 		}
 		checks = append(checks, ac...)
 		checks = append(checks, trashChecks()...)
+		if dirs, err := xdg.Resolve(os.Getenv); err == nil {
+			checks = append(checks, recordsChecks(dirs, time.Now())...)
+		}
 	}
 	if in("confighub", modules.Hub) {
 		cc, err := confighubChecks(ctx)
