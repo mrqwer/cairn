@@ -108,11 +108,78 @@ you (a permission prompt, or input).
   state (`state_source = observed`). It comes from the pane: output means working, no output for 2
   minutes means idle, and the tool's exit means stopped or failed.
 
-Which events map to which kind is adapter data (`[hooks]` in `tools/<name>.toml`). Besides the states, two
-kinds exist: `ready` (the tool is up and waits for input; it only moves `starting` to `idle`, so a restart
+Which events map to which kind is adapter data (`[hooks]` in `tools/<name>.toml`). Besides the states, three
+kinds exist: `tool` (a tool call is about to run: the conversation works, and the call is kept for
+Approvals below), `ready` (the tool is up and waits for input; it only moves `starting` to `idle`, so a restart
 signal in the middle of a turn changes nothing) and `activity` (only the time moves). When a tool's hooks
 never report `working` (codex reports only finished turns), new output in the pane moves it from `idle`
 back to `working`.
+
+## Approvals
+
+When a conversation waits on a permission prompt you can answer it without opening the pane:
+
+```
+cairn agent approve fix-login              # what it asks and the two commands that answer it
+cairn agent approve fix-login --prompt 3f9c2a1b7d4e5f60   # press the one-time yes
+cairn agent deny fix-login --prompt 3f9c2a1b7d4e5f60      # press Escape
+cairn agent send fix-login -- 'use the second approach'  # type a reply when it waits for input
+```
+
+How cairn knows what is asked:
+
+- **claude** (hooks cairn passes at launch): `PreToolUse` records the pending call (its `tool_use_id`,
+  the tool name and a redacted summary: the command of a Bash call, the path of an edit, the URL of a
+  fetch). The `Notification` that follows, when it is a permission prompt, sets `waiting` /
+  `waiting_for = permission`. A pending call without that notification is never used. A command longer
+  than 200 characters cannot be approved from cairn (only its start is kept): open the pane.
+- **codex**: no per-call hook, so the prompt on screen is the only source; the conversation must be
+  running. The codex table is not verified against a real codex, so approve is **off**: cairn shows the
+  prompt and can deny it. A user copy of the adapter can set `approve = true`.
+- **agy**: no approvals; open the pane.
+
+How the pane is read: the last 40 lines of scrollback plus the screen are captured
+(`tmux capture-pane -p -J -S -40`), box borders and indentation stripped, and read from the bottom up:
+only blank lines and the adapter's `footer_regex` lines may sit below the numbered options (`1.`, `2.`,
+… without gaps); above them comes the `question_regex` line (claude: `Do you want to …?`), then the
+lines up to the nearest `prompt_regex` header (`Bash command`, `Edit file`, …). Those lines are the
+command, shown whole (lines joined with ` · `). A prompt with anything else below it (a composer, more
+output) is not a prompt waiting now, and a command that holds a line looking like an option, a question
+or a header can be shown but never answered, so text a tool prints cannot fake or shorten what you see.
+This also refuses, safely, a claude edit whose diff holds a numbered-list line (`1. …`) or a line
+starting `Allow `: open the pane for those. A command that cairn's redaction would change (it holds
+something that looks like a password, token or key, e.g. `DB_PASSWORD="…"` or `--secret …`) is never
+approved either ("the command holds a masked value — open it"): the masked part could hide what runs.
+
+What must hold for keys to be sent, checked on a capture taken under the conversation's lock right
+before the keys:
+
+- the `--prompt` token is the one shown: a hash of the prompt bound to the pending call (claude) or a
+  one-time token cairn issued when it showed the prompt (codex; it lives 2 minutes and is bound to
+  that screen: any output printed above the prompt since makes it invalid);
+- the token was never answered before. Answered tokens are kept, so a double click, a second page or
+  a retry cannot answer the next prompt, even when it asks the identical thing; other tokens issued for
+  the same prompt die with the answer;
+- for approve, option 1 reads as a one-time yes;
+- for claude, the record still waits on the same call and the command on screen is spelled exactly by
+  the recorded one (line wraps aside; a path is compared whole, relative paths against the
+  conversation's directory).
+
+Anything else exits 3 ("prompt changed — open it") with zero keys sent. If the prompt is still showing
+2 s after the keys, the command fails ("the keys were sent, but the prompt is still showing — open it")
+and no history event is written.
+
+What cairn cannot close: the milliseconds between the last capture and the keys (two tmux calls), and
+keys you type into the pane yourself in that moment, which take no lock.
+
+There is no "always allow": approve keys must be one option digit (optionally then `Enter`), the
+`approve_option` regex may not match any standing-permission label ("don't ask again", "session",
+"always", "permanently", "every time", "for all"), and such a label is refused on screen too; deny keys
+must be `["Escape"]`, and any other key in `[approval]` is a load error. The built-in tables send `1`
+without `Enter` (the digit chooses at once; a stray Enter could answer the next prompt). Answers are
+history events (`agent.approve`, `agent.deny`, `agent.send`) and cannot be undone or restored; `send`
+records the reply's length, not its text. The web runs these only on a server that is not
+`--read-only`, from an allowed origin.
 
 ## Status line
 

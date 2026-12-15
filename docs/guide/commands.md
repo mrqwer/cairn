@@ -114,6 +114,29 @@ never waits for the network: a cache older than a minute is refreshed in the bac
 is the tmux popup (`r` refreshes, `q` closes); `--json` prints the cache with the live counts.
 Details: guide/agents.md, Accounts.
 
+## `cairn agent approve` / `cairn agent deny`
+
+`cairn agent approve <id>` shows the permission prompt on the conversation's pane and the
+exact commands that answer it, each with a `--prompt` token bound to that one prompt
+(`--json` for UIs). `cairn agent approve <id> --prompt <token>` presses the tool's one-time
+yes (claude: `1`); `deny` presses Escape. Either sends keys only when the pane still shows
+exactly that prompt for the same pending call, its option 1 reads as a one-time yes, and
+(claude) the command on screen is spelled exactly by the one its hook recorded; otherwise it
+exits 3 with "prompt changed — open it" and sends nothing (also for a command that holds a
+masked value such as a password). A token answers once: a second
+click, a stale page or a retry never answers the next prompt, even an identical one. If the
+prompt is still showing 2 s after the keys, the command fails ("the keys were sent, but the
+prompt is still showing — open it") and records nothing. codex: approve is off (show and
+deny only) until its screens are checked against a real codex. The answer is a history event
+that cannot be undone. Details: guide/agents.md, Approvals.
+
+## `cairn agent send`
+
+`cairn agent send <id> -- <text>` types one line and Enter into a conversation that is idle
+or waiting for input, only when its pane shows the tool's input line and no permission
+prompt or menu; otherwise exit 3, nothing typed. History records the reply's length, not
+its text.
+
 ## `cairn agent rm`
 
 Removes the conversation from cairn's lists and closes its pane; only cairn's record changes (kept as
@@ -365,6 +388,41 @@ absolute ones cleaned. Adding one that is there, or removing one that is not, ch
 Sets `status = "archived"`: cairn stops managing the project; its tmux session is left as it is.
 With `--kill` the session is closed too, refused while one of the project's conversations runs
 unless `--yes`. `project unarchive` makes it active again; `project rm` removes an archived one.
+
+## `cairn settings`
+
+Your settings in `~/.config/cairn/cairn.toml`, git-config style:
+
+```
+cairn settings                          # every setting: key = value, and the layer when not the default
+cairn settings ui.web.port              # one value
+cairn settings ui.web.port 8080         # write it (comments and layout of the file kept)
+cairn settings ui.web.port --unset      # remove it: the default applies again
+cairn settings modules.servers true     # turn a module on (false: off; --unset: detect it)
+cairn settings --schema                 # every setting with its type, default and group
+```
+
+A list (`tasks.gate_banned`, `knowledge.ignore`, ...) is given comma separated. The value is
+checked before anything is written: a wrong type, a value outside its choices or one that
+`cairn config validate` would reject writes nothing (exit 1); a negative number goes after
+`--` (`cairn settings agents.max_running -- -1`). Only the key's line (or the lines of its
+multi-line value) changes, its trailing comment stays and new lines take the file's line ending; a
+new key goes at the end of its table (beside the dotted keys that define it, when no header does),
+a top-level key above the first table and its comments, a new table at the end of the file.
+Unsetting the last key of a table cairn added (a bare `[table]` after a blank line) removes that
+header too; a table of yours stays. Anything else is checked and refused rather than guessed
+(an inline table, for example): edit that by hand. When `cairn.toml` is a link (dotfiles), the
+file it links to is written and the link stays; the file keeps its mode, and a new `cairn.toml`
+is created 0600. Lists of
+tables (`host.disk.cache`, `host.disk.tmp`, `host.backup.target`) are edited by hand too, and an
+account default is set with `cairn account default <tool> <account>`.
+
+Each change is one `settings` history event (`cairn undo` restores the file's bytes) and shows in
+every open view. When the environment (`CAIRN_…`) or a profile sets the same key, the write still
+lands in `cairn.toml` and a note says which layer wins. `--json` prints the setting (or every
+setting) with its layer, default and group, plus the file and its `rev` for `--expect-rev`
+(exit 3 when `cairn.toml` changed since). Setting a value it already has, or unsetting one that is
+not in the file, writes nothing.
 
 ## `cairn system event`
 

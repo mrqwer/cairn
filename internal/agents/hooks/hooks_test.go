@@ -76,7 +76,7 @@ func TestInjectClaudeWritesSettingsFile0600(t *testing.T) {
 	if err := json.Unmarshal(b, &sf); err != nil {
 		t.Fatalf("settings: %v\n%s", err, b)
 	}
-	want := map[string]string{"SessionStart": "ready", "UserPromptSubmit": "working", "PostToolUse": "working",
+	want := map[string]string{"SessionStart": "ready", "PreToolUse": "tool", "UserPromptSubmit": "working", "PostToolUse": "working",
 		"Notification": "waiting", "Stop": "idle", "SessionEnd": "stopped"}
 	if len(sf.Hooks) != len(want) {
 		t.Fatalf("events %v", sf.Hooks)
@@ -237,5 +237,30 @@ func TestInjectRejectsUnsafeInput(t *testing.T) {
 	}
 	if _, err := os.Stat(root.Path(dirs.State + "/agents/hooks")); err == nil {
 		t.Fatal("rejected input must not write a file")
+	}
+}
+
+func TestToolSummaryAndPermission(t *testing.T) {
+	for _, tc := range []struct {
+		tool  string
+		input map[string]any
+		want  hooks.Call
+	}{
+		// White space is kept exactly (approve compares it); a tab, being
+		// a control character, becomes a space.
+		{"Bash", map[string]any{"command": "rm -rf build\n  &&  ls\t-l", "description": "x"}, hooks.Call{Summary: "rm -rf build\n  &&  ls -l", Kind: hooks.SummaryCommand}},
+		{"Edit", map[string]any{"file_path": "/src/a.go"}, hooks.Call{Summary: "/src/a.go", Kind: hooks.SummaryPath}},
+		{"WebFetch", map[string]any{"url": "https://example.com"}, hooks.Call{Summary: "https://example.com", Kind: hooks.SummaryURL}},
+		{"Task", map[string]any{"prompt": "do it"}, hooks.Call{}},
+		{"Bash", map[string]any{"command": 3}, hooks.Call{}},
+		{"Bash", map[string]any{"command": strings.Repeat("a", 300)}, hooks.Call{Summary: strings.Repeat("a", 199) + "…", Kind: hooks.SummaryCommand, Cut: true}},
+	} {
+		if got := hooks.ToolSummary(tc.tool, tc.input); got != tc.want {
+			t.Errorf("%s %v: %+v", tc.tool, tc.input, got)
+		}
+	}
+	if !hooks.Permission("permission_prompt", "") || hooks.Permission("idle_prompt", "needs permission") ||
+		!hooks.Permission("", "Claude needs your permission to use Bash") || hooks.Permission("", "Claude is waiting for your input") {
+		t.Fatal("Permission")
 	}
 }

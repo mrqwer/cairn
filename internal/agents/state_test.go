@@ -228,3 +228,45 @@ func TestEventKindsSingleSource(t *testing.T) {
 		t.Error("bogus kind valid")
 	}
 }
+
+// TestFoldPendingTool: a tool event makes the conversation work on that
+// call; only a permission wait keeps it; any other state event drops it,
+// so a pending tool without its permission notification is never what an
+// approve checks against.
+func TestFoldPendingTool(t *testing.T) {
+	ev := func(sec int, kind string) agents.Event {
+		return agents.Event{TS: t0.Add(time.Duration(sec) * time.Second), Conversation: "C", Kind: kind}
+	}
+	c := conv.Conversation{ID: "C", State: conv.StateIdle, LastActivityAt: t0}
+	tool := ev(1, agents.KindTool)
+	tool.Tool, tool.Summary = "Bash", "rm -rf build"
+	c = agents.Fold(c, tool)
+	if c.State != conv.StateWorking || c.PendingTool == nil || c.PendingTool.Summary != "rm -rf build" {
+		t.Fatalf("after tool: %+v", c)
+	}
+	perm := ev(2, conv.StateWaiting)
+	perm.WaitingFor = conv.WaitingPermission
+	c = agents.Fold(c, perm)
+	if c.State != conv.StateWaiting || c.WaitingFor != conv.WaitingPermission || c.PendingTool == nil {
+		t.Fatalf("after permission: %+v", c)
+	}
+	c = agents.Fold(c, ev(3, conv.StateWorking))
+	if c.PendingTool != nil || c.WaitingFor != "" {
+		t.Fatalf("after working: %+v", c)
+	}
+	c = agents.Fold(c, tool) // stale (older): ignored
+	if c.PendingTool != nil {
+		t.Fatal("stale tool event applied")
+	}
+	tool.TS = t0.Add(4 * time.Second)
+	c = agents.Fold(c, tool)
+	in := ev(5, conv.StateWaiting)
+	in.WaitingFor = conv.WaitingInput
+	if c = agents.Fold(c, in); c.PendingTool != nil || c.WaitingFor != conv.WaitingInput {
+		t.Fatalf("input wait kept the tool: %+v", c)
+	}
+	c = agents.Observe(conv.Conversation{State: conv.StateWaiting, WaitingFor: conv.WaitingPermission, PendingTool: &conv.PendingTool{}}, true, 0, 0, t0)
+	if c.PendingTool != nil || c.WaitingFor != "" {
+		t.Fatalf("dead pane kept the tool: %+v", c)
+	}
+}

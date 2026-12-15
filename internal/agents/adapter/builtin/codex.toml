@@ -62,6 +62,21 @@ flag = "-c"
 key = "notify"
 kind = "idle"
 
+# How cairn agent approve|deny|send read the pane (spec §8.1), as for
+# claude. codex has no per-call hook, so the screen is the only source;
+# the table is not verified against a real codex yet, so approve is off
+# (show and deny only). Do not set approve = true until this table has
+# been checked against a real codex. The one-time token is bound to the
+# screen instance (every captured line above the prompt), so output codex
+# prints between two identical prompts invalidates it.
+[approval]
+prompt_regex = 'Would you like to run the following command\?|Would you like to make the following edits\?|Allow command\?'
+footer_regex = ['Press enter to confirm or esc to cancel']
+approve_keys = ["1"]
+approve_option = '^Yes, proceed(?: \(y\))?$'
+deny_keys = ["Escape"]
+input_prompt = '(?m)^[▌›](?: [^\n]*)?$'
+
 # Several logged-in accounts (cairn accounts): an account is a directory
 # passed in CODEX_HOME holding the private entries and a link to every other
 # entry of ~/.codex (sessions and state are shared).

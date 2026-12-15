@@ -19,6 +19,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents"
 	"github.com/mrqwer/cairn/internal/agents/adapter"
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/agents/index"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -279,4 +280,58 @@ func rotate(path string) {
 	if fi, err := os.Stat(path); err == nil && fi.Size() > MaxEventLog {
 		_ = os.Rename(path, path+".1")
 	}
+}
+
+// Kinds of a tool call's summary: what approve compares it with on screen.
+const (
+	SummaryCommand = "command" // the command lines, exactly
+	SummaryPath    = "path"    // the first line, a path
+	SummaryURL     = "url"     // the first line, a URL
+)
+
+// Call is the summary of one announced tool call.
+type Call struct {
+	Summary, Kind string
+	// Cut: the summary is the first maxReason runes of a longer value (an
+	// approve of it is refused).
+	Cut bool
+}
+
+// ToolSummary is what a pending tool call shows and approve checks the
+// screen against: the command of a shell call, the path of a file edit,
+// the URL of a fetch; other tools give "" (an approve then refuses, as it
+// cannot tell which call the screen asks about). It is redacted; control
+// characters other than newlines become spaces and white space is kept
+// as is (approve compares it exactly); at most maxReason runes.
+func ToolSummary(tool string, input map[string]any) Call {
+	kinds := map[string][2]string{"Bash": {"command", SummaryCommand}, "Edit": {"file_path", SummaryPath},
+		"MultiEdit": {"file_path", SummaryPath}, "Write": {"file_path", SummaryPath},
+		"NotebookEdit": {"notebook_path", SummaryPath}, "WebFetch": {"url", SummaryURL}}
+	k, ok := kinds[tool]
+	v, _ := input[k[0]].(string)
+	if !ok || strings.TrimSpace(v) == "" {
+		return Call{}
+	}
+	v = strings.Map(func(r rune) rune {
+		if r != '\n' && (unicode.IsControl(r) || r == utf8.RuneError) {
+			return ' '
+		}
+		return r
+	}, index.Redact(v))
+	v = strings.Trim(v, " \n")
+	c := Call{Summary: v, Kind: k[1]}
+	if r := []rune(v); len(r) > maxReason {
+		c.Summary, c.Cut = string(r[:maxReason-1])+"…", true
+	}
+	return c
+}
+
+// Permission reports whether a Notification hook input is a permission
+// prompt: its notification_type says so, or (older tools without the
+// type) its message asks for permission.
+func Permission(notificationType, message string) bool {
+	if notificationType != "" {
+		return notificationType == "permission_prompt"
+	}
+	return strings.Contains(strings.ToLower(message), "permission")
 }

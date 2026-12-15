@@ -56,7 +56,47 @@ type Adapter struct {
 	// Account makes the tool usable with several logged-in accounts
 	// (spec accounts §4); a tool without it has only its base dir.
 	Account Account `toml:"account"`
+	// Approval says how cairn reads a permission prompt off the tool's
+	// pane and answers it (cairn agent approve|deny|send, spec §8.1); a
+	// tool without it has no approvals from cairn.
+	Approval Approval `toml:"approval"`
 }
+
+// Approval is the [approval] table. Keys are tmux key names. There is no
+// way to declare an "always allow" or "don't ask again" choice: approve
+// keys press one numbered option, whose on-screen label must match
+// ApproveOption and never reads as such a choice (checked at load and on
+// every approve), and deny is Escape only.
+//
+// A prompt is read from the bottom of the pane up: blank and footer lines,
+// then the option block ("N. label" lines numbered 1, 2, ...), then the
+// question line (when QuestionRegex is set), then up to the nearest header
+// line (PromptRegex). The lines between the header and the question are
+// the command span. Each regex matches one whole line.
+type Approval struct {
+	// PromptRegex matches the header line a prompt starts with.
+	PromptRegex string `toml:"prompt_regex"`
+	// QuestionRegex matches the question line right above the options
+	// ("" when the tool has none).
+	QuestionRegex string `toml:"question_regex"`
+	// FooterRegex are the only lines allowed below the options.
+	FooterRegex []string `toml:"footer_regex"`
+	// Approve turns approve on; without it only show and deny work (a
+	// table not yet checked against the real tool).
+	Approve bool `toml:"approve"`
+	// ApproveKeys are one option digit, optionally followed by "Enter".
+	ApproveKeys []string `toml:"approve_keys"`
+	// ApproveOption matches the label of that option ("Yes").
+	ApproveOption string `toml:"approve_option"`
+	// DenyKeys must be ["Escape"].
+	DenyKeys []string `toml:"deny_keys"`
+	// InputPrompt matches the pane's last lines when the tool waits for
+	// a typed reply (cairn agent send).
+	InputPrompt string `toml:"input_prompt"`
+}
+
+// HasApproval reports whether the adapter declares an [approval] table.
+func (a Adapter) HasApproval() bool { return a.Approval.PromptRegex != "" }
 
 // Account says how one tool runs on another account: an account is a
 // directory passed in Env, holding the Private entries (the login) and a
@@ -170,8 +210,9 @@ func (a Adapter) HooksReport(k string) bool {
 // adapters and the state fold use: the states working … stopped; ready
 // (the tool is up and awaits input: starting → idle only, nothing in any
 // other state, so a mid-turn restart signal cannot end a turn); activity
-// (only the time moves).
-var EventKinds = []string{"working", "waiting", "idle", "done", "failed", "stopped", "ready", "activity"}
+// (only the time moves); tool (a tool call is about to run: its name and command are kept as
+// the pending tool a following permission notification is about).
+var EventKinds = []string{"working", "waiting", "idle", "done", "failed", "stopped", "ready", "activity", "tool"}
 
 // FieldError is one validation problem, naming the TOML key.
 type FieldError struct {

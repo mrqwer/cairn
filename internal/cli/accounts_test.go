@@ -569,3 +569,32 @@ func TestAccountsDefaultAndLsJSON(t *testing.T) {
 		t.Fatalf("undo did not reach the account add:\n%s", out)
 	}
 }
+
+// account default writes through a linked cairn.toml and keeps its mode.
+func TestAccountsDefaultKeepsLinkAndMode(t *testing.T) {
+	dir, _ := accountsTestEnv(t)
+	mustRun(t, "", "account", "add", "fake", "work", "--no-login")
+	cfg := filepath.Join(dir, "config/cairn/cairn.toml")
+	dots := filepath.Join(dir, "dots/cairn.toml")
+	if err := os.MkdirAll(filepath.Dir(dots), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dots, []byte("# dots\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dots, cfg); err != nil {
+		t.Fatal(err)
+	}
+	mustRun(t, "", "account", "default", "fake", "work")
+	fi, err := os.Lstat(cfg)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("cairn.toml is no longer a link: %v", err)
+	}
+	if fi, err := os.Stat(dots); err != nil || fi.Mode().Perm() != 0o600 || !strings.Contains(readFile(t, dots), "fake = \"work\"") {
+		t.Fatalf("target: %v %v\n%s", fi.Mode(), err, readFile(t, dots))
+	}
+	mustRun(t, "", "undo")
+	if got := readFile(t, dots); got != "# dots\n" {
+		t.Fatalf("undo left:\n%s", got)
+	}
+}

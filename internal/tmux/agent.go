@@ -62,3 +62,32 @@ func agentMarker(v string) string {
 	}
 	return ""
 }
+
+// CapturePane returns the text of pane paneID ("%n") from line start
+// (negative: scrollback) to the end, wrapped lines joined (capture-pane
+// -p -J), without escape sequences.
+func (c Client) CapturePane(ctx context.Context, paneID string, start int) (string, error) {
+	if !strings.HasPrefix(paneID, "%") {
+		return "", fmt.Errorf("tmux: %q is not a pane id", paneID)
+	}
+	return c.output(ctx, "capture-pane", "-p", "-J", "-t", paneID, "-S", strconv.Itoa(start))
+}
+
+// SendKeys sends tmux key names (Enter, Escape, 1) to pane paneID in one
+// tmux command.
+func (c Client) SendKeys(ctx context.Context, paneID string, keys ...string) error {
+	if !strings.HasPrefix(paneID, "%") || len(keys) == 0 {
+		return fmt.Errorf("tmux: send-keys to %q: no pane id or keys", paneID)
+	}
+	return c.run(ctx, append([]string{"send-keys", "-t", paneID}, keys...)...)
+}
+
+// SendLine types text literally into pane paneID and then presses Enter,
+// both in one tmux invocation (so nothing else reaches the server between
+// them).
+func (c Client) SendLine(ctx context.Context, paneID, text string) error {
+	if !strings.HasPrefix(paneID, "%") {
+		return fmt.Errorf("tmux: %q is not a pane id", paneID)
+	}
+	return c.run(ctx, "send-keys", "-t", paneID, "-l", "--", escSemi(text), ";", "send-keys", "-t", paneID, "Enter")
+}

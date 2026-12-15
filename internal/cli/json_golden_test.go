@@ -286,6 +286,8 @@ func jsonCases() []jsonCase {
 			}
 			writeFile(t, file, string(b))
 		}},
+		{name: "agent_approve", args: []string{"agent", "approve", jsonConvWaiting, "--json"}, setup: permissionPrompt},
+		{name: "agent_deny", args: []string{"agent", "deny", jsonConvWaiting, "--json"}, setup: permissionPrompt},
 		{name: "agent_ls_archived", args: []string{"agent", "ls", "--archived", "--json"}},
 		{name: "agent_find", args: []string{"agent", "find", "login", "--archived", "--json"}},
 		{name: "agent_import", args: []string{"agent", "import", "--dry-run", "--json"}},
@@ -394,6 +396,14 @@ func jsonCases() []jsonCase {
 		{name: "config_explain_all", args: []string{"config", "explain", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
 			writeFile(t, filepath.Join(f.dir, "config/cairn/cairn.toml"), "[tasks]\nbranch_prefix = \"wip/\"\n")
+		}},
+		{name: "settings_get", args: []string{"settings", "tasks.branch_prefix", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			writeFile(t, filepath.Join(f.dir, "config/cairn/cairn.toml"), "[tasks]\nbranch_prefix = \"wip\" # mine\n")
+		}},
+		{name: "settings_set", args: []string{"settings", "agents.max_running", "2", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			writeFile(t, filepath.Join(f.dir, "config/cairn/cairn.toml"), "# mine\n[agents]\n")
 		}},
 		// Writes, each in its own fixture.
 		{name: "config_apply_yes", args: []string{"config", "apply", "--yes", "--json"}},

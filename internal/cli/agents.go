@@ -783,6 +783,7 @@ func newAgentsCmd() *cobra.Command {
 		newAgentsTagCmd(), newAgentsMoveCmd(), newAgentsMarkCmd(), newAgentsArchiveCmd(), newAgentsUnarchiveCmd(), newAgentsCleanCmd(), newAgentsRmCmd(), newAgentsSetCmd(), silent(newAgentsPaneCmd()), newAgentsDoctorCmd(),
 		newAgentsImportCmd(), newAgentsFindCmd(), newAgentsIndexCmd(), newAgentsProfileCmd(), newAgentsUsageCmd(),
 		newAgentsWatchCmd(), newAgentsForkCmd(), newAgentsQuotaCmd(), newAgentsSwitchCmd(),
+		newAgentsAnswerCmd(false), newAgentsAnswerCmd(true), newAgentsSendCmd(),
 		newAgentsMigrateWindowsCmd(), newMoreCmd())
 	hideAllBut(cmd, "ls", "new", "open", "name", "move", "mark", "archive", "clean")
 	cmd.AddCommand(oldSpelling(newAgentsResumeCmd(), "resume", "open"), oldSpelling(newAgentsJumpCmd(), "jump", "open"))
