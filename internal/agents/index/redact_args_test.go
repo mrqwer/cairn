@@ -103,7 +103,7 @@ func TestRedactKeepsJSONStructure(t *testing.T) {
 		`{"SessionEnd":[{"hooks":[]}]}`:  `{"SessionEnd":[{"hooks":[]}]}`,
 		`"token": "abc123def"`:           `"token": [redacted]`,
 		`auth=hunter22`:                  `auth=[redacted]`,
-		`token={{ secrets.GH }}`:         `token=[redacted] secrets.GH }}`, // as before: a template, not a secret
+		`token={{ secrets.GH }}`:         `token=[redacted]`, // a value under a secret name, masked to its closer
 	} {
 		if got := index.Redact(in); got != want {
 			t.Errorf("Redact(%q) = %q, want %q", in, got, want)
@@ -126,6 +126,9 @@ func TestRedactKeepsJSONStructure(t *testing.T) {
 		`"password":["hunter2xyz","b"]`:            "hunter2xyz",
 		`"api_key": {"value": "Kq7Lm2Np9R"}`:       "Kq7Lm2Np9R",
 		`"claude@session": {"state": "Zz9Yy8Xx7"}`: "Zz9Yy8Xx7",
+		`"password": [{"value":"Vv5Ww6Xx7"}]`:      "Vv5Ww6Xx7",
+		`"token": [[ "Tt3Uu4Vv5" ]]`:               "Tt3Uu4Vv5",
+		`"secret": {"a":{"b":"Ss1Rr2Qq3"}}`:        "Ss1Rr2Qq3",
 	} {
 		if got := index.Redact(in); strings.Contains(got, secret) {
 			t.Errorf("Redact(%q) = %q: %s shows", in, got, secret)
