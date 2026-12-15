@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package fsx
 
@@ -29,11 +29,8 @@ var (
 	ErrTooLarge = errors.New("file too large")
 )
 
-// Test seams.
-var (
-	openat2  = unix.Openat2
-	renameat = unix.Renameat
-)
+// Test seam (openat2, where the kernel has it, is in beneath_linux.go).
+var renameat = unix.Renameat
 
 const staleTemp = time.Hour
 
@@ -168,20 +165,6 @@ func mapOpenErr(err error) error {
 		return ErrUnsafePath
 	}
 	return err
-}
-
-func openAt2(bfd int, rel string, flag int, perm fs.FileMode) (int, error) {
-	how := unix.OpenHow{
-		Flags:   uint64(flag | unix.O_CLOEXEC),
-		Mode:    uint64(perm.Perm()),
-		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
-	}
-	for {
-		fd, err := openat2(bfd, rel, &how)
-		if err != unix.EINTR {
-			return fd, err
-		}
-	}
 }
 
 func openWalk(bfd int, rel string, flag int, perm fs.FileMode) (int, error) {

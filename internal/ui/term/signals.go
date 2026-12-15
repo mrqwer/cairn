@@ -57,7 +57,7 @@ var watched = []os.Signal{syscall.SIGWINCH, syscall.SIGCONT, syscall.SIGTERM, sy
 func (t *Terminal) Events(ctx context.Context) <-chan Event {
 	ch := make(chan Event, 16)
 	var p [2]int
-	if err := unix.Pipe2(p[:], unix.O_CLOEXEC|unix.O_NONBLOCK); err != nil {
+	if err := wakePipe(&p); err != nil {
 		go func() {
 			t.send(ctx, ch, Event{Signal: syscall.SIGHUP})
 			close(ch)

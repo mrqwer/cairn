@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/mrqwer/cairn/internal/host/sleep"
 	"github.com/mrqwer/cairn/internal/host/units"
 	"github.com/mrqwer/cairn/internal/inventory"
+	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/plan"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/view"
@@ -167,8 +169,12 @@ var workspaceChecks = func(ctx context.Context, socket string) ([]doctor.Check, 
 		}
 		checks = kept
 	}
-	units := workspace.QueryUnits(ctx, hostRunner, wsRoot, host.UserUnitDir(ws.Dirs))
-	return append(checks, wsdoctor.ServiceCheck(units), registryCheck(envFor(ws.Dirs), ws.Projects)), nil
+	// The tmux service keeps projects alive: advice only once one exists.
+	if slices.ContainsFunc(ws.Projects, func(p workspace.Project) bool { return p.Status == workspace.StatusActive }) {
+		units := workspace.QueryUnits(ctx, hostRunner, wsRoot, host.UserUnitDir(ws.Dirs))
+		checks = append(checks, wsdoctor.ServiceCheck(units))
+	}
+	return append(checks, registryCheck(envFor(ws.Dirs), ws.Projects)), nil
 }
 
 // IDRegistry is the doctor check comparing the DevLog project registry
@@ -274,28 +280,44 @@ func nvidiaChecks(ctx context.Context, n config.Nvidia, sys detect.System, inv *
 	return gpu.NvidiaChecks(n, sys, sysRoot, inv, freeBytesOf, func() (uint64, error) { return vramOf(ctx) })
 }
 
-// doctorResults assembles the doctor checks of scope ("" = every section)
-// and runs them; socket is the tmux server the workspace checks read. Only
-// a failure to build the host checks is an error: another section that
-// cannot be built is reported as one critical check. view.Env.Doctor is
-// this function.
+// doctorResults assembles the doctor checks of scope ("" = every core
+// section and every module that is on) and runs them; socket is the tmux
+// server the workspace checks read. A named scope runs even when its module
+// is off. Only a failure to build the host checks is an error: another
+// section that cannot be built is reported as one critical check.
+// view.Env.Doctor is this function.
 func doctorResults(ctx context.Context, socket, scope string) ([]doctor.Result, error) {
+	var mods modules.Set
+	if scope == "" {
+		mods = moduleSet()
+	}
+	// in: scope names area, or every area runs and module (if any) is on.
+	in := func(area, module string) bool {
+		return scope == area || (scope == "" && (module == "" || mods.On(module)))
+	}
 	var checks []doctor.Check
-	if scope == "" || scope == "host" {
+	if in("host", modules.Host) && goos != "linux" {
+		checks = append(checks, check{"host", "Host", func(context.Context) doctor.Result {
+			return doctor.Result{Status: doctor.Skip, Evidence: errHostLinuxOnly.Error()}
+		}})
+	} else if in("host", modules.Host) {
 		hc, err := hostChecks(ctx)
 		if err != nil {
 			return nil, err
 		}
 		checks = append(checks, hc...)
 	}
-	if scope == "" || scope == "workspace" {
+	if in("workspace", "") {
 		wc, err := workspaceChecks(ctx, socket)
 		if err != nil {
 			wc = []doctor.Check{wsdoctor.Failed(wsdoctor.IDConfig, "Workspace config", doctor.Crit, err)}
 		}
+		if !in("workspace", modules.Notes) {
+			wc = slices.DeleteFunc(wc, func(c doctor.Check) bool { return c.ID() == IDRegistry })
+		}
 		checks = append(checks, wc...)
 	}
-	if scope == "" || scope == "agents" {
+	if in("agents", "") {
 		ac, err := agentsChecks(ctx)
 		if err != nil {
 			ac = []doctor.Check{check{"agents.config", "Agent adapters", func(context.Context) doctor.Result {
@@ -304,7 +326,7 @@ func doctorResults(ctx context.Context, socket, scope string) ([]doctor.Result, 
 		}
 		checks = append(checks, ac...)
 	}
-	if scope == "" || scope == "confighub" {
+	if in("confighub", modules.Hub) {
 		cc, err := confighubChecks(ctx)
 		if err != nil {
 			cc = []doctor.Check{check{"confighub.hub", "Config hub", func(context.Context) doctor.Result {
@@ -313,7 +335,7 @@ func doctorResults(ctx context.Context, socket, scope string) ([]doctor.Result, 
 		}
 		checks = append(checks, cc...)
 	}
-	if scope == "" || scope == "knowledge" {
+	if in("knowledge", modules.Knowledge) {
 		kc, err := knowledgeChecks(ctx)
 		if err != nil {
 			kc = []doctor.Check{check{IDKnowledgeRoot, "Knowledge root", func(context.Context) doctor.Result {
@@ -322,8 +344,16 @@ func doctorResults(ctx context.Context, socket, scope string) ([]doctor.Result, 
 		}
 		checks = append(checks, kc...)
 	}
-	if scope == "" || scope == "nvim" {
+	if in("nvim", modules.Nvim) {
 		checks = append(checks, nvimCheck())
+	}
+	// Each module that is on says so, and why (cairn doctor --all).
+	for _, n := range modules.Names {
+		if st := mods[n]; st.On {
+			checks = append(checks, check{"module." + n, "module " + n, func(context.Context) doctor.Result {
+				return doctor.Result{Status: doctor.OK, Evidence: "on (" + st.How + ")"}
+			}})
+		}
 	}
 	return doctor.Run(ctx, checks), nil
 }
@@ -331,8 +361,8 @@ func doctorResults(ctx context.Context, socket, scope string) ([]doctor.Result, 
 func newDoctorCmd() *cobra.Command {
 	var asJSON, all bool
 	cmd := &cobra.Command{
-		Use:   "doctor [host|workspace|agents|knowledge|confighub|nvim]",
-		Short: "Show what is wrong (host, workspace, agents, knowledge, confighub, nvim); --all: every check",
+		Use:   "doctor [area]",
+		Short: "What is wrong (core checks, modules on); --all: every check",
 		Example: "  cairn doctor\n" +
 			"  cairn doctor agents\n" +
 			"  cairn doctor --all",

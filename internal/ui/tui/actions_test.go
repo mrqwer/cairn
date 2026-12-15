@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/ui/tui"
 	"github.com/mrqwer/cairn/internal/view"
@@ -270,7 +271,7 @@ func (h *harness) running(t *testing.T) {
 func modelWithRunner(t *testing.T, f *viewtest.Fake, id view.ScreenID) (*tui.Model, *clock) {
 	t.Helper()
 	c := &clock{t: t0}
-	m := tui.New(f, tui.Options{Start: id, Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}),
+	m := tui.New(f, tui.Options{Modules: modules.All(), Start: id, Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}),
 		Tools: []string{"claude", "codex"}})
 	run(t, m, c, m.Init())
 	return m, c
@@ -405,7 +406,7 @@ func TestEveryTUIActionArgvAndMode(t *testing.T) {
 
 func TestRunShowsCommandOutputWord(t *testing.T) {
 	f := dataFake()
-	h := startFake(t, f, tui.Options{Start: view.ScreenWorkspaces})
+	h := startFake(t, f, tui.Options{Modules: modules.All(), Start: view.ScreenWorkspaces})
 	h.t.waitFrame(t, "the first frame", "api", "web")
 	before := f.Calls("Workspace")
 	h.t.act("plan api", false)
@@ -434,7 +435,7 @@ func TestRunShowsCommandOutputWord(t *testing.T) {
 }
 
 func TestBusyRefusesSecondAction(t *testing.T) {
-	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
+	h := startFake(t, dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenWorkspaces})
 	h.t.waitFrame(t, "the first frame", "api")
 	h.t.act("plan api", false)
 	h.t.waitFrame(t, "the running footer", view.Running("cairn sync api --plan"))
@@ -453,7 +454,7 @@ func TestBusyRefusesSecondAction(t *testing.T) {
 }
 
 func TestCtrlCCancelsJobElseQuits(t *testing.T) {
-	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
+	h := startFake(t, dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenWorkspaces})
 	h.t.waitFrame(t, "the first frame", "api")
 	h.t.act("run cairn sync", true)
 	h.t.waitFrame(t, "the running footer", view.Running("cairn sync"))
@@ -472,7 +473,7 @@ func TestCtrlCCancelsJobElseQuits(t *testing.T) {
 }
 
 func TestQuitWithRunningJobAsks(t *testing.T) {
-	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
+	h := startFake(t, dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenWorkspaces})
 	h.t.waitFrame(t, "the first frame", "api")
 	h.t.act("apply api", true)
 	h.t.waitFrame(t, "the running footer", view.Running("cairn sync api"))
@@ -500,7 +501,7 @@ func TestQuitWithRunningJobAsks(t *testing.T) {
 }
 
 func TestHandoffSuspendsAndResumes(t *testing.T) {
-	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
+	h := startFake(t, dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenWorkspaces})
 	h.t.waitFrame(t, "the first frame", "api")
 	h.t.press("e")
 	waitCalls(t, h.rec, "the handoff", func(c []string) bool { return slices.Contains(c, "handoff project edit api") })
@@ -532,7 +533,7 @@ func TestHandoffSuspendsAndResumes(t *testing.T) {
 }
 
 func TestPopupClosedDuringHandoffRestores(t *testing.T) {
-	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
+	h := startFake(t, dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenWorkspaces})
 	h.t.waitFrame(t, "the first frame", "api")
 	h.t.press("e")
 	waitCalls(t, h.rec, "the handoff", func(c []string) bool { return slices.Contains(c, "handoff project edit api") })
@@ -552,7 +553,7 @@ func TestPopupClosedDuringHandoffRestores(t *testing.T) {
 }
 
 func TestExecOpenRestoresThenExecs(t *testing.T) {
-	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
+	h := startFake(t, dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenWorkspaces})
 	h.t.waitFrame(t, "the first frame", "api")
 	h.t.pressKey(term.KeyEnter)
 	waitCalls(t, h.rec, "the exec", func(c []string) bool { return slices.Contains(c, "exec open api") })
@@ -634,7 +635,7 @@ func TestTaskNewFormArgv(t *testing.T) {
 }
 
 func TestTaskNewFormInLoop(t *testing.T) {
-	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenTasks})
+	h := startFake(t, dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenTasks})
 	h.t.waitFrame(t, "the Tasks screen", "Fix login")
 	h.t.act("new task", false)
 	h.t.waitFrame(t, "the form", view.FieldCheckout)
@@ -656,7 +657,7 @@ func TestDisabledActionShowsReason(t *testing.T) {
 	rec := &recorder{}
 	r := newFakeRunner(rec)
 	c := &clock{t: t0}
-	m := tui.New(dataFake(), tui.Options{Start: view.ScreenWorkspaces, Now: c.now, Runner: r})
+	m := tui.New(dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenWorkspaces, Now: c.now, Runner: r})
 	run(t, m, c, m.Init())
 	press(t, m, c, typed("j")...) // web: nothing to apply
 	n := len(m.LogLines())
@@ -677,7 +678,7 @@ func TestDisabledActionShowsReason(t *testing.T) {
 func TestUndoWithRegrantIsHandoff(t *testing.T) {
 	f := dataFake()
 	f.Regrant = map[string][]string{"000003": {"mcp.srv"}}
-	h := startFake(t, f, tui.Options{Start: view.ScreenHistory})
+	h := startFake(t, f, tui.Options{Modules: modules.All(), Start: view.ScreenHistory})
 	h.t.waitFrame(t, "the History screen", "config untrust mcp.srv")
 	h.t.act("undo", false)
 	waitCalls(t, h.rec, "the handoff", func(c []string) bool { return slices.Contains(c, "handoff undo 000003") })
@@ -698,7 +699,7 @@ func TestShowOnlyWithoutRunner(t *testing.T) {
 }
 
 func TestCtrlZStops(t *testing.T) {
-	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
+	h := startFake(t, dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenWorkspaces})
 	h.t.waitFrame(t, "the first frame", "api")
 	h.t.pressKey(term.KeyCtrlZ)
 	waitCalls(t, h.rec, "the stop", func(c []string) bool { return slices.Contains(c, "stop") })
@@ -708,7 +709,7 @@ func TestCtrlZStops(t *testing.T) {
 // The loop's context ending during a handoff stops the key read and waits
 // for it before the terminal is given back.
 func TestHandoffContextEndWaitsForKeyRead(t *testing.T) {
-	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
+	h := startFake(t, dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenWorkspaces})
 	h.t.waitFrame(t, "the first frame", "api")
 	h.t.press("e")
 	waitCalls(t, h.rec, "the handoff", func(c []string) bool { return slices.Contains(c, "handoff project edit api") })
@@ -727,7 +728,7 @@ func TestHandoffContextEndWaitsForKeyRead(t *testing.T) {
 // SIGTERM while the child still runs ends the loop (the child goes on);
 // no key is waited for.
 func TestHandoffSIGTERMWithChildRunning(t *testing.T) {
-	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
+	h := startFake(t, dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenWorkspaces})
 	h.t.waitFrame(t, "the first frame", "api")
 	h.t.press("e")
 	waitCalls(t, h.rec, "the handoff", func(c []string) bool { return slices.Contains(c, "handoff project edit api") })
@@ -747,7 +748,7 @@ func TestHandoffSIGTERMWithChildRunning(t *testing.T) {
 
 // A child that ends on the forwarded signal is not killed.
 func TestHandoffSIGTERMChildEnds(t *testing.T) {
-	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
+	h := startFake(t, dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenWorkspaces})
 	h.t.waitFrame(t, "the first frame", "api")
 	h.t.press("e")
 	waitCalls(t, h.rec, "the handoff", func(c []string) bool { return slices.Contains(c, "handoff project edit api") })
@@ -766,7 +767,7 @@ func TestHandoffSIGTERMChildEnds(t *testing.T) {
 // A terminal that goes away while "Press any key" shows ends the loop at
 // once: nothing is left to wait for.
 func TestHangupAtKeyPromptLeavesAtOnce(t *testing.T) {
-	h := startFake(t, dataFake(), tui.Options{Start: view.ScreenWorkspaces})
+	h := startFake(t, dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenWorkspaces})
 	h.t.waitFrame(t, "the first frame", "api")
 	h.t.press("e")
 	waitCalls(t, h.rec, "the handoff", func(c []string) bool { return slices.Contains(c, "handoff project edit api") })

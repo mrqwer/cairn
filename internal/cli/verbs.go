@@ -21,6 +21,9 @@ const (
 	annSilent = "cairn.silent"
 	// annFooter is printed under a command's help.
 	annFooter = "cairn.footer"
+	// annModule names the optional module a command belongs to: help
+	// lists it only while the module is on (it runs either way).
+	annModule = "cairn.module"
 )
 
 // annotate sets annotation k of c to v.

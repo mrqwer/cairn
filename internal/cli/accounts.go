@@ -141,7 +141,7 @@ func runLogin(cmd *cobra.Command, e *agentsEnv, a adapter.Adapter, name string) 
 func newAccountsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "accounts",
-		Short: "Several logged-in accounts per AI tool: add, list, log in, set the default, remove",
+		Short: "Accounts per AI tool: add, list, log in, set the default, remove",
 	}
 	cmd.AddCommand(newAccountsAddCmd(), newAccountsLsCmd(), newAccountsLoginCmd(), newAccountsRmCmd(), newAccountsDefaultCmd(), newAccountsUsageCmd())
 	return cmd

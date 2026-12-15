@@ -28,7 +28,13 @@ type wsRun struct {
 	snap   tmux.Snapshot
 }
 
-func prepare(cmd *cobra.Command) (*wsRun, error) {
+func prepare(cmd *cobra.Command) (*wsRun, error) { return prepareRun(cmd, false) }
+
+// prepareRead is prepare for a command that only reads: without tmux the
+// snapshot is empty (every project stopped) and drv is nil.
+func prepareRead(cmd *cobra.Command) (*wsRun, error) { return prepareRun(cmd, true) }
+
+func prepareRun(cmd *cobra.Command, read bool) (*wsRun, error) {
 	e, err := viewEnv(cmd)
 	if err != nil {
 		return nil, err
@@ -39,6 +45,9 @@ func prepare(cmd *cobra.Command) (*wsRun, error) {
 	}
 	socket := e.Socket
 	drv, err := newDriver(socket)
+	if read && errors.Is(err, errNoTmux) {
+		return &wsRun{ws: ws, socket: socket}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +60,11 @@ func prepare(cmd *cobra.Command) (*wsRun, error) {
 
 // plan runs the reconciler; PaneIdle is wired so --prune can work.
 func (r *wsRun) plan(only string, prune bool) []reconcile.Op {
-	return reconcile.Plan(r.ws.Projects, r.snap, reconcile.Options{Prune: prune, Only: only, PaneIdle: r.drv.PaneIdle})
+	opts := reconcile.Options{Prune: prune, Only: only}
+	if r.drv != nil {
+		opts.PaneIdle = r.drv.PaneIdle
+	}
+	return reconcile.Plan(r.ws.Projects, r.snap, opts)
 }
 
 // checkOnly validates a <project> argument. A project that exists but is
@@ -469,7 +482,7 @@ func newWsOpenCmd() *cobra.Command {
 	var note bool
 	cmd := &cobra.Command{
 		Use:   "open [project] [--note]",
-		Short: "Start a project if needed and switch to (or attach) its session; no project: pick one",
+		Short: "Start a project if needed and switch to its session; none: pick",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if note {
@@ -628,7 +641,7 @@ func newWsStatusCmd() *cobra.Command {
 				printStatusTmux(cmd.OutOrStdout(), cmd.ErrOrStderr(), withUsage)
 				return nil
 			}
-			r, err := prepare(cmd)
+			r, err := prepareRead(cmd)
 			if err != nil {
 				return err
 			}

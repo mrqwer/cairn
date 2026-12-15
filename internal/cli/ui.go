@@ -115,7 +115,8 @@ func runUI(cmd *cobra.Command, start view.ScreenID, project string, f uiFlags) e
 		return fmt.Errorf("cairn ui cannot find its own binary: %w", err)
 	}
 	o := tui.Options{Start: start, Project: project, Color: os.Getenv("NO_COLOR") == "", Server: e.Socket,
-		Runner: run.NewRunner(bin, "ui", "tui", e.Socket, os.Environ()), Tools: uiTools(e), Pick: f.pick, Popup: inPopup(f)}
+		Runner: run.NewRunner(bin, "ui", "tui", e.Socket, os.Environ()), Tools: uiTools(e), Pick: f.pick, Popup: inPopup(f),
+		Modules: moduleSet()}
 	// The TUI ends on its own signals (term events: SIGTERM, SIGHUP, and
 	// SIGINT only while it owns the terminal). The command context ends on
 	// any SIGINT, and a handoff child's Ctrl-C reaches this process too

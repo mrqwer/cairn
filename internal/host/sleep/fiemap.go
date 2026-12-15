@@ -1,3 +1,5 @@
+//go:build linux
+
 package sleep
 
 import (
@@ -10,9 +12,6 @@ import (
 
 	"golang.org/x/sys/unix"
 )
-
-// OffsetFunc returns the resume_offset of a swap file.
-type OffsetFunc func(path string) (uint64, error)
 
 const (
 	fsIocFiemap     = 0xC020660B

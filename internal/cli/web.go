@@ -55,7 +55,7 @@ func newWebCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "web [--port N] [--no-open] [--read-only] [--listen ADDR --insecure-remote] | --url",
-		Short: "Serve the dashboard on a loopback port; --url prints the running server's URL",
+		Short: "Serve the dashboard on loopback; --url prints the running URL",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if urlOut && cmd.Flags().NFlag() > 1 {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/ui/tui"
@@ -99,7 +100,7 @@ func TestNoViewBindsConflictingKey(t *testing.T) {
 func homeModel(t *testing.T) (*tui.Model, *clock) {
 	t.Helper()
 	c := &clock{t: t0}
-	m := tui.New(dataFake(), tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Tools: []string{"claude", "codex", "agy"}})
+	m := tui.New(dataFake(), tui.Options{Modules: modules.All(), Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Tools: []string{"claude", "codex", "agy"}})
 	run(t, m, c, m.Init())
 	return m, c
 }
@@ -156,14 +157,14 @@ func TestHomeSlashFilters(t *testing.T) {
 // so typed letters filter and Enter goes there; Esc makes letters keys.
 func TestHomePickStartsInFilter(t *testing.T) {
 	c := &clock{t: t0}
-	m := tui.New(dataFake(), tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
+	m := tui.New(dataFake(), tui.Options{Modules: modules.All(), Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
 	run(t, m, c, m.Init())
 	keys(t, m, c, typed("we")...)
 	contains(t, frame(m, 120, 40), "/we")
 	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"open", "web"}) {
 		t.Fatalf("Enter in the picker: %+v", e.Run)
 	}
-	m = tui.New(dataFake(), tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
+	m = tui.New(dataFake(), tui.Options{Modules: modules.All(), Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
 	run(t, m, c, m.Init())
 	keys(t, m, c, key(term.KeyEsc))
 	if e := keys(t, m, c, typed("e")...); e.Run == nil { // e edits the project again
@@ -306,7 +307,7 @@ func homeBench() *viewtest.Fake {
 // renderHome loads the home view from f (no tmux, no git: the fake) and
 // draws it at 120×40 with every project expanded.
 func renderHome(tb testing.TB, f *viewtest.Fake) *term.Buffer {
-	m := tui.New(f, tui.Options{Color: true, Now: func() time.Time { return t0 }})
+	m := tui.New(f, tui.Options{Modules: modules.All(), Color: true, Now: func() time.Time { return t0 }})
 	for _, req := range m.Init().Loads {
 		s, err := m.Fetch(context.Background(), req, nil)
 		m.Loaded(req, s, err, t0)
@@ -350,7 +351,7 @@ func BenchmarkHomeRender(b *testing.B) {
 func TestHomeSelectionByIdentity(t *testing.T) {
 	f := dataFake()
 	c := &clock{t: t0}
-	m := tui.New(f, tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{})})
+	m := tui.New(f, tui.Options{Modules: modules.All(), Color: true, Now: c.now, Runner: newFakeRunner(&recorder{})})
 	run(t, m, c, m.Init())
 	keys(t, m, c, typed("ljjj")...) // api: editor, server?, then login
 	if !strings.Contains(selected(t, frame(m, 120, 40)), "login") {
@@ -372,7 +373,7 @@ func TestHomeSelectionByIdentity(t *testing.T) {
 func TestHomeGoThereInPopup(t *testing.T) {
 	for _, popup := range []bool{true, false} {
 		c := &clock{t: t0}
-		m := tui.New(dataFake(), tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Popup: popup})
+		m := tui.New(dataFake(), tui.Options{Modules: modules.All(), Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Popup: popup})
 		run(t, m, c, m.Init())
 		keys(t, m, c, typed("ljjj")...)
 		e := keys(t, m, c, key(term.KeyEnter))
@@ -394,7 +395,7 @@ func TestHomeUnassigned(t *testing.T) {
 	f.TasksData.Convs = append(f.TasksData.Convs, conv.Conversation{ID: "01C9", Name: "stray", Tool: "codex", LastActivityAt: t0})
 	f.TasksData.States["01C9"] = conv.StateIdle
 	c := &clock{t: t0}
-	m := tui.New(f, tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{})})
+	m := tui.New(f, tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{})})
 	run(t, m, c, m.Init())
 	contains(t, frame(m, 120, 40), view.UnassignedRow(1))
 	lacks(t, frame(m, 120, 40), "stray")
@@ -412,7 +413,7 @@ func TestHomeTailFollows(t *testing.T) {
 	f := dataFake()
 	f.Stamps = map[string]string{"01C1": "1@1"}
 	c := &clock{t: t0}
-	m := tui.New(f, tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{})})
+	m := tui.New(f, tui.Options{Modules: modules.All(), Color: true, Now: c.now, Runner: newFakeRunner(&recorder{})})
 	run(t, m, c, m.Init())
 	m.SetSize(120, 40)
 	keys(t, m, c, typed("ljjj")...)
@@ -455,7 +456,7 @@ func pickFake() *viewtest.Fake {
 // unassigned row lists only its matching conversations.
 func TestHomePickRanks(t *testing.T) {
 	c := &clock{t: t0}
-	m := tui.New(pickFake(), tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
+	m := tui.New(pickFake(), tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
 	run(t, m, c, m.Init())
 	keys(t, m, c, typed("bi")...)
 	if s := selected(t, frame(m, 120, 40)); !strings.Contains(s, "binai") {
@@ -465,7 +466,7 @@ func TestHomePickRanks(t *testing.T) {
 		t.Fatalf("bi Enter: %+v", e.Run)
 	}
 
-	m = tui.New(pickFake(), tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
+	m = tui.New(pickFake(), tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
 	run(t, m, c, m.Init())
 	keys(t, m, c, typed("salary")...)
 	b := frame(m, 120, 40)
@@ -477,7 +478,7 @@ func TestHomePickRanks(t *testing.T) {
 		t.Fatalf("salary Enter: %+v", e.Run)
 	}
 
-	m = tui.New(pickFake(), tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
+	m = tui.New(pickFake(), tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
 	run(t, m, c, m.Init())
 	keys(t, m, c, typed("cover letter")...)
 	b = frame(m, 120, 40)
@@ -489,7 +490,7 @@ func TestHomePickRanks(t *testing.T) {
 // popup quit behind for the next job.
 func TestHomeGoQuitNotInherited(t *testing.T) {
 	c := &clock{t: t0}
-	m := tui.New(dataFake(), tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{}), Popup: true})
+	m := tui.New(dataFake(), tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{}), Popup: true})
 	run(t, m, c, m.Init())
 	keys(t, m, c, typed("ljjj")...)
 	e := keys(t, m, c, key(term.KeyEnter))
@@ -510,7 +511,7 @@ func TestHomeGoQuitNotInherited(t *testing.T) {
 // with the conversations the other word matches.
 func TestHomePickProjectAndConversationWords(t *testing.T) {
 	c := &clock{t: t0}
-	m := tui.New(pickFake(), tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
+	m := tui.New(pickFake(), tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
 	run(t, m, c, m.Init())
 	keys(t, m, c, typed("jobwatch djinni")...)
 	b := frame(m, 120, 40)
@@ -526,7 +527,7 @@ func TestHomeEmptyNoFilterHint(t *testing.T) {
 	f.WS = view.WorkspaceData{WS: &view.Workspace{}}
 	f.TasksData = view.TasksData{}
 	c := &clock{t: t0}
-	m := tui.New(f, tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{})})
+	m := tui.New(f, tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{})})
 	run(t, m, c, m.Init())
 	if last := lines(frame(m, 120, 40))[39]; strings.Contains(last, "/ filter") {
 		t.Fatalf("footer %q", last)
@@ -550,7 +551,7 @@ func TestHomePreviewScrollsFromEnd(t *testing.T) {
 	}
 	f.Tails["01C1"] = view.TailJSON{ID: "01C1", Lines: tl}
 	c := &clock{t: t0}
-	m := tui.New(f, tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{})})
+	m := tui.New(f, tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{})})
 	run(t, m, c, m.Init())
 	m.SetSize(160, 30)
 	keys(t, m, c, typed("ljjj")...)
