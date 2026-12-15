@@ -88,8 +88,8 @@ func TestRedactGenericPrefixKeepsBoundary(t *testing.T) {
 }
 
 func TestRedactorVersionBumped(t *testing.T) {
-	if index.RedactorVersion != "5" {
-		t.Fatalf("RedactorVersion = %q, want 5", index.RedactorVersion)
+	if index.RedactorVersion != "6" {
+		t.Fatalf("RedactorVersion = %q, want 6", index.RedactorVersion)
 	}
 }
 
