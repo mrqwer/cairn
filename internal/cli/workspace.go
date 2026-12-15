@@ -229,6 +229,7 @@ func historyStoreCtx(ctx context.Context, d xdg.Dirs) history.Store {
 		}
 	}
 	h.UndoHooks = map[string]history.UndoHook{"config.": hook}
+	hooksHistory(&h, d)
 	h.RestoreChecks = map[string]func(history.Event) error{"config.": func(ev history.Event) error {
 		e, ds, _ := hubHistoryEnv(d)
 		return confighub.RestoreCheck(e, ds)(ev)

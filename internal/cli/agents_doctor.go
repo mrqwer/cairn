@@ -72,6 +72,7 @@ func probeAgents(ctx context.Context, tool string) ([]agentsdoctor.Finding, erro
 	if tool == "" {
 		out = append(out, e.profileFindings()...)
 		out = append(out, e.accountDefaultFindings()...)
+		out = append(out, hookFindings()...)
 	}
 	return out, nil
 }
@@ -142,6 +143,8 @@ var agentsChecks = func(ctx context.Context) ([]doctor.Check, error) {
 		case agentsdoctor.LevelWarn:
 			r.Status, r.Fix = doctor.Warn, "check the adapter against this tool version: cairn agent doctor --tool "+f.Tool
 			switch {
+			case f.Tool == "hooks":
+				r.Fix = "cairn agent hooks install --tool " + f.Check + " (points them at this cairn), or remove them: cairn agent hooks uninstall --tool " + f.Check
 			case f.Tool == "accounts":
 				r.Fix = "fix [agents.account] (cairn.toml or the project file), or add the account: cairn account add <tool> <name>"
 			case strings.HasPrefix(f.Check, "account"):

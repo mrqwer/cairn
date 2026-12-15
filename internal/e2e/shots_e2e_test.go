@@ -305,6 +305,42 @@ func TestWebShots(t *testing.T) {
 		t.Fatalf("a queued action failed: %s", c.eval(`document.querySelector('.toast.crit').textContent`))
 	}
 
+	// The Harness: a temp home's claude and codex set up (never the
+	// owner's), its inventory, a project's memory chain, and I's diff.
+	for p, text := range map[string]string{
+		".claude/CLAUDE.md":              strings.Repeat("Prefer small diffs.\n", 12),
+		".codex/AGENTS.md":               strings.Repeat("Prefer small diffs.\n", 12),
+		".claude/skills/review/SKILL.md": "---\nname: review\ndescription: review a diff\n---\nRead the diff.\n",
+		".codex/skills/review/SKILL.md":  "---\nname: review\ndescription: review a PR\n---\nRead the PR.\n",
+		".claude/commands/fix-tests.md":  "Fix the failing tests.\n",
+		".claude/settings.json":          "{\n  \"model\": \"opus\"\n}\n",
+		".claude.json":                   `{"mcpServers":{"github":{"command":"github-mcp-server","args":["stdio"],"env":{"GITHUB_TOKEN":"x"}},"postgres":{"type":"http","url":"http://localhost:5433/mcp"}}}`,
+		".codex/config.toml":             "model = \"o4\"\n\n[mcp_servers.github]\ncommand = \"github-mcp-server\"\nargs = [\"stdio\"]\n",
+		"root/gateway/CLAUDE.md":         strings.Repeat("Gateway rule.\n", 210),
+		"root/gateway/AGENTS.md":         "Run make test.\n",
+	} {
+		writeShotFile(t, filepath.Join(e.home, p), text)
+	}
+	nav("#/harness")
+	c.waitEval("the harness", `document.querySelectorAll('tbody tr').length > 3 && document.body.innerText.includes('skill · review')`)
+	c.eval(`localStorage.setItem('cairn.harness.project', 'gateway'); location.reload(); "ok"`)
+	c.waitEval("the harness with a project", `document.querySelectorAll('tbody tr').length > 3`)
+	shots("harness")
+	nav("#/harness/memory")
+	c.waitEval("the memory chain", `document.body.innerText.toLowerCase().includes('memory chain of gateway')`)
+	shots("harness-memory")
+	nav("#/harness")
+	c.waitEval("the harness again", `document.querySelectorAll('tbody tr').length > 3`)
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'I', bubbles: true})); "ok"`)
+	c.waitEval("the hooks picker", `!!document.querySelector('.modal input')`)
+	c.eval(`document.querySelector('.modal input').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); "ok"`)
+	c.waitEval("the install diff", `!!document.querySelector('.modal') && document.querySelector('.modal').innerText.includes('--from-hook')`)
+	shots("harness-install")
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
+	if b, _ := os.ReadFile(filepath.Join(e.home, ".claude", "settings.json")); strings.Contains(string(b), "--from-hook") {
+		t.Fatal("the install ran without its confirmation")
+	}
+
 	// The empty state: a home with no projects and no conversations.
 	empty := newEnv(t)
 	esrv := exec.Command(binPath, "web", "--no-open", "--port", "0")

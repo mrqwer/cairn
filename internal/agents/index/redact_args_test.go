@@ -91,3 +91,47 @@ func TestRedactSecretAfterProseWord(t *testing.T) {
 		}
 	}
 }
+
+// TestRedactKeepsJSONStructure: an opener that is only structure (ending
+// its line, or a run of openers before a quote) stays, so a settings diff
+// reads; any value after an opener is masked, a quoted string in a list
+// and a one-line object included.
+func TestRedactKeepsJSONStructure(t *testing.T) {
+	for in, want := range map[string]string{
+		`"SessionEnd": [`:                `"SessionEnd": [`,
+		"+     \"SessionEnd\": [  \n+ x": "+     \"SessionEnd\": [  \n+ x",
+		`{"SessionEnd":[{"hooks":[]}]}`:  `{"SessionEnd":[{"hooks":[]}]}`,
+		`"token": "abc123def"`:           `"token": [redacted]`,
+		`auth=hunter22`:                  `auth=[redacted]`,
+		`token={{ secrets.GH }}`:         `token=[redacted]`, // a value under a secret name, masked to its closer
+	} {
+		if got := index.Redact(in); got != want {
+			t.Errorf("Redact(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// Must mask: the secret never shows.
+	for in, secret := range map[string]string{
+		`DB_PASSWORD=[P@ssw0rd123]`:                "P@ssw0rd123",
+		`DB_PASSWORD=[P@ssw0rd123] ./run`:          "P@ssw0rd123",
+		`password=[Hunter2!x]`:                     "Hunter2!x",
+		`export API_KEY={Xy9kLmN0pQ}`:              "Xy9kLmN0pQ",
+		`secret: {Zq8wErTy12}`:                     "Zq8wErTy12",
+		`api_key: [Zq8wErTy12]`:                    "Zq8wErTy12",
+		`--password [Pa55word!]`:                   "Pa55word!",
+		`client_secret=[c1ientS3cret]`:             "c1ientS3cret",
+		`session=[s3ssionV4lue]`:                   "s3ssionV4lue",
+		`auth=[user:Pa55word1]`:                    "Pa55word1",
+		`cookie: {sid=Qw3rTy9Xz}`:                  "Qw3rTy9Xz",
+		`"password": ["hunter2xyz"]`:               "hunter2xyz",
+		`"password":["hunter2xyz","b"]`:            "hunter2xyz",
+		`"api_key": {"value": "Kq7Lm2Np9R"}`:       "Kq7Lm2Np9R",
+		`"claude@session": {"state": "Zz9Yy8Xx7"}`: "Zz9Yy8Xx7",
+		`"password": [{"value":"Vv5Ww6Xx7"}]`:      "Vv5Ww6Xx7",
+		`"token": [[ "Tt3Uu4Vv5" ]]`:               "Tt3Uu4Vv5",
+		`"secret": {"a":{"b":"Ss1Rr2Qq3"}}`:        "Ss1Rr2Qq3",
+	} {
+		if got := index.Redact(in); strings.Contains(got, secret) {
+			t.Errorf("Redact(%q) = %q: %s shows", in, got, secret)
+		}
+	}
+}

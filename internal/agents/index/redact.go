@@ -14,7 +14,7 @@ const Mask = "[redacted]"
 
 // RedactorVersion changes whenever the rules below change, so index
 // entries written under older rules are redacted again.
-const RedactorVersion = "4"
+const RedactorVersion = "5"
 
 // Secret patterns. Order matters: whole blocks first, then credentials in
 // URLs and command lines, prefixed tokens, assignments, and last anything
@@ -74,8 +74,10 @@ var (
 
 // kvTail is the closing quote of a (possibly escaped) JSON key, the
 // separator ('=', ':' or blanks) and the value: already masked, quoted,
-// escaped-quoted or bare.
-const kvTail = `(\\?["']?)([ \t]*[:=][ \t]*|[ \t]+)(\[redacted\]|\\"(?:[^"\\\n]|\\[^"\n])*\\"|"[^"\n]*"|'[^'\n]*'|[^\s"',;}\]\\]+)`
+// escaped-quoted, a one-line object, an opener and the quoted string after
+// it ("password": ["x"]), or bare. maskKV keeps a bare run of openers
+// that is only structure (see structural).
+const kvTail = `(\\?["']?)([ \t]*[:=][ \t]*|[ \t]+)(\[redacted\]|\\"(?:[^"\\\n]|\\[^"\n])*\\"|"[^"\n]*"|'[^'\n]*'|\{[^{}\n]*\}|[\[{][ \t]*(?:"[^"\n]*"|'[^'\n]*')|[^\s"',;}\]\\]+)`
 
 // Redact masks secrets in s and keeps the names around them:
 //   - private key blocks, URL credentials (to the last '@'), bearer, basic
@@ -276,6 +278,14 @@ func classify(key string) keyClass {
 // auth); otherwise the value and the rest of its line are masked, since
 // a secret may follow the prose word ("api_key: failed: hunter2").
 func maskKVTail(key, sep, val, rest string) int {
+	if strings.HasPrefix(val, "[") || strings.HasPrefix(val, "{") {
+		if secretName(key) {
+			return closerAt(val, rest)
+		}
+		if structural(val, rest) {
+			return -1
+		}
+	}
 	v := unquote(val)
 	if strings.Trim(sep, " \t") != ":" || v == "" || v == Mask || !errorChain(v, rest) {
 		if maskKV(key, sep, val, rest) {
@@ -340,6 +350,74 @@ func maskKV(key, sep, val, rest string) bool {
 		}
 		return class == keyStrong || credentialLike(v)
 	}
+}
+
+// secretName reports whether key names a secret by its last word (split
+// at case changes and _ - . @): DB_PASSWORD, api_key, sessionToken,
+// claude@session, not SessionEnd. A list or object under such a key is
+// masked whole.
+func secretName(key string) bool {
+	k := strings.TrimLeft(key, "-")
+	i := strings.LastIndexAny(k, "_-.@")
+	w := k[i+1:]
+	for j := len(w) - 1; j > 0; j-- {
+		if w[j] >= 'A' && w[j] <= 'Z' && w[j-1] >= 'a' && w[j-1] <= 'z' {
+			w = w[j:]
+			break
+		}
+	}
+	switch strings.ToLower(w) {
+	case "secret", "secrets", "password", "passwd", "pass", "pwd", "token", "tokens", "key", "keys", "apikey",
+		"auth", "authorization", "cookie", "cookies", "credential", "credentials", "session", "private", "privatekey":
+		return true
+	}
+	return false
+}
+
+// closerAt is how much of rest a list or object value ends in: through
+// the closer matching its opener (quoted strings skipped), else the end
+// of the line.
+func closerAt(val, rest string) int {
+	line, _, _ := strings.Cut(rest, "\n")
+	v := val + line
+	depth, quote := 0, byte(0)
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch {
+		case quote != 0:
+			switch c {
+			case '\\':
+				i++
+			case quote:
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '[' || c == '{':
+			depth++
+		case c == ']' || c == '}':
+			if depth--; depth == 0 {
+				return max(0, i+1-len(val))
+			}
+		}
+	}
+	return len(line)
+}
+
+// structural reports whether a bare value is only JSON structure (under a
+// key that does not name a secret), kept so a diff of a settings file
+// stays readable: one opener ([ or {) ending its
+// line ("SessionEnd": [), or a run of openers followed by a quote
+// ("SessionEnd":[{"hooks"). Anything else after an opener is masked.
+func structural(val, rest string) bool {
+	if val == "" || strings.Trim(val, "[{") != "" {
+		return false
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	if strings.TrimRight(line, " \t\r") == "" {
+		return true
+	}
+	return len(val) >= 2 && strings.HasPrefix(rest, `"`)
 }
 
 // errorChain reports whether a value after ':' is a word of error prose

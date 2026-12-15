@@ -1,0 +1,22 @@
+[
+  {
+    "tool": "claude",
+    "accounts": [
+      "main"
+    ],
+    "path": "<TMP>/.claude/settings.json",
+    "target": "<TMP>/.claude/settings.json",
+    "state": "not installed",
+    "hooked": false
+  },
+  {
+    "tool": "codex",
+    "accounts": [
+      "main"
+    ],
+    "path": "<TMP>/.codex/config.toml",
+    "target": "<TMP>/.codex/config.toml",
+    "state": "not installed",
+    "hooked": false
+  }
+]
