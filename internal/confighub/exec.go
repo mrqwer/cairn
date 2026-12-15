@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/ui"
 )
 
@@ -19,7 +20,7 @@ import (
 // names: after an upgrade that moves the binary the wrapper renderings
 // show pending until the next apply rewrites them.
 var (
-	execve    = syscall.Exec
+	execve    = execx.Exec
 	cairnPath = func() (string, error) {
 		p, err := os.Executable()
 		if err != nil {

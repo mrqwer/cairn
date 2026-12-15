@@ -32,13 +32,26 @@ func TestWatchBus(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// A bus born while a view watched: everything is refetched once.
 	ch := WatchBus(ctx, rt)
-	if _, err := events.Bump(rt, events.ChangeProject, "api"); err != nil {
+	if _, err := events.Bump(rt, events.ChangeConv); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case u := <-ch:
-		if u.Seq != 1 || !slices.Equal(u.Screens, []ScreenID{ScreenWorkspaces, ScreenHome}) {
+		if !slices.Equal(u.Screens, BusScreens(nil, false)) {
+			t.Fatalf("first update %+v", u)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no update")
+	}
+	want, err := events.Bump(rt, events.ChangeProject, "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case u := <-ch:
+		if u.Seq != want || !slices.Equal(u.Screens, []ScreenID{ScreenWorkspaces, ScreenHome}) {
 			t.Fatalf("update %+v", u)
 		}
 	case <-time.After(3 * time.Second):

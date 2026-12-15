@@ -7,6 +7,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/events"
+	"github.com/mrqwer/cairn/internal/execx"
 )
 
 // busKinds flushes what the commands so far noted and returns the kinds
@@ -76,5 +77,34 @@ func TestSystemPoke(t *testing.T) {
 	}
 	if _, _, err := runSplit(t, "system", "poke", "nonsense"); err == nil {
 		t.Fatal("an unknown kind was accepted")
+	}
+}
+
+// A command that ends by replacing itself (open → tmux attach) announces
+// its writes before the exec: main's flush at exit never runs then.
+func TestExecPathFlushesBus(t *testing.T) {
+	realExec := execProcess
+	dir, _ := wsTestEnv(t)
+	addProject(t, "demo", dir)
+	_, seq := busKinds(t, dir, 0)
+	execProcess = realExec // the real helper, with only the exec itself faked
+	rt := filepath.Join(dir, "run", "cairn")
+	var atExec []events.Change
+	execed := false
+	defer execx.SetExecForTest(func(string, []string, []string) error {
+		execed = true
+		atExec, _, _ = events.Since(rt, seq)
+		return nil
+	})()
+	mustRun(t, "", "open", "demo")
+	if !execed {
+		t.Fatal("open did not exec tmux attach")
+	}
+	var kinds []string
+	for _, c := range atExec {
+		kinds = append(kinds, c.Kind)
+	}
+	if !slices.Contains(kinds, events.ChangeWindow) {
+		t.Fatalf("at the exec the bus held %v", kinds)
 	}
 }

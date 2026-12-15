@@ -46,7 +46,7 @@ them with `systemctl --user import-environment`.
 Every page follows the event stream: a change made anywhere (the CLI, the terminal UI, tmux,
 another tab) shows without a reload. A change made by a `cairn` command (from any terminal, the
 terminal UI or a tab) shows at once, because every command that writes announces it on the change
-bus when it exits; anything else (a file edited by hand, tmux) is seen by the poll within about two
+bus when it exits (or before it attaches tmux); anything else (a file edited by hand, tmux) is seen by the poll within about two
 seconds. To make every open view refetch by hand: `cairn system poke <kind>`. Rows are patched in place; the
 selection and the filter stay on the same items, and the selection is cleared only when an action
 this tab made on it succeeds. When the stream stops (the server restarts, refuses it), the top

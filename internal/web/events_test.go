@@ -706,6 +706,9 @@ func TestJSLiveRefresh(t *testing.T) {
 // without waiting for a poll, with the bus's seq as the event's id.
 func TestSSEBusChange(t *testing.T) {
 	sh := newSSEHome(t)
+	if _, err := events.Bump(sh.h.Env.Dirs.Runtime, events.ChangeConv); err != nil { // the bus exists
+		t.Fatal(err)
+	}
 	l := startSSE(t, sh)
 	st := openEvents(t, l, "?screen=settings")
 	waitUntil(t, "the poller", func() bool { return sh.ticks.running(pollEvery) == 1 })

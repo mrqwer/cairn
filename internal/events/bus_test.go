@@ -16,25 +16,29 @@ func TestBumpSeqAndRing(t *testing.T) {
 		t.Fatalf("fresh seq = %d, %v", s, err)
 	}
 	s1, err := Bump(rt, ChangeConv, "a1")
-	if err != nil || s1 != 1 {
-		t.Fatalf("bump = %d, %v", s1, err)
+	if err != nil || s1 < uint64(time.Now().Add(-time.Hour).UnixMicro()) {
+		t.Fatalf("a new bus starts at the time: %d, %v", s1, err)
 	}
+	b := s1 - 1
 	s2, _ := Bump(rt, ChangeProject, "api", "web")
-	if s2 != 2 {
+	if s2 != b+2 {
 		t.Fatalf("second bump = %d", s2)
 	}
-	if s, _ := Seq(rt); s != 2 {
+	if s, _ := Seq(rt); s != b+2 {
 		t.Fatalf("seq = %d", s)
 	}
-	cs, complete, err := Since(rt, 0)
-	if err != nil || !complete || len(cs) != 2 {
-		t.Fatalf("since 0 = %+v %v %v", cs, complete, err)
+	if _, complete, _ := Since(rt, 0); complete {
+		t.Fatal("a reader that saw nothing of this bus missed its start")
 	}
-	if cs[1].Seq != 2 || cs[1].Kind != ChangeProject || strings.Join(cs[1].IDs, ",") != "api,web" || cs[1].TS.IsZero() {
+	cs, complete, err := Since(rt, b)
+	if err != nil || !complete || len(cs) != 2 {
+		t.Fatalf("since base = %+v %v %v", cs, complete, err)
+	}
+	if cs[1].Seq != b+2 || cs[1].Kind != ChangeProject || strings.Join(cs[1].IDs, ",") != "api,web" || cs[1].TS.IsZero() {
 		t.Fatalf("change = %+v", cs[1])
 	}
-	if cs, complete, _ := Since(rt, 1); !complete || len(cs) != 1 || cs[0].Seq != 2 {
-		t.Fatalf("since 1 = %+v %v", cs, complete)
+	if cs, complete, _ := Since(rt, b+1); !complete || len(cs) != 1 || cs[0].Seq != b+2 {
+		t.Fatalf("since base+1 = %+v %v", cs, complete)
 	}
 	st, err := os.Stat(BusDir(rt))
 	if err != nil || st.Mode().Perm() != 0o700 {
@@ -44,19 +48,24 @@ func TestBumpSeqAndRing(t *testing.T) {
 
 func TestRingKeepsLast(t *testing.T) {
 	rt := t.TempDir()
-	for range RingSize + 5 {
-		if _, err := Bump(rt, ChangeTmux); err != nil {
+	var b uint64
+	for i := range RingSize + 5 {
+		s, err := Bump(rt, ChangeTmux)
+		if err != nil {
 			t.Fatal(err)
 		}
+		if i == 0 {
+			b = s - 1
+		}
 	}
-	cs, complete, err := Since(rt, 0)
+	cs, complete, err := Since(rt, b)
 	if err != nil || complete {
-		t.Fatalf("since 0 after overflow must be incomplete: %v %v", complete, err)
+		t.Fatalf("since base after overflow must be incomplete: %v %v", complete, err)
 	}
-	if len(cs) != RingSize || cs[0].Seq != 6 || cs[len(cs)-1].Seq != RingSize+5 {
+	if len(cs) != RingSize || cs[0].Seq != b+6 || cs[len(cs)-1].Seq != b+RingSize+5 {
 		t.Fatalf("ring holds %d from %d", len(cs), cs[0].Seq)
 	}
-	if _, complete, _ := Since(rt, 5); !complete {
+	if _, complete, _ := Since(rt, b+5); !complete {
 		t.Fatal("since 5 is still in the ring")
 	}
 }
@@ -77,7 +86,7 @@ func TestConcurrentBumpsUnique(t *testing.T) {
 		t.Fatalf("got %d changes", len(cs))
 	}
 	for i, c := range cs {
-		if c.Seq != uint64(i+1) {
+		if c.Seq != cs[0].Seq+uint64(i) {
 			t.Fatalf("seq %d at %d", c.Seq, i)
 		}
 	}
@@ -109,10 +118,10 @@ func TestNoteFlush(t *testing.T) {
 	Note(ChangeHistory, "000001")
 	Note(ChangeConv, "b", "a")
 	s, err := Flush(rt)
-	if err != nil || s != 2 {
+	if err != nil || s == 0 {
 		t.Fatalf("flush = %d %v", s, err)
 	}
-	cs, _, _ := Since(rt, 0)
+	cs, _, _ := Since(rt, s-2)
 	if len(cs) != 2 || cs[0].Kind != ChangeConv || strings.Join(cs[0].IDs, ",") != "a,b" || cs[1].Kind != ChangeHistory {
 		t.Fatalf("flushed %+v", cs)
 	}
@@ -123,7 +132,7 @@ func TestNoteFlush(t *testing.T) {
 		Note(ChangeConv, strings.Repeat("x", i+1))
 	}
 	_, _ = Flush(rt)
-	cs, _, _ = Since(rt, 2)
+	cs, _, _ = Since(rt, s)
 	if len(cs) != 1 || cs[0].IDs != nil {
 		t.Fatalf("over the cap the ids are dropped: %+v", cs)
 	}
@@ -140,12 +149,13 @@ func TestWatchSeesBump(t *testing.T) {
 				t.Fatal(err)
 			}
 			start := time.Now()
-			if _, err := Bump(rt, ChangeConv); err != nil {
+			want, err := Bump(rt, ChangeConv)
+			if err != nil {
 				t.Fatal(err)
 			}
 			select {
 			case s := <-ch:
-				if s != 1 {
+				if s != want {
 					t.Fatalf("seq %d", s)
 				}
 			case <-time.After(3 * time.Second):
@@ -163,7 +173,7 @@ func TestWatchSeesBump(t *testing.T) {
 
 func TestWatchReportsMissedSinceFrom(t *testing.T) {
 	rt := t.TempDir()
-	_, _ = Bump(rt, ChangeConv)
+	want, _ := Bump(rt, ChangeConv)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ch, err := Watch(ctx, rt, 0)
@@ -172,10 +182,78 @@ func TestWatchReportsMissedSinceFrom(t *testing.T) {
 	}
 	select {
 	case s := <-ch:
-		if s != 1 {
+		if s != want {
 			t.Fatalf("seq %d", s)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("a bump before the watch began was not reported")
+	}
+}
+
+// The bus dir removed under a running watch (a new login clears the
+// runtime dir): the watch keeps reporting once it is back.
+func TestWatchSurvivesDirRemoval(t *testing.T) {
+	rt := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch, err := Watch(ctx, rt, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect := func(want uint64) {
+		t.Helper()
+		select {
+		case s := <-ch:
+			if s != want {
+				t.Fatalf("seq %d, want %d", s, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("no notification of seq %d", want)
+		}
+	}
+	s1, _ := Bump(rt, ChangeConv)
+	expect(s1)
+	if err := os.RemoveAll(BusDir(rt)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	s2, _ := Bump(rt, ChangeConv) // a fresh bus, past the old one
+	if s2 <= s1 {
+		t.Fatalf("a new bus restarted at %d after %d", s2, s1)
+	}
+	expect(s2)
+	time.Sleep(2 * pollEvery) // re-armed by now
+	s3, _ := Bump(rt, ChangeConv)
+	expect(s3)
+}
+
+// A bus reset (the runtime dir cleared) that grew past a reader's last
+// seq is reported as missed changes, never as complete.
+func TestSinceAfterReset(t *testing.T) {
+	rt := t.TempDir()
+	s1, _ := Bump(rt, ChangeConv)
+	if err := os.RemoveAll(BusDir(rt)); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		_, _ = Bump(rt, ChangeConv)
+	}
+	if cs, complete, err := Since(rt, s1); complete || err != nil || len(cs) != 3 {
+		t.Fatalf("after a reset: %d changes, complete %v, %v", len(cs), complete, err)
+	}
+}
+
+func TestBumpCapsIDs(t *testing.T) {
+	rt := t.TempDir()
+	many := make([]string, maxNoteIDs+1)
+	for i := range many {
+		many[i] = "x"
+	}
+	s, _ := Bump(rt, ChangeConv, many...)
+	_, _ = Bump(rt, ChangeConv, strings.Repeat("y", maxIDLen+1))
+	_, _ = Bump(rt, ChangeConv, "ok")
+	cs, _, _ := Since(rt, s-1)
+	if len(cs) != 3 || cs[0].IDs != nil || cs[1].IDs != nil || len(cs[2].IDs) != 1 {
+		t.Fatalf("ids not capped: %+v", cs)
 	}
 }

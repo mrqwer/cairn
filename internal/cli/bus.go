@@ -17,12 +17,14 @@ import (
 // v3 §5): main calls it once when the command ends, failed or not. A bus
 // that cannot be written is left alone: the surfaces' 1 s poll still sees
 // the change.
-func FlushChanges() {
-	dirs, err := stateDirs()
-	if err != nil {
-		return
-	}
-	_, _ = events.Flush(dirs.Runtime)
+func FlushChanges() { events.FlushPending() }
+
+// Exec paths (execx.Exec) flush too, on the same runtime dir.
+func init() {
+	events.SetRuntime(func() (string, error) {
+		dirs, err := stateDirs()
+		return dirs.Runtime, err
+	})
 }
 
 // noteHistory notes on the bus what history event e changed: the history
@@ -55,7 +57,8 @@ func noteHistory(d xdg.Dirs) func(history.Event) {
 func newPokeCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:       "poke <kind> [<id>...]",
-		Short:     "Tell every open cairn view that something changed (" + strings.Join(events.ChangeKinds, "|") + ")",
+		Short:     "Tell open cairn views that something changed",
+		Example:   "  cairn system poke tmux   # also: project window conv account settings ...",
 		Args:      cobra.MinimumNArgs(1),
 		ValidArgs: events.ChangeKinds,
 		RunE: func(_ *cobra.Command, args []string) error {

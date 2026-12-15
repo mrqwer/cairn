@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -106,9 +107,15 @@ func bump(runtime string, cs []Change) (uint64, error) {
 		}
 	}
 	now := time.Now().UTC()
+	if seq == 0 {
+		// A new bus (first use, or the runtime dir was cleared) starts
+		// past every seq an old one can have reached, so a reader's
+		// Since sees the gap and refetches everything.
+		seq = uint64(now.UnixMicro())
+	}
 	for _, c := range cs {
 		seq++
-		c.Seq, c.TS = seq, now
+		c.Seq, c.TS, c.IDs = seq, now, capIDs(c.IDs)
 		b, err := json.Marshal(c)
 		if err != nil {
 			return 0, err
@@ -127,6 +134,24 @@ func bump(runtime string, cs []Change) (uint64, error) {
 	}
 	return seq, nil
 }
+
+// capIDs bounds what one change names (a ring entry stays small): more
+// than maxNoteIDs ids, or one longer than maxIDLen, names none (readers
+// then refetch the kind's screens whole, as they do anyway).
+func capIDs(ids []string) []string {
+	if len(ids) > maxNoteIDs {
+		return nil
+	}
+	for _, id := range ids {
+		if len(id) > maxIDLen {
+			return nil
+		}
+	}
+	return ids
+}
+
+// maxIDLen bounds one id in a change.
+const maxIDLen = 128
 
 // busDir creates the bus directory (0700) and checks it is a real
 // directory of this user, so nothing is written through a planted link or
@@ -183,7 +208,8 @@ func readSeq(dir string) (uint64, error) {
 	return n, nil
 }
 
-// Seq is the number of the last change (0: none yet).
+// Seq is the number of the last change (0: none yet). A new bus starts
+// at the time in microseconds, so seqs only grow, across resets too.
 func Seq(runtime string) (uint64, error) { return readSeq(BusDir(runtime)) }
 
 // Since returns the changes after seq after, oldest first. complete is
@@ -269,6 +295,26 @@ func Flush(runtime string) (uint64, error) {
 	return bump(runtime, cs)
 }
 
+// runtimeOf, set once by the CLI, finds the runtime dir FlushPending
+// announces to (nil: nothing is announced).
+var runtimeOf atomic.Pointer[func() (string, error)]
+
+// SetRuntime sets how FlushPending finds the runtime dir.
+func SetRuntime(f func() (string, error)) { runtimeOf.Store(&f) }
+
+// FlushPending is Flush on the runtime dir SetRuntime gives: what a
+// command noted, announced when it exits or before it replaces itself
+// (execx.Exec). Errors are dropped: the views' poll still sees the change.
+func FlushPending() {
+	f := runtimeOf.Load()
+	if f == nil {
+		return
+	}
+	if rt, err := (*f)(); err == nil {
+		_, _ = Flush(rt)
+	}
+}
+
 // Watch sends the bus's seq each time it moves past from (once at the
 // start too when it already has), until ctx ends; the channel then
 // closes. A slow reader gets the latest seq only. It uses inotify on
@@ -292,7 +338,7 @@ func watch(ctx context.Context, runtime string, from uint64, poll bool) (<-chan 
 		last := from
 		check := func() {
 			s, err := readSeq(dir)
-			if err != nil || s == last {
+			if err != nil || s == 0 || s == last { // 0: no bus (yet)
 				return
 			}
 			last = s
@@ -302,11 +348,23 @@ func watch(ctx context.Context, runtime string, from uint64, poll bool) (<-chan 
 			}
 			out <- s
 		}
+		// Without a live inotify watch it polls; when the native watch
+		// ended (the dir went away) it re-arms once the dir is back.
+		var ticker *time.Ticker
 		var tick <-chan time.Time
+		startPoll := func() {
+			if ticker == nil {
+				ticker = time.NewTicker(pollEvery)
+				tick = ticker.C
+			}
+		}
+		defer func() {
+			if ticker != nil {
+				ticker.Stop()
+			}
+		}()
 		if wake == nil {
-			t := time.NewTicker(pollEvery)
-			defer t.Stop()
-			tick = t.C
+			startPoll()
 		}
 		check()
 		for {
@@ -314,13 +372,19 @@ func watch(ctx context.Context, runtime string, from uint64, poll bool) (<-chan 
 			case <-ctx.Done():
 				return
 			case _, ok := <-wake:
-				if !ok { // inotify failed: poll from now on
+				if !ok {
 					wake = nil
-					t := time.NewTicker(pollEvery)
-					defer t.Stop()
-					tick = t.C
+					startPoll()
 				}
 			case <-tick:
+				if !poll && wake == nil {
+					if st, err := os.Lstat(dir); err == nil && st.IsDir() {
+						if wake = notify(ctx, dir); wake != nil {
+							ticker.Stop()
+							ticker, tick = nil, nil
+						}
+					}
+				}
 			}
 			check()
 		}

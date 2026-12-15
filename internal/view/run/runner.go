@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/index"
+	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/view"
 )
@@ -50,7 +51,7 @@ var (
 )
 
 // execFn replaces the process (a seam for tests).
-var execFn = syscall.Exec
+var execFn = execx.Exec
 
 // Job is one run-mode command. Lines are redacted and sanitised.
 type Job struct {
