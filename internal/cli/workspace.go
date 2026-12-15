@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -21,6 +20,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents/task"
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/knowledge"
@@ -74,7 +74,7 @@ var (
 		if err != nil {
 			return errNoTmux
 		}
-		return syscall.Exec(path, argv, os.Environ())
+		return execx.Exec(path, argv, os.Environ())
 	}
 	runEditor = func(argv []string) error {
 		c := exec.Command(argv[0], argv[1:]...)
@@ -184,7 +184,7 @@ func historyStoreCtx(ctx context.Context, d xdg.Dirs) history.Store {
 	// take the confighub lock, then the knowledge lock (the fixed order; both
 	// with a bounded wait) and release them in reverse.
 	h := history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots, Confined: kroots,
-		Origin: view.OriginFromEnv(os.Getenv),
+		Origin: view.OriginFromEnv(os.Getenv), Notify: noteHistory(d),
 		KindRoots: map[string]history.RootsFunc{"config.": func() ([]string, error) { return hubBasesFn(d) },
 			// account default without --project writes cairn.toml.
 			"accounts.default": func() ([]string, error) { return []string{d.Config}, nil }},

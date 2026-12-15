@@ -58,7 +58,7 @@ func TestSystemHelpListsTheRest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := listed(out), []string{"completion", "event", "init", "nvim", "tmux"}; !slices.Equal(got, want) {
+	if got, want := listed(out), []string{"completion", "event", "init", "nvim", "poke", "tmux"}; !slices.Equal(got, want) {
 		t.Fatalf("system lists %v, want %v", got, want)
 	}
 	_, more, ok := strings.Cut(out, "More commands")

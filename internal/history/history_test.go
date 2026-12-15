@@ -1303,3 +1303,20 @@ func TestOldEventsRoundTripWithoutOrigin(t *testing.T) {
 		t.Fatalf("re-encoded differently:\n%s\n%s", b, old)
 	}
 }
+
+func TestNotifyOnEveryAppend(t *testing.T) {
+	s, root := newStore(t)
+	var got []string
+	s.Notify = func(e history.Event) { got = append(got, e.Kind+" "+e.ID) }
+	write(t, root, cfgPath, "new\n")
+	e, _ := s.Append("edit", "change", []history.FileChange{change("old\n", "new\n")})
+	if _, err := s.Undo(e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Restore(e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "edit 000001,undo 000002,restore 000003" {
+		t.Fatalf("notified %q", got)
+	}
+}

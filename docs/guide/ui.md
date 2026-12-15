@@ -21,8 +21,9 @@ opens it). The top strip counts waiting and working agents, config drift, the do
 and today's MUST items (`today 2/3 MUST`, or `no daily → /day`). The preview (on the right from
 160 columns, else right under the list) shows the
 note's `Сейчас` / `Следующий шаг`, git status and the last conversation; on a conversation, the
-end of its transcript. It refreshes by itself: records every second, tmux every 2 s, git and the
-DevLog every 15 s.
+end of its transcript. It refreshes by itself: at once when another `cairn` command changed
+something (the change bus, see `cairn system poke`), and otherwise records every second, tmux every
+2 s, git and the DevLog every 15 s.
 
 | Key | Does |
 |---|---|

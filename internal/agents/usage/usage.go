@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/mrqwer/cairn/internal/events"
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -164,7 +165,9 @@ func Load(dirs xdg.Dirs) (Report, bool) {
 	return r, true
 }
 
-// Save writes the cache atomically, 0600.
+// Save writes the cache atomically, 0600, and announces it on the change
+// bus at once (the web server's refresher runs for long; a bus that cannot
+// be written is left to the views' poll).
 func Save(dirs xdg.Dirs, r Report) error {
 	b, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
@@ -173,7 +176,11 @@ func Save(dirs xdg.Dirs, r Report) error {
 	if err := os.MkdirAll(dirs.State, 0o700); err != nil {
 		return err
 	}
-	return fsx.Root{Dir: "/"}.WriteAtomic(Path(dirs), append(b, '\n'), 0o600)
+	if err := (fsx.Root{Dir: "/"}).WriteAtomic(Path(dirs), append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	_, _ = events.Bump(dirs.Runtime, events.ChangeUsage)
+	return nil
 }
 
 // ErrBusy: another refresh holds the lock.
