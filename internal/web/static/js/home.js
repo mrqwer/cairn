@@ -1,6 +1,7 @@
 // Home: the projects with their conversations, the "needs you" cards.
 import { MAIN, S, count, age, avatar, btn, chev, convFields, convOf, empty, fact, h, head, icon, kv, labelCell, matches, pathText, projectOf, pvHead, replace, stateIcon, statePill, tip, toolMark, words } from './core.js';
-import { LIST, PREVIEW, renderMain, setCur } from './table.js';
+import { LIST, PREVIEW, renderMain, setCur, toggleOpen } from './table.js';
+import { openAction } from './palette.js';
 import { act, copyBtn } from './commands.js';
 export function homeRows() {
   const d = S.data;
@@ -165,6 +166,14 @@ export default {
   hash: '#/',
   rail: { label: 'Home', icon: 'home', order: 0, section: 'top', badge: () => count(S.data.projects.length) },
   jump: { key: 'w', label: 'home', icon: 'home', order: 0 },
+  // Enter opens a project, or folds the unassigned group.
+  enter: (r) => {
+    if (r.kind === 'project') act('ws.open', { project: r.id });
+    else if (r.kind === 'group') toggleOpen(r);
+    else return false;
+    return true;
+  },
+  actions: (r, add, pid) => { if (r && r.kind === 'project') openAction(add, pid); },
   head: homeHead, cells: homeCells, sig: homeSig, previewRow: homePreview, empty: homeEmpty,
   rows: homeRows, cols: () => homeCols().cols, preview: () => true, sortable: () => false,
   above: () => h('div', { class: 'needslot' }),

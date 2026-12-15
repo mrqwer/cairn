@@ -2,7 +2,7 @@
 // its login in a tmux window, watched until it shows logged in), the
 // default of a project, continuing a conversation on another account.
 import { S, age, btn, count, empty, fact, h, head, icon, kv, loadAccounts, loadUsage, matches, meter, meters, pathText, pvHead, replace, resetsIn, stateIcon, tip, toolIcon, toolMark, two, usageOf, words } from './core.js';
-import { PREVIEW } from './table.js';
+import { PREVIEW, renderMain } from './table.js';
 import { form, pick } from './palette.js';
 import { act, convObject, toast, whenDone } from './commands.js';
 export function projectAccounts(pid) { return ((S.accounts && S.accounts.accounts) || []).filter((a) => !a.default && a.projects.includes(pid)); }
@@ -103,6 +103,9 @@ export default {
   rail: { label: 'Accounts', icon: 'users', order: 0, section: 'system', badge: accountsBadge },
   jump: { key: 'u', label: 'accounts', icon: 'users', order: 3 },
   route: (p) => p[0] === 'accounts' && { view: 'accounts' },
+  enter: (r) => { if (r.kind !== 'account') return false; login(r.a.tool, r.a.name); return true; },
+  load: () => loadAccounts(),
+  onEvent: (kind) => { if (kind !== 'changed') { S.mainKey = ''; if (kind === 'usage') renderMain(); } },
   head: accountsHead, cells: accountCells, sig: accountSig, previewRow: accountPreview, empty: accountsEmpty,
   rows: accountRows, preview: () => true,
   cols: () => [['', 'g'], ['Account', 'name'], ['Status', 'state', '144px'], ['Limits', 'limits'], ['Running', 'num', '92px'], ['Default for', 'projects', '152px']],

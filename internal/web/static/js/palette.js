@@ -2,7 +2,7 @@
 // filtered pick list, the command palette, the context menu and the help.
 import { DENSE, S, h, hideTip, icon, iconBtn, ids, matches, replace, stateIcon, toggleDensity, toolMark } from './core.js';
 import { go } from './router.js';
-import { curRow } from './table.js';
+import { curRow, scr } from './table.js';
 import { jumps } from './keys.js';
 import { goEntries } from './nav.js';
 import { act, convObject, copyBtn, curProject, hintOf, moveTo, newTools, rename, targets, toggleDock, undoLast } from './commands.js';
@@ -28,8 +28,8 @@ export function actionsFor() {
     if (live.length) add('d', 'archive · ' + convObject(live), () => act('agents.archive', { convs: ids(live) }, live), 'danger', 'cairn agent archive');
     if (arch.length) add('u', 'unarchive · ' + convObject(arch), () => act('agents.unarchive', { convs: ids(arch) }, arch), '', 'cairn agent unarchive');
   }
+  if (scr().actions) scr().actions(r, add, pid);
   if (pid) {
-    if (r && r.kind === 'project' || S.route.view === 'project') add('Enter', 'open project · ' + pid, () => act('ws.open', { project: pid }), '', 'cairn open ' + pid);
     for (const [k, tool] of newTools()) add('n ' + k, 'new ' + tool + ' conversation · ' + pid, () => act('agents.new', { project: pid, tool }), '', 'cairn agent new ' + tool);
     add('N', 'open note · ' + pid, () => act('note.open', { project: pid }), '', 'cairn open ' + pid + ' --note');
     add('e', 'edit project config · ' + pid, () => act('ws.edit', { project: pid }), '', 'cairn project edit ' + pid);
@@ -49,6 +49,8 @@ export function actionsFor() {
   add('?', 'help', help);
   return out;
 }
+// openAction adds "open project" (Enter) for pid: home and project screens.
+export const openAction = (add, pid) => add('Enter', 'open project · ' + pid, () => act('ws.open', { project: pid }), '', 'cairn open ' + pid);
 // ICON_OF is the icon of an action by its key.
 export const ICON_OF = { Enter: 'play', r: 'pencil', a: 'key', m: 'move', '*': 'star', o: 'flag', d: 'archive', u: 'unarchive', 'n u': 'claude', 'n c': 'codex', 'n i': 'agy',
   N: 'note', e: 'sliders', 'g d': 'pulse', '?': 'help', L: 'term' };

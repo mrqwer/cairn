@@ -7,9 +7,14 @@
 // screen (listed in js/screens.js).
 import { S, TOP, connect, loadJobs, loadState, render, setDensity, shell, store } from './js/core.js';
 import { onRoute, parseRoute } from './js/router.js';
-import { onKey } from './js/keys.js';
+import { BUILTIN_JUMPS, onKey } from './js/keys.js';
+import * as SCREENS from './js/screens.js';
+import { navOf } from './js/nav.js';
 import { renderMain } from './js/table.js';
 import { renderDock } from './js/commands.js';
+// Two screens on one g key would break every render: say so on the page
+// once, now, instead.
+try { navOf(SCREENS, null, Object.keys(BUILTIN_JUMPS)); } catch (e) { document.querySelector('.boot').textContent = 'cairn: ' + e.message; throw e; }
 shell();
 setDensity(store.getItem('cairn.density') === 'compact');
 addEventListener('hashchange', onRoute);

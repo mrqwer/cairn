@@ -5,7 +5,6 @@ import { navOf } from './nav.js';
 import { RAIL, S, avatar, convOf, count, fades, h, icon, ids, render, replace, tip } from './core.js';
 import { renderMain, setCur } from './table.js';
 import { act, targets } from './commands.js';
-import { TABS } from './conversations.js';
 
 export function parseRoute() {
   const [path, query] = (location.hash.slice(1) || '/').split('?');
@@ -56,13 +55,12 @@ export function renderRail() {
 }
 
 export function back() { if (S.route.view !== 'home') go('#/'); }
+// cycleTab goes n tabs on among the screen's tabs().
 export function cycleTab(n) {
-  const r = S.route;
-  if (r.view === 'convs') { const i = TABS.findIndex((t) => t[0] === r.tab); go('#/conversations/' + TABS[(i + n + TABS.length) % TABS.length][0]); }
-  if (r.view === 'project') {
-    const ts = ['overview', 'conversations', 'windows', 'git', 'note', 'history'];
-    go('#/project/' + encodeURIComponent(r.id) + '/' + ts[(ts.indexOf(r.tab) + n + ts.length) % ts.length]);
-  }
+  const s = SCREENS[S.route.view], ts = s && s.tabs && s.tabs();
+  if (!ts || !ts.length) return;
+  const i = ts.findIndex((t) => t.id === S.route.tab);
+  go(ts[(i + n + ts.length) % ts.length].hash);
 }
 export function onRoute() {
   const prev = S.route;

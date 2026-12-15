@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"path"
 	"regexp"
 	"strings"
 	"testing"
@@ -445,7 +446,7 @@ func appJS(t *testing.T) string {
 // every module is reached from app.js.
 func TestAppModulesLinked(t *testing.T) {
 	l := start(t, Options{}, nil)
-	served := regexp.MustCompile(`\b(?:from|import) '(/static/js/[a-z]+\.[0-9a-f]{10}\.js)'`)
+	served := regexp.MustCompile(`\b(?:from|import) ?['"](/static/js/[\w.-]+\.[0-9a-f]{10}\.js)['"]`)
 	reached, todo := map[string]bool{}, []string{StaticPath("app.js")}
 	for len(todo) > 0 {
 		p := todo[0]
@@ -459,7 +460,7 @@ func TestAppModulesLinked(t *testing.T) {
 			resp.Header.Get("Cache-Control") != staticCache {
 			t.Fatalf("%s: %d %v", p, resp.StatusCode, resp.Header)
 		}
-		if strings.Contains(body, " from './") || strings.Contains(body, "import './") {
+		if relativeRE.MatchString(body) {
 			t.Errorf("%s keeps a relative import", p)
 		}
 		for _, m := range served.FindAllStringSubmatch(body, -1) {
@@ -477,6 +478,99 @@ func TestAppModulesLinked(t *testing.T) {
 			t.Errorf("%s: %d", p, resp.StatusCode)
 		}
 	}
+}
+
+// TestLinkModuleRefuses: an import of a file that is not embedded, or a
+// relative import the linker cannot rewrite, is an error that names it;
+// double quotes link like single ones.
+func TestLinkModuleRefuses(t *testing.T) {
+	b, err := linkModule("js/x.js", []byte(`import { h } from "./core.js";`+"\n"+`export { default as y } from './home.js';`))
+	if err != nil || !strings.Contains(string(b), `from "`+StaticPath("js/core.js")+`"`) || !strings.Contains(string(b), `from '`+StaticPath("js/home.js")+`'`) {
+		t.Errorf("%s %v", b, err)
+	}
+	for src, want := range map[string]string{
+		`import { a } from './nosuch.js';`:   "imports js/nosuch.js, which is not embedded",
+		`import { a } from '../core.js';`:    `cannot link the import "from '../core.js';"`,
+		"import { a } from `./core.js`;":     "cannot link the import",
+		`import { a } from './core.mjs';`:    "cannot link the import",
+		`import { a } from "./wip_snap.js";`: "imports js/wip_snap.js, which is not embedded",
+	} {
+		if _, err := linkModule("js/x.js", []byte(src)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", src, err, want)
+		}
+	}
+}
+
+// TestAppImportsExported: every name a module imports from another
+// (import { a, b as c } from './x.js', export { default as v } from
+// './x.js') is exported by that module. A missing one is a link error in
+// the browser that leaves the page blank; this finds it without one.
+func TestAppImportsExported(t *testing.T) {
+	importRE := regexp.MustCompile(`(?s)\b(import|export) \{([^}]*)\} from ['"](\./[\w./-]+\.js)['"]`)
+	exports := map[string]map[string]bool{}
+	for _, f := range appModules(t) {
+		exports[f] = exportedNames(string(mustStatic(f)))
+	}
+	n := 0
+	for _, f := range appModules(t) {
+		for _, m := range importRE.FindAllStringSubmatch(string(mustStatic(f)), -1) {
+			target := path.Join(path.Dir(f), m[3])
+			ex, ok := exports[target]
+			if !ok {
+				t.Errorf("%s imports %s, which is not a module", f, target)
+				continue
+			}
+			for _, spec := range strings.Split(m[2], ",") {
+				name := strings.Fields(spec)
+				if len(name) == 0 {
+					continue
+				}
+				n++
+				if !ex[name[0]] {
+					t.Errorf("%s imports %s from %s, which does not export it", f, name[0], target)
+				}
+			}
+		}
+	}
+	if n < 100 {
+		t.Errorf("only %d imported names seen: the scan is broken", n)
+	}
+	if ex := exportedNames("export let A = 1, B = { c: 2, d }, E = f(g, h);\nexport default {};\nexport async function F() {}\nexport { default as G } from './g.js';"); len(ex) != 6 || !ex["A"] || !ex["B"] || !ex["E"] || !ex["default"] || !ex["F"] || !ex["G"] {
+		t.Errorf("exportedNames: %v", ex)
+	}
+}
+
+// exportedNames are the names module src exports: its export declarations
+// (each name of export let a = 1, b = 2), export default, and the
+// re-exports export { default as v } from.
+func exportedNames(src string) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^export (?:async )?(?:function\*?|class) (\w+)|\bas (\w+) \} from|^export (default)\b`).FindAllStringSubmatch(src, -1) {
+		out[m[1]+m[2]+m[3]] = true
+	}
+	for _, loc := range regexp.MustCompile(`(?m)^export (?:const|let|var) `).FindAllStringIndex(src, -1) {
+		// The declarators up to the ; or the end of the line, split at
+		// the commas outside brackets: each name is before its =.
+		depth, start := 0, loc[1]
+		for i := loc[1]; i < len(src); i++ {
+			c := src[i]
+			switch {
+			case strings.IndexByte("([{", c) >= 0:
+				depth++
+			case strings.IndexByte(")]}", c) >= 0:
+				depth--
+			case depth == 0 && (c == ',' || c == ';' || c == '\n'):
+				if name := strings.Fields(strings.SplitN(src[start:i], "=", 2)[0]); len(name) > 0 {
+					out[name[0]] = true
+				}
+				start = i + 1
+			}
+			if depth == 0 && (c == ';' || c == '\n') {
+				break
+			}
+		}
+	}
+	return out
 }
 
 // referenceFake is the reference data set of spec §9 for the page budget:

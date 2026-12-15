@@ -3,7 +3,7 @@
 // What a screen shows comes from its module (screens.js).
 import * as SCREENS from './screens.js';
 import { FILTER, MAIN, READONLY, S, TOOL_ICON, age, btn, convOf, empty, fades, getJSON, h, icon, ids, kv, labelCell, pvHead, replace, stateIcon, statePill, toolIcon, toolMark } from './core.js';
-import { viewKey } from './router.js';
+import { go, viewKey } from './router.js';
 import { enter } from './keys.js';
 import { menu } from './palette.js';
 import { act, curProject, moveTo, newTools } from './commands.js';
@@ -11,6 +11,8 @@ import { act, curProject, moveTo, newTools } from './commands.js';
 // scr is the screen of the current route.
 export const scr = () => SCREENS[S.route.view];
 export const STATE_RANK = { waiting: 0, working: 1, starting: 1, queued: 1 };
+// SORTS are the table's comparators by column class; a screen's sorts
+// are merged over them (its rows() sort by S.sort itself).
 export const SORTS = {
   label: (a, b) => a.label.localeCompare(b.label), tool: (a, b) => a.tool.localeCompare(b.tool),
   project: (a, b) => (a.project || '~').localeCompare(b.project || '~'),
@@ -53,7 +55,11 @@ export function move(n) {
 }
 
 export function headOf() { return scr().head(); }
-export function tabsOf() { const s = scr(); return s.tabs ? s.tabs() : null; }
+// tabsOf is the route's tab bar, from the screen's tabs(): { id, label, n, icon, hash }.
+export function tabsOf() {
+  const ts = scr().tabs && scr().tabs();
+  return ts ? h('div', { class: 'tabs', role: 'tablist' }, ts.map((t) => tabBtn(S.route.tab === t.id, t.label, t.n, t.icon, () => go(t.hash)))) : null;
+}
 // tabBtn is one tab of a page's tab bar.
 export const tabBtn = (on, label, n, ic, fn) => h('button', { class: 'tab' + (on ? ' on' : ''), role: 'tab', 'aria-selected': String(on), onclick: fn }, ic ? icon(ic) : null, label, n !== undefined && n !== null ? h('span', { class: 'count' }, n) : null);
 export function columns() { return scr().cols(); }
@@ -107,13 +113,14 @@ export function buildMain(key) {
   if (s.panel && s.panel()) return;
   const cols = columns();
   const sortable = s.sortable ? s.sortable() : true;
+  const sorts = { ...SORTS, ...s.sorts };
   const thead = h('thead', {}, h('tr', {}, cols.map(([label, cls, w]) => {
     const sorted = sortable && S.sort.key === cls;
-    const th = h('th', { class: cls + (sorted ? ' sorted' + (S.sort.asc ? ' asc' : '') : '') + (sortable && SORTS[cls] ? ' sortable' : ''), 'aria-sort': sorted ? (S.sort.asc ? 'ascending' : 'descending') : null },
+    const th = h('th', { class: cls + (sorted ? ' sorted' + (S.sort.asc ? ' asc' : '') : '') + (sortable && sorts[cls] ? ' sortable' : ''), 'aria-sort': sorted ? (S.sort.asc ? 'ascending' : 'descending') : null },
       h('span', {}, label), sorted ? icon(S.sort.asc ? 'chevU' : 'chevD', 'xs') : null);
     if (w) th.style.width = w;
     if (cls === 'g') th.style.width = 'var(--gcol)';
-    if (sortable && SORTS[cls]) th.addEventListener('click', () => { S.sort = { key: cls, asc: S.sort.key === cls ? !S.sort.asc : false }; S.mainKey = ''; renderMain(); });
+    if (sortable && sorts[cls]) th.addEventListener('click', () => { S.sort = { key: cls, asc: S.sort.key === cls ? !S.sort.asc : false }; S.mainKey = ''; renderMain(); });
     return th;
   })));
   TBODY = h('tbody', {});

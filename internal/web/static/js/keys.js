@@ -3,20 +3,19 @@ import * as SCREENS from './screens.js';
 import { navOf } from './nav.js';
 import { FILTER, S, ids, loadJobs, loadState, store } from './core.js';
 import { back, cycleTab, go } from './router.js';
-import { PREVIEW, curRow, move, renderMain, setCur, toggleOpen, togglePick } from './table.js';
+import { PREVIEW, curRow, move, renderMain, scr, setCur, toggleOpen, togglePick } from './table.js';
 import { OVER, closeOverlay, help, palette } from './palette.js';
 import { act, curProject, moveTo, newTools, rename, targets, toast, toggleDock } from './commands.js';
-import { login, switchAccount } from './accounts.js';
+import { switchAccount } from './accounts.js';
+// enter is Enter on the current row: the screen's enter(r) first (true
+// when it took the row), else the table's conversation and window rows.
 export function enter() {
   const r = curRow();
-  if (!r) return;
+  if (!r || (scr().enter && scr().enter(r))) return;
   if (r.kind === 'conv') {
     if (r.conv.archived) act('agents.unarchive', { convs: r.conv.id }, [r.conv]);
     else act('agents.resume', { conv: r.conv.id }, [r.conv]);
-  } else if (r.kind === 'project') act('ws.open', { project: r.id });
-  else if (r.kind === 'group') toggleOpen(r);
-  else if (r.kind === 'window') act('ws.open', { project: r.project });
-  else if (r.kind === 'account') login(r.a.tool, r.a.name);
+  } else if (r.kind === 'window') act('ws.open', { project: r.project });
 }
 export function filterKey(e) {
   if (e.key === 'Escape') {

@@ -17,6 +17,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -294,8 +296,8 @@ func TestBrowserRunsAPlanAction(t *testing.T) {
 	if errs := c.eval(`JSON.stringify(__errs)`); errs != "[]" {
 		t.Errorf("Esc on a dialog: %s", errs)
 	}
-	if rail := c.eval(`[...document.querySelectorAll('.rail .ritem:not(.pj) .name')].map((n) => n.textContent).join(',')`); rail != "Home,Conversations,Accounts,History,Doctor,Classic pages" {
-		t.Errorf("rail: %s", rail)
+	if rail, want := c.eval(`[...document.querySelectorAll('.rail .ritem:not(.pj) .name')].map((n) => n.textContent).join(',')`), screenRail(t); rail != want {
+		t.Errorf("rail: %s, want %s", rail, want)
 	}
 	key("g")
 	key("u")
@@ -304,4 +306,48 @@ func TestBrowserRunsAPlanAction(t *testing.T) {
 	_ = srv.Process.Signal(os.Interrupt)
 	c.waitEval("the reconnecting part", `[...document.querySelectorAll(".top .part")].some(p => p.textContent.includes("reconnecting"))`)
 	assertDefaultUntouched(t, before, hadDefault)
+}
+
+// screenRail is the rail the app draws (projects aside), from the screens
+// in internal/web/static/js/screens.js: the "top" items, then the
+// "system" ones, each by its order, then the built-in Doctor and Classic
+// pages. /ui/state names no modules, so no module gate hides an item.
+func screenRail(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join("..", "web", "static", "js")
+	list, err := os.ReadFile(filepath.Join(dir, "screens.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type item struct {
+		label, section string
+		order          int
+	}
+	var items []item
+	railRE := regexp.MustCompile(`\brail: \{ label: '([^']+)', icon: '[^']*', order: (\d+), section: '(top|system)'`)
+	for _, m := range regexp.MustCompile(`export \{ default as \w+ \} from '\./([\w.-]+)'`).FindAllStringSubmatch(string(list), -1) {
+		src, err := os.ReadFile(filepath.Join(dir, m[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := railRE.FindStringSubmatch(string(src)); r != nil {
+			var o int
+			_, _ = fmt.Sscan(r[2], &o)
+			items = append(items, item{r[1], r[3], o})
+		}
+	}
+	if len(items) < 4 {
+		t.Fatalf("screens.js: %d rail items, want at least home, conversations, accounts, history", len(items))
+	}
+	slices.SortStableFunc(items, func(a, b item) int {
+		if a.section != b.section {
+			return strings.Compare(b.section, a.section) // top before system
+		}
+		return a.order - b.order
+	})
+	var names []string
+	for _, it := range items {
+		names = append(names, it.label)
+	}
+	return strings.Join(append(names, "Doctor", "Classic pages"), ",")
 }

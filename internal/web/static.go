@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"maps"
 	"net/http"
@@ -79,7 +80,13 @@ func init() {
 	for _, n := range names {
 		b := files[n]
 		if isModule(n) {
-			b = linkModule(n, b)
+			// A bad import panics here, in package init: every binary and
+			// every test of this package then fails at once, so it never
+			// ships.
+			var err error
+			if b, err = linkModule(n, b); err != nil {
+				panic(err)
+			}
 		}
 		staticByHash[strings.TrimPrefix(staticPaths[n], "/static/")] = staticFile{body: b, ctype: staticTypes[path.Ext(n)]}
 	}
@@ -89,21 +96,40 @@ func init() {
 // modules: app.js and js/*.js.
 func isModule(name string) bool { return name == "app.js" || strings.HasPrefix(name, "js/") }
 
-// importRE is a module's relative import: from './x.js' or from './js/x.js'.
-var importRE = regexp.MustCompile(`(\b(?:from|import) ')(\./[a-z/]+\.js)'`)
+// importRE is a module's relative import, in single or double quotes:
+// from './x.js' or from "./js/x.js".
+var importRE = regexp.MustCompile(`\b((?:from|import) ?)(?:'(\./[\w./-]+\.js)'|"(\./[\w./-]+\.js)")`)
+
+// relativeRE is any relative specifier left after linking: one the linker
+// cannot rewrite ('../x.js', './x.mjs', a template string).
+var relativeRE = regexp.MustCompile("\\b(?:from|import) ?['\"`]\\.")
 
 // linkModule points the relative imports of module name at the served
-// (content-hashed) paths; an import of a file that is not embedded panics.
-func linkModule(name string, b []byte) []byte {
-	return importRE.ReplaceAllFunc(b, func(m []byte) []byte {
+// (content-hashed) paths. An import of a file that is not embedded, or a
+// relative import of another form, is an error.
+func linkModule(name string, b []byte) ([]byte, error) {
+	var err error
+	out := importRE.ReplaceAllFunc(b, func(m []byte) []byte {
 		sub := importRE.FindSubmatch(m)
-		target := path.Join(path.Dir(name), string(sub[2]))
-		p, ok := staticPaths[target]
-		if !ok {
-			panic("static: " + name + " imports " + target + ", which is not embedded")
+		spec, q := sub[2], "'"
+		if spec == nil {
+			spec, q = sub[3], `"`
 		}
-		return []byte(string(sub[1]) + p + "'")
+		target := path.Join(path.Dir(name), string(spec))
+		p, ok := staticPaths[target]
+		if !ok && err == nil {
+			err = fmt.Errorf("static: %s imports %s, which is not embedded", name, target)
+		}
+		return []byte(string(sub[1]) + q + p + q)
 	})
+	if err != nil {
+		return nil, err
+	}
+	if loc := relativeRE.FindIndex(out); loc != nil {
+		end := min(len(out), loc[1]+40)
+		return nil, fmt.Errorf("static: %s: cannot link the import %q: write it as from './name.js'", name, strings.SplitN(string(out[loc[0]:end]), "\n", 2)[0])
+	}
+	return out, nil
 }
 
 // StaticPath is the served path of embedded file name:

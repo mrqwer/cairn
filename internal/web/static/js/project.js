@@ -1,8 +1,7 @@
 // A project: overview, conversations, windows, git, note, history.
-import { S, TOOL_ICON, avatar, btn, card, empty, h, head, icon, projectOf } from './core.js';
-import { go } from './router.js';
-import { tabBtn } from './table.js';
+import { S, TOOL_ICON, avatar, btn, card, empty, h, head, icon, loadAccounts, loadHistory, projectOf } from './core.js';
 import { act, newTools } from './commands.js';
+import { openAction } from './palette.js';
 import { convRows } from './conversations.js';
 import { defaultAccount, projectAccounts } from './accounts.js';
 import { historyBody } from './history.js';
@@ -53,7 +52,7 @@ export function projectTabs() {
   const r = S.route;
   const p = projectOf(r.id);
   const tabs = [['overview', 'Overview', null, 'home'], ['conversations', 'Conversations', p && p.convs.length, 'chat'], ['windows', 'Windows', p && p.total, 'win'], ['git', 'Git', null, 'branch'], ['note', 'Note', null, 'note'], ['history', 'History', null, 'history']];
-  return h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([t, label, n, ic]) => tabBtn(r.tab === t, label, n, ic, () => go('#/project/' + encodeURIComponent(r.id) + '/' + t))));
+  return tabs.map(([id, label, n, icon]) => ({ id, label, n, icon, hash: '#/project/' + encodeURIComponent(r.id) + '/' + id }));
 }
 export function projectCols() {
   if (S.route.tab === 'windows') return [['', 'g'], ['Window', 'name'], ['State', 'state', '160px']];
@@ -82,6 +81,9 @@ export function projectPanel() {
 export default {
   route: (p) => p[0] === 'project' && p[1] && { view: 'project', id: p[1], tab: p[2] || 'overview' },
   head: projectHead, tabs: projectTabs, cols: projectCols, rows: projectRows,
+  actions: (r, add, pid) => openAction(add, pid),
+  load: () => { if (S.route.tab === 'history') loadHistory(); loadAccounts(); },
+  onEvent: (kind) => { if (kind === 'accounts') S.mainKey = ''; },
   preview: () => S.route.tab === 'overview' || S.route.tab === 'conversations',
   below: () => (S.route.tab === 'overview' ? summary(projectOf(S.route.id)) : null),
   sortable: () => S.route.tab !== 'windows',

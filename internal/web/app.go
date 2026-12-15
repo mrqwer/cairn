@@ -36,7 +36,8 @@ var appShell = template.Must(template.New("app").Parse(`<!DOCTYPE html>
 <link rel="icon" href="{{.Icon}}">
 <link rel="stylesheet" href="{{.CSS}}">
 <script type="module" src="{{.JS}}"></script>
-</head><body><div id="app" class="app"><div class="boot">cairn</div></div>
+</head><body><div id="app" class="app"><div class="boot"><span>cairn</span>
+<p class="bootfail">cairn did not load. <a href="">Reload</a>, or use the classic pages: <a href="/workspaces">workspaces</a>.</p></div></div>
 <noscript><p class="noscript">The app needs JavaScript. The classic pages work without it: <a href="/workspaces">workspaces</a>.</p></noscript>
 </body></html>
 `))

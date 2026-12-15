@@ -33,9 +33,11 @@ func TestJSScreensNav(t *testing.T) {
 	}
 }
 
-// TestScreenJumpsUnique: the screens' g keys (jump: { key: … }) differ
-// from each other and from the built-in ones (BUILTIN_JUMPS in keys.js);
-// each screen with a jump has a hash and a rail item.
+// TestScreenJumpsUnique: the g keys (jump: { key: … }) of the screens in
+// screens.js differ from each other and from the built-in ones
+// (BUILTIN_JUMPS in keys.js); each screen with a jump has a hash and a
+// rail item; home, conversations, accounts and history have one. Any
+// number of other screens may.
 func TestScreenJumpsUnique(t *testing.T) {
 	keyRE := regexp.MustCompile(`\bjump: \{ key: '([^']+)'`)
 	builtin := regexp.MustCompile(`(?ms)^export const BUILTIN_JUMPS = \{(.*?) \};$`).FindStringSubmatch(string(mustStatic("js/keys.js")))
@@ -49,11 +51,14 @@ func TestScreenJumpsUnique(t *testing.T) {
 	if len(taken) != 7 {
 		t.Fatalf("built-in jumps: %v", taken)
 	}
-	screens := 0
-	for _, f := range appModules(t) {
+	core := map[string]bool{"js/home.js": false, "js/conversations.js": false, "js/accounts.js": false, "js/history.js": false}
+	for _, s := range regexp.MustCompile(`export \{ default as \w+ \} from '\./([\w.-]+)'`).FindAllStringSubmatch(string(mustStatic("js/screens.js")), -1) {
+		f := "js/" + s[1]
 		src := string(mustStatic(f))
 		for _, m := range keyRE.FindAllStringSubmatch(src, -1) {
-			screens++
+			if _, ok := core[f]; ok {
+				core[f] = true
+			}
 			if was, ok := taken[m[1]]; ok {
 				t.Errorf("g %s: %s and %s", m[1], was, f)
 			}
@@ -63,7 +68,9 @@ func TestScreenJumpsUnique(t *testing.T) {
 			}
 		}
 	}
-	if screens != 4 {
-		t.Errorf("%d screens with a jump, want 4 (home, conversations, accounts, history)", screens)
+	for f, ok := range core {
+		if !ok {
+			t.Errorf("%s: no g jump", f)
+		}
 	}
 }

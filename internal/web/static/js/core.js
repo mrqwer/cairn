@@ -2,6 +2,7 @@
 // the event stream, the page shell (top bar) and small shared widgets.
 // The DOM is built with createElement and text nodes only: no markup is
 // ever parsed from data.
+import * as SCREENS from './screens.js';
 import { onRoute, renderRail } from './router.js';
 import { filterKey } from './keys.js';
 import { renderMain } from './table.js';
@@ -240,8 +241,9 @@ export async function loadState() {
     S.convs = new Map(d.convs.map((c) => [c.id, c]));
     for (const id of drop) S.optimistic.delete(id);
     S.fresh = fresh;
-    if (S.route.view === 'history' || S.route.tab === 'history') loadHistory();
-    if (S.route.view === 'accounts' || S.route.view === 'project' || S.accounts === null) loadAccounts();
+    const s = SCREENS[S.route.view];
+    if (s && s.load) s.load();
+    if (S.accounts === null) loadAccounts();
     if (S.usage === null) loadUsage();
     render();
     // The route's link part (?sel=&do=) needs the conversations: it runs
@@ -286,7 +288,7 @@ export async function loadAccounts(force) {
     S.accountsAt = Date.now();
     accountsBusy = false;
   }
-  if (S.route.view === 'accounts' || S.route.view === 'project') S.mainKey = '';
+  onEvent('accounts');
   render();
 }
 setInterval(() => { if (S.logins.size) loadAccounts(true); }, 3000);
@@ -297,7 +299,7 @@ export async function loadUsage(force) {
   usageBusy = true;
   try { S.usage = await getJSON('/ui/usage' + (force ? '?refresh=1' : '')); } catch (e) { /* the next poll retries */ } finally { usageBusy = false; }
   renderTop();
-  if (S.route.view === 'accounts') { S.mainKey = ''; renderMain(); }
+  onEvent('usage');
 }
 setInterval(() => loadUsage(), 15000);
 export const usageOf = (tool, name) => ((S.usage && S.usage.accounts) || []).find((u) => u.tool === tool && u.name === name);
@@ -319,6 +321,9 @@ export function meters(u) {
   const el = h('div', { class: 'meters' }, u.windows.slice(0, 3).map((w) => meter(w, u.stale)));
   return u.note ? tip(el, u.note) : el;
 }
+// onEvent tells the route's screen that data of kind arrived: accounts,
+// usage, or changed (the event stream).
+export function onEvent(kind) { const s = SCREENS[S.route.view]; if (s && s.onEvent) s.onEvent(kind); }
 export async function loadHistory() {
   try { S.history = await getJSON('/ui/history'); render(); } catch (e) { S.history = { error: e.message }; render(); }
 }
@@ -341,7 +346,7 @@ export function connect() {
     setTimeout(connect, backoff);
     backoff = Math.min(backoff * 2, 30000);
   };
-  es.addEventListener('changed', () => refreshSoon());
+  es.addEventListener('changed', () => { refreshSoon(); onEvent('changed'); });
   es.addEventListener('job', () => jobsSoon());
   es.addEventListener('closed', again);
   es.onerror = () => { if (es.readyState === EventSource.CLOSED) again(); else setOffline(true); };
