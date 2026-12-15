@@ -112,7 +112,7 @@ export function confirmRun(doc, items) {
     const m = dialog(title, doc.destructive ? 'alert' : 'term', [names, h('div', { class: 'cmd' }, h('span', { class: 'pr' }, '$'), h('span', { class: 'c' }, doc.command), copyBtn(doc.command)),
       hintOf(doc.command) ? h('p', { class: 'muted' }, hintOf(doc.command)) : null,
       doc.refuse ? h('p', { class: 'crit' }, icon('alert', 'sm'), doc.refuse, ' — run it in a terminal.') : null,
-      doc.preview ? [h('p', { class: 'muted' }, 'preview: ', h('span', { class: 'mono' }, doc.previewCmd)), h('pre', { class: 'pre' }, doc.preview)] : null, slug],
+      doc.preview ? h('div', {}, h('p', { class: 'muted' }, 'preview: ', h('span', { class: 'mono' }, doc.previewCmd)), h('pre', { class: 'pre' }, doc.preview)) : null, slug],
     [h('button', { class: 'btn', type: 'button', onclick: () => closeOverlay(false) }, 'Cancel', h('span', { class: 'kbd' }, 'Esc')), run], doc.destructive ? 'danger' : '');
     overlay(m, (v) => resolve(v || false));
     (slug || run).focus();

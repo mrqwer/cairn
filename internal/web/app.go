@@ -72,6 +72,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /ui/history", s.uiHistory)
 	mux.HandleFunc("GET /ui/accounts", s.uiAccounts)
 	mux.HandleFunc("GET /ui/usage", s.uiUsage)
+	mux.HandleFunc("GET /ui/harness", s.uiHarness)
 	mux.HandleFunc("GET /ui/action/{id}", s.uiPreview)
 	mux.HandleFunc("POST /ui/action/{id}", s.uiRun)
 	mux.HandleFunc("POST /ui/jobs/{n}/cancel", s.uiCancel)
@@ -341,7 +342,8 @@ type uiPreviewDoc struct {
 // they hide, remove or rewrite something (archive, clean, undo, apply,
 // finish, untrust).
 var destructive = map[string]bool{"agents.archive": true, view.ActionClean: true, "history.undo": true, "ws.apply": true,
-	"ws.up": true, view.ActionFinish: true, "config.untrust": true, "config.apply": true, "knowledge.archive": true}
+	"ws.up": true, view.ActionFinish: true, "config.untrust": true, "config.apply": true, "knowledge.archive": true,
+	view.ActionHooksInstall: true}
 
 // uiGate is actionGate for the app: a JSON refusal.
 func (s *Server) uiGate(w http.ResponseWriter) bool {

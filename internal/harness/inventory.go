@@ -39,7 +39,9 @@ const (
 // Source is one column: a tool's directory (an account's for claude and
 // codex) and, for main, the home its user-level files sit in.
 type Source struct {
-	Key     string `json:"key"` // claude, codex, agy, claude@work
+	// Key is claude, codex, agy or claude@work ("col" in JSON: output the
+	// web reads is redacted, and a member named key looks like a secret).
+	Key     string `json:"col"`
 	Tool    string `json:"tool"`
 	Account string `json:"account,omitempty"`
 	Dir     string `json:"dir"`

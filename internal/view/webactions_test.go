@@ -96,6 +96,10 @@ func TestWebActionHomeAndTriage(t *testing.T) {
 		{"agents.archive", map[string]string{"convs": "01C1,01C3,01C2", "rev": "a1,a3,a2"}, []string{"agent", "archive", "--expect-rev=a1,a2", "01C1", "01C2"}, nil},
 		{"agents.move", map[string]string{"convs": "01C2", "project": "none", "rev": "a2"}, []string{"agent", "move", "--expect-rev=a2", "01C2", "--project=none"}, nil},
 		{"accounts.default", map[string]string{"tool": "claude", "account": "work", "rev": "f0"}, []string{"account", "default", "--expect-rev=f0", "claude", "work"}, nil},
+		// Harness: the diff first (--plan), then the write.
+		{"harness.install", map[string]string{"tool": "claude"}, []string{"agent", "hooks", "install", "--tool", "claude", "--yes"}, []string{"agent", "hooks", "install", "--tool", "claude", "--plan"}},
+		{"harness.install", map[string]string{"tool": "codex", "account": "work"}, []string{"agent", "hooks", "install", "--tool", "codex", "--account", "work", "--yes"},
+			[]string{"agent", "hooks", "install", "--tool", "codex", "--account", "work", "--plan"}},
 	}
 	if _, err := view.WebAction(context.Background(), src, "agents.mark.open", map[string]string{"convs": "01C1,01C2", "rev": "a1"}); !errors.Is(err, view.ErrRevCount) {
 		t.Errorf("one revision for two conversations: %v", err)

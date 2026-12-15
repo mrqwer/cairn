@@ -20,7 +20,7 @@ type MemoryFile struct {
 	Path   string   `json:"path"`
 	Tools  []string `json:"tools"`
 	Lines  int      `json:"lines"`
-	Tokens int      `json:"tokens"` // ≈ chars/4
+	Tokens int      `json:"approx_tok"` // ≈ chars/4 (not "tokens": redaction)
 	Warn   string   `json:"warn,omitempty"`
 }
 
@@ -30,7 +30,7 @@ type MemoryFile struct {
 type Memory struct {
 	Root   string         `json:"root"`
 	Files  []MemoryFile   `json:"files"`
-	Totals map[string]int `json:"tokens"`
+	Totals map[string]int `json:"approx_tok"`
 	Drift  []string       `json:"drift"`
 }
 
