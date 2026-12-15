@@ -146,12 +146,17 @@ lines up to the nearest `prompt_regex` header (`Bash command`, `Edit file`, …)
 command, shown whole (lines joined with ` · `). A prompt with anything else below it (a composer, more
 output) is not a prompt waiting now, and a command that holds a line looking like an option, a question
 or a header can be shown but never answered, so text a tool prints cannot fake or shorten what you see.
+This also refuses, safely, a claude edit whose diff holds a numbered-list line (`1. …`) or a line
+starting `Allow `: open the pane for those. A command that cairn's redaction would change (it holds
+something that looks like a password, token or key, e.g. `DB_PASSWORD="…"` or `--secret …`) is never
+approved either ("the command holds a masked value — open it"): the masked part could hide what runs.
 
 What must hold for keys to be sent, checked on a capture taken under the conversation's lock right
 before the keys:
 
 - the `--prompt` token is the one shown: a hash of the prompt bound to the pending call (claude) or a
-  one-time token cairn issued when it showed the prompt (codex; it lives 2 minutes);
+  one-time token cairn issued when it showed the prompt (codex; it lives 2 minutes and is bound to
+  that screen: any output printed above the prompt since makes it invalid);
 - the token was never answered before. Answered tokens are kept, so a double click, a second page or
   a retry cannot answer the next prompt, even when it asks the identical thing; other tokens issued for
   the same prompt die with the answer;
@@ -165,9 +170,7 @@ Anything else exits 3 ("prompt changed — open it") with zero keys sent. If the
 and no history event is written.
 
 What cairn cannot close: the milliseconds between the last capture and the keys (two tmux calls), and
-keys you type into the pane yourself in that moment, which take no lock. For codex, a prompt you answer
-in the pane directly, followed within 2 minutes by an identical one, can still be answered by an older
-token from a page left open.
+keys you type into the pane yourself in that moment, which take no lock.
 
 There is no "always allow": approve keys must be one option digit (optionally then `Enter`), the
 `approve_option` regex may not match any standing-permission label ("don't ask again", "session",

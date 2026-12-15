@@ -207,3 +207,32 @@ func TestApproveCodexNonce(t *testing.T) {
 		t.Fatalf("keys %v", *keys)
 	}
 }
+
+// The record is read again when answering (under the conversation's
+// lock), not taken from the show: a token shown for one call answers
+// nothing once the tool moved to its next, identical call.
+func TestApproveRereadsRecord(t *testing.T) {
+	dir, fd := wsTestEnv(t)
+	s := testStore(dir)
+	id := "01JA0000000000000000000RRD"
+	putLive(t, s, conv.Conversation{ID: id, Tool: "claude", Name: "rr", State: conv.StateWorking, StateSource: "hook"}, true)
+	waitOnPrompt(t, dir, fd, id, "rm -rf build")
+	keys := usePaneAfter(t, "claude_bash_plain.txt", "claude_input.txt")
+	out := mustRun(t, "", "agent", "approve", "rr")
+	tok := strings.Fields(out[strings.Index(out, "--prompt ")+len("--prompt "):])[0]
+	if _, err := s.Update(id, func(c *conv.Conversation) error {
+		c.PendingTool.ID = "toolu_02"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runHost(t, "", "agent", "approve", "rr", "--prompt", tok); exitOf(err) != exitChanged {
+		t.Fatalf("token of the previous call: %v %s", err, out)
+	}
+	if out, err := runHost(t, "", "agent", "deny", "rr", "--prompt", tok); exitOf(err) != exitChanged {
+		t.Fatalf("deny with the previous token: %v %s", err, out)
+	}
+	if len(*keys) != 0 {
+		t.Fatalf("keys %v", *keys)
+	}
+}

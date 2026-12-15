@@ -218,7 +218,7 @@ func (g Guard) answer(ctx context.Context, ap adapter.Approval, pane Pane, load 
 				_ = g.write(st)
 				return Prompt{}, fmt.Errorf("%w (unknown or expired --prompt: show the prompt again)", ErrChanged)
 			}
-			c.FP = n.FP
+			c.FP, c.Screen = n.FP, true
 		}
 	} else if c.Nonce {
 		return Prompt{}, errors.New("approval: a nonce needs the guard's directory")

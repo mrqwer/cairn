@@ -49,6 +49,11 @@ type Prompt struct {
 	FP string `json:"fp"`
 	// Option is the label of the option the approve keys press.
 	Option string `json:"option"`
+	// Screen is the token of this prompt instance on screen: the block
+	// and every captured line above it, so any output printed since
+	// (another prompt answered in the pane) gives another token. A
+	// screen-only tool's nonce is bound to it.
+	Screen string `json:"-"`
 	// Refuse, when set, is why this prompt can be shown but never answered
 	// (an option- or question-like line inside its command).
 	Refuse string   `json:"refuse,omitempty"`
@@ -189,7 +194,8 @@ func Find(ap adapter.Approval, capture, call string) (Prompt, bool) {
 		span = span[:len(span)-1]
 	}
 	block := strings.Join(L[h:last+1], "\n")
-	p := Prompt{Block: block, FP: Token(block, call), span: span, Command: index.Redact(oneLine(span))}
+	p := Prompt{Block: block, FP: Token(block, call), span: span, Command: index.Redact(oneLine(span)),
+		Screen: Token(strings.Join(L[:last+1], "\n"), "")}
 	if len(ap.ApproveKeys) > 0 {
 		p.Option = labels[ap.ApproveKeys[0]]
 	}
@@ -199,7 +205,30 @@ func Find(ap adapter.Approval, capture, call string) (Prompt, bool) {
 			break
 		}
 	}
+	if masked(span) {
+		p.Refuse = MaskedRefusal
+	}
 	return p, true
+}
+
+// MaskedRefusal: redaction would change what is shown, so the user would
+// not see what runs (a "secret" can hold a command substitution).
+const MaskedRefusal = "the command holds a masked value — open it"
+
+// masked reports whether redaction changes the span: any line, or the
+// lines joined as a wrap may have split them (newline, space, nothing).
+func masked(span []string) bool {
+	for _, l := range span {
+		if index.Redact(l) != l || strings.Contains(l, index.Mask) {
+			return true
+		}
+	}
+	for _, sep := range []string{"\n", " ", ""} {
+		if j := strings.Join(span, sep); index.Redact(j) != j {
+			return true
+		}
+	}
+	return false
 }
 
 // oneLine joins the non-empty lines of span with " · ".
@@ -253,7 +282,7 @@ type Call struct {
 // path or a URL must be the span's first line exactly (a relative path is
 // joined to the conversation's directory). A cut summary never matches.
 func (p Prompt) Matches(c Call) bool {
-	if c.Cut || strings.TrimSpace(c.Summary) == "" || len(p.span) == 0 {
+	if c.Cut || strings.TrimSpace(c.Summary) == "" || strings.Contains(c.Summary, index.Mask) || len(p.span) == 0 {
 		return false
 	}
 	switch c.Kind {
@@ -279,6 +308,9 @@ type Check struct {
 	// tool without hooks, whose token is a one-time nonce (Nonce).
 	Call  string
 	Nonce bool
+	// Screen: FP is compared with the prompt's Screen token (a resolved
+	// nonce), not its FP.
+	Screen bool
 	// Need makes the pending call's command required on screen.
 	Pending Call
 	Need    bool
@@ -298,8 +330,10 @@ func Verify(ap adapter.Approval, capture string, c Check) (Prompt, error) {
 		return Prompt{}, fmt.Errorf("%w (no permission prompt on screen)", ErrChanged)
 	case p.Refuse != "":
 		return p, fmt.Errorf("%w (%s)", ErrChanged, p.Refuse)
-	case c.FP == "" || p.FP != c.FP:
+	case c.FP == "" || (!c.Screen && p.FP != c.FP) || (c.Screen && p.Screen != c.FP):
 		return p, fmt.Errorf("%w (the prompt on screen is not the one approved)", ErrChanged)
+	case c.Need && strings.Contains(c.Pending.Summary, index.Mask):
+		return p, fmt.Errorf("%w (%s)", ErrChanged, MaskedRefusal)
 	case c.Approve && !onceOption(ap, p.Option):
 		return p, fmt.Errorf("%w (the option the approve keys press is not a one-time yes)", ErrChanged)
 	case c.Need && c.Pending.Cut:

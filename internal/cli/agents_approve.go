@@ -280,7 +280,7 @@ func (t answerTarget) show(cmd *cobra.Command, asJSON bool) error {
 	}
 	token := p.FP
 	if !t.hooked() {
-		if token, err = t.guard().Issue(ctx, p.FP); err != nil {
+		if token, err = t.guard().Issue(ctx, p.Screen); err != nil {
 			return err
 		}
 	}

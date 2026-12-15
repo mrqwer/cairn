@@ -122,7 +122,8 @@ exact commands that answer it, each with a `--prompt` token bound to that one pr
 yes (claude: `1`); `deny` presses Escape. Either sends keys only when the pane still shows
 exactly that prompt for the same pending call, its option 1 reads as a one-time yes, and
 (claude) the command on screen is spelled exactly by the one its hook recorded; otherwise it
-exits 3 with "prompt changed — open it" and sends nothing. A token answers once: a second
+exits 3 with "prompt changed — open it" and sends nothing (also for a command that holds a
+masked value such as a password). A token answers once: a second
 click, a stale page or a retry never answers the next prompt, even an identical one. If the
 prompt is still showing 2 s after the keys, the command fails ("the keys were sent, but the
 prompt is still showing — open it") and records nothing. codex: approve is off (show and
