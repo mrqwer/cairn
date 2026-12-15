@@ -149,6 +149,7 @@ func newAccountsCmd() *cobra.Command {
 
 func newAccountsDefaultCmd() *cobra.Command {
 	var project string
+	var revs []string
 	cmd := &cobra.Command{
 		Use:   "default <tool> <name|main> [--project p]",
 		Short: "Set the account a tool launches on, in a project or (without --project) everywhere (undoable)",
@@ -184,6 +185,9 @@ func newAccountsDefaultCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				if err := checkProjectRev(p.ID, revs); err != nil {
+					return err
+				}
 				var warn string
 				f, warn, err = projectEdit(e.dirs, p.ID, func(raw *workspace.Project, before []byte) func(workspace.Project) ([]byte, bool) {
 					if raw.Agents.Account == nil {
@@ -201,6 +205,8 @@ func newAccountsDefaultCmd() *cobra.Command {
 					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), warn)
 				}
 				summary += " in project " + p.ID
+			} else if err := checkFileRev(filepath.Join(e.dirs.Config, "cairn.toml"), "cairn.toml", revs); err != nil {
+				return err
 			} else if f, err = configAccountEdit(filepath.Join(e.dirs.Config, "cairn.toml"), a.Name, name); err != nil {
 				return err
 			}
@@ -212,6 +218,7 @@ func newAccountsDefaultCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&project, "project", "", "set it in this project's file (default: cairn.toml, every project)")
+	addExpectRev(cmd, &revs) // of the file it writes: the project's, else cairn.toml
 	return cmd
 }
 
@@ -536,6 +543,7 @@ var switchWait = 30 * time.Second
 
 func newAgentsSwitchCmd() *cobra.Command {
 	var acct string
+	var revs []string
 	cmd := &cobra.Command{
 		Use:   "switch <id|name> --account NAME",
 		Short: "Move a conversation to another account and continue it in its pane",
@@ -545,10 +553,14 @@ func newAgentsSwitchCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := e.resolve(args[0])
+			// The edit lock covers the check and the change or the
+			// request to the pane, not the wait for the pane.
+			cs, release, err := e.lockResolve(args, revs)
 			if err != nil {
 				return err
 			}
+			defer release()
+			c := cs[0]
 			a, err := e.accountTool(c.Tool)
 			if err != nil {
 				return err
@@ -591,6 +603,7 @@ func newAgentsSwitchCmd() *cobra.Command {
 			if err := agents.RequestSwitch(e.store, c.ID, acct); err != nil {
 				return err
 			}
+			release()
 			_, _ = fmt.Fprintf(out, "stopping %s in its pane...\n", convTitle(c))
 			for deadline := time.Now().Add(switchWait); ; {
 				if u, ok, err := e.store.Get(c.ID); err == nil && ok && u.Account == want {
@@ -615,6 +628,7 @@ func newAgentsSwitchCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&acct, "account", "", "the account to continue on (main: the tool's own)")
+	addExpectRev(cmd, &revs)
 	return cmd
 }
 

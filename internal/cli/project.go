@@ -341,12 +341,21 @@ func withStatus(data []byte, p workspace.Project, status string) ([]byte, error)
 }
 
 func newProjectStatusCmd(use, status, short string) *cobra.Command {
-	return &cobra.Command{
+	var revs []string
+	cmd := &cobra.Command{
 		Use:   use + " <id>",
 		Short: short,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
+			unlock, err := lockApply(cmd)
+			if err != nil {
+				return err
+			}
+			defer unlock()
+			if err := checkProjectRev(id, revs); err != nil {
+				return err
+			}
 			dirs, path, data, err := readProjectFile(id, true)
 			if err != nil {
 				return err
@@ -383,16 +392,22 @@ func newProjectStatusCmd(use, status, short string) *cobra.Command {
 			return nil
 		},
 	}
+	addExpectRev(cmd, &revs)
+	return cmd
 }
 
 func newProjectRmCmd() *cobra.Command {
 	var yes bool
+	var revs []string
 	cmd := &cobra.Command{
 		Use:   "rm <id>",
 		Short: "Remove an archived project's config (undo brings it back)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
+			if err := checkProjectRev(id, revs); err != nil {
+				return err
+			}
 			dirs, path, data, err := readProjectFile(id, false)
 			if err != nil {
 				return err
@@ -422,6 +437,19 @@ func newProjectRmCmd() *cobra.Command {
 					return nil
 				}
 			}
+			// The check again, after the question, with the apply lock
+			// held until the file is gone.
+			unlock, err := lockApply(cmd)
+			if err != nil {
+				return err
+			}
+			defer unlock()
+			if err := checkProjectRev(id, revs); err != nil {
+				return err
+			}
+			if now, err := wsRoot.ReadFile(path); err != nil || !bytes.Equal(now, data) {
+				return fmt.Errorf("%s changed while the question was shown; nothing was removed", path)
+			}
 			// History first: the content is kept before the file goes.
 			if _, err := historyStore(dirs).Append("project.rm", "remove project "+id, []history.FileChange{
 				{Path: path, Before: data, BeforeExists: true}}); err != nil {
@@ -438,6 +466,7 @@ func newProjectRmCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	addExpectRev(cmd, &revs)
 	return cmd
 }
 

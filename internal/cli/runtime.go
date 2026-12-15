@@ -265,11 +265,19 @@ func newWsApplyCmd(sync bool) *cobra.Command {
 				return err
 			}
 			defer func() { unlock() }()
+			only := optionalArg(args)
+			if revs := expectedRevs(cmd); revs != nil {
+				if only == "" {
+					return errors.New("--expect-rev needs the project")
+				}
+				if err := checkProjectRev(only, revs); err != nil {
+					return err
+				}
+			}
 			r, err := prepare(cmd)
 			if err != nil {
 				return err
 			}
-			only := optionalArg(args)
 			out := cmd.OutOrStdout()
 			note, err := r.checkOnly(only)
 			if err != nil {
@@ -340,6 +348,7 @@ func newWsApplyCmd(sync bool) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&prune, "prune", false, "remove managed windows and panes that are no longer configured (idle shells only; asks first)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask before destructive changes")
+	addExpectRev(cmd, new([]string)) // the project file's revision
 	return cmd
 }
 

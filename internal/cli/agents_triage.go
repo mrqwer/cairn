@@ -73,7 +73,8 @@ func titles(cs []conv.Conversation) string {
 }
 
 func newAgentsArchiveCmd() *cobra.Command {
-	return &cobra.Command{
+	var revs []string
+	cmd := &cobra.Command{
 		Use:   "archive <id|name>...",
 		Short: "Hide conversations and remove their panes (resumable, undoable)",
 		Example: "  cairn agent archive \"fix login\"\n" +
@@ -84,10 +85,11 @@ func newAgentsArchiveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			cs, err := e.resolveMany(args)
+			cs, release, err := e.lockResolve(args, revs)
 			if err != nil {
 				return err
 			}
+			defer release()
 			rel, err := e.lockAll(cs)
 			if err != nil {
 				return err
@@ -106,10 +108,13 @@ func newAgentsArchiveCmd() *cobra.Command {
 			return nil
 		},
 	}
+	addExpectRev(cmd, &revs)
+	return cmd
 }
 
 func newAgentsUnarchiveCmd() *cobra.Command {
-	return &cobra.Command{
+	var revs []string
+	cmd := &cobra.Command{
 		Use:   "unarchive <id|name>...",
 		Short: "Show archived conversations again (no pane is opened; undoable)",
 		Args:  cobra.MinimumNArgs(1),
@@ -118,10 +123,11 @@ func newAgentsUnarchiveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			cs, err := e.resolveMany(args)
+			cs, release, err := e.lockResolve(args, revs)
 			if err != nil {
 				return err
 			}
+			defer release()
 			var edits []fileEdit
 			var done []conv.Conversation
 			out := cmd.OutOrStdout()
@@ -149,6 +155,8 @@ func newAgentsUnarchiveCmd() *cobra.Command {
 			return nil
 		},
 	}
+	addExpectRev(cmd, &revs)
+	return cmd
 }
 
 // Markers agents mark takes: set one, clear one, done (clears open), none
@@ -163,6 +171,7 @@ var markerOps = map[string]struct{ add, del []string }{
 }
 
 func newAgentsMarkCmd() *cobra.Command {
+	var revs []string
 	cmd := &cobra.Command{
 		Use:   "mark <id|name>... open|important|done|none|-open|-important",
 		Short: "Mark conversations open (unfinished) or important (keep); done clears open, none both (undoable)",
@@ -180,10 +189,11 @@ func newAgentsMarkCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			cs, err := e.resolveMany(args[:len(args)-1])
+			cs, release, err := e.lockResolve(args[:len(args)-1], revs)
 			if err != nil {
 				return err
 			}
+			defer release()
 			var edits []fileEdit
 			var lines []string
 			for _, c := range cs {
@@ -216,6 +226,7 @@ func newAgentsMarkCmd() *cobra.Command {
 	}
 	// "-open" after the ids is the marker, not a flag.
 	cmd.Flags().SetInterspersed(false)
+	addExpectRev(cmd, &revs)
 	return cmd
 }
 

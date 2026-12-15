@@ -11,6 +11,7 @@ import (
 
 func newAgentsMoveCmd() *cobra.Command {
 	var project string
+	var revs []string
 	cmd := &cobra.Command{
 		Use:   "move <id|name>... --project <p|none>",
 		Short: "Put conversations in a project by hand (kept by later imports; undoable)",
@@ -41,18 +42,14 @@ func newAgentsMoveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			cs, release, err := e.lockResolve(args, revs)
+			if err != nil {
+				return err
+			}
+			defer release()
 			var edits []fileEdit
 			var moved, skipped []string
-			seen := map[string]bool{}
-			for _, ref := range args {
-				c, err := e.resolve(ref)
-				if err != nil {
-					return err
-				}
-				if seen[c.ID] {
-					continue
-				}
-				seen[c.ID] = true
+			for _, c := range cs {
 				if c.Task != "" { // its project follows the task: left as it is
 					skipped = append(skipped, fmt.Sprintf("skipped %s: belongs to task %s; its project follows the task", convTitle(c), c.Task))
 					continue
@@ -85,6 +82,7 @@ func newAgentsMoveCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&project, "project", "", "project id, or none to clear")
+	addExpectRev(cmd, &revs)
 	return cmd
 }
 

@@ -37,13 +37,18 @@ func newSyncCmd() *cobra.Command {
 			if asJSON {
 				return errors.New("--json only applies with --plan")
 			}
-			return delegate(cmd, newWsApplyCmd(true), append(boolFlag("prune", prune), boolFlag("yes", yes)...), args)
+			flags := append(boolFlag("prune", prune), boolFlag("yes", yes)...)
+			if revs := expectedRevs(cmd); revs != nil {
+				flags = append(flags, "--expect-rev="+strings.Join(revs, ","))
+			}
+			return delegate(cmd, newWsApplyCmd(true), flags, args)
 		},
 	}
 	cmd.Flags().BoolVar(&plan, "plan", false, "only show what would change")
 	cmd.Flags().BoolVar(&prune, "prune", false, "also remove managed windows and panes no longer configured (idle shells only; asks first)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask before destructive changes")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "with --plan: machine-readable output")
+	addExpectRev(cmd, new([]string)) // the project's, passed on to apply
 	return cmd
 }
 

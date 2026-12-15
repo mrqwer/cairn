@@ -1,0 +1,156 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+
+	"github.com/spf13/cobra"
+
+	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/rev"
+	"github.com/mrqwer/cairn/internal/xdg"
+)
+
+// Conflicts (spec §5): a UI passes the revision of what it showed with
+// --expect-rev; when the item changed since, nothing is written and the
+// command exits 3 saying what changed. A conversation's revision is
+// conv.Rev, a project file's and cairn.toml's rev.Of of the file. Without
+// the flag the last writer wins (recorded, undo recovers).
+
+// exitChanged is the exit code of a command whose --expect-rev no longer
+// matches. 3 is also "differences found" of the check commands
+// (--exit-code); no command does both.
+const exitChanged = 3
+
+// ChangedError is a --expect-rev that no longer matches: main prints
+// "cairn: changed elsewhere: <What>" and exits 3.
+type ChangedError struct{ What string }
+
+func (e *ChangedError) Error() string { return "changed elsewhere: " + e.What }
+
+// ExitCode is the process exit code of a ChangedError.
+func (e *ChangedError) ExitCode() int { return exitChanged }
+
+// addExpectRev adds the hidden --expect-rev flag: the revisions of the
+// items the UI showed, one per item in the order given.
+func addExpectRev(cmd *cobra.Command, revs *[]string) {
+	cmd.Flags().StringSliceVar(revs, "expect-rev", nil, "act only when the items still have these revisions (one per item, in order); else exit 3")
+	_ = cmd.Flags().MarkHidden("expect-rev")
+}
+
+// checkRevCount refuses revisions that do not pair up with n items.
+func checkRevCount(revs []string, n int) error {
+	if revs == nil {
+		return nil
+	}
+	if len(revs) != n {
+		return fmt.Errorf("--expect-rev: %d revisions for %d items", len(revs), n)
+	}
+	for _, r := range revs {
+		if !rev.Valid(r) {
+			return fmt.Errorf("--expect-rev: %q is not a revision", r)
+		}
+	}
+	return nil
+}
+
+// lockResolve takes the conversation edit lock, then resolves refs to
+// distinct conversations (as resolveMany) and checks revs (none, or one
+// per ref) against them as they are now; release frees the lock. With
+// revs a ref must be an id: one that no longer exists is a change.
+func (e *agentsEnv) lockResolve(refs, revs []string) ([]conv.Conversation, func(), error) {
+	if err := checkRevCount(revs, len(refs)); err != nil {
+		return nil, nil, err
+	}
+	release, err := e.store.LockEdit()
+	if errors.Is(err, conv.ErrBusy) {
+		return nil, nil, errors.New("another cairn command is changing conversations; try again in a moment")
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	var out []conv.Conversation
+	seen := map[string]bool{}
+	for i, ref := range refs {
+		var c conv.Conversation
+		if revs == nil {
+			c, err = e.resolve(ref)
+		} else {
+			var ok bool
+			c, ok, err = e.store.Get(ref)
+			if err == nil && !ok {
+				err = &ChangedError{What: "conversation " + ref + " no longer exists"}
+			} else if err == nil && conv.Rev(c) != revs[i] {
+				err = &ChangedError{What: "conversation " + convTitle(c) + " was changed"}
+			}
+		}
+		if err != nil {
+			release()
+			return nil, nil, err
+		}
+		if !seen[c.ID] {
+			seen[c.ID] = true
+			out = append(out, c)
+		}
+	}
+	return out, release, nil
+}
+
+// checkFileRev checks the revision of the file at path (what names it)
+// against want, its single expected revision (none: no check). A missing
+// file has the revision of empty content (cairn.toml before its first
+// write); one that is gone since the UI showed it is a change.
+func checkFileRev(path, what string, want []string) error {
+	if want == nil {
+		return nil
+	}
+	if err := checkRevCount(want, 1); err != nil {
+		return err
+	}
+	data, err := wsRoot.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if want[0] == rev.Of(nil) {
+			return nil
+		}
+		return &ChangedError{What: what + " no longer exists"}
+	}
+	if err != nil {
+		return err
+	}
+	if rev.Of(data) != want[0] {
+		return &ChangedError{What: what + " was changed"}
+	}
+	return nil
+}
+
+// checkProjectRev checks project id's file against revs (see
+// checkFileRev). The caller holds the apply lock, which every writer of
+// project files takes.
+func checkProjectRev(id string, revs []string) error {
+	if revs == nil {
+		return nil
+	}
+	if err := checkID(id); err != nil {
+		return err
+	}
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		return err
+	}
+	return checkFileRev(projectFile(dirs, id), "project "+id, revs)
+}
+
+// expectedRevs is the --expect-rev of cmd (nil when not given, or when
+// cmd has no such flag).
+func expectedRevs(cmd *cobra.Command) []string {
+	if f := cmd.Flags().Lookup("expect-rev"); f == nil || !f.Changed {
+		return nil
+	}
+	r, _ := cmd.Flags().GetStringSlice("expect-rev")
+	if r == nil {
+		r = []string{}
+	}
+	return r
+}

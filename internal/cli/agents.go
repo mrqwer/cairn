@@ -1350,6 +1350,7 @@ func newAgentsShowCmd() *cobra.Command {
 func newAgentsNameCmd() *cobra.Command {
 	var purpose string
 	var apply bool
+	var revs []string
 	cmd := &cobra.Command{
 		Use:   "name <id> [<name>]",
 		Short: "Name a conversation; without a name, suggest one from its first prompt",
@@ -1361,10 +1362,12 @@ func newAgentsNameCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := e.resolve(args[0])
+			cs, release, err := e.lockResolve(args[:1], revs)
 			if err != nil {
 				return err
 			}
+			defer release()
+			c := cs[0]
 			out := cmd.OutOrStdout()
 			name, setPurpose := "", cmd.Flags().Changed("purpose")
 			if len(args) == 2 {
@@ -1432,6 +1435,7 @@ func newAgentsNameCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&purpose, "purpose", "", "one-line purpose")
 	cmd.Flags().BoolVar(&apply, "apply", false, "apply the suggested name")
+	addExpectRev(cmd, &revs)
 	return cmd
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/internal/rev"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -60,6 +61,7 @@ func Load(root fsx.Root, dirs xdg.Dirs) ([]Project, []LoadError, error) {
 			lerrs = append(lerrs, LoadError{file, fmt.Errorf("id %q must equal the file name %q", p.ID, want)})
 			continue
 		}
+		p.Rev = rev.Of(data)
 		projects = append(projects, p)
 	}
 	sort.Slice(projects, func(i, j int) bool { return projects[i].ID < projects[j].ID })
