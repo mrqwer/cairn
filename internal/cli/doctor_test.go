@@ -137,7 +137,7 @@ func TestDoctorWorkspaceIsReadOnly(t *testing.T) {
 	if len(r.calls) == 0 {
 		t.Fatal("no commands ran")
 	}
-	allowed := map[string]bool{"-V": true, "list-sessions": true, "list-windows": true, "list-panes": true, "display-message": true}
+	allowed := map[string]bool{"-V": true, "list-sessions": true, "list-windows": true, "list-panes": true, "display-message": true, "show-hooks": true}
 	for _, c := range r.calls {
 		switch c[0] {
 		case "tmux":

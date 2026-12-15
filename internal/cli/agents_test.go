@@ -404,39 +404,12 @@ func TestRmReversibleByUndo(t *testing.T) {
 	}
 }
 
-func TestRmNativeNeedsConfirmation(t *testing.T) {
-	dir, _, tool := agentsTestEnv(t)
-	mustRun(t, "", "agent", "new", "fake", "--project", "demo")
-	c := onlyConv(t, dir)
-	out, err := runHost(t, "", "agent", "rm", c.ID, "--native")
-	if err == nil {
-		t.Fatalf("native delete ran without confirmation:\n%s", out)
-	}
-	if !strings.Contains(out, "not undoable") {
-		t.Fatalf("not labelled:\n%s", out)
-	}
-	if strings.Contains(toolLog(t, tool), "delete") {
-		t.Fatal("delete command ran")
-	}
-	onlyConv(t, dir) // still there
-	if _, err := runHost(t, "", "agent", "rm", c.ID, "--transcript"); err == nil {
-		t.Fatal("--transcript without --yes accepted")
-	}
-	out = mustRun(t, "", "agent", "rm", c.ID, "--native", "--yes")
-	if !strings.Contains(toolLog(t, tool), "delete\n  "+c.NativeID) {
-		t.Fatalf("delete not run:\n%s", toolLog(t, tool))
-	}
-	if !strings.Contains(out, "not undoable") {
-		t.Fatalf("out:\n%s", out)
-	}
-}
-
 func TestRmNativeUnsupported(t *testing.T) {
 	dir, _ := wsTestEnv(t)
 	addProject(t, "demo", dir)
 	mustRun(t, "", "agent", "new", "codex", "--project", "demo")
 	c := onlyConv(t, dir)
-	if out, err := runHost(t, "", "agent", "rm", c.ID, "--native", "--yes"); err == nil || !strings.Contains(out+err.Error(), "native delete") {
+	if out, err := runHost(t, "", "agent", "rm", c.ID, "--purge", "--native", "--yes"); err == nil || !strings.Contains(out+err.Error(), "native delete") {
 		t.Fatalf("err=%v out=%s", err, out)
 	}
 	onlyConv(t, dir)

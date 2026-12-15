@@ -1,0 +1,8 @@
+{
+  "project": "older",
+  "rev": "<VOLATILE>",
+  "changed": true,
+  "lines": [
+    "renamed project old to older: <TMP>/config/cairn/projects/older.toml"
+  ]
+}

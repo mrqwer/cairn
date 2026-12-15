@@ -1,0 +1,9 @@
+{
+  "project": "demo",
+  "rev": "<VOLATILE>",
+  "changed": true,
+  "lines": [
+    "added window logs to project demo",
+    "created it in tmux session demo"
+  ]
+}

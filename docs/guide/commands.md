@@ -114,6 +114,21 @@ never waits for the network: a cache older than a minute is refreshed in the bac
 is the tmux popup (`r` refreshes, `q` closes); `--json` prints the cache with the live counts.
 Details: guide/agents.md, Accounts.
 
+## `cairn agent rm`
+
+Removes the conversation from cairn's lists and closes its pane; only cairn's record changes (kept as
+a tombstone, so imports skip it) and the transcript stays byte for byte. cairn undo brings it back.
+--purge also moves the transcript to cairn's trash after you type the end of its id (--yes off a
+terminal); cairn undo puts both back. --transcript is the old spelling of --purge. --native (with
+--purge, always asks) then deletes the conversation in the tool: not undoable. Details:
+[agents.md](agents.md#removing-a-conversation-and-the-trash).
+
+## `cairn agent set`
+
+Sets the conversation's own --profile and --model ('' clears either). One history event (cairn
+undo reverts); applies from the next launch or resume. Refused: an unknown profile, a tool whose
+adapter maps no model flag, a value starting with "-".
+
 ## `cairn agent show`
 
 Prints the last --tail lines (1..200, default 20) of the conversation's transcript, read
@@ -317,6 +332,40 @@ a project; --project P or --all widen or set that explicitly.
 
 Register it, e.g.: claude mcp add cairn-knowledge -- cairn note mcp
 
+## `cairn project rename`
+
+`cairn project rename <id> <new-id>` renames the project file (`<new-id>.toml`, id set, comments kept),
+the live tmux session (its name when it was the id — a `session` set in the file stays — and every
+cairn marker on it) and the project of its conversations, as one history event. Refused when
+`<new-id>` exists, when another tmux session already has the new name, or while the project has
+tasks (their worktrees and branches carry the id). `cairn undo` brings the old file and project back
+and renames the live session back.
+
+## `cairn project window add`
+
+`cairn project window add <p> <name> [--cwd D] [--cmd C] [--at N]` adds a window (key = the name as
+a slug) with one pane: a shell, or `--cmd` (role command; split on spaces, run by `sh -c` when it
+has shell syntax) in `--cwd` (relative to the root, absolute, or `~/`). `--at` is its position among
+the windows, from 1 (default: last). In a running session the window is created at once and, with
+`--at`, moved into place. `window rm <p> <window>` removes it from the file and closes the live window
+only when all its panes are idle shells; `window rename <p> <window> <new-name>` keeps the key (an
+implied one is written out) and renames the live window (undo and redo rename it back); `window mv <p> <window> --at N` reorders the
+file and moves the live managed windows into the same order (`move-window`; the windows between keep their order).
+`<window>` is a key or a name. Each is one history event; each takes `--expect-rev` (the file's) and
+`--json` (`project`, `rev` after the change, `changed`, `lines`).
+
+## `cairn project dir add`
+
+`cairn project dir add <p> <dir>` / `dir rm <p> <dir>` edit the project's `dirs` (directories beside
+the root whose conversations belong to it). `~/` and relative paths (to the root) are kept as given,
+absolute ones cleaned. Adding one that is there, or removing one that is not, changes nothing.
+
+## `cairn project archive`
+
+Sets `status = "archived"`: cairn stops managing the project; its tmux session is left as it is.
+With `--kill` the session is closed too, refused while one of the project's conversations runs
+unless `--yes`. `project unarchive` makes it active again; `project rm` removes an archived one.
+
 ## `cairn settings`
 
 Your settings in `~/.config/cairn/cairn.toml`, git-config style:
@@ -365,6 +414,29 @@ of the last change, `changes.jsonl` the last 1000 changes (seq, time, kind, ids;
 up to 128 bytes, else none). A new bus starts its seq at the time in microseconds, so seqs only
 grow; a view that sees a gap refetches every screen. It is gone after a reboot, and nothing reads
 it for history.
+
+## `cairn system tmux hooks`
+
+`cairn sync` sets six global hooks at the fixed index 77 on the tmux server it manages
+(`session-renamed window-renamed window-linked window-unlinked session-closed pane-exited`), each
+running `run-shell -b "CAIRN_ORIGIN=tmux [CAIRN_TMUX_SOCKET=<socket>] <cairn> system poke tmux >/dev/null 2>&1 || true"`
+(silent: a failing job would put the pane into view mode): open views then see a hand change at once.
+Never in tmux.conf; hooks at other indexes are untouched. `cairn up` sets them too (after a reboot).
+`status` lists them and names missing ones, `off` removes them (`set-hook -gu '<hook>[77]'`), `on` sets
+them now. `cairn sync`/`up` set them again after `off`, or remove them when `cairn.toml` has
+`[sync] tmux_hooks = false`. With `[sync] adopt_tmux_renames = true` the poke also writes hand renames of
+managed sessions and windows into their project files (origin `tmux`); a project whose renames cannot
+be kept is skipped and noted in `<state>/workspace/poke-failures.txt`, which `cairn doctor` shows. By
+default renames are drift that `cairn project import <p> --keep` keeps. Refused: a cairn path or socket
+name that would need quoting, and a cairn in the temp directory, a Go build directory or a source
+tree/worktree.
+
+## `cairn system trash`
+
+`ls [--json]` lists the transcripts agent rm --purge moved to the trash (newest first; id, time,
+size, conversation, original path). `restore <id>...` moves them back, never over another file
+(cairn undo moves them to the trash again). `empty [<id>...]` deletes them for good after asking
+(--yes off a terminal); it is the only delete and cannot be undone. Nothing expires on its own.
 
 ## `cairn system tmux service install`
 

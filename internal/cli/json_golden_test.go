@@ -28,6 +28,7 @@ import (
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/plan"
 	"github.com/mrqwer/cairn/internal/tmux"
+	"github.com/mrqwer/cairn/internal/trash"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -244,6 +245,14 @@ var volatile = map[string][]string{
 	// A project file holds its root, which is under the fixture's temp
 	// root: its revision differs on every run.
 	"project_ls": {"/*/rev"},
+	// The layout commands print the file's revision after the change.
+	"project_window_add":    {"/rev"},
+	"project_window_rm":     {"/rev"},
+	"project_window_rename": {"/rev"},
+	"project_window_mv":     {"/rev"},
+	"project_dir_add":       {"/rev"},
+	"project_dir_rm":        {"/rev"},
+	"project_rename":        {"/rev"},
 }
 
 func jsonCases() []jsonCase {
@@ -366,7 +375,20 @@ func jsonCases() []jsonCase {
 			writeFile(t, filepath.Join(f.dir, "config/systemd/user/cairn-tmux.service"), "[Unit]\n")
 		}},
 		{name: "web_service_status", args: []string{"web", "service", "status", "--json"}},
+		{name: "system_trash_ls", args: []string{"system", "trash", "ls", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			src := filepath.Join(f.dir, ".claude/projects/p/s.jsonl")
+			writeFile(t, src, "{}\n")
+			at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+			if _, err := trash.Put(filepath.Join(f.dir, "state/cairn/trash"), src,
+				trash.Item{ID: "2026-12-01/090000-x-1", Conv: "01J9", Tool: "claude", Title: "fix login", Event: "000009"}, at); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{name: "agent_show", args: []string{"agent", "show", "fix login", "--json"}},
+		{name: "agent_set", args: []string{"agent", "set", "fix login", "--profile", "", "--json"}},
+		{name: "system_trash_restore", args: []string{"system", "trash", "restore", "2026-12-01/090000-x-1", "--json"}, setup: jsonTrashItem},
+		{name: "system_trash_empty", args: []string{"system", "trash", "empty", "--yes", "--json"}, setup: jsonTrashItem},
 		{name: "config_trust_preview", args: []string{"config", "trust", "mcp.srv", "--preview", "--json"}},
 		{name: "task_finish_dry_run_merge", args: []string{"task", "finish", "fix-login", "--merge", "--dry-run", "--json"}, setup: jsonGitTask},
 		{name: "config_explain_all", args: []string{"config", "explain", "--json"}, setup: func(t *testing.T, f *jsonFix) {
@@ -406,6 +428,19 @@ func jsonCases() []jsonCase {
 			}
 		}},
 		{name: "config_adopt_items_yes", args: []string{"config", "adopt", "--item", "codex:mcp.fs", "--yes", "--json"}},
+		{name: "project_window_add", args: []string{"project", "window", "add", "demo", "logs", "--cmd", "tail -f x.log", "--json"}},
+		{name: "project_window_rm", args: []string{"project", "window", "rm", "demo", "logs", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			mustRun(t, "", "project", "window", "add", "demo", "logs")
+		}},
+		{name: "project_window_rename", args: []string{"project", "window", "rename", "demo", "main", "shell", "--json"}},
+		{name: "project_window_mv", args: []string{"project", "window", "mv", "demo", "logs", "--at", "1", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			mustRun(t, "", "project", "window", "add", "demo", "logs")
+		}},
+		{name: "project_dir_add", args: []string{"project", "dir", "add", "demo", "~/docs", "--json"}},
+		{name: "project_dir_rm", args: []string{"project", "dir", "rm", "demo", "~/docs", "--json"}},
+		{name: "project_rename", args: []string{"project", "rename", "old", "older", "--json"}},
 		{name: "note_add", args: []string{"note", "add", "Retry budget", "--project", "demo", "--type", "decision",
 			"--text-file", "-", "--json"}, stdin: "Three retries, then fail.\n"},
 		{name: "note_edit", args: []string{"note", "edit", "foreign", "--json"}, setup: func(t *testing.T, f *jsonFix) {
@@ -740,5 +775,17 @@ func TestJSONGoldenCoversEveryFlag(t *testing.T) {
 	}
 	if n == 0 {
 		t.Fatal("no --json flag found")
+	}
+}
+
+// jsonTrashItem puts one transcript in the trash with a fixed entry id.
+func jsonTrashItem(t *testing.T, f *jsonFix) {
+	t.Helper()
+	src := filepath.Join(f.dir, ".claude/projects/p/s.jsonl")
+	writeFile(t, src, "{}\n")
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	if _, err := trash.Put(filepath.Join(f.dir, "state/cairn/trash"), src,
+		trash.Item{ID: "2026-12-01/090000-x-1", Conv: "01J9", Tool: "claude", Title: "fix login"}, at); err != nil {
+		t.Fatal(err)
 	}
 }

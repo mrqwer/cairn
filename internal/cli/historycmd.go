@@ -143,7 +143,8 @@ func newHistoryCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "restored (event %s): %s\n%s\n", e.ID, ui.SafeLine(e.Summary), nextStep(restoring.Kind))
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "restored (event %s): %s\n%s\n", e.ID, ui.SafeLine(e.Summary), nextStep(s.OriginKind(restoring)))
+			afterLiveUndo(cmd, e, s.OriginKind(restoring))
 			return syncDriftMarks(cmd, s, e, s.OriginKind(restoring))
 		},
 	})
@@ -271,6 +272,7 @@ func newUndoCmd() *cobra.Command {
 			if err := syncDriftMarks(cmd, s, e, s.OriginKind(undoing)); err != nil {
 				return err
 			}
+			afterLiveUndo(cmd, e, s.OriginKind(undoing))
 			if undoing.Kind == "adopt" && len(undoing.Files) == 1 {
 				project := strings.TrimSuffix(filepath.Base(undoing.Files[0].Path), ".toml")
 				_, _ = fmt.Fprintf(out, "markers on the live session remain; run: cairn project import --release %s\n", project)
@@ -286,8 +288,17 @@ func newUndoCmd() *cobra.Command {
 // events are re-applied with cairn config apply, every other kind with
 // cairn apply.
 func nextStep(kind string) string {
+	switch kind {
+	case kindProjectRename:
+		return "The live tmux session was renamed to match (when it runs)."
+	case kindWindowRename:
+		return "The live tmux window was renamed to match (when it runs)."
+	}
 	if strings.HasPrefix(kind, "config.") {
 		return "To apply the hub again: cairn config apply   (config only; tmux was not changed)"
+	}
+	if strings.HasPrefix(kind, "trash.") {
+		return "The transcript is back in cairn's trash: cairn system trash ls"
 	}
 	return "Run: cairn sync   (config only; tmux was not changed)"
 }

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -176,6 +177,8 @@ type agentsEnv struct {
 	lerrs    []adapter.LoadError
 	// editHeld: this command holds the conversation edit lock (lockEdit).
 	editHeld bool
+	// eventOps are recorded on the history event of the next unbind.
+	eventOps json.RawMessage
 }
 
 func loadAgents() (*agentsEnv, error) {
@@ -309,6 +312,11 @@ func (f fileEdit) put(data []byte, exists bool) error {
 // is still as read (its before); else nothing is written and the command
 // exits 3 (changed elsewhere), so no change made meanwhile is lost.
 func commitEdits(dirs xdg.Dirs, kind, summary string, edits []fileEdit) error {
+	return commitEditsOps(dirs, kind, summary, edits, nil)
+}
+
+// commitEditsOps is commitEdits with ops recorded on the event.
+func commitEditsOps(dirs xdg.Dirs, kind, summary string, edits []fileEdit, ops json.RawMessage) error {
 	var todo []fileEdit
 	for _, f := range edits {
 		if f.beforeExists != f.afterExists || !bytes.Equal(f.before, f.after) {
@@ -347,11 +355,16 @@ func commitEdits(dirs xdg.Dirs, kind, summary string, edits []fileEdit) error {
 	if err != nil {
 		return err
 	}
-	if _, err := historyStore(dirs).Append(kind, summary, changes); err != nil {
+	ev, err := historyStore(dirs).AppendOps(kind, summary, changes, ops)
+	if err != nil {
 		return fmt.Errorf("changes written but not recorded in history: %w", err)
 	}
+	lastEvent = ev.ID
 	return nil
 }
+
+// lastEvent is the id of the history event commitEdits recorded last.
+var lastEvent string
 
 // curatedEdit prepares a change of the curated overlay of id.
 func (e *agentsEnv) curatedEdit(id string, fn func(*conv.Curated)) (fileEdit, error) {
@@ -594,7 +607,7 @@ func (e *agentsEnv) unbindMany(cmd *cobra.Command, cs []conv.Conversation, curat
 			edits = append(edits, ce)
 		}
 	}
-	if err := commitEdits(e.dirs, kind, summary, edits); err != nil {
+	if err := commitEditsOps(e.dirs, kind, summary, edits, e.eventOps); err != nil {
 		return err
 	}
 	relEdit()
@@ -767,7 +780,7 @@ func newAgentsCmd() *cobra.Command {
 		Short: "AI agent conversations: list, start, open, name, move, archive",
 	}
 	cmd.AddCommand(newAgentsNewCmd(), newAgentsOpenCmd(), newAgentsLsCmd(), newAgentsNameCmd(), newAgentsShowCmd(),
-		newAgentsTagCmd(), newAgentsMoveCmd(), newAgentsMarkCmd(), newAgentsArchiveCmd(), newAgentsUnarchiveCmd(), newAgentsCleanCmd(), newAgentsRmCmd(), silent(newAgentsPaneCmd()), newAgentsDoctorCmd(),
+		newAgentsTagCmd(), newAgentsMoveCmd(), newAgentsMarkCmd(), newAgentsArchiveCmd(), newAgentsUnarchiveCmd(), newAgentsCleanCmd(), newAgentsRmCmd(), newAgentsSetCmd(), silent(newAgentsPaneCmd()), newAgentsDoctorCmd(),
 		newAgentsImportCmd(), newAgentsFindCmd(), newAgentsIndexCmd(), newAgentsProfileCmd(), newAgentsUsageCmd(),
 		newAgentsWatchCmd(), newAgentsForkCmd(), newAgentsQuotaCmd(), newAgentsSwitchCmd(),
 		newAgentsMigrateWindowsCmd(), newMoreCmd())
@@ -946,7 +959,7 @@ func newAgentsNewCmd() *cobra.Command {
 			if err := checkProfileFlag(profileName); err != nil {
 				return err
 			}
-			setup, err := e.launchProfile(a, p, profileName, tk.Profile)
+			setup, err := e.launchProfile(a, p, profileName, tk.Profile, "")
 			if err != nil {
 				return err
 			}
@@ -1552,96 +1565,6 @@ func newAgentsTagCmd() *cobra.Command {
 	}
 	// "-tag" after the id is an argument, not a flag.
 	cmd.Flags().SetInterspersed(false)
-	return cmd
-}
-
-func newAgentsRmCmd() *cobra.Command {
-	var native, transcript, yes bool
-	cmd := &cobra.Command{
-		Use:   "rm <id>",
-		Short: "Remove a conversation (undoable; --native and --transcript are not)",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			e, err := loadAgents()
-			if err != nil {
-				return err
-			}
-			c, err := e.resolve(args[0])
-			if err != nil {
-				return err
-			}
-			out := cmd.OutOrStdout()
-			var deleteArgv []string
-			if native {
-				a, ok := e.adapter(c.Tool)
-				if !ok {
-					return fmt.Errorf("no adapter for tool %q: native delete unavailable", c.Tool)
-				}
-				if deleteArgv, err = agents.BuildDelete(a, c); err != nil {
-					return fmt.Errorf("native delete: %w", err)
-				}
-			}
-			var tpath string
-			if transcript {
-				if !yes {
-					_, _ = fmt.Fprintln(out, "not undoable: --transcript deletes the transcript file")
-					return errors.New("deleting the transcript needs --yes")
-				}
-				if tpath, err = e.locateTranscript(c); err != nil {
-					return err
-				}
-			}
-			if native || transcript {
-				if native {
-					_, _ = fmt.Fprintf(out, "not undoable: delete the %s conversation %s (%s)\n", c.Tool, c.NativeID, strings.Join(deleteArgv, " "))
-				}
-				if tpath != "" {
-					_, _ = fmt.Fprintf(out, "not undoable: delete the transcript %s\n", tpath)
-				}
-				if !yes {
-					if !interactive(cmd.InOrStdin()) {
-						return errors.New("irreversible removal needs confirmation: re-run with --yes")
-					}
-					ok, err := ask(ctxOf(cmd), cmd.InOrStdin(), out, "Continue?")
-					if err != nil {
-						return err
-					}
-					if !ok {
-						_, _ = fmt.Fprintln(out, "nothing removed")
-						return nil
-					}
-				}
-			}
-			rel, err := e.notRunningOrQueued(c)
-			if err != nil {
-				return err
-			}
-			defer rel()
-			// The reversible part first: the record can be brought back even
-			// if an irreversible step below fails.
-			if err := e.unbind(cmd, c, func(cu *conv.Curated) { cu.Removed = true }, "agents.rm",
-				"remove agent "+convTitle(c), func() (wsDriver, error) { return newDriver(socketName(cmd)) }); err != nil {
-				return err
-			}
-			_, _ = fmt.Fprintf(out, "removed %s (cairn undo brings the record back)\n", convTitle(c))
-			if deleteArgv != nil {
-				if b, err := agentRunner.Run(ctxOf(cmd), deleteArgv[0], deleteArgv[1:]...); err != nil {
-					return fmt.Errorf("native delete failed: %w: %s", err, strings.TrimSpace(string(b)))
-				}
-				_, _ = fmt.Fprintf(out, "deleted the %s conversation %s (not undoable)\n", c.Tool, c.NativeID)
-			}
-			if tpath != "" {
-				if err := wsRoot.Remove(tpath); err != nil {
-					return err
-				}
-				_, _ = fmt.Fprintf(out, "deleted the transcript %s (not undoable)\n", tpath)
-			}
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&native, "native", false, "also delete the conversation in the tool (not undoable)")
-	cmd.Flags().BoolVar(&transcript, "transcript", false, "also delete the transcript file (not undoable; needs --yes)")
-	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask before irreversible steps")
 	return cmd
 }
 

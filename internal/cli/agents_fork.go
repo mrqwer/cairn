@@ -72,7 +72,7 @@ func newAgentsForkCmd() *cobra.Command {
 			if profileName == "" {
 				profileName = parent.Profile
 			}
-			setup, err := e.launchProfile(a, p, profileName, tk.Profile)
+			setup, err := e.launchProfile(a, p, profileName, tk.Profile, "")
 			if err != nil {
 				return err
 			}

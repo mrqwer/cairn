@@ -611,3 +611,22 @@ func TestUpdateLockBusy(t *testing.T) {
 		t.Fatalf("ctx not honoured: %v after %v", err, time.Since(start))
 	}
 }
+
+func TestForgetPaths(t *testing.T) {
+	e := newEnv(t)
+	p1 := e.writeClaude(t, uuid(1), "/w", t0, "alpha words")
+	e.writeClaude(t, uuid(2), "/w", t0, "alpha words")
+	convs := []conv.Conversation{convFor("C1", "claude", uuid(1), "demo"), convFor("C2", "claude", uuid(2), "demo")}
+	if _, err := e.ix.Update(context.Background(), convs, index.Parsers(), []adapter.Adapter{claudeAdapter()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ix.Forget([]string{p1}); err != nil {
+		t.Fatal(err)
+	}
+	if hits, _ := e.ix.Search("alpha", conv.Filter{}, 10); len(hits) != 1 || hits[0].ID != "C2" {
+		t.Fatalf("hits %+v", hits)
+	}
+	if err := (index.Index{Dir: filepath.Join(t.TempDir(), "none"), Root: e.ix.Root}).Forget([]string{p1}); err != nil {
+		t.Fatalf("missing index: %v", err)
+	}
+}

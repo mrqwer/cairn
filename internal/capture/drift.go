@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -8,6 +9,9 @@ import (
 	"github.com/mrqwer/cairn/internal/tmux"
 	"github.com/mrqwer/cairn/internal/workspace"
 )
+
+// ErrNothing is a Drift of a session with nothing made by hand.
+var ErrNothing = errors.New("nothing made by hand to capture; its session matches the config")
 
 // Drift captures what was made by hand in the managed session s of project
 // p (spec §7, drift): windows without a cairn marker become new windows of
@@ -72,7 +76,7 @@ func Drift(p workspace.Project, s tmux.Session, opts Options) (Result, error) {
 		}
 	}
 	if len(mapping) == 0 {
-		return Result{}, fmt.Errorf("project %s: nothing made by hand to capture; its session matches the config", p.ID)
+		return Result{}, fmt.Errorf("project %s: %w", p.ID, ErrNothing)
 	}
 	c := q
 	c.Root = opts.Root

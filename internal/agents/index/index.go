@@ -585,6 +585,31 @@ func (ix Index) Purge(project string) error {
 	})
 }
 
+// Forget removes the index data of the conversations whose transcript is
+// one of paths (cairn system trash empty: deleted text is not kept
+// searchable). An index that does not exist yet has nothing to forget.
+func (ix Index) Forget(paths []string) error {
+	if _, err := os.Stat(ix.Root.Path(ix.Dir)); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, p := range paths {
+		set[p] = true
+	}
+	return ix.withLock(context.Background(), func() error {
+		m := ix.load()
+		for id, e := range m {
+			if set[e.Path] {
+				delete(m, id)
+				if err := ix.removeText(id); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return err
+				}
+			}
+		}
+		return ix.save(m)
+	})
+}
+
 // snippetRadius is how much text a hit shows on each side of the match.
 const snippetRadius = 80
 
