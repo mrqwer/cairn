@@ -64,6 +64,12 @@ type tailMsg struct {
 // starts it when the preview still shows that conversation.
 type tailAskMsg struct{ req LoadReq }
 
+// importMsg is a background import's progress (done: it ended).
+type importMsg struct {
+	p    view.ImportProgress
+	done bool
+}
+
 // tickMsg is a poll's result: the screens whose data changed.
 type tickMsg struct{ changed []view.ScreenID }
 
@@ -164,6 +170,15 @@ func Run(ctx context.Context, t Terminal, m *Model, src view.Source, w *view.Wat
 	}
 	_ = a.apply(m.Init())
 	a.loadNow(nowAgents) // no tmux: records and lock files
+	if imp := m.o.Import; imp != nil {
+		go func() {
+			defer func() {
+				_ = recover() // a failed import shows nothing; cairn agent import says why
+				a.send(importMsg{done: true})
+			}()
+			_ = imp(ctx, func(p view.ImportProgress) { a.send(importMsg{p: p}) })
+		}()
+	}
 	a.loadNow(nowHub)
 	first := time.NewTimer(loadingAfter)
 	defer first.Stop()
@@ -432,6 +447,14 @@ func (a *app) handle(msg any) error {
 	case tickMsg:
 		a.ticking = false
 		a.changed(msg.changed)
+	case importMsg:
+		a.in.Import = nil
+		if !msg.done {
+			p := msg.p
+			a.in.Import = &p
+			a.changed([]view.ScreenID{view.ScreenTasks}) // what the batch recorded
+		}
+		a.setNow()
 	}
 	return nil
 }

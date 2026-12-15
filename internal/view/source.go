@@ -111,6 +111,9 @@ type TasksData struct {
 	// Titles are the title and transcript time of each conversation whose
 	// transcript is found (ConvTitles); see Label and LastActive.
 	Titles map[string]index.TitleInfo
+	// Roots are the implicit project roots of the conversations with a
+	// working directory (ImplicitRoots), by conversation id.
+	Roots map[string]string
 }
 
 // ErrTmuxUnavailable wraps a tmux client that could not be made (tmux is
@@ -217,6 +220,7 @@ func (s realSource) Tasks(ctx context.Context) (TasksData, error) {
 		d.States[c.ID] = convState(st, c)
 	}
 	d.Titles = ConvTitles(s.e, cs)
+	d.Roots = ImplicitRoots(s.e.Root, s.e.Dirs.Home, cs)
 	_, snap, err := s.snapshot(ctx)
 	if cancelled(err) {
 		return TasksData{}, err

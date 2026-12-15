@@ -412,6 +412,15 @@ cairn agent index purge --project api      # delete its indexed text and keep it
 cairn agent index include --project api    # index it again
 ```
 
+You rarely need to run `import` yourself: `cairn` (the terminal UI) runs it in the background each
+time it opens, `cairn web` at start and on page loads (at most every 30 s), and on a first run
+`cairn agent ls` runs it before it lists (`imported 3 conversations (claude 2 · codex 1)` on stderr;
+nothing with `--json`). These background imports do not take names from `~/.local/share/ai-sessions.tsv`
+(that is a recorded, undoable change): run `cairn agent import` once to apply those names. A
+conversation of no project shows on home under its repository (an
+*implicit* project, see the [UI guide](ui.md)); `cairn project ls` with no project file lists those
+repositories with the command that promotes each.
+
 `import` adopts the conversations a tool already has on disk (found through the adapter's
 `history.locator`). It creates records only, never touches project files, and is safe to run again: a
 native id already recorded (or removed with `rm`) is not imported again. Imported conversations are
