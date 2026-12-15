@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/doctor"
 	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/workspace"
@@ -174,5 +175,39 @@ func TestTmuxSyncEnvMacOS(t *testing.T) {
 	out := mustRun(t, "", "system", "tmux", "sync-env")
 	if fd.called("SetEnvironment WAYLAND_DISPLAY wayland-test") || len(fake.Calls) != 0 || !strings.Contains(out, "pbcopy") {
 		t.Fatalf("calls %v %v\n%s", fd.calls, fake.Calls, out)
+	}
+}
+
+// TestWatchNotifiesMacOS: on macOS the watcher shows notifications through
+// osascript (terminal-notifier is not installed here), the text as script
+// arguments.
+func TestWatchNotifiesMacOS(t *testing.T) {
+	dir := hostTestEnv(t)
+	tmp := t.TempDir()
+	bin := filepath.Join(tmp, "osascript")
+	log := bin + ".log"
+	script := "#!/bin/sh\nprintf '%s|' \"$@\" | tr '\\n' '~' >> '" + log + "'\necho >> '" + log + "'\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil { //nolint:gosec // test executable
+		t.Fatal(err)
+	}
+	oldLook, oldOS := notifyLookPath, notifyOS
+	t.Cleanup(func() { notifyLookPath, notifyOS = oldLook, oldOS })
+	notifyOS = "darwin"
+	var looked []string
+	notifyLookPath = func(name string) (string, error) {
+		looked = append(looked, name)
+		if name == "osascript" {
+			return bin, nil
+		}
+		return "", errors.New("not found")
+	}
+	putLive(t, testStore(dir), watchConv("A1", conv.StateWorking), true)
+	mustRun(t, "", "agent", "watch", "--once")
+	setState(t, dir, "A1", conv.StateDone)
+	out := mustRun(t, "", "agent", "watch", "--once")
+	calls := notifyCalls(t, log)
+	want := "-e|on run argv|-e|display notification (item 2 of argv) with title (item 1 of argv)|-e|end run|cairn: name A1 finished|demo~cairn agent open A1|"
+	if len(calls) != 1 || calls[0] != want || strings.Join(looked, " ") != "terminal-notifier osascript" {
+		t.Fatalf("calls %q looked %q\n%s", calls, looked, out)
 	}
 }

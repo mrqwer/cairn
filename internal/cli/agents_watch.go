@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -32,11 +33,13 @@ import (
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
-// Seams for tests: how notify-send is found and run. The cli tests' TestMain
-// makes it "not found", so no test sends a real notification.
+// Seams for tests: how notify-send (terminal-notifier or osascript on
+// macOS) is found and run. The cli tests' TestMain makes it "not found",
+// so no test sends a real notification.
 var (
 	notifyLookPath              = exec.LookPath
 	notifyRunner   execx.Runner = execx.OSRunner{}
+	notifyOS                    = runtime.GOOS
 )
 
 // Watch unit (opt-in), kept in its own inventory so the tmux service's
@@ -194,12 +197,12 @@ func (w *watcher) tick(ctx context.Context, now time.Time) error {
 	}
 	notices, held := notify.Decide(&l, cs, w.effectiveState, cfg, now)
 	if len(notices) > 0 {
-		bin, err := notifyLookPath("notify-send")
-		if err != nil || bin == "" {
-			w.note("bin", "notify-send is not installed (package libnotify); no desktop notifications are shown")
+		nf, err := notify.FindNotifier(notifyOS, notifyLookPath)
+		if err != nil {
+			w.note("bin", err.Error())
 		} else {
 			for _, n := range notices {
-				if err := notify.Send(ctx, notifyRunner, bin, n); err != nil {
+				if err := notify.Send(ctx, notifyRunner, nf, n); err != nil {
 					_, _ = fmt.Fprintln(w.out, "watch:", err)
 					continue
 				}
