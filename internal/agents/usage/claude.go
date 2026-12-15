@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/mrqwer/cairn/internal/keychain"
 )
 
 // ClaudeURL is the endpoint Claude Code's /usage asks.
@@ -36,6 +38,18 @@ type claudeCreds struct {
 func (f Fetcher) claude(ctx context.Context, t Target, a *Account) {
 	a.Email = claudeEmail(t)
 	b, err := ReadPrivate(filepath.Join(t.Dir, ".credentials.json"), maxCredentials, true)
+	if loggedOut(err) && f.goos() == "darwin" {
+		// Claude Code on macOS keeps the login in the Keychain.
+		switch kb, kerr := f.keychain(ctx, keychain.ClaudeService(envValue(t.Env, t.EnvVar))); {
+		case errors.Is(kerr, keychain.ErrNotFound):
+		case kerr != nil:
+			err = kerr
+		case len(kb) > maxCredentials:
+			err = fmt.Errorf("the Keychain item is larger than %d bytes", maxCredentials)
+		default:
+			b, err = kb, nil
+		}
+	}
 	if loggedOut(err) {
 		a.State, a.Note = StateLoggedOut, "not logged in — cairn account login "+t.Tool+" "+t.Name
 		return
@@ -98,6 +112,16 @@ func (f Fetcher) claude(ctx context.Context, t Target, a *Account) {
 		return
 	}
 	a.State, a.Windows = StateOK, ws
+}
+
+// envValue is the value of variable name in env ("" when unset).
+func envValue(env []string, name string) string {
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, name+"="); ok && name != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // netNote is a network failure in a line (a timeout says so; the error of

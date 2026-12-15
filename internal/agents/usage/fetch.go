@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/keychain"
 	"github.com/mrqwer/cairn/internal/ui"
 )
 
@@ -50,6 +53,32 @@ type Fetcher struct {
 	// LookPath finds a tool's program (default exec.LookPath).
 	LookPath func(string) (string, error)
 	Now      func() time.Time
+	// GOOS is the system (default runtime.GOOS): on darwin a claude login
+	// without a credentials file is read from the Keychain.
+	GOOS string
+	// Keychain returns the Keychain password of a service (default
+	// security find-generic-password, keychain.Find).
+	Keychain func(ctx context.Context, service string) ([]byte, error)
+}
+
+func (f Fetcher) goos() string {
+	if f.GOOS != "" {
+		return f.GOOS
+	}
+	return runtime.GOOS
+}
+
+func (f Fetcher) keychain(ctx context.Context, service string) ([]byte, error) {
+	if f.Keychain != nil {
+		return f.Keychain(ctx, service)
+	}
+	return defaultKeychain(ctx, service)
+}
+
+// defaultKeychain is the Keychain reader of a zero Fetcher (tests replace
+// it so none reads a real Keychain).
+var defaultKeychain = func(ctx context.Context, service string) ([]byte, error) {
+	return keychain.Find(ctx, execx.OSRunner{}, service)
 }
 
 func (f Fetcher) now() time.Time {

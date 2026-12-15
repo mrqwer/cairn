@@ -9,6 +9,7 @@
 package account
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -24,6 +26,8 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents/adapter"
 	agentsdoctor "github.com/mrqwer/cairn/internal/agents/doctor"
+	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/keychain"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -262,8 +266,26 @@ func Seed(a adapter.Adapter, home, dir string) error {
 // LoggedIn reports whether the login file exists in dir (never opened).
 func LoggedIn(a adapter.Adapter, dir string) bool {
 	_, err := os.Lstat(filepath.Join(dir, a.Account.LoggedIn))
+	if err != nil && goos == "darwin" && a.Name == "claude" {
+		// Claude Code on macOS keeps the login in the Keychain: the plain
+		// service for the base dir, else the one of CLAUDE_CONFIG_DIR=dir.
+		home, _ := os.UserHomeDir()
+		configDir := dir
+		if dir == Base(a, home) {
+			configDir = ""
+		}
+		return keychainHas(keychain.ClaudeService(configDir))
+	}
 	return err == nil
 }
+
+// The system and the Keychain lookup of LoggedIn (tests replace both).
+var (
+	goos        = runtime.GOOS
+	keychainHas = func(service string) bool {
+		return keychain.Has(context.Background(), execx.OSRunner{}, service)
+	}
+)
 
 // Remove deletes account dir dir, which must be a real directory below the
 // accounts root: links in it are unlinked, never followed, and private
