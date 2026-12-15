@@ -12,7 +12,8 @@ import (
 )
 
 // askyScript is a fake tool: in mode "approve" it shows a claude
-// permission prompt and records the first key it gets (single-key input);
+// permission prompt, records the first key it gets (single-key input) and
+// prints the call's output (the prompt leaves);
 // in mode "send" it shows claude's input box and records one typed line.
 const askyScript = `#!/bin/sh
 d=ASKY_DIR
@@ -27,6 +28,7 @@ else
   cat "$d/prompt.txt"
   : > "$d/shown"
   dd bs=1 count=1 of="$d/got.tmp" 2>/dev/null
+  printf '\n● Bash(rm -rf build)\n  ⎿ done\n'
 fi
 mv "$d/got.tmp" "$d/got"
 rm -f "$d/shown"

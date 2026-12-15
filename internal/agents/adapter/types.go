@@ -67,17 +67,26 @@ type Adapter struct {
 // keys press one numbered option, whose on-screen label must match
 // ApproveOption and never reads as such a choice (checked at load and on
 // every approve), and deny is Escape only.
+//
+// A prompt is read from the bottom of the pane up: blank and footer lines,
+// then the option block ("N. label" lines numbered 1, 2, ...), then the
+// question line (when QuestionRegex is set), then up to the nearest header
+// line (PromptRegex). The lines between the header and the question are
+// the command span. Each regex matches one whole line.
 type Approval struct {
-	// PromptRegex matches the permission prompt block in the pane's last
-	// lines (box borders already stripped); its fingerprint is the hash of
-	// the matched text.
+	// PromptRegex matches the header line a prompt starts with.
 	PromptRegex string `toml:"prompt_regex"`
-	// CommandRegex are tried in order on the matched block; the first
-	// with a match gives the command in its group "cmd".
-	CommandRegex []string `toml:"command_regex"`
+	// QuestionRegex matches the question line right above the options
+	// ("" when the tool has none).
+	QuestionRegex string `toml:"question_regex"`
+	// FooterRegex are the only lines allowed below the options.
+	FooterRegex []string `toml:"footer_regex"`
+	// Approve turns approve on; without it only show and deny work (a
+	// table not yet checked against the real tool).
+	Approve bool `toml:"approve"`
 	// ApproveKeys are one option digit, optionally followed by "Enter".
 	ApproveKeys []string `toml:"approve_keys"`
-	// ApproveOption matches the label of that option ("1. Yes").
+	// ApproveOption matches the label of that option ("Yes").
 	ApproveOption string `toml:"approve_option"`
 	// DenyKeys must be ["Escape"].
 	DenyKeys []string `toml:"deny_keys"`

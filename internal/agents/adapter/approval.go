@@ -6,9 +6,9 @@ import (
 )
 
 // alwaysAllow matches an option label that grants more than this one
-// call: "always allow", "don't ask again", "for this session", "allow all
-// edits", "auto-accept". cairn never presses such an option.
-var alwaysAllow = regexp.MustCompile(`(?i)always|don'?t ask|do not ask|never ask|ask again|this session|remember|all edits|for this project|auto-?accept|bypass|from now on`)
+// call: "always allow", "don't ask again", "for the session", "allow all
+// edits", "permanently", "every time". cairn never presses such an option.
+var alwaysAllow = regexp.MustCompile(`(?i)always|don'?t ask|do not ask|never ask|ask again|session|remember|all edits|for all|for this project|permanent|every ?time|auto-?accept|bypass|from now on|trust`)
 
 // AlwaysAllowLabel reports whether an option label reads as a standing
 // permission (more than this one call).
@@ -25,6 +25,10 @@ var alwaysLabels = []string{
 	"Yes, and remember",
 	"Yes, for this session",
 	"Allow all edits",
+	"Approve for session",
+	"Yes, permanently",
+	"Yes, for all files",
+	"Yes, every time",
 }
 
 // validateApproval checks the [approval] table: every regex compiles, the
@@ -36,7 +40,7 @@ func (a Adapter) validateApproval() []FieldError {
 	var errs []FieldError
 	add := func(f, m string) { errs = append(errs, FieldError{"approval." + f, m}) }
 	if !a.HasApproval() {
-		if len(ap.CommandRegex) > 0 || len(ap.ApproveKeys) > 0 || ap.ApproveOption != "" || len(ap.DenyKeys) > 0 || ap.InputPrompt != "" {
+		if ap.QuestionRegex != "" || len(ap.FooterRegex) > 0 || ap.Approve || len(ap.ApproveKeys) > 0 || ap.ApproveOption != "" || len(ap.DenyKeys) > 0 || ap.InputPrompt != "" {
 			add("prompt_regex", "required when [approval] is set")
 		}
 		return errs
@@ -49,10 +53,11 @@ func (a Adapter) validateApproval() []FieldError {
 		return r
 	}
 	compile("prompt_regex", ap.PromptRegex)
-	for i, re := range ap.CommandRegex {
-		if r := compile(fmt.Sprintf("command_regex[%d]", i), re); r != nil && r.SubexpIndex("cmd") < 0 {
-			add(fmt.Sprintf("command_regex[%d]", i), `needs a group named "cmd"`)
-		}
+	if ap.QuestionRegex != "" {
+		compile("question_regex", ap.QuestionRegex)
+	}
+	for i, re := range ap.FooterRegex {
+		compile(fmt.Sprintf("footer_regex[%d]", i), re)
 	}
 	if ap.InputPrompt != "" {
 		compile("input_prompt", ap.InputPrompt)
@@ -76,4 +81,12 @@ func (a Adapter) validateApproval() []FieldError {
 		add("deny_keys", fmt.Sprintf(`must be ["Escape"], got %q`, ap.DenyKeys))
 	}
 	return errs
+}
+
+// LineRegexp compiles re to match one whole line ("" never matches).
+func LineRegexp(re string) (*regexp.Regexp, error) {
+	if re == "" {
+		return regexp.MustCompile(`$.^`), nil
+	}
+	return regexp.Compile(`^(?:` + re + `)$`)
 }

@@ -113,27 +113,54 @@ func target(cmd *cobra.Command, ref string) (answerTarget, error) {
 	return answerTarget{e: e, c: c, a: a, pane: pane}, nil
 }
 
-// check is the state an approve or deny needs. A tool whose hooks
-// announce tool calls must be waiting for permission and the screen must
-// show the recorded call; for any other tool the screen is the only
-// source, and the conversation must be live.
-func (t answerTarget) check(fp string) (approval.Check, error) {
-	c := t.c
-	if t.a.HooksReport(agents.KindTool) {
-		if c.State != conv.StateWaiting || c.WaitingFor != conv.WaitingPermission {
+// hooked: the tool's hooks announce each call (claude), so an answer is
+// bound to the pending call; otherwise the screen is the only source and
+// an answer to a one-time nonce.
+func (t answerTarget) hooked() bool { return t.a.HooksReport(agents.KindTool) }
+
+// current re-reads the conversation's record.
+func (t answerTarget) current() (conv.Conversation, error) {
+	c, ok, err := t.e.store.Get(t.c.ID)
+	if err == nil && !ok {
+		err = fmt.Errorf("%w (the conversation is gone)", approval.ErrChanged)
+	}
+	return c, err
+}
+
+// checkOf is the check of an answer with token fp against record c. A
+// hooked tool must be waiting for permission on a recorded call, and the
+// token is bound to that call; any other tool must be running.
+func (t answerTarget) checkOf(c conv.Conversation, fp string) (approval.Check, error) {
+	if t.hooked() {
+		if c.State != conv.StateWaiting || c.WaitingFor != conv.WaitingPermission || c.PendingTool == nil {
 			return approval.Check{}, fmt.Errorf("%w (%s is not waiting for permission)", approval.ErrChanged, convTitle(c))
 		}
-		ch := approval.Check{FP: fp, NeedSummary: true}
-		if c.PendingTool != nil {
-			ch.Summary = c.PendingTool.Summary
-		}
-		return ch, nil
+		pt := c.PendingTool
+		call := pt.Identity()
+		return approval.Check{FP: fp, Call: call, Need: true,
+			Pending: approval.Call{Kind: pt.Kind, Summary: pt.Summary, Cut: pt.Cut, Cwd: c.Cwd},
+			Moved: func() bool {
+				r, err := t.current()
+				return err == nil && (r.State != conv.StateWaiting || r.PendingTool.Identity() != call)
+			}}, nil
 	}
 	switch c.State {
 	case conv.StateStarting, conv.StateWorking, conv.StateWaiting, conv.StateIdle:
-		return approval.Check{FP: fp}, nil
+		return approval.Check{FP: fp, Nonce: true}, nil
 	}
 	return approval.Check{}, fmt.Errorf("%w (%s is not running)", approval.ErrChanged, convTitle(c))
+}
+
+// load is the check of an answer with token fp, read when called (under
+// the guard's lock).
+func (t answerTarget) load(fp string) func() (approval.Check, error) {
+	return func() (approval.Check, error) {
+		c, err := t.current()
+		if err != nil {
+			return approval.Check{}, err
+		}
+		return t.checkOf(c, fp)
+	}
 }
 
 func (t answerTarget) guard() approval.Guard {
@@ -149,7 +176,7 @@ type pendingJSON struct {
 	Command string   `json:"command"`
 	Option  string   `json:"option"`
 	FP      string   `json:"fp"`
-	Approve []string `json:"approve"`
+	Approve []string `json:"approve,omitempty"`
 	Deny    []string `json:"deny"`
 }
 
@@ -163,6 +190,12 @@ func (t answerTarget) record(kind, summary string, ops map[string]any) error {
 		return fmt.Errorf("sent, but not recorded in history: %w", err)
 	}
 	return nil
+}
+
+// approveOff is the refusal of approve for a tool whose table does not
+// turn it on.
+func (t answerTarget) approveOff() error {
+	return fmt.Errorf("approve %s in its pane (not verified on real %s yet); cairn agent deny works", t.a.Name, t.a.Name)
 }
 
 // newAgentsAnswerCmd is "agent approve" and "agent deny".
@@ -190,62 +223,73 @@ func newAgentsAnswerCmd(deny bool) *cobra.Command {
 			if fp == "" {
 				return t.show(cmd, asJSON)
 			}
-			ch, err := t.check(fp)
-			if err != nil {
-				return refuse(cmd, err)
+			if !deny && !t.a.Approval.Approve {
+				return t.approveOff()
 			}
 			answer := approval.Approve
-			if deny {
-				answer = approval.Deny
-			}
-			p, err := answer(ctx, t.guard(), t.a.Approval, t.pane, ch)
-			if errors.Is(err, approval.ErrChanged) {
-				return refuse(cmd, err)
-			}
-			if err != nil {
-				return err
-			}
 			keys := t.a.Approval.ApproveKeys
 			if deny {
-				keys = t.a.Approval.DenyKeys
+				answer, keys = approval.Deny, t.a.Approval.DenyKeys
+			}
+			p, err := answer(ctx, t.guard(), t.a.Approval, t.pane, t.load(fp))
+			switch {
+			case errors.Is(err, approval.ErrChanged):
+				return refuse(cmd, err)
+			case errors.Is(err, approval.ErrNotConfirmed):
+				return fmt.Errorf("%s %s: %w", verb, view.Safe(convTitle(t.c)), err)
+			case err != nil:
+				return err
 			}
 			summary := fmt.Sprintf("%s %s in %s: %s", verb, t.a.Name, convTitle(t.c), p.Command)
-			if err := t.record(kind, summary, map[string]any{"conversation": t.c.ID, "fp": p.FP, "command": p.Command, "keys": keys}); err != nil {
+			if err := t.record(kind, summary, map[string]any{"conversation": t.c.ID, "fp": fp, "command": p.Command, "keys": keys}); err != nil {
 				return err
 			}
 			if asJSON {
-				return writeJSON(out, map[string]any{"id": t.c.ID, "fp": p.FP, "command": p.Command, "keys": keys})
+				return writeJSON(out, map[string]any{"id": t.c.ID, "fp": fp, "command": p.Command, "keys": keys})
 			}
-			_, _ = fmt.Fprintf(out, "%s %s in %s: %s\n", map[bool]string{false: "approved", true: "denied"}[deny], t.a.Name, view.Safe(convTitle(t.c)), view.Safe(p.Command))
+			_, _ = fmt.Fprintf(out, "%s %s in %s: %s\n", map[bool]string{false: "approved", true: "denied"}[deny], t.a.Name,
+				view.Safe(convTitle(t.c)), view.Safe(p.Command))
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&fp, "prompt", "", "fingerprint of the prompt being answered (from the command without --prompt)")
+	cmd.Flags().StringVar(&fp, "prompt", "", "the prompt being answered, as shown by the command without --prompt")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	return cmd
 }
 
-// show prints the prompt on screen, checked as an approve of it would be.
+// show prints the prompt on screen, checked as an answer to it would be,
+// and the --prompt that answers it: the token bound to the pending call,
+// or a fresh one-time nonce for a tool without hooks.
 func (t answerTarget) show(cmd *cobra.Command, asJSON bool) error {
-	s, err := t.pane.Capture(ctxOf(cmd))
+	ctx := ctxOf(cmd)
+	s, err := t.pane.Capture(ctx)
 	if err != nil {
 		return err
 	}
-	p, ok := approval.Find(t.a.Approval, s)
-	if !ok {
-		return refuse(cmd, fmt.Errorf("%w (no permission prompt on screen)", approval.ErrChanged))
-	}
-	ch, err := t.check(p.FP)
-	if err == nil {
-		_, err = approval.Verify(t.a.Approval, s, ch)
-	}
+	ch, err := t.checkOf(t.c, "")
 	if err != nil {
 		return refuse(cmd, err)
 	}
-	j := pendingJSON{ID: t.c.ID, Tool: t.a.Name, Command: p.Command, Option: p.Option, FP: p.FP,
-		Approve: []string{"cairn", "agent", "approve", t.c.ID, "--prompt", p.FP},
-		Deny:    []string{"cairn", "agent", "deny", t.c.ID, "--prompt", p.FP}}
-	if pt := t.c.PendingTool; pt != nil {
+	p, ok := approval.Find(t.a.Approval, s, ch.Call)
+	if !ok {
+		return refuse(cmd, fmt.Errorf("%w (no permission prompt on screen)", approval.ErrChanged))
+	}
+	ch.FP, ch.Nonce, ch.Approve = p.FP, false, t.a.Approval.Approve
+	if _, err := approval.Verify(t.a.Approval, s, ch); err != nil {
+		return refuse(cmd, err)
+	}
+	token := p.FP
+	if !t.hooked() {
+		if token, err = t.guard().Issue(ctx, p.FP); err != nil {
+			return err
+		}
+	}
+	j := pendingJSON{ID: t.c.ID, Tool: t.a.Name, Command: p.Command, Option: p.Option, FP: token,
+		Deny: []string{"cairn", "agent", "deny", t.c.ID, "--prompt", token}}
+	if t.a.Approval.Approve {
+		j.Approve = []string{"cairn", "agent", "approve", t.c.ID, "--prompt", token}
+	}
+	if pt := t.c.PendingTool; pt != nil && t.hooked() {
 		j.Call, j.Summary = pt.Tool, pt.Summary
 	}
 	out := cmd.OutOrStdout()
@@ -253,8 +297,12 @@ func (t answerTarget) show(cmd *cobra.Command, asJSON bool) error {
 		return writeJSON(out, j)
 	}
 	_, _ = fmt.Fprintf(out, "%s (%s) asks: %s\n", view.Safe(convTitle(t.c)), t.a.Name, view.Safe(p.Command))
-	_, _ = fmt.Fprintf(out, "approve presses: %s (%s)\n", strings.Join(t.a.Approval.ApproveKeys, " "), view.Safe(p.Option))
-	_, _ = fmt.Fprintf(out, "approve: %s\ndeny:    %s\n", strings.Join(j.Approve, " "), strings.Join(j.Deny, " "))
+	if j.Approve != nil {
+		_, _ = fmt.Fprintf(out, "yes presses %s (%s):\n  %s\n", strings.Join(t.a.Approval.ApproveKeys, " "), view.Safe(p.Option), strings.Join(j.Approve, " "))
+	} else {
+		_, _ = fmt.Fprintf(out, "yes: %v\n", t.approveOff())
+	}
+	_, _ = fmt.Fprintf(out, "no presses Escape:\n  %s\n", strings.Join(j.Deny, " "))
 	return nil
 }
 

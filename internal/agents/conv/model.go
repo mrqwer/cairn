@@ -93,11 +93,30 @@ const (
 
 // PendingTool is one announced tool call: the tool's name and a redacted
 // summary of at most 200 runes (the command of a shell call, the path of
-// an edit).
+// an edit, the URL of a fetch).
 type PendingTool struct {
-	Tool    string    `json:"tool"`
-	Summary string    `json:"summary,omitempty"`
-	At      time.Time `json:"at"`
+	// ID is the tool's own id of the call ("" when the hook gave none).
+	ID   string `json:"id,omitempty"`
+	Tool string `json:"tool"`
+	// Kind says how Summary is compared with the screen: command, path
+	// or url.
+	Kind    string `json:"kind,omitempty"`
+	Summary string `json:"summary,omitempty"`
+	// Cut: Summary is the start of a longer value.
+	Cut bool      `json:"cut,omitempty"`
+	At  time.Time `json:"at"`
+}
+
+// Identity names one announced call: the tool's id of it, else its time
+// and summary. An answer is bound to it.
+func (p *PendingTool) Identity() string {
+	if p == nil {
+		return ""
+	}
+	if p.ID != "" {
+		return "id:" + p.ID
+	}
+	return "at:" + p.At.UTC().Format(time.RFC3339Nano) + "|" + p.Summary
 }
 
 // Filter selects conversations; empty fields match everything. Archived

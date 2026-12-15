@@ -55,7 +55,9 @@ func TestApprovalNoAlwaysAllow(t *testing.T) {
 		"no option":          {strings.Replace(okApproval, "approve_option = '^Yes$'\n", "", 1), "approve_option"},
 		"deny digit":         {strings.Replace(okApproval, `["Escape"]`, `["2"]`, 1), "deny_keys"},
 		"bad regex":          {strings.Replace(okApproval, `'Allow\?'`, `'('`, 1), "prompt_regex"},
-		"cmd without group":  {okApproval + "command_regex = ['x']\n", `group named "cmd"`},
+		"old command_regex":  {okApproval + "command_regex = ['x']\n", "unknown key approval.command_regex"},
+		"bad footer":         {okApproval + "footer_regex = ['(']\n", "footer_regex[0]"},
+		"approve no regex":   {"approve = true\n", "prompt_regex"},
 		"keys without regex": {"approve_keys = [\"1\"]\n", "prompt_regex"},
 	} {
 		lerrs := loadUser(t, tc.body)
@@ -67,7 +69,8 @@ func TestApprovalNoAlwaysAllow(t *testing.T) {
 
 func TestAlwaysAllowLabel(t *testing.T) {
 	for _, l := range []string{"Yes, and don't ask again for rm commands", "Yes, allow all edits during this session (shift+tab)",
-		"Always allow", "Yes, and don't ask again for this command (a)"} {
+		"Always allow", "Yes, and don't ask again for this command (a)", "Approve for session", "Yes, permanently",
+		"Yes, for all files", "Yes, every time"} {
 		if !adapter.AlwaysAllowLabel(l) {
 			t.Errorf("%q not flagged", l)
 		}

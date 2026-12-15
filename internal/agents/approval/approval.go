@@ -1,9 +1,10 @@
 // Package approval reads a tool's permission prompt off its pane and
-// answers it (spec §8.1). Nothing is sent unless the pane shows, twice in a
-// row, exactly the prompt the user saw: the same fingerprint, the approve
-// option that grants this one call only, and (when the tool's hooks
-// recorded it) the same command. Every refusal is ErrChanged and sends
-// zero keys.
+// answers it (spec §8.1). Nothing is sent unless the pane shows exactly
+// the prompt the user saw, bound to the one pending call it was shown
+// for: the same fingerprint, a prompt anchored at the bottom with nothing
+// option- or question-like inside its command, the approve option that
+// grants this one call only, and (when the tool's hooks recorded it) the
+// same command. Every refusal is ErrChanged and sends zero keys.
 package approval
 
 import (
@@ -12,7 +13,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -24,9 +27,11 @@ import (
 // visible screen (capture-pane -p -J -S -40).
 const CaptureStart = -40
 
-// tailLines bounds how far above the last non-empty line a prompt may end
-// (and the input line may sit): a prompt scrolled further up is history,
-// not a question waiting now.
+// maxSpan bounds how far above the question the header may be.
+const maxSpan = 40
+
+// tailLines bounds how many lines at the bottom the input line is looked
+// for in (agent send).
 const tailLines = 6
 
 // ErrChanged: the pane no longer shows what was approved; nothing was
@@ -35,27 +40,34 @@ var ErrChanged = errors.New("prompt changed — open it")
 
 // Prompt is a permission prompt found on a pane.
 type Prompt struct {
-	// Block is the matched prompt, normalized (see Normalize).
+	// Block is the matched prompt, header to last option, normalized.
 	Block string `json:"-"`
-	// Command is the command or path the prompt asks about ("" when no
-	// command_regex matched), redacted, its lines joined with " · ".
+	// Command is the command span (the lines between header and
+	// question), redacted, joined with " · ".
 	Command string `json:"command"`
-	// FP is the fingerprint of Block, passed back as --prompt.
+	// FP is the token of Block bound to the pending call (see Token).
 	FP string `json:"fp"`
 	// Option is the label of the option the approve keys press.
 	Option string `json:"option"`
-	raw    string // Command as on screen, for SummaryMatches
+	// Refuse, when set, is why this prompt can be shown but never answered
+	// (an option- or question-like line inside its command).
+	Refuse string   `json:"refuse,omitempty"`
+	span   []string // the command span as on screen
 }
 
 // Normalize makes a capture comparable: each line loses trailing and
 // leading blanks and box borders (│ ┃), so a boxed and an unboxed prompt
 // read the same and a resize that only moves borders keeps the
-// fingerprint. Trailing empty lines are dropped.
+// fingerprint; a line of box edges or rules only becomes empty. Trailing
+// empty lines are dropped.
 func Normalize(capture string) string {
 	lines := strings.Split(strings.ReplaceAll(capture, "\r", ""), "\n")
 	for i, l := range lines {
 		l = strings.TrimSpace(l)
 		l = strings.TrimSpace(strings.TrimRight(strings.TrimLeft(l, "│┃"), "│┃"))
+		if strings.Trim(l, "─━═╭╮╰╯┌┐└┘╔╗╚╝ ") == "" {
+			l = ""
+		}
 		lines[i] = l
 	}
 	for len(lines) > 0 && lines[len(lines)-1] == "" {
@@ -64,161 +76,235 @@ func Normalize(capture string) string {
 	return strings.Join(lines, "\n")
 }
 
-// Fingerprint is the hash of a normalized prompt block.
-func Fingerprint(block string) string {
-	h := sha256.Sum256([]byte(block))
+// Token is the fingerprint of a prompt block bound to call (the pending
+// call's identity; "" for a tool without one): the same text shown for
+// another call gives another token.
+func Token(block, call string) string {
+	h := sha256.Sum256([]byte(block + "\x00" + call))
 	return hex.EncodeToString(h[:8])
 }
 
-// nonEmptyAfter counts the non-empty lines of s after byte offset end.
-func nonEmptyAfter(s string, end int) int {
-	n := 0
-	for _, l := range strings.Split(s[end:], "\n")[1:] {
-		if l != "" {
-			n++
-		}
-	}
-	return n
+// optionRe is a numbered option line, optionally with a cursor mark.
+var optionRe = regexp.MustCompile(`^(?:[❯›>▶]\s*)?([0-9]+)[.)]\s+(.*)$`)
+
+// questionLike is a line that reads as a prompt question; none may sit
+// inside a command span.
+var questionLike = regexp.MustCompile(`(?i)^(?:do you want|would you like|allow |proceed\?)`)
+
+// lineRes are the adapter's line regexes, compiled.
+type lineRes struct {
+	header, question *regexp.Regexp
+	footer           []*regexp.Regexp
 }
 
-// Find returns the last permission prompt of the capture, if it ends in
-// the capture's last lines.
-func Find(ap adapter.Approval, capture string) (Prompt, bool) {
+func compile(ap adapter.Approval) (lineRes, error) {
+	var r lineRes
+	var err error
+	if r.header, err = adapter.LineRegexp(ap.PromptRegex); err != nil {
+		return r, err
+	}
+	if r.question, err = adapter.LineRegexp(ap.QuestionRegex); err != nil {
+		return r, err
+	}
+	for _, f := range ap.FooterRegex {
+		re, err := adapter.LineRegexp(f)
+		if err != nil {
+			return r, err
+		}
+		r.footer = append(r.footer, re)
+	}
+	return r, nil
+}
+
+func (r lineRes) isFooter(l string) bool {
+	for _, f := range r.footer {
+		if f.MatchString(l) {
+			return true
+		}
+	}
+	return false
+}
+
+// Find reads the permission prompt at the bottom of the capture, from the
+// bottom up: blank and footer lines only, then the option block (lines
+// "N. label" numbered 1, 2, … without gaps, at least two), then the
+// question line (when the adapter has one), then up to the nearest header
+// line. Anything else at the bottom means no prompt. The prompt's token
+// is bound to call.
+func Find(ap adapter.Approval, capture, call string) (Prompt, bool) {
 	if ap.PromptRegex == "" {
 		return Prompt{}, false
 	}
-	re, err := regexp.Compile(ap.PromptRegex)
+	r, err := compile(ap)
 	if err != nil {
 		return Prompt{}, false
 	}
-	s := Normalize(capture)
-	locs := re.FindAllStringIndex(s, -1)
-	if len(locs) == 0 {
+	L := strings.Split(Normalize(capture), "\n")
+	i := len(L) - 1
+	for i >= 0 && (L[i] == "" || r.isFooter(L[i])) {
+		i--
+	}
+	last := i
+	for i >= 0 && optionRe.MatchString(L[i]) {
+		i--
+	}
+	first := i + 1
+	if last-first < 1 {
 		return Prompt{}, false
 	}
-	loc := locs[len(locs)-1]
-	end := loc[1]
-	if end > loc[0] && s[end-1] == '\n' {
-		end--
-	}
-	if nonEmptyAfter(s, end) > tailLines {
-		return Prompt{}, false
-	}
-	block := strings.TrimRight(s[loc[0]:end], "\n")
-	p := Prompt{Block: block, FP: Fingerprint(block)}
-	for _, cr := range ap.CommandRegex {
-		r, err := regexp.Compile(cr)
-		if err != nil {
-			continue
+	labels := map[string]string{}
+	for n, l := range L[first : last+1] {
+		m := optionRe.FindStringSubmatch(l)
+		if m[1] != strconv.Itoa(n+1) {
+			return Prompt{}, false
 		}
-		if m := r.FindStringSubmatch(block); m != nil {
-			p.raw = strings.TrimSpace(m[r.SubexpIndex("cmd")])
-			p.Command = index.Redact(oneLine(p.raw))
+		labels[m[1]] = strings.TrimSpace(m[2])
+	}
+	for i >= 0 && L[i] == "" {
+		i--
+	}
+	end := i + 1 // the span ends before the question (or the options)
+	if ap.QuestionRegex != "" {
+		if i < 0 || !r.question.MatchString(L[i]) {
+			return Prompt{}, false
+		}
+		end = i
+		i--
+	}
+	h := -1
+	for k := i; k >= 0 && k >= end-maxSpan; k-- {
+		if r.header.MatchString(L[k]) {
+			h = k
 			break
 		}
 	}
+	if h < 0 {
+		return Prompt{}, false
+	}
+	span := L[h+1 : end]
+	for len(span) > 0 && span[0] == "" {
+		span = span[1:]
+	}
+	for len(span) > 0 && span[len(span)-1] == "" {
+		span = span[:len(span)-1]
+	}
+	block := strings.Join(L[h:last+1], "\n")
+	p := Prompt{Block: block, FP: Token(block, call), span: span, Command: index.Redact(oneLine(span))}
 	if len(ap.ApproveKeys) > 0 {
-		p.Option, _ = OptionLabel(block, ap.ApproveKeys[0])
+		p.Option = labels[ap.ApproveKeys[0]]
+	}
+	for _, l := range span {
+		if optionRe.MatchString(l) || r.question.MatchString(l) || r.header.MatchString(l) || questionLike.MatchString(l) {
+			p.Refuse = "the command holds a line that looks like a prompt question or option"
+			break
+		}
 	}
 	return p, true
 }
 
-// oneLine joins the non-empty lines of s with " · " (a wrapped command and
-// its description, shown on one line).
-func oneLine(s string) string {
+// oneLine joins the non-empty lines of span with " · ".
+func oneLine(span []string) string {
 	var out []string
-	for _, l := range strings.Split(s, "\n") {
-		if l = strings.TrimSpace(l); l != "" {
+	for _, l := range span {
+		if l != "" {
 			out = append(out, l)
 		}
 	}
 	return strings.Join(out, " · ")
 }
 
-// OptionLabel is the label of numbered option digit in a prompt block
-// (the line "N. label", with or without a cursor mark before it).
-func OptionLabel(block, digit string) (string, bool) {
-	re := regexp.MustCompile(`(?m)^(?:[❯›>▶]\s*)?` + regexp.QuoteMeta(digit) + `\.\s+(.*)$`)
-	m := re.FindStringSubmatch(block)
-	if m == nil {
-		return "", false
-	}
-	return strings.TrimSpace(m[1]), true
-}
-
-// squash drops all white space: a command wrapped over lines on screen
-// compares equal to the one the hook recorded.
-func squash(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) {
-			return -1
+// spells reports whether the first lines of span, each redacted, spell s
+// exactly; each boundary between two screen lines stands for nothing (a
+// wrap inside a word), one space (a wrap at a space) or a newline of s.
+// White space inside a line is compared as is, and s must end exactly at
+// the end of a line; the lines after it are the call's description.
+func spells(span []string, s string) bool {
+	var match func(li int, s string) bool
+	match = func(li int, s string) bool {
+		if li >= len(span) {
+			return false
 		}
-		return r
-	}, s)
-}
-
-// SummaryMatches reports whether the command read off the screen is the
-// one the hook recorded (summary, redacted, at most 200 runes, ending in
-// "…" when cut). The screen text may hold more lines after the command (a
-// description): the summary must equal its first k lines for some k,
-// white space ignored, so a longer command on screen never matches a
-// shorter recorded one. A screen showing only a file name matches a
-// recorded path ending in it.
-func SummaryMatches(screen, summary string) bool {
-	summary = strings.TrimSpace(summary)
-	if summary == "" || strings.TrimSpace(screen) == "" {
-		return false
-	}
-	cut := strings.HasSuffix(summary, "…")
-	want := squash(strings.TrimSuffix(summary, "…"))
-	if want == "" {
-		return false
-	}
-	var acc strings.Builder
-	for _, l := range strings.Split(screen, "\n") {
-		if strings.TrimSpace(l) == "" {
-			continue
+		l := index.Redact(span[li])
+		if !strings.HasPrefix(s, l) {
+			return false
 		}
-		if acc.Len() > 0 {
-			acc.WriteString(" ")
-		}
-		acc.WriteString(l)
-		got := squash(index.Redact(acc.String()))
-		if got == want || (cut && strings.HasPrefix(got, want)) {
+		rest := s[len(l):]
+		if rest == "" {
 			return true
 		}
-		if len(got) > len(want)+len("…") && !cut {
-			break
+		if (rest[0] == ' ' || rest[0] == '\n') && match(li+1, rest[1:]) {
+			return true
 		}
+		return l != "" && match(li+1, rest)
 	}
-	one := strings.TrimSpace(screen)
-	if !strings.ContainsAny(one, " \t\n") && strings.HasSuffix(summary, "/"+one) {
-		return true
+	return s != "" && match(0, s)
+}
+
+// Call is the pending call a prompt must be about (from the tool's hook).
+type Call struct {
+	Kind, Summary string
+	Cut           bool
+	// Cwd resolves a relative path shown on screen.
+	Cwd string
+}
+
+// Matches reports whether the prompt's command span shows the call: a
+// command must be spelled exactly by the span's first lines (spells); a
+// path or a URL must be the span's first line exactly (a relative path is
+// joined to the conversation's directory). A cut summary never matches.
+func (p Prompt) Matches(c Call) bool {
+	if c.Cut || strings.TrimSpace(c.Summary) == "" || len(p.span) == 0 {
+		return false
+	}
+	switch c.Kind {
+	case "command":
+		return spells(p.span, c.Summary)
+	case "path":
+		got := p.span[0]
+		if !filepath.IsAbs(got) && c.Cwd != "" {
+			got = filepath.Join(c.Cwd, got)
+		}
+		return index.Redact(got) == c.Summary
+	case "url":
+		return index.Redact(p.span[0]) == c.Summary
 	}
 	return false
 }
 
 // Check is what the user saw and the record says.
 type Check struct {
-	// FP is the fingerprint the user approved (--prompt).
+	// FP is the token the user approved (--prompt).
 	FP string
-	// Summary is the command the tool's hook recorded; NeedSummary makes
-	// it required (a tool whose hooks report tool calls).
-	Summary     string
-	NeedSummary bool
+	// Call binds the token to one pending call (its identity); "" for a
+	// tool without hooks, whose token is a one-time nonce (Nonce).
+	Call  string
+	Nonce bool
+	// Need makes the pending call's command required on screen.
+	Pending Call
+	Need    bool
+	// Approve: the approve option's label is checked too (set by Approve).
+	Approve bool
+	// Moved, when set, reports that the record no longer shows the call
+	// pending (the tool took the answer).
+	Moved func() bool
 }
 
-// Verify checks one capture against c, for approve and deny.
+// Verify checks one capture against c (c.FP being the screen token, a
+// nonce already resolved).
 func Verify(ap adapter.Approval, capture string, c Check) (Prompt, error) {
-	p, ok := Find(ap, capture)
+	p, ok := Find(ap, capture, c.Call)
 	switch {
 	case !ok:
 		return Prompt{}, fmt.Errorf("%w (no permission prompt on screen)", ErrChanged)
+	case p.Refuse != "":
+		return p, fmt.Errorf("%w (%s)", ErrChanged, p.Refuse)
 	case c.FP == "" || p.FP != c.FP:
 		return p, fmt.Errorf("%w (the prompt on screen is not the one approved)", ErrChanged)
-	case !onceOption(ap, p.Option):
+	case c.Approve && !onceOption(ap, p.Option):
 		return p, fmt.Errorf("%w (the option the approve keys press is not a one-time yes)", ErrChanged)
-	case c.NeedSummary && !SummaryMatches(p.raw, c.Summary):
+	case c.Need && c.Pending.Cut:
+		return p, fmt.Errorf("%w (the command is longer than the 200 characters cairn keeps)", ErrChanged)
+	case c.Need && !p.Matches(c.Pending):
 		return p, fmt.Errorf("%w (the command on screen is not the one the tool asked about)", ErrChanged)
 	}
 	return p, nil
@@ -242,36 +328,26 @@ type Pane interface {
 	Line(ctx context.Context, text string) error
 }
 
-// stable captures twice and verifies both with check; the second capture
-// must give the same fingerprint, so a screen mid-redraw sends nothing.
-func stable(ctx context.Context, pane Pane, check func(string) (Prompt, error)) (Prompt, error) {
-	var first Prompt
-	for i := 0; i < 2; i++ {
-		s, err := pane.Capture(ctx)
-		if err != nil {
-			return Prompt{}, err
-		}
-		p, err := check(s)
-		if err != nil {
-			return p, err
-		}
-		if i == 1 && p.FP != first.FP {
-			return p, fmt.Errorf("%w (the screen is changing)", ErrChanged)
-		}
-		first = p
+// ErrApproveOff: the adapter does not turn approve on.
+var ErrApproveOff = errors.New("approve is off for this tool")
+
+// Approve presses the approve keys under g (see Guard.answer); load gives
+// the check, read under the conversation's lock.
+func Approve(ctx context.Context, g Guard, ap adapter.Approval, pane Pane, load func() (Check, error)) (Prompt, error) {
+	if !ap.Approve {
+		return Prompt{}, ErrApproveOff
 	}
-	return first, nil
+	return g.answer(ctx, ap, pane, func() (Check, error) {
+		c, err := load()
+		c.Approve = true
+		return c, err
+	}, ap.ApproveKeys)
 }
 
-// Approve presses the approve keys when the pane passes Verify twice,
-// under g (one answer per conversation at a time; see Guard).
-func Approve(ctx context.Context, g Guard, ap adapter.Approval, pane Pane, c Check) (Prompt, error) {
-	return g.answer(ctx, ap, pane, c, ap.ApproveKeys)
-}
-
-// Deny presses the deny keys (Escape) under the same checks as Approve.
-func Deny(ctx context.Context, g Guard, ap adapter.Approval, pane Pane, c Check) (Prompt, error) {
-	return g.answer(ctx, ap, pane, c, ap.DenyKeys)
+// Deny presses the deny keys (Escape) under the same checks as Approve,
+// bar the approve option.
+func Deny(ctx context.Context, g Guard, ap adapter.Approval, pane Pane, load func() (Check, error)) (Prompt, error) {
+	return g.answer(ctx, ap, pane, load, ap.DenyKeys)
 }
 
 // menuLine is a selected option of any numbered menu: text typed into a
@@ -300,7 +376,7 @@ func InputReady(ap adapter.Approval, capture string) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := Find(ap, capture); ok {
+	if _, ok := Find(ap, capture, ""); ok {
 		return fmt.Errorf("%w (a permission prompt is on screen)", ErrChanged)
 	}
 	t := tail(Normalize(capture), tailLines+2)
@@ -332,8 +408,8 @@ func CheckLine(text string) error {
 	return nil
 }
 
-// Send types text and Enter when the pane passes InputReady twice, under
-// g's lock.
+// Send types text and Enter when the pane passes InputReady, under g's
+// lock.
 func Send(ctx context.Context, g Guard, ap adapter.Approval, pane Pane, text string) error {
 	if err := CheckLine(text); err != nil {
 		return err
@@ -343,9 +419,11 @@ func Send(ctx context.Context, g Guard, ap adapter.Approval, pane Pane, text str
 		return err
 	}
 	defer release()
-	if _, err := stable(ctx, pane, func(s string) (Prompt, error) {
-		return Prompt{FP: Fingerprint(tail(Normalize(s), tailLines+2))}, InputReady(ap, s)
-	}); err != nil {
+	s, err := pane.Capture(ctx)
+	if err != nil {
+		return err
+	}
+	if err := InputReady(ap, s); err != nil {
 		return err
 	}
 	return pane.Line(ctx, text)

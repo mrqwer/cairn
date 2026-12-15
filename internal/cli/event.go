@@ -62,7 +62,11 @@ func newEventCmd() *cobra.Command {
 					ev.WaitingFor = conv.WaitingPermission
 				}
 			case agents.KindTool:
-				ev.Tool, ev.Summary = hooks.CleanReason(in.ToolName), hooks.ToolSummary(in.ToolName, in.ToolInput)
+				call := hooks.ToolSummary(in.ToolName, in.ToolInput)
+				ev.Tool, ev.ToolKind, ev.Summary, ev.Cut = hooks.CleanReason(in.ToolName), call.Kind, call.Summary, call.Cut
+				if agents.ValidNativeID(in.ToolUseID) {
+					ev.CallID = in.ToolUseID
+				}
 			}
 			s := agentStore(dirs)
 			if _, err := hooks.Post(s, ev, eventLockWait); err != nil {
@@ -96,6 +100,7 @@ type hookInput struct {
 	NotificationType string         `json:"notification_type"`
 	ToolName         string         `json:"tool_name"`
 	ToolInput        map[string]any `json:"tool_input"`
+	ToolUseID        string         `json:"tool_use_id"`
 }
 
 // readHookInput reads a hook's JSON input, bounded in size and time;

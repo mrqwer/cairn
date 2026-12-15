@@ -116,13 +116,18 @@ Details: guide/agents.md, Accounts.
 
 ## `cairn agent approve` / `cairn agent deny`
 
-`cairn agent approve <id>` shows the permission prompt on the conversation's pane, its
-fingerprint and the exact commands that answer it (`--json` for UIs). `cairn agent approve
-<id> --prompt <fp>` presses the tool's one-time yes (claude and codex: `1`); `deny` presses
-Escape. Either sends keys only when the pane, captured twice, still shows exactly that
-prompt, its option 1 reads as a one-time yes, and (claude) the command matches the one its
-hook recorded; otherwise it exits 3 with "prompt changed — open it" and sends nothing. The
-answer is a history event that cannot be undone. Details: guide/agents.md, Approvals.
+`cairn agent approve <id>` shows the permission prompt on the conversation's pane and the
+exact commands that answer it, each with a `--prompt` token bound to that one prompt
+(`--json` for UIs). `cairn agent approve <id> --prompt <token>` presses the tool's one-time
+yes (claude: `1`); `deny` presses Escape. Either sends keys only when the pane still shows
+exactly that prompt for the same pending call, its option 1 reads as a one-time yes, and
+(claude) the command on screen is spelled exactly by the one its hook recorded; otherwise it
+exits 3 with "prompt changed — open it" and sends nothing. A token answers once: a second
+click, a stale page or a retry never answers the next prompt, even an identical one. If the
+prompt is still showing 2 s after the keys, the command fails ("the keys were sent, but the
+prompt is still showing — open it") and records nothing. codex: approve is off (show and
+deny only) until its screens are checked against a real codex. The answer is a history event
+that cannot be undone. Details: guide/agents.md, Approvals.
 
 ## `cairn agent send`
 

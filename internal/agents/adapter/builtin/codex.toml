@@ -62,16 +62,15 @@ flag = "-c"
 key = "notify"
 kind = "idle"
 
-# How cairn agent approve|deny|send read the pane (spec §8.1). codex has
-# no per-call hook, so the prompt on screen is the only source: approve
-# presses option 1 only when it reads as a one-time yes; deny presses
-# Escape. Not verified against a real codex yet (no test runs codex): a
-# screen that does not match is refused and nothing is sent.
+# How cairn agent approve|deny|send read the pane (spec §8.1), as for
+# claude. codex has no per-call hook, so the screen is the only source;
+# the table is not verified against a real codex yet, so approve is off
+# (show and deny only; set approve = true in a user copy to turn it on).
 [approval]
-prompt_regex = '(?m)^(?:Would you like to run the following command\?|Would you like to make the following edits\?|Allow command\?)\n(?:[^\n]*\n){0,30}?(?:› ?)?1\. [^\n]*\n(?:(?:› ?)?[2-9]\. [^\n]*(?:\n|$)){1,4}'
-command_regex = ['(?m)^\$ (?P<cmd>[^\n]+)$']
+prompt_regex = 'Would you like to run the following command\?|Would you like to make the following edits\?|Allow command\?'
+footer_regex = ['Press enter to confirm or esc to cancel']
 approve_keys = ["1"]
-approve_option = '^Yes, proceed'
+approve_option = '^Yes, proceed(?: \(y\))?$'
 deny_keys = ["Escape"]
 input_prompt = '(?m)^[▌›](?: [^\n]*)?$'
 

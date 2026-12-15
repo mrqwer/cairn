@@ -244,17 +244,19 @@ func TestToolSummaryAndPermission(t *testing.T) {
 	for _, tc := range []struct {
 		tool  string
 		input map[string]any
-		want  string
+		want  hooks.Call
 	}{
-		{"Bash", map[string]any{"command": "rm -rf build\n  && ls", "description": "x"}, "rm -rf build && ls"},
-		{"Edit", map[string]any{"file_path": "/src/a.go"}, "/src/a.go"},
-		{"WebFetch", map[string]any{"url": "https://example.com"}, "https://example.com"},
-		{"Task", map[string]any{"prompt": "do it"}, ""},
-		{"Bash", map[string]any{"command": 3}, ""},
-		{"Bash", map[string]any{"command": strings.Repeat("a", 300)}, strings.Repeat("a", 199) + "…"},
+		// White space is kept exactly (approve compares it); a tab, being
+		// a control character, becomes a space.
+		{"Bash", map[string]any{"command": "rm -rf build\n  &&  ls\t-l", "description": "x"}, hooks.Call{Summary: "rm -rf build\n  &&  ls -l", Kind: hooks.SummaryCommand}},
+		{"Edit", map[string]any{"file_path": "/src/a.go"}, hooks.Call{Summary: "/src/a.go", Kind: hooks.SummaryPath}},
+		{"WebFetch", map[string]any{"url": "https://example.com"}, hooks.Call{Summary: "https://example.com", Kind: hooks.SummaryURL}},
+		{"Task", map[string]any{"prompt": "do it"}, hooks.Call{}},
+		{"Bash", map[string]any{"command": 3}, hooks.Call{}},
+		{"Bash", map[string]any{"command": strings.Repeat("a", 300)}, hooks.Call{Summary: strings.Repeat("a", 199) + "…", Kind: hooks.SummaryCommand, Cut: true}},
 	} {
 		if got := hooks.ToolSummary(tc.tool, tc.input); got != tc.want {
-			t.Errorf("%s %v: %q", tc.tool, tc.input, got)
+			t.Errorf("%s %v: %+v", tc.tool, tc.input, got)
 		}
 	}
 	if !hooks.Permission("permission_prompt", "") || hooks.Permission("idle_prompt", "needs permission") ||

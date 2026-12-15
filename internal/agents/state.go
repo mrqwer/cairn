@@ -19,9 +19,13 @@ type Event struct {
 	NativeID     string    `json:"native_id,omitempty"`
 	// WaitingFor is what a waiting event waits for (conv.WaitingFor).
 	WaitingFor string `json:"waiting_for,omitempty"`
-	// Tool and Summary describe the call of a tool event.
-	Tool    string `json:"tool,omitempty"`
-	Summary string `json:"summary,omitempty"`
+	// Tool, CallID, ToolKind, Summary and Cut describe the call of a
+	// tool event (conv.PendingTool).
+	Tool     string `json:"tool,omitempty"`
+	CallID   string `json:"call_id,omitempty"`
+	ToolKind string `json:"tool_kind,omitempty"`
+	Summary  string `json:"summary,omitempty"`
+	Cut      bool   `json:"cut,omitempty"`
 }
 
 // MaxIgnoredEvents caps IgnoredEvents ("at least this many"), so a tool
@@ -92,7 +96,7 @@ func Fold(c conv.Conversation, ev Event) conv.Conversation {
 	}
 	var pending *conv.PendingTool
 	if ev.Kind == KindTool {
-		pending = &conv.PendingTool{Tool: ev.Tool, Summary: ev.Summary, At: ev.TS}
+		pending = &conv.PendingTool{ID: ev.CallID, Tool: ev.Tool, Kind: ev.ToolKind, Summary: ev.Summary, Cut: ev.Cut, At: ev.TS}
 		ev.Kind = conv.StateWorking
 	}
 	from := c.State
