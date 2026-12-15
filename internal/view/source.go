@@ -51,6 +51,9 @@ type Source interface {
 	// convID's transcript as one string ("" without one): a preview
 	// rereads the transcript only when it changed.
 	TranscriptStamp(ctx context.Context, convID string) (string, error)
+	// MarkSeen records that the user saw conversation convID now (its
+	// preview was shown): the read mark of Needs you (seen.go).
+	MarkSeen(ctx context.Context, convID string) error
 	// ChangedFiles are the files task t changed (task finish --dry-run's
 	// changed_files), read with git that takes no optional lock.
 	ChangedFiles(ctx context.Context, t task.Task) ([]string, error)
@@ -114,6 +117,8 @@ type TasksData struct {
 	// Roots are the implicit project roots of the conversations with a
 	// working directory (ImplicitRoots), by conversation id.
 	Roots map[string]string
+	// Seen are the read marks (seen.go), by conversation id.
+	Seen map[string]time.Time
 }
 
 // ErrTmuxUnavailable wraps a tmux client that could not be made (tmux is
@@ -221,6 +226,7 @@ func (s realSource) Tasks(ctx context.Context) (TasksData, error) {
 	}
 	d.Titles = ConvTitles(s.e, cs)
 	d.Roots = ImplicitRoots(s.e.Root, s.e.Dirs.Home, cs)
+	d.Seen = ReadSeen(s.e.Root, s.e.Dirs)
 	_, snap, err := s.snapshot(ctx)
 	if cancelled(err) {
 		return TasksData{}, err
@@ -290,6 +296,10 @@ func (s realSource) Transcript(_ context.Context, convID string, n int) (TailJSO
 		return TailJSON{}, err
 	}
 	return TranscriptTail(s.e, a, c, n)
+}
+
+func (s realSource) MarkSeen(_ context.Context, convID string) error {
+	return MarkSeen(s.e.Root, s.e.Dirs, convID, s.Now())
 }
 
 func (s realSource) TranscriptStamp(_ context.Context, convID string) (string, error) {

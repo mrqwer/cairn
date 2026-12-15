@@ -76,6 +76,15 @@ type tickMsg struct{ changed []view.ScreenID }
 // jobMsg is a job's line or end, from the runner's subscription.
 type jobMsg struct{ ev run.JobEvent }
 
+// promptMsg is the permission prompt an approve or deny read.
+type promptMsg struct {
+	seq  int
+	act  view.Action
+	out  []byte
+	code int
+	err  error
+}
+
 // choicesMsg is the new-task form's project choices.
 type choicesMsg struct {
 	ids []string
@@ -304,6 +313,12 @@ func (a *app) apply(eff Effect) error {
 	if eff.Choices {
 		a.loadChoices()
 	}
+	if eff.Prompt != nil && a.r != nil {
+		a.readPrompt(eff.PromptSeq, *eff.Prompt)
+	}
+	if eff.Seen != "" {
+		go a.m.MarkSeen(a.ctx, eff.Seen)
+	}
 	if eff.Cancel && a.r != nil {
 		_ = a.r.Cancel() // no job any more: it already ended
 	}
@@ -423,6 +438,8 @@ func (a *app) handle(msg any) error {
 		}
 	case choicesMsg:
 		a.m.SetProjects(msg.ids, msg.err)
+	case promptMsg:
+		a.m.SetPrompt(msg.seq, msg.act, msg.out, msg.code, msg.err)
 	case loadMsg:
 		a.loaded(msg)
 	case tailAskMsg:
@@ -604,6 +621,20 @@ func (a *app) follow(sub <-chan run.JobEvent) {
 	for ev := range sub {
 		a.send(jobMsg{ev: ev})
 	}
+}
+
+// readPrompt reads the prompt act answers (its Preview) off the loop.
+func (a *app) readPrompt(seq int, act view.Action) {
+	go func() {
+		msg := promptMsg{seq: seq, act: act}
+		defer func() {
+			if r := recover(); r != nil {
+				msg.err = fmt.Errorf("reading the prompt failed: %v", r)
+			}
+			a.send(msg)
+		}()
+		msg.out, msg.code, msg.err = a.r.Output(a.ctx, act.Preview, 64<<10, 15*time.Second)
+	}()
 }
 
 // loadChoices reads the new-task form's projects off the loop.
