@@ -19,9 +19,10 @@ import (
 func newAgentsSetCmd() *cobra.Command {
 	var prof, model string
 	var revs []string
+	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "set <id|name> [--profile P] [--model M]",
-		Short: "Set a conversation's profile or model (applies on its next resume; undoable)",
+		Short: "Set a conversation's profile or model (from its next resume; undoable)",
 		Example: "  cairn agent set 01J9 --profile careful\n" +
 			"  cairn agent set \"fix login\" --model opus\n" +
 			"  cairn agent set 01J9 --model ''   # back to the profile's model",
@@ -75,21 +76,6 @@ func newAgentsSetCmd() *cobra.Command {
 					return err
 				}
 			}
-			if setProf {
-				// The record's profile made explicit first (no change in
-				// meaning, not recorded): an undo then goes back to it even
-				// after a later record write copied the new one there.
-				old := c.Profile
-				if err := e.store.UpdateCurated(c.ID, func(cu *conv.Curated) bool {
-					if cu.Profile != nil {
-						return false
-					}
-					cu.Profile = &old
-					return true
-				}); err != nil {
-					return err
-				}
-			}
 			ed, err := e.curatedEdit(c.ID, func(cu *conv.Curated) {
 				if setProf {
 					cu.Profile = &prof
@@ -109,16 +95,29 @@ func newAgentsSetCmd() *cobra.Command {
 				parts = append(parts, "model "+orDefault(model))
 			}
 			what := strings.Join(parts, ", ")
+			lastEvent = ""
 			if err := commitEdits(e.dirs, "agents.set", fmt.Sprintf("set %s of agent %s", what, convTitle(c)), []fileEdit{ed}); err != nil {
 				return err
+			}
+			if asJSON {
+				got, _, _ := e.store.Get(c.ID)
+				return writeJSON(cmd.OutOrStdout(), struct {
+					ID      string `json:"id"`
+					Profile string `json:"profile"`
+					Model   string `json:"model"`
+					Rev     string `json:"rev"`
+					Event   string `json:"event,omitempty"`
+				}{c.ID, got.Profile, got.Model, conv.Rev(got), lastEvent})
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s; applies on its next resume (cairn agent open %s; cairn undo reverts)\n",
 				convTitle(c), ui.SafeLine(what), c.ID)
 			return err
 		},
 	}
-	cmd.Flags().StringVar(&prof, "profile", "", "the conversation's profile ('' : the task's or project's default)")
-	cmd.Flags().StringVar(&model, "model", "", "the model passed to the tool over the profile's ('' : the profile's)")
+	cmd.Flags().StringVar(&prof, "profile", "", "its own profile ('': the task's or project's)")
+	cmd.Flags().StringVar(&model, "model", "", "its own model, over the profile's ('': none)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
+	_ = cmd.Flags().MarkHidden("json")
 	addExpectRev(cmd, &revs)
 	return cmd
 }

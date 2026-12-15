@@ -14,6 +14,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/agents"
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/agents/index"
 	"github.com/mrqwer/cairn/internal/doctor"
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/trash"
@@ -37,6 +38,12 @@ type trashedFile struct {
 	Entry  string `json:"entry"`
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
+	// What the manifest said it belonged to: a file put back in the trash
+	// keeps it.
+	Conv  string `json:"conv,omitempty"`
+	Tool  string `json:"tool,omitempty"`
+	Title string `json:"title,omitempty"`
+	Event string `json:"event,omitempty"`
 }
 
 // trashOps are the ops of agents.purge, trash.restore and trash.empty.
@@ -47,7 +54,8 @@ type trashOps struct {
 func trashOpsOf(its ...trash.Item) json.RawMessage {
 	var o trashOps
 	for _, it := range its {
-		o.Trash = append(o.Trash, trashedFile{Entry: it.ID, Path: it.Path, SHA256: it.SHA256})
+		o.Trash = append(o.Trash, trashedFile{Entry: it.ID, Path: it.Path, SHA256: it.SHA256,
+			Conv: it.Conv, Tool: it.Tool, Title: it.Title, Event: it.Event})
 	}
 	b, _ := json.Marshal(o) // strings only
 	return b
@@ -72,6 +80,19 @@ func addTrashHooks(h *history.Store, d xdg.Dirs) {
 		if err != nil {
 			return plan, err
 		}
+		// Every transcript must be able to come back before anything is
+		// written: a record back without its transcript would count as
+		// undone and its transcript step would never run again.
+		var errs []error
+		for _, t := range o.Trash {
+			if err := trash.Check(trashDir(d), t.Entry, t.Path, t.SHA256); err != nil {
+				errs = append(errs, fmt.Errorf("%w (trash entry %s)", err, t.Entry))
+			}
+		}
+		if len(errs) > 0 {
+			return plan, fmt.Errorf("not undone: the transcript cannot come back, so the conversation stays removed: %w; "+
+				"see cairn system trash ls", errors.Join(errs...))
+		}
 		for _, f := range e.Files {
 			now, ok, err := cur(f.Path)
 			if err != nil {
@@ -95,10 +116,26 @@ func addTrashHooks(h *history.Store, d xdg.Dirs) {
 		if err != nil {
 			return history.UndoPlan{}, err
 		}
+		// A conversation that is back (its purge undone) keeps its
+		// transcript: moving it to the trash would leave it without one.
+		var refused []string
+		for _, t := range o.Trash {
+			if t.Conv == "" {
+				continue
+			}
+			if c, ok, err := agentStore(d).Get(t.Conv); err == nil && ok {
+				refused = append(refused, fmt.Sprintf("the conversation %s is not removed, so its transcript %s stays (cairn agent rm %s --purge moves both)",
+					convTitle(c), t.Path, c.ID))
+			}
+		}
+		if len(refused) > 0 {
+			return history.UndoPlan{Refused: refused}, nil
+		}
 		return history.UndoPlan{Ops: e.Ops, Native: func() error {
 			var errs []error
 			for _, t := range o.Trash {
-				if _, err := trash.Put(trashDir(d), t.Path, trash.Item{ID: t.Entry}, trashNow()); err != nil {
+				it := trash.Item{ID: t.Entry, Conv: t.Conv, Tool: t.Tool, Title: t.Title, Event: t.Event}
+				if _, err := trash.Put(trashDir(d), t.Path, it, trashNow()); err != nil {
 					errs = append(errs, fmt.Errorf("move %s back to the trash: %w", t.Path, err))
 				}
 			}
@@ -106,7 +143,8 @@ func addTrashHooks(h *history.Store, d xdg.Dirs) {
 		}}, nil
 	}
 	h.UndoHooks["trash.empty"] = func(history.Event, func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
-		return history.UndoPlan{Refused: []string{"emptying cairn's trash deleted those transcripts for good; it cannot be undone"}}, nil
+		return history.UndoPlan{Refused: []string{"emptying cairn's trash deleted those transcripts for good; it cannot be undone " +
+			"(to undo an older event: cairn history, then cairn undo <id>)"}}, nil
 	}
 	refuse := func(history.Event) error {
 		return errors.New("moving a transcript to the trash is not done again from history: run cairn agent rm <id> --purge")
@@ -153,12 +191,74 @@ func typedConfirm(cmd *cobra.Command, c conv.Conversation) (bool, error) {
 	return strings.EqualFold(got, word) || got == c.ID, nil
 }
 
+// purgeFiles are the files --purge moves for c: its transcript and the
+// files its parser reads beside it (agy's transcript_full.jsonl).
+func (e *agentsEnv) purgeFiles(c conv.Conversation) ([]string, error) {
+	tpath, err := e.locateTranscript(c)
+	if err != nil {
+		return nil, err
+	}
+	files := []string{tpath}
+	if a, ok := e.adapter(c.Tool); ok {
+		if p, err := index.ParserFor(index.Parsers(), a.History.Parser); err == nil {
+			if sp, ok := p.(index.SiblingParser); ok {
+				for _, s := range sp.Siblings(tpath) {
+					if fi, err := os.Lstat(s); err == nil && fi.Mode().IsRegular() {
+						files = append(files, s)
+					}
+				}
+			}
+		}
+	}
+	return files, nil
+}
+
+// Seams of the in-use check of a purge.
+var (
+	transcriptOpenBy = procOpenBy
+	purgeQuiet       = 10 * time.Second
+)
+
+// transcriptBusy says why a transcript looks in use by a tool cairn does
+// not see (one started by hand): a process holds it open, or it was
+// written in the last purgeQuiet. "" when neither.
+func transcriptBusy(p string) string {
+	if pid := transcriptOpenBy(p); pid > 0 {
+		return fmt.Sprintf("process %d has %s open", pid, p)
+	}
+	if fi, err := os.Stat(p); err == nil && time.Since(fi.ModTime()) < purgeQuiet {
+		return fmt.Sprintf("%s was written %s ago", p, time.Since(fi.ModTime()).Round(time.Second))
+	}
+	return ""
+}
+
+// procOpenBy is the pid of a process holding the file at p open (Linux
+// /proc; 0 when none is seen or there is no /proc).
+func procOpenBy(p string) int {
+	want, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return 0
+	}
+	fds, _ := filepath.Glob("/proc/[0-9]*/fd/*")
+	for _, fd := range fds {
+		if l, err := os.Readlink(fd); err == nil && l == want {
+			parts := strings.Split(fd, "/")
+			var pid int
+			_, _ = fmt.Sscanf(parts[2], "%d", &pid)
+			if pid != os.Getpid() {
+				return pid
+			}
+		}
+	}
+	return 0
+}
+
 func newAgentsRmCmd() *cobra.Command {
-	var purge, native, yes bool
+	var purge, native, yes, force bool
 	var revs []string
 	cmd := &cobra.Command{
 		Use:   "rm <id> [--purge]",
-		Short: "Remove a conversation from cairn (undoable; --purge also moves its transcript to cairn's trash)",
+		Short: "Remove a conversation (undoable; --purge also trashes its transcript)",
 		Example: "  cairn agent rm 01J9            # record only; the transcript stays as it is\n" +
 			"  cairn agent rm 01J9 --purge    # also moves the transcript to cairn's trash\n" +
 			"  cairn system trash ls          # what is in the trash; cairn undo puts it back",
@@ -176,7 +276,7 @@ func newAgentsRmCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			var tpath string
+			var files []string
 			var deleteArgv []string
 			if purge && err == nil {
 				c := shown
@@ -189,15 +289,31 @@ func newAgentsRmCmd() *cobra.Command {
 						return fmt.Errorf("native delete: %w", err)
 					}
 				}
-				if tpath, err = e.locateTranscript(c); err != nil {
+				// Refused before the prompt: a running tool, then one
+				// started by hand still writing the transcript.
+				if rel, err := e.notRunning(c); err != nil {
+					if c.State != conv.StateQueued {
+						return err
+					}
+				} else {
+					rel()
+				}
+				if files, err = e.purgeFiles(c); err != nil {
 					return fmt.Errorf("%w; nothing removed (cairn agent rm %s without --purge removes only the record)", err, c.ID)
 				}
-				size := ""
-				if fi, err := os.Stat(tpath); err == nil {
-					size = " (" + byteSize(fi.Size()) + ")"
+				for _, f := range files {
+					if why := transcriptBusy(f); why != "" && !force {
+						return fmt.Errorf("a tool may still be writing it (%s); exit the tool first, or pass --force; nothing removed", ui.SafeLine(why))
+					}
 				}
-				_, _ = fmt.Fprintf(out, "%s: its transcript %s%s moves to cairn's trash; cairn undo puts it back\n",
-					convTitle(c), ui.SafeLine(tpath), size)
+				for _, f := range files {
+					size := ""
+					if fi, err := os.Stat(f); err == nil {
+						size = " (" + byteSize(fi.Size()) + ")"
+					}
+					_, _ = fmt.Fprintf(out, "%s: %s%s moves to cairn's trash; cairn undo puts it back\n",
+						convTitle(c), ui.SafeLine(f), size)
+				}
 				if native {
 					_, _ = fmt.Fprintf(out, "not undoable: then the %s conversation %s is deleted in the tool (%s)\n",
 						c.Tool, c.NativeID, ui.SafeLine(strings.Join(deleteArgv, " ")))
@@ -225,7 +341,7 @@ func newAgentsRmCmd() *cobra.Command {
 			}
 			defer release()
 			c := cs[0]
-			if purge && (tpath == "" || c.ID != shown.ID) {
+			if purge && (len(files) == 0 || c.ID != shown.ID) {
 				return &ChangedError{What: "conversation " + args[0] + " now names another conversation"}
 			}
 			rel, err := e.notRunningOrQueued(c)
@@ -234,22 +350,32 @@ func newAgentsRmCmd() *cobra.Command {
 			}
 			defer rel()
 			kind, summary := "agents.rm", "remove agent "+convTitle(c)
-			var it trash.Item
-			if purge {
-				it, err = trash.Put(trashDir(e.dirs), tpath, trash.Item{Conv: c.ID, Tool: c.Tool, Title: convTitle(c)}, trashNow())
-				if err != nil {
-					return fmt.Errorf("move the transcript to the trash: %w; nothing removed", err)
+			var its []trash.Item
+			untrashAll := func() error {
+				var errs []error
+				for _, it := range its {
+					if _, err := trash.Restore(trashDir(e.dirs), it.ID); err != nil {
+						errs = append(errs, fmt.Errorf("%w; cairn system trash restore %s", err, it.ID))
+					}
 				}
-				e.eventOps = trashOpsOf(it)
+				return errors.Join(errs...)
+			}
+			if purge {
+				for _, f := range files {
+					it, err := trash.Put(trashDir(e.dirs), f, trash.Item{Conv: c.ID, Tool: c.Tool, Title: convTitle(c)}, trashNow())
+					if err != nil {
+						return errors.Join(fmt.Errorf("move %s to the trash: %w; nothing removed", ui.SafeLine(f), err), untrashAll())
+					}
+					its = append(its, it)
+				}
+				e.eventOps = trashOpsOf(its...)
 				kind, summary = "agents.purge", "remove agent "+convTitle(c)+" and move its transcript to the trash"
 			}
 			lastEvent = ""
 			if err := e.unbind(cmd, c, func(cu *conv.Curated) { cu.Removed = true }, kind, summary,
 				func() (wsDriver, error) { return newDriver(socketName(cmd)) }); err != nil {
 				if purge && lastEvent == "" {
-					if _, rerr := trash.Restore(trashDir(e.dirs), it.ID); rerr != nil {
-						return fmt.Errorf("%w; the transcript is in cairn's trash: cairn system trash restore %s", err, it.ID)
-					}
+					return errors.Join(err, untrashAll())
 				}
 				return err
 			}
@@ -257,10 +383,15 @@ func newAgentsRmCmd() *cobra.Command {
 				_, _ = fmt.Fprintf(out, "removed %s (its transcript is untouched; cairn undo brings the record back)\n", convTitle(c))
 				return nil
 			}
-			if lastEvent != "" {
-				_ = trash.SetEvent(trashDir(e.dirs), it.ID, lastEvent)
+			ids := make([]string, len(its))
+			for i, it := range its {
+				ids[i] = it.ID
+				if lastEvent != "" {
+					_ = trash.SetEvent(trashDir(e.dirs), it.ID, lastEvent)
+				}
 			}
-			_, _ = fmt.Fprintf(out, "removed %s; its transcript is in cairn's trash as %s (cairn undo puts both back)\n", convTitle(c), it.ID)
+			_, _ = fmt.Fprintf(out, "removed %s; its transcript is in cairn's trash as %s (cairn undo puts both back)\n",
+				convTitle(c), strings.Join(ids, ", "))
 			if deleteArgv != nil {
 				if b, err := agentRunner.Run(ctxOf(cmd), deleteArgv[0], deleteArgv[1:]...); err != nil {
 					return fmt.Errorf("native delete failed: %w: %s", err, strings.TrimSpace(string(b)))
@@ -270,11 +401,12 @@ func newAgentsRmCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&purge, "purge", false, "also move the transcript to cairn's trash (typed confirmation; undoable)")
+	cmd.Flags().BoolVar(&purge, "purge", false, "also move the transcript to cairn's trash (asks; undoable)")
 	cmd.Flags().BoolVar(&purge, "transcript", false, "old spelling of --purge")
 	_ = cmd.Flags().MarkHidden("transcript")
-	cmd.Flags().BoolVar(&native, "native", false, "with --purge: then delete the conversation in the tool too (not undoable; always asks)")
-	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask before moving the transcript to the trash (--native still asks)")
+	cmd.Flags().BoolVar(&native, "native", false, "with --purge: delete it in the tool too (not undoable)")
+	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask before trashing (--native still asks)")
+	cmd.Flags().BoolVar(&force, "force", false, "purge although the transcript looks in use")
 	addExpectRev(cmd, &revs)
 	return cmd
 }
@@ -286,13 +418,27 @@ func trashChecks() []doctor.Check {
 	if err != nil {
 		return nil
 	}
-	n, size, err := trash.Usage(trashDir(dirs))
-	if err != nil || n == 0 {
+	its, err := trash.List(trashDir(dirs))
+	if err != nil || len(its) == 0 {
 		return nil
 	}
+	var size int64
+	var damaged []string
+	for _, it := range its {
+		size += it.Size
+		if it.Damaged != "" {
+			damaged = append(damaged, it.ID)
+		}
+	}
 	return []doctor.Check{check{"agents.trash", "Transcript trash", func(context.Context) doctor.Result {
-		return doctor.Result{Status: doctor.OK, Evidence: fmt.Sprintf("%d transcript(s), %s in %s; never emptied on its own", n, byteSize(size), trashDir(dirs)),
+		r := doctor.Result{Status: doctor.OK, Evidence: fmt.Sprintf("%d transcript(s), %s in %s; never emptied on its own", len(its), byteSize(size), trashDir(dirs)),
 			Fix: "cairn system trash ls; delete for good: cairn system trash empty"}
+		if len(damaged) > 0 {
+			r.Status = doctor.Warn
+			r.Evidence += fmt.Sprintf("; %d with an unreadable manifest: %s", len(damaged), strings.Join(damaged, ", "))
+			r.Fix = "the files are still in those entry directories; look at them before anything else (cairn system trash ls)"
+		}
+		return r
 	}}}
 }
 
@@ -312,10 +458,23 @@ func byteSize(n int64) string {
 func newTrashCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "trash",
-		Short: "Transcripts moved to cairn's trash by agent rm --purge (ls, restore, empty)",
+		Short: "Transcripts that agent rm --purge moved (ls, restore, empty)",
 	}
 	cmd.AddCommand(newTrashLsCmd(), newTrashRestoreCmd(), newTrashEmptyCmd())
 	return cmd
+}
+
+// trashJSON is the --json of the trash commands.
+type trashJSON struct {
+	Items []trash.Item `json:"items"`
+	Event string       `json:"event,omitempty"`
+}
+
+func itemsJSON(its []trash.Item) []trash.Item {
+	if its == nil {
+		return []trash.Item{}
+	}
+	return its
 }
 
 func newTrashLsCmd() *cobra.Command {
@@ -335,12 +494,7 @@ func newTrashLsCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if asJSON {
-				if its == nil {
-					its = []trash.Item{}
-				}
-				return writeJSON(out, struct {
-					Items []trash.Item `json:"items"`
-				}{its})
+				return writeJSON(out, trashJSON{Items: itemsJSON(its)})
 			}
 			if len(its) == 0 {
 				_, _ = fmt.Fprintln(out, "the trash is empty")
@@ -349,6 +503,11 @@ func newTrashLsCmd() *cobra.Command {
 			var total int64
 			for _, it := range its {
 				total += it.Size
+				if it.Damaged != "" {
+					_, _ = fmt.Fprintf(out, "%s  damaged  %8s  %s (its files are still in %s)\n", it.ID, byteSize(it.Size),
+						ui.SafeLine(it.Damaged), filepath.Join(trashDir(dirs), it.ID))
+					continue
+				}
 				_, _ = fmt.Fprintf(out, "%s  %s  %8s  %s %s  %s\n", it.ID, it.TrashedAt.Local().Format("2006-01-02 15:04"),
 					byteSize(it.Size), ui.SafeLine(it.Tool), ui.SafeLine(it.Title), ui.SafeLine(it.Path))
 			}
@@ -362,9 +521,10 @@ func newTrashLsCmd() *cobra.Command {
 }
 
 func newTrashRestoreCmd() *cobra.Command {
+	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "restore <id>...",
-		Short: "Move transcripts back from the trash to where they were (never over another file)",
+		Short: "Move transcripts back to where they were (never over a file)",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dirs, err := xdg.Resolve(os.Getenv)
@@ -381,27 +541,40 @@ func newTrashRestoreCmd() *cobra.Command {
 					continue
 				}
 				done = append(done, it)
+				if asJSON {
+					continue
+				}
 				_, _ = fmt.Fprintf(out, "restored %s\n", ui.SafeLine(it.Path))
 				if it.Event != "" {
 					_, _ = fmt.Fprintf(out, "  the conversation %s stays removed; cairn undo %s brings its record back\n", ui.SafeLine(it.Title), it.Event)
 				}
 			}
+			res := trashJSON{Items: itemsJSON(done)}
 			if len(done) > 0 {
-				if _, err := historyStore(dirs).AppendOps("trash.restore", fmt.Sprintf("restore %d transcript(s) from the trash", len(done)), nil, trashOpsOf(done...)); err != nil {
+				ev, err := historyStore(dirs).AppendOps("trash.restore", fmt.Sprintf("restore %d transcript(s) from the trash", len(done)), nil, trashOpsOf(done...))
+				if err != nil {
 					errs = append(errs, fmt.Errorf("restored but not recorded in history: %w", err))
+				}
+				res.Event = ev.ID
+			}
+			if asJSON {
+				if err := writeJSON(out, res); err != nil {
+					return err
 				}
 			}
 			return errors.Join(errs...)
 		},
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
+	_ = cmd.Flags().MarkHidden("json")
 	return cmd
 }
 
 func newTrashEmptyCmd() *cobra.Command {
-	var yes bool
+	var yes, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "empty [<id>...]",
-		Short: "Delete transcripts in the trash for good (all, or the ids given; asks first)",
+		Short: "Delete transcripts in the trash for good (asks first)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dirs, err := xdg.Resolve(os.Getenv)
 			if err != nil {
@@ -422,47 +595,80 @@ func newTrashEmptyCmd() *cobra.Command {
 				its = append(its, it)
 			}
 			out := cmd.OutOrStdout()
-			if len(its) == 0 {
+			msg := out
+			if asJSON {
+				msg = cmd.ErrOrStderr()
+			}
+			var todo []trash.Item
+			for _, it := range its {
+				if it.Damaged != "" {
+					_, _ = fmt.Fprintf(msg, "left alone: %s (%s); look at %s yourself\n", it.ID, ui.SafeLine(it.Damaged), filepath.Join(dir, it.ID))
+					continue
+				}
+				todo = append(todo, it)
+			}
+			if len(todo) == 0 {
+				if asJSON {
+					return writeJSON(out, trashJSON{Items: []trash.Item{}})
+				}
 				_, _ = fmt.Fprintln(out, "the trash is empty")
 				return nil
 			}
 			var total int64
-			for _, it := range its {
+			for _, it := range todo {
 				total += it.Size
-				_, _ = fmt.Fprintf(out, "  %s  %s %s  %s\n", it.ID, ui.SafeLine(it.Tool), ui.SafeLine(it.Title), ui.SafeLine(it.Path))
+				_, _ = fmt.Fprintf(msg, "  %s  %s %s  %s\n", it.ID, ui.SafeLine(it.Tool), ui.SafeLine(it.Title), ui.SafeLine(it.Path))
 			}
-			_, _ = fmt.Fprintf(out, "not undoable: deletes %d transcript(s), %s, for good\n", len(its), byteSize(total))
+			_, _ = fmt.Fprintf(msg, "not undoable: deletes %d transcript(s), %s, for good\n", len(todo), byteSize(total))
 			if !yes {
 				if !interactive(cmd.InOrStdin()) {
 					return errors.New("emptying the trash needs confirmation: re-run with --yes; nothing deleted")
 				}
-				ok, err := ask(ctxOf(cmd), cmd.InOrStdin(), out, "Delete them for good?")
+				ok, err := ask(ctxOf(cmd), cmd.InOrStdin(), msg, "Delete them for good?")
 				if err != nil {
 					return err
 				}
 				if !ok {
-					_, _ = fmt.Fprintln(out, "nothing deleted")
+					_, _ = fmt.Fprintln(msg, "nothing deleted")
 					return nil
 				}
 			}
 			var done []trash.Item
+			var paths []string
 			var errs []error
-			for _, it := range its {
+			for _, it := range todo {
 				if err := trash.Remove(dir, it.ID); err != nil {
 					errs = append(errs, err)
 					continue
 				}
 				done = append(done, it)
+				paths = append(paths, it.Path)
 			}
+			res := trashJSON{Items: itemsJSON(done)}
 			if len(done) > 0 {
-				if _, err := historyStore(dirs).AppendOps("trash.empty", fmt.Sprintf("delete %d transcript(s) from the trash for good", len(done)), nil, trashOpsOf(done...)); err != nil {
+				// Deleted text is not kept searchable.
+				if e, err := loadAgents(); err == nil {
+					if err := e.agentIndex().Forget(paths); err != nil {
+						errs = append(errs, fmt.Errorf("deleted, but the search index keeps their text: %w (cairn agent find --reindex)", err))
+					}
+				}
+				ev, err := historyStore(dirs).AppendOps("trash.empty", fmt.Sprintf("delete %d transcript(s) from the trash for good", len(done)), nil, trashOpsOf(done...))
+				if err != nil {
 					errs = append(errs, fmt.Errorf("deleted but not recorded in history: %w", err))
 				}
-				_, _ = fmt.Fprintf(out, "deleted %d transcript(s) for good\n", len(done))
+				res.Event = ev.ID
+				_, _ = fmt.Fprintf(msg, "deleted %d transcript(s) for good\n", len(done))
+			}
+			if asJSON {
+				if err := writeJSON(out, res); err != nil {
+					return err
+				}
 			}
 			return errors.Join(errs...)
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
+	_ = cmd.Flags().MarkHidden("json")
 	return cmd
 }

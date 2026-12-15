@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -90,6 +91,84 @@ func TestRestoreNeverOverwrites(t *testing.T) {
 	}
 }
 
+// Review I2: a hand-started tool kept the moved inode open and appended
+// to the trashed copy; the old bytes reappear at the path. The longer copy
+// must never be deleted.
+func TestRestoreKeepsACopyThatGrew(t *testing.T) {
+	dir, path, it := put(t, "old\n")
+	f, err := os.OpenFile(filepath.Join(dir, it.ID, it.File), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("appended turn\n")
+	_ = f.Close()
+	if err := os.WriteFile(path, []byte("old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(dir, it.ID, it.Path, it.SHA256); !errors.Is(err, ErrExists) {
+		t.Fatalf("check: %v", err)
+	}
+	if _, err := Restore(dir, it.ID); !errors.Is(err, ErrExists) {
+		t.Fatalf("want ErrExists, got %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, it.ID, it.File)); string(b) != "old\nappended turn\n" {
+		t.Fatalf("copy %q", b)
+	}
+	// With the path free the grown copy comes back whole.
+	_ = os.Remove(path)
+	if _, err := Restore(dir, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "old\nappended turn\n" {
+		t.Fatalf("restored %q", b)
+	}
+}
+
+func TestDamagedEntryIsListed(t *testing.T) {
+	dir, _, it := put(t, "12345")
+	if err := os.WriteFile(filepath.Join(dir, it.ID, manifestFile), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ls, err := List(dir)
+	if err != nil || len(ls) != 1 || ls[0].Damaged == "" || ls[0].Size != 5 {
+		t.Fatalf("ls %+v %v", ls, err)
+	}
+	if n, size, _ := Usage(dir); n != 1 || size != 5 {
+		t.Fatalf("usage %d %d", n, size)
+	}
+}
+
+func TestCheck(t *testing.T) {
+	dir, path, it := put(t, "x")
+	if err := Check(dir, it.ID, it.Path, it.SHA256); err != nil {
+		t.Fatal(err)
+	}
+	if err := Remove(dir, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(dir, it.ID, path, it.SHA256); err == nil {
+		t.Fatal("emptied entry passes")
+	}
+	_ = os.WriteFile(path, []byte("x"), 0o600)
+	if err := Check(dir, it.ID, path, it.SHA256); err != nil {
+		t.Fatalf("content back: %v", err)
+	}
+}
+
+func TestEntryNames(t *testing.T) {
+	dir, _, it := put(t, "x")
+	if it.ID != "2026-12-15/100000-01abc-1" {
+		t.Fatalf("id %q", it.ID)
+	}
+	base := filepath.Dir(dir)
+	p2 := filepath.Join(base, "second")
+	_ = os.WriteFile(p2, []byte("y"), 0o600)
+	it2, err := Put(dir, p2, Item{Conv: "01ABC"}, now)
+	if err != nil || it2.ID != "2026-12-15/100000-01abc-2" {
+		t.Fatalf("id %q %v", it2.ID, err)
+	}
+}
+
 func TestPutReusesFreeID(t *testing.T) {
 	dir, path, it := put(t, "x")
 	if _, err := Restore(dir, it.ID); err != nil {
@@ -153,5 +232,37 @@ func TestCopyAcrossFilesystemsChecksContent(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(dst); string(b) != "data" {
 		t.Fatalf("copy %q", b)
+	}
+}
+
+// Across filesystems (trash on /dev/shm, transcript in TMPDIR): copy,
+// sync, compare, then remove; the round trip is byte-identical.
+func TestPutRestoreAcrossFilesystems(t *testing.T) {
+	shm, err := os.MkdirTemp("/dev/shm", "cairn-trash-test-")
+	if err != nil {
+		t.Skip("no /dev/shm")
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shm) })
+	base := t.TempDir()
+	var a, b syscall.Stat_t
+	if syscall.Stat(shm, &a) != nil || syscall.Stat(base, &b) != nil || a.Dev == b.Dev {
+		t.Skip("/dev/shm and TMPDIR are one filesystem")
+	}
+	path := filepath.Join(base, "t.jsonl")
+	if err := os.WriteFile(path, []byte("across\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	it, err := Put(filepath.Join(shm, "trash"), path, Item{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("original kept")
+	}
+	if _, err := Restore(filepath.Join(shm, "trash"), it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "across\n" {
+		t.Fatalf("restored %q", got)
 	}
 }

@@ -204,19 +204,27 @@ cairn system trash empty [<entry>...] [--yes]   # the only delete; asks; not und
   conversation's id (the six characters `agent ls` shows for an untitled one; the whole id works too).
   Off a terminal it needs `--yes`. The transcript is then **moved** to
   `~/.local/state/cairn/trash/<date>/<entry>/` next to a `manifest.json` (where it was, its size and
-  sha256, the conversation, the history event). Across filesystems it is copied, synced and compared
-  before the original is removed. `cairn undo` puts the record and the transcript back; a file written
-  at the transcript's path since is never overwritten (the copy stays in the trash and the undo says so).
-  A conversation without a known transcript is refused with nothing removed.
+  sha256, the conversation, the history event; manifest and directories are fsynced). Across
+  filesystems it is copied, synced and compared before the original is removed. Files the tool's parser
+  reads beside the transcript (agy's `transcript_full.jsonl`) move with it, each in its own entry of the
+  same event. `cairn undo` puts the record and the transcript back. When the transcript cannot come
+  back (the trash was emptied, or another file is now at its path) the whole undo is refused and the
+  conversation stays removed: free the path and undo again. A conversation without a known transcript
+  is refused with nothing removed, and so is one whose transcript looks in use by a tool cairn did not
+  start (a process holds it open, or it was written in the last 10 seconds): exit the tool, or pass
+  `--force`. A running cairn pane is refused before the confirmation is asked.
 - **`--transcript`** is the old spelling of `--purge`: it no longer deletes anything.
 - **`--native`** (CLI only, never offered in the web) needs `--purge`: after the transcript is in the
   trash it runs the adapter's `delete` command, which is **not undoable**. It always asks for the typed
   confirmation on a terminal; `--yes` does not skip it.
 - **`trash restore`** moves an entry back to where it was (making its directory if needed), never over
   another file; the conversation stays removed and the command prints the `cairn undo <event>` that
-  brings its record back. `cairn undo` of a restore moves the file back to the trash.
+  brings its record back. `cairn undo` of a restore moves the file back to the trash, unless its
+  conversation is back (then it is refused: the conversation would lose its transcript).
 - **`trash empty`** lists what it deletes and asks (off a terminal: `--yes`). It is the only command that
-  deletes a transcript and it cannot be undone. Nothing empties the trash on its own: there is no
+  deletes a transcript and it cannot be undone; the `agent find` index forgets their text too. An entry
+  whose manifest cannot be read is listed by `trash ls` as `damaged` (its files stay in the entry
+  directory), shown by doctor as a warning, and never emptied. Nothing empties the trash on its own: there is no
   expiry. `cairn doctor --all` shows how much the trash holds whenever it holds anything.
 - A purge is never done again from history: `cairn history restore` of it, or `cairn undo` of its undo,
   is refused; run `agent rm --purge` again.

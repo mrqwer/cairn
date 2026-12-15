@@ -5,7 +5,6 @@
 package trash
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -39,6 +39,9 @@ type Item struct {
 	Title string `json:"title,omitempty"`
 	// Event is the history event that trashed it, once recorded.
 	Event string `json:"event,omitempty"`
+	// Damaged, set by List only, says why the entry's manifest cannot be
+	// read: its files are still there (Size counts them), never skipped.
+	Damaged string `json:"damaged,omitempty"`
 }
 
 // ErrExists is returned by Restore when the original path holds another
@@ -74,19 +77,21 @@ func Put(dir, path string, it Item, now time.Time) (Item, error) {
 	if err != nil {
 		return Item{}, err
 	}
-	if it.ID == "" || !ValidID(it.ID) || exists(filepath.Join(dir, it.ID)) {
-		it.ID = now.Format("2006-01-02") + "/" + entryName(it.Conv, now)
-	}
 	it.Path, it.File, it.Size, it.SHA256, it.Mode = path, filepath.Base(path), fi.Size(), sum, uint32(fi.Mode().Perm())
-	it.TrashedAt = now.UTC().Truncate(time.Second)
-	entry := filepath.Join(dir, it.ID)
-	if err := os.MkdirAll(filepath.Dir(entry), 0o700); err != nil {
+	it.TrashedAt, it.Damaged = now.UTC().Truncate(time.Second), ""
+	day := filepath.Join(dir, now.Format("2006-01-02"))
+	if err := os.MkdirAll(day, 0o700); err != nil {
 		return Item{}, err
 	}
 	_ = os.Chmod(dir, 0o700)
-	if err := os.Mkdir(entry, 0o700); err != nil {
-		return Item{}, err
+	syncDir(dir)
+	if it.ID == "" || !ValidID(it.ID) || os.Mkdir(filepath.Join(dir, it.ID), 0o700) != nil {
+		if it.ID, err = newEntry(dir, day, it.Conv, now); err != nil {
+			return Item{}, err
+		}
 	}
+	entry := filepath.Join(dir, it.ID)
+	syncDir(filepath.Dir(entry))
 	if err := writeManifest(entry, it); err != nil {
 		_ = os.RemoveAll(entry)
 		return Item{}, err
@@ -96,19 +101,39 @@ func Put(dir, path string, it Item, now time.Time) (Item, error) {
 		_ = os.Remove(entry)
 		return Item{}, err
 	}
+	syncDir(entry)
+	syncDir(filepath.Dir(path))
 	return it, nil
 }
 
-// entryName is a unique entry directory name: the conversation id (when
-// usable) and a random suffix.
-func entryName(conv string, now time.Time) string {
-	var b [4]byte
-	_, _ = rand.Read(b[:])
-	n := now.UTC().Format("150405") + "-" + hex.EncodeToString(b[:])
-	if convRe.MatchString(conv) {
-		n = conv + "-" + n
+// syncDir makes a directory's entries durable (best effort: a filesystem
+// that cannot sync a directory is left as it is).
+func syncDir(dir string) {
+	if f, err := os.Open(dir); err == nil {
+		_ = f.Sync()
+		_ = f.Close()
 	}
-	return n
+}
+
+// newEntry makes a fresh entry directory in day: the time, the end of the
+// conversation id and a counter ("154520-p0pt25-1"), a form the
+// transcript redaction leaves readable.
+func newEntry(dir, day, conv string, now time.Time) (string, error) {
+	base := now.Format("150405")
+	if convRe.MatchString(conv) {
+		base += "-" + strings.ToLower(conv[max(0, len(conv)-6):])
+	}
+	for n := 1; n < 10000; n++ {
+		name := fmt.Sprintf("%s-%d", base, n)
+		err := os.Mkdir(filepath.Join(day, name), 0o700)
+		if err == nil {
+			return filepath.Base(day) + "/" + name, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("no free trash entry name in %s", day)
 }
 
 // Get reads the manifest of entry id.
@@ -159,7 +184,15 @@ func List(dir string) ([]Item, error) {
 			}
 			it, err := Get(dir, id)
 			if err != nil {
-				continue // not an entry of ours (or a torn one): left alone
+				// A torn or unreadable manifest: listed, never hidden.
+				it = Item{ID: id, Damaged: "unreadable manifest: " + err.Error()}
+				if fs, err := os.ReadDir(filepath.Join(dir, id)); err == nil {
+					for _, f := range fs {
+						if fi, err := f.Info(); err == nil && f.Type().IsRegular() && f.Name() != manifestFile {
+							it.Size += fi.Size()
+						}
+					}
+				}
 			}
 			out = append(out, it)
 		}
@@ -195,24 +228,63 @@ func Restore(dir, id string) (Item, error) {
 	entry := filepath.Join(dir, id)
 	src := filepath.Join(entry, it.File)
 	if _, err := os.Lstat(it.Path); err == nil {
-		if sum, herr := hashFile(it.Path); herr == nil && sum == it.SHA256 {
-			// Already back (the same bytes): the trashed copy is a duplicate.
+		at, herr := hashFile(it.Path)
+		copySum, cerr := hashFile(src)
+		switch {
+		case errors.Is(cerr, fs.ErrNotExist) && herr == nil && at == it.SHA256:
+			return it, removeEntry(entry) // moved back before, the entry left over
+		case herr == nil && cerr == nil && at == copySum:
+			// Already back: the copy's own bytes are at the path.
 			if err := os.Remove(src); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return Item{}, err
 			}
 			return it, removeEntry(entry)
 		}
-		return it, fmt.Errorf("%s: %w; the trashed copy stays in %s", it.Path, ErrExists, entry)
+		return it, fmt.Errorf("%s: %w; both are kept, the trashed copy in %s", it.Path, ErrExists, entry)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return Item{}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(it.Path), 0o700); err != nil {
 		return Item{}, err
 	}
-	if err := moveNoReplace(src, it.Path, it.SHA256); err != nil {
+	sum, err := hashFile(src) // the copy as it is now (a tool may have appended to it)
+	if err != nil {
 		return Item{}, err
 	}
+	if err := moveNoReplace(src, it.Path, sum); err != nil {
+		return Item{}, err
+	}
+	syncDir(filepath.Dir(it.Path))
 	return it, removeEntry(entry)
+}
+
+// Check reports why Restore of entry id (a file that was at path with
+// content sum) could not bring the transcript back, or nil when it can:
+// the entry is there and the path is free or holds the same bytes, or the
+// entry is gone but the same bytes are back at the path already.
+func Check(dir, id, path, sum string) error {
+	it, err := Get(dir, id)
+	if errors.Is(err, ErrNotFound) {
+		if Holds(path, sum) {
+			return nil
+		}
+		return fmt.Errorf("%s is no longer in cairn's trash (was it emptied?)", path)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(it.Path); err == nil {
+		copySum, cerr := hashFile(filepath.Join(dir, id, it.File))
+		if cerr != nil || !Holds(it.Path, copySum) {
+			return fmt.Errorf("%s: %w (the trashed copy is entry %s)", it.Path, ErrExists, id)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if _, err := os.Lstat(filepath.Join(dir, id, it.File)); err != nil {
+		return fmt.Errorf("entry %s has lost its file: %w", id, err)
+	}
+	return nil
 }
 
 // Remove deletes entry id for good (Empty of one entry).
@@ -256,10 +328,26 @@ func writeManifest(entry string, it Item) error {
 		return err
 	}
 	tmp := filepath.Join(entry, "."+manifestFile+".tmp")
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, filepath.Join(entry, manifestFile))
+	_, err = f.Write(append(b, '\n'))
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(entry, manifestFile)); err != nil {
+		return err
+	}
+	syncDir(entry)
+	return nil
 }
 
 // move renames src to dst (dst does not exist: a fresh entry), or across
@@ -326,6 +414,7 @@ func copyThenRemove(src, dst, sum string) error {
 		_ = os.Remove(dst)
 		return err
 	}
+	syncDir(filepath.Dir(dst)) // the copy is durable before the original goes
 	return os.Remove(src)
 }
 
@@ -340,11 +429,6 @@ func hashFile(p string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func exists(p string) bool {
-	_, err := os.Lstat(p)
-	return err == nil
 }
 
 // Holds reports whether the file at p has the sha256 sum.

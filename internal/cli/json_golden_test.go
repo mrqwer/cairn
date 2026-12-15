@@ -373,11 +373,14 @@ func jsonCases() []jsonCase {
 			writeFile(t, src, "{}\n")
 			at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 			if _, err := trash.Put(filepath.Join(f.dir, "state/cairn/trash"), src,
-				trash.Item{ID: "2026-12-01/01J9-x", Conv: "01J9", Tool: "claude", Title: "fix login", Event: "000009"}, at); err != nil {
+				trash.Item{ID: "2026-12-01/090000-x-1", Conv: "01J9", Tool: "claude", Title: "fix login", Event: "000009"}, at); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{name: "agent_show", args: []string{"agent", "show", "fix login", "--json"}},
+		{name: "agent_set", args: []string{"agent", "set", "fix login", "--profile", "", "--json"}},
+		{name: "system_trash_restore", args: []string{"system", "trash", "restore", "2026-12-01/090000-x-1", "--json"}, setup: jsonTrashItem},
+		{name: "system_trash_empty", args: []string{"system", "trash", "empty", "--yes", "--json"}, setup: jsonTrashItem},
 		{name: "config_trust_preview", args: []string{"config", "trust", "mcp.srv", "--preview", "--json"}},
 		{name: "task_finish_dry_run_merge", args: []string{"task", "finish", "fix-login", "--merge", "--dry-run", "--json"}, setup: jsonGitTask},
 		{name: "config_explain_all", args: []string{"config", "explain", "--json"}, setup: func(t *testing.T, f *jsonFix) {
@@ -743,5 +746,17 @@ func TestJSONGoldenCoversEveryFlag(t *testing.T) {
 	}
 	if n == 0 {
 		t.Fatal("no --json flag found")
+	}
+}
+
+// jsonTrashItem puts one transcript in the trash with a fixed entry id.
+func jsonTrashItem(t *testing.T, f *jsonFix) {
+	t.Helper()
+	src := filepath.Join(f.dir, ".claude/projects/p/s.jsonl")
+	writeFile(t, src, "{}\n")
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	if _, err := trash.Put(filepath.Join(f.dir, "state/cairn/trash"), src,
+		trash.Item{ID: "2026-12-01/090000-x-1", Conv: "01J9", Tool: "claude", Title: "fix login"}, at); err != nil {
+		t.Fatal(err)
 	}
 }

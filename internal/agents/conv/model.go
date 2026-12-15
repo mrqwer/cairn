@@ -79,6 +79,22 @@ type Conversation struct {
 	// IgnoredEvents counts hook events that were not applied: invalid
 	// transitions, stale or unknown events.
 	IgnoredEvents int `json:"ignored_events,omitempty"`
+
+	// The record's own profile and the overlay's, when the overlay set
+	// one: a record write keeps the record's (forRecord).
+	recProfile string
+	ovProfile  *string
+}
+
+// forRecord is c as its record line: what only the curated overlay sets
+// (its profile, the model) is not copied into the record, so an undo of
+// the overlay brings the record's values back.
+func (c Conversation) forRecord() Conversation {
+	if c.ovProfile != nil && c.Profile == *c.ovProfile {
+		c.Profile = c.recProfile
+	}
+	c.Model = ""
+	return c
 }
 
 // Filter selects conversations; empty fields match everything. Archived

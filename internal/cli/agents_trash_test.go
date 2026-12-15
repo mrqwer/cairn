@@ -2,13 +2,16 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/internal/agents/index"
 	"github.com/mrqwer/cairn/internal/trash"
 )
 
@@ -30,7 +33,21 @@ func purgeEnv(t *testing.T) (dir, tool string, c conv.Conversation, transcript s
 	if _, err := testStore(dir).Update(c.ID, func(r *conv.Conversation) error { r.TranscriptRef = transcript; return nil }); err != nil {
 		t.Fatal(err)
 	}
+	quietTranscript(t, transcript)
 	return dir, tool, onlyConv(t, dir), transcript, content
+}
+
+// quietTranscript makes p look not in use: last written a minute ago, and
+// no process sees it open.
+func quietTranscript(t *testing.T, p string) {
+	t.Helper()
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(p, old, old); err != nil {
+		t.Fatal(err)
+	}
+	oldOpen := transcriptOpenBy
+	t.Cleanup(func() { transcriptOpenBy = oldOpen })
+	transcriptOpenBy = func(string) int { return 0 }
 }
 
 func setInteractive(t *testing.T, on bool) {
@@ -261,5 +278,150 @@ func TestDoctorShowsTrashOnlyWhenUsed(t *testing.T) {
 	}
 	if r := cs[0].Run(context.Background()); !strings.Contains(r.Evidence, "1 transcript") || !strings.Contains(r.Fix, "trash empty") {
 		t.Fatalf("result %+v", r)
+	}
+}
+
+// Review M1: an undo whose transcript cannot come back is refused whole;
+// the conversation stays removed and the purge stays undoable.
+func TestPurgeUndoRefusedWhenTranscriptCannotComeBack(t *testing.T) {
+	dir, _, c, transcript, content := purgeEnv(t)
+	mustRun(t, "", "agent", "rm", c.ID, "--purge", "--yes")
+	it := trashItems(t, dir)[0]
+	if err := os.WriteFile(transcript, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runHost(t, "", "undo", it.Event)
+	if err == nil || !strings.Contains(out+err.Error(), "cannot come back") || !strings.Contains(out+err.Error(), it.ID) {
+		t.Fatalf("err=%v out=%s", err, out)
+	}
+	if l, _ := testStore(dir).List(conv.Filter{Archived: true}); len(l) != 0 {
+		t.Fatal("record back without its transcript")
+	}
+	_ = os.Remove(transcript)
+	mustRun(t, "", "undo", it.Event) // still undoable once the path is free
+	sameFile(t, transcript, content)
+
+	mustRun(t, "", "agent", "rm", c.ID, "--purge", "--yes")
+	ev := trashItems(t, dir)[0].Event
+	mustRun(t, "", "system", "trash", "empty", "--yes")
+	if out, err := runHost(t, "", "undo", ev); err == nil || !strings.Contains(out+err.Error(), "no longer in cairn's trash") {
+		t.Fatalf("undo after empty: err=%v out=%s", err, out)
+	}
+	if l, _ := testStore(dir).List(conv.Filter{Archived: true}); len(l) != 0 {
+		t.Fatal("record back after the trash was emptied")
+	}
+}
+
+// Review M2: after trash restore and the purge's undo, a plain undo of the
+// restore must not move the live conversation's transcript to the trash.
+func TestUndoTrashRestoreRefusedForLiveConversation(t *testing.T) {
+	dir, _, c, transcript, content := purgeEnv(t)
+	mustRun(t, "", "agent", "rm", c.ID, "--purge", "--yes")
+	it := trashItems(t, dir)[0]
+	mustRun(t, "", "system", "trash", "restore", it.ID)
+	mustRun(t, "", "undo", it.Event)
+	onlyConv(t, dir)
+	if out, err := runHost(t, "", "undo"); err == nil || !strings.Contains(out+err.Error(), "is not removed") {
+		t.Fatalf("err=%v out=%s", err, out)
+	}
+	sameFile(t, transcript, content)
+	if len(trashItems(t, dir)) != 0 {
+		t.Fatal("live transcript trashed")
+	}
+}
+
+// Review M4: a transcript a hand-started tool still writes is refused.
+func TestPurgeRefusedWhileTranscriptInUse(t *testing.T) {
+	dir, _, c, transcript, content := purgeEnv(t)
+	transcriptOpenBy = func(p string) int {
+		if p == transcript {
+			return 4242
+		}
+		return 0
+	}
+	if out, err := runHost(t, "", "agent", "rm", c.ID, "--purge", "--yes"); err == nil || !strings.Contains(out+err.Error(), "process 4242") {
+		t.Fatalf("err=%v out=%s", err, out)
+	}
+	transcriptOpenBy = func(string) int { return 0 }
+	now := time.Now()
+	_ = os.Chtimes(transcript, now, now)
+	if out, err := runHost(t, "", "agent", "rm", c.ID, "--purge", "--yes"); err == nil || !strings.Contains(out+err.Error(), "--force") {
+		t.Fatalf("err=%v out=%s", err, out)
+	}
+	sameFile(t, transcript, content)
+	onlyConv(t, dir)
+	mustRun(t, "", "agent", "rm", c.ID, "--purge", "--yes", "--force")
+	if len(trashItems(t, dir)) != 1 {
+		t.Fatal("--force did not purge")
+	}
+}
+
+func TestProcOpenBySeesAnOpenFile(t *testing.T) {
+	if _, err := os.Stat("/proc/self/fd"); err != nil {
+		t.Skip("no /proc")
+	}
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	_ = os.WriteFile(p, []byte("x"), 0o600)
+	if procOpenBy(p) != 0 {
+		t.Fatal("closed file seen open")
+	}
+}
+
+// Review M5: the entry id a message points to survives redaction.
+func TestTrashIDsSurviveRedaction(t *testing.T) {
+	dir, _, c, _, _ := purgeEnv(t)
+	mustRun(t, "", "agent", "rm", c.ID, "--purge", "--yes")
+	id := trashItems(t, dir)[0].ID
+	if got := index.Redact("see " + id); got != "see "+id {
+		t.Fatalf("redacted: %q", got)
+	}
+}
+
+// Review M6: agy's transcript_full.jsonl moves with its transcript.
+func TestPurgeMovesAgySibling(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	native := "11111111-2222-4333-8444-555555555555"
+	logs := filepath.Join(dir, ".gemini/antigravity-cli/brain", native, ".system_generated/logs")
+	main, full := filepath.Join(logs, "transcript.jsonl"), filepath.Join(logs, "transcript_full.jsonl")
+	for _, p := range []string{main, full} {
+		writeFile(t, p, "{}\n")
+		quietTranscript(t, p)
+	}
+	putConvs(t, dir, conv.Conversation{ID: "01M9AGY0000000000000000001", Tool: "agy", NativeID: native, Project: "demo"})
+	out := mustRun(t, "", "agent", "rm", "01M9AGY0000000000000000001", "--purge", "--yes")
+	if !strings.Contains(out, "transcript_full.jsonl") {
+		t.Fatalf("preview lacks the sibling:\n%s", out)
+	}
+	for _, p := range []string{main, full} {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s left in place", p)
+		}
+	}
+	if len(trashItems(t, dir)) != 2 {
+		t.Fatalf("trash %+v", trashItems(t, dir))
+	}
+	mustRun(t, "", "undo")
+	for _, p := range []string{main, full} {
+		sameFile(t, p, []byte("{}\n"))
+	}
+}
+
+// Review M3: an entry whose manifest is torn is listed, never hidden.
+func TestTrashLsShowsDamagedEntries(t *testing.T) {
+	dir, _, c, _, _ := purgeEnv(t)
+	mustRun(t, "", "agent", "rm", c.ID, "--purge", "--yes")
+	id := trashItems(t, dir)[0].ID
+	if err := os.WriteFile(filepath.Join(dir, "state/cairn/trash", id, "manifest.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := mustRun(t, "", "system", "trash", "ls"); !strings.Contains(out, id+"  damaged") {
+		t.Fatalf("ls:\n%s", out)
+	}
+	if r := trashChecks()[0].Run(context.Background()); !strings.Contains(r.Evidence, "unreadable manifest") {
+		t.Fatalf("doctor %+v", r)
+	}
+	out := mustRun(t, "", "system", "trash", "empty", "--yes")
+	if !strings.Contains(out, "left alone") || len(trashItems(t, dir)) != 1 {
+		t.Fatalf("damaged entry emptied:\n%s", out)
 	}
 }

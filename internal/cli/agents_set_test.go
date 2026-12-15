@@ -58,6 +58,26 @@ func TestAgentSetProfileAndModelApplyOnResume(t *testing.T) {
 	}
 }
 
+// Review I1: set --profile writes nothing outside its event, so older
+// overlay events stay undoable, and a record write in between does not
+// keep the profile after the undo.
+func TestAgentSetProfileKeepsOlderEventsUndoable(t *testing.T) {
+	dir, tool := profileTestEnv(t)
+	mustRun(t, "", "agent", "new", "pfake", "--project", "demo")
+	c := onlyConv(t, dir)
+	mustRun(t, "", "agent", "name", c.ID, "first")
+	mustRun(t, "", "agent", "set", c.ID, "--profile", "careful")
+	launchArgs(t, tool, onlyConv(t, dir)) // a record write while the profile is set
+	mustRun(t, "", "undo")
+	if got := onlyConv(t, dir); got.Profile != "" || got.Name != "first" {
+		t.Fatalf("after undo of set %+v", got)
+	}
+	mustRun(t, "", "undo")
+	if got := onlyConv(t, dir); got.Name == "first" {
+		t.Fatalf("name not undone: %+v", got)
+	}
+}
+
 func TestAgentSetModelNeedsAToolFlag(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
 	mustRun(t, "", "agent", "new", "fake", "--project", "demo")

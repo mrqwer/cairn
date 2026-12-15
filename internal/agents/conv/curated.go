@@ -55,6 +55,7 @@ func (cu Curated) apply(c *Conversation) {
 	}
 	c.ProjectManual = c.ProjectManual || cu.ProjectManual
 	if cu.Profile != nil {
+		c.recProfile, c.ovProfile = c.Profile, cu.Profile
 		c.Profile = *cu.Profile
 	}
 	c.Model = cu.Model // only ever set here: a model copied into the record does not count
