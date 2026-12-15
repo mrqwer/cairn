@@ -91,6 +91,9 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 		// no conversations at all: the strip counts none either
 		m.SetInputs(view.NowInputs{Doctor: &view.DoctorVerdict{Word: view.VerdictAttention, At: t0}})
 	}
+	if g.screen == view.ScreenHome && (g.state == "detail" || g.state == "preview") {
+		onProject(t, m, c, "api") // below the Needs you and Working sections
+	}
 	switch g.state {
 	case "unassigned": // the last row expanded
 		press(t, m, c, typed("Gl")...)

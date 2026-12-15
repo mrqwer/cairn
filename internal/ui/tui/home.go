@@ -22,8 +22,16 @@ const (
 	itemProject = iota
 	itemWindow
 	itemConv
-	itemGroup // the unassigned conversations' row
-	itemOther // the implicit projects' row (other repos), when declared ones exist
+	itemGroup   // the unassigned conversations' row
+	itemOther   // the implicit projects' row (other repos), when declared ones exist
+	itemSection // a section's title line (Needs you, Working)
+)
+
+// Home's sections above the projects (homeItem.sect).
+const (
+	sectNone = iota
+	sectNeed
+	sectWork
 )
 
 // homeItem is one line of the home list. p is the index in homeRows,
@@ -35,6 +43,7 @@ type homeItem struct {
 	win      view.HomeWindow
 	c        view.HomeConv
 	viaLabel bool // a filter matched the row only through these conversations
+	sect     int  // the section a title or conversation line belongs to (sectNone: a project's)
 }
 
 // homeKey is what a home line is: its kind, its project and the
@@ -53,6 +62,29 @@ const unassignedKey = "\x00unassigned"
 
 // otherKey is the expand key of the other repos' group.
 const otherKey = "\x00other"
+
+// sectKeys are the keys of the sections' lines (no project id can be one).
+var sectKeys = [...]string{sectNeed: "\x00need", sectWork: "\x00work"}
+
+// sectionItems are the Needs you and Working sections (spec v3 §3.3):
+// each a title line and its conversations, left out when empty and while
+// a filter is typed (it looks for projects).
+func sectionItems(h *view.Home) []homeItem {
+	var out []homeItem
+	for _, s := range []struct {
+		sect int
+		cs   []view.HomeConv
+	}{{sectNeed, h.NeedsYou}, {sectWork, h.WorkingNow}} {
+		if len(s.cs) == 0 {
+			continue
+		}
+		out = append(out, homeItem{kind: itemSection, p: -1, sect: s.sect})
+		for _, c := range s.cs {
+			out = append(out, homeItem{kind: itemConv, p: -1, c: c, sect: s.sect})
+		}
+	}
+	return out
+}
 
 // notesOn reports whether the notes (DevLog) module is on: off, home
 // says nothing of DevLog notes or dailies. nil Modules is every module.
@@ -232,6 +264,9 @@ func (m *Model) homeItems() []homeItem {
 		return rows
 	}
 	var out []homeItem
+	if len(ws) == 0 {
+		out = sectionItems(h)
+	}
 	for _, r := range rowsOf(h.Projects, 0) {
 		out = append(out, r.items...)
 	}
@@ -295,6 +330,9 @@ func (m *Model) keyOf(it homeItem) homeKey {
 	if it.kind == itemOther {
 		k.project = otherKey
 	}
+	if it.sect != sectNone {
+		k.project = sectKeys[it.sect]
+	}
 	if hp, ok := m.projOf(it); ok {
 		k.project = hp.ID
 	}
@@ -329,7 +367,7 @@ func (m *Model) homeSelect(k homeKey) {
 			p.sel = i
 			return
 		}
-		if k.hasParent && x.project == k.project && (x.kind == itemProject || x.kind == itemGroup || x.kind == itemOther) {
+		if k.hasParent && x.project == k.project && (x.kind == itemProject || x.kind == itemGroup || x.kind == itemOther || x.kind == itemSection) {
 			parent = i
 		}
 	}
@@ -339,13 +377,20 @@ func (m *Model) homeSelect(k homeKey) {
 	p.sel = min(p.sel, max(len(items)-1, 0))
 }
 
-// selProject is the project of the selection: on home its row, on the
+// selProject is the project of the selection: on home its row (a
+// section row's conversation's declared project), on the
 // Workspaces screen the row's id, on a conversation its project.
 func (m *Model) selProject() (view.HomeProject, bool) {
 	if m.id() == view.ScreenHome {
-		if it, ok := m.homeSel(); ok {
-			if hp, ok := m.projOf(it); ok && !hp.Implicit {
-				return hp, true
+		it, ok := m.homeSel()
+		if hp, ok := m.projOf(it); ok && !hp.Implicit {
+			return hp, true
+		}
+		if h := m.home(); ok && it.sect != sectNone && it.kind == itemConv && h != nil {
+			for _, hp := range h.Projects { // a section row: its conversation's project
+				if hp.ID == it.c.Project {
+					return hp, true
+				}
 			}
 		}
 		return view.HomeProject{}, false
@@ -400,6 +445,8 @@ func (m *Model) homeActions() []view.Action {
 		return nil
 	}
 	if it.kind == itemConv {
+		// Hook point for the approvals (spec v3 WP14/15): a Needs you
+		// row waiting for permission adds y approve, ! deny, R reply.
 		return view.ConvActions(it.c)
 	}
 	hp, ok := m.projOf(it)
@@ -416,7 +463,7 @@ func (m *Model) homeActions() []view.Action {
 // the unassigned group; on a child line collapse goes to its parent.
 func (m *Model) homeToggle(open bool) Effect {
 	it, ok := m.homeSel()
-	if !ok {
+	if !ok || it.sect != sectNone { // the sections are always open
 		return Effect{}
 	}
 	k := m.keyOf(it)
@@ -463,6 +510,18 @@ func (m *Model) selConv() (view.HomeConv, bool) {
 		return view.HomeConv{}, false
 	}
 	return it.c, true
+}
+
+// curConv is the conversation the cursor is on: home's line or the
+// triage view's current row.
+func (m *Model) curConv() (view.HomeConv, bool) {
+	if m.triage() {
+		return m.triageCur()
+	}
+	if it, ok := m.homeSel(); ok && m.id() == view.ScreenHome && it.kind == itemConv {
+		return it.c, true
+	}
+	return view.HomeConv{}, false
 }
 
 // tailReq is the transcript load of the selected conversation's preview,
@@ -681,6 +740,9 @@ func (m *Model) treeLine(mark seg, label, kind, state string, st term.Style, age
 // homeLine is one home line laid out to w columns (after the gutter).
 func (m *Model) homeLine(h *view.Home, it homeItem, idW, noteW, w int) line {
 	now := m.o.Now()
+	if it.sect != sectNone {
+		return m.sectLine(h, it, w)
+	}
 	switch it.kind {
 	case itemWindow:
 		st, word := m.th.muted, view.WordMissing
@@ -760,6 +822,46 @@ func (m *Model) homeLine(h *view.Home, it homeItem, idW, noteW, w int) line {
 		mid, convW = nil, 0
 	}
 	return append(append(append(head, fit(mid, max(convW, 0))...), seg{strings.Repeat(" ", gap), term.Style{}}), right...)
+}
+
+// sectLine is a line of home's sections: a title, or a conversation as
+// glyph · tool@account · project · label · what it waits on (Needs you) ·
+// how long it waited, or how long ago it was active (Working).
+func (m *Model) sectLine(h *view.Home, it homeItem, w int) line {
+	if it.kind == itemSection {
+		title, n := view.NeedsYouTitle, len(h.NeedsYou)
+		if it.sect == sectWork {
+			title, n = view.WorkingNowTitle, len(h.WorkingNow)
+		}
+		return line{{view.SectionRow(title, n), m.th.strong}}
+	}
+	c := it.c
+	g, tone := view.ConvGlyph(c.State)
+	pr := c.Project
+	if pr == "" {
+		pr = view.Unassigned
+	}
+	colW := 14 // tool@account and project; narrower below 100 columns
+	if w < 100 {
+		colW = 10
+	}
+	lw := min(treeLabel-8, max((w-2-2-2*(colW+2)-6)/2, 10))
+	l := line{{"  ", term.Style{}}, {g + " ", m.tone(tone)},
+		{ui.Pad(ui.Truncate(clean(view.ToolAt(c)), colW), colW) + "  ", m.th.muted},
+		{ui.Pad(ui.Truncate(clean(pr), colW), colW) + "  ", m.th.muted},
+		{ui.Pad(ui.Truncate(clean(markLabel(c)), lw), lw) + "  ", term.Style{}}}
+	// Working rows keep this column for the context use (spec v3 WP16).
+	what, st := "", m.th.muted
+	if it.sect == sectNeed {
+		what = view.NeedWhat(c)
+		if c.Waiting == view.WaitingPermission {
+			st = m.tone(view.ToneWarn)
+		}
+	}
+	if ww := w - width(l) - 2 - 4; ww >= 8 {
+		l = append(l, seg{ui.Pad(ui.Truncate(clean(what), ww), ww) + "  ", st})
+	}
+	return append(l, seg{view.ShortAge(m.o.Now().Sub(c.At)), m.th.muted})
 }
 
 // windowsStyle is the windows count's style: missing session crit, some
@@ -897,6 +999,12 @@ func (m *Model) previewLines(it homeItem, w int) []line {
 	}
 	hp, ok := m.projOf(it)
 	if !ok {
+		switch {
+		case it.kind == itemSection && it.sect == sectNeed:
+			return []line{{{view.NeedsYouHelp, m.th.muted}}}
+		case it.kind == itemSection:
+			return []line{{{view.WorkingNowHelp, m.th.muted}}}
+		}
 		if it.kind == itemOther {
 			return []line{{{view.OtherReposHelp(len(m.home().Implicit)), m.th.muted}}}
 		}

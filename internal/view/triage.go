@@ -138,7 +138,7 @@ func AllConvs(d TasksData) []HomeConv {
 		hc := HomeConv{ID: c.ID, Label: d.Label(c), Tool: ui.SafeLine(c.Tool), Project: ui.SafeLine(c.Project), State: state,
 			At: d.LastActive(c), Live: LiveState(state), Accounts: d.AccountTools[c.Tool],
 			Title: d.Titles[c.ID].Title, Open: conv.Open(c), Important: conv.Important(c), Archived: convArchived(d, c),
-			Task: c.Task, Account: ui.SafeLine(c.Account), Rev: conv.Rev(c)}
+			Task: c.Task, Account: ui.SafeLine(c.Account), Rev: conv.Rev(c), Cwd: ui.SafeLine(c.Cwd)}
 		if hc.Archived {
 			hc.State = conv.StateArchived
 		}

@@ -178,8 +178,14 @@ func (m *Model) prefixKey(pre rune, k term.Key) Effect {
 // goThere runs a; one that brings the client to a conversation (resume,
 // a new one: the command switches the tmux client) ends the UI in a popup
 // once its job succeeded. Full screen the UI keeps running and the job's
-// end refreshes it. Keys and the palette both come here.
+// end refreshes it. Outside tmux a resume execs in this terminal instead
+// (view.ResumeHereAction). Keys and the palette both come here.
 func (m *Model) goThere(a view.Action) Effect {
+	if m.o.NoTmux && a.ID == view.ActionResume {
+		if c, ok := m.curConv(); ok && slices.Contains(a.Argv, c.ID) {
+			a = view.ResumeHereAction(c)
+		}
+	}
 	eff := m.run(a)
 	m.goQuit = m.o.Popup && eff.Run != nil && eff.Run.Mode == view.ModeRun && bringsClient(a)
 	return eff
@@ -361,6 +367,9 @@ func (m *Model) enterKey() Effect {
 	if m.id() == view.ScreenHome {
 		it, ok := m.homeSel()
 		if !ok {
+			return Effect{}
+		}
+		if it.kind == itemSection {
 			return Effect{}
 		}
 		if it.kind == itemGroup || it.kind == itemOther {

@@ -1028,6 +1028,7 @@ func newAgentsNewCmd() *cobra.Command {
 				_, _ = fmt.Fprintf(out, "the session of %s is not running; start it with: cairn open %s\n", p.ID, p.ID)
 			} else if !now {
 				_, _ = fmt.Fprintln(out, "the tool starts when you attach to the session (or use --now)")
+				attachHint(out, socketName(cmd))
 			} else if inTmux {
 				_, _ = fmt.Fprintf(out, "go to it with: cairn agent open %s\n", c.ID)
 			}

@@ -12,7 +12,16 @@ opens home, `M-p` the picker (`cairn ui --pick --popup`: home already filtering,
 `Enter`). `cairn open` with no project opens the same picker. In a popup (`--popup`), resuming or
 starting a conversation closes the UI once the client switched; full screen it keeps running.
 
-**Home** is one row per project: live/total windows (a conversation's own window counts as the
+**Home** starts with two sections, each shown only when it has rows. **Needs you** lists the
+conversations waiting for you: permission prompts first (`claude needs your permission to use
+Bash`), then questions (`waiting for input`), then turns that finished or failed in the last day
+(cairn keeps no read marks: such a row leaves once you resume or archive it, or after a day).
+Each row is the state glyph · `tool@account` (just the tool on its own login) · project · label
+· what it waits on · how long it waited. **Working** lists the conversations at work or starting,
+newest first. `Enter` on a row goes there (`cairn agent open <id>`), `d` archives, `n u` starts a
+conversation in that row's project; a title line has no action. Both hide while a filter is typed.
+
+Below them, one row per project: live/total windows (a conversation's own window counts as the
 conversation), its most relevant 1–2 conversations (`●` waiting,
 `◐` working, `·` idle, `○` stopped, with their age; `◆` important and `◇` open ones come right after the
 live ones), git branch (`*` = uncommitted changes) and the
@@ -65,6 +74,11 @@ An action runs one of four ways: **run** in the background (output in the log), 
 gives the terminal to the command, e.g. an editor or a `sudo` prompt, and comes back), **exec**
 (`open` replaces the UI, so the popup closes), or **show** (the command is printed for you to run).
 The strip names the tmux server when it is not the default (`--socket`, `CAIRN_TMUX_SOCKET`).
+
+**Outside tmux** the UI runs as well (it reads without tmux). `Enter` on a conversation ends the UI
+and resumes the conversation in this terminal, in its own directory: `cairn agent open <id>
+--cwd=<dir>` (the preview and the log show that command). A conversation already running in a
+tmux pane is attached to instead (`cairn agent open <id>`, which runs `tmux attach`).
 `NO_COLOR` turns colour off; truecolour is used when `COLORTERM=truecolor`.
 
 ## Web dashboard

@@ -102,7 +102,22 @@ func homeModel(t *testing.T) (*tui.Model, *clock) {
 	c := &clock{t: t0}
 	m := tui.New(dataFake(), tui.Options{Modules: modules.All(), Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Tools: []string{"claude", "codex", "agy"}})
 	run(t, m, c, m.Init())
+	onProject(t, m, c, "api")
 	return m, c
+}
+
+// onProject moves the home cursor down past the Needs you and Working
+// sections onto project id's row.
+func onProject(t *testing.T, m *tui.Model, c *clock, id string) {
+	t.Helper()
+	for range 20 {
+		f := strings.Fields(strings.Trim(selected(t, frame(m, 120, 40)), " ▌"))
+		if len(f) > 1 && (f[0] == "▸" || f[0] == "▾") && f[1] == id {
+			return
+		}
+		keys(t, m, c, typed("j")...)
+	}
+	t.Fatalf("no row of project %s:\n%s", id, frame(m, 120, 40).Text())
 }
 
 func TestHomeEnterGoesThere(t *testing.T) {
@@ -114,9 +129,9 @@ func TestHomeEnterGoesThere(t *testing.T) {
 	// l expands into windows and conversations; Enter on one resumes it.
 	keys(t, m, c, typed("l")...)
 	contains(t, frame(m, 120, 40), "▾ api", "▫ editor", "● login")
-	e = keys(t, m, c, typed("jjj")...)
-	if len(e.Loads) != 1 || e.Loads[0].Screen != tui.ScreenTail || e.Loads[0].Params.ID != "01C1" {
-		t.Fatalf("moving onto a conversation loads %+v, want its transcript", e.Loads)
+	keys(t, m, c, typed("jjj")...) // its transcript was read on the way, in Needs you
+	if !strings.Contains(selected(t, frame(m, 120, 40)), "login") {
+		t.Fatalf("not on login:\n%s", frame(m, 120, 40).Text())
 	}
 	contains(t, frame(m, 120, 40), "the login form loops")
 	e = keys(t, m, c, key(term.KeyEnter))
@@ -167,6 +182,7 @@ func TestHomePickStartsInFilter(t *testing.T) {
 	m = tui.New(dataFake(), tui.Options{Modules: modules.All(), Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
 	run(t, m, c, m.Init())
 	keys(t, m, c, key(term.KeyEsc))
+	onProject(t, m, c, "api")
 	if e := keys(t, m, c, typed("e")...); e.Run == nil { // e edits the project again
 		t.Fatalf("e after Esc: %+v", e)
 	}
@@ -353,6 +369,7 @@ func TestHomeSelectionByIdentity(t *testing.T) {
 	c := &clock{t: t0}
 	m := tui.New(f, tui.Options{Modules: modules.All(), Color: true, Now: c.now, Runner: newFakeRunner(&recorder{})})
 	run(t, m, c, m.Init())
+	onProject(t, m, c, "api")
 	keys(t, m, c, typed("ljjj")...) // api: editor, server?, then login
 	if !strings.Contains(selected(t, frame(m, 120, 40)), "login") {
 		t.Fatalf("not on login:\n%s", frame(m, 120, 40).Text())
@@ -375,6 +392,7 @@ func TestHomeGoThereInPopup(t *testing.T) {
 		c := &clock{t: t0}
 		m := tui.New(dataFake(), tui.Options{Modules: modules.All(), Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Popup: popup})
 		run(t, m, c, m.Init())
+		onProject(t, m, c, "api")
 		keys(t, m, c, typed("ljjj")...)
 		e := keys(t, m, c, key(term.KeyEnter))
 		if e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"agent", "open", "01C1"}) {
@@ -416,6 +434,7 @@ func TestHomeTailFollows(t *testing.T) {
 	m := tui.New(f, tui.Options{Modules: modules.All(), Color: true, Now: c.now, Runner: newFakeRunner(&recorder{})})
 	run(t, m, c, m.Init())
 	m.SetSize(120, 40)
+	onProject(t, m, c, "api")
 	keys(t, m, c, typed("ljjj")...)
 	contains(t, frame(m, 120, 40), "the login form loops")
 	reads := f.Calls("Transcript")
@@ -554,6 +573,7 @@ func TestHomePreviewScrollsFromEnd(t *testing.T) {
 	m := tui.New(f, tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{})})
 	run(t, m, c, m.Init())
 	m.SetSize(160, 30)
+	onProject(t, m, c, "api")
 	keys(t, m, c, typed("ljjj")...)
 	b := frame(m, 160, 30)
 	contains(t, b, "ENDMARK")

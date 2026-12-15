@@ -52,6 +52,9 @@ func TestMain(m *testing.M) {
 	// written; modules_test.go turns both on where it tests them.
 	moduleSet = modules.All
 	stampBaseline = func() {}
+	// Outside tmux the commands use the default server (of the test's
+	// private tmux dir) as before; socket_test.go tests the rule.
+	outsideTmuxSocket = func() string { return "" }
 	// No test ever reaches a real tmux client (the owner's terminal).
 	handoffTmux = func(string) handoffClient { return &fakeHandoff{} }
 	// Agent probes must never run a real tool: only fake tools, which

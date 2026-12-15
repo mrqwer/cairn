@@ -362,6 +362,7 @@ func newWsApplyCmd(sync bool) *cobra.Command {
 					summary = st.Bold(summary)
 				}
 				_, _ = fmt.Fprintln(out, summary)
+				attachHint(out, r.socket)
 			}
 			return err
 		},

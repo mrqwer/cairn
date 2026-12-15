@@ -38,6 +38,9 @@ type Options struct {
 	// conversation's resume or start switches the client; the UI then
 	// ends once it succeeded, as Enter on a project does.
 	Popup bool
+	// NoTmux: the UI runs outside tmux, so Enter on a conversation ends
+	// it and runs the resume in this terminal (view.ResumeHereAction).
+	NoTmux bool
 	// Pick opens home in filter mode (cairn ui --pick, cairn open): typed
 	// letters filter until Esc.
 	Pick bool

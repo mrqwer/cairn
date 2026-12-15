@@ -3,6 +3,8 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -106,4 +108,32 @@ func detectModules() modules.Set {
 		Dirs: dirs, Exists: wsRoot.Exists, SysExists: sysRoot.Exists,
 		KnowledgeRoot: kroot, ProjectNote: note, Registry: e.RegistryPath(), Baseline: baseline(dirs), GOOS: goos,
 	})
+}
+
+// cairnSocket is the tmux server cairn uses outside tmux on a home that
+// did not ask for the default one (spec v3 §9.2): tmux -L cairn.
+const cairnSocket = "cairn"
+
+// outsideTmuxSocket is the tmux server of a command run outside tmux with
+// no --socket or $CAIRN_TMUX_SOCKET (a seam). cairn never starts sessions
+// on the default server unasked, so a fresh home gets socket cairn; a
+// home upgraded from v2 (its sessions and cairn-up.service live on the
+// default server) or one with the host module (its tmux service starts
+// the default server) keeps "" as before.
+var outsideTmuxSocket = firstRunSocket
+
+func firstRunSocket() string {
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil || baseline(dirs) == modules.BaselineV2 || moduleSet().On(modules.Host) {
+		return ""
+	}
+	return cairnSocket
+}
+
+// attachHint prints how to attach to socket cairn after a command outside
+// tmux put sessions there (§9.2: "tmux -L cairn attach" printed).
+func attachHint(w io.Writer, socket string) {
+	if socket == cairnSocket && os.Getenv("TMUX") == "" {
+		_, _ = fmt.Fprintln(w, "attach with: tmux -L "+cairnSocket+" attach")
+	}
 }
