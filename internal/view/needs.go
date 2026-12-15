@@ -220,10 +220,11 @@ func AnswerActions(c HomeConv) []Action {
 
 // Words of answering from home.
 const (
-	FormReply  = "Reply (one line, then Enter)"
-	FieldReply = "Reply"
-	ReplyEmpty = "type the reply first"
-	ApproveOff = "cairn does not approve this tool's prompts yet: answer in its pane, or ! denies"
-	PromptGone = "no permission prompt to answer"
-	ReadingAsk = "reading the prompt…"
+	FormReply   = "Reply (one line, then Enter)"
+	FieldReply  = "Reply"
+	ReplyEmpty  = "type the reply first"
+	ApproveOff  = "cairn does not approve this tool's prompts yet: answer in its pane, or ! denies"
+	PromptGone  = "no permission prompt to answer"
+	ReadingAsk  = "reading the prompt…"
+	PromptMoved = "the prompt came back after the cursor moved: press y again"
 )

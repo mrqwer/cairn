@@ -3,6 +3,7 @@ package tui
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/ui/term"
@@ -13,6 +14,14 @@ import (
 // returns what the event loop must do. It never blocks and never reads
 // the source.
 func (m *Model) Key(k term.Key) Effect {
+	e := m.key(k)
+	if id := m.dwell(); id != "" && e.Seen == "" {
+		e.Seen = id
+	}
+	return e
+}
+
+func (m *Model) key(k term.Key) Effect {
 	m.touched = true
 	m.footer, m.warn = "", false
 	if k.Code == term.KeyCtrlC {
@@ -699,16 +708,22 @@ func (m *Model) run(a view.Action) Effect {
 		return Effect{}
 	}
 	if (a.ID == view.ActionApprove || a.ID == view.ActionDeny) && a.Preview != nil {
+		// SetPrompt asks y/N with the command it printed, if this read is
+		// still the latest and the cursor still on its conversation.
+		c, _ := m.curConv()
+		m.promptSeq++
+		m.promptConv = c.ID
 		m.footer, m.warn = view.ReadingAsk, false
-		return Effect{Prompt: &a} // SetPrompt asks y/N with the command it printed
+		return Effect{Prompt: &a, PromptSeq: m.promptSeq}
 	}
 	if a.ID == view.ActionReply {
 		m.form = &form{title: view.FormReply, act: a, arg: true, fields: []field{{label: view.FieldReply, text: true}}}
 		m.mode = modeForm
-		return Effect{}
+		c, _ := m.curConv()
+		return Effect{Seen: c.ID} // answering it reads it
 	}
 	if m.job == nil && view.Confirms(a) {
-		m.confirm, m.confirmObj, m.mode = &a, m.confirmObject(a), modeConfirm
+		m.confirm, m.confirmObj, m.mode, m.confirmAt = &a, m.confirmObject(a), modeConfirm, time.Time{}
 		return Effect{}
 	}
 	return m.runAction(a)
@@ -717,13 +732,20 @@ func (m *Model) run(a view.Action) Effect {
 // confirmKey answers the y/N question: y runs the action, anything else
 // drops it.
 func (m *Model) confirmKey(k term.Key) Effect {
+	if !m.confirmAt.IsZero() && m.o.Now().Sub(m.confirmAt) < typeahead {
+		return Effect{} // typed before the question was seen
+	}
 	a := m.confirm
-	m.confirm, m.mode = nil, modeNormal
+	m.confirm, m.mode, m.confirmAt = nil, modeNormal, time.Time{}
 	if a != nil && k.Code == term.KeyRune && (k.Rune == 'y' || k.Rune == 'Y') {
 		return m.runAction(*a)
 	}
 	return Effect{}
 }
+
+// typeahead is how long after a prompt's y/N opens keys are dropped: the
+// answer needs a key pressed once the question is on screen.
+const typeahead = 150 * time.Millisecond
 
 // confirmObject is how the y/N question before a names what it acts on:
 // the selected conversation (label, tool, project) or project, or an

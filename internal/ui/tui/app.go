@@ -78,6 +78,7 @@ type jobMsg struct{ ev run.JobEvent }
 
 // promptMsg is the permission prompt an approve or deny read.
 type promptMsg struct {
+	seq  int
 	act  view.Action
 	out  []byte
 	code int
@@ -313,7 +314,10 @@ func (a *app) apply(eff Effect) error {
 		a.loadChoices()
 	}
 	if eff.Prompt != nil && a.r != nil {
-		a.readPrompt(*eff.Prompt)
+		a.readPrompt(eff.PromptSeq, *eff.Prompt)
+	}
+	if eff.Seen != "" {
+		go a.m.MarkSeen(a.ctx, eff.Seen)
 	}
 	if eff.Cancel && a.r != nil {
 		_ = a.r.Cancel() // no job any more: it already ended
@@ -435,7 +439,7 @@ func (a *app) handle(msg any) error {
 	case choicesMsg:
 		a.m.SetProjects(msg.ids, msg.err)
 	case promptMsg:
-		a.m.SetPrompt(msg.act, msg.out, msg.code, msg.err)
+		a.m.SetPrompt(msg.seq, msg.act, msg.out, msg.code, msg.err)
 	case loadMsg:
 		a.loaded(msg)
 	case tailAskMsg:
@@ -620,9 +624,9 @@ func (a *app) follow(sub <-chan run.JobEvent) {
 }
 
 // readPrompt reads the prompt act answers (its Preview) off the loop.
-func (a *app) readPrompt(act view.Action) {
+func (a *app) readPrompt(seq int, act view.Action) {
 	go func() {
-		msg := promptMsg{act: act}
+		msg := promptMsg{seq: seq, act: act}
 		defer func() {
 			if r := recover(); r != nil {
 				msg.err = fmt.Errorf("reading the prompt failed: %v", r)

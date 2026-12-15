@@ -620,10 +620,35 @@ func (m *Model) FetchTail(ctx context.Context, req LoadReq) (t Tail, err error) 
 		return Tail{Stamp: stamp, Same: true}, nil
 	}
 	tl, err := m.src.Transcript(ctx, req.Params.ID, tailLines)
-	if err == nil { // shown: the conversation is read (Needs you)
-		_ = m.src.MarkSeen(ctx, req.Params.ID)
-	}
 	return Tail{T: tl, Stamp: stamp}, err
+}
+
+// MarkSeen marks conversation id read (it leaves Needs you's finished
+// turns); like Fetch it runs beside the model.
+func (m *Model) MarkSeen(ctx context.Context, id string) {
+	defer func() { _ = recover() }()
+	_ = m.src.MarkSeen(ctx, id)
+}
+
+// seenAfter is how long a preview is on screen before it marks its
+// conversation read: scrolling past a row does not.
+const seenAfter = time.Second
+
+// dwell is the unread conversation whose preview has been shown, its
+// transcript loaded, for seenAfter (to mark read), else "".
+func (m *Model) dwell() string {
+	c, ok := m.selConv()
+	now := m.o.Now()
+	switch {
+	case !ok:
+		m.seenID = ""
+	case c.ID != m.seenID:
+		m.seenID, m.seenSince = c.ID, now
+	case c.Unread && m.seenDone != c.ID && m.tails[c.ID] != nil && now.Sub(m.seenSince) >= seenAfter:
+		m.seenDone = c.ID
+		return c.ID
+	}
+	return ""
 }
 
 // SetTail hands back a conversation preview's transcript.
@@ -859,7 +884,7 @@ func (m *Model) sectLine(h *view.Home, it homeItem, w int) line {
 	if pr == "" {
 		pr = view.Unassigned
 	}
-	colW := min(max(w/8, 10), 22) // tool@account and project grow with the width
+	colW := min(max(w/6, 10), 22) // tool@account and project grow with the width
 	lw := min(treeLabel-8, max((w-2-2-2*(colW+2)-6)/2, 10))
 	l := line{{"  ", term.Style{}}, {g + " ", m.tone(tone)},
 		{ui.Pad(ui.Truncate(clean(view.ToolAt(c)), colW), colW) + "  ", m.th.muted},

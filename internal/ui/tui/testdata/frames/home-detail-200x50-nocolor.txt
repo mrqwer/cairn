@@ -1,8 +1,8 @@
  cairn · ● 1 waiting · ◐ 1 working · drift 1 · doctor needs attention · today 2/3 MUST                                                                                                            12:04 
   Needs you (1)                                                                                                        │ Сейчас:  Сузить контекст до логина.                                            
-    ● claude          api             login                         waiting for input                             2m   │ Следующий шаг:  Добавить тест на редирект.                                     
+    ● claude               api                  login                         waiting for input                   2m   │ Следующий шаг:  Добавить тест на редирект.                                     
   Working (1)                                                                                                          │ git:  main · 2 files changed                                                   
-    ◐ claude          web             cache                                                                       14m  │        M internal/auth/login.go                                                
+    ◐ claude               web                  cache                                                             14m  │        M internal/auth/login.go                                                
  ▌▾ api  1/2   ● login 2m   ○ older 1h                                              main*           ↗ Api-Gateway      │       ?? notes.txt                                                             
       ▫ editor                                window    running                                                        │ drift:  2 changes to apply  cairn sync api --plan                              
       ▫ logs                                  window    missing                                                        │ last conversation:  "login" 2m ago                                             

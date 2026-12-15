@@ -87,8 +87,11 @@ type Effect struct {
 	Choices  bool
 	// Prompt asks the loop to read the permission prompt an approve or
 	// deny answers (its Preview, cairn agent approve|deny <id> --json),
-	// then hand it to SetPrompt.
-	Prompt *view.Action
+	// then hand it to SetPrompt with PromptSeq.
+	Prompt    *view.Action
+	PromptSeq int
+	// Seen marks a conversation read (Needs you) off the loop.
+	Seen string
 }
 
 // loadingAfter is how long a screen without data waits before it says it
@@ -171,9 +174,15 @@ type Model struct {
 	tailBusy   map[string]bool   // a check of the transcript is out
 	tailAt     time.Time         // when the selected transcript was last checked
 	confirmObj string            // what the y/N question names
-	goQuit     bool              // the next job is a go-there: a success ends the UI (Popup)
-	done       bool              // a go-there job succeeded: the loop ends
-	pal        []palEntry        // the palette's entries while it is open
+	confirmAt  time.Time         // when a prompt's y/N opened: keys typed ahead are dropped
+	promptSeq  int               // the latest prompt read asked for
+	promptConv string            // the conversation it reads
+	seenID     string            // the conversation the preview shows, since seenSince
+	seenSince  time.Time
+	seenDone   string     // the last one marked read
+	goQuit     bool       // the next job is a go-there: a success ends the UI (Popup)
+	done       bool       // a go-there job succeeded: the loop ends
+	pal        []palEntry // the palette's entries while it is open
 	psel       int
 	confirm    *view.Action // the action y runs
 	toast      string
@@ -293,14 +302,14 @@ func (m *Model) Poll() Effect {
 	}
 	// A preview whose transcript was never asked for (the list loaded
 	// under the cursor, no key moved it) asks now.
-	eff := Effect{Loads: append(m.tailCheck(), m.tailReq()...)}
+	eff := Effect{Loads: append(m.tailCheck(), m.tailReq()...), Seen: m.dwell()}
 	p := m.panes[view.ScreenHome]
 	if m.id() != view.ScreenHome || p.pending || p.s == nil || m.o.Now().Sub(m.extrasAt) < extrasEvery {
 		return eff
 	}
 	p.p.Fetch = true
 	e := m.reload(view.ScreenHome)
-	e.Loads = append(e.Loads, eff.Loads...)
+	e.Loads, e.Seen = append(e.Loads, eff.Loads...), eff.Seen
 	return e
 }
 

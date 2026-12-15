@@ -135,8 +135,10 @@ func TestHomeAnswerKeys(t *testing.T) {
 		t.Fatalf("y: %+v", e)
 	}
 	shown := `{"id":"01C4","tool":"claude","command":"go test ./...","fp":"3f9c","approve":["cairn","agent","approve","01C4","--prompt","3f9c"],"deny":["cairn","agent","deny","01C4","--prompt","3f9c"]}`
-	m.SetPrompt(*e.Prompt, []byte(shown), 0, nil)
-	contains(t, frame(m, 120, 40), `Approve once "go test ./..." (claude@work · deploy)?  [y/N]  cairn agent approve 01C4 --prompt 3f9c`)
+	m.SetPrompt(e.PromptSeq, *e.Prompt, []byte(shown), 0, nil)
+	contains(t, frame(m, 120, 40), `Approve once "go test ./..." in "deploy" (claude · web)?  [y/N]`)
+	contains(t, frame(m, 120, 40), `cairn agent approve 01C4 --prompt 3f9c`)
+	c.add(time.Second) // a key pressed once the question is on screen
 	e = keys(t, m, c, typed("y")...)
 	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "approve", "01C4", "--prompt", "3f9c"}) {
 		t.Fatalf("y y: %+v", e.Run)
@@ -145,7 +147,8 @@ func TestHomeAnswerKeys(t *testing.T) {
 	m.JobEvent(vrun.JobEvent{Job: 1, Done: true, Code: 0})
 
 	e = keys(t, m, c, typed("!")...)
-	m.SetPrompt(*e.Prompt, []byte(`{"id":"01C4","command":"rm -rf x","deny":["cairn","agent","deny","01C4","--prompt","77aa"]}`), 0, nil)
+	m.SetPrompt(e.PromptSeq, *e.Prompt, []byte(`{"id":"01C4","command":"rm -rf x","deny":["cairn","agent","deny","01C4","--prompt","77aa"]}`), 0, nil)
+	c.add(time.Second)
 	if e = keys(t, m, c, typed("y")...); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "deny", "01C4", "--prompt", "77aa"}) {
 		t.Fatalf("! y: %+v", e.Run)
 	}
@@ -155,13 +158,14 @@ func TestHomeAnswerKeys(t *testing.T) {
 	// Not approvable (no approve argv), refused (exit 3), or an argv for
 	// another conversation: nothing runs.
 	e = keys(t, m, c, typed("y")...)
-	m.SetPrompt(*e.Prompt, []byte(`{"id":"01C4","command":"x","deny":["cairn","agent","deny","01C4","--prompt","1"]}`), 0, nil)
+	m.SetPrompt(e.PromptSeq, *e.Prompt, []byte(`{"id":"01C4","command":"x","deny":["cairn","agent","deny","01C4","--prompt","1"]}`), 0, nil)
 	contains(t, frame(m, 120, 40), view.ApproveOff)
 	e = keys(t, m, c, typed("y")...)
-	m.SetPrompt(*e.Prompt, []byte("cairn: the prompt changed (no permission prompt on screen)\n"), 3, nil)
+	m.SetPrompt(e.PromptSeq, *e.Prompt, []byte("cairn: the prompt changed (no permission prompt on screen)\n"), 3, nil)
 	contains(t, frame(m, 120, 40), "the prompt changed")
 	e = keys(t, m, c, typed("y")...)
-	m.SetPrompt(*e.Prompt, []byte(`{"id":"01C4","approve":["cairn","agent","approve","01ZZ","--prompt","1"]}`), 0, nil)
+	m.SetPrompt(e.PromptSeq, *e.Prompt, []byte(`{"id":"01C4","approve":["cairn","agent","approve","01ZZ","--prompt","1"]}`), 0, nil)
+	c.add(time.Second)
 	if e = keys(t, m, c, typed("y")...); e.Run != nil {
 		t.Fatalf("an argv for another conversation ran: %+v", e.Run)
 	}
@@ -186,19 +190,121 @@ func TestHomeAnswerKeys(t *testing.T) {
 	}
 }
 
-// TestHomePreviewMarksRead: a conversation's preview, once shown, is
-// marked read (it leaves Needs you's finished turns).
+// TestHomePreviewMarksRead: a conversation is marked read once its
+// preview has been on screen for a second, or on R; scrolling past is not
+// reading.
 func TestHomePreviewMarksRead(t *testing.T) {
 	f := dataFake()
 	c := &clock{t: t0}
 	m := tui.New(f, tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{})})
 	run(t, m, c, m.Init())
 	m.SetSize(120, 40)
-	e := keys(t, m, c, typed("j")...) // cache
-	keys(t, m, c, typed("k")...)      // login: its transcript is read for the preview
-	_ = e
-	if !slices.Contains(f.Marked, "01C1") {
-		t.Fatalf("marked %v, want 01C1 after its preview", f.Marked)
+	for _, k := range []string{"j", "k", "j"} { // over login and back, quickly
+		if e := press(t, m, c, typed(k)...); e.Seen != "" {
+			t.Fatalf("scrolling marked %q", e.Seen)
+		}
+		c.add(300 * time.Millisecond)
+	}
+	press(t, m, c, typed("k")...) // login, and it stays
+	c.add(500 * time.Millisecond)
+	if e := m.Poll(); e.Seen != "" {
+		t.Fatalf("marked %q after half a second", e.Seen)
+	}
+	c.add(600 * time.Millisecond)
+	if e := m.Poll(); e.Seen != "01C1" {
+		t.Fatalf("Poll after 1.1s marked %q, want 01C1", e.Seen)
+	}
+	c.add(2 * time.Second)
+	if e := m.Poll(); e.Seen != "" {
+		t.Fatalf("marked again: %q", e.Seen)
+	}
+}
+
+// TestHomeLatePrompt: a prompt read that comes back once the user moved
+// on (into the reply form, the filter, another row) or was asked again
+// is dropped: the keys typed meanwhile answer nothing. A y/N needs a key
+// pressed after it appeared.
+func TestHomeLatePrompt(t *testing.T) {
+	shown := []byte(`{"id":"01C4","command":"rm -rf /important","approve":["cairn","agent","approve","01C4","--prompt","3f9c"]}`)
+	noRun := func(t *testing.T, m *tui.Model, c *clock, ks ...term.Key) {
+		t.Helper()
+		for _, k := range ks {
+			if e := press(t, m, c, k); e.Run != nil {
+				t.Fatalf("a typed-ahead key ran %v", e.Run.Argv)
+			}
+		}
+		if strings.Contains(frame(m, 120, 40).Text(), "[y/N]") {
+			t.Fatalf("a late prompt asked:\n%s", frame(m, 120, 40).Text())
+		}
+	}
+	t.Run("reply form", func(t *testing.T) {
+		m, c := sectionsModel(t, false)
+		e := keys(t, m, c, typed("y")...) // deploy
+		keys(t, m, c, typed("jR")...)     // reply to login
+		m.SetPrompt(e.PromptSeq, *e.Prompt, shown, 0, nil)
+		noRun(t, m, c, typed("yes")...)
+		contains(t, frame(m, 120, 40), view.FormReply)
+	})
+	t.Run("filter", func(t *testing.T) {
+		m, c := sectionsModel(t, false)
+		e := keys(t, m, c, typed("y")...)
+		keys(t, m, c, typed("/")...)
+		m.SetPrompt(e.PromptSeq, *e.Prompt, shown, 0, nil)
+		noRun(t, m, c, typed("y")...)
+	})
+	t.Run("moved cursor", func(t *testing.T) {
+		m, c := sectionsModel(t, false)
+		e := keys(t, m, c, typed("y")...)
+		keys(t, m, c, typed("jj")...)
+		m.SetPrompt(e.PromptSeq, *e.Prompt, shown, 0, nil)
+		contains(t, frame(m, 120, 40), view.PromptMoved)
+		noRun(t, m, c, typed("y")...)
+	})
+	t.Run("older read", func(t *testing.T) {
+		m, c := sectionsModel(t, false)
+		old := keys(t, m, c, typed("y")...)
+		e := keys(t, m, c, typed("y")...) // asked again
+		m.SetPrompt(old.PromptSeq, *old.Prompt, shown, 0, nil)
+		noRun(t, m, c)
+		m.SetPrompt(e.PromptSeq, *e.Prompt, shown, 0, nil)
+		contains(t, frame(m, 120, 40), "[y/N]")
+	})
+	t.Run("typeahead", func(t *testing.T) {
+		m, c := sectionsModel(t, false)
+		e := keys(t, m, c, typed("y")...)
+		m.SetPrompt(e.PromptSeq, *e.Prompt, shown, 0, nil)
+		c.add(50 * time.Millisecond)
+		if e := keys(t, m, c, typed("y")...); e.Run != nil {
+			t.Fatalf("a key 50ms after the question ran %v", e.Run.Argv)
+		}
+		contains(t, frame(m, 120, 40), `"rm -rf /important" in "deploy" (claude · web)`)
+		narrow := frame(m, 80, 24) // wrapped, not cut: the command and the argv it runs
+		contains(t, narrow, `"rm -rf /important"`)
+		contains(t, narrow, "cairn agent approve 01C4 --prompt 3f9c")
+		c.add(200 * time.Millisecond)
+		if e := keys(t, m, c, typed("y")...); e.Run == nil || !slices.Equal(e.Run.Argv, []string{"agent", "approve", "01C4", "--prompt", "3f9c"}) {
+			t.Fatalf("a fresh y: %+v", e.Run)
+		}
+	})
+}
+
+// TestHomeAnswerRefused: an approve, deny or reply the CLI refuses (exit
+// 3) says the CLI's reason in the footer, and the screens reload.
+func TestHomeAnswerRefused(t *testing.T) {
+	m, c := sectionsModel(t, false)
+	e := keys(t, m, c, typed("y")...)
+	m.SetPrompt(e.PromptSeq, *e.Prompt, []byte(`{"id":"01C4","command":"x","approve":["cairn","agent","approve","01C4","--prompt","3f9c"]}`), 0, nil)
+	c.add(time.Second)
+	e = keys(t, m, c, typed("y")...)
+	m.JobStarted(1, e.Run.Argv)
+	m.JobEvent(vrun.JobEvent{Job: 1, Line: "cairn: the prompt changed since it was read: press y again"})
+	if !m.JobEvent(vrun.JobEvent{Job: 1, Done: true, Code: 3}) {
+		t.Fatal("a refused answer must reload")
+	}
+	b := frame(m, 120, 40)
+	contains(t, b, "the prompt changed since it was read")
+	if strings.Contains(b.Text(), "differences found") {
+		t.Fatalf("exit 3 read as sync's:\n%s", b.Text())
 	}
 }
 

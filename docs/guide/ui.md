@@ -16,7 +16,8 @@ starting a conversation closes the UI once the client switched; full screen it k
 conversations waiting for you. Permission prompts come first (`Bash: go test ./...`, or
 `permission: Bash`), then questions (`waiting for input`), then turns that ended (idle, done or
 failed) since you last looked, within the last day. "Looked" means you resumed it (`cairn agent
-open`) or its preview was shown; the read marks are kept in `$XDG_STATE_HOME/cairn/agents/seen.json`.
+open`, or `Enter`), replied with `R`, or kept its preview on screen for a second (moving the
+cursor past a row does not count); the read marks are kept in `$XDG_STATE_HOME/cairn/agents/seen.json`.
 Each row is the state glyph · `tool@account` (just the tool on its own login) · project · label
 · what it waits on · how long it waited. **Working** lists the conversations at work or starting,
 newest first. The cursor never stops on a section title; it starts on the first row.
@@ -26,9 +27,14 @@ On a section row:
   that row's project.
 - On a permission prompt, `y` approves once and `!` denies. Each first reads the prompt with
   `cairn agent approve|deny <id> --json`, then asks y/N, naming the command on screen and showing
-  the exact `cairn agent approve <id> --prompt <token>` it will run. If cairn cannot approve that
-  tool's prompts, `y` says so and runs nothing.
-- `R` asks for one line and runs `cairn agent send <id> -- '<text>'`.
+  the exact `cairn agent approve <id> --prompt <token>` it will run, wrapped over up to three
+  lines. The question needs a key pressed after it appears: keys typed in the first 150 ms are
+  ignored. If you moved on while the prompt was read (another row, a filter, a form), nothing
+  is asked; press `y` again. If cairn cannot approve that tool's prompts, `y` says so and runs
+  nothing. If the prompt changed before the answer, cairn refuses (exit 3), the footer says why,
+  and home reloads.
+- `R` asks for one line and runs `cairn agent send <id> -- '<text>'`. The reply text shows in the
+  TUI's command log (`L`), as the command it ran; cairn's history keeps only its length.
 
 `g i` jumps to the first Needs you row. Both sections hide while a filter is typed, and in the
 picker (`cairn ui --pick`, `M-p`), which stays a project switcher.
