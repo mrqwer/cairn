@@ -66,8 +66,8 @@ strip says "reconnecting…" and the page tries again after 1, 2, 4 … 30 secon
 `l h` expand / collapse, `n u|c|i` new claude / codex / agy conversation, `N` the project's DevLog
 note, `r` rename, `a` continue on another account, `d` archive, `m` move to a project, `* o` mark
 important / open, `u` unarchive, `Space` select (conversations), `x` clear, `:` or `Ctrl-P` the
-palette (every action with its command), `?` the keys, `g a|h|d|u` conversations / history /
-doctor / accounts, `L` the Commands panel, `Ctrl-/` the preview, `e` edit the project's config. Right-click a row for its actions.
+palette (every action with its command), `?` the keys, `g a|h|d|u|c` conversations / history /
+doctor / accounts / harness, `L` the Commands panel, `Ctrl-/` the preview, `e` edit the project's config. Right-click a row for its actions.
 
 ## Actions from the browser
 
@@ -109,6 +109,27 @@ fullest window of any account (`claude 5h 92%`), coloured ok below 70%, warn to 
 and links to Accounts. Under `--insecure-remote` (plain HTTP beyond loopback) the addresses are
 left out. agy has no accounts, so it shows only in the chip and in
 `cairn account usage`.
+
+## Harness
+
+The Harness page (`g c`; in the rail under System once you opened it) shows what each AI tool is set up
+with, read by `cairn config ls --json`: one row per memory file, skill, slash command, plugin, MCP server
+and cairn hook, one column per tool, and a column for an account only when it has an item of its own (one main lacks or has with
+other content).
+Cells are ✓ present, ✗ absent, ≠ same name with other content; MCP servers show their program,
+transport and the *names* of their environment variables, never the values. **Project…** adds that
+project's own items and fills the **Memory chain** tab (`cairn config memory <project> --json`): every
+CLAUDE.md / AGENTS.md from `~` to the project root with its lines and ≈ tokens, files over 200 lines
+flagged, and CLAUDE.md and AGENTS.md of one directory flagged when they differ in over 30% of lines.
+
+In the header, the state of cairn's hooks per tool and account (`cairn agent hooks status --json`;
+the detail in the tooltip), and **Config hub**, the classic hub page (also `config hub` in the
+palette).
+**Install hooks** (`I`) asks for the tool and account, shows the diff
+(`cairn agent hooks install --tool <t> [--account <a>] --plan`), and writes only after you confirm
+(`… --yes`); `cairn undo` reverts it. `Enter` on a row copies the command that opens its file
+(`${EDITOR:-vi} '<path>'`) for a terminal: the web server has no terminal to run an editor in. Nothing
+else on this page runs or writes anything.
 
 ## Theme
 
@@ -160,7 +181,7 @@ The name (`stats`) is the route's `view`. The screen object:
 Every screen needs `head` and `route` (home has no `route`: it is the fallback); a table screen also needs `cols`, a panel screen `panel` and `panelBody`. Rules the tests
 hold you to:
 
-- no `g` key twice and none of the built-in ones (g d t k c s o); the page also refuses to boot with a clash
+- no `g` key twice and none of the built-in ones (g d t k s o); the page also refuses to boot with a clash
 - every named import is exported by its module (`TestAppImportsExported`); imports are written
   `from './name.js'`, and the linker refuses any other relative form
 - the owner palette only (`TestAppCSSPalette`) and the byte budget (`TestStaticBudget60KiB`)

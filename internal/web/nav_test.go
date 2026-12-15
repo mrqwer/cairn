@@ -36,7 +36,7 @@ func TestJSScreensNav(t *testing.T) {
 // TestScreenJumpsUnique: the g keys (jump: { key: … }) of the screens in
 // screens.js differ from each other and from the built-in ones
 // (BUILTIN_JUMPS in keys.js); each screen with a jump has a hash and a
-// rail item; home, conversations, accounts and history have one. Any
+// rail item (a getter when it shows only after a first visit); home, conversations, accounts and history have one. Any
 // number of other screens may.
 func TestScreenJumpsUnique(t *testing.T) {
 	keyRE := regexp.MustCompile(`\bjump: \{ key: '([^']+)'`)
@@ -48,7 +48,7 @@ func TestScreenJumpsUnique(t *testing.T) {
 	for _, m := range regexp.MustCompile(`\b([a-z]): \(\) =>`).FindAllStringSubmatch(builtin[1], -1) {
 		taken[m[1]] = "keys.js"
 	}
-	if len(taken) != 7 {
+	if len(taken) != 6 { // g c went to the Harness screen (spec §3.3)
 		t.Fatalf("built-in jumps: %v", taken)
 	}
 	core := map[string]bool{"js/home.js": false, "js/conversations.js": false, "js/accounts.js": false, "js/history.js": false}
@@ -63,7 +63,7 @@ func TestScreenJumpsUnique(t *testing.T) {
 				t.Errorf("g %s: %s and %s", m[1], was, f)
 			}
 			taken[m[1]] = f
-			if !strings.Contains(src, "  hash: '#/") || !strings.Contains(src, "  rail: { label: ") {
+			if !strings.Contains(src, "  hash: '#/") || !strings.Contains(src, "  rail: { label: ") && !strings.Contains(src, "  get rail() {") {
 				t.Errorf("%s: a jump without a hash or a rail item", f)
 			}
 		}

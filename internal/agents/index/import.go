@@ -363,7 +363,11 @@ func importOne(a adapter.Adapter, p Parser, path, nativeID string, opt ImportOpt
 // cleanCwd keeps a transcript's working directory only when it is a clean
 // absolute path without control characters: it is untrusted file content
 // and later becomes a pane's directory.
-func cleanCwd(s string) string {
+func cleanCwd(s string) string { return CleanCwd(s) }
+
+// CleanCwd is cleanCwd for a working directory from another untrusted
+// source (a hook's input).
+func CleanCwd(s string) string {
 	if s == "" || !filepath.IsAbs(s) || len(s) > 4096 || filepath.Clean(s) != s {
 		return ""
 	}

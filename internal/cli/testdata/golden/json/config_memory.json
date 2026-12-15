@@ -1,0 +1,17 @@
+{
+  "root": "<TMP>/src/demo",
+  "files": [
+    {
+      "path": "<TMP>/.claude/CLAUDE.md",
+      "tools": [
+        "claude"
+      ],
+      "lines": 1,
+      "tokens": 1
+    }
+  ],
+  "tokens": {
+    "claude": 1
+  },
+  "drift": []
+}

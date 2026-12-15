@@ -303,6 +303,9 @@ func nextStep(kind string) string {
 	if strings.HasPrefix(kind, "config.") {
 		return "To apply the hub again: cairn config apply   (config only; tmux was not changed)"
 	}
+	if strings.HasPrefix(kind, "agents.hooks.") {
+		return "The tool's settings file is written; see: cairn agent hooks status"
+	}
 	if strings.HasPrefix(kind, "trash.") {
 		return "The transcript is back in cairn's trash: cairn system trash ls"
 	}
