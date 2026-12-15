@@ -116,7 +116,7 @@ func TestFirstWord(t *testing.T) {
 	}
 }
 
-const codexConfig = `# my codex
+const codexUserConfig = `# my codex
 model = "o4"   # pinned
 
 [mcp_servers.gh]
@@ -125,7 +125,7 @@ command = "gh-mcp"
 
 func TestCodexInstallUninstall(t *testing.T) {
 	self := selfBin(t)
-	out, err := CodexInstall([]byte(codexConfig), self)
+	out, err := CodexInstall([]byte(codexUserConfig), self)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestCodexInstallUninstall(t *testing.T) {
 		t.Fatalf("second install: %v\n%s", err, again)
 	}
 	back, err := CodexUninstall(out)
-	if err != nil || string(back) != codexConfig {
+	if err != nil || string(back) != codexUserConfig {
 		t.Fatalf("uninstall: %v\n%q", err, back)
 	}
 	if st := CodexStatus(out, selfBin(t)); st.State != StateOutdated {

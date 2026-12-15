@@ -259,11 +259,11 @@ func newHooksStatusCmd() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), rows)
 			}
 			for _, r := range rows {
-				line := fmt.Sprintf("%-8s %-16s %-14s %s", r.Tool, strings.Join(r.Account, ","), r.State, r.Target)
+				line := cell(r.Tool, 7) + " " + cell(strings.Join(r.Account, ","), 15) + " " + cell(r.State, 13) + " " + ui.SafeLine(r.Target)
 				if r.Detail != "" {
-					line += "  (" + r.Detail + ")"
+					line += "  (" + ui.SafeLine(r.Detail) + ")"
 				}
-				_, _ = fmt.Fprintln(cmd.OutOrStdout(), ui.SafeLine(line))
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), line)
 			}
 			return nil
 		},

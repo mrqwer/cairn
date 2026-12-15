@@ -50,7 +50,7 @@ func newConfigCmd() *cobra.Command {
 			return nil
 		},
 	})
-	cmd.AddCommand(newConfigExplainCmd())
+	cmd.AddCommand(newConfigExplainCmd(), newConfigLsCmd(), newConfigMemoryCmd())
 	cmd.AddCommand(newConfigInitCmd(), newConfigShowCmd(), newConfigStatusCmd(), newConfigDoctorCmd(),
 		newConfigDiffCmd(), newConfigApplyCmd(), newConfigRmCmd(), newConfigReleaseCmd(), newConfigExecCmd(),
 		newConfigTrustCmd(), newConfigUntrustCmd(), newConfigAdoptCmd(), newConfigDriftCmd())
