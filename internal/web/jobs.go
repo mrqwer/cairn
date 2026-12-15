@@ -58,6 +58,8 @@ func (s *Server) jobViewOf(j *run.Job) jobView {
 		jv.Cancel, jv.CSRF, jv.Label = href+"/cancel", s.csrf, view.WebJobCancel
 	case j.Code == 0:
 		jv.Word, jv.Tone = run.ExitWord(j.Code), string(view.ToneOK)
+	case j.Code == run.ExitChanged && run.ExpectsRev(j.Argv):
+		jv.Word, jv.Tone = view.WebJobChanged, string(view.ToneWarn)
 	case j.Code == 3, j.Code == 4, j.Code == 130:
 		jv.Word, jv.Tone = run.ExitWord(j.Code), string(view.ToneWarn)
 	default:

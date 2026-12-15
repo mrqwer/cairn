@@ -1021,3 +1021,17 @@ func TestRevParam(t *testing.T) {
 		t.Fatalf("rev 0af3: %v %v", p, err)
 	}
 }
+
+// A job that exits 3 with --expect-rev says its item changed elsewhere;
+// another exit 3 keeps its usual word.
+func TestJobViewChangedElsewhere(t *testing.T) {
+	s := &Server{}
+	j := &run.Job{ID: 1, Argv: []string{"agent", "mark", "--expect-rev=a1", "01C1", "open"}, Done: true, Code: 3}
+	if jv := s.jobViewOf(j); jv.Word != view.WebJobChanged {
+		t.Fatalf("word %q", jv.Word)
+	}
+	j.Argv = []string{"config", "apply", "--exit-code"}
+	if jv := s.jobViewOf(j); jv.Word != run.ExitWord(3) {
+		t.Fatalf("word %q", jv.Word)
+	}
+}
