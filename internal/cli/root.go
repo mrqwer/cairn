@@ -179,7 +179,7 @@ func newSystemCmd(root *cobra.Command) *cobra.Command {
 			return root.GenPowerShellCompletionWithDesc(out)
 		},
 	}
-	cmd.AddCommand(silent(newEventCmd()), newPokeCmd(), annotate(newNvimCmd(), annModule, modules.Nvim), newTmuxCmd(), newInitCmd(), completion)
+	cmd.AddCommand(silent(newEventCmd()), newPokeCmd(), annotate(newNvimCmd(), annModule, modules.Nvim), newTmuxCmd(), newInitCmd(), newTrashCmd(), completion)
 	// The lists leave out the commands of modules that are off; they are
 	// worked out when the help shows, never on an ordinary run.
 	help := cmd.HelpFunc()

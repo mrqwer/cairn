@@ -43,6 +43,9 @@ type Conversation struct {
 	Worktree      string `json:"worktree,omitempty"`
 	Branch        string `json:"branch,omitempty"`
 	Profile       string `json:"profile,omitempty"`
+	// Model, when set, is passed to the tool as its model on launch over
+	// the profile's (agent set --model; kept in the curated overlay).
+	Model string `json:"model,omitempty"`
 	// Account is the tool account the conversation runs on ("" is main).
 	Account string `json:"account,omitempty"`
 	// Risk is set when the conversation was launched (or created) with

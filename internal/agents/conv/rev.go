@@ -17,7 +17,7 @@ var editLockWait = 10 * time.Second
 
 // Rev is the revision of c a UI passes back with --expect-rev: a hash of
 // what the user sets on it (name, purpose, marks and tags, archive,
-// project, task, account, profile), as the store shows it. Live state
+// project, task, account, profile, model), as the store shows it. Live state
 // written by hooks (state, activity, pane) is left out, so a working
 // agent does not make every action on it a conflict.
 func Rev(c Conversation) string {
@@ -31,7 +31,8 @@ func Rev(c Conversation) string {
 		Archived          bool
 		Project, Task     string
 		Account, Profile  string
-	}{c.ID, c.Name, c.Purpose, c.Tags, c.ArchivedAt, c.isArchived(), c.Project, c.Task, c.Account, c.Profile})
+		Model             string `json:",omitempty"` // revisions from before it existed stay valid
+	}{c.ID, c.Name, c.Purpose, c.Tags, c.ArchivedAt, c.isArchived(), c.Project, c.Task, c.Account, c.Profile, c.Model})
 	return rev.Of(b)
 }
 

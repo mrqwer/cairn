@@ -164,8 +164,8 @@ conversations out with `cairn agent migrate-windows` (running tools keep running
 `docs/guide/agents.md`).
 
 **Check:** `cairn agent ls` lists the imported conversations as `stopped`.
-**Undo:** `cairn agent rm <id>` per conversation (undoable; never pass `--native` or
-`--transcript`, those delete the tool's own data).
+**Undo:** `cairn agent rm <id>` per conversation (undoable; it touches only cairn's record, never the
+transcript; never pass `--native`, which deletes the tool's own data).
 
 ## 7. Replace popups and scripts, one key at a time (live: your tmux.conf)
 

@@ -224,6 +224,7 @@ func historyStoreCtx(ctx context.Context, d xdg.Dirs) history.Store {
 		e, ds, _ := hubHistoryEnv(d)
 		return confighub.RestoreCheck(e, ds)(ev)
 	}}
+	addTrashHooks(&h, d)
 	return h
 }
 
@@ -284,10 +285,18 @@ const exitInterrupted = 130
 // ExitError with code 130 and nothing is applied; the goroutine still
 // reading in is left behind and ends with the process.
 func ask(ctx context.Context, in io.Reader, out io.Writer, question string) (bool, error) {
+	line, err := askLine(ctx, in, out, question+" [y/N] ")
+	ans := strings.ToLower(strings.TrimSpace(line))
+	return ans == "y" || ans == "yes", err
+}
+
+// askLine prints prompt and returns the line typed (ask's handling of an
+// interrupt).
+func askLine(ctx context.Context, in io.Reader, out io.Writer, prompt string) (string, error) {
 	if err := ctx.Err(); err != nil {
-		return false, &ExitError{Code: exitInterrupted}
+		return "", &ExitError{Code: exitInterrupted}
 	}
-	_, _ = fmt.Fprint(out, question+" [y/N] ")
+	_, _ = fmt.Fprint(out, prompt)
 	prompting.Store(true)
 	defer prompting.Store(false)
 	lines := make(chan string, 1)
@@ -298,10 +307,9 @@ func ask(ctx context.Context, in io.Reader, out io.Writer, question string) (boo
 	select {
 	case <-ctx.Done():
 		_, _ = fmt.Fprintln(out, "\ninterrupted, nothing changed")
-		return false, &ExitError{Code: exitInterrupted}
+		return "", &ExitError{Code: exitInterrupted}
 	case line := <-lines:
-		ans := strings.ToLower(strings.TrimSpace(line))
-		return ans == "y" || ans == "yes", nil
+		return line, nil
 	}
 }
 

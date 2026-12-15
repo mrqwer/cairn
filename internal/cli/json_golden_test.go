@@ -28,6 +28,7 @@ import (
 	"github.com/mrqwer/cairn/internal/fsx"
 	"github.com/mrqwer/cairn/internal/plan"
 	"github.com/mrqwer/cairn/internal/tmux"
+	"github.com/mrqwer/cairn/internal/trash"
 	"github.com/mrqwer/cairn/internal/workspace"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
@@ -366,6 +367,16 @@ func jsonCases() []jsonCase {
 			writeFile(t, filepath.Join(f.dir, "config/systemd/user/cairn-tmux.service"), "[Unit]\n")
 		}},
 		{name: "web_service_status", args: []string{"web", "service", "status", "--json"}},
+		{name: "system_trash_ls", args: []string{"system", "trash", "ls", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			src := filepath.Join(f.dir, ".claude/projects/p/s.jsonl")
+			writeFile(t, src, "{}\n")
+			at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+			if _, err := trash.Put(filepath.Join(f.dir, "state/cairn/trash"), src,
+				trash.Item{ID: "2026-12-01/01J9-x", Conv: "01J9", Tool: "claude", Title: "fix login", Event: "000009"}, at); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{name: "agent_show", args: []string{"agent", "show", "fix login", "--json"}},
 		{name: "config_trust_preview", args: []string{"config", "trust", "mcp.srv", "--preview", "--json"}},
 		{name: "task_finish_dry_run_merge", args: []string{"task", "finish", "fix-login", "--merge", "--dry-run", "--json"}, setup: jsonGitTask},

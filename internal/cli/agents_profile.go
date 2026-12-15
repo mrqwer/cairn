@@ -82,7 +82,7 @@ type launchSetup struct {
 // conversation's own, else the task's, else the project's default),
 // refuses an unknown one and risky flags the project has not acknowledged,
 // and maps it to the tool's arguments.
-func (e *agentsEnv) launchProfile(a adapter.Adapter, p workspace.Project, convProfile, taskProfile string) (launchSetup, error) {
+func (e *agentsEnv) launchProfile(a adapter.Adapter, p workspace.Project, convProfile, taskProfile, model string) (launchSetup, error) {
 	var ls launchSetup
 	ls.name, ls.src = profile.Resolve(convProfile, taskProfile, p.Agents.DefaultProfile)
 	var pr profile.Profile
@@ -107,6 +107,9 @@ func (e *agentsEnv) launchProfile(a adapter.Adapter, p workspace.Project, convPr
 				orNone(strings.Join(names, ", ")), profile.Path(e.dirs))
 		}
 	}
+	if model != "" {
+		pr = withModel(pr, a.Name, model)
+	}
 	if err := profile.Check(a, pr); err != nil {
 		return ls, err
 	}
@@ -116,6 +119,29 @@ func (e *agentsEnv) launchProfile(a adapter.Adapter, p workspace.Project, convPr
 	ls.args, ls.unsupported = profile.Args(a, pr)
 	ls.risky = profile.RiskyFlags(a, pr)
 	return ls, nil
+}
+
+// withModel is p with model as its model for tool (over a per-tool one
+// too): the conversation's own model (agent set --model).
+func withModel(p profile.Profile, tool, model string) profile.Profile {
+	q := profile.Profile{Name: p.Name, Settings: map[string]string{}, Tools: map[string]map[string]string{}}
+	if q.Name == "" {
+		q.Name = "(conversation)"
+	}
+	for k, v := range p.Settings {
+		q.Settings[k] = v
+	}
+	q.Settings["model"] = model
+	for t, m := range p.Tools {
+		q.Tools[t] = map[string]string{}
+		for k, v := range m {
+			q.Tools[t][k] = v
+		}
+	}
+	if q.Tools[tool] != nil {
+		q.Tools[tool]["model"] = model
+	}
+	return q
 }
 
 func orNone(s string) string {
@@ -173,7 +199,7 @@ func (e *agentsEnv) paneProfileArgs(out io.Writer) func(conv.Conversation, adapt
 			}
 			taskProfile = tk.Profile
 		}
-		ls, err := e.launchProfile(a, p, c.Profile, taskProfile)
+		ls, err := e.launchProfile(a, p, c.Profile, taskProfile, c.Model)
 		if err != nil {
 			return nil, err
 		}
