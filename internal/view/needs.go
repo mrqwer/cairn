@@ -145,10 +145,10 @@ func NeedWhat(c HomeConv) string {
 		if i := strings.Index(lr, "permission to use "); i >= 0 {
 			r = r[i+len("permission to use "):]
 		}
-		if r == "" {
-			return "permission"
+		if r == "" || strings.EqualFold(r, "permission") {
+			r = c.Tool // the tool's words say no more than "permission"
 		}
-		return "permission: " + r
+		return strings.TrimSuffix("permission: "+r, ": ")
 	case c.State == conv.StateWaiting && (r == "" || strings.Contains(lr, "waiting for your input")):
 		return "waiting for input"
 	case c.State == conv.StateWaiting:

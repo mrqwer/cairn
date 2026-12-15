@@ -259,3 +259,23 @@ func TestAppSeen(t *testing.T) {
 		t.Fatalf("marked %v", src.Marked)
 	}
 }
+
+// TestAppAnswerRefusalSaysWhy: an answer the CLI refuses (exit 3, the
+// prompt changed) shows the CLI's reason, never "differences found".
+func TestAppAnswerRefusalSaysWhy(t *testing.T) {
+	f := newFakeCLI(t)
+	f.write(t, "run", "changed")
+	f.write(t, "preview", pendingOut("01C4", true))
+	l := startActions(t, Options{}, needsFake(), f)
+	if code, _, body := postPrompt(t, l, "01C4", "approve"); code != http.StatusOK {
+		t.Fatalf("read: %d %s", code, body)
+	}
+	resp, body := l.post(t, "/ui/answer", url.Values{"conv": {"01C4"}, "verb": {"approve"}, "prompt": {testToken}})
+	var job uiJob
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &job) != nil {
+		t.Fatalf("answer: %d %s", resp.StatusCode, body)
+	}
+	if j := waitAppJob(t, l, job.ID); j.Word != "prompt changed — open it" || j.Tone != string(view.ToneWarn) {
+		t.Fatalf("job word %q tone %q", j.Word, j.Tone)
+	}
+}

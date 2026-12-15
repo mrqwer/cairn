@@ -10,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"mime"
 	"net/http"
 	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
@@ -211,15 +213,13 @@ func PushText(n Notice) (title, text string) {
 // title goes in the Title header (ntfy shows it; any webhook gets the
 // text). An error never holds the URL, which may carry a token.
 func Push(ctx context.Context, client *http.Client, target string, n Notice) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
 	title, text := PushText(n)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(text))
 	if err != nil {
 		return errors.New("notify.url: not a URL cairn can send to")
 	}
 	req.Header.Set("Content-Type", "text/plain; charset=utf-8")
-	req.Header.Set("Title", title)
+	req.Header.Set("Title", mime.QEncoding.Encode("utf-8", title)) // RFC 2047, as ntfy reads it
 	resp, err := client.Do(req)
 	if err != nil {
 		var ue *url.Error
@@ -233,6 +233,31 @@ func Push(ctx context.Context, client *http.Client, target string, n Notice) err
 		return fmt.Errorf("notify.url answered %s", resp.Status)
 	}
 	return nil
+}
+
+// PushAll sends ns to target at once, all within 5 s in total, so a watch
+// tick never waits longer on a host that does not answer. It returns the
+// errors.
+func PushAll(ctx context.Context, client *http.Client, target string, ns []Notice) []error {
+	return pushAll(ctx, client, target, ns, 5*time.Second)
+}
+
+func pushAll(ctx context.Context, client *http.Client, target string, ns []Notice, limit time.Duration) []error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	errs := make([]error, len(ns))
+	var wg sync.WaitGroup
+	for i, n := range ns {
+		wg.Go(func() { errs[i] = Push(ctx, client, target, n) })
+	}
+	wg.Wait()
+	var out []error
+	for _, err := range errs {
+		if err != nil {
+			out = append(out, err)
+		}
+	}
+	return out
 }
 
 // LoadLedger reads the ledger; a missing or unreadable one starts over

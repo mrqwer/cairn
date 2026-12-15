@@ -346,6 +346,7 @@ tr.row:hover .ic.tool,tr.row.cur .ic.tool,.pitem.on>.ic.tool,.btn:hover .ic.tool
 .wk .age{font:500 12px/1 var(--mono);color:var(--muted);flex:none}
 .wk.more{flex:none;color:var(--muted);border-style:dashed}
 .modal .ask{overflow-wrap:anywhere}
+.modal .cmd .kp{display:inline-block;white-space:nowrap}
 .mbar{display:none}
 .need.skc{pointer-events:none;min-height:98px;justify-content:center}
 .need.skc .sk{height:10px;margin:3px 0}
@@ -685,9 +686,10 @@ div.mrow{grid-template-columns:20px minmax(0,1fr) auto 40px}
   .dock{height:var(--dock-bar)!important}
   .dock .dockbody,.dock .grip,.dockbar .hint{display:none}
   .needs{grid-template-columns:minmax(0,1fr)}
-  .need .na{display:flex}
+  .need .na:not(#x){display:flex}
   .btn.phone{display:inline-flex}
-  .need .na .btn,.reply .btn{flex:1 1 auto;height:44px;font-size:var(--fs-body)}
+  .need .na .btn{flex:1 1 auto;height:44px;font-size:var(--fs-body)}
+  .reply .btn{height:44px}
   .reply input{height:44px}
   .working{flex-direction:column;align-items:stretch;padding-bottom:var(--s4)}
   .working .nh{padding:0 0 var(--s1)}

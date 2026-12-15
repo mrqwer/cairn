@@ -94,6 +94,7 @@ export function needCard(c) {
     h('div', { class: 'nt' }, stateIcon(c), h('span', { class: 'nl' }, c.label), tip(h('span', { class: 'age' }, age(c.at)), 'waiting since the last activity')),
     h('div', { class: 'nf' }, h('span', { class: 'tat' }, toolMark(c.tool, true), c.toolAt), h('span', { class: 'proj' }, icon(c.project ? 'folder' : 'dash', 'sm'), c.project || 'unassigned')),
     c.need ? tip(h('div', { class: 'nw' + (c.waiting === 'permission' ? ' mono' : '') }, c.need), c.need) : null,
+    c.state === 'waiting' && !(c.answers || []).length ? h('div', { class: 'muted small' }, 'not started by cairn: answer it in its pane') : null,
     h('div', { class: 'na' }, acts), S.replyTo === c.id ? replyForm(c) : null);
 }
 export function replyForm(c) {
@@ -114,13 +115,20 @@ export function markSeen(c) {
   if (READONLY) return;
   postForm('/ui/seen', { conv: c.id }).then(() => refreshSoon(0), (e) => toast('warn', e.message));
 }
-// answer reads c's prompt through the CLI, then asks. A read that is not
-// the latest, or comes back after the user moved or opened a dialog, is
-// dropped.
-let promptSeq = 0;
+// answer reads c's prompt through the CLI (one read per conversation at a
+// time), then asks. The read opens the question only if it is the latest,
+// the user has not typed, clicked or moved focus since (inputEpoch), no
+// input has focus, no dialog, reply or palette is open, and the row still
+// offers that answer in Needs you; otherwise it is dropped.
+let promptSeq = 0, inputEpoch = 0;
+const reading = new Set();
+for (const t of ['keydown', 'pointerdown', 'focusin']) addEventListener(t, () => { inputEpoch++; }, true);
+const typing = () => !!document.activeElement && document.activeElement.matches('input, textarea, select, [contenteditable=""], [contenteditable="true"]');
 export async function answer(c, verb) {
   if (READONLY) { toast('warn', 'read-only: this server refuses actions'); return; }
-  const seq = ++promptSeq, vk = viewKey(), cur = S.cur[vk];
+  if (reading.has(c.id)) return;
+  reading.add(c.id);
+  const seq = ++promptSeq, epoch = inputEpoch, vk = viewKey(), cur = S.cur[vk];
   toast('info', 'reading the prompt…');
   let doc;
   try {
@@ -128,9 +136,11 @@ export async function answer(c, verb) {
   } catch (e) {
     if (seq === promptSeq) toast('warn', e.message);
     return;
-  }
-  if (seq !== promptSeq || OVER || viewKey() !== vk || S.cur[vk] !== cur || doc.conv !== c.id || doc.verb !== verb) {
-    toast('info', 'the prompt came back after you moved on: ' + (verb === 'approve' ? 'y' : '!') + ' again');
+  } finally { reading.delete(c.id); }
+  const still = needsOf().find((n) => n.id === c.id);
+  if (seq !== promptSeq || epoch !== inputEpoch || OVER || typing() || S.replyTo || viewKey() !== vk || S.cur[vk] !== cur ||
+    !still || !has(still, 'agents.' + verb) || doc.conv !== c.id || doc.verb !== verb) {
+    if (S.route.view === 'home' && !OVER && !typing()) toast('info', 'prompt came back after you moved on — press ' + (verb === 'approve' ? 'y' : '!') + ' again');
     return;
   }
   confirmAnswer(doc);
@@ -144,10 +154,10 @@ export function confirmAnswer(doc) {
   const yes = h('button', { class: 'btn go' + (ok ? '' : ' crit'), type: 'button', disabled: true, onclick: run }, icon(ok ? 'check' : 'x'), what, h('span', { class: 'kbd' }, 'Y'));
   const no = h('button', { class: 'btn', type: 'button', onclick: () => closeOverlay() }, 'Cancel', h('span', { class: 'kbd' }, 'Esc'));
   const m = dialog(what + '?', ok ? 'check' : 'alert', [h('p', { class: 'ask' }, h('span', { class: 'mono' }, '"' + doc.command + '"'), ' in "' + doc.label + '" (' + doc.tool + ' · ' + (doc.project || 'unassigned') + ')'),
-    h('div', { class: 'cmd' }, h('span', { class: 'pr' }, '$'), h('span', { class: 'c' }, doc.runs), copyBtn(doc.runs)),
+    h('div', { class: 'cmd' }, h('span', { class: 'pr' }, '$'), h('span', { class: 'c' }, doc.runs.split(/ (?=--prompt )/).flatMap((w, i) => i ? [' ', h('span', { class: 'kp' }, w)] : [w])), copyBtn(doc.runs)),
     h('p', { class: 'muted small' }, 'Only Y or ' + what + ' answers; any other key cancels.' + (ok ? ' Once, never "always allow".' : ''))], [no, yes], 'answer' + (ok ? '' : ' danger'));
   const key = (e) => {
-    if (e.key === 'Tab' || e.key === 'Shift') return;
+    if (['Tab', 'Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock'].includes(e.key)) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.key === 'Y') { if (!e.repeat) run(); return; }
@@ -172,7 +182,7 @@ export async function sendAnswer(doc) {
 }
 // homeKey: y ! R on the focused card, else the cursor's row.
 export function homeKey(e) {
-  if (OVER || S.prefix || e.ctrlKey || e.metaKey || e.altKey || S.route.view !== 'home' || !['y', '!', 'R'].includes(e.key) || e.target.closest('input, textarea, select')) return;
+  if (e.repeat || OVER || S.prefix || e.ctrlKey || e.metaKey || e.altKey || S.route.view !== 'home' || !['y', '!', 'R'].includes(e.key) || e.target.closest('input, textarea, select')) return;
   const card = e.target.closest && e.target.closest('.need[data-conv]'), r = curRow();
   const c = card ? convOf(card.dataset.conv) : r && r.kind === 'conv' ? r.conv : null;
   const id = { y: 'agents.approve', '!': 'agents.deny', R: 'agents.send' }[e.key];
@@ -204,8 +214,8 @@ export function goConv(c) {
 // seeLater marks a finished Needs you row read after 1 s of preview (TUI).
 let seenFor = '', seenT = 0;
 function seeLater(r) {
-  if (seenFor === r.key) return;
-  seenFor = r.key;
+  if (seenFor === r.key + '@' + (r.conv && r.conv.at)) return;
+  seenFor = r.key + '@' + (r.conv && r.conv.at);
   clearTimeout(seenT);
   const c = r.conv;
   if (c && c.state !== 'waiting' && ((S.data && S.data.needs) || []).includes(c.id)) {

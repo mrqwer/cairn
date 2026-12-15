@@ -271,7 +271,10 @@ never calls tmux or a tool. The notification names the conversation, its project
   and even when `agents.notify.enabled = false`. The push holds labels only: the title names the
   conversation and its state, the body its project and `cairn agent open <id>`; never the
   transcript, why it waits, or a command. A topic URL is a secret: anyone who knows it can read the
-  topic. A failed push is printed and the watch goes on.
+  topic, so `cairn settings`, `config explain`, the history and the web show only its scheme and host
+  (`https://ntfy.sh/…`); `cairn settings notify.url` prints it whole. It must be `https://` (plain
+  `http://` only to localhost). Pushes go after the desktop notifications, all at once, 5 s at most
+  in all; a failed one is printed and the watch goes on.
 
 ```toml
 # ~/.config/cairn/cairn.toml

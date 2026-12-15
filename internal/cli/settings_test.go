@@ -255,3 +255,25 @@ func TestSettingsPlainErrors(t *testing.T) {
 		t.Error("schema text hides the choices")
 	}
 }
+
+// TestSettingsMasksNotifyURL: the topic in notify.url is a bearer secret;
+// only the single-key get prints it, everything else shows scheme and
+// host (the list, explain, the confirmation and the history summary).
+func TestSettingsMasksNotifyURL(t *testing.T) {
+	hostTestEnv(t)
+	out := mustRun(t, "", "settings", "notify.url", "https://ntfy.sh/topicSECRET")
+	if strings.Contains(out, "SECRET") || !strings.Contains(out, "notify.url = https://ntfy.sh/…") {
+		t.Fatalf("confirmation: %q", out)
+	}
+	if got := mustRun(t, "", "settings", "notify.url"); got != "https://ntfy.sh/topicSECRET\n" {
+		t.Fatalf("get: %q", got)
+	}
+	for _, args := range [][]string{{"settings"}, {"settings", "--json"}, {"config", "explain"}, {"config", "explain", "--json"}} {
+		if out := mustRun(t, "", args...); strings.Contains(out, "SECRET") {
+			t.Errorf("%v shows the topic:\n%s", args, out)
+		}
+	}
+	if out := mustRun(t, "", "history", "--json"); strings.Contains(out, "SECRET") || !strings.Contains(out, "ntfy.sh/…") {
+		t.Errorf("history --json:\n%s", out)
+	}
+}

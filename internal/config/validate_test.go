@@ -151,6 +151,7 @@ func TestValidateHygiene(t *testing.T) {
 		{"max_repos high", "[host.wip]\nmax_repos = 501\n", "host.wip.max_repos", ""},
 		{"notify url scheme", "[notify]\nurl = \"ftp://h/topicSECRET\"\n", "notify.url", "topicSECRET"},
 		{"notify url bare", "[notify]\nurl = \"ntfy.sh/topicSECRET\"\n", "notify.url", "topicSECRET"},
+		{"notify url plain http", "[notify]\nurl = \"http://ntfy.sh/topicSECRET\"\n", "notify.url", "topicSECRET"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -198,13 +198,6 @@ func (w *watcher) tick(ctx context.Context, now time.Time) error {
 	decide := cfg
 	decide.Enabled = cfg.Enabled || cfg.URL != ""
 	notices, held := notify.Decide(&l, cs, w.effectiveState, decide, now)
-	if cfg.URL != "" {
-		for _, n := range notices {
-			if err := notify.Push(ctx, pushClient, cfg.URL, n); err != nil {
-				_, _ = fmt.Fprintln(w.out, "watch:", ui.SafeLine(err.Error()))
-			}
-		}
-	}
 	if len(notices) > 0 && cfg.Enabled {
 		bin, err := notifyLookPath("notify-send")
 		if err != nil || bin == "" {
@@ -217,6 +210,12 @@ func (w *watcher) tick(ctx context.Context, now time.Time) error {
 				}
 				_, _ = fmt.Fprintf(w.out, "notified: %s %s\n", ui.SafeLine(convTitle(conv.Conversation{ID: n.ID, Name: n.Name})), n.State)
 			}
+		}
+	}
+	if cfg.URL != "" && len(notices) > 0 {
+		// After the desktop ones, all at once, 5 s at most in all.
+		for _, err := range notify.PushAll(ctx, pushClient, cfg.URL, notices) {
+			_, _ = fmt.Fprintln(w.out, "watch:", ui.SafeLine(err.Error()))
 		}
 	}
 	if held > 0 {

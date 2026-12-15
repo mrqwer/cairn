@@ -114,3 +114,16 @@ func TestSeenMarks(t *testing.T) {
 		t.Errorf("marks %v", m)
 	}
 }
+
+// TestNeedWhatBarePermission: a reason that only says "permission" names
+// the tool instead of repeating the word.
+func TestNeedWhatBarePermission(t *testing.T) {
+	for _, c := range []view.HomeConv{
+		{Tool: "claude", State: "waiting", Waiting: view.WaitingPermission, Reason: "permission"},
+		{Tool: "claude", State: "waiting", Waiting: view.WaitingPermission},
+	} {
+		if got := view.NeedWhat(c); got != "permission: claude" {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
+}

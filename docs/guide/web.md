@@ -59,7 +59,7 @@ strip says "reconnecting…" and the page tries again after 1, 2, 4 … 30 secon
 note, `r` rename, `a` continue on another account, `d` archive, `m` move to a project, `* o` mark
 important / open, `u` unarchive, `Space` select (conversations), `x` clear, `:` or `Ctrl-P` the
 palette (every action with its command), `?` the keys, `g a|h|d|u|c` conversations / history /
-doctor / accounts / harness, `L` the Commands panel, `Ctrl-/` the preview, `e` edit the project's config. Right-click a row for its actions.
+doctor / accounts / harness, `g i` Needs you, `L` the Commands panel, `Ctrl-/` the preview, `e` edit the project's config. Right-click a row for its actions.
 
 ## Actions from the browser
 
@@ -82,23 +82,26 @@ tab's command shows "waiting". A link that names a selection and an action
 
 ## Needs you
 
-Home starts with **Needs you**: the conversations waiting for you, as cards (two rows of cards on a
-wide screen, then "+n more need you"), each with what it waits for (the tool and its command for a
+Home starts with **Needs you**: the conversations waiting for you, as cards (one row of cards on a
+wide screen, then "+n more need you"; `g i` jumps to the first), each with what it waits for (the tool and its command for a
 permission prompt) and its buttons. Under it, **Working** lists the conversations still running.
 The rows are the terminal UI's (`cairn status`); a finished conversation stays until you read it.
 
 - **Approve** (`y`) and **Deny** (`!`) first read the prompt: `cairn agent approve <id> --json`. The
   dialog then names the conversation, the tool's command and the exact command it will run,
   `cairn agent approve <id> --prompt <token>` (or `cairn agent deny <id> --prompt <token>`). Only
-  `Y` or the dialog's own button answers, and only after 400 ms; any other key cancels. The page
+  `Y` or the dialog's own button answers, and only after 400 ms; any other key (a modifier alone aside)
+  cancels. The page
   never types into a pane itself: it runs only the command the CLI printed, once, and the CLI checks
   again that the same prompt is still on screen. Approve is not offered when the CLI says the
-  prompt cannot be approved here. A read that comes back after you moved to another row or opened
-  a dialog is dropped.
+  prompt cannot be approved here (a conversation cairn did not start says "answer it in its pane").
+  One read runs per conversation at a time. A read that comes back after you typed, clicked or moved
+  focus, while an input, a dialog or a reply is open, or once the row left Needs you is dropped. A
+  refused answer shows the CLI's reason (for example "prompt changed — open it").
 - **Reply** (`R`) types one line into a conversation waiting in its pane:
   `cairn agent send <id> -- '<text>'`, after a confirm that shows the command.
 - **Read** marks a finished conversation read (`<state>/agents/seen.json`, as the terminal UI);
-  previewing it for a second does the same.
+  previewing it for a second does the same, again for each new turn.
 
 ## On a phone
 

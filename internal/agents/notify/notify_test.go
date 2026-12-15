@@ -3,11 +3,13 @@ package notify
 import (
 	"context"
 	"io"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -251,9 +253,34 @@ func TestPushLabelsOnly(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "SECRET") || !strings.Contains(err.Error(), "500") {
 		t.Fatalf("error %v", err)
 	}
+	// A Russian label goes as RFC 2047 (a header is not UTF-8).
+	if err := Push(t.Context(), srv.Client(), srv.URL+"/topicSECRET", Notice{ID: "01J9", Name: "пул", State: conv.StateWaiting}); err != nil {
+		t.Fatal(err)
+	}
+	if dec, err := new(mime.WordDecoder).DecodeHeader(got.title); !strings.HasPrefix(got.title, "=?utf-8?q?") || err != nil || dec != "cairn: пул is waiting for you" {
+		t.Fatalf("title %q (%q, %v)", got.title, dec, err)
+	}
 	srv.Close()
 	err = Push(context.Background(), http.DefaultClient, srv.URL+"/goneSECRET", n)
 	if err == nil || strings.Contains(err.Error(), "SECRET") {
 		t.Fatalf("error %v", err)
+	}
+}
+
+// TestPushAllCapsTheWait: pushes to a host that never answers end
+// together within the cap, so a watch tick never stalls on them.
+func TestPushAllCapsTheWait(t *testing.T) {
+	hang := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-hang }))
+	defer srv.Close()
+	defer close(hang)
+	ns := make([]Notice, 6)
+	for i := range ns {
+		ns[i] = Notice{ID: "01J" + strconv.Itoa(i), Name: "n", State: conv.StateWaiting}
+	}
+	start := time.Now()
+	errs := pushAll(t.Context(), srv.Client(), srv.URL+"/topicSECRET", ns, 200*time.Millisecond)
+	if d := time.Since(start); d > time.Second || len(errs) != 6 {
+		t.Fatalf("%d errors after %v", len(errs), d)
 	}
 }

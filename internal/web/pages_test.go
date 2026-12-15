@@ -372,8 +372,10 @@ func TestNoExternalURLs(t *testing.T) {
 
 func TestStaticBudget60KiB(t *testing.T) {
 	// The classic pages' files keep their 60 KiB; the app (app.css,
-	// app.js and its modules in js/) has its own 200 KiB (192, plus 8 for
-	// the screen file js/harness.js). Neither may parse
+	// app.js and its modules in js/) has its own 200 KiB: 192, plus 8 for
+	// the Needs you cards and the phone layout (WP15, +11.8 KB, crossed
+	// 192). A web WP may add 8 KiB per new screen file, up to 256 KiB; the
+	// rest (56 KiB) is left for the screens still to come. Neither may parse
 	// markup from data.
 	total, app := 0, 0
 	for name, f := range staticByHash {

@@ -342,6 +342,7 @@ func TestWebShots(t *testing.T) {
 	shot("approve-1440x900")
 	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'x', bubbles: true})); "ok"`)
 	c.waitEval("any other key to cancel", `!document.querySelector('.modal')`)
+	lateReads(t, c)
 
 	// The Harness: a temp home's claude and codex set up (never the
 	// owner's), its inventory, a project's memory chain, and I's diff.
@@ -512,4 +513,71 @@ func holdApplyLock(t *testing.T, e *env) func() {
 		t.Fatal(err)
 	}
 	return func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }
+}
+
+// lateReads: a prompt read that comes back after the user moved on never
+// opens the question (spec v3 §3.2; WP7's rule in the web). /ui/prompt is
+// stubbed in the page (300 ms, a valid read) and /ui/answer is recorded:
+// y on A then R on B and typing "Yes"; y then typing in the filter; y and
+// the row leaving Needs you; a held y reads once. A read with nothing in
+// between opens it (the control).
+func lateReads(t *testing.T, c *cdp) {
+	t.Helper()
+	a, b := jsString(shotID(0)), jsString(shotID(12))
+	c.eval(`window.READS = 0; window.ANSWERS = []; window.realFetch = window.realFetch || window.fetch;
+		window.fetch = (u, o) => {
+			const s = String(u), p = new URLSearchParams(o && o.body);
+			if (s.includes('/ui/prompt')) { READS++; return new Promise((r) => setTimeout(() => r(new Response(JSON.stringify({conv: p.get('conv'), verb: p.get('verb'), label: 'x', tool: 'claude', project: 'gateway',
+				command: 'go test', runs: 'cairn agent approve ' + p.get('conv') + ' --prompt 3f9c2a1b7d4e5f60', prompt: '3f9c2a1b7d4e5f60'}), {status: 200, headers: {'Content-Type': 'application/json'}})), 300)); }
+			if (s.includes('/ui/answer')) { ANSWERS.push(String(o.body)); return Promise.resolve(new Response('{"error":"stub"}', {status: 409})); }
+			return realFetch(u, o);
+		};
+		window.card = (id) => document.querySelector('.need[data-conv="' + id + '"]');
+		window.press = (el, key, repeat) => el.dispatchEvent(new KeyboardEvent('keydown', {key, repeat: !!repeat, bubbles: true}));
+		"ok"`)
+	settle := func(what string) {
+		time.Sleep(900 * time.Millisecond)
+		if got := c.eval(`String(!!document.querySelector('.modal.answer')) + ' ' + ANSWERS.length`); got != "false 0" {
+			t.Fatalf("%s: the late read opened the question or answered (%s)", what, got)
+		}
+	}
+	// Control: y on A alone opens the question.
+	c.eval(`card(` + a + `).focus(); press(card(` + a + `), 'y'); "ok"`)
+	c.waitEval("the question after a quiet read", `!!document.querySelector('.modal.answer')`)
+	c.eval(`press(document.body, 'Escape'); "ok"`)
+	c.waitEval("the question to close", `!document.querySelector('.modal')`)
+	// y on A, then R on B and "Yes" typed into the reply.
+	c.eval(`card(` + a + `).focus(); press(card(` + a + `), 'y'); card(` + b + `).focus(); press(card(` + b + `), 'R'); "ok"`)
+	c.waitEval("the reply box", `document.activeElement && document.activeElement.matches('.reply input')`)
+	// Y (the first letter of "Yes") once the question would be armed.
+	time.Sleep(800 * time.Millisecond)
+	c.eval(`press(document.activeElement, 'Y'); "ok"`)
+	settle("y then a reply")
+	c.eval(`press(document.querySelector('.reply input'), 'Escape'); document.activeElement.blur(); "ok"`)
+	// y on A, then typing in the filter.
+	c.eval(`card(` + a + `).focus(); press(card(` + a + `), 'y'); const f = document.querySelector('.search input'); f.focus(); "ok"`)
+	time.Sleep(800 * time.Millisecond)
+	c.eval(`press(document.activeElement, 'Y'); "ok"`)
+	settle("y then the filter")
+	c.eval(`document.activeElement.blur(); "ok"`)
+	// y on A, then A leaves Needs you while the read runs.
+	c.eval(`card(` + a + `).focus(); press(card(` + a + `), 'y');
+		import(performance.getEntriesByType('resource').map(r => r.name).find(n => /\/js\/core\.[^/]*js$/.test(n))).then((m) => { m.S.data.needs = m.S.data.needs.filter((id) => id !== ` + a + `); }); "ok"`)
+	settle("the row left Needs you")
+	c.eval(`location.reload(); "ok"`)
+	c.waitEval("home again", `!!document.querySelector('.need[data-conv="' + `+a+` + '"] .btn.go')`)
+	time.Sleep(time.Second) // the first state renders the cards again
+	// A held y: one read.
+	c.eval(`window.READS = 0; window.ANSWERS = []; window.realFetch = window.realFetch || window.fetch; "ok"`)
+	c.eval(`window.fetch = (u, o) => { if (String(u).includes('/ui/prompt')) { READS++; return new Promise(() => {}); } return realFetch(u, o); };
+		const el = document.querySelector('.need[data-conv="' + ` + a + ` + '"]'); el.focus();
+		el.dispatchEvent(new KeyboardEvent('keydown', {key: 'y', bubbles: true}));
+		for (let i = 0; i < 10; i++) el.dispatchEvent(new KeyboardEvent('keydown', {key: 'y', repeat: true, bubbles: true}));
+		el.dispatchEvent(new KeyboardEvent('keydown', {key: 'y', bubbles: true}));
+		"ok"`)
+	if n := c.eval(`String(READS)`); n != "1" {
+		t.Fatalf("a held y read the prompt %s times", n)
+	}
+	c.eval(`location.reload(); "ok"`)
+	c.waitEval("home after the reads", `!!document.querySelector('.need .btn.go')`)
 }
