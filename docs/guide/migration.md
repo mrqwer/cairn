@@ -121,7 +121,7 @@ cairn web --url               # open this once; the token is kept across restart
 ```
 
 **Check:** `cairn web service status` shows it `active`; the page lists your projects.
-**Undo:** `cairn web service uninstall` (stops it and removes exactly its unit file).
+**Undo:** `cairn web service uninstall` (stops it and removes exactly its unit file; on macOS its launch agent, unloaded with `launchctl bootout`).
 
 ## 5. AI tool settings: CLAUDE.md, AGENTS.md, MCP (no tool file written)
 

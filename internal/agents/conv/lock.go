@@ -123,11 +123,7 @@ func (s Store) LockLive(tool, key string) bool {
 	return err == nil || errors.Is(err, unix.EPERM)
 }
 
-// bootID identifies the running boot ("" when unknown).
-func bootID() string {
-	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
-}
+// bootID identifies the running boot ("" when unknown): the kernel's
+// boot id on Linux, kern.bootsessionuuid on macOS (readBootID, per OS).
+// Tests replace it.
+var bootID = readBootID

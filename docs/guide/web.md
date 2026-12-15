@@ -41,6 +41,17 @@ unit's `PATH` and the systemd user manager's environment: `EDITOR`, `DISPLAY` as
 show-environment` lists them. Start tmux from your terminal first (or `cairn-tmux.service`), or set
 them with `systemctl --user import-environment`.
 
+On macOS `cairn web service install` writes the launch agent
+`~/Library/LaunchAgents/io.github.mrqwer.cairn.web.plist` (the same command line, `PATH` and port;
+`KeepAlive` restarts it when it fails, at most every 2 s) and starts it with `launchctl bootstrap
+gui/<uid> <plist>` after unloading the old job (`launchctl bootout gui/<uid>/io.github.mrqwer.cairn.web`);
+an unchanged plist is left as it is, and is loaded again when launchd has it unloaded (a failed
+load, a manual `bootout`). A load that fails with launchd's `5: Input/output error` (the old job is
+still going away) is retried 3 times, 300 ms apart; the error then names the `launchctl bootstrap`
+command to run by hand. `uninstall` removes it and runs `bootout`, which stops the
+server. `status` reads `launchctl print`. `cairn doctor` compares the plist's `PATH` with your
+shell's as it does the unit's.
+
 ## Live
 
 Every page follows the event stream: a change made anywhere (the CLI, the terminal UI, tmux,

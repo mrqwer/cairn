@@ -183,7 +183,7 @@ var workspaceChecks = func(ctx context.Context, socket string) ([]doctor.Check, 
 	}
 	// The tmux service keeps projects alive: advice only once one exists.
 	if slices.ContainsFunc(ws.Projects, func(p workspace.Project) bool { return p.Status == workspace.StatusActive }) {
-		units := workspace.QueryUnits(ctx, hostRunner, wsRoot, host.UserUnitDir(ws.Dirs))
+		units := serviceUnits(ctx, ws.Dirs)
 		checks = append(checks, wsdoctor.ServiceCheck(units))
 	}
 	checks = append(checks, registryCheck(envFor(ws.Dirs), ws.Projects))

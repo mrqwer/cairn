@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Managed by cairn. Do not edit; run cairn system tmux service install -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.mrqwer.cairn.tmux</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>/usr/bin/env tmux -L work has-session -t =cairn-base 2&gt;/dev/null || /usr/bin/env tmux -L work new-session -d -s cairn-base; /usr/bin/env tmux -L work set -g exit-empty off</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/bin:/odd &lt;&amp;&gt; &#34;q&#34; 100%</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>AbandonProcessGroup</key>
+	<true/>
+</dict>
+</plist>

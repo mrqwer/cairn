@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +14,9 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/internal/proc"
 )
 
 // Event is what the Events loop delivers: decoded keys, a resize, a
@@ -279,8 +283,24 @@ func canStop() bool {
 	return false
 }
 
-// parentOf returns the parent pid of pid from /proc, or -1.
+// Where there is no /proc (macOS) parentOf asks ps; tests replace both.
+var (
+	hasProcFS = runtime.GOOS == "linux"
+	psList    = func() ([]proc.Proc, error) { return proc.List(context.Background(), execx.OSRunner{}) }
+)
+
+// parentOf returns the parent pid of pid from /proc (or ps), or -1.
 func parentOf(pid int) int {
+	if !hasProcFS {
+		ps, err := psList()
+		if err != nil {
+			return -1
+		}
+		if p, ok := proc.Find(ps, pid); ok {
+			return p.PPID
+		}
+		return -1
+	}
 	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
 		return -1

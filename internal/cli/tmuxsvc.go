@@ -6,7 +6,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -34,8 +37,12 @@ var sessionEnvRunner execx.Runner = execx.OSRunner{}
 // syncSessionEnv copies the display variables of the user session
 // (workspace.SessionEnv) into this process, so a tmux server it starts
 // inherits them, and, when serverUp, into the server's global environment.
-// It returns the names set.
+// It returns the names set. On macOS there is nothing to copy: pbcopy
+// and pbpaste reach the pasteboard from any tmux pane as they are.
 func syncSessionEnv(ctx context.Context, drv wsDriver, serverUp bool) ([]string, error) {
+	if launchd() {
+		return nil, nil
+	}
 	env := workspace.SessionEnv(ctx, sessionEnvRunner, os.LookupEnv)
 	var names []string
 	for _, k := range workspace.SessionEnvVars {
@@ -68,6 +75,10 @@ func newTmuxSyncEnvCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if launchd() {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "macOS: pbcopy and pbpaste work in tmux panes without display variables; nothing copied")
+				return nil
+			}
 			if len(names) == 0 {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "no display variables are set; nothing copied")
 				return nil
@@ -78,9 +89,79 @@ func newTmuxSyncEnvCmd() *cobra.Command {
 	}
 }
 
+// serviceOS selects the service manager: launch agents on darwin,
+// systemd user units elsewhere (a seam for tests).
+var serviceOS = runtime.GOOS
+
+// launchd reports whether the services are macOS launch agents.
+func launchd() bool { return serviceOS == "darwin" }
+
+// launchctl runs launchctl argv (from workspace.Launchctl*) through
+// hostRunner.
+func launchctl(ctx context.Context, argv []string) error {
+	_, err := hostRunner.Run(ctx, argv[0], argv[1:]...)
+	return err
+}
+
+// launchctlRetry is how often and how long apart a bootstrap is retried
+// when launchd still tears the old job down ("5: Input/output error").
+var (
+	launchctlTries      = 3
+	launchctlRetryDelay = 300 * time.Millisecond
+)
+
+// agentLoaded reports whether launchd has the agent label loaded.
+func agentLoaded(ctx context.Context, label string) bool {
+	_, err := hostRunner.Run(ctx, "launchctl", "print", workspace.LaunchctlDomain(os.Getuid())+"/"+label)
+	return err == nil
+}
+
+// bootstrapAgent loads the agent plist, retrying while launchd answers
+// with error 5 (the job of a bootout just before is still going away).
+// The error names the command to run by hand.
+func bootstrapAgent(ctx context.Context, plist string) error {
+	argv := workspace.LaunchctlBootstrap(os.Getuid(), plist)
+	var out []byte
+	var err error
+	for i := 0; i < launchctlTries; i++ {
+		if i > 0 {
+			time.Sleep(launchctlRetryDelay)
+		}
+		if out, err = hostRunner.Run(ctx, argv[0], argv[1:]...); err == nil {
+			return nil
+		}
+		if !strings.Contains(err.Error(), "exit status 5") && !strings.Contains(string(out), "Input/output error") {
+			break
+		}
+	}
+	return fmt.Errorf("the agent file is written, but launchctl could not load it (%v); load it by hand: %s", err, strings.Join(argv, " "))
+}
+
+// serviceUnits is the state of the tmux service's units or launch agents.
+func serviceUnits(ctx context.Context, dirs xdg.Dirs) []workspace.UnitStatus {
+	if launchd() {
+		return workspace.QueryAgents(ctx, hostRunner, wsRoot, workspace.LaunchAgentsDir(dirs.Home), os.Getuid(), workspace.LaunchdTmux, workspace.LaunchdUp)
+	}
+	return workspace.QueryUnits(ctx, hostRunner, wsRoot, host.UserUnitDir(dirs))
+}
+
+// serviceUninstallPlan removes what inv records; launch agents need no
+// systemd reload.
+func serviceUninstallPlan(inv *inventory.Inventory) plan.Plan {
+	p := host.UninstallPlan(nil, inv)
+	if launchd() {
+		p.Actions = slices.DeleteFunc(p.Actions, func(a plan.Action) bool { return a.Kind == plan.RunCommand && a.Cmd[0] == "systemctl" })
+	}
+	return p
+}
+
 // graphicalSession reports whether the user session has an active
-// graphical-session.target (a desktop session is logged in).
+// graphical-session.target (a desktop session is logged in). Never on
+// macOS, which has no systemd.
 func graphicalSession(ctx context.Context) bool {
+	if launchd() {
+		return false
+	}
 	out, err := hostRunner.Run(ctx, "systemctl", "--user", "list-units", "--type=target", "--state=active", "--plain", "--no-legend")
 	if err != nil {
 		return false
@@ -117,8 +198,12 @@ func loadSvcIn(sub string) (*svcState, error) {
 	if err != nil {
 		return nil, err
 	}
+	unitDir := host.UserUnitDir(dirs)
+	if launchd() {
+		unitDir = workspace.LaunchAgentsDir(dirs.Home)
+	}
 	return &svcState{
-		dirs: dirs, unitDir: host.UserUnitDir(dirs), invPath: invPath, inv: inv,
+		dirs: dirs, unitDir: unitDir, invPath: invPath, inv: inv,
 		env: plan.Env{
 			Root: wsRoot, Runner: hostRunner, UserInv: inv, UserInvPath: invPath,
 			UserBackupDir: filepath.Join(dirs.State, sub, "backup"),
@@ -164,7 +249,7 @@ func (s *svcState) applyPlan(cmd *cobra.Command, p plan.Plan, title string, yes,
 // it has one but the file is missing or unreadable, so the socket it was
 // installed for cannot be told.
 func (s *svcState) recordedSocket() (socket string, recorded, known bool) {
-	path := filepath.Join(s.unitDir, workspace.TmuxUnit)
+	path := filepath.Join(s.unitDir, s.tmuxFile())
 	if _, ok := s.inv.Get(path); !ok {
 		return "", false, false
 	}
@@ -172,7 +257,18 @@ func (s *svcState) recordedSocket() (socket string, recorded, known bool) {
 	if err != nil {
 		return "", true, false
 	}
+	if launchd() {
+		return workspace.RecordedPlistSocket(b), true, true
+	}
 	return workspace.RecordedSocket(b), true, true
+}
+
+// tmuxFile is the file name of the tmux unit or launch agent.
+func (s *svcState) tmuxFile() string {
+	if launchd() {
+		return workspace.PlistName(workspace.LaunchdTmux)
+	}
+	return workspace.TmuxUnit
 }
 
 func socketLabel(s string) string {
@@ -201,13 +297,17 @@ func newSvcInstallCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			p := plan.Resolve(workspace.ServiceActions(self, socket, s.unitDir, graphicalSession(ctxOf(cmd))), wsRoot, s.inv)
+			acts := workspace.ServiceActions(self, socket, s.unitDir, graphicalSession(ctxOf(cmd)))
+			if launchd() {
+				acts = workspace.LaunchdActions(self, socket, s.unitDir, os.Getenv("PATH"))
+			}
+			p := plan.Resolve(acts, wsRoot, s.inv)
 			switch old, recorded, known := s.recordedSocket(); {
 			case recorded && !known:
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "replaces the recorded units whose socket is unknown (%s is missing or unreadable); the new units run %s\n",
-					workspace.TmuxUnit, socketLabel(socket))
+					s.tmuxFile(), socketLabel(socket))
 				if yes && !force {
-					return fmt.Errorf("the socket of the existing units is unknown (%s is missing or unreadable); re-run with --force or without --yes to replace them", workspace.TmuxUnit)
+					return fmt.Errorf("the socket of the existing units is unknown (%s is missing or unreadable); re-run with --force or without --yes to replace them", s.tmuxFile())
 				}
 			case recorded && old != socket:
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "replaces units for socket %s (the new units run %s)\n", socketLabel(old), socketLabel(socket))
@@ -241,12 +341,19 @@ func newSvcUninstallCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			p := host.UninstallPlan(nil, s.inv)
+			p := serviceUninstallPlan(s.inv)
 			if len(p.Actions) == 0 {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "nothing to uninstall")
 				return nil
 			}
-			_, err = s.applyPlan(cmd, p, "remove tmux user service", yes, false)
+			applied, err := s.applyPlan(cmd, p, "remove tmux user service", yes, false)
+			if err == nil && applied && launchd() {
+				// Unloaded so the jobs are gone now, not at the next
+				// logout; the tmux server itself keeps running.
+				for _, l := range []string{workspace.LaunchdTmux, workspace.LaunchdUp} {
+					_ = launchctl(ctxOf(cmd), workspace.LaunchctlBootout(os.Getuid(), l))
+				}
+			}
 			return err
 		},
 	}
@@ -266,16 +373,12 @@ func newSvcStatusCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			units := workspace.QueryUnits(ctxOf(cmd), hostRunner, wsRoot, s.unitDir)
+			units := serviceUnits(ctxOf(cmd), s.dirs)
 			if asJSON {
 				return writeJSON(out, view.Units(units))
 			}
 			for _, u := range units {
-				file := "missing"
-				if u.File {
-					file = "present"
-				}
-				_, _ = fmt.Fprintf(out, "%-20s file: %-8s enabled: %-10s active: %s\n", u.Unit, file, u.Enabled, u.Active)
+				printUnit(out, u)
 			}
 			return nil
 		},

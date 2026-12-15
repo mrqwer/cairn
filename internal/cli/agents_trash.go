@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/agents/index"
 	"github.com/mrqwer/cairn/internal/doctor"
+	"github.com/mrqwer/cairn/internal/execx"
 	"github.com/mrqwer/cairn/internal/history"
 	"github.com/mrqwer/cairn/internal/trash"
 	"github.com/mrqwer/cairn/internal/ui"
@@ -232,12 +235,22 @@ func transcriptBusy(p string) string {
 	return ""
 }
 
+// Where there is no /proc (macOS) the in-use check asks lsof; tests
+// replace both.
+var (
+	openByProcFS              = runtime.GOOS == "linux"
+	lsofRunner   execx.Runner = execx.OSRunner{}
+)
+
 // procOpenBy is the pid of a process holding the file at p open (Linux
-// /proc; 0 when none is seen or there is no /proc).
+// /proc, lsof elsewhere; 0 when none is seen or neither can be read).
 func procOpenBy(p string) int {
 	want, err := filepath.EvalSymlinks(p)
 	if err != nil {
 		return 0
+	}
+	if !openByProcFS {
+		return lsofOpenBy(want)
 	}
 	fds, _ := filepath.Glob("/proc/[0-9]*/fd/*")
 	for _, fd := range fds {
@@ -248,6 +261,20 @@ func procOpenBy(p string) int {
 			if pid != os.Getpid() {
 				return pid
 			}
+		}
+	}
+	return 0
+}
+
+// lsofOpenBy is procOpenBy through `lsof -t`, which prints the pids
+// holding path open (exit 1 and nothing when none).
+func lsofOpenBy(path string) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, _ := lsofRunner.Run(ctx, "lsof", "-t", "--", path)
+	for _, l := range strings.Fields(string(out)) {
+		if pid, err := strconv.Atoi(l); err == nil && pid > 0 && pid != os.Getpid() {
+			return pid
 		}
 	}
 	return 0
