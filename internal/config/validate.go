@@ -82,7 +82,7 @@ func (c *Config) validateConfighub() []FieldError {
 // validateAgents checks the tasks and agents keys.
 func (c *Config) validateAgents() []FieldError {
 	var errs []FieldError
-	if e := oneOf("tasks.default_isolation", c.Tasks.DefaultIsolation, "ask", "worktree", "here"); e != nil {
+	if e := oneOf("tasks.default_isolation", c.Tasks.DefaultIsolation, enums["tasks.default_isolation"]...); e != nil {
 		errs = append(errs, *e)
 	}
 	if !branchPrefixRe.MatchString(c.Tasks.BranchPrefix) {
@@ -101,7 +101,7 @@ func (c *Config) validateAgents() []FieldError {
 	if v := c.Tasks.DiffViewer; len(strings.Fields(v)) == 0 || strings.ContainsFunc(v, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }) {
 		errs = append(errs, FieldError{"tasks.diff_viewer", fmt.Sprintf("%q must be a command (split on spaces, no shell)", v)})
 	}
-	if e := oneOf("tasks.pr_tool", c.Tasks.PRTool, "", "gh", "glab"); e != nil {
+	if e := oneOf("tasks.pr_tool", c.Tasks.PRTool, enums["tasks.pr_tool"]...); e != nil {
 		errs = append(errs, *e)
 	}
 	if !ValidRemoteName(c.Tasks.PRRemote) {
@@ -181,11 +181,10 @@ func (c *Config) validateSleepGPU() []FieldError {
 		}
 	}
 	s := c.Host.Sleep
-	lid := []string{"suspend-then-hibernate", "suspend", "hibernate", "ignore"}
-	add(oneOf("host.sleep.lid", s.Lid, lid...))
-	add(oneOf("host.sleep.lid_ac", s.LidAC, lid...))
-	add(oneOf("host.sleep.critical_battery", s.CriticalBattery, "hibernate", "hybrid-sleep", "poweroff"))
-	add(oneOf("host.sleep.idle_battery", s.IdleBattery, "hibernate", "suspend", "nothing"))
+	add(oneOf("host.sleep.lid", s.Lid, lidActions...))
+	add(oneOf("host.sleep.lid_ac", s.LidAC, lidActions...))
+	add(oneOf("host.sleep.critical_battery", s.CriticalBattery, enums["host.sleep.critical_battery"]...))
+	add(oneOf("host.sleep.idle_battery", s.IdleBattery, enums["host.sleep.idle_battery"]...))
 	if d := s.HibernateAfter.Duration; d < minHibernateAfter || d > maxHibernateAfter {
 		errs = append(errs, FieldError{"host.sleep.hibernate_after",
 			fmt.Sprintf("%s is outside 1min..24h", s.HibernateAfter.SystemdSpan())})

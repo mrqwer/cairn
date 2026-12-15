@@ -191,7 +191,7 @@ func historyStoreCtx(ctx context.Context, d xdg.Dirs) history.Store {
 		Origin: view.OriginFromEnv(os.Getenv), Notify: noteHistory(d),
 		KindRoots: map[string]history.RootsFunc{"config.": func() ([]string, error) { return hubBasesFn(d) },
 			// account default without --project writes cairn.toml.
-			"accounts.default": func() ([]string, error) { return []string{d.Config}, nil }},
+			"accounts.default": func() ([]string, error) { return configRoots(d), nil }},
 		Lock: func() (func(), error) {
 			releaseHub, err := confighub.WriterLockCtx(ctx, d, historyLockWait)()
 			if err != nil {
@@ -210,12 +210,13 @@ func historyStoreCtx(ctx context.Context, d xdg.Dirs) history.Store {
 	}, "accounts.default": func() func(string) error {
 		// Of the config directory only cairn.toml and the project files.
 		return func(p string) error {
-			if _, ok := strings.CutPrefix(p, projectsDir(d)+"/"); ok || p == filepath.Join(d.Config, "cairn.toml") {
+			if _, ok := strings.CutPrefix(p, projectsDir(d)+"/"); ok || isUserConfig(d, p) {
 				return nil
 			}
 			return fmt.Errorf("%s: an account default writes only cairn.toml and project files", p)
 		}
 	}}
+	settingsHooks(&h, d)
 	hook := configUndoHook
 	if hook == nil {
 		hook = func(ev history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {

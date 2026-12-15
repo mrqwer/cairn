@@ -397,6 +397,14 @@ func jsonCases() []jsonCase {
 			t.Helper()
 			writeFile(t, filepath.Join(f.dir, "config/cairn/cairn.toml"), "[tasks]\nbranch_prefix = \"wip/\"\n")
 		}},
+		{name: "settings_get", args: []string{"settings", "tasks.branch_prefix", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			writeFile(t, filepath.Join(f.dir, "config/cairn/cairn.toml"), "[tasks]\nbranch_prefix = \"wip\" # mine\n")
+		}},
+		{name: "settings_set", args: []string{"settings", "agents.max_running", "2", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			writeFile(t, filepath.Join(f.dir, "config/cairn/cairn.toml"), "# mine\n[agents]\n")
+		}},
 		// Writes, each in its own fixture.
 		{name: "config_apply_yes", args: []string{"config", "apply", "--yes", "--json"}},
 		{name: "config_rm", args: []string{"config", "rm", "context.base", "--yes", "--json"}, setup: applied},

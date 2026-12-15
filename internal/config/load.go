@@ -109,6 +109,7 @@ func CheckEnv(environ []string) error {
 type loader struct {
 	flat map[string]any
 	prov Provenance
+	read func(string) ([]byte, error)
 }
 
 func (l *loader) set(key string, v any, o Origin) {
@@ -117,8 +118,8 @@ func (l *loader) set(key string, v any, o Origin) {
 }
 
 // applyFile merges one TOML layer file; a missing file is skipped.
-func (l *loader) applyFile(root fsx.Root, layer, file string) error {
-	data, err := root.ReadFile(file)
+func (l *loader) applyFile(layer, file string) error {
+	data, err := l.read(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -203,14 +204,34 @@ func (l *loader) applyEnv(getenv func(string) string) error {
 // order) and returns the result with per-key provenance. Missing layer
 // files are skipped; unknown keys and malformed values are errors.
 func Load(root fsx.Root, dirs xdg.Dirs, getenv func(string) string) (*Config, Provenance, error) {
-	l := &loader{flat: map[string]any{}, prov: Provenance{}}
+	return load(root.ReadFile, dirs, getenv)
+}
+
+// LoadWithUser is Load with user as the content of the user's cairn.toml
+// in place of the file: what a write of user would load (cairn settings
+// checks a change with it before writing).
+func LoadWithUser(root fsx.Root, dirs xdg.Dirs, getenv func(string) string, user []byte) (*Config, Provenance, error) {
+	userFile := UserFile(dirs)
+	return load(func(p string) ([]byte, error) {
+		if p == userFile {
+			return user, nil
+		}
+		return root.ReadFile(p)
+	}, dirs, getenv)
+}
+
+// UserFile is the user layer's file, the one cairn settings writes.
+func UserFile(dirs xdg.Dirs) string { return filepath.Join(dirs.Config, "cairn.toml") }
+
+func load(read func(string) ([]byte, error), dirs xdg.Dirs, getenv func(string) string) (*Config, Provenance, error) {
+	l := &loader{flat: map[string]any{}, prov: Provenance{}, read: read}
 	for k, v := range defaults {
 		l.set(k, v, Origin{Layer: "defaults", File: "embedded"})
 	}
-	if err := l.applyFile(root, "system", systemFile); err != nil {
+	if err := l.applyFile("system", systemFile); err != nil {
 		return nil, nil, err
 	}
-	if err := l.applyFile(root, "user", filepath.Join(dirs.Config, "cairn.toml")); err != nil {
+	if err := l.applyFile("user", UserFile(dirs)); err != nil {
 		return nil, nil, err
 	}
 
@@ -223,7 +244,7 @@ func Load(root fsx.Root, dirs xdg.Dirs, getenv func(string) string) (*Config, Pr
 			return nil, nil, fmt.Errorf("config: invalid profile name %q", name)
 		}
 		pf := filepath.Join(dirs.Config, "profiles", name+".toml")
-		if err := l.applyFile(root, "profile", pf); err != nil {
+		if err := l.applyFile("profile", pf); err != nil {
 			return nil, nil, err
 		}
 	}

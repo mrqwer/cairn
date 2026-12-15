@@ -100,7 +100,7 @@ func NewRootCmd() *cobra.Command {
 	root.AddCommand(annotate(agent, annOrder, "0"), annotate(account, annOrder, "1"))
 	// Current, listed by cairn system --help.
 	for _, c := range []*cobra.Command{renamed(newAgentsNewCmd(), "new"), newLsCmd(), newFindCmd(), newSyncCmd(), newHistoryCmd(),
-		newProjectCmd(), newTaskCmd(), newConfigCmd(), annotate(newHostCmd(), annModule, modules.Host),
+		newProjectCmd(), newTaskCmd(), newConfigCmd(), newSettingsCmd(), annotate(newHostCmd(), annModule, modules.Host),
 		annotate(renamed(newKnowledgeCmd(), "note"), annModule, modules.Knowledge), annotate(newWipCmd(), annModule, modules.Host)} {
 		c.Hidden = true
 		root.AddCommand(c)
@@ -124,7 +124,7 @@ func NewRootCmd() *cobra.Command {
 	system := newSystemCmd(root)
 	system.Hidden = true
 	root.AddCommand(system)
-	annotate(root, annFooter, "\nMore: cairn system --help")
+	annotate(root, annFooter, "\nMore: cairn system --help · change a setting: cairn settings <key> <value>")
 	return root
 }
 
