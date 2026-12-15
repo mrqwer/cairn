@@ -149,7 +149,7 @@ The name (`stats`) is the route's `view`. The screen object:
 | `load()` | loads the screen's data each time the state is loaded |
 | `onEvent(kind)` | data arrived: `accounts`, `usage`, or `changed` (the event stream) |
 
-Only `head` and `route` are required (home has no `route`: it is the fallback). Rules the tests
+Every screen needs `head` and `route` (home has no `route`: it is the fallback); a table screen also needs `cols`, a panel screen `panel` and `panelBody`. Rules the tests
 hold you to:
 
 - no `g` key twice and none of the built-in ones (g d t k c s o); the page also refuses to boot with a clash
