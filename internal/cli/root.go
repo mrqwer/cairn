@@ -3,11 +3,13 @@ package cli
 
 import (
 	"os"
+	"runtime/debug"
 	"slices"
 	"strconv"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/reconcile"
 )
 
@@ -15,19 +17,56 @@ import (
 // exePath apply).
 func init() { reconcile.AgentCommand = agentSelf }
 
-// Version is injected at build time with -ldflags -X.
+// Version is injected at build time with -ldflags -X; "dev" otherwise
+// (cairn --version then reports what the build info knows).
 var Version = "dev"
+
+// readBuildInfo is the binary's build info (nil when there is none).
+func readBuildInfo() *debug.BuildInfo {
+	info, _ := debug.ReadBuildInfo()
+	return info
+}
+
+// buildVersion is ld (the -ldflags version) unless it is "dev"; then the
+// module version of a go install build, else dev-<commit>[-dirty] of a
+// go build in a checkout, else "dev".
+func buildVersion(ld string, info *debug.BuildInfo) string {
+	if ld != "dev" || info == nil {
+		return ld
+	}
+	if v := info.Main.Version; v != "" && v != "(devel)" {
+		return v
+	}
+	rev, dirty := "", ""
+	for _, s := range info.Settings {
+		switch {
+		case s.Key == "vcs.revision":
+			rev = s.Value[:min(12, len(s.Value))]
+		case s.Key == "vcs.modified" && s.Value == "true":
+			dirty = "-dirty"
+		}
+	}
+	if rev == "" {
+		return ld
+	}
+	return ld + "-" + rev + dirty
+}
 
 // NewRootCmd builds the root cairn command.
 func NewRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "cairn",
-		Short:         "cairn: declarative host and tooling management",
+		Short:         "cairn: every AI agent conversation and project, in a terminal UI and a browser",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		// main cancels the context on SIGINT/SIGTERM; a command that has
 		// not started yet does not start.
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			// Before anything is written: the one-time upgrade stamp.
+			stampBaseline()
+			if err := linuxOnly(cmd); err != nil {
+				return err
+			}
 			running.Store(cmd)
 			noteDeprecated(cmd)
 			return ctxOf(cmd).Err()
@@ -40,7 +79,7 @@ func NewRootCmd() *cobra.Command {
 			return cmd.Help()
 		},
 	}
-	root.Version = Version
+	root.Version = buildVersion(Version, readBuildInfo())
 	root.SetVersionTemplate("cairn {{.Version}}\n")
 	// Plain cairn runs (the TUI on a terminal), but its help shows the usage
 	// "cairn [command]" and only the grouped daily commands; subcommands
@@ -48,7 +87,7 @@ func NewRootCmd() *cobra.Command {
 	root.SetUsageTemplate("{{if .HasParent}}" + root.UsageTemplate() + "{{else}}" + rootUsage + "{{end}}" +
 		`{{with index .Annotations "` + annFooter + `"}}{{.}}
 {{end}}`)
-	root.PersistentFlags().String("socket", "", "tmux server socket name (tmux -L); default $CAIRN_TMUX_SOCKET, else tmux's default server")
+	root.PersistentFlags().String("socket", "", "tmux socket (-L); default $CAIRN_TMUX_SOCKET")
 	root.AddGroup(&cobra.Group{ID: "daily", Title: "Daily:"}, &cobra.Group{ID: "nouns", Title: "Nouns:"})
 	// The daily set (spec ux-v2 §6, owner's addendum): all the main help
 	// shows, in this order.
@@ -61,8 +100,8 @@ func NewRootCmd() *cobra.Command {
 	root.AddCommand(annotate(agent, annOrder, "0"), annotate(account, annOrder, "1"))
 	// Current, listed by cairn system --help.
 	for _, c := range []*cobra.Command{renamed(newAgentsNewCmd(), "new"), newLsCmd(), newFindCmd(), newSyncCmd(), newHistoryCmd(),
-		newProjectCmd(), newTaskCmd(), newConfigCmd(), newHostCmd(),
-		renamed(newKnowledgeCmd(), "note"), newWipCmd()} {
+		newProjectCmd(), newTaskCmd(), newConfigCmd(), annotate(newHostCmd(), annModule, modules.Host),
+		annotate(renamed(newKnowledgeCmd(), "note"), annModule, modules.Knowledge), annotate(newWipCmd(), annModule, modules.Host)} {
 		c.Hidden = true
 		root.AddCommand(c)
 	}
@@ -112,7 +151,7 @@ func newVersionCmd() *cobra.Command {
 		Short: "Print the cairn version (now: cairn --version)",
 		Args:  cobra.NoArgs,
 		Run: func(cmd *cobra.Command, _ []string) {
-			cmd.Printf("cairn %s\n", Version)
+			cmd.Printf("cairn %s\n", buildVersion(Version, readBuildInfo()))
 		},
 	}
 }
@@ -140,8 +179,25 @@ func newSystemCmd(root *cobra.Command) *cobra.Command {
 			return root.GenPowerShellCompletionWithDesc(out)
 		},
 	}
-	cmd.AddCommand(silent(newEventCmd()), newPokeCmd(), newNvimCmd(), newTmuxCmd(), newInitCmd(), completion)
-	return annotate(cmd, annFooter, "\nMore commands (each has --help):\n"+moreList(root, "help", "completion"))
+	cmd.AddCommand(silent(newEventCmd()), newPokeCmd(), annotate(newNvimCmd(), annModule, modules.Nvim), newTmuxCmd(), newInitCmd(), completion)
+	// The lists leave out the commands of modules that are off; they are
+	// worked out when the help shows, never on an ordinary run.
+	help := cmd.HelpFunc()
+	cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
+		if c == cmd {
+			mods := moduleSet()
+			skip := []string{"help", "completion", "system"}
+			for _, s := range append(root.Commands(), cmd.Commands()...) {
+				if m, ok := s.Annotations[annModule]; ok && !mods.On(m) {
+					skip = append(skip, s.Name())
+					s.Hidden = true
+				}
+			}
+			annotate(cmd, annFooter, "\nMore commands (each has --help):\n"+moreList(root, skip...))
+		}
+		help(c, args)
+	})
+	return cmd
 }
 
 // rootUsage is the main help's body: the command groups, then the flags.

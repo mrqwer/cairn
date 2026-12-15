@@ -13,6 +13,8 @@ perf:
 
 lint:
     golangci-lint run
+    GOOS=darwin go vet ./...
+    GOOS=darwin go vet -tags e2e ./internal/e2e/
 
 install:
     sudo install -m 0755 -o root -g root bin/cairn /usr/local/bin/cairn

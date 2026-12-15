@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -147,8 +148,11 @@ func (l *loader) applyFile(root fsx.Root, layer, file string) error {
 }
 
 // openKey reports a key of a table whose keys are names chosen by the
-// user: agents.account.<tool>.
+// user (agents.account.<tool>) or have no default (modules.<module>).
 func openKey(k string) bool {
+	if name, ok := strings.CutPrefix(k, "modules."); ok {
+		return slices.Contains(ModuleNames, name)
+	}
 	rest, ok := strings.CutPrefix(k, "agents.account.")
 	return ok && rest != "" && !strings.Contains(rest, ".")
 }

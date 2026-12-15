@@ -165,6 +165,19 @@ const (
 var Screens = []ScreenID{ScreenWorkspaces, ScreenTasks, ScreenKnowledge, ScreenConfig,
 	ScreenHost, ScreenHistory, ScreenDoctor, ScreenSettings}
 
+// Module is the optional module a screen belongs to ("" core).
+func (id ScreenID) Module() string {
+	switch id {
+	case ScreenHost:
+		return "host"
+	case ScreenKnowledge:
+		return "knowledge"
+	case ScreenConfig:
+		return "hub"
+	}
+	return ""
+}
+
 // Title is the screen's name in the nav.
 func (id ScreenID) Title() string {
 	switch id {

@@ -20,6 +20,7 @@ import (
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/agents/usage"
 	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/ui/term"
 )
 
 var (
@@ -478,12 +479,12 @@ func usagePopup(cmd *cobra.Command, e *agentsEnv) error {
 	color := os.Getenv("NO_COLOR") == ""
 	if f, ok := in.(*os.File); ok && isTerminal(f) {
 		fd := int(f.Fd())
-		if saved, err := unix.IoctlGetTermios(fd, unix.TCGETS); err == nil {
+		if saved, err := unix.IoctlGetTermios(fd, term.IoctlGetTermios); err == nil {
 			raw := *saved
 			raw.Lflag &^= unix.ECHO | unix.ICANON | unix.ISIG | unix.IEXTEN
 			raw.Cc[unix.VMIN], raw.Cc[unix.VTIME] = 1, 0
-			if unix.IoctlSetTermios(fd, unix.TCSETS, &raw) == nil {
-				defer func() { _ = unix.IoctlSetTermios(fd, unix.TCSETS, saved) }()
+			if unix.IoctlSetTermios(fd, term.IoctlSetTermios, &raw) == nil {
+				defer func() { _ = unix.IoctlSetTermios(fd, term.IoctlSetTermios, saved) }()
 			}
 		}
 		_, _ = io.WriteString(out, "\x1b[?25l")

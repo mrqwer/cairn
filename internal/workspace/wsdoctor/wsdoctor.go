@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,10 +43,17 @@ func (c check) Run(context.Context) doctor.Result {
 // Checks returns the workspace checks (tmux, config, roots, drift). All of
 // them only read what they are given: snap is a snapshot, rootExists a
 // filesystem probe. tmuxVersion is the version text of `tmux -V` ("" when
-// tmux is missing).
+// tmux is missing). Without an active project nothing needs tmux, so a
+// missing one is skipped: every read works without it.
 func Checks(ps []workspace.Project, errs []workspace.LoadError, snap tmux.Snapshot, tmuxVersion string, rootExists func(string) bool) []doctor.Check {
+	need := anyActive(ps)
 	return []doctor.Check{
-		check{IDTmux, "tmux available", func() doctor.Result { return tmuxResult(tmuxVersion) }},
+		check{IDTmux, "tmux available", func() doctor.Result {
+			if tmuxVersion == "" && !need {
+				return doctor.Result{Status: doctor.Skip, Evidence: "not installed: reading works without it; project windows need tmux 3.2 or newer"}
+			}
+			return tmuxResult(tmuxVersion)
+		}},
 		check{IDConfig, "Workspace config", func() doctor.Result { return configResult(ps, errs) }},
 		check{IDRoots, "Project roots", func() doctor.Result { return rootsResult(ps, rootExists) }},
 		check{IDDrift, "Workspace in sync", func() doctor.Result { return driftResult(ps, snap, tmuxVersion != "", rootExists) }},
@@ -55,6 +63,11 @@ func Checks(ps []workspace.Project, errs []workspace.LoadError, snap tmux.Snapsh
 // Failed is a check that reports an error met while gathering its input.
 func Failed(id, title string, st doctor.Status, err error) doctor.Check {
 	return check{id, title, func() doctor.Result { return doctor.Result{Status: st, Evidence: err.Error()} }}
+}
+
+// anyActive reports an active project: the only thing that needs tmux.
+func anyActive(ps []workspace.Project) bool {
+	return slices.ContainsFunc(ps, func(p workspace.Project) bool { return p.Status == workspace.StatusActive })
 }
 
 var versionRe = regexp.MustCompile(`(\d+)\.(\d+)`)
@@ -122,6 +135,9 @@ func rootsResult(ps []workspace.Project, rootExists func(string) bool) doctor.Re
 }
 
 func driftResult(ps []workspace.Project, snap tmux.Snapshot, haveTmux bool, rootExists func(string) bool) doctor.Result {
+	if !haveTmux && !anyActive(ps) {
+		return doctor.Result{Status: doctor.Skip, Evidence: "no active project, nothing to compare"}
+	}
 	if !haveTmux {
 		return doctor.Result{Status: doctor.Unknown, Evidence: "tmux is missing, nothing to compare"}
 	}

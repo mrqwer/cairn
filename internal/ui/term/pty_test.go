@@ -1,3 +1,5 @@
+//go:build linux
+
 package term
 
 import (
@@ -93,7 +95,7 @@ func (l *ptyLog) waitFor(t *testing.T, what string, cond func(s string) bool) st
 
 func getTermios(t *testing.T, f *os.File) *unix.Termios {
 	t.Helper()
-	tio, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
+	tio, err := unix.IoctlGetTermios(int(f.Fd()), IoctlGetTermios)
 	if err != nil {
 		t.Fatal(err)
 	}
