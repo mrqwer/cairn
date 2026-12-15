@@ -332,6 +332,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/{name...}", s.api)
 	mux.HandleFunc("GET /events", s.serveEvents)
 	mux.HandleFunc("GET /static/{name}", s.static)
+	mux.HandleFunc(staticJSPattern, s.static)
 	mux.HandleFunc("GET /actions/{id}", s.actionPage)
 	mux.HandleFunc("POST /actions/{id}", s.actionRun)
 	mux.HandleFunc("GET /jobs/{n}", s.jobPage)
