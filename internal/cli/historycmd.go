@@ -134,7 +134,12 @@ func newHistoryCmd() *cobra.Command {
 					}
 				}
 			}
+			unlock, err := lockWriters(cmd)
+			if err != nil {
+				return err
+			}
 			e, err := s.Restore(args[0])
+			unlock()
 			if err != nil {
 				return err
 			}
@@ -224,7 +229,12 @@ func newUndoCmd() *cobra.Command {
 					return fmt.Errorf("not undone: event %s", id)
 				}
 			}
+			unlock, err := lockWriters(cmd)
+			if err != nil {
+				return err
+			}
 			e, err := s.Undo(id)
+			unlock()
 			var partial *history.PartialError
 			var native *history.NativeError
 			isPartial, isNative := errors.As(err, &partial), errors.As(err, &native)

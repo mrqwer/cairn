@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/rev"
@@ -164,4 +165,35 @@ func TestExpectRevAccountDefault(t *testing.T) {
 	mustRun(t, "", "account", "default", "fake", "work", "--project", "demo", "--expect-rev="+r)
 	_, err = runHost(t, "", "account", "default", "fake", "main", "--project", "demo", "--expect-rev="+r)
 	wantChanged(t, err, "project demo was changed")
+}
+
+// An undo takes the edit lock the conversation commands hold between
+// their revision check and their write: it waits for one in flight, so a
+// checked command never writes over an undo it did not see.
+func TestUndoWaitsForConversationEdit(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	putConvs(t, dir, conv.Conversation{ID: "01A", Tool: "fake", Name: "alpha", State: conv.StateStopped})
+	mustRun(t, "", "agent", "name", "01A", "beta")
+	release, err := testStore(dir).LockEdit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := runHost(t, "", "undo"); done <- err }()
+	select {
+	case err := <-done:
+		release()
+		t.Fatalf("undo ran while a conversation edit held the lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if c := convByID(t, dir)["01A"]; c.Name != "beta" {
+		t.Fatalf("undo wrote while locked: %+v", c)
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if c := convByID(t, dir)["01A"]; c.Name != "alpha" {
+		t.Fatalf("undo after the lock: %+v", c)
+	}
 }

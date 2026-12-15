@@ -57,7 +57,7 @@ func checkRevCount(revs []string, n int) error {
 }
 
 // lockResolve takes the conversation edit lock, then resolves refs to
-// distinct conversations (as resolveMany) and checks revs (none, or one
+// distinct conversations, in order, and checks revs (none, or one
 // per ref) against them as they are now; release frees the lock. With
 // revs a ref must be an id: one that no longer exists is a change.
 func (e *agentsEnv) lockResolve(refs, revs []string) ([]conv.Conversation, func(), error) {
@@ -153,4 +153,29 @@ func expectedRevs(cmd *cobra.Command) []string {
 		r = []string{}
 	}
 	return r
+}
+
+// lockWriters takes the locks the checked commands hold between their
+// revision check and their write (the conversation edit lock, then the
+// apply lock), so an undo or restore never lands in that window and is
+// then written over. The caller releases them before anything that takes
+// them again.
+func lockWriters(cmd *cobra.Command) (func(), error) {
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	relEdit, err := agentStore(dirs).LockEdit()
+	if errors.Is(err, conv.ErrBusy) {
+		return nil, errors.New("another cairn command is changing conversations; try again in a moment")
+	}
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := lockApply(cmd)
+	if err != nil {
+		relEdit()
+		return nil, err
+	}
+	return func() { unlock(); relEdit() }, nil
 }

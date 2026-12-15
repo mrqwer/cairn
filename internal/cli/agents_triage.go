@@ -15,23 +15,6 @@ import (
 	"github.com/mrqwer/cairn/internal/view"
 )
 
-// resolveMany resolves refs to distinct conversations, in order.
-func (e *agentsEnv) resolveMany(refs []string) ([]conv.Conversation, error) {
-	var out []conv.Conversation
-	seen := map[string]bool{}
-	for _, ref := range refs {
-		c, err := e.resolve(ref)
-		if err != nil {
-			return nil, err
-		}
-		if !seen[c.ID] {
-			seen[c.ID] = true
-			out = append(out, c)
-		}
-	}
-	return out, nil
-}
-
 // lockAll takes the locks of cs (notRunningOrQueued); when one is in use
 // the ones taken are released and its error returned.
 func (e *agentsEnv) lockAll(cs []conv.Conversation) (func(), error) {
