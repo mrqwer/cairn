@@ -140,7 +140,7 @@ func newSystemCmd(root *cobra.Command) *cobra.Command {
 			return root.GenPowerShellCompletionWithDesc(out)
 		},
 	}
-	cmd.AddCommand(silent(newEventCmd()), newNvimCmd(), newTmuxCmd(), newInitCmd(), completion)
+	cmd.AddCommand(silent(newEventCmd()), newPokeCmd(), newNvimCmd(), newTmuxCmd(), newInitCmd(), completion)
 	return annotate(cmd, annFooter, "\nMore commands (each has --help):\n"+moreList(root, "help", "completion"))
 }
 

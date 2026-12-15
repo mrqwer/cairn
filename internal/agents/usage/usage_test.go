@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/events"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -521,5 +522,17 @@ func TestTokenCounterReadsOnlyWhatWasAppended(t *testing.T) {
 	}
 	if c.Count(nil, time.Now()); len(c.files) != 0 {
 		t.Fatal("a transcript no longer listed is remembered")
+	}
+}
+
+func TestSaveBumpsBus(t *testing.T) {
+	d := t.TempDir()
+	dirs := xdg.Dirs{State: filepath.Join(d, "state"), Runtime: filepath.Join(d, "run")}
+	if err := Save(dirs, Report{}); err != nil {
+		t.Fatal(err)
+	}
+	cs, _, err := events.Since(dirs.Runtime, 0)
+	if err != nil || len(cs) != 1 || cs[0].Kind != events.ChangeUsage {
+		t.Fatalf("bus %+v %v", cs, err)
 	}
 }

@@ -40,6 +40,7 @@ func run() int {
 	cmd := cli.NewRootCmd()
 	cmd.SetOut(os.Stdout)
 	err := cmd.ExecuteContext(ctx)
+	cli.FlushChanges() // what the command wrote, announced once at exit
 	close(finished)
 	stop()
 	if err != nil {
