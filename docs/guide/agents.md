@@ -108,6 +108,39 @@ you (a permission prompt, or input).
   state (`state_source = observed`). It comes from the pane: output means working, no output for 2
   minutes means idle, and the tool's exit means stopped or failed.
 
+### Agents started by hand (opt-in hooks)
+
+A claude or codex you start yourself, outside cairn, has no per-process hooks; cairn sees it only
+by observation. To get exact states for those too, install cairn's hooks in the tool's own settings:
+
+```sh
+cairn agent hooks install --tool claude              # main: ~/.claude/settings.json
+cairn agent hooks install --tool codex --plan        # show the diff only
+cairn agent hooks install --tool claude --all-accounts
+cairn agent hooks status                             # installed / outdated / broken per tool@account
+cairn agent hooks uninstall --tool claude
+```
+
+- install prints the unified diff and writes after `y` (or `--yes`); both install and uninstall are
+  history events, so `cairn undo` reverts them. Undoing an install after you edited the file since
+  removes cairn's entries from the file as it is now and keeps your edit.
+- claude: one hook group per event, marked `"_cairn": 1`, running
+  `'<cairn>' system event --from-hook --tool claude`. uninstall removes exactly the marked groups (and
+  an event list or `hooks` object left empty). codex: a top-level `notify = ["<cairn>", "system", "event",
+  "--from-hook", "--tool", "codex"]`; codex runs one notify program, so a `notify` of your own is
+  never replaced: install refuses and says so.
+- The edit is surgical: comments (TOML), key order, formatting, line endings and unknown keys stay byte
+  for byte. A settings.json that is not strict JSON (comments, trailing commas, duplicate keys) is
+  refused, nothing written. An account whose settings file links to main's (accounts share by link)
+  writes main's file, and the link stays a link.
+- `--from-hook` keys the event by the tool's session id: a conversation cairn does not know yet is
+  recorded (unnamed, its working directory kept), one that had stopped and was resumed by hand comes
+  back to life. Conversations cairn started (`CAIRN_CONVERSATION` set) are left to their own
+  per-process hook, so nothing is counted twice. The command always exits 0.
+- status: `outdated` when the hooks run another cairn path (it moved) or the event set changed,
+  `broken` when the cairn they run is gone or the file cannot be read. `cairn doctor` warns only on
+  installed hooks that are broken.
+
 Which events map to which kind is adapter data (`[hooks]` in `tools/<name>.toml`). Besides the states, three
 kinds exist: `tool` (a tool call is about to run: the conversation works, and the call is kept for
 Approvals below), `ready` (the tool is up and waits for input; it only moves `starting` to `idle`, so a restart
