@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/internal/agents/conv"
 	"github.com/mrqwer/cairn/internal/rev"
+	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/internal/view/run"
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
@@ -20,11 +23,6 @@ import (
 // conv.Rev, a project file's and cairn.toml's rev.Of of the file. Without
 // the flag the last writer wins (recorded, undo recovers).
 
-// exitChanged is the exit code of a command whose --expect-rev no longer
-// matches. 3 is also "differences found" of the check commands
-// (--exit-code); no command does both.
-const exitChanged = 3
-
 // ChangedError is a --expect-rev that no longer matches: main prints
 // "cairn: changed elsewhere: <What>" and exits 3.
 type ChangedError struct{ What string }
@@ -32,7 +30,10 @@ type ChangedError struct{ What string }
 func (e *ChangedError) Error() string { return "changed elsewhere: " + e.What }
 
 // ExitCode is the process exit code of a ChangedError.
-func (e *ChangedError) ExitCode() int { return exitChanged }
+// It is run.ExitChanged, the one constant the UIs read it by. 3 is also
+// "differences found" of the check commands (--exit-code); no command
+// does both, and the UIs tell them apart by --expect-rev in the argv.
+func (e *ChangedError) ExitCode() int { return run.ExitChanged }
 
 // addExpectRev adds the hidden --expect-rev flag: the revisions of the
 // items the UI showed, one per item in the order given.
@@ -84,14 +85,34 @@ func (e *agentsEnv) lockEdit() (func(), error) {
 // lockResolve takes the conversation edit lock, then resolves refs to
 // distinct conversations, in order, and checks revs (none, or one
 // per ref) against them as they are now; release frees the lock. With
-// revs a ref must be an id: one that no longer exists is a change.
+// revs a ref must be an id: a name is a usage error, an id that no
+// longer exists a change.
 func (e *agentsEnv) lockResolve(refs, revs []string) ([]conv.Conversation, func(), error) {
 	if err := checkRevCount(revs, len(refs)); err != nil {
 		return nil, nil, err
 	}
+	if revs != nil {
+		for _, ref := range refs {
+			if !idShaped(ref) {
+				return nil, nil, fmt.Errorf("--expect-rev takes conversation ids, not names: %q", ui.SafeLine(ref))
+			}
+		}
+	}
 	release, err := e.lockEdit()
 	if err != nil {
 		return nil, nil, err
+	}
+	var byID map[string]conv.Conversation
+	if revs != nil { // read once: the check runs while the lock is held
+		all, err := e.store.List(conv.Filter{Archived: true})
+		if err != nil {
+			release()
+			return nil, nil, err
+		}
+		byID = make(map[string]conv.Conversation, len(all))
+		for _, c := range all {
+			byID[c.ID] = c
+		}
 	}
 	var out []conv.Conversation
 	seen := map[string]bool{}
@@ -99,14 +120,10 @@ func (e *agentsEnv) lockResolve(refs, revs []string) ([]conv.Conversation, func(
 		var c conv.Conversation
 		if revs == nil {
 			c, err = e.resolve(ref)
-		} else {
-			var ok bool
-			c, ok, err = e.store.Get(ref)
-			if err == nil && !ok {
-				err = &ChangedError{What: "conversation " + ref + " no longer exists"}
-			} else if err == nil && conv.Rev(c) != revs[i] {
-				err = &ChangedError{What: "conversation " + convTitle(c) + " was changed"}
-			}
+		} else if got, ok := byID[ref]; !ok {
+			err = &ChangedError{What: "conversation " + ref + " no longer exists"}
+		} else if c = got; conv.Rev(c) != revs[i] {
+			err = &ChangedError{What: "conversation " + convTitle(c) + " was changed"}
 		}
 		if err != nil {
 			release()
@@ -118,6 +135,12 @@ func (e *agentsEnv) lockResolve(refs, revs []string) ([]conv.Conversation, func(
 		}
 	}
 	return out, release, nil
+}
+
+// idShaped reports a conversation id's form (conv.NewID: 26 characters
+// of Crockford base32), which no name a user gives can be mistaken for.
+func idShaped(ref string) bool {
+	return len(ref) == 26 && strings.Trim(ref, "0123456789ABCDEFGHJKMNPQRSTVWXYZ") == ""
 }
 
 // checkFileRev checks the revision of the file at path (what names it)

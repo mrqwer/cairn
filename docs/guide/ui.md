@@ -101,17 +101,19 @@ would cross the network in clear.
 
 ## Changed elsewhere
 
-A screen's actions remember the item as you saw it (a conversation's name, marks, project and
-account; a project's or `cairn.toml`'s file content). If the item changed since, in a terminal, by
+A screen's actions remember the item as you saw it (a conversation's name, purpose, marks and
+tags, archive, project, task, account and profile; a project's or `cairn.toml`'s file content). If the item changed since, in a terminal, by
 an undo, a hook or a hand edit, the action writes nothing and the TUI footer says "changed in the
 terminal — review and retry": the screens reload with the new state, the selection stays, and you
-press the key again. Live state written by hooks (working, waiting) does not count as a change.
-The same commands typed in a terminal have no such check: the last one wins, and `cairn undo`
-brings the earlier state back.
+press the key again; the web job page says "changed elsewhere — reload and retry". Live state
+written by hooks (working, waiting) does not count as a change. The same commands typed in a
+terminal have no such check: the last one wins, and `cairn undo` brings the earlier state back.
+Two commands never write over each other, checked or not: one that finds a file changed between
+its read and its write writes nothing and exits 3 too (run it again).
 
 Scripts get the same check: `cairn agent ls --json` and `cairn project ls --json` show each item's
-`rev`; pass it back with the hidden `--expect-rev <rev>[,<rev>...]` (one per conversation, in the
-order given; a project's file for `sync`, `project archive|unarchive|rm`, `project import --keep`
+`rev`; pass it back with the hidden `--expect-rev <rev>[,<rev>...]` (one per conversation id, in
+the order given, ids only: a name is refused; a project's file for `sync`, `project archive|unarchive|rm`, `project import --keep`
 and `account default --project`, `cairn.toml` for `account default` without it). A stale one
 exits 3 with `cairn: changed elsewhere: <what>`:
 

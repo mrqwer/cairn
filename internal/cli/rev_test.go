@@ -26,70 +26,76 @@ func wantChanged(t *testing.T, err error, what string) {
 // when they still match; otherwise it changes nothing and exits 3. Live
 // state from hooks does not change a revision.
 func TestExpectRevConversations(t *testing.T) {
+	const idA, idB, idZ = "01JX0000000000000000000001", "01JX0000000000000000000002", "01JX0000000000000000000099"
 	dir, _, _ := agentsTestEnv(t)
 	putConvs(t, dir,
-		conv.Conversation{ID: "01A", Tool: "fake", Name: "alpha", State: conv.StateStopped},
-		conv.Conversation{ID: "01B", Tool: "fake", Name: "beta", State: conv.StateStopped},
+		conv.Conversation{ID: idA, Tool: "fake", Name: "alpha", State: conv.StateStopped},
+		conv.Conversation{ID: idB, Tool: "fake", Name: "beta", State: conv.StateStopped},
 	)
 	revOf := func(id string) string { return conv.Rev(convByID(t, dir)[id]) }
-	a0, b0 := revOf("01A"), revOf("01B")
+	a0, b0 := revOf(idA), revOf(idB)
 
 	// A hook's state change is not a change of what the user set.
-	if _, err := testStore(dir).Update("01A", func(c *conv.Conversation) error { c.State = conv.StateWorking; return nil }); err != nil {
+	if _, err := testStore(dir).Update(idA, func(c *conv.Conversation) error { c.State = conv.StateWorking; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if revOf("01A") != a0 {
+	if revOf(idA) != a0 {
 		t.Fatal("a state change moved the revision")
 	}
 
-	mustRun(t, "", "agent", "name", "--expect-rev="+a0, "01A", "alpha2")
-	if c := convByID(t, dir)["01A"]; c.Name != "alpha2" || revOf("01A") == a0 {
+	mustRun(t, "", "agent", "name", "--expect-rev="+a0, idA, "alpha2")
+	if c := convByID(t, dir)[idA]; c.Name != "alpha2" || revOf(idA) == a0 {
 		t.Fatalf("name with the right revision: %+v", c)
 	}
 	// The same revision again is stale now: nothing is written.
-	_, err := runHost(t, "", "agent", "name", "--expect-rev="+a0, "01A", "alpha3")
+	_, err := runHost(t, "", "agent", "name", "--expect-rev="+a0, idA, "alpha3")
 	wantChanged(t, err, "conversation alpha2 was changed")
-	if c := convByID(t, dir)["01A"]; c.Name != "alpha2" {
+	if c := convByID(t, dir)[idA]; c.Name != "alpha2" {
 		t.Fatalf("a stale rename wrote: %+v", c)
 	}
 
 	// Several: one revision per id, in order; one stale one stops all.
-	a1 := revOf("01A")
-	_, err = runHost(t, "", "agent", "mark", "--expect-rev="+b0+","+a1, "01A", "01B", "important")
+	a1 := revOf(idA)
+	_, err = runHost(t, "", "agent", "mark", "--expect-rev="+b0+","+a1, idA, idB, "important")
 	wantChanged(t, err, "was changed")
-	if cs := convByID(t, dir); conv.Important(cs["01A"]) || conv.Important(cs["01B"]) {
+	if cs := convByID(t, dir); conv.Important(cs[idA]) || conv.Important(cs[idB]) {
 		t.Fatal("a mark with a stale revision wrote")
 	}
-	mustRun(t, "", "agent", "mark", "--expect-rev="+a1+","+b0, "01A", "01B", "important")
-	if cs := convByID(t, dir); !conv.Important(cs["01A"]) || !conv.Important(cs["01B"]) {
+	mustRun(t, "", "agent", "mark", "--expect-rev="+a1+","+b0, idA, idB, "important")
+	if cs := convByID(t, dir); !conv.Important(cs[idA]) || !conv.Important(cs[idB]) {
 		t.Fatal("mark with the right revisions")
 	}
-	if _, err := runHost(t, "", "agent", "mark", "--expect-rev="+a1, "01A", "01B", "open"); err == nil || strings.Contains(err.Error(), "changed elsewhere") {
+	if _, err := runHost(t, "", "agent", "mark", "--expect-rev="+a1, idA, idB, "open"); err == nil || strings.Contains(err.Error(), "changed elsewhere") {
 		t.Fatalf("one revision for two ids: %v", err)
 	}
-	if _, err := runHost(t, "", "agent", "archive", "--expect-rev=-x", "01A"); err == nil || !strings.Contains(err.Error(), "not a revision") {
+	if _, err := runHost(t, "", "agent", "archive", "--expect-rev=-x", idA); err == nil || !strings.Contains(err.Error(), "not a revision") {
 		t.Fatalf("a bad revision: %v", err)
 	}
 
-	b1 := revOf("01B")
-	mustRun(t, "", "agent", "move", "--expect-rev="+b1, "01B", "--project", "demo")
-	mustRun(t, "", "agent", "archive", "--expect-rev="+revOf("01B"), "01B")
-	mustRun(t, "", "agent", "unarchive", "--expect-rev="+revOf("01B"), "01B")
-	if c := convByID(t, dir)["01B"]; c.Project != "demo" || c.ArchivedAt != nil {
+	b1 := revOf(idB)
+	mustRun(t, "", "agent", "move", "--expect-rev="+b1, idB, "--project", "demo")
+	mustRun(t, "", "agent", "archive", "--expect-rev="+revOf(idB), idB)
+	mustRun(t, "", "agent", "unarchive", "--expect-rev="+revOf(idB), idB)
+	if c := convByID(t, dir)[idB]; c.Project != "demo" || c.ArchivedAt != nil {
 		t.Fatalf("move, archive, unarchive: %+v", c)
 	}
 	// An undo is a change too.
-	b2 := revOf("01B")
+	b2 := revOf(idB)
 	mustRun(t, "", "undo")
-	_, err = runHost(t, "", "agent", "move", "--expect-rev="+b2, "01B", "--project", "none")
+	_, err = runHost(t, "", "agent", "move", "--expect-rev="+b2, idB, "--project", "none")
 	wantChanged(t, err, "conversation beta was changed")
 
 	// An id that no longer exists is a change; without a revision it is
 	// the usual error.
-	_, err = runHost(t, "", "agent", "archive", "--expect-rev="+b2, "01Z")
-	wantChanged(t, err, "conversation 01Z no longer exists")
-	if _, err := runHost(t, "", "agent", "archive", "01Z"); err == nil || errors.As(err, new(*ChangedError)) {
+	_, err = runHost(t, "", "agent", "archive", "--expect-rev="+b2, idZ)
+	wantChanged(t, err, "conversation "+idZ+" no longer exists")
+	if _, err := runHost(t, "", "agent", "archive", idZ); err == nil || errors.As(err, new(*ChangedError)) {
 		t.Fatalf("archive of an unknown id without a revision: %v", err)
+	}
+
+	// A name with a revision is a usage error, not a change.
+	if _, err := runHost(t, "", "agent", "archive", "--expect-rev="+b2, "beta"); err == nil || errors.As(err, new(*ChangedError)) || !strings.Contains(err.Error(), "ids, not names") {
+		t.Fatalf("a name with --expect-rev: %v", err)
 	}
 
 	// agent ls --json shows each revision.

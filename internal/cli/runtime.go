@@ -345,6 +345,10 @@ func newWsApplyCmd(sync bool) *cobra.Command {
 					return lerr
 				}
 				unlock = relock
+				// The file may have changed while the question was shown.
+				if err := checkProjectRev(only, expectedRevs(cmd)); err != nil {
+					return err
+				}
 			}
 			_, _ = fmt.Fprintln(out)
 			results := reconcile.Apply(ctxOf(cmd), r.drv, r.ws.Projects, ops)
