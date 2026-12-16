@@ -1,0 +1,22 @@
+# The notes vault itself: an editor, and agents that file raw notes (quick preset).
+# Its own hub context is in hub/projects/vault.toml.
+id = "vault"
+name = "vault"
+root = "~/notes"
+note = "~/notes/Home.md"
+tags = ["notes"]
+
+[agents]
+default_profile = "quick"
+
+[[windows]]
+key = "edit"
+name = "edit"
+
+  [[windows.panes]]
+  role = "editor"
+  run = ["nvim"]
+
+[[windows]]
+key = "agents"
+name = "agents"

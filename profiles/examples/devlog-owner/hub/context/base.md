@@ -1,0 +1,4 @@
+- Answer in the language of the question; code, commits and comments in English.
+- Run the project's tests before saying a change is done; show the command and its result.
+- Never commit secrets; ask before any destructive git or file command.
+- When a task ends, write what changed and what is left in two short lines.

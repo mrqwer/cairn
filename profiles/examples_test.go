@@ -133,6 +133,17 @@ func TestExampleProfilesLoadAndPlan(t *testing.T) {
 					t.Fatalf("agents.max_running = %d from %+v, want 2 from the laptop profile layer", cfg.Agents.MaxRunning, o)
 				}
 			}
+			if ex == "devlog-owner" {
+				// Modules are set, not detected; the laptop layer turns host on.
+				if o := prov["modules.host"]; !cfg.Modules["host"] || o.Layer != "profile" {
+					t.Fatalf("modules.host = %v from %+v, want true from the laptop profile layer", cfg.Modules["host"], o)
+				}
+				for _, m := range []string{"notes", "hub", "knowledge"} {
+					if o := prov["modules."+m]; !cfg.Modules[m] || o.Layer != "user" {
+						t.Fatalf("modules.%s = %v from %+v, want true from cairn.toml", m, cfg.Modules[m], o)
+					}
+				}
+			}
 			if errs := cfg.Validate(); len(errs) > 0 {
 				t.Fatalf("config.Validate: %v", errs)
 			}
@@ -150,6 +161,9 @@ func TestExampleProfilesLoadAndPlan(t *testing.T) {
 				t.Fatalf("profile.Load: %v %v", err, perrs)
 			}
 			for _, p := range projects {
+				if ex == "devlog-owner" && !strings.HasPrefix(p.Note, filepath.Join(dirs.Home, "notes")+"/") {
+					t.Fatalf("project %s: note %q, want a path in the vault ~/notes", p.ID, p.Note)
+				}
 				if d := p.Agents.DefaultProfile; d != "" {
 					if _, ok := profs[d]; !ok {
 						t.Fatalf("project %s: default_profile %q is not in agents/profiles.toml", p.ID, d)

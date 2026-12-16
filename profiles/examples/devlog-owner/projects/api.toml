@@ -1,0 +1,38 @@
+# Client work: a Go service. Its conversations run on the "work" claude account,
+# with the deep preset; the note is the project's page in the vault.
+id = "api"
+name = "api"
+root = "~/projects/api"
+note = "~/notes/projects/api.md"
+tags = ["go", "work"]
+
+[agents]
+default_profile = "deep"
+
+[agents.account]
+claude = "work"
+
+[[windows]]
+key = "code"
+name = "code"
+
+  [[windows.panes]]
+  role = "editor"
+  run = ["nvim"]
+
+  [[windows.panes]]
+  split = "h"
+  size = 35
+
+[[windows]]
+key = "server"
+name = "server"
+
+  [[windows.panes]]
+  role = "service"
+  run = ["go", "run", "./cmd/server"]
+  restart = "on-failure"
+
+[[windows]]
+key = "agents"
+name = "agents"
