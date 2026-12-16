@@ -117,8 +117,13 @@ func TestWorkflowsPinned(t *testing.T) {
 }
 
 // TestReadmeImagesFromDemo: the README shows only images made from
-// cairn system demo data (docs/img/demo-*.png, by TestDemoShots), and
-// each exists; its relative links resolve.
+// cairn system demo data (docs/img/demo-*.png by TestDemoShots, the hero
+// GIF by docs/demo.tape) besides status badges, and each exists; its
+// relative links resolve; the tape writes where the README looks.
+// Status badges are the only images from elsewhere: GitHub's own workflow
+// badge and shields.io's for this repository.
+var badge = regexp.MustCompile(`^https://(github\.com/mrqwer/cairn/actions/workflows/[a-z]+\.yml/badge\.svg|img\.shields\.io/github/[a-z/]+/mrqwer/cairn)$`)
+
 func TestReadmeImagesFromDemo(t *testing.T) {
 	md := read(t, filepath.Join("..", "README.md"))
 	imgs := regexp.MustCompile(`!\[[^\]]*\]\(([^)]+)\)|<img[^>]+src="([^"]+)"`).FindAllStringSubmatch(md, -1)
@@ -127,12 +132,18 @@ func TestReadmeImagesFromDemo(t *testing.T) {
 	}
 	for _, m := range imgs {
 		src := m[1] + m[2]
+		if badge.MatchString(src) {
+			continue
+		}
 		if !regexp.MustCompile(`^docs/img/demo-[a-z0-9-]+\.(png|gif)$`).MatchString(src) {
 			t.Errorf("image %s is not from the demo (docs/img/demo-*.png)", src)
 		}
 		if _, err := os.Stat(filepath.Join("..", src)); err != nil {
 			t.Errorf("image %s: %v", src, err)
 		}
+	}
+	if !strings.Contains(read(t, filepath.Join("..", "docs", "demo.tape")), "\nOutput docs/img/demo-terminal.gif\n") {
+		t.Error("docs/demo.tape does not write docs/img/demo-terminal.gif")
 	}
 	for _, m := range regexp.MustCompile(`\]\(([^)#:]+)(#[^)]*)?\)`).FindAllStringSubmatch(md, -1) {
 		if _, err := os.Stat(filepath.Join("..", m[1])); err != nil {
