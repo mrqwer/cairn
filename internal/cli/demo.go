@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -355,8 +354,8 @@ func startDemo(ctx context.Context, p demoPaths) error {
 	return ctx.Err()
 }
 
-// cleanDemo stops the demo's tmux server and every process of the demo,
-// and removes its directory. It refuses a directory the demo did not make
+// cleanDemo stops the demo's tmux server and every process of the demo
+// (demoProcs), and removes its directory. It refuses a directory the demo did not make
 // (no regular marker in it) and a link to one; it runs nothing from the
 // directory it removes.
 func cleanDemo(dir string) error {
@@ -373,13 +372,23 @@ func cleanDemo(dir string) error {
 	p := demoAt(dir)
 	// tmux falls back to /tmp when TMUX_TMPDIR is missing: only the demo's
 	// own, real directory is ever addressed.
+	var panes []int
 	if fi, err := os.Lstat(p.tmux); err == nil && fi.IsDir() {
-		kill := exec.Command("tmux", "-L", demoSocket, "kill-server") //nolint:gosec // fixed argv
-		kill.Env = []string{"PATH=" + os.Getenv("PATH"), "TMUX_TMPDIR=" + p.tmux}
-		_ = kill.Run()
+		tm := func(args ...string) *exec.Cmd {
+			c := exec.Command("tmux", append([]string{"-L", demoSocket}, args...)...) //nolint:gosec // fixed argv
+			c.Env = []string{"PATH=" + os.Getenv("PATH"), "TMUX_TMPDIR=" + p.tmux}
+			return c
+		}
+		out, _ := tm("list-panes", "-a", "-F", "#{pane_pid}").Output()
+		for _, f := range strings.Fields(string(out)) {
+			if pid, err := strconv.Atoi(f); err == nil && pid > 1 {
+				panes = append(panes, pid)
+			}
+		}
+		_ = tm("kill-server").Run()
 	}
 	for range 2 { // a process that wrote into the tree as it ended
-		if err := killDemoProcs(dir); err != nil {
+		if err := killDemoProcs(dir, panes); err != nil {
 			return err
 		}
 		if err := os.RemoveAll(dir); err != nil {
@@ -389,51 +398,74 @@ func cleanDemo(dir string) error {
 	return nil
 }
 
-// demoProcs are the processes of the demo in dir (this one and its
-// parent left out): on Linux those with dir in their command line or
-// working directory or the demo's HOME in their environment; elsewhere
-// those with dir in their command line or environment (ps -E).
-func demoProcs(dir string) []int {
-	self := map[int]bool{os.Getpid(): true, os.Getppid(): true}
+// demoProcs are the processes of the demo in dir, never this one or an
+// ancestor of it. On Linux: those whose environment holds the entry
+// HOME=<dir>/home, which every demo process inherits from in-demo or the
+// demo's tmux server (a viewer of a demo file, a shell cd'd into it or a
+// command line naming it is not one). Without /proc: the process groups
+// of panes, the demo's tmux server's pane processes listed before it was
+// stopped.
+func demoProcs(dir string, panes []int) []int {
+	spare := map[int]bool{os.Getpid(): true}
+	for pid := os.Getppid(); pid > 1 && !spare[pid]; pid = parentOf(pid) {
+		spare[pid] = true
+	}
 	var pids []int
-	if runtime.GOOS == "linux" {
-		home := []byte("\x00HOME=" + filepath.Join(dir, "home") + "\x00")
-		es, _ := os.ReadDir("/proc")
-		for _, e := range es {
-			pid, err := strconv.Atoi(e.Name())
-			if err != nil || self[pid] {
+	if runtime.GOOS != "linux" {
+		self := syscall.Getpgrp()
+		for _, pid := range panes {
+			if spare[pid] || syscall.Kill(pid, 0) != nil {
 				continue
 			}
-			base := filepath.Join("/proc", e.Name())
-			cmdline, _ := os.ReadFile(filepath.Join(base, "cmdline"))
-			env, _ := os.ReadFile(filepath.Join(base, "environ"))
-			cwd, _ := os.Readlink(filepath.Join(base, "cwd"))
-			if strings.Contains(string(cmdline), dir+"/") || bytes.Contains(append([]byte{0}, env...), home) ||
-				cwd == dir || strings.HasPrefix(cwd, dir+"/") {
+			if g, err := syscall.Getpgid(pid); err == nil && g != self && g > 1 {
+				pids = append(pids, -g) // the pane's process group
+			} else if err == nil {
 				pids = append(pids, pid)
 			}
 		}
 		return pids
 	}
-	out, _ := exec.Command("ps", "-axwwE", "-o", "pid=,command=").Output() //nolint:gosec // fixed argv
-	for _, l := range strings.Split(string(out), "\n") {
-		f := strings.Fields(l)
-		if len(f) < 2 || !strings.Contains(l, dir+"/") {
+	entry := "HOME=" + filepath.Join(dir, "home")
+	es, _ := os.ReadDir("/proc")
+	for _, e := range es {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || spare[pid] {
 			continue
 		}
-		if pid, err := strconv.Atoi(f[0]); err == nil && !self[pid] {
-			pids = append(pids, pid)
+		env, _ := os.ReadFile(filepath.Join("/proc", e.Name(), "environ"))
+		for _, kv := range strings.Split(string(env), "\x00") {
+			if kv == entry {
+				pids = append(pids, pid)
+				break
+			}
 		}
 	}
 	return pids
 }
 
-// killDemoProcs ends the demo's processes: TERM, then KILL after 2 s; an
-// error names those still alive after 5 s.
-func killDemoProcs(dir string) error {
+// parentOf is pid's parent (0 when unknown): /proc on Linux, else ps.
+func parentOf(pid int) int {
+	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid)); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if v, ok := strings.CutPrefix(l, "PPid:"); ok {
+				n, _ := strconv.Atoi(strings.TrimSpace(v))
+				return n
+			}
+		}
+		return 0
+	}
+	out, _ := exec.Command("ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output() //nolint:gosec // a number
+	n, _ := strconv.Atoi(strings.TrimSpace(string(out)))
+	return n
+}
+
+// killDemoProcs ends the demo's processes (a negative pid is a process
+// group): TERM, then KILL after 2 s; an error names those still alive
+// after 5 s.
+func killDemoProcs(dir string, panes []int) error {
 	start := time.Now()
 	for sig := syscall.SIGTERM; ; time.Sleep(100 * time.Millisecond) {
-		pids := demoProcs(dir)
+		pids := demoProcs(dir, panes)
 		if len(pids) == 0 {
 			return nil
 		}

@@ -524,8 +524,10 @@ its own (`TMUX_TMPDIR` inside the directory, socket `demo`) with one conversatio
 (Needs you), one working, and cairn in session `cairn`, then attaches to it. Leaving that session
 (`q` in cairn, or detaching) stops the server and removes the directory, unless `--keep`; so does
 Ctrl-C, `TERM` or a hangup while it builds or while attached. Removing it (`--clean <dir>` too) stops
-its tmux server and every process of the demo (those with the directory in their command line,
-working directory or `HOME`); `--clean` refuses a directory without the demo's marker and a link.
+its tmux server and every process of the demo: on Linux those whose environment holds the demo's
+`HOME`, elsewhere the process groups of the demo server's panes. A viewer of a demo file, a shell
+inside the directory or the command that removes it is left alone. `--clean` refuses a directory
+without the demo's marker and a link.
 
 Nothing of yours is read or changed: every command in the demo runs through `<dir>/in-demo`, which
 sets its own `HOME`, XDG dirs, tmux server and `PATH` and drops your `CAIRN_*`, `TMUX`,

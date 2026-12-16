@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -60,8 +61,9 @@ func startTestDemo(t *testing.T, caller string) string {
 }
 
 // demoLeft are the processes of the demo in dir still running (command
-// line, working directory or HOME in it), read from /proc.
-func demoLeft(t *testing.T, dir string) []string {
+// line, working directory or HOME in it), read from /proc; the pids of
+// spare (decoys a test started) are left out.
+func demoLeft(t *testing.T, dir string, spare ...int) []string {
 	t.Helper()
 	es, err := os.ReadDir("/proc")
 	if err != nil {
@@ -69,7 +71,8 @@ func demoLeft(t *testing.T, dir string) []string {
 	}
 	var left []string
 	for _, e := range es {
-		if _, err := strconv.Atoi(e.Name()); err != nil {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || slices.Contains(spare, pid) {
 			continue
 		}
 		base := filepath.Join("/proc", e.Name())
@@ -85,14 +88,14 @@ func demoLeft(t *testing.T, dir string) []string {
 }
 
 // assertDemoGone fails when the demo dir or any process of it is left, now
-// or a second later.
-func assertDemoGone(t *testing.T, dir string) {
+// or a second later (spare: decoys that must stay).
+func assertDemoGone(t *testing.T, dir string, spare ...int) {
 	t.Helper()
 	for range 2 {
 		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 			t.Fatalf("the demo dir is still there: %v", err)
 		}
-		if left := demoLeft(t, dir); len(left) > 0 {
+		if left := demoLeft(t, dir, spare...); len(left) > 0 {
 			t.Fatalf("demo processes outlived the demo:\n%s", strings.Join(left, "\n"))
 		}
 		time.Sleep(time.Second)
@@ -180,16 +183,51 @@ func TestSystemDemo(t *testing.T) {
 	if _, err := os.Stat(other); err != nil {
 		t.Fatal(err)
 	}
-	// --clean, given a relative path, stops the demo's tmux server too.
+	// Not the demo's, so --clean leaves them running: a command line that
+	// only names a demo path (also inside a longer one), a viewer of a
+	// demo file, a process whose working directory is in the demo.
+	readme := filepath.Join(dir, "home", "code", "README")
+	decoys := []*exec.Cmd{
+		exec.Command("sh", "-c", "sleep 300; :", "decoy", dir+"/home/code/x"),
+		exec.Command("sh", "-c", "sleep 300; :", "decoy", "/elsewhere"+dir+"/file"),
+		exec.Command("tail", "-f", readme),
+		exec.Command("sleep", "301"),
+	}
+	decoys[3].Dir = filepath.Join(dir, "home")
+	var spare []int
+	gone := make([]chan struct{}, len(decoys))
+	for i, d := range decoys {
+		d.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + caller}
+		d.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // its sleep goes with it
+		if err := d.Start(); err != nil {
+			t.Fatal(err)
+		}
+		spare = append(spare, d.Process.Pid)
+		gone[i] = make(chan struct{})
+		go func(i int) { _ = decoys[i].Wait(); close(gone[i]) }(i)
+		t.Cleanup(func() { _ = syscall.Kill(-d.Process.Pid, syscall.SIGKILL); <-gone[i] })
+	}
+	// --clean, run by a shell whose working directory is in the demo and
+	// given a relative path, stops the demo's tmux server, spares that
+	// shell and the decoys.
 	pid, err := strconv.Atoi(strings.TrimSpace(inDemo(t, dir, "tmux", "-L", "demo", "display-message", "-p", "#{pid}")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, errOut, err := runWith(t, demoEnv(caller), filepath.Dir(dir), "system", "demo", "--clean", filepath.Base(dir)); err != nil {
-		t.Fatalf("--clean: %v\n%s%s", err, out, errOut)
+	sh := exec.Command("sh", "-c", `cd "$1/home/code" && "$2" system demo --clean ../..; echo "survived $?"`, "sh", dir, binPath)
+	sh.Env, sh.Dir = demoEnv(caller), caller
+	if out, err := sh.CombinedOutput(); err != nil || !strings.Contains(string(out), "survived 0") {
+		t.Fatalf("--clean from inside the demo: %v\n%s", err, out)
 	}
 	waitFor(t, "the demo's tmux server to exit", func() bool { return syscall.Kill(pid, 0) != nil })
-	assertDemoGone(t, dir)
+	assertDemoGone(t, dir, spare...)
+	for i, d := range decoys {
+		select {
+		case <-gone[i]:
+			t.Fatalf("--clean killed a process that is not the demo's: %v", d.Args)
+		default:
+		}
+	}
 	assertDefaultUntouched(t, before, hadDefault)
 }
 
