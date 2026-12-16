@@ -201,6 +201,8 @@ func TestValidateErrors(t *testing.T) {
 			a.Account = okAccount()
 			a.Account.Copy = adapter.AccountCopy{From: "~/.x.json", To: "x.json"}
 		}, `account.copy.to: "x.json" must match account.private`},
+		{"account bad limit message", func(a *adapter.Adapter) { a.Account = okAccount(); a.Account.LimitMessage = "(limit" },
+			"account.limit_message: not a regular expression: error parsing regexp: missing closing ): `(limit`"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

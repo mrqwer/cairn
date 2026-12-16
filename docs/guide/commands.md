@@ -166,6 +166,15 @@ stopped, and the same conversation is resumed in that pane on the new account (s
 directory, same profile). A conversation that is not running only records the
 account; its next resume uses it.
 
+`--account auto` picks the logged-in account of the tool with the lowest
+max(5-hour %, weekly %) in the usage cache and prints the choice; it refuses a cache
+older than 10 minutes unless `--refresh`, which asks every tool first. The same
+`--account auto [--refresh]` works on `cairn agent new`. With `agents.auto_switch =
+true` the event hook runs `cairn agent switch <id> --account auto --on-limit` (hidden)
+when a conversation turns waiting or idle: it switches only when the pane shows the
+tool's limit message, once per conversation per 5 hours, and notifies
+(see the agents guide, Routing across accounts).
+
 ## `cairn agent usage`
 
 Sums usage over all conversations, archived ones included, from ccusage (optional),

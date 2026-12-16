@@ -118,6 +118,10 @@ type Account struct {
 	// own copy.
 	SharedDirs []string    `toml:"shared_dirs"`
 	Copy       AccountCopy `toml:"copy"`
+	// LimitMessage matches a line the tool shows when the account hit its
+	// plan limit ("" none): with agents.auto_switch, a conversation that
+	// stops with it on screen moves to the account with the most headroom.
+	LimitMessage string `toml:"limit_message"`
 }
 
 // AccountCopy is the one file copied into a new account: From ("~/" is

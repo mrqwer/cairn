@@ -9,7 +9,7 @@
  /                  filter (fuzzy); Esc clears it, a second Esc closes                                                  
  l → / h ←          expand / collapse                                                                                   
  Ctrl-/             toggle the preview                                                                                  
- n u / n c / n i    new conversation: claude / codex / agy                                                              
+ n u c i a          new conversation: claude / codex / agy / on an account                                              
  N                  open the project's DevLog note in $EDITOR                                                           
  r                  rename the conversation                                                                             
  a                  switch the conversation's account                                                                   

@@ -15,7 +15,7 @@ var KeyMap = []KeyHelp{
 	{"/", "filter (fuzzy); Esc clears it, a second Esc closes"},
 	{"l → / h ←", "expand / collapse"},
 	{"Ctrl-/", "toggle the preview"},
-	{"n u / n c / n i", "new conversation: claude / codex / agy"},
+	{"n u c i a", "new conversation: claude / codex / agy / on an account"},
 	{"N", "open the project's DevLog note in $EDITOR"},
 	{"r", "rename the conversation"},
 	{"a", "switch the conversation's account"},
@@ -128,6 +128,10 @@ var NewTools = []struct {
 	Tools []string
 }{{'u', []string{"claude"}}, {'c', []string{"codex"}}, {'i', []string{"agy", "antigravity"}}}
 
+// NewOnAccountKey after n opens the new-conversation form that picks the
+// tool and the account (preselected by routing, spec v3 §8.6).
+const NewOnAccountKey = 'a'
+
 // NewTool is the tool of key among the tools there are ("" when none).
 func NewTool(key rune, tools []string) string {
 	for _, nt := range NewTools {
@@ -187,7 +191,11 @@ func ProjectActions(id, rev string, changes int, known bool) []Action {
 func ConvActions(c HomeConv) []Action {
 	as := []Action{resumeAction(c.ID), withRev(RenameAction(c.ID), c.Rev)}
 	if c.Accounts {
-		as = append(as, withRev(switchAction(c.ID), c.Rev))
+		sw := withRev(switchAction(c.ID), c.Rev)
+		if c.Route != nil {
+			sw.Value = c.Route.Account
+		}
+		as = append(as, sw)
 	}
 	return append(as, withRev(archiveAction(c.ID), c.Rev))
 }

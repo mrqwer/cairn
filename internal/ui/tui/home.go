@@ -900,6 +900,12 @@ func (m *Model) sectLine(h *view.Home, it homeItem, w int) line {
 			st = m.tone(view.ToneWarn)
 		}
 	}
+	// The account with headroom when this one is at 90 % (spec v3 §8.6).
+	if c.Route != nil {
+		if h := c.Route.Text() + "  "; w-width(l)-ui.Width(h)-2-4 >= 8 {
+			l = append(l, seg{h, m.tone(view.ToneWarn)})
+		}
+	}
 	if ww := w - width(l) - 2 - 4; ww >= 8 {
 		l = append(l, seg{ui.Pad(ui.Truncate(clean(what), ww), ww) + "  ", st})
 	}

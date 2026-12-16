@@ -349,7 +349,12 @@ func conversationsTab(d TasksData, s Screen) Screen {
 		r := Row{ID: c.ID, Cells: []string{Safe(d.Label(c)), ui.SafeLine(tool), ui.SafeLine(c.Project), ui.SafeLine(tk), word},
 			State: st, Actions: convActions(d, c, pill[c.Task])}
 		if d.AccountTools[c.Tool] {
-			r.Actions = append(r.Actions, withRev(switchAction(c.ID), conv.Rev(c)))
+			sw := withRev(switchAction(c.ID), conv.Rev(c))
+			if h := d.Routes.Hint(c.Tool, c.Account); h != nil {
+				sw.Value = h.Account
+				r.Pills = append(r.Pills, Pill{Label: h.Text(), State: State{h.Text(), ToneWarn}})
+			}
+			r.Actions = append(r.Actions, sw)
 		}
 		if c.Risk {
 			r.Pills = append(r.Pills, Pill{Label: RiskyMark, State: State{RiskyMark, ToneWarn}})

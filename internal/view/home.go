@@ -74,6 +74,9 @@ type HomeConv struct {
 	Waiting, Reason, Pending string
 	Unread                   bool
 	Cwd                      string
+	// Route is the account to move to when its own is at 90 % of a limit
+	// (agents.route = "suggest", spec v3 §8.6); nil when none.
+	Route *RouteHint
 }
 
 // HomeWindow is one window of a project: its key and whether it runs.
@@ -95,6 +98,9 @@ type HomeProject struct {
 	Git         *GitInfo
 	Note        *Cockpit
 	Implicit    bool // a repository of conversations without a project file (implicit.go)
+	// Accounts is the project's [agents.account] (tool → account), which
+	// the n a form preselects from (Routes.NewAccount).
+	Accounts map[string]string
 }
 
 // Home is the home view's data. Extras (git, the cockpit notes, the
@@ -114,6 +120,8 @@ type Home struct {
 	Working    int
 	Drift      int
 	Extras     bool
+	// Routes is account routing's input (nil without tools with accounts).
+	Routes *Routes
 }
 
 // KeepExtras is h with the extras of old (by project) when h has none.
@@ -212,7 +220,8 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 				State: state, At: at, Live: LiveState(state), Bound: bound, Accounts: t.AccountTools[c.Tool],
 				Title: t.Titles[c.ID].Title, Open: conv.Open(c), Important: conv.Important(c), Rev: conv.Rev(c),
 				Account: ui.SafeLine(c.Account), Waiting: waiting, Reason: ui.SafeLine(index.Redact(c.WaitingReason)),
-				Pending: ui.SafeLine(index.Redact(pendingOf(c, waiting))), Unread: at.After(t.Seen[c.ID]), Cwd: c.Cwd})
+				Pending: ui.SafeLine(index.Redact(pendingOf(c, waiting))), Unread: at.After(t.Seen[c.ID]), Cwd: c.Cwd,
+				Route: t.Routes.Hint(c.Tool, c.Account)})
 			switch state {
 			case conv.StateWaiting:
 				h.Waiting++
@@ -226,7 +235,7 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 			continue
 		}
 		s, running := sessions[p.ID]
-		hp := HomeProject{ID: ui.SafeLine(p.ID), Root: ui.SafeLine(p.Root), Rev: p.Rev, Running: running}
+		hp := HomeProject{ID: ui.SafeLine(p.ID), Root: ui.SafeLine(p.Root), Rev: p.Rev, Running: running, Accounts: p.Agents.Account}
 		live := map[string]bool{}
 		for _, win := range s.Windows {
 			// The window marker is "<project>/<window>"; the config's key
@@ -263,7 +272,7 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 	}
 	var roots map[string]string
 	if t != nil {
-		roots = t.Roots
+		roots, h.Routes = t.Roots, t.Routes
 	}
 	h.Implicit, h.Unassigned = implicitProjects(convs, roots, w.WS.Dirs.Home, taken)
 	return h

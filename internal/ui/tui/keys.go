@@ -179,6 +179,14 @@ func (m *Model) prefixKey(pre rune, k term.Key) Effect {
 		}
 		return Effect{}
 	}
+	if k.Rune == view.NewOnAccountKey {
+		hp, ok := m.selProject()
+		if !ok {
+			m.footer, m.warn = view.NoProject, true
+			return Effect{}
+		}
+		return m.openNewOnAccount(hp)
+	}
 	tool := view.NewTool(k.Rune, m.o.Tools)
 	if tool == "" {
 		m.footer, m.warn = view.PrefixN, true

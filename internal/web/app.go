@@ -147,6 +147,11 @@ type uiConv struct {
 	Waiting string   `json:"waiting,omitempty"`
 	Need    string   `json:"need,omitempty"`
 	Answers []string `json:"answers,omitempty"`
+	// Route is routing's hint when its account is at 90 % of a limit
+	// ("↷ work 31%", spec v3 §8.6) and RouteAccount the account the
+	// switch form preselects.
+	Route        string `json:"route,omitempty"`
+	RouteAccount string `json:"routeAccount,omitempty"`
 }
 
 type uiKey struct {
@@ -258,6 +263,9 @@ func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
 		uc := uiConv{ID: c.ID, Label: line(c.Label), Title: line(c.Title), Tool: c.Tool, Project: c.Project,
 			State: line(c.State), Glyph: g, Tone: tone(t), At: unixMs(c.At), Live: c.Live, Open: c.Open, Important: c.Important,
 			Archived: c.Archived, Task: line(c.Task), Accounts: c.Accounts, Account: line(c.Account), Rev: c.Rev, ToolAt: line(view.ToolAt(c))}
+		if c.Route != nil {
+			uc.Route, uc.RouteAccount = line(c.Route.Text()), line(c.Route.Account)
+		}
 		if n, ok := needs[c.ID]; ok {
 			uc.Waiting, uc.Need = n.Waiting, line(view.NeedWhat(n))
 			for _, a := range view.AnswerActions(n) {

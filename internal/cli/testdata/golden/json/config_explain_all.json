@@ -1,5 +1,12 @@
 [
   {
+    "key": "agents.auto_switch",
+    "value": "false",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
     "key": "agents.max_running",
     "value": "4",
     "layer": "defaults",
@@ -23,6 +30,13 @@
   {
     "key": "agents.notify.min_interval",
     "value": "30s",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "agents.route",
+    "value": "suggest",
     "layer": "defaults",
     "file": "embedded",
     "changed": false

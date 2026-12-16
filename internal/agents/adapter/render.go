@@ -3,6 +3,7 @@ package adapter
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -302,6 +303,11 @@ func (a Adapter) validateAccount() []FieldError {
 	}
 	if !ac.IsPrivate(ac.LoggedIn) {
 		add("account.logged_in", fmt.Sprintf("%q must match account.private (a login file is never shared)", ac.LoggedIn))
+	}
+	if ac.LimitMessage != "" {
+		if _, err := regexp.Compile(ac.LimitMessage); err != nil {
+			add("account.limit_message", fmt.Sprintf("not a regular expression: %v", err))
+		}
 	}
 	if ac.Copy.From != "" || ac.Copy.To != "" {
 		switch {

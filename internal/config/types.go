@@ -121,6 +121,14 @@ type Agents struct {
 	// Account is the account each tool launches on ([agents.account],
 	// tool = name); a missing tool uses main. A project's own wins.
 	Account map[string]string `toml:"account"`
+	// Route is how limits steer accounts (spec v3 §8.6): "suggest" shows
+	// ↷ <account> <pct>% on conversations whose account is at 90 % or
+	// more and preselects it in the account prompts; "off" shows nothing.
+	Route string `toml:"route"`
+	// AutoSwitch: a conversation that stops on its tool's limit message
+	// is moved once per 5 hours to the account with the most headroom
+	// (cairn agent switch <id> --account auto). Off by default.
+	AutoSwitch bool `toml:"auto_switch"`
 }
 
 // Notify configures desktop notifications on conversation state changes

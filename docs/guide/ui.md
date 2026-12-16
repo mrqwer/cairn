@@ -76,8 +76,9 @@ something (the change bus, see `cairn system poke`), and otherwise records every
 | `l` `→` / `h` `←` | expand a project into windows and conversations / collapse; open / close a detail |
 | `/` | filter (fuzzy; project id first, then note and branch, then conversation titles, which are listed under their row; `jobwatch djinni` is a project word and a conversation word; `Esc` clears it, letters are keys again; a second `Esc` closes) |
 | `n u` / `n c` / `n i` | new claude / codex / agy conversation in the project |
+| `n a` | new conversation on an account: ←/→ tool, the account preselected by routing (`cairn agent new <tool> --project=<p> --now --account=<a>`) |
 | `N` | open the project's DevLog note in `$EDITOR` |
-| `r` · `a` · `d` | rename · switch account · archive (asks y/N; `cairn undo` brings it back) |
+| `r` · `a` · `d` | rename · switch account · archive (asks y/N; `cairn undo` brings it back); `a` starts with the `↷` account when routing suggests one |
 | `e` | edit the project config (on Knowledge: the note) |
 | `:` or `Ctrl-P` | palette: every action as "verb object" with its `cairn` command on the right |
 | `g d` `h` `t` `k` `c` `s` `o` `w` | jump to Doctor, History, Tasks, Knowledge, agent Config, Settings, hOst, Workspaces |

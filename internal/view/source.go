@@ -119,6 +119,9 @@ type TasksData struct {
 	Roots map[string]string
 	// Seen are the read marks (seen.go), by conversation id.
 	Seen map[string]time.Time
+	// Routes is what account routing reads (route.go); nil without tools
+	// with accounts.
+	Routes *Routes
 }
 
 // ErrTmuxUnavailable wraps a tmux client that could not be made (tmux is
@@ -224,6 +227,8 @@ func (s realSource) Tasks(ctx context.Context) (TasksData, error) {
 	for _, c := range cs {
 		d.States[c.ID] = convState(st, c)
 	}
+	cfg, _ := s.config() // a broken cairn.toml: no defaults, no hints
+	d.Routes = LoadRoutes(s.e, cfg, d.AccountTools, s.Now())
 	d.Titles = ConvTitles(s.e, cs)
 	d.Roots = ImplicitRoots(s.e.Root, s.e.Dirs.Home, cs)
 	d.Seen = ReadSeen(s.e.Root, s.e.Dirs)

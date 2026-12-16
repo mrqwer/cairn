@@ -102,6 +102,12 @@ func newEventCmd() *cobra.Command {
 					note("queue: %v", err)
 				}
 			}
+			// A turn that stopped may have stopped on the account's limit
+			// (agents.auto_switch, spec v3 §8.6). A hand-started tool
+			// (--from-hook) has no cairn pane to switch in.
+			if (kind == conv.StateWaiting || kind == conv.StateIdle) && !fromHook {
+				maybeAutoSwitch(dirs, id)
+			}
 			return nil
 		},
 	}

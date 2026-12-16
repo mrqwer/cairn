@@ -115,6 +115,10 @@ stale_lines = 10
 
 [agents]
 max_running = 4
+# "suggest": ↷ <account> <pct>% on conversations at 90 % of a limit; "off".
+route = "suggest"
+# Move a conversation that hit its limit to the account with most headroom.
+auto_switch = false
 
 [agents.notify]
 enabled = true

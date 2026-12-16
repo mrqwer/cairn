@@ -62,6 +62,10 @@ func (c *Config) Value(key string) (string, bool) {
 		return strings.Join(c.Confighub.FollowRoots, ", "), true
 	case "agents.max_running":
 		return strconv.Itoa(c.Agents.MaxRunning), true
+	case "agents.route":
+		return c.Agents.Route, true
+	case "agents.auto_switch":
+		return strconv.FormatBool(c.Agents.AutoSwitch), true
 	case "agents.notify.enabled":
 		return strconv.FormatBool(c.Agents.Notify.Enabled), true
 	case "agents.notify.min_interval":

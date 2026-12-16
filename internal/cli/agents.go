@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/v3/internal/agents"
+	"github.com/mrqwer/cairn/v3/internal/agents/account"
 	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
 	"github.com/mrqwer/cairn/v3/internal/agents/conv"
 	"github.com/mrqwer/cairn/v3/internal/agents/hooks"
@@ -887,7 +888,7 @@ func addSwitchFlags(cmd *cobra.Command) {
 
 func newAgentsNewCmd() *cobra.Command {
 	var name, project, taskRef, profileName, cwd, acctFlag string
-	var now bool
+	var now, refresh bool
 	cmd := &cobra.Command{
 		Use:   "new <tool>",
 		Short: "Start a new conversation in a window of its own in a project",
@@ -963,6 +964,17 @@ func newAgentsNewCmd() *cobra.Command {
 			setup, err := e.launchProfile(a, p, profileName, tk.Profile, "")
 			if err != nil {
 				return err
+			}
+			if err := checkRefreshFlag(acctFlag, refresh); err != nil {
+				return err
+			}
+			if acctFlag == account.Auto {
+				best, err := e.autoAccount(cmd, a, refresh)
+				if err != nil {
+					return err
+				}
+				acctFlag = best.Name
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), autoNote(best))
 			}
 			acct, err := e.launchAccount(a, p, acctFlag, cmd.ErrOrStderr())
 			if err != nil {
@@ -1061,7 +1073,8 @@ func newAgentsNewCmd() *cobra.Command {
 	f.StringVar(&profileName, "profile", "", "profile (default: the task's, else the project's default_profile; see: cairn agent profile ls)")
 	f.StringVar(&cwd, "cwd", "", "working directory of the tool (default: the current directory when the project comes from it, else the project root)")
 	f.BoolVar(&now, "now", false, "start the tool at once instead of on first attach (default inside tmux)")
-	f.StringVar(&acctFlag, "account", "", "account to run on (default: [agents.account] of the project, else of cairn.toml, else main; see: cairn account ls)")
+	f.StringVar(&acctFlag, "account", "", "account to run on, or auto: the logged-in one with the most headroom (default: [agents.account] of the project, else of cairn.toml, else main; see: cairn account ls)")
+	f.BoolVar(&refresh, "refresh", false, "with --account auto: ask every tool for its limits first (else the cache must be under 10 min old)")
 	addSwitchFlags(cmd)
 	return cmd
 }

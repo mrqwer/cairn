@@ -38,6 +38,12 @@ type form struct {
 	msg     string
 	newTask bool
 	arg     bool // the text field is the command's last argument (rename)
+	// newConv is the n a form: a tool (fields[0]) and the account
+	// (fields[1]) a new conversation of project starts on; pick gives the
+	// account each tool preselects (routing, spec v3 §8.6).
+	newConv bool
+	project string
+	pick    func(tool string) string
 }
 
 const (
@@ -73,8 +79,32 @@ func (m *Model) openFinish(a view.Action) {
 
 // openSwitch opens the switch form: the account a conversation moves to.
 func (m *Model) openSwitch(a view.Action) {
-	m.form = &form{title: view.FormSwitch, act: a, fields: []field{{label: view.FieldAccount, text: true}}}
+	m.form = &form{title: view.FormSwitch, act: a, fields: []field{{label: view.FieldAccount, text: true, value: a.Value}}}
 	m.mode = modeForm
+}
+
+// openNewOnAccount opens the n a form: a new conversation of hp on an
+// account, preselected by routing (the project's default, or the
+// suggested one when that is at 90 % of a limit).
+func (m *Model) openNewOnAccount(hp view.HomeProject) Effect {
+	h := m.home()
+	var routes *view.Routes
+	if h != nil {
+		routes = h.Routes
+	}
+	tools := routes.Tools(m.o.Tools)
+	if len(tools) == 0 {
+		m.footer, m.warn = view.NoAccountTool, true
+		return Effect{}
+	}
+	pick := func(t string) string { return routes.NewAccount(t, hp.Accounts) }
+	sel := max(slices.Index(tools, "claude"), 0)
+	m.form = &form{title: view.FormNewOn, act: view.NewConvAction(hp.ID, tools[sel]), newConv: true, project: hp.ID, pick: pick, fields: []field{
+		{label: view.FieldTool, choices: tools, sel: sel},
+		{label: view.FieldAccount, text: true, value: pick(tools[sel])},
+	}}
+	m.mode = modeForm
+	return Effect{}
 }
 
 // openRename opens the rename form: the conversation's new name.
@@ -126,7 +156,12 @@ func (m *Model) formKey(k term.Key) Effect {
 			if k.Code == term.KeyLeft {
 				d = -1
 			}
+			was := cur.choice()
 			cur.sel = (cur.sel + d + n) % n
+			// Another tool: its preselected account, unless one was typed.
+			if f.newConv && f.cur == 0 && f.fields[1].value == f.pick(was) {
+				f.fields[1].value = f.pick(cur.choice())
+			}
 		}
 	case term.KeyEnter:
 		return m.submit()
@@ -160,6 +195,13 @@ func (m *Model) typeText(f *field, s string) {
 
 // argv is the command the form runs, as it stands.
 func (f *form) argv() []string {
+	if f.newConv {
+		a := view.NewConvAction(f.project, f.fields[0].choice())
+		if acct := strings.TrimSpace(f.fields[1].value); acct != "" {
+			a = a.WithFlag("--account=" + acct)
+		}
+		return a.Argv
+	}
 	if !f.newTask {
 		if f.arg {
 			return f.act.WithArg(strings.TrimSpace(f.fields[0].value)).Argv
@@ -177,6 +219,12 @@ func (f *form) argv() []string {
 // missing.
 func (m *Model) submit() Effect {
 	f := m.form
+	if f.newConv {
+		a := view.NewConvAction(f.project, f.fields[0].choice())
+		a.Argv = f.argv()
+		m.closeForm()
+		return m.goThere(a)
+	}
 	if !f.newTask {
 		if f.fields[0].text && strings.TrimSpace(f.fields[0].value) == "" {
 			m.footer, m.warn = view.AccountEmpty, true

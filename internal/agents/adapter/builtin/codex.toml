@@ -87,3 +87,7 @@ private = ["auth.json*", "auth.lock"]
 shared_dirs = ["sessions"]
 login = ["codex", "login"]
 logged_in = "auth.json"
+# What the tool shows when the account hit a plan limit ("You've hit your
+# usage limit. ... try again at 4:05 PM."): with agents.auto_switch the
+# conversation moves on.
+limit_message = '(?i)you[’\x27]ve hit your usage limit'
