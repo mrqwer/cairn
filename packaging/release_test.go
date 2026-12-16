@@ -153,7 +153,7 @@ func TestReadmeImagesFromDemo(t *testing.T) {
 	}
 }
 
-// TestAURPackage: pkgbuild.sh renders the AUR cairn-bin PKGBUILD and its
+// TestAURPackage: pkgbuild.sh renders the AUR cairn-cli-bin PKGBUILD and its
 // .SRCINFO with the linux archives' sha256 from checksums.txt, refuses a
 // missing archive or a bad version, and (where makepkg exists) the
 // .SRCINFO is the one makepkg prints for the PKGBUILD.
@@ -185,7 +185,7 @@ func TestAURPackage(t *testing.T) {
 			t.Errorf(".SRCINFO lacks %q:\n%s", w, src)
 		}
 	}
-	for _, w := range []string{"pkgname=cairn-bin", "pkgver=3.0.0", "\npkgrel=1\n", "license=('MIT')", "conflicts=('cairn')",
+	for _, w := range []string{"pkgname=cairn-cli-bin", "pkgver=3.0.0", "\npkgrel=1\n", "license=('MIT')", "conflicts=('cairn')",
 		`install -Dm755 cairn "$pkgdir/usr/bin/cairn"`, `install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"`,
 		`HOME="$srcdir/home"`, "system completion bash", "system completion zsh", "system completion fish"} {
 		if !strings.Contains(pkg, w) {
