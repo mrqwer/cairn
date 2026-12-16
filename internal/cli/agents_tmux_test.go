@@ -22,6 +22,7 @@ import (
 // real-tmux test runs "<self> agents pane <id>" (self is a wrapper script
 // setting cairnTestMainEnv).
 func TestMain(m *testing.M) {
+	maybeRunFakeNvim()
 	testtool.MaybeRun()
 	// The running-tool scan never sees the machine's real processes.
 	confighub.SetRunningToolsForTest(func([]string) ([]string, error) { return nil, nil })
