@@ -6,8 +6,8 @@
 # $TMPDIR (120 claude and 30 codex conversations in 6 repositories, two
 # claude accounts, stand-in tools with no model and no network) on a tmux
 # server of its own, and removes it when the session ends. Needs cairn and
-# tmux on PATH. The browser half (phone width, Stats) comes from the
-# screenshots of TestDemoShots (CAIRN_DEMO_SHOTS=docs/img).
+# tmux on PATH. The browser stills (laptop and phone width) are the
+# screenshots of TestDemoShots (CAIRN_DEMO_SHOTS=docs/img); Stats is v3.1.
 
 Output docs/demo.gif
 Require cairn

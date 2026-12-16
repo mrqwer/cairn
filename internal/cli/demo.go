@@ -1,13 +1,19 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -48,6 +54,10 @@ var demoTitles = []string{
 const demoTool = `#!/bin/sh
 # A stand-in for claude and codex in the cairn demo: no model, no network.
 d="$HOME/.demo"
+# A hangup (the pane or its server goes away), TERM or INT ends it.
+trap 'exit 0' HUP TERM INT
+# Usage is made up: a usage fetch (codex app-server) gets nothing.
+[ "$1" = app-server ] && exit 1
 ev() {
   [ -n "$CAIRN_CONVERSATION" ] || return 0
   printf '%s' "$2" | cairn system event --conversation "$CAIRN_CONVERSATION" --kind "$1" --stdin-json 2>/dev/null
@@ -64,7 +74,9 @@ if mv "$d/approve-once" "$d/approve-taken" 2>/dev/null; then
 elif mv "$d/work-once" "$d/work-taken" 2>/dev/null; then
   printf '● Running the test suite (go test ./...)\n  ⎿  Running…\n'
   ev tool '{"tool_name":"Bash","tool_input":{"command":"go test ./..."}}'
-  while :; do sleep 60; done
+  # Stays "working" while its pane and its parent are there.
+  while [ -t 0 ] && kill -0 "$PPID" 2>/dev/null; do sleep 1; done
+  exit 0
 fi
 printf '(demo) %s — a stand-in for the real tool; type a line\n' "$(basename "$0")"
 cat "$d/input.txt"
@@ -272,8 +284,8 @@ func demoUsage(home string, now time.Time) error {
 
 // demoRun runs argv inside the demo (through in-demo), its output kept
 // for an error.
-func (p demoPaths) run(argv ...string) (string, error) {
-	c := exec.Command(filepath.Join(p.dir, demoInDemo), argv...) //nolint:gosec // the demo's own script
+func (p demoPaths) run(ctx context.Context, argv ...string) (string, error) {
+	c := exec.CommandContext(ctx, filepath.Join(p.dir, demoInDemo), argv...) //nolint:gosec // the demo's own script
 	c.Dir = p.home
 	out, err := c.CombinedOutput()
 	if err != nil {
@@ -283,8 +295,8 @@ func (p demoPaths) run(argv ...string) (string, error) {
 }
 
 // waitGone waits until path is gone (a stand-in took its marker).
-func waitGone(path string) bool {
-	for end := time.Now().Add(demoTmuxWait); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+func waitGone(ctx context.Context, path string) bool {
+	for end := time.Now().Add(demoTmuxWait); time.Now().Before(end) && ctx.Err() == nil; time.Sleep(50 * time.Millisecond) {
 		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 			return true
 		}
@@ -292,20 +304,30 @@ func waitGone(path string) bool {
 	return false
 }
 
-// startDemo fills the demo's cairn: the import, a second account, two
+// demoDeclared are the repositories the demo declares as projects; the
+// others stay implicit.
+const demoDeclared = 4
+
+// startDemo fills the demo's cairn: the import, a second account, four
 // declared projects on the demo's tmux server, made-up usage, one
 // conversation asking permission and one working, and the TUI in session
 // cairn.
-func startDemo(p demoPaths) error {
-	steps := [][]string{
-		{"cairn", "agent", "import"},
-		{"cairn", "account", "add", "claude", "work", "--no-login"},
-		{"cairn", "project", "add", "api", "--root", filepath.Join(p.home, "code", "api"), "--template", "shell"},
-		{"cairn", "project", "add", "web", "--root", filepath.Join(p.home, "code", "web"), "--template", "shell"},
-		{"cairn", "sync"},
+func startDemo(ctx context.Context, p demoPaths) error {
+	steps := [][]string{{"cairn", "agent", "import"}, {"cairn", "account", "add", "claude", "work", "--no-login"}}
+	for _, r := range demoRepos[:demoDeclared] {
+		steps = append(steps, []string{"cairn", "project", "add", r, "--root", filepath.Join(p.home, "code", r), "--template", "shell"})
 	}
+	steps = append(steps, []string{"cairn", "sync"})
 	for _, s := range steps {
-		if _, err := p.run(s...); err != nil {
+		if _, err := p.run(ctx, s...); err != nil {
+			return err
+		}
+	}
+	// Logged in, as far as cairn can tell: the login files exist, holding
+	// no token (so no usage is ever fetched with them).
+	for _, f := range []string{filepath.Join(p.home, ".claude", ".credentials.json"), filepath.Join(p.home, ".codex", "auth.json"),
+		filepath.Join(p.home, ".local", "share", "cairn", "accounts", "claude", "work", ".credentials.json")} {
+		if err := writeDemoFile(f, "{}\n", 0o600); err != nil {
 			return err
 		}
 	}
@@ -320,40 +342,119 @@ func startDemo(p demoPaths) error {
 		if err := writeDemoFile(m, "", 0o600); err != nil {
 			return err
 		}
-		if _, err := p.run("cairn", "agent", "new", "claude", "--project", a.project, "--name", a.name, "--now", "--no-switch"); err != nil {
+		if _, err := p.run(ctx, "cairn", "agent", "new", "claude", "--project", a.project, "--name", a.name, "--now", "--no-switch"); err != nil {
 			return err
 		}
-		if !waitGone(m) {
+		if !waitGone(ctx, m) {
 			return fmt.Errorf("the demo's stand-in tool did not start (%s is still there)", m)
 		}
 	}
-	_, err := p.run("tmux", "-L", demoSocket, "new-session", "-d", "-s", demoSession, "-x", "132", "-y", "38", "cairn")
-	return err
+	if _, err := p.run(ctx, "tmux", "-L", demoSocket, "new-session", "-d", "-s", demoSession, "-x", "132", "-y", "38", "cairn"); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
-// cleanDemo stops the demo's tmux server and removes its directory; it
-// refuses a directory the demo did not make.
+// cleanDemo stops the demo's tmux server and every process of the demo,
+// and removes its directory. It refuses a directory the demo did not make
+// (no regular marker in it) and a link to one; it runs nothing from the
+// directory it removes.
 func cleanDemo(dir string) error {
-	// Absolute: the in-demo script runs with the demo's home as its
-	// working directory.
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return err
+	}
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+		return fmt.Errorf("%s is no cairn demo (not a directory, or a link); nothing removed", dir)
 	}
 	if fi, err := os.Lstat(filepath.Join(dir, demoMarker)); err != nil || !fi.Mode().IsRegular() {
 		return fmt.Errorf("%s is no cairn demo (no %s in it); nothing removed", dir, demoMarker)
 	}
 	p := demoAt(dir)
-	_, _ = p.run("tmux", "-L", demoSocket, "kill-server")
-	return os.RemoveAll(dir)
+	// tmux falls back to /tmp when TMUX_TMPDIR is missing: only the demo's
+	// own, real directory is ever addressed.
+	if fi, err := os.Lstat(p.tmux); err == nil && fi.IsDir() {
+		kill := exec.Command("tmux", "-L", demoSocket, "kill-server") //nolint:gosec // fixed argv
+		kill.Env = []string{"PATH=" + os.Getenv("PATH"), "TMUX_TMPDIR=" + p.tmux}
+		_ = kill.Run()
+	}
+	for range 2 { // a process that wrote into the tree as it ended
+		if err := killDemoProcs(dir); err != nil {
+			return err
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// demoProcs are the processes of the demo in dir (this one and its
+// parent left out): on Linux those with dir in their command line or
+// working directory or the demo's HOME in their environment; elsewhere
+// those with dir in their command line or environment (ps -E).
+func demoProcs(dir string) []int {
+	self := map[int]bool{os.Getpid(): true, os.Getppid(): true}
+	var pids []int
+	if runtime.GOOS == "linux" {
+		home := []byte("\x00HOME=" + filepath.Join(dir, "home") + "\x00")
+		es, _ := os.ReadDir("/proc")
+		for _, e := range es {
+			pid, err := strconv.Atoi(e.Name())
+			if err != nil || self[pid] {
+				continue
+			}
+			base := filepath.Join("/proc", e.Name())
+			cmdline, _ := os.ReadFile(filepath.Join(base, "cmdline"))
+			env, _ := os.ReadFile(filepath.Join(base, "environ"))
+			cwd, _ := os.Readlink(filepath.Join(base, "cwd"))
+			if strings.Contains(string(cmdline), dir+"/") || bytes.Contains(append([]byte{0}, env...), home) ||
+				cwd == dir || strings.HasPrefix(cwd, dir+"/") {
+				pids = append(pids, pid)
+			}
+		}
+		return pids
+	}
+	out, _ := exec.Command("ps", "-axwwE", "-o", "pid=,command=").Output() //nolint:gosec // fixed argv
+	for _, l := range strings.Split(string(out), "\n") {
+		f := strings.Fields(l)
+		if len(f) < 2 || !strings.Contains(l, dir+"/") {
+			continue
+		}
+		if pid, err := strconv.Atoi(f[0]); err == nil && !self[pid] {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+// killDemoProcs ends the demo's processes: TERM, then KILL after 2 s; an
+// error names those still alive after 5 s.
+func killDemoProcs(dir string) error {
+	start := time.Now()
+	for sig := syscall.SIGTERM; ; time.Sleep(100 * time.Millisecond) {
+		pids := demoProcs(dir)
+		if len(pids) == 0 {
+			return nil
+		}
+		if time.Since(start) > 2*time.Second {
+			sig = syscall.SIGKILL
+		}
+		if time.Since(start) > 5*time.Second {
+			return fmt.Errorf("demo processes still running: %v", pids)
+		}
+		for _, pid := range pids {
+			_ = syscall.Kill(pid, sig)
+		}
+	}
 }
 
 func newDemoCmd() *cobra.Command {
 	var dir, clean string
 	var noAttach, keep bool
 	cmd := &cobra.Command{
-		Use:   "demo [--dir D] [--no-attach] [--keep] | --clean D",
-		Short: "A throw-away cairn with made-up conversations, on a tmux server of its own",
+		Use:     "demo [--dir D] [--no-attach] [--keep] | --clean D",
+		Short:   "A throw-away cairn with made-up conversations, on a tmux server of its own",
 		Example: "  cairn system demo\n  cairn system demo --no-attach   # then: <dir>/in-demo cairn web\n  cairn system demo --clean <dir>",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -382,12 +483,22 @@ func newDemoCmd() *cobra.Command {
 				return err
 			}
 			p := demoAt(dir)
+			// A hangup, Ctrl-C or TERM, while it builds or while attached,
+			// removes the demo (attached: unless --keep).
+			ctx, stop := signal.NotifyContext(ctxOf(cmd), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+			defer stop()
 			cmd.Printf("building the demo in %s …\n", dir)
 			if err := writeDemoFixture(p, exe, time.Now()); err != nil {
+				_ = os.RemoveAll(dir)
 				return err
 			}
-			if err := startDemo(p); err != nil {
-				_ = cleanDemo(dir)
+			if err := startDemo(ctx, p); err != nil {
+				if cerr := cleanDemo(dir); cerr != nil {
+					return cerr
+				}
+				if ctx.Err() != nil {
+					return errors.New("interrupted; the demo is removed")
+				}
 				return err
 			}
 			in := filepath.Join(dir, demoInDemo)
@@ -399,7 +510,7 @@ func newDemoCmd() *cobra.Command {
 			if noAttach || !isTerminal(os.Stdin) {
 				return nil
 			}
-			c := exec.Command(in, "tmux", "-L", demoSocket, "attach", "-t", demoSession) //nolint:gosec // the demo's own script
+			c := exec.CommandContext(ctx, in, "tmux", "-L", demoSocket, "attach", "-t", demoSession) //nolint:gosec // the demo's own script
 			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 			_ = c.Run()
 			if keep {
@@ -413,8 +524,8 @@ func newDemoCmd() *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&dir, "dir", "", "build it in this new directory (default: a new one in $TMPDIR)")
-	f.BoolVar(&noAttach, "no-attach", false, "build and start it, print how to reach it, and leave it running")
+	f.StringVar(&dir, "dir", "", "build it in this new directory (default: in $TMPDIR)")
+	f.BoolVar(&noAttach, "no-attach", false, "start it, print how to reach it, leave it running")
 	f.BoolVar(&keep, "keep", false, "keep the demo after the attached session ends")
 	f.StringVar(&clean, "clean", "", "stop and remove the demo in this directory")
 	return cmd

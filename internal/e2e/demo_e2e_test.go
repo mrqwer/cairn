@@ -59,6 +59,46 @@ func startTestDemo(t *testing.T, caller string) string {
 	return dir
 }
 
+// demoLeft are the processes of the demo in dir still running (command
+// line, working directory or HOME in it), read from /proc.
+func demoLeft(t *testing.T, dir string) []string {
+	t.Helper()
+	es, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Skipf("no /proc: %v", err)
+	}
+	var left []string
+	for _, e := range es {
+		if _, err := strconv.Atoi(e.Name()); err != nil {
+			continue
+		}
+		base := filepath.Join("/proc", e.Name())
+		cmdline, _ := os.ReadFile(filepath.Join(base, "cmdline"))
+		env, _ := os.ReadFile(filepath.Join(base, "environ"))
+		cwd, _ := os.Readlink(filepath.Join(base, "cwd"))
+		if strings.Contains(string(cmdline), dir+"/") || strings.Contains("\x00"+string(env), "\x00HOME="+dir+"/home\x00") ||
+			cwd == dir || strings.HasPrefix(cwd, dir+"/") {
+			left = append(left, e.Name()+" "+strings.ReplaceAll(string(cmdline), "\x00", " "))
+		}
+	}
+	return left
+}
+
+// assertDemoGone fails when the demo dir or any process of it is left, now
+// or a second later.
+func assertDemoGone(t *testing.T, dir string) {
+	t.Helper()
+	for range 2 {
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+			t.Fatalf("the demo dir is still there: %v", err)
+		}
+		if left := demoLeft(t, dir); len(left) > 0 {
+			t.Fatalf("demo processes outlived the demo:\n%s", strings.Join(left, "\n"))
+		}
+		time.Sleep(time.Second)
+	}
+}
+
 // inDemo runs argv inside the demo.
 func inDemo(t *testing.T, dir string, argv ...string) string {
 	t.Helper()
@@ -121,7 +161,18 @@ func TestSystemDemo(t *testing.T) {
 		t.Fatalf("the caller's tmux server got sessions:\n%s", out)
 	}
 
-	// --clean refuses a directory the demo did not make.
+	// --clean refuses a directory the demo did not make, and a link to a
+	// demo.
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, errOut, err := runWith(t, demoEnv(caller), caller, "system", "demo", "--clean", link); err == nil || !strings.Contains(errOut, "no cairn demo") {
+		t.Fatalf("--clean of a link: %v %s", err, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "in-demo")); err != nil {
+		t.Fatalf("--clean of a link removed the demo: %v", err)
+	}
 	other := t.TempDir()
 	if _, errOut, err := runWith(t, demoEnv(caller), caller, "system", "demo", "--clean", other); err == nil || !strings.Contains(errOut, "no cairn demo") {
 		t.Fatalf("--clean of another dir: %v %s", err, errOut)
@@ -137,10 +188,8 @@ func TestSystemDemo(t *testing.T) {
 	if out, errOut, err := runWith(t, demoEnv(caller), filepath.Dir(dir), "system", "demo", "--clean", filepath.Base(dir)); err != nil {
 		t.Fatalf("--clean: %v\n%s%s", err, out, errOut)
 	}
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Fatalf("the demo dir is still there: %v", err)
-	}
 	waitFor(t, "the demo's tmux server to exit", func() bool { return syscall.Kill(pid, 0) != nil })
+	assertDemoGone(t, dir)
 	assertDefaultUntouched(t, before, hadDefault)
 }
 

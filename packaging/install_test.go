@@ -304,3 +304,46 @@ func TestInstallIsPOSIX(t *testing.T) {
 		}
 	}
 }
+
+// TestInstallTruncated: install.sh piped to sh and cut short at any line
+// runs nothing and leaves nothing (HOME and TMPDIR stay empty); whole, it
+// installs and leaves no temp file.
+func TestInstallTruncated(t *testing.T) {
+	rel := release(t)
+	script, err := os.ReadFile(filepath.Join("..", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cuts := []int{}
+	for i, b := range script {
+		if b == '\n' && i+1 < len(script) {
+			cuts = append(cuts, i+1)
+		}
+	}
+	cuts = append(cuts, len(script)-3, len(script)) // inside "main", then whole
+	for _, sh := range shells(t) {
+		for _, n := range cuts {
+			home := t.TempDir()
+			tmp := filepath.Join(home, "tmp")
+			if err := os.Mkdir(tmp, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			c := exec.Command(sh[0], sh[1:]...)
+			c.Stdin = strings.NewReader(string(script[:n]))
+			c.Env = []string{"HOME=" + home, "TMPDIR=" + tmp, "PATH=/usr/local/bin:/usr/bin:/bin", "CAIRN_RELEASE_URL=" + rel}
+			c.Dir = home
+			out, _ := c.CombinedOutput()
+			var left []string
+			_ = filepath.Walk(home, func(p string, fi os.FileInfo, err error) error {
+				if err == nil && p != home && p != tmp {
+					left = append(left, strings.TrimPrefix(p, home+"/"))
+				}
+				return nil
+			})
+			whole := n == len(script)
+			if !whole && len(left) > 0 || whole && strings.Join(left, " ") != ".local .local/bin .local/bin/cairn" {
+				t.Fatalf("%v cut at byte %d of %d: left %v\n%s", sh, n, len(script), left, out)
+			}
+		}
+	}
+}

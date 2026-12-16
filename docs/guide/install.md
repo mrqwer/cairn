@@ -30,6 +30,11 @@ To check a download by hand: `sha256sum -c checksums.txt --ignore-missing`, and
 --certificate-identity-regexp '^https://github\.com/mrqwer/cairn/\.github/workflows/release\.yml@refs/tags/v'
 --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt`.
 
+The release is signed with cosign v2 (certificate and signature files). cosign v3 moved to
+sigstore bundles; if your cosign v3 refuses the certificate and signature, check the sha256 by
+hand as above, or install with `CAIRN_NO_COSIGN=1`. A bundle (`sign-blob --bundle`) is planned
+once the release workflow moves to cosign v3.
+
 Then: `cairn` (the home), `cairn web` (the browser), optionally `cairn init`
 ([commands.md](commands.md#cairn-init)). To look around first without your own data:
 `cairn system demo` ([commands.md](commands.md#cairn-system-demo)).

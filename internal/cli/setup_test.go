@@ -16,15 +16,15 @@ import (
 	"github.com/mrqwer/cairn/internal/xdg"
 )
 
-// initEnv is a temp home for cairn init: stdin counts as a terminal and
-// the default tmux server has sessions sessions.
-func initEnv(t *testing.T, sessions int) string {
+// initEnv is a temp home for cairn init where stdin counts as a terminal
+// and the first-run rule picks socket.
+func initEnv(t *testing.T, socket string) string {
 	t.Helper()
 	dir, _ := wsTestEnv(t)
-	oldTTY, oldN := initTTY, initTmuxSessions
-	t.Cleanup(func() { initTTY, initTmuxSessions = oldTTY, oldN })
+	oldTTY, oldRule := initTTY, outsideTmuxSocket
+	t.Cleanup(func() { initTTY, outsideTmuxSocket = oldTTY, oldRule })
 	initTTY = func(*cobra.Command) bool { return true }
-	initTmuxSessions = func() int { return sessions }
+	outsideTmuxSocket = func() string { return socket }
 	return dir
 }
 
@@ -70,9 +70,24 @@ func TestInitRefusesASetUpHome(t *testing.T) {
 			}
 		}},
 		{"projects", func(t *testing.T, dir string) { addProject(t, "api", dir) }},
+		// An upgraded home with no config file and no project: its
+		// sessions live on the default server, init must not move them.
+		{"v2 history and stamp", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "state", "cairn", "history.jsonl"), "")
+			writeFile(t, filepath.Join(dir, "state", "cairn", "modules-baseline.json"), `{"from":"v2"}`+"\n")
+		}},
+		{"v2 stamp only", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "state", "cairn", "modules-baseline.json"), `{"from":"v2"}`+"\n")
+		}},
+		{"history, no stamp", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "state", "cairn", "history.jsonl"), "")
+		}},
+		{"cairn units", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "config", "systemd", "user", "cairn-up.service"), "[Unit]\n")
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := initEnv(t, 0)
+			dir := initEnv(t, "")
 			tc.prep(t, dir)
 			before := snapshotTree(t, dir)
 			for _, args := range [][]string{{"init"}, {"init", "--yes"}} {
@@ -118,19 +133,17 @@ func snapshotTree(t *testing.T, dir string) string {
 }
 
 // TestInitYes: every default without a question; the file is short and
-// loads, nothing is pinned, the tmux server follows the session count,
-// help stops listing init and undo removes the file.
+// loads, nothing is pinned, no tmux server is written (the home keeps the
+// one it uses, named in the question), help stops listing init and undo
+// removes the file.
 func TestInitYes(t *testing.T) {
-	for _, tc := range []struct {
-		sessions int
-		want     string
-	}{{0, "default"}, {3, "default"}, {4, "cairn"}} {
-		dir := initEnv(t, tc.sessions)
+	for _, tc := range []struct{ rule, says string }{{"", "keep your default server"}, {"cairn", "keep the separate `cairn` socket"}} {
+		dir := initEnv(t, tc.rule)
 		if out := mustRun(t, "", "--help"); !strings.Contains(out, "\n  init ") {
 			t.Fatalf("a fresh home's help lacks init:\n%s", out)
 		}
 		out := mustRun(t, "", "init", "--yes")
-		for _, w := range []string{"wrote ", "cairn undo ", "`cairn` home · `cairn web` browser · `:` everything else"} {
+		for _, w := range []string{"wrote ", "cairn undo ", "`cairn` home · `cairn web` browser · `:` everything else", tc.says, "1. tmux", "2. Phone"} {
 			if !strings.Contains(out, w) {
 				t.Fatalf("output lacks %q:\n%s", w, out)
 			}
@@ -139,8 +152,8 @@ func TestInitYes(t *testing.T) {
 		if n := strings.Count(body, "\n"); n > 30 {
 			t.Fatalf("cairn.toml has %d lines:\n%s", n, body)
 		}
-		if got := loadedConfig(t, dir).Tmux.Socket; got != tc.want {
-			t.Fatalf("%d sessions: socket %q, want %q", tc.sessions, got, tc.want)
+		if got := loadedConfig(t, dir).Tmux.Socket; got != "" || !strings.Contains(body, "# socket = ") {
+			t.Fatalf("--yes wrote socket %q:\n%s", got, body)
 		}
 		if ps, _ := filepath.Glob(filepath.Join(dir, "config", "cairn", "projects", "*.toml")); len(ps) != 0 {
 			t.Fatalf("--yes pinned %v", ps)
@@ -161,7 +174,7 @@ func TestInitYes(t *testing.T) {
 // TestInitNeedsATerminalOrYes: without a terminal and without --yes it
 // asks nothing and writes nothing.
 func TestInitNeedsATerminalOrYes(t *testing.T) {
-	dir := initEnv(t, 0)
+	dir := initEnv(t, "")
 	initTTY = func(*cobra.Command) bool { return false }
 	if out, err := runHost(t, "", "init"); err == nil || !strings.Contains(err.Error(), "--yes") {
 		t.Fatalf("%v\n%s", err, out)
@@ -176,7 +189,7 @@ func TestInitNeedsATerminalOrYes(t *testing.T) {
 // shown, a bad answer is asked again, the socket answer is written and
 // the hooks question only shows when ~/.claude exists.
 func TestInitAsks(t *testing.T) {
-	dir := initEnv(t, 0)
+	dir := initEnv(t, "")
 	repos := []string{filepath.Join(dir, "src", "api"), filepath.Join(dir, "src", "web")}
 	for i, r := range repos {
 		if err := os.MkdirAll(filepath.Join(r, ".git"), 0o755); err != nil {
@@ -185,7 +198,7 @@ func TestInitAsks(t *testing.T) {
 		writeClaudeTranscript(t, dir, nativeUUID(i+1), r, findT0.Add(time.Duration(i)*time.Hour), "fix the flaky test", "done")
 	}
 	out := mustRun(t, "9\n1\nnope\nseparate\n\n", "init")
-	for _, w := range []string{"imported 2 conversations", "1  web", "2  api", "type numbers from the list", "own or separate",
+	for _, w := range []string{"imported 2 conversations", "1  web", "2  api", "type numbers from the list", "own, separate, or Enter",
 		"→ cairn project add web --root=" + repos[1] + " --template=shell", "3. Exact live state"} {
 		if !strings.Contains(out, w) {
 			t.Fatalf("output lacks %q:\n%s", w, out)
@@ -203,9 +216,9 @@ func TestInitAsks(t *testing.T) {
 
 	// No ~/.claude: no hooks question; a push URL notify.url refuses is
 	// asked again.
-	dir = initEnv(t, 0)
-	out = mustRun(t, "\nhttp://example.com/topic\nhttps://ntfy.sh/made-up-topic\n", "init")
-	if strings.Contains(out, "3. Exact") || !strings.Contains(out, "must be https://") {
+	dir = initEnv(t, "")
+	out = mustRun(t, "own\nhttp://example.com/topic\nhttps://ntfy.sh/made-up-topic\n", "init")
+	if strings.Contains(out, "Exact live state") || !strings.Contains(out, "must be https://") || !strings.Contains(out, "2. Phone") {
 		t.Fatalf("without ~/.claude:\n%s", out)
 	}
 	if cfg := loadedConfig(t, dir); cfg.Tmux.Socket != "default" || cfg.Notify.URL != "https://ntfy.sh/made-up-topic" {
@@ -236,7 +249,7 @@ func TestInitPickRepos(t *testing.T) {
 // TestInitInstallsHooks: yes to question 3 runs agent hooks install for
 // claude, which shows its diff and asks before it writes.
 func TestInitInstallsHooks(t *testing.T) {
-	dir := initEnv(t, 0)
+	dir := initEnv(t, "")
 	old := hubStdinTTY
 	t.Cleanup(func() { hubStdinTTY = old })
 	hubStdinTTY = func(*cobra.Command) bool { return true }
@@ -282,9 +295,9 @@ func TestInitTOMLShape(t *testing.T) {
 // own tests: TestPaletteHidesModulesThatAreOff, TestJSScreensNav).
 func TestDefaultSurfaceAfterInit(t *testing.T) {
 	dir := realModules(t)
-	oldTTY, oldN := initTTY, initTmuxSessions
-	t.Cleanup(func() { initTTY, initTmuxSessions = oldTTY, oldN })
-	initTmuxSessions = func() int { return 0 }
+	oldRule := outsideTmuxSocket
+	t.Cleanup(func() { outsideTmuxSocket = oldRule })
+	outsideTmuxSocket = func() string { return "" }
 	mustRun(t, "", "init", "--yes")
 	if n := strings.Count(userConfig(t, dir), "\n"); n > 30 {
 		t.Fatalf("cairn.toml: %d lines", n)

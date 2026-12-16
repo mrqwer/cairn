@@ -19,17 +19,15 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  # The tests run without write access or the signing token.
+  test:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    permissions:
-      contents: write # create the draft release
-      id-token: write # cosign keyless signing
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # the changelog reads the history
+          persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -40,6 +38,23 @@ jobs:
           sudo apt-get update && sudo apt-get install -y tmux
           go vet ./...
           go test -p 4 ./...
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # create the draft release
+      id-token: write # cosign keyless signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the changelog reads the history
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
 
       - name: Release tools
         run: |
@@ -58,6 +73,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Render and push the formula
         env:
