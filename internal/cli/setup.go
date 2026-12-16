@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -76,17 +75,15 @@ type initAnswers struct {
 }
 
 // initTOML renders the commented cairn.toml of a (≤ 30 lines, spec v3
-// §9.3); withURL: the notify.url key exists in this build.
-func initTOML(a initAnswers, withURL bool) string {
+// §9.3).
+func initTOML(a initAnswers) string {
 	var b strings.Builder
 	b.WriteString("# cairn configuration, written by `cairn init`.\n")
 	b.WriteString("# Change a value: cairn settings <key> <value> · every key: cairn settings\n\n")
 	b.WriteString("[tmux]\n# Outside tmux, sessions go to: \"cairn\" (tmux -L cairn) or \"default\" (yours).\n")
 	b.WriteString("socket = " + strconv.Quote(a.socket) + "\n")
-	if withURL {
-		b.WriteString("\n[notify]\n# Phone push: an ntfy topic URL or a webhook (labels only); empty sends none.\n")
-		b.WriteString("url = " + strconv.Quote(a.url) + "\n")
-	}
+	b.WriteString("\n[notify]\n# Phone push: an ntfy topic URL or a webhook (labels only); empty sends none.\n")
+	b.WriteString("url = " + strconv.Quote(a.url) + "\n")
 	b.WriteString("\n# Optional modules, off until turned on. Guide:\n# " + modulesGuide + "\n")
 	b.WriteString("# [modules]\n")
 	for _, m := range []struct{ name, what string }{
@@ -161,10 +158,11 @@ func newSetupCmd() *cobra.Command {
 					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "  not pinned: %v\n", err)
 				}
 			}
-			withURL := slices.Contains(config.Keys(), "notify.url")
-			body := []byte(initTOML(a, withURL))
-			if _, _, err := config.LoadWithUser(fsx.Root{Dir: "/"}, dirs, os.Getenv, body); err != nil {
+			body := []byte(initTOML(a))
+			if cfg, _, err := config.LoadWithUser(fsx.Root{Dir: "/"}, dirs, os.Getenv, body); err != nil {
 				return err
+			} else if errs := cfg.Validate(); len(errs) > 0 {
+				return fmt.Errorf("the cairn.toml init would write is not valid: %v", errs[0])
 			}
 			if err := os.MkdirAll(dirs.Config, 0o700); err != nil {
 				return err
@@ -248,15 +246,34 @@ func initAsk(cmd *cobra.Command, dirs xdg.Dirs, line func(string) (string, error
 		}
 		a.hooks = strings.EqualFold(s, "y") || strings.EqualFold(s, "yes")
 	}
-	// 4. Phone push, when this build has it.
-	if slices.Contains(config.Keys(), "notify.url") {
+	// 4. Phone push: asked again until it is a URL notify.url takes.
+	for {
 		s, err := line("4. Phone notifications URL (ntfy topic or webhook), empty to skip: ")
 		if err != nil {
 			return a, err
 		}
+		if msg := badPushURL(s); msg != "" {
+			_, _ = fmt.Fprintln(out, "   "+msg)
+			continue
+		}
 		a.url = s
+		return a, nil
 	}
-	return a, nil
+}
+
+// badPushURL is why notify.url cannot be u ("" when it can, or u is "").
+func badPushURL(u string) string {
+	c, err := config.Defaults()
+	if err != nil || u == "" {
+		return ""
+	}
+	c.Notify.URL = u
+	for _, e := range c.Validate() {
+		if e.Key == "notify.url" {
+			return ui.SafeLine(e.Msg)
+		}
+	}
+	return ""
 }
 
 // initRepos are the repositories init offers to pin: the implicit projects

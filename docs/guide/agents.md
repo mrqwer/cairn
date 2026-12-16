@@ -270,6 +270,15 @@ never calls tmux or a tool. The notification names the conversation, its project
   passed as arguments of a fixed `display notification` script, never as AppleScript. `failed` plays
   a sound instead of the critical urgency. The text is plain (no markup escapes), redacted as on Linux.
 - One watcher runs at a time (a lock in `~/.local/state/cairn/agents/watch.lock`).
+- **Phone push.** `cairn settings notify.url https://ntfy.sh/<topic>` (an [ntfy](https://ntfy.sh) topic, or
+  any webhook that takes a POST) also sends each notification there, with or without `notify-send`
+  and even when `agents.notify.enabled = false`. The push holds labels only: the title names the
+  conversation and its state, the body its project and `cairn agent open <id>`; never the
+  transcript, why it waits, or a command. A topic URL is a secret: anyone who knows it can read the
+  topic, so `cairn settings`, `config explain`, the history and the web show only its scheme and host
+  (`https://ntfy.sh/…`); `cairn settings notify.url` prints it whole. It must be `https://` (plain
+  `http://` only to localhost). Pushes go after the desktop notifications, all at once, 5 s at most
+  in all; a failed one is printed and the watch goes on.
 
 ```toml
 # ~/.config/cairn/cairn.toml

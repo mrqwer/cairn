@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -40,6 +41,8 @@ var (
 	notifyLookPath              = exec.LookPath
 	notifyRunner   execx.Runner = execx.OSRunner{}
 	notifyOS                    = runtime.GOOS
+	// pushClient sends the notify.url pushes.
+	pushClient = &http.Client{Timeout: 10 * time.Second}
 )
 
 // Watch unit (opt-in), kept in its own inventory so the tmux service's
@@ -156,12 +159,12 @@ func (w *watcher) config() notify.Config {
 		return fallback(err.Error())
 	}
 	for _, fe := range c.Validate() {
-		if strings.HasPrefix(fe.Key, "agents.notify.") {
+		if strings.HasPrefix(fe.Key, "agents.notify.") || strings.HasPrefix(fe.Key, "notify.") {
 			return fallback(fe.Error())
 		}
 	}
 	n := c.Agents.Notify
-	good := notify.Config{Enabled: n.Enabled, MinInterval: n.MinInterval.Duration, MaxPerMinute: n.MaxPerMinute}
+	good := notify.Config{Enabled: n.Enabled, MinInterval: n.MinInterval.Duration, MaxPerMinute: n.MaxPerMinute, URL: c.Notify.URL}
 	w.good = &good
 	return good
 }
@@ -182,8 +185,8 @@ func (w *watcher) ledgerPath() string { return filepath.Join(w.dirs.State, "agen
 // tick reads the records once, sends what changed and saves the ledger.
 func (w *watcher) tick(ctx context.Context, now time.Time) error {
 	cfg := w.config()
-	if !cfg.Enabled {
-		w.note("off", "notifications are off (agents.notify.enabled = false); states are still followed")
+	if !cfg.Enabled && cfg.URL == "" {
+		w.note("off", "notifications are off (agents.notify.enabled = false, no notify.url); states are still followed")
 	}
 	root := fsx.Root{Dir: "/"}
 	l, err := notify.LoadLedger(root, w.ledgerPath())
@@ -195,8 +198,10 @@ func (w *watcher) tick(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	notices, held := notify.Decide(&l, cs, w.effectiveState, cfg, now)
-	if len(notices) > 0 {
+	decide := cfg
+	decide.Enabled = cfg.Enabled || cfg.URL != ""
+	notices, held := notify.Decide(&l, cs, w.effectiveState, decide, now)
+	if len(notices) > 0 && cfg.Enabled {
 		nf, err := notify.FindNotifier(notifyOS, notifyLookPath)
 		if err != nil {
 			w.note("bin", err.Error())
@@ -208,6 +213,12 @@ func (w *watcher) tick(ctx context.Context, now time.Time) error {
 				}
 				_, _ = fmt.Fprintf(w.out, "notified: %s %s\n", ui.SafeLine(convTitle(conv.Conversation{ID: n.ID, Name: n.Name})), n.State)
 			}
+		}
+	}
+	if cfg.URL != "" && len(notices) > 0 {
+		// After the desktop ones, all at once, 5 s at most in all.
+		for _, err := range notify.PushAll(ctx, pushClient, cfg.URL, notices) {
+			_, _ = fmt.Fprintln(w.out, "watch:", ui.SafeLine(err.Error()))
 		}
 	}
 	if held > 0 {

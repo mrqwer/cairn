@@ -1,10 +1,6 @@
 package tui
 
 import (
-	"bytes"
-	"encoding/json"
-	"strings"
-
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/view"
 )
@@ -51,53 +47,18 @@ func (m *Model) SetPrompt(seq int, a view.Action, out []byte, code int, err erro
 		m.footer, m.warn = ui.SafeLine(msg), true
 		m.note(m.footer)
 	}
-	switch {
-	case err != nil:
+	if err != nil {
 		fail(view.Safe(err.Error()))
 		return
-	case code != 0:
-		fail(cliReason(out, view.PromptGone))
-		return
 	}
-	var j struct {
-		ID      string   `json:"id"`
-		Tool    string   `json:"tool"`
-		Command string   `json:"command"`
-		Approve []string `json:"approve"`
-		Deny    []string `json:"deny"`
-	}
-	if i, k := bytes.IndexByte(out, '{'), bytes.LastIndexByte(out, '}'); i < 0 || k < i || json.Unmarshal(out[i:k+1], &j) != nil {
-		fail(view.PromptGone)
-		return
-	}
-	argv, verb := j.Approve, "approve"
-	if a.ID == view.ActionDeny {
-		argv, verb = j.Deny, "deny"
-	}
-	// Only the answer to this conversation, word by word as the CLI printed it.
-	if j.ID != c.ID || len(argv) != 6 || argv[0] != "cairn" || argv[1] != "agent" || argv[2] != verb ||
-		argv[3] != j.ID || argv[4] != "--prompt" || argv[5] == "" {
-		if verb == "approve" && len(j.Approve) == 0 && len(j.Deny) > 0 {
-			fail(view.ApproveOff)
-			return
-		}
-		fail(view.PromptGone)
+	pr, why := view.ReadPrompt(out, code, c.ID, a.ID)
+	if why != "" {
+		fail(why)
 		return
 	}
 	final := a
-	final.Argv, final.Preview = argv[1:], nil
+	final.Argv, final.Preview = pr.Argv[1:], nil
 	m.footer = ""
-	m.confirm, m.confirmObj, m.mode = &final, ui.SafeLine("\""+j.Command+"\" in "+view.ConvObject(c)), modeConfirm
+	m.confirm, m.confirmObj, m.mode = &final, ui.SafeLine("\""+pr.Command+"\" in "+view.ConvObject(c)), modeConfirm
 	m.confirmAt = m.o.Now()
-}
-
-// cliReason is the first line of a cairn command's output without its
-// "cairn:" prefix (why it refused), else def.
-func cliReason(out []byte, def string) string {
-	for _, l := range strings.Split(string(out), "\n") {
-		if l = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l), "cairn:")); l != "" {
-			return l
-		}
-	}
-	return def
 }

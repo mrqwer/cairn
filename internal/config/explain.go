@@ -70,6 +70,8 @@ func (c *Config) Value(key string) (string, bool) {
 		return strconv.Itoa(c.Agents.Notify.MaxPerMinute), true
 	case "tmux.socket":
 		return c.Tmux.Socket, true
+	case "notify.url":
+		return c.Notify.URL, true
 	case "ui.web.port":
 		return strconv.Itoa(c.UI.Web.Port), true
 	case "ui.web.theme":

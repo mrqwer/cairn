@@ -269,6 +269,9 @@ func getSetting(cmd *cobra.Command, key string, asJSON bool) error {
 		return err
 	}
 	e := s.entry(f, key)
+	if key == "notify.url" {
+		e.Value = view.Safe(s.cfg.Notify.URL) // asked for by name: whole
+	}
 	if asJSON {
 		return writeJSON(cmd.OutOrStdout(), settingsJSON{File: s.file, Rev: s.rev, Setting: &e})
 	}
@@ -326,7 +329,8 @@ func writeSetting(cmd *cobra.Command, key, raw string, unset bool, revs []string
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	out := cmd.OutOrStdout()
-	summary := "settings: " + key + " = " + view.Safe(raw)
+	shown := view.MaskSetting(key, view.Safe(raw)) // also the history summary
+	summary := "settings: " + key + " = " + shown
 	if unset {
 		summary = "settings: unset " + key
 	}
@@ -349,7 +353,7 @@ func writeSetting(cmd *cobra.Command, key, raw string, unset bool, revs []string
 	} else if unset {
 		summary = key + " is not set in " + path
 	} else {
-		summary = key + " is already " + view.Safe(raw)
+		summary = key + " is already " + shown
 	}
 	s, err := loadSettings()
 	if err != nil {

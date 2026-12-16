@@ -201,10 +201,15 @@ func TestInitAsks(t *testing.T) {
 		t.Fatalf("socket %q", got)
 	}
 
-	// No ~/.claude: no hooks question.
+	// No ~/.claude: no hooks question; a push URL notify.url refuses is
+	// asked again.
 	dir = initEnv(t, 0)
-	if out := mustRun(t, "\n", "init"); strings.Contains(out, "3. Exact") || loadedConfig(t, dir).Tmux.Socket != "default" {
+	out = mustRun(t, "\nhttp://example.com/topic\nhttps://ntfy.sh/made-up-topic\n", "init")
+	if strings.Contains(out, "3. Exact") || !strings.Contains(out, "must be https://") {
 		t.Fatalf("without ~/.claude:\n%s", out)
+	}
+	if cfg := loadedConfig(t, dir); cfg.Tmux.Socket != "default" || cfg.Notify.URL != "https://ntfy.sh/made-up-topic" {
+		t.Fatalf("config %+v %+v\n%s", cfg.Tmux, cfg.Notify, out)
 	}
 }
 
@@ -238,7 +243,7 @@ func TestInitInstallsHooks(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	out := mustRun(t, "\ny\ny\n", "init")
+	out := mustRun(t, "\ny\n\ny\n", "init")
 	if !strings.Contains(out, "→ cairn agent hooks install --tool claude") || !strings.Contains(out, "Write this?") {
 		t.Fatalf("output:\n%s", out)
 	}
@@ -249,16 +254,15 @@ func TestInitInstallsHooks(t *testing.T) {
 }
 
 // TestInitTOMLShape: the file init writes lists every module commented
-// out with the guide, holds notify.url only when this build knows the key,
-// and stays within 30 lines either way.
+// out with the guide, holds notify.url and stays within 30 lines.
 func TestInitTOMLShape(t *testing.T) {
-	for _, withURL := range []bool{false, true} {
-		body := initTOML(initAnswers{socket: "cairn", url: "https://ntfy.sh/topic"}, withURL)
+	for _, url := range []string{"", "https://ntfy.sh/topic"} {
+		body := initTOML(initAnswers{socket: "cairn", url: url})
 		if n := strings.Count(body, "\n"); n > 30 {
 			t.Fatalf("%d lines:\n%s", n, body)
 		}
-		if strings.Contains(body, "[notify]") != withURL {
-			t.Fatalf("notify (%v):\n%s", withURL, body)
+		if !strings.Contains(body, "[notify]\n") || !strings.Contains(body, `url = "`+url+`"`) {
+			t.Fatalf("notify (%q):\n%s", url, body)
 		}
 		for _, m := range config.ModuleNames {
 			if !regexp.MustCompile(`(?m)^# ` + m + ` +=`).MatchString(body) {

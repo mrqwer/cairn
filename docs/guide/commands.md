@@ -412,7 +412,8 @@ asking (needed when standard input is not a terminal):
    your server has more than 3 sessions, else `own`;
 3. asked only when `~/.claude` exists: install cairn's hooks for agents you start by hand; yes
    runs `cairn agent hooks install --tool claude`, which shows its diff and asks again;
-4. asked only in a build with phone push: the ntfy topic or webhook URL (`notify.url`).
+4. the phone push URL, an ntfy topic or a webhook (`notify.url`); empty skips it, one that
+   `notify.url` refuses (plain `http://` beyond localhost, no host) is asked again.
 
 It writes one commented `~/.config/cairn/cairn.toml` (at most 30 lines, mode 0600) listing every
 module commented out with a link to the modules guide, as one history event (`cairn undo` removes

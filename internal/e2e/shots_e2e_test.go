@@ -305,6 +305,45 @@ func TestWebShots(t *testing.T) {
 		t.Fatalf("a queued action failed: %s", c.eval(`document.querySelector('.toast.crit').textContent`))
 	}
 
+	// Needs you with answers (spec v3 §3.2): a permission prompt and a
+	// question in panes of gateway (bound; written after the last sync, so
+	// no tool starts), at the three sizes and on a phone (390×844): the
+	// cards, a reply box, and the approve question (drawn from the read a
+	// real prompt would give; nothing is answered).
+	bindNeeds(t, e, projects[0])
+	nav("#/")
+	c.call("Page.reload", nil)
+	c.waitEval("the bound cards", ready+` && !!document.querySelector('.need .btn.go')`)
+	shots("needs")
+	phone := func() {
+		c.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": true})
+	}
+	phone()
+	c.waitEval("the phone home", `getComputedStyle(document.querySelector('.mbar')).display === 'flex' && getComputedStyle(document.querySelector('.rail')).display === 'none'`)
+	shot("home-phone-390x844")
+	c.eval(`[...document.querySelectorAll('.need .btn')].find(b => b.textContent.startsWith('Reply')).click(); "ok"`)
+	c.waitEval("the reply box", `!!document.querySelector('.reply input')`)
+	shot("reply-phone-390x844")
+	c.eval(`document.querySelector('.reply input').dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
+	ask := `import(performance.getEntriesByType('resource').map(r => r.name).find(n => /\/js\/home\.[^/]*js$/.test(n))).then(m => { m.confirmAnswer({conv: ` + jsString(shotID(0)) +
+		`, verb: 'approve', label: 'довести до продакшна пул соединений', tool: 'claude', project: 'gateway', command: 'go test ./internal/...',
+		runs: 'cairn agent approve ` + shotID(0) + ` --prompt 3f9c2a1b7d4e5f60', prompt: '3f9c2a1b7d4e5f60'}); return "ok" })`
+	c.eval(ask)
+	c.waitEval("the approve question", `!!document.querySelector('.modal.answer') && !document.querySelector('.modal.answer .btn.go').disabled`)
+	shot("approve-phone-390x844")
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
+	nav("#/conversations/all")
+	c.waitEval("the phone conversations", ready)
+	shot("conversations-phone-390x844")
+	nav("#/")
+	size(1440, 900)
+	c.eval(ask)
+	c.waitEval("the approve question", `!!document.querySelector('.modal.answer') && !document.querySelector('.modal.answer .btn.go').disabled`)
+	shot("approve-1440x900")
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'x', bubbles: true})); "ok"`)
+	c.waitEval("any other key to cancel", `!document.querySelector('.modal')`)
+	lateReads(t, c)
+
 	// The Harness: a temp home's claude and codex set up (never the
 	// owner's), its inventory, a project's memory chain, and I's diff.
 	for p, text := range map[string]string{
@@ -426,6 +465,38 @@ func seedConvs(t *testing.T, e *env, projects []string, n int) {
 	}
 }
 
+// shotID is seedConvs' id of conversation i.
+func shotID(i int) string { return fmt.Sprintf("01JSHOT%019d", i) }
+
+// bindNeeds puts conversations 0 (waiting for permission on a Bash call)
+// and 12 (now waiting for input) in panes of project p's config, so home
+// offers their answers. No sync runs after it.
+func bindNeeds(t *testing.T, e *env, p string) {
+	t.Helper()
+	s := conv.Store{Dir: filepath.Join(e.home, "state", "cairn", "agents"), Root: fsx.Root{Dir: "/"}}
+	for i, set := range map[int]func(*conv.Conversation){
+		0: func(c *conv.Conversation) {
+			c.WaitingFor = conv.WaitingPermission
+			c.PendingTool = &conv.PendingTool{Tool: "Bash", Kind: "command", Summary: "go test ./internal/...", At: time.Now()}
+		},
+		12: func(c *conv.Conversation) { c.WaitingReason, c.WaitingFor = "", conv.WaitingInput },
+	} {
+		if _, err := s.Update(shotID(i), func(c *conv.Conversation) error { set(c); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := os.OpenFile(filepath.Join(e.home, "config", "cairn", "projects", p+".toml"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	for _, i := range []int{0, 12} {
+		if _, err := fmt.Fprintf(f, "\n[[windows]]\nkey = \"agent-%s\"\n\n[[windows.panes]]\nrole = \"agent\"\nagent = \"%s\"\n", strings.ToLower(shotID(i)), shotID(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // holdApplyLock takes the workspace apply lock (cairn plan waits up to
 // 5 s for it) and returns its release.
 func holdApplyLock(t *testing.T, e *env) func() {
@@ -442,4 +513,71 @@ func holdApplyLock(t *testing.T, e *env) func() {
 		t.Fatal(err)
 	}
 	return func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }
+}
+
+// lateReads: a prompt read that comes back after the user moved on never
+// opens the question (spec v3 §3.2; WP7's rule in the web). /ui/prompt is
+// stubbed in the page (300 ms, a valid read) and /ui/answer is recorded:
+// y on A then R on B and typing "Yes"; y then typing in the filter; y and
+// the row leaving Needs you; a held y reads once. A read with nothing in
+// between opens it (the control).
+func lateReads(t *testing.T, c *cdp) {
+	t.Helper()
+	a, b := jsString(shotID(0)), jsString(shotID(12))
+	c.eval(`window.READS = 0; window.ANSWERS = []; window.realFetch = window.realFetch || window.fetch;
+		window.fetch = (u, o) => {
+			const s = String(u), p = new URLSearchParams(o && o.body);
+			if (s.includes('/ui/prompt')) { READS++; return new Promise((r) => setTimeout(() => r(new Response(JSON.stringify({conv: p.get('conv'), verb: p.get('verb'), label: 'x', tool: 'claude', project: 'gateway',
+				command: 'go test', runs: 'cairn agent approve ' + p.get('conv') + ' --prompt 3f9c2a1b7d4e5f60', prompt: '3f9c2a1b7d4e5f60'}), {status: 200, headers: {'Content-Type': 'application/json'}})), 300)); }
+			if (s.includes('/ui/answer')) { ANSWERS.push(String(o.body)); return Promise.resolve(new Response('{"error":"stub"}', {status: 409})); }
+			return realFetch(u, o);
+		};
+		window.card = (id) => document.querySelector('.need[data-conv="' + id + '"]');
+		window.press = (el, key, repeat) => el.dispatchEvent(new KeyboardEvent('keydown', {key, repeat: !!repeat, bubbles: true}));
+		"ok"`)
+	settle := func(what string) {
+		time.Sleep(900 * time.Millisecond)
+		if got := c.eval(`String(!!document.querySelector('.modal.answer')) + ' ' + ANSWERS.length`); got != "false 0" {
+			t.Fatalf("%s: the late read opened the question or answered (%s)", what, got)
+		}
+	}
+	// Control: y on A alone opens the question.
+	c.eval(`card(` + a + `).focus(); press(card(` + a + `), 'y'); "ok"`)
+	c.waitEval("the question after a quiet read", `!!document.querySelector('.modal.answer')`)
+	c.eval(`press(document.body, 'Escape'); "ok"`)
+	c.waitEval("the question to close", `!document.querySelector('.modal')`)
+	// y on A, then R on B and "Yes" typed into the reply.
+	c.eval(`card(` + a + `).focus(); press(card(` + a + `), 'y'); card(` + b + `).focus(); press(card(` + b + `), 'R'); "ok"`)
+	c.waitEval("the reply box", `document.activeElement && document.activeElement.matches('.reply input')`)
+	// Y (the first letter of "Yes") once the question would be armed.
+	time.Sleep(800 * time.Millisecond)
+	c.eval(`press(document.activeElement, 'Y'); "ok"`)
+	settle("y then a reply")
+	c.eval(`press(document.querySelector('.reply input'), 'Escape'); document.activeElement.blur(); "ok"`)
+	// y on A, then typing in the filter.
+	c.eval(`card(` + a + `).focus(); press(card(` + a + `), 'y'); const f = document.querySelector('.search input'); f.focus(); "ok"`)
+	time.Sleep(800 * time.Millisecond)
+	c.eval(`press(document.activeElement, 'Y'); "ok"`)
+	settle("y then the filter")
+	c.eval(`document.activeElement.blur(); "ok"`)
+	// y on A, then A leaves Needs you while the read runs.
+	c.eval(`card(` + a + `).focus(); press(card(` + a + `), 'y');
+		import(performance.getEntriesByType('resource').map(r => r.name).find(n => /\/js\/core\.[^/]*js$/.test(n))).then((m) => { m.S.data.needs = m.S.data.needs.filter((id) => id !== ` + a + `); }); "ok"`)
+	settle("the row left Needs you")
+	c.eval(`location.reload(); "ok"`)
+	c.waitEval("home again", `!!document.querySelector('.need[data-conv="' + `+a+` + '"] .btn.go')`)
+	time.Sleep(time.Second) // the first state renders the cards again
+	// A held y: one read.
+	c.eval(`window.READS = 0; window.ANSWERS = []; window.realFetch = window.realFetch || window.fetch; "ok"`)
+	c.eval(`window.fetch = (u, o) => { if (String(u).includes('/ui/prompt')) { READS++; return new Promise(() => {}); } return realFetch(u, o); };
+		const el = document.querySelector('.need[data-conv="' + ` + a + ` + '"]'); el.focus();
+		el.dispatchEvent(new KeyboardEvent('keydown', {key: 'y', bubbles: true}));
+		for (let i = 0; i < 10; i++) el.dispatchEvent(new KeyboardEvent('keydown', {key: 'y', repeat: true, bubbles: true}));
+		el.dispatchEvent(new KeyboardEvent('keydown', {key: 'y', bubbles: true}));
+		"ok"`)
+	if n := c.eval(`String(READS)`); n != "1" {
+		t.Fatalf("a held y read the prompt %s times", n)
+	}
+	c.eval(`location.reload(); "ok"`)
+	c.waitEval("home after the reads", `!!document.querySelector('.need .btn.go')`)
 }

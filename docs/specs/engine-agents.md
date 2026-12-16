@@ -301,6 +301,14 @@ resumed in two panes.
   versioned parser; a parse failure skips the item and is reported, never crashes.
 - Redaction before indexing: token/key patterns, `.env`-style assignments, and adapter-
   declared secret fields. Index is local, 0600, purgeable per project.
+  A list, object or YAML block under a secret key (`"api_key": [`, `password:` with deeper
+  lines) is masked to its closer or block end, at most 200 lines / 64 KiB after the key's
+  line; only in key-value syntax, not code (`range keys {`, `if name == "TOKEN" {`). Live
+  command output is redacted line by line with the same rules (`index.LineRedactor`).
+  Streaming limit: under a key that also names ordinary data (`"keys": [`, `tokens = [`)
+  or only mentions a secret (`SESSION_ID: [`), a stream masks from the first
+  secret-shaped item to the closer; the items before it are already shown, where the
+  whole-text redactor masks them too.
 - `cairn agents name` suggests a name and purpose from the first prompt (local heuristic;
   optional model-based summary through a configured tool, off by default).
 - Import: `cairn agents import` adopts existing conversations of every configured tool

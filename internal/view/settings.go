@@ -1,6 +1,8 @@
 package view
 
 import (
+	"net/url"
+
 	"github.com/mrqwer/cairn/internal/config"
 	"github.com/mrqwer/cairn/internal/ui"
 )
@@ -30,6 +32,24 @@ func Settings(cfg *config.Config, prov config.Provenance) []SettingJSON {
 // Safe; the key, layer and file (a path) are one-line.
 func Setting(cfg *config.Config, prov config.Provenance, key string) SettingJSON {
 	v, _ := cfg.Value(key)
+	v = MaskSetting(key, v)
 	o := prov[key]
 	return SettingJSON{Key: ui.SafeLine(key), Value: Safe(v), Layer: ui.SafeLine(o.Layer), File: ui.SafeLine(o.File), Changed: o.Layer != "defaults"}
+}
+
+// MaskSetting is v as a list shows it: notify.url's path is a bearer
+// secret (an ntfy topic), so only its scheme and host show, then "/…".
+// Only the single-key get (cairn settings notify.url) prints it whole.
+func MaskSetting(key, v string) string {
+	if key != "notify.url" || v == "" {
+		return v
+	}
+	u, err := url.Parse(v)
+	if err != nil || u.Host == "" {
+		return "…"
+	}
+	if (u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.Fragment == "" {
+		return u.Scheme + "://" + u.Host
+	}
+	return u.Scheme + "://" + u.Host + "/…"
 }
