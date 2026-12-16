@@ -63,7 +63,7 @@ func TestReleaseNamesAgree(t *testing.T) {
 	for _, w := range []string{"version: 2", `name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"`, "formats: [tar.gz]",
 		"goos: [linux, darwin]", "goarch: [amd64, arm64]", "-X github.com/mrqwer/cairn/internal/cli.Version={{ .Version }}",
 		"name_template: checksums.txt", "algorithm: sha256", "sboms:", "cmd: cosign", "artifacts: checksum", "draft: true", "project_name: cairn",
-		"main: ./cmd/cairn", "CGO_ENABLED=0"} {
+		"main: ./cmd/cairn", "CGO_ENABLED=0", "- LICENSE"} {
 		if !strings.Contains(gr, w) {
 			t.Errorf(".goreleaser.yaml lacks %q", w)
 		}
@@ -77,7 +77,7 @@ func TestReleaseNamesAgree(t *testing.T) {
 	if !strings.Contains(read(t, filepath.Join("homebrew", "formula.sh")), `"cairn_$1.tar.gz"`) {
 		t.Error("formula.sh names the archive differently")
 	}
-	for _, f := range []string{"README.md", "docs/guide"} {
+	for _, f := range []string{"LICENSE", "README.md", "docs/guide"} {
 		if _, err := os.Stat(filepath.Join("..", f)); err != nil {
 			t.Errorf("archived file %s: %v", f, err)
 		}
@@ -138,5 +138,68 @@ func TestReadmeImagesFromDemo(t *testing.T) {
 		if _, err := os.Stat(filepath.Join("..", m[1])); err != nil {
 			t.Errorf("link %s: %v", m[1], err)
 		}
+	}
+}
+
+// TestAURPackage: pkgbuild.sh renders the AUR cairn-bin PKGBUILD and its
+// .SRCINFO with the linux archives' sha256 from checksums.txt, refuses a
+// missing archive or a bad version, and (where makepkg exists) the
+// .SRCINFO is the one makepkg prints for the PKGBUILD.
+func TestAURPackage(t *testing.T) {
+	rel := release(t)
+	sums := filepath.Join(rel, "checksums.txt")
+	out := t.TempDir()
+	if b, err := exec.Command("sh", filepath.Join("aur", "pkgbuild.sh"), "v3.0.0", sums, out).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, b)
+	}
+	pkg, src := read(t, filepath.Join(out, "PKGBUILD")), read(t, filepath.Join(out, ".SRCINFO"))
+	sha := map[string]string{}
+	for _, l := range strings.Split(read(t, sums), "\n") {
+		if f := strings.Fields(l); len(f) == 2 {
+			sha[f[1]] = f[0]
+		}
+	}
+	base := "https://github.com/mrqwer/cairn/releases/download/v$pkgver/"
+	for arch, file := range map[string]string{"x86_64": "cairn_linux_amd64.tar.gz", "aarch64": "cairn_linux_arm64.tar.gz"} {
+		for _, w := range []string{
+			`source_` + arch + `=("cairn-$pkgver-` + arch + `.tar.gz::` + base + file + `")`,
+			`sha256sums_` + arch + `=('` + sha[file] + `')`,
+		} {
+			if !strings.Contains(pkg, w) {
+				t.Errorf("PKGBUILD lacks %s:\n%s", w, pkg)
+			}
+		}
+		if w := "\tsha256sums_" + arch + " = " + sha[file] + "\n"; !strings.Contains(src, w) {
+			t.Errorf(".SRCINFO lacks %q:\n%s", w, src)
+		}
+	}
+	for _, w := range []string{"pkgname=cairn-bin", "pkgver=3.0.0", "license=('MIT')", "provides=('cairn')", "conflicts=('cairn')",
+		`install -Dm755 cairn "$pkgdir/usr/bin/cairn"`, `install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"`,
+		`HOME="$srcdir/home"`, "system completion bash", "system completion zsh", "system completion fish"} {
+		if !strings.Contains(pkg, w) {
+			t.Errorf("PKGBUILD lacks %q", w)
+		}
+	}
+	if strings.Contains(pkg, "darwin") {
+		t.Error("PKGBUILD names a darwin archive")
+	}
+	if mp, err := exec.LookPath("makepkg"); err == nil && os.Getuid() != 0 {
+		cmd := exec.Command(mp, "--printsrcinfo")
+		cmd.Dir = out
+		b, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("makepkg --printsrcinfo: %v", err)
+		}
+		if string(b) != src {
+			t.Errorf(".SRCINFO differs from makepkg --printsrcinfo:\n--- rendered\n%s\n--- makepkg\n%s", src, b)
+		}
+	}
+	cut := filepath.Join(t.TempDir(), "sums")
+	write(t, cut, strings.Join(strings.Split(read(t, sums), "\n")[1:], "\n"), 0o644) // linux_amd64 is the first line
+	if b, err := exec.Command("sh", filepath.Join("aur", "pkgbuild.sh"), "3.0.0", cut, t.TempDir()).CombinedOutput(); err == nil {
+		t.Fatalf("a missing archive rendered:\n%s", b)
+	}
+	if b, err := exec.Command("sh", filepath.Join("aur", "pkgbuild.sh"), "3.0.0-rc1", sums, t.TempDir()).CombinedOutput(); err == nil {
+		t.Fatalf("a version makepkg refuses (a hyphen) rendered:\n%s", b)
 	}
 }

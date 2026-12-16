@@ -6,6 +6,7 @@
 curl -fsSL https://raw.githubusercontent.com/mrqwer/cairn/main/install.sh | sh
 brew install mrqwer/tap/cairn
 go install github.com/mrqwer/cairn/cmd/cairn@latest
+yay -S cairn-bin          # Arch Linux, from the AUR (any AUR helper, or makepkg)
 ```
 
 Linux and macOS, amd64 and arm64; on Windows use WSL2. Reading your conversations needs nothing
@@ -50,8 +51,22 @@ GitHub OIDC identity). The release is a **draft**: check it, then publish it. Pu
 `mrqwer/homebrew-tap` (needs the `HOMEBREW_TAP_TOKEN` secret, a token that can push to the tap;
 without it the job says so and does nothing).
 
+The AUR package `cairn-bin` is pushed by hand after publishing (pacman versions take no hyphen, so a
+pre-release such as `v3.1.0-rc1` is not packaged):
+
+```
+gh release download v3.0.0 --repo mrqwer/cairn --pattern checksums.txt --dir dist
+git clone ssh://aur@aur.archlinux.org/cairn-bin.git aur-cairn-bin
+sh packaging/aur/pkgbuild.sh 3.0.0 dist/checksums.txt aur-cairn-bin
+cd aur-cairn-bin && makepkg --verifysource && git add PKGBUILD .SRCINFO && git commit -m 3.0.0 && git push
+```
+
+`pkgbuild.sh` writes `PKGBUILD` and `.SRCINFO` (the same `makepkg --printsrcinfo` prints) with the
+sha256 of both linux archives; the package installs the binary, the license, the README and the
+bash, zsh and fish completions.
+
 The actions are pinned by commit; goreleaser, cosign and syft by version through `go install`
 (the Go checksum database verifies them). `go test ./packaging/` runs `install.sh` against a
-release directory it builds (sh, and bash in POSIX mode), renders the formula and checks that the
+release directory it builds (sh, and bash in POSIX mode), renders the formula and the AUR package and checks that the
 archive names agree and every action is pinned. Locally, with goreleaser installed:
 `goreleaser check` and `goreleaser release --snapshot --clean --skip=sign,sbom,publish`.
