@@ -374,3 +374,41 @@ func TestTerminalNotifierArgv(t *testing.T) {
 		t.Fatalf("sound for done: %q", got)
 	}
 }
+
+func TestDecideCtx(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	cs := []conv.Conversation{{ID: "a", Name: "api"}, {ID: "b", Name: "web"}}
+	cfg := Config{Enabled: true, Context: true, MaxPerMinute: 6}
+	var l Ledger
+	// The first look only records: "a" is already high.
+	if out, _ := DecideCtx(&l, cs, map[string]int{"a": 95, "b": 50}, cfg, now); len(out) != 0 {
+		t.Fatalf("seed notified: %+v", out)
+	}
+	out, _ := DecideCtx(&l, cs, map[string]int{"a": 96, "b": 91}, cfg, now)
+	if len(out) != 1 || out[0].ID != "b" || out[0].State != StateContext || !strings.Contains(out[0].Reason, "91%") {
+		t.Fatalf("crossing: %+v", out)
+	}
+	// Once per crossing; after a compaction it can cross again.
+	if out, _ = DecideCtx(&l, cs, map[string]int{"b": 93}, cfg, now); len(out) != 0 {
+		t.Fatalf("repeated: %+v", out)
+	}
+	DecideCtx(&l, cs, map[string]int{"b": 20}, cfg, now)
+	if out, _ = DecideCtx(&l, cs, map[string]int{"b": 90}, cfg, now); len(out) != 1 {
+		t.Fatalf("second crossing: %+v", out)
+	}
+	// Off: recorded, not sent.
+	cfg.Context = false
+	DecideCtx(&l, cs, map[string]int{"a": 10}, cfg, now)
+	if out, _ = DecideCtx(&l, cs, map[string]int{"a": 99}, cfg, now); len(out) != 0 {
+		t.Fatalf("off notified: %+v", out)
+	}
+	// The cap holds it back.
+	cfg = Config{Enabled: true, Context: true, MaxPerMinute: 1}
+	l = Ledger{CtxSeeded: true, Sent: []time.Time{now}}
+	if out, held := DecideCtx(&l, cs, map[string]int{"a": 99}, cfg, now); len(out) != 0 || held != 1 {
+		t.Fatalf("cap: %+v %d", out, held)
+	}
+	if s, _ := Message(Notice{ID: "a", Name: "api", State: StateContext}); s != "cairn: api is running out of context" {
+		t.Fatalf("summary %q", s)
+	}
+}

@@ -269,6 +269,16 @@ func (a Adapter) Validate() []FieldError {
 		}
 	}
 	errs = append(errs, a.validateProfile()...)
+	for id, m := range a.Models {
+		switch {
+		case id == "" || strings.Contains(strings.TrimSuffix(id, "*"), "*"):
+			add("models", fmt.Sprintf("%q: a model id, or a prefix ending in one *", id))
+		case m.ContextWindow <= 0:
+			add("models."+id+".context_window", "must be > 0")
+		case m.MaxContextWindow != 0 && m.MaxContextWindow <= m.ContextWindow:
+			add("models."+id+".max_context_window", "must be over context_window (or unset)")
+		}
+	}
 	return append(errs, a.validateAccount()...)
 }
 

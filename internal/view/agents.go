@@ -1,6 +1,7 @@
 package view
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -155,6 +156,37 @@ type ConvJSON struct {
 	LastActive *time.Time `json:"last_active,omitempty"`
 	// Rev is its revision (conv.Rev), for --expect-rev.
 	Rev string `json:"rev"`
+	// ObservedState is working or idle when a tool process started by
+	// hand runs it (State is then what cairn recorded); omitted otherwise.
+	ObservedState string `json:"observed_state,omitempty"`
+	// Ctx is its context health (agent ls --ctx only, with a transcript).
+	Ctx *CtxJSON `json:"ctx,omitempty"`
+}
+
+// CtxJSON is the context health of agent ls --ctx --json: the last input
+// in tokens, the model's window and the percentage (both omitted when
+// unknown), the compactions and the last one's time.
+type CtxJSON struct {
+	Model       string     `json:"model,omitempty"`
+	Tokens      int64      `json:"tokens"`
+	Window      int64      `json:"window,omitempty"`
+	Pct         *int       `json:"pct,omitempty"`
+	Compactions int        `json:"compactions"`
+	LastCompact *time.Time `json:"last_compact,omitempty"`
+}
+
+// CtxJSONOf is c as CtxJSON.
+func CtxJSONOf(c ConvCtx) *CtxJSON {
+	j := &CtxJSON{Model: ui.SafeLine(c.Model), Tokens: c.Tokens, Window: c.Window, Compactions: c.Compactions}
+	if c.Known() {
+		pct := c.Pct
+		j.Pct = &pct
+	}
+	if !c.LastCompact.IsZero() {
+		t := c.LastCompact
+		j.LastCompact = &t
+	}
+	return j
 }
 
 // Conversations is agents ls --json: the records f selects ([] when none).
@@ -162,7 +194,14 @@ type ConvJSON struct {
 // record's copy may be stale. When the workspace cannot be loaded the
 // record's pane is kept.
 func Conversations(e Env, f conv.Filter) ([]ConvJSON, error) {
-	cs, err := AgentStore(e.Dirs, e.Root).List(f)
+	return ConversationsCtx(context.Background(), e, f, false)
+}
+
+// ConversationsCtx is Conversations with the observed state of each
+// conversation that runs untracked and, withCtx, its context health.
+func ConversationsCtx(ctx context.Context, e Env, f conv.Filter, withCtx bool) ([]ConvJSON, error) {
+	st := AgentStore(e.Dirs, e.Root)
+	cs, err := st.List(f)
 	if err != nil {
 		return nil, err
 	}
@@ -175,6 +214,15 @@ func Conversations(e Env, f conv.Filter) ([]ConvJSON, error) {
 		}
 	}
 	titles := ConvTitles(e, cs)
+	states := make(map[string]string, len(cs))
+	for _, c := range cs {
+		states[c.ID] = ConvState(st, c)
+	}
+	observed := ObservedStates(ctx, e, cs, states, titles, time.Now())
+	var ctxs map[string]ConvCtx
+	if withCtx {
+		ctxs = ConvCtxs(e, cs, titles)
+	}
 	rows := make([]ConvJSON, 0, len(cs))
 	for _, c := range cs {
 		// Records are written by hooks and tools: their free text leaves
@@ -187,8 +235,13 @@ func Conversations(e Env, f conv.Filter) ([]ConvJSON, error) {
 			NativeID: ui.SafeLine(c.NativeID), Project: ui.SafeLine(c.Project), Task: c.Task, State: ui.SafeLine(c.State), Tags: tags,
 			Pane: ui.SafeLine(c.Pane), Profile: ui.SafeLine(c.Profile), Risk: c.Risk,
 			Archived: c.ArchivedAt != nil || c.State == conv.StateArchived, ForkedFrom: c.ForkedFrom, CreatedAt: c.CreatedAt, LastActivityAt: c.LastActivityAt, Rev: conv.Rev(c)})
+		r := &rows[len(rows)-1]
 		if ti, ok := titles[c.ID]; ok {
-			rows[len(rows)-1].Title, rows[len(rows)-1].LastActive = ti.Title, &ti.LastActive
+			r.Title, r.LastActive = ti.Title, &ti.LastActive
+		}
+		r.ObservedState = observed[c.ID]
+		if withCtx {
+			r.Ctx = CtxJSONOf(ctxs[c.ID])
 		}
 	}
 	return rows, nil

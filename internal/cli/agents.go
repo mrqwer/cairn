@@ -24,6 +24,7 @@ import (
 	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
 	"github.com/mrqwer/cairn/v3/internal/agents/conv"
 	"github.com/mrqwer/cairn/v3/internal/agents/hooks"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
 	"github.com/mrqwer/cairn/v3/internal/agents/profile"
 	"github.com/mrqwer/cairn/v3/internal/agents/task"
 	"github.com/mrqwer/cairn/v3/internal/execx"
@@ -1285,13 +1286,13 @@ func resumeHere(cmd *cobra.Command, e *agentsEnv, c conv.Conversation, dir strin
 
 func newAgentsLsCmd() *cobra.Command {
 	var f conv.Filter
-	var asJSON, all, ids, open, important bool
+	var asJSON, all, ids, open, important, withCtx bool
 	cmd := &cobra.Command{
 		Use:   "ls",
 		Short: "List conversations, newest first",
 		Example: "  cairn agent ls\n" +
 			"  cairn agent ls --project api --open\n" +
-			"  cairn agent ls --all --ids",
+			"  cairn agent ls --ctx",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			e, err := loadAgents()
@@ -1306,7 +1307,7 @@ func newAgentsLsCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if asJSON {
-				rows, err := view.Conversations(envFor(e.dirs), f)
+				rows, err := view.ConversationsCtx(ctxOf(cmd), envFor(e.dirs), f, withCtx)
 				if err != nil {
 					return err
 				}
@@ -1345,8 +1346,30 @@ func newAgentsLsCmd() *cobra.Command {
 				}
 				return ""
 			}
-			head := fmt.Sprintf("     %s%s %s %s %s %s", idCol("ID"), ui.Pad("NAME", 40), ui.Pad("TOOL", 8),
-				ui.Pad("PROJECT", 14), ui.Pad("STATE", 9), "AGE")
+			env := envFor(e.dirs)
+			states := make(map[string]string, len(shown))
+			for _, c := range shown {
+				states[c.ID] = view.ConvState(e.store, c)
+			}
+			observed := view.ObservedStates(ctxOf(cmd), env, shown, states, titles, time.Now())
+			var ctxs map[string]view.ConvCtx
+			ctxCol := func(_ view.ConvCtx, s string) string { return "" }
+			if withCtx {
+				ctxs = view.ConvCtxs(env, shown, titles)
+				ctxCol = func(x view.ConvCtx, s string) string {
+					if s == "" {
+						s = ui.Pad(x.CtxCell(), 4) + " " + ui.Pad(x.CompactCell(), 3)
+						if styled && x.Tone() == view.ToneCrit {
+							s = st.Red(s)
+						} else if styled && x.Tone() == view.ToneWarn {
+							s = st.Yellow(s)
+						}
+					}
+					return s + " "
+				}
+			}
+			head := fmt.Sprintf("     %s%s %s %s %s %s%s", idCol("ID"), ui.Pad("NAME", 40), ui.Pad("TOOL", 8),
+				ui.Pad("PROJECT", 14), ui.Pad("STATE", 9), ctxCol(view.ConvCtx{}, "CTX  ⟲  "), "AGE")
 			if styled {
 				head = st.Dim(head)
 			}
@@ -1357,6 +1380,9 @@ func newAgentsLsCmd() *cobra.Command {
 				if c.ArchivedAt != nil {
 					state = conv.StateArchived
 				}
+				if o := observed[c.ID]; o != "" {
+					state = "~" + o // observed from a process started by hand
+				}
 				badge := ui.Pad(profile.Badge(c.Risk), 1)
 				if styled && c.Risk {
 					badge = st.Yellow(badge)
@@ -1366,8 +1392,8 @@ func newAgentsLsCmd() *cobra.Command {
 				if t := at(c); !t.IsZero() {
 					age = view.Age(now.Sub(t))
 				}
-				_, _ = fmt.Fprintf(out, "%s %s %s%s %s %s %s %s\n", badge, ui.Pad(conv.MarkGlyph(c), 2), idCol(c.ID), ui.Pad(ui.Truncate(name, 40), 40), ui.Pad(ui.SafeLine(c.Tool), 8),
-					ui.Pad(ui.SafeLine(c.Project), 14), ui.Pad(state, 9), age)
+				_, _ = fmt.Fprintf(out, "%s %s %s%s %s %s %s %s%s\n", badge, ui.Pad(conv.MarkGlyph(c), 2), idCol(c.ID), ui.Pad(ui.Truncate(name, 40), 40), ui.Pad(ui.SafeLine(c.Tool), 8),
+					ui.Pad(ui.SafeLine(c.Project), 14), ui.Pad(state, 9), ctxCol(ctxs[c.ID], ""), age)
 			}
 			return nil
 		},
@@ -1383,6 +1409,7 @@ func newAgentsLsCmd() *cobra.Command {
 	fl.BoolVar(&ids, "ids", false, "show the id column")
 	fl.BoolVar(&open, "open", false, "only conversations marked open")
 	fl.BoolVar(&important, "important", false, "only conversations marked important")
+	fl.BoolVar(&withCtx, "ctx", false, "show context use (CTX: last input / model window) and compactions (⟲)")
 	fl.BoolVar(&asJSON, "json", false, "machine-readable output")
 	return cmd
 }
@@ -1406,11 +1433,13 @@ func (e *agentsEnv) locateTranscript(c conv.Conversation) (string, error) {
 
 func newAgentsShowCmd() *cobra.Command {
 	var tail int
-	var asJSON bool
+	var asJSON, compaction bool
 	cmd := &cobra.Command{
 		Use:   "show <id|name>",
 		Short: "Show the last lines of a conversation's transcript (redacted)",
-		Args:  cobra.ExactArgs(1),
+		Example: "  cairn agent show api-fix\n" +
+			"  cairn agent show api-fix --compaction",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if tail < 1 || tail > view.MaxTailLines {
 				return fmt.Errorf("--tail must be 1..%d", view.MaxTailLines)
@@ -1424,6 +1453,9 @@ func newAgentsShowCmd() *cobra.Command {
 				return err
 			}
 			a, _ := e.adapter(c.Tool)
+			if compaction {
+				return showCompaction(cmd.OutOrStdout(), e, a, c, asJSON)
+			}
 			tj, err := view.TranscriptTail(envFor(e.dirs), a, c, tail)
 			if err != nil {
 				return err
@@ -1442,8 +1474,49 @@ func newAgentsShowCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().IntVar(&tail, "tail", view.DefaultTailLines, "number of lines (1..200)")
+	cmd.Flags().BoolVar(&compaction, "compaction", false, "show the last compaction summary instead (redacted, read-only)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
 	return cmd
+}
+
+// compactionJSON is cairn agent show --compaction --json.
+type compactionJSON struct {
+	ID          string     `json:"id"`
+	Compactions int        `json:"compactions"`
+	LastCompact *time.Time `json:"last_compact,omitempty"`
+	Summary     string     `json:"summary"`
+}
+
+// showCompaction prints the last compaction summary of c's transcript
+// (spec v3 §8.4: the detail shows it read-only), redacted, each line made
+// safe.
+func showCompaction(out io.Writer, e *agentsEnv, a adapter.Adapter, c conv.Conversation, asJSON bool) error {
+	env := envFor(e.dirs)
+	cs := []conv.Conversation{c}
+	x := view.ConvCtxs(env, cs, view.ConvTitles(env, cs))[c.ID]
+	sum, err := index.CtxSummary(x.Path, a.History.Parser, x.SummaryAt, a.History.SecretFields)
+	if err != nil {
+		return fmt.Errorf("reading the transcript of %s: %s", convTitle(c), ui.SafeLine(err.Error()))
+	}
+	var lines []string
+	for _, l := range strings.Split(sum, "\n") {
+		lines = append(lines, ui.SafeLine(l))
+	}
+	sum = strings.TrimSpace(strings.Join(lines, "\n"))
+	if asJSON {
+		j := compactionJSON{ID: c.ID, Compactions: x.Compactions, Summary: sum}
+		if !x.LastCompact.IsZero() {
+			j.LastCompact = &x.LastCompact
+		}
+		return writeJSON(out, j)
+	}
+	if sum == "" {
+		_, _ = fmt.Fprintf(out, "no compaction summary for %s (%d compactions)\n", ui.SafeLine(convTitle(c)), x.Compactions)
+		return nil
+	}
+	_, _ = fmt.Fprintf(out, "compaction %d of %s, %s:\n%s\n", x.Compactions, ui.SafeLine(convTitle(c)),
+		x.LastCompact.Local().Format("2006-01-02 15:04"), sum)
+	return nil
 }
 
 func newAgentsNameCmd() *cobra.Command {

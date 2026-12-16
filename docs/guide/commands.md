@@ -49,7 +49,11 @@ one (agent mark); --open and --important list only those (either, when both are 
 A conversation with neither shows as `<tool> conversation <last 6 of its id>`
 (`claude conversation k3x9za`); that end of the id, or the whole label, names it in
 `agent open`, `name` and the others when no other conversation ends the same way.
---json lists the records in id order.
+A state shown as `~working` or `~idle` is observed: a tool process you started by hand runs
+the conversation (see "Agents started by hand" in the agents guide). --ctx adds CTX (the last
+input as a share of the model's context window, amber from 80 %, red from 95 %) and ⟲n (the
+compactions). --json lists the records in id order, with `observed_state` when observed and,
+with --ctx, a `ctx` object (model, tokens, window, pct, compactions, last_compact).
 
 ## `cairn agent mark`
 
@@ -158,6 +162,9 @@ Prints the last --tail lines (1..200, default 20) of the conversation's transcri
 with its tool's history parser: each message split into lines, each line redacted and
 stripped of terminal control sequences, at most 64 KiB of text (the oldest lines go first).
 A conversation without a transcript prints a note and exits 0. It writes nothing.
+--compaction prints the last compaction summary instead (the text the tool kept when it
+compacted the context), redacted and stripped the same way, with the number of compactions;
+none prints a note. --json gives id, compactions, last_compact and summary.
 
 ## `cairn agent switch`
 

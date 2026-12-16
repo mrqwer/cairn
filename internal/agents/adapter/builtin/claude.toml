@@ -45,6 +45,13 @@ permission_mode = ["acceptEdits", "auto", "bypassPermissions", "default", "dontA
 [env]
 unset = ["ANTHROPIC_API_KEY"]
 
+# Context windows by the model id of the transcript (context health, the
+# CTX column): every Claude model has 200k tokens; one run with the 1M
+# long-context mode is seen by an input over 200k.
+[models."claude-*"]
+context_window = 200000
+max_context_window = 1000000
+
 [history]
 locator = "~/.claude/projects/*/{native_id}.jsonl"
 parser = "claude-jsonl@1"

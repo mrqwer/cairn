@@ -2,6 +2,8 @@
 // loaded, validated and rendered into argv. No tool name appears in engine code.
 package adapter
 
+import "strings"
+
 // Adapter is one tool description (spec §9.1).
 type Adapter struct {
 	Name         string              `toml:"name"`
@@ -60,6 +62,43 @@ type Adapter struct {
 	// pane and answers it (cairn agent approve|deny|send, spec §8.1); a
 	// tool without it has no approvals from cairn.
 	Approval Approval `toml:"approval"`
+	// Models are what cairn knows of the tool's models, by the model id
+	// its transcripts name; a key ending in "*" matches every id it
+	// starts (the longest key wins). Context health (spec §8.4) divides
+	// the last input by the model's window; a model not listed has none.
+	Models map[string]Model `toml:"models"`
+}
+
+// Model is one [models.<id>] table.
+type Model struct {
+	// ContextWindow is the model's context window in tokens.
+	ContextWindow int64 `toml:"context_window"`
+	// MaxContextWindow is a larger window the model may run with (a
+	// long-context mode the transcript does not name): used when the last
+	// input is over ContextWindow. 0: none.
+	MaxContextWindow int64 `toml:"max_context_window"`
+}
+
+// ContextWindow is the context window of model for a conversation whose
+// last input was tokens: the [models] entry's window (its larger one when
+// tokens is over it), else 0 (unknown).
+func (a Adapter) ContextWindow(model string, tokens int64) int64 {
+	m, ok := a.Models[model]
+	if !ok {
+		best := -1
+		for k, v := range a.Models {
+			if p, wild := strings.CutSuffix(k, "*"); wild && strings.HasPrefix(model, p) && len(p) > best {
+				m, best, ok = v, len(p), true
+			}
+		}
+	}
+	if !ok || model == "" {
+		return 0
+	}
+	if tokens > m.ContextWindow && m.MaxContextWindow > m.ContextWindow {
+		return m.MaxContextWindow
+	}
+	return m.ContextWindow
 }
 
 // Approval is the [approval] table. Keys are tmux key names. There is no

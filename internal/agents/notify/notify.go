@@ -40,6 +40,9 @@ type Config struct {
 	// URL is notify.url: each notification is also pushed there ("" none),
 	// whether or not the desktop ones are enabled.
 	URL string
+	// Context is notify.context: one notification when a conversation's
+	// context use crosses CtxPct (DecideCtx).
+	Context bool
 }
 
 // Entry is what the ledger knows of one conversation.
@@ -47,6 +50,8 @@ type Entry struct {
 	State      string    `json:"state"`
 	Notified   string    `json:"notified,omitempty"`
 	NotifiedAt time.Time `json:"notified_at,omitzero"`
+	// CtxHigh: the context use was at CtxPct or more at the last look.
+	CtxHigh bool `json:"ctx_high,omitempty"`
 }
 
 // Ledger is the watcher's memory, kept across restarts.
@@ -57,6 +62,9 @@ type Ledger struct {
 	Seen   map[string]Entry `json:"seen"`
 	// Sent are the times of recent notifications (the global cap).
 	Sent []time.Time `json:"sent,omitempty"`
+	// CtxSeeded is false until the first DecideCtx, which only records
+	// the context uses.
+	CtxSeeded bool `json:"ctx_seeded,omitempty"`
 }
 
 // Notice is one notification to send.
@@ -135,6 +143,48 @@ func Decide(l *Ledger, convs []conv.Conversation, state func(conv.Conversation) 
 	return out, suppressed
 }
 
+// StateContext is the state word of a context notification.
+const StateContext = "context"
+
+// CtxPct is the context use (percent) whose crossing notifies.
+const CtxPct = 90
+
+// DecideCtx returns a notification for each conversation of pct (its
+// context use in percent, known ones only) that crossed CtxPct since the
+// last look, and updates the ledger: once per crossing (a compaction that
+// brings it under CtxPct lets the next crossing notify again), within
+// the MaxPerMinute cap shared with Decide. The first call only records.
+// Run it after Decide, which forgets conversations no longer listed.
+func DecideCtx(l *Ledger, convs []conv.Conversation, pct map[string]int, cfg Config, now time.Time) (out []Notice, suppressed int) {
+	if l.Seen == nil {
+		l.Seen = map[string]Entry{}
+	}
+	first := !l.CtxSeeded
+	l.CtxSeeded = true
+	for _, c := range convs {
+		p, ok := pct[c.ID]
+		if !ok {
+			continue
+		}
+		e := l.Seen[c.ID]
+		high := p >= CtxPct
+		crossed := high && !e.CtxHigh
+		e.CtxHigh = high
+		l.Seen[c.ID] = e
+		if first || !crossed || !cfg.Enabled || !cfg.Context {
+			continue
+		}
+		if cfg.MaxPerMinute > 0 && len(l.Sent) >= cfg.MaxPerMinute {
+			suppressed++
+			continue
+		}
+		l.Sent = append(l.Sent, now)
+		out = append(out, Notice{ID: c.ID, Name: c.Name, Project: c.Project, State: StateContext,
+			Reason: fmt.Sprintf("context %d%% used: compact it, or cairn agent fork %s", p, c.ID)})
+	}
+	return out, suppressed
+}
+
 // markup escapes the characters notification servers read as markup.
 var markup = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
@@ -162,7 +212,8 @@ func message(n Notice, esc func(string, int) string) (summary, text string) {
 	if name == "" {
 		name = n.ID
 	}
-	verb := map[string]string{conv.StateWaiting: "is waiting for you", conv.StateDone: "finished", conv.StateFailed: "failed"}[n.State]
+	verb := map[string]string{conv.StateWaiting: "is waiting for you", conv.StateDone: "finished", conv.StateFailed: "failed",
+		StateContext: "is running out of context"}[n.State]
 	if verb == "" {
 		verb = n.State
 	}

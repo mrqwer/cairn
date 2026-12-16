@@ -142,6 +142,9 @@ type Push struct {
 	// labels only (conversation name, project, state), never transcript
 	// text or a command.
 	URL string `toml:"url"`
+	// Context sends one notification when a conversation's context use
+	// crosses 90 % (spec v3 §8.4), through the same channels.
+	Context bool `toml:"context"`
 }
 
 // Host holds settings for the host module.

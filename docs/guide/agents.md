@@ -156,6 +156,62 @@ signal in the middle of a turn changes nothing) and `activity` (only the time mo
 never report `working` (codex reports only finished turns), new output in the pane moves it from `idle`
 back to `working`.
 
+### Agents started by hand (observed, no install)
+
+Without installing anything, cairn also notices a claude, codex or agy you started yourself in a
+terminal. Every list that shows conversations (`cairn agent ls`, the TUI, the web) scans the tools'
+running processes of your user (`/proc` on Linux; `ps` and `lsof` on macOS) and matches each to one
+conversation:
+
+1. the conversation cairn started it for (`CAIRN_CONVERSATION` in its environment, Linux only);
+2. else the conversation whose tool id is one of its arguments (`claude --resume <id>`);
+3. else the conversation of that tool in the process's directory that was most recently active
+   since the process started. A brand-new conversation that is not imported yet matches nothing:
+   an old one in the same directory is never claimed for it.
+
+A matched conversation that cairn does not track (its record says stopped, done or failed) gets an
+*observed* state: `working` when its transcript was written in the last minute, else `idle`. It is
+a heuristic: it is never written to the record, shown with a lighter glyph (`◔` working, muted), as
+`~working` / `~idle` in `cairn agent ls` and as `observed_state` in `cairn agent ls --json` (whose
+`state` stays the recorded one), and it is never approvable or answerable: no hook told cairn about a
+prompt. An observed idle conversation shows in Home's Needs you as a finished turn while unread.
+For exact states (waiting, permission prompts), install the hooks above.
+
+## Context health
+
+How full each conversation's context window is, read from the tail of its transcript:
+
+```sh
+cairn agent ls --ctx                     # CTX and ⟲ columns
+cairn agent ls --ctx --json              # "ctx": {model, tokens, window, pct, compactions, last_compact}
+cairn agent show api-fix --compaction    # the last compaction summary, redacted, read-only
+cairn settings notify.context true       # one notification when a conversation crosses 90 %
+```
+
+- **CTX** is the last turn's input divided by the model's context window: claude `input_tokens +
+  cache_read_input_tokens + cache_creation_input_tokens`, codex `last_token_usage.input_tokens`.
+  Blank when either is unknown, and right after a compaction until the next turn. Subagent
+  (sidechain) turns do not count. Amber from 80 %, red from 95 % (TUI, web, `ls --ctx` on a
+  terminal).
+- **⟲n** counts the compactions (claude `compact_boundary`, or the summary alone in older
+  transcripts; codex `compacted`); `--json` gives the last one's time.
+- **Windows** come from the adapter: `[models."<id>"] context_window = …` in
+  `tools/<tool>.toml`, by the model id the transcript names; a key ending in `*` is a prefix (the
+  longest wins). The built-in claude table has `[models."claude-*"]` 200 000 tokens with
+  `max_context_window = 1000000`: a conversation whose input is over 200k runs in the 1M mode and
+  is measured against 1M. codex transcripts report their own window (`model_context_window`), used
+  when the adapter lists none. agy has no window: blank.
+- The TUI's Conversations (triage) screen and Home's Working rows show it (`ctx 73% ⟲2`); the
+  web gets the same data in `/ui/state` (`ctx`, `ctxTone`, `compactions`).
+- Transcripts are read incrementally: each look reads only what was appended (an unchanged file is
+  not opened), and only lines that can matter are decoded. The cache is
+  `~/.cache/cairn/agents/ctx.json`; delete it any time.
+- With `notify.context = true` (default off), `cairn agent watch` sends one notification per
+  conversation when its context use crosses 90 %, through the desktop and `notify.url` like the
+  others (same per-minute cap); it says to compact or `cairn agent fork <id>`. It checks every 15 s,
+  only conversations active in the last hour. A compaction that brings it back under 90 % lets the
+  next crossing notify again; the first check after the watcher starts only records.
+
 ## Approvals
 
 When a conversation waits on a permission prompt you can answer it without opening the pane:
@@ -286,6 +342,9 @@ never calls tmux or a tool. The notification names the conversation, its project
 enabled = true
 min_interval = "30s"
 max_per_minute = 6
+
+[notify]
+context = false   # true: one notification when a conversation's context crosses 90 % (Context health)
 ```
 
 To run it in the background, install the opt-in user unit:

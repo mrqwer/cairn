@@ -199,11 +199,12 @@ const (
 
 // AnswerActions are the answers a Needs you row offers: y approve once
 // and ! deny for a permission prompt, R reply for a conversation in its
-// pane waiting for input or done with its turn. Approve and deny first
+// pane waiting for input or done with its turn (none for an observed
+// state: no hook reported it). Approve and deny first
 // read the prompt (Preview: the CLI shows it, checked, with the token
 // that answers exactly it); the run is the command it printed.
 func AnswerActions(c HomeConv) []Action {
-	if !c.Bound {
+	if !c.Bound || c.Observed { // an observed state is a guess: nothing to answer
 		return nil
 	}
 	switch {

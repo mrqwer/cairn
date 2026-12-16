@@ -153,6 +153,13 @@ func TestValidateErrors(t *testing.T) {
 		{"unknown placeholder in profile flag", func(a *adapter.Adapter) {
 			a.ProfileFlags = map[string][]string{"model": {"{nope}"}}
 		}, `profile_flags.model: unknown placeholder {nope} in "{nope}"`},
+		{"model window zero", func(a *adapter.Adapter) { a.Models = map[string]adapter.Model{"m": {}} },
+			"models.m.context_window: must be > 0"},
+		{"model max under window", func(a *adapter.Adapter) {
+			a.Models = map[string]adapter.Model{"m": {ContextWindow: 10, MaxContextWindow: 5}}
+		}, "models.m.max_context_window: must be over context_window (or unset)"},
+		{"model inner star", func(a *adapter.Adapter) { a.Models = map[string]adapter.Model{"a*b": {ContextWindow: 1}} },
+			`models: "a*b": a model id, or a prefix ending in one *`},
 		{"discovery missing", func(a *adapter.Adapter) { a.Capabilities.Discovery = "" },
 			"capabilities.discovery: required when neither preassign_id nor name_at_start is set"},
 		{"discovery bad enum", func(a *adapter.Adapter) { a.Capabilities.Discovery = "magic" },
@@ -392,6 +399,31 @@ func TestValidateAddDir(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("add_dir %q must be refused", bad)
+		}
+	}
+}
+
+func TestContextWindow(t *testing.T) {
+	c := loadBuiltins(t)["claude"]
+	for _, tc := range []struct {
+		model  string
+		tokens int64
+		want   int64
+	}{
+		{"claude-opus-4-5", 100000, 200000},
+		{"claude-opus-4-5", 200000, 200000},
+		{"claude-opus-4-5", 200001, 1000000}, // the 1M mode, seen by its input
+		{"gpt-5", 1, 0},
+		{"", 1, 0},
+	} {
+		if got := c.ContextWindow(tc.model, tc.tokens); got != tc.want {
+			t.Errorf("%s %d: %d, want %d", tc.model, tc.tokens, got, tc.want)
+		}
+	}
+	a := adapter.Adapter{Models: map[string]adapter.Model{"g*": {ContextWindow: 1}, "gpt-*": {ContextWindow: 2}, "gpt-5": {ContextWindow: 3}}}
+	for m, want := range map[string]int64{"gpt-5": 3, "gpt-4": 2, "gx": 1, "x": 0} {
+		if got := a.ContextWindow(m, 0); got != want {
+			t.Errorf("%s: %d, want %d", m, got, want)
 		}
 	}
 }
