@@ -1,0 +1,27 @@
+# A side project's web app; a second directory holds its design files.
+id = "web"
+name = "web"
+root = "~/projects/web"
+dirs = ["~/projects/web-design"]
+note = "~/notes/projects/web.md"
+tags = ["ts"]
+
+[[windows]]
+key = "code"
+name = "code"
+
+  [[windows.panes]]
+  role = "editor"
+  run = ["nvim"]
+
+[[windows]]
+key = "dev"
+name = "dev"
+
+  [[windows.panes]]
+  role = "service"
+  run = ["npm", "run", "dev"]
+
+[[windows]]
+key = "agents"
+name = "agents"

@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/proc"
+	"github.com/mrqwer/cairn/v3/internal/proc"
 )
 
 // TestGroupTreePS: without /proc the handoff child's group members are

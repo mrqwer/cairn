@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/view"
 )
 
 // TestAppHarness: GET /ui/harness runs the real read-only commands in the

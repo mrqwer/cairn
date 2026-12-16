@@ -5,9 +5,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/agents/index"
-	"github.com/mrqwer/cairn/internal/ui"
-	"github.com/mrqwer/cairn/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 )
 
 // projectScalars are the TOML keys of the project file schema whose value

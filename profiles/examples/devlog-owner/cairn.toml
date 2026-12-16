@@ -1,0 +1,62 @@
+# devlog-owner: a power user's whole setup. A markdown notes vault with one note per
+# project, two claude accounts, a laptop and a VPS, the config hub for claude and
+# codex, worktree tasks and the laptop module. Every layer cairn has is used once:
+#
+#   cairn.toml                  this file: applies on every machine
+#   profiles/<machine>.toml     one machine (laptop, vps); wins over this file
+#   profiles/<machine>/hub/     hub items for that machine only
+#   projects/<id>.toml          a project: windows, its note, its account, its preset
+#   agents/profiles.toml        named presets (model, effort, permissions)
+#   hub/hub.toml                instructions, skills and MCP servers for every tool
+#   hub/projects/<id>.toml      hub items for one project only
+#
+# Which value won and from which file: cairn config explain <key>.
+# The machine is picked here; on the VPS run with CAIRN_PROFILE=vps.
+profile = "laptop"
+
+# Set, not detected, so a fresh machine shows the same surface at once.
+# host is on in profiles/laptop.toml only; servers and nvim stay off.
+# `cairn doctor --all` prints each module and why it is on. Until v3.2 the notes module
+# reads `note = …` paths and knows one vault layout (its doctor check says "DevLog registry");
+# `[notes] kind = "markdown"` for any vault arrives with v3.2.
+[modules]
+notes = true
+hub = true
+knowledge = true
+host = false
+nvim = false
+servers = false
+
+[tmux]
+socket = "default"          # one long-lived tmux server for everything
+
+[sync]
+tmux_hooks = true           # tmux renames and new windows reach cairn at once
+adopt_tmux_renames = false  # a hand rename shows as drift; K adopts it
+
+[agents]
+max_running = 3
+
+[agents.account]
+claude = "main"             # projects/api.toml shows how to move its work to a "work" account
+codex = "main"
+
+[tasks]
+default_isolation = "ask"
+branch_prefix = "task"
+worktree_root = "~/worktrees"
+pr_tool = "gh"
+
+[knowledge]
+root = "~/notes/knowledge"  # finish records land in the vault, next to the notes
+ignore = ["templates/**", "attachments/**"]
+
+[confighub]
+tools = ["claude", "codex"]
+follow_roots = ["~/dotfiles"] # ~/.claude may be a link into a dotfiles repo
+
+[ui.web]
+theme = "auto"
+
+# Phone push for "needs you": keep the topic secret, so set it per machine
+# with `cairn settings notify.url https://ntfy.sh/<your-topic>`, not here.

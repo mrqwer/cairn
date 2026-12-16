@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/v3/internal/confighub"
 )
 
 const cliHookHub = `version = 1

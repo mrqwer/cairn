@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/proc"
+	"github.com/mrqwer/cairn/v3/internal/proc"
 )
 
 // TestParentOf reads /proc on Linux and ps elsewhere; both give this

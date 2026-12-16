@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/agents/index"
-	"github.com/mrqwer/cairn/internal/agents/index/internal/redactv5"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/agents/index/internal/redactv5"
 )
 
 // newlyMasked is the lines of text that the current rules change and v5

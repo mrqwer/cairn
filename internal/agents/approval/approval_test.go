@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/adapter"
-	"github.com/mrqwer/cairn/internal/agents/approval"
-	"github.com/mrqwer/cairn/internal/agents/index"
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v3/internal/agents/approval"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 func builtin(t *testing.T, name string) adapter.Approval {

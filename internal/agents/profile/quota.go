@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/mrqwer/cairn/internal/agents/adapter"
-	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
 )
 
 // Quota statuses.

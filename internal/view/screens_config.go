@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/confighub"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/confighub"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // HubTone is the tone of a confighub state word (spec §5.5): in-sync ok,

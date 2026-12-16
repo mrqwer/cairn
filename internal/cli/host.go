@@ -16,17 +16,17 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/internal/config"
-	"github.com/mrqwer/cairn/internal/detect"
-	"github.com/mrqwer/cairn/internal/doctor"
-	"github.com/mrqwer/cairn/internal/execx"
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/host"
-	"github.com/mrqwer/cairn/internal/inventory"
-	"github.com/mrqwer/cairn/internal/plan"
-	"github.com/mrqwer/cairn/internal/ui"
-	"github.com/mrqwer/cairn/internal/view"
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/config"
+	"github.com/mrqwer/cairn/v3/internal/detect"
+	"github.com/mrqwer/cairn/v3/internal/doctor"
+	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/host"
+	"github.com/mrqwer/cairn/v3/internal/inventory"
+	"github.com/mrqwer/cairn/v3/internal/plan"
+	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 // hostDesired returns the user-level actions of the apply plan (a seam for

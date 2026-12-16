@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	agentsdoctor "github.com/mrqwer/cairn/internal/agents/doctor"
+	agentsdoctor "github.com/mrqwer/cairn/v3/internal/agents/doctor"
 	"github.com/pelletier/go-toml/v2"
 )
 

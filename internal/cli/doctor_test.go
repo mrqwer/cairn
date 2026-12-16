@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/doctor"
-	"github.com/mrqwer/cairn/internal/tmux"
+	"github.com/mrqwer/cairn/v3/internal/doctor"
+	"github.com/mrqwer/cairn/v3/internal/tmux"
 )
 
 type stubCheck struct{ r doctor.Result }

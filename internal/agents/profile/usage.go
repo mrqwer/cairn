@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/conv"
-	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/execx"
 )
 
 // Usage sources.

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/config"
-	"github.com/mrqwer/cairn/internal/doctor"
-	"github.com/mrqwer/cairn/internal/events"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/config"
+	"github.com/mrqwer/cairn/v3/internal/doctor"
+	"github.com/mrqwer/cairn/v3/internal/events"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // Doctor row ids; each target has its own row, IDTargetPrefix + name, in

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/doctor"
-	"github.com/mrqwer/cairn/internal/events"
+	"github.com/mrqwer/cairn/v3/internal/doctor"
+	"github.com/mrqwer/cairn/v3/internal/events"
 )
 
 func rows(t *testing.T, cs []doctor.Check) map[string]doctor.Result {

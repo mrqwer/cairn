@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/agents/conv"
-	"github.com/mrqwer/cairn/internal/agents/index"
-	"github.com/mrqwer/cairn/internal/view"
-	"github.com/mrqwer/cairn/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 )
 
 // legacyNames reads the old session registry (~/.local/share/ai-sessions.tsv):

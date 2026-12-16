@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
 )
 
 // Event kinds.

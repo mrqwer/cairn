@@ -5,14 +5,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/conv"
-	"github.com/mrqwer/cairn/internal/agents/task"
-	"github.com/mrqwer/cairn/internal/confighub"
-	"github.com/mrqwer/cairn/internal/reconcile"
-	"github.com/mrqwer/cairn/internal/tmux"
-	"github.com/mrqwer/cairn/internal/view"
-	"github.com/mrqwer/cairn/internal/view/viewtest"
-	"github.com/mrqwer/cairn/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/agents/task"
+	"github.com/mrqwer/cairn/v3/internal/confighub"
+	"github.com/mrqwer/cairn/v3/internal/reconcile"
+	"github.com/mrqwer/cairn/v3/internal/tmux"
+	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 )
 
 var now0 = time.Date(2026, 12, 9, 12, 4, 31, 0, time.UTC)

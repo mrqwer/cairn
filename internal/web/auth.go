@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/view"
 )
 
 // csrfField is the form field every write carries: CSRF(token).

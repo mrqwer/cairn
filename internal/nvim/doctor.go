@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/doctor"
-	"github.com/mrqwer/cairn/internal/ui"
-	"github.com/mrqwer/cairn/internal/view"
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/doctor"
+	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 // ID and title of the doctor row.

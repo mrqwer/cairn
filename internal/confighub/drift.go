@@ -12,10 +12,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/confighub/mdblock"
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/history"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/confighub/mdblock"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/history"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // maxImportDepth bounds how deep Claude @path imports are followed when

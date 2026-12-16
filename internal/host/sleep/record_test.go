@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/doctor"
-	"github.com/mrqwer/cairn/internal/events"
-	"github.com/mrqwer/cairn/internal/execx"
-	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/doctor"
+	"github.com/mrqwer/cairn/v3/internal/events"
+	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
 )
 
 var t0 = time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)

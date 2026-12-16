@@ -4,8 +4,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/agents/testtool"
-	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v3/internal/confighub"
 )
 
 // TestMain lets the test binary act as a fake native tool (testtool) and

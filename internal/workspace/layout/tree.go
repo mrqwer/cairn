@@ -6,7 +6,7 @@ package layout
 import (
 	"fmt"
 
-	"github.com/mrqwer/cairn/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 )
 
 // Node is a binary split tree. A leaf has Split == "" and Leaf is the 1-based

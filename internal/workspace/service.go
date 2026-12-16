@@ -7,10 +7,10 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/execx"
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/inventory"
-	"github.com/mrqwer/cairn/internal/plan"
+	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/inventory"
+	"github.com/mrqwer/cairn/v3/internal/plan"
 )
 
 // Service policy and unit names. The base session keeps the tmux server

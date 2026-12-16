@@ -9,8 +9,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/inventory"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/inventory"
 )
 
 // Kind is the type of change an action makes.

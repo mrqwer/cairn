@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/plan"
-	"github.com/mrqwer/cairn/internal/view"
-	"github.com/mrqwer/cairn/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v3/internal/plan"
+	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
 )
 
 func hostFixture() view.HostPlanJSON {

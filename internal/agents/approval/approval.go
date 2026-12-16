@@ -19,8 +19,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/mrqwer/cairn/internal/agents/adapter"
-	"github.com/mrqwer/cairn/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
 )
 
 // CaptureStart is the first line read: 40 lines of scrollback above the

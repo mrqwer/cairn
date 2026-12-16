@@ -3,9 +3,9 @@ package tui_test
 import (
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/modules"
-	"github.com/mrqwer/cairn/internal/ui/term"
-	"github.com/mrqwer/cairn/internal/ui/tui"
+	"github.com/mrqwer/cairn/v3/internal/modules"
+	"github.com/mrqwer/cairn/v3/internal/ui/term"
+	"github.com/mrqwer/cairn/v3/internal/ui/tui"
 )
 
 // TestPaletteHidesModulesThatAreOff: with no module on, the palette offers

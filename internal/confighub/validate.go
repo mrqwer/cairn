@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/knowledge"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/knowledge"
 	"github.com/pelletier/go-toml/v2/unstable"
 )
 

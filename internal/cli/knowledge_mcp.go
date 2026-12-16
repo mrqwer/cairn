@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/internal/knowledge/mcp"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/knowledge/mcp"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // newKnowledgeMCPCmd is `cairn knowledge mcp`: the read-only MCP server

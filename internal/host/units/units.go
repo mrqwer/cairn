@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/inventory"
-	"github.com/mrqwer/cairn/internal/plan"
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/inventory"
+	"github.com/mrqwer/cairn/v3/internal/plan"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 // Calendar returns the OnCalendar expression for a job interval: whole

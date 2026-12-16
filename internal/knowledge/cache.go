@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
 	"golang.org/x/sys/unix"
 )
 

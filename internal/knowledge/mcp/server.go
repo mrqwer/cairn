@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/mrqwer/cairn/internal/knowledge"
+	"github.com/mrqwer/cairn/v3/internal/knowledge"
 )
 
 const (

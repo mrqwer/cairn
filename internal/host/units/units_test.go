@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/host/units"
-	"github.com/mrqwer/cairn/internal/inventory"
-	"github.com/mrqwer/cairn/internal/plan"
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/host/units"
+	"github.com/mrqwer/cairn/v3/internal/inventory"
+	"github.com/mrqwer/cairn/v3/internal/plan"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 func TestCalendar(t *testing.T) {

@@ -9,13 +9,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/internal/agents"
-	"github.com/mrqwer/cairn/internal/agents/adapter"
-	"github.com/mrqwer/cairn/internal/agents/approval"
-	"github.com/mrqwer/cairn/internal/agents/conv"
-	"github.com/mrqwer/cairn/internal/tmux"
-	"github.com/mrqwer/cairn/internal/view"
-	"github.com/mrqwer/cairn/internal/view/run"
+	"github.com/mrqwer/cairn/v3/internal/agents"
+	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v3/internal/agents/approval"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/tmux"
+	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/view/run"
 )
 
 // exitChanged is the exit status of an approve, deny or send refused

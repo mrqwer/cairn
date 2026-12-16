@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/agents/task"
+	"github.com/mrqwer/cairn/v3/internal/agents/task"
 )
 
 type whichOut struct {

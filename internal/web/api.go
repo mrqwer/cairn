@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/reconcile"
-	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/reconcile"
+	"github.com/mrqwer/cairn/v3/internal/view"
 )
 
 // The read API of spec §8.4: GET /api/v1/{name} writes exactly the bytes

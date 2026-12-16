@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/capture"
-	"github.com/mrqwer/cairn/internal/reconcile"
-	"github.com/mrqwer/cairn/internal/tmux"
-	"github.com/mrqwer/cairn/internal/workspace"
-	"github.com/mrqwer/cairn/internal/workspace/layout"
+	"github.com/mrqwer/cairn/v3/internal/capture"
+	"github.com/mrqwer/cairn/v3/internal/reconcile"
+	"github.com/mrqwer/cairn/v3/internal/tmux"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/workspace/layout"
 )
 
 // fakeDriver is a tmux server model: Snapshot returns a deep copy, set and

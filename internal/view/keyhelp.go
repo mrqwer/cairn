@@ -1,6 +1,6 @@
 package view
 
-import "github.com/mrqwer/cairn/internal/ui"
+import "github.com/mrqwer/cairn/v3/internal/ui"
 
 // The terminal UI's own wording: key labels, the help screen, the footer
 // and the frame's fixed sentences. Like every other sentence they live

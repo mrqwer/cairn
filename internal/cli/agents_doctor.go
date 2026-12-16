@@ -11,10 +11,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/internal/agents/account"
-	agentsdoctor "github.com/mrqwer/cairn/internal/agents/doctor"
-	"github.com/mrqwer/cairn/internal/doctor"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/agents/account"
+	agentsdoctor "github.com/mrqwer/cairn/v3/internal/agents/doctor"
+	"github.com/mrqwer/cairn/v3/internal/doctor"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // agentLookPath finds a tool's binary for `agents doctor` (a seam for tests).

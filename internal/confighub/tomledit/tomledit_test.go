@@ -16,7 +16,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
 
-	"github.com/mrqwer/cairn/internal/confighub/tomledit"
+	"github.com/mrqwer/cairn/v3/internal/confighub/tomledit"
 )
 
 func fixture(t testing.TB, name string) string {

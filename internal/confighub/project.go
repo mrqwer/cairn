@@ -16,9 +16,9 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/mrqwer/cairn/internal/agents/task"
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/agents/task"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // Projects (spec 6, 12, 14): project override layers, repo proposals,

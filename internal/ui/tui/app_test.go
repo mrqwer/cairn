@@ -16,15 +16,15 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/mrqwer/cairn/internal/agents/conv"
-	"github.com/mrqwer/cairn/internal/events"
-	"github.com/mrqwer/cairn/internal/modules"
-	"github.com/mrqwer/cairn/internal/tmux"
-	"github.com/mrqwer/cairn/internal/ui/term"
-	"github.com/mrqwer/cairn/internal/ui/tui"
-	"github.com/mrqwer/cairn/internal/view"
-	"github.com/mrqwer/cairn/internal/view/viewtest"
-	"github.com/mrqwer/cairn/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/events"
+	"github.com/mrqwer/cairn/v3/internal/modules"
+	"github.com/mrqwer/cairn/v3/internal/tmux"
+	"github.com/mrqwer/cairn/v3/internal/ui/term"
+	"github.com/mrqwer/cairn/v3/internal/ui/tui"
+	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 )
 
 // openPTY opens a private pty pair (80×24) through /dev/ptmx, skipping the

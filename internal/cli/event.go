@@ -11,11 +11,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/internal/agents"
-	"github.com/mrqwer/cairn/internal/agents/adapter"
-	"github.com/mrqwer/cairn/internal/agents/conv"
-	"github.com/mrqwer/cairn/internal/agents/hooks"
-	"github.com/mrqwer/cairn/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/agents"
+	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/agents/hooks"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
 )
 
 // Bounds of one cairn event run: a hook must never stall its tool.

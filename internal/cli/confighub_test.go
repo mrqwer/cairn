@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
 )
 
 // hubTestEnv is an isolated HOME/XDG with the tool directories and a fake

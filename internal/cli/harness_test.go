@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/harness"
+	"github.com/mrqwer/cairn/v3/internal/harness"
 )
 
 func TestConfigLsAndMemory(t *testing.T) {

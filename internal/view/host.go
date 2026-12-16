@@ -1,9 +1,9 @@
 package view
 
 import (
-	"github.com/mrqwer/cairn/internal/agents/index"
-	"github.com/mrqwer/cairn/internal/plan"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/plan"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // HostPlanJSON is the output of host plan --json: the sleep settings, the

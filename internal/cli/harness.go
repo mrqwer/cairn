@@ -10,9 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/internal/agents/account"
-	"github.com/mrqwer/cairn/internal/harness"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/agents/account"
+	"github.com/mrqwer/cairn/v3/internal/harness"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // harnessSources are the inventory's columns: each tool's own directory

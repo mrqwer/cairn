@@ -14,8 +14,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/mrqwer/cairn/internal/history"
-	"github.com/mrqwer/cairn/internal/tmux"
+	"github.com/mrqwer/cairn/v3/internal/history"
+	"github.com/mrqwer/cairn/v3/internal/tmux"
 )
 
 // TestExplain: every environment failure reads as one line ending in a fix

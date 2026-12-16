@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/proc"
+	"github.com/mrqwer/cairn/v3/internal/proc"
 )
 
 // TestScanRunningPS: without /proc (macOS) the running-tool scan reads

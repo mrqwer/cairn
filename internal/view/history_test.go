@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/history"
+	"github.com/mrqwer/cairn/v3/internal/history"
 )
 
 func TestOriginOnlyTUIWebOrTmux(t *testing.T) {

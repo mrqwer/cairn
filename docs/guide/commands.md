@@ -541,7 +541,7 @@ cairn system demo --no-attach          # build and leave it running; it prints:
 cairn system demo --clean <dir>        # stop and remove (refused for a directory it did not make)
 ```
 
-`docs/demo.tape` records the README GIF from it with vhs; the README screenshots come from
+`vhs docs/demo.tape` records the README GIF from it (`docs/img/demo-terminal.gif`); the README screenshots come from
 `CAIRN_DEMO_SHOTS=<dir> go test -tags e2e -run TestDemoShots ./internal/e2e/`.
 
 ## `cairn system event`

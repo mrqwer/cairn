@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/tmux"
+	"github.com/mrqwer/cairn/v3/internal/tmux"
 )
 
 var _ wsDriver = tmux.Client{}

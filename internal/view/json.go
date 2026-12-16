@@ -1,9 +1,9 @@
 package view
 
 import (
-	"github.com/mrqwer/cairn/internal/reconcile"
-	"github.com/mrqwer/cairn/internal/tmux"
-	"github.com/mrqwer/cairn/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/reconcile"
+	"github.com/mrqwer/cairn/v3/internal/tmux"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 	"strings"
 )
 

@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/agents/index"
-	"github.com/mrqwer/cairn/internal/knowledge"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/knowledge"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // KnowledgePage is how many notes one page of the Knowledge list shows.

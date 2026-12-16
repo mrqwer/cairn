@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
 )
 
 // Confighub e2e: the real binary in a temp HOME/XDG with a PATH holding only

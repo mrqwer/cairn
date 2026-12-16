@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/v3/internal/confighub"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/golden from the current rendering")

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/execx"
 )
 
 func TestClaudeService(t *testing.T) {

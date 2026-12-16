@@ -3,7 +3,7 @@ package modules
 import (
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 var dirs = xdg.Dirs{Home: "/h", Config: "/h/.config/cairn", State: "/h/.local/state/cairn", Data: "/h/.local/share/cairn"}

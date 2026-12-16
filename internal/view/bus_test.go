@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/events"
+	"github.com/mrqwer/cairn/v3/internal/events"
 )
 
 func TestBusScreens(t *testing.T) {

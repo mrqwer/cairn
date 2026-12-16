@@ -13,7 +13,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 	"github.com/pelletier/go-toml/v2"
 )
 

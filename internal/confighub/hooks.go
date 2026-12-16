@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/mrqwer/cairn/internal/confighub/jsonedit"
-	"github.com/mrqwer/cairn/internal/inventory"
+	"github.com/mrqwer/cairn/v3/internal/confighub/jsonedit"
+	"github.com/mrqwer/cairn/v3/internal/inventory"
 )
 
 // hookKeyRe matches a Claude hook's inventory key hooks.<Event>[<id>]

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/tmux"
-	"github.com/mrqwer/cairn/internal/workspace"
-	"github.com/mrqwer/cairn/internal/workspace/layout"
+	"github.com/mrqwer/cairn/v3/internal/tmux"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/workspace/layout"
 )
 
 var socketSeq atomic.Int64

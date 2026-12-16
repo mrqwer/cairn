@@ -4,13 +4,13 @@ import (
 	"context"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/agents/task"
+	"github.com/mrqwer/cairn/v3/internal/agents/task"
 )
 
 const goodRecord = "Goal: fix the login redirect.\nChanged: internal/auth/login.go.\nVerify: go test ./internal/auth\nLinks: branch task/fix-login\n"

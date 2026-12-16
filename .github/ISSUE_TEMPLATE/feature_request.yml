@@ -1,0 +1,21 @@
+name: Feature request
+description: Something cairn should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today? Concrete beats general.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like
+      description: The command, key or screen you imagine. cairn keeps its daily surface small, so say how often you would use it.
+  - type: textarea
+    id: now
+    attributes:
+      label: What you do instead now
+      description: A script, another tool, a tmux binding?

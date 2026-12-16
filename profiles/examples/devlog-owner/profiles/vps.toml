@@ -1,0 +1,10 @@
+# The VPS: headless, more agents at once, cairn's own tmux server, a fixed web
+# port to tunnel to (ssh -L 7777:localhost:7777 vps, then cairn web there).
+[tmux]
+socket = "cairn"
+
+[agents]
+max_running = 6
+
+[ui.web]
+port = 7777

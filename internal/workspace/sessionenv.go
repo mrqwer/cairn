@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/execx"
 )
 
 // SessionEnvVars are the graphical session variables a tmux server started

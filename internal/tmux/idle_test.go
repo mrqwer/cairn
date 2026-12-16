@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/proc"
+	"github.com/mrqwer/cairn/v3/internal/proc"
 )
 
 func fakeProc(t *testing.T, files map[string]string) {

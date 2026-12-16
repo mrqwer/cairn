@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/keychain"
+	"github.com/mrqwer/cairn/v3/internal/keychain"
 )
 
 // No test reads a real Keychain (the macOS CI runner has one).

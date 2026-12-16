@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
 )
 
 // hooksHome is a temp HOME with a claude settings.json of the user's, a

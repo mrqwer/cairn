@@ -1,0 +1,16 @@
+# A study project, paused until needed: cairn up skips it,
+# cairn project resume ml brings it back.
+id = "ml"
+name = "ml"
+root = "~/projects/ml"
+status = "paused"
+note = "~/notes/projects/ml.md"
+tags = ["python", "study"]
+
+[[windows]]
+key = "lab"
+name = "lab"
+
+  [[windows.panes]]
+  role = "service"
+  run = ["jupyter", "lab", "--no-browser"]

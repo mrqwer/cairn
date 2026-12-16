@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/internal/cli"
+	"github.com/mrqwer/cairn/v3/internal/cli"
 )
 
 func main() {

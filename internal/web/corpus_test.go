@@ -12,9 +12,9 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/mrqwer/cairn/internal/view"
-	"github.com/mrqwer/cairn/internal/view/run"
-	"github.com/mrqwer/cairn/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/view/run"
+	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
 )
 
 var hrefRE = regexp.MustCompile(`\shref="([^"]*)"`)

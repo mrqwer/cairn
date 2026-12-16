@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/history"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/history"
 )
 
 const cfgPath = "/home/u/.config/cairn/projects/demo.toml"

@@ -3,7 +3,7 @@ package task
 import (
 	"sort"
 
-	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
 )
 
 // Queue is the agent concurrency limit (agents.max_running; spec §9.2).

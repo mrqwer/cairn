@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents"
-	"github.com/mrqwer/cairn/internal/agents/adapter"
-	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/agents"
+	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
 )
 
 func TestPaneLaunchesOnRecordedAccount(t *testing.T) {

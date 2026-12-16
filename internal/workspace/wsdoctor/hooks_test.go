@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/doctor"
+	"github.com/mrqwer/cairn/v3/internal/doctor"
 )
 
 func TestHooksCheck(t *testing.T) {

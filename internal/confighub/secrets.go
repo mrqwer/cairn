@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/index"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // CheckLiteralSecrets refuses a literal that holds a credential:

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/tmux"
-	"github.com/mrqwer/cairn/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/tmux"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 )
 
 // liveMarkers lists every marker of the fake server as "id=value".

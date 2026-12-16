@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 )
 
 // TestNoteKey: note is the project's DevLog note, "~/" expanded, an

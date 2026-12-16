@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/usage"
-	"github.com/mrqwer/cairn/internal/ui"
-	"github.com/mrqwer/cairn/internal/view"
-	"github.com/mrqwer/cairn/internal/view/run"
+	"github.com/mrqwer/cairn/v3/internal/agents/usage"
+	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/view/run"
 )
 
 // The app (spec ux-v2 §9 and the owner's extended scope): one page that

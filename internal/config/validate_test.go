@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/config"
-	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/config"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
 )
 
 func loadUser(t *testing.T, body string) *config.Config {

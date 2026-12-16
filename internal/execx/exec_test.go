@@ -3,8 +3,8 @@ package execx_test
 import (
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/events"
-	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/events"
+	"github.com/mrqwer/cairn/v3/internal/execx"
 )
 
 func TestExecFlushesBusFirst(t *testing.T) {

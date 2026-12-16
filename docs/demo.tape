@@ -1,6 +1,6 @@
 # The README's demo (spec v3 §9.4), recorded with vhs:
 #
-#   vhs docs/demo.tape        # writes docs/demo.gif
+#   vhs docs/demo.tape        # writes docs/img/demo-terminal.gif (the README hero)
 #
 # Only made-up data shows: cairn system demo builds a throw-away home in
 # $TMPDIR (120 claude and 30 codex conversations in 6 repositories, two
@@ -9,7 +9,7 @@
 # tmux on PATH. The browser stills (laptop and phone width) are the
 # screenshots of TestDemoShots (CAIRN_DEMO_SHOTS=docs/img); Stats is v3.1.
 
-Output docs/demo.gif
+Output docs/img/demo-terminal.gif
 Require cairn
 Require tmux
 
@@ -36,8 +36,8 @@ Type "Y" Sleep 2.5s
 
 # 3. / searches every conversation; Enter resumes the match in its repo.
 Type "/flaky" Sleep 1.5s
-Enter Sleep 1s
-Enter Sleep 3s
+Enter Sleep 2s
+Type "run it ten times" Sleep 300ms Enter Sleep 2.5s
 # back to cairn (tmux: last session)
 Ctrl+B Type "L" Sleep 2s
 Escape Sleep 500ms

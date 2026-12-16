@@ -11,9 +11,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/mrqwer/cairn/internal/execx"
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/inventory"
+	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/inventory"
 )
 
 // ErrModifiedByUser is returned when managed files changed since cairn wrote

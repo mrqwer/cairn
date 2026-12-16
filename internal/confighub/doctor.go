@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	agentsdoctor "github.com/mrqwer/cairn/internal/agents/doctor"
-	"github.com/mrqwer/cairn/internal/doctor"
-	"github.com/mrqwer/cairn/internal/ui"
+	agentsdoctor "github.com/mrqwer/cairn/v3/internal/agents/doctor"
+	"github.com/mrqwer/cairn/v3/internal/doctor"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // ProbeTimeout bounds every command a doctor check runs; the process group

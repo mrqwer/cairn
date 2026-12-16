@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // Every user-facing sentence, state word, empty text, hint and key label

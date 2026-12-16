@@ -13,8 +13,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/confighub/mdblock"
-	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/confighub/mdblock"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
 )
 
 // Markers of a managed Markdown block and the header of files cairn

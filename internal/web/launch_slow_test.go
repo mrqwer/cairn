@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
 )
 
 // slowPost opens a connection that sends a POST declaring 60 KB of body

@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/view/viewtest"
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 // RSS budgets of spec §9 with 2× slack, on the reference data set.

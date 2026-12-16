@@ -11,8 +11,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/capture"
-	"github.com/mrqwer/cairn/internal/tmux"
+	"github.com/mrqwer/cairn/v3/internal/capture"
+	"github.com/mrqwer/cairn/v3/internal/tmux"
 )
 
 // Marker option names, one per level (tmux format lookup falls back from

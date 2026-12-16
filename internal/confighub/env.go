@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/execx"
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 // Env is everything the hub reads from outside its own files. Tests build

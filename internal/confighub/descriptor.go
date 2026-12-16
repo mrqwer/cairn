@@ -11,8 +11,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 	"github.com/pelletier/go-toml/v2"
 )
 

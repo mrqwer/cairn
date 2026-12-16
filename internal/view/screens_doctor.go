@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // DoctorTone is the tone of a doctor status word as the CLI prints it: ok,

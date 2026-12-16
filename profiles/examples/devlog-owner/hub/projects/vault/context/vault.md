@@ -1,0 +1,3 @@
+- Notes are markdown with a short summary on top; link related notes with [[wikilinks]].
+- Never rewrite a dated journal file other than today's.
+- New notes go in the folder their topic belongs to; ask when unsure.
