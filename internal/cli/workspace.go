@@ -108,13 +108,20 @@ func isTerminal(f *os.File) bool {
 var wsRoot = fsx.Root{Dir: "/"}
 
 // socketName is --socket, else $CAIRN_TMUX_SOCKET, else inside tmux ""
-// (the server this runs in: tmux reads $TMUX), else outsideTmuxSocket.
+// (the server this runs in: tmux reads $TMUX), else tmux.socket of
+// cairn.toml ("default": tmux's default server), else outsideTmuxSocket.
 func socketName(cmd *cobra.Command) string {
 	if s, _ := cmd.Flags().GetString("socket"); s != "" {
 		return s
 	}
 	if s := os.Getenv("CAIRN_TMUX_SOCKET"); s != "" || os.Getenv("TMUX") != "" {
 		return s
+	}
+	if cfg, _, err := loadConfig(); err == nil && cfg.Tmux.Socket != "" {
+		if cfg.Tmux.Socket == stampSocketDefault {
+			return ""
+		}
+		return cfg.Tmux.Socket
 	}
 	return outsideTmuxSocket()
 }

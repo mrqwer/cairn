@@ -58,7 +58,7 @@ func TestSystemHelpListsTheRest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := listed(out), []string{"completion", "event", "init", "nvim", "poke", "tmux", "trash"}; !slices.Equal(got, want) {
+	if got, want := listed(out), []string{"completion", "demo", "event", "init", "nvim", "poke", "tmux", "trash"}; !slices.Equal(got, want) {
 		t.Fatalf("system lists %v, want %v", got, want)
 	}
 	_, more, ok := strings.Cut(out, "More commands")
@@ -111,7 +111,7 @@ func TestOldSpellingsResolve(t *testing.T) {
 	}
 	walk(root)
 	for _, want := range []string{"cairn agents", "cairn accounts", "cairn knowledge", "cairn adopt", "cairn capture", "cairn up",
-		"cairn plan", "cairn apply", "cairn version", "cairn event", "cairn nvim", "cairn tmux", "cairn init",
+		"cairn plan", "cairn apply", "cairn version", "cairn event", "cairn nvim", "cairn tmux",
 		"cairn agent resume", "cairn agent jump", "cairn project resume", "cairn wip list"} {
 		if !slices.Contains(olds, want) {
 			t.Errorf("no old spelling %s (have %v)", want, olds)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/reconcile"
+	"github.com/mrqwer/cairn/internal/xdg"
 )
 
 // Agent panes run this executable (read on every plan, so test seams on
@@ -113,7 +114,19 @@ func NewRootCmd() *cobra.Command {
 		silent(oldSpelling(newWsUpCmd(), "up", "sync")), oldSpelling(newWsPlanCmd(), "plan", "sync --plan"),
 		oldSpelling(newWsApplyCmd(false), "apply", "sync"), oldSpelling(newVersionCmd(), "version", "--version"),
 		silent(oldSpelling(newEventCmd(), "event", "system event")), oldSpelling(newNvimCmd(), "nvim", "system nvim"),
-		oldSpelling(newTmuxCmd(), "tmux", "system tmux"), oldSpelling(newInitCmd(), "init", "system init"))
+		oldSpelling(newTmuxCmd(), "tmux", "system tmux"))
+	// cairn init: listed while this home is not set up (spec v3 §3.5).
+	setup := annotate(newSetupCmd(), annOrder, "6")
+	setup.GroupID = "daily"
+	root.AddCommand(setup)
+	rootHelp := root.HelpFunc()
+	root.SetHelpFunc(func(c *cobra.Command, args []string) {
+		if c == root {
+			dirs, err := xdg.Resolve(os.Getenv)
+			setup.Hidden = err != nil || setUpAlready(dirs) != ""
+		}
+		rootHelp(c, args)
+	})
 	root.CompletionOptions.HiddenDefaultCmd = true
 	root.InitDefaultHelpCmd()
 	for _, c := range root.Commands() {
@@ -179,7 +192,7 @@ func newSystemCmd(root *cobra.Command) *cobra.Command {
 			return root.GenPowerShellCompletionWithDesc(out)
 		},
 	}
-	cmd.AddCommand(silent(newEventCmd()), newPokeCmd(), annotate(newNvimCmd(), annModule, modules.Nvim), newTmuxCmd(), newInitCmd(), newTrashCmd(), completion)
+	cmd.AddCommand(silent(newEventCmd()), newPokeCmd(), annotate(newNvimCmd(), annModule, modules.Nvim), newTmuxCmd(), newInitCmd(), newTrashCmd(), newDemoCmd(), completion)
 	// The lists leave out the commands of modules that are off; they are
 	// worked out when the help shows, never on an ordinary run.
 	help := cmd.HelpFunc()

@@ -52,43 +52,49 @@ func newInitCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !hostFlag {
-				return errors.New("nothing to initialise: pass --host")
+				return errors.New("nothing to initialise: pass --host (to set cairn up: cairn init)")
 			}
-			dirs, err := xdg.Resolve(os.Getenv)
-			if err != nil {
-				return err
-			}
-			path := filepath.Join(dirs.Config, "cairn.toml")
-			if _, err := sysRoot.Stat(path); err == nil {
-				cmd.Printf("%s already exists; leaving it unchanged\n", path)
-				backupHint(cmd)
-				return nil
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-			sys, err := detectSystem(ctxOf(cmd))
-			if err != nil {
-				return err
-			}
-			def, err := config.Defaults()
-			if err != nil {
-				return err
-			}
-			content, keys := initHostConfig(sys, def)
-			if err := sysRoot.WriteAtomic(path, []byte(content), 0o644); err != nil {
-				return fmt.Errorf("write %s: %w", path, err)
-			}
-			cmd.Printf("wrote %s\n", path)
-			for _, k := range keys {
-				cmd.Printf("  detected %s; check it with: cairn config explain %s\n", k, k)
-			}
-			cmd.Println("Everything else uses the defaults; see any value with: cairn config explain <key> (e.g. host.sleep.lid)")
-			backupHint(cmd)
-			return nil
+			return runHostInit(cmd)
 		},
 	}
 	cmd.Flags().BoolVar(&hostFlag, "host", false, "write detected host values")
 	return cmd
+}
+
+// runHostInit writes cairn.toml from the detected host values, unless it
+// exists.
+func runHostInit(cmd *cobra.Command) error {
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dirs.Config, "cairn.toml")
+	if _, err := sysRoot.Stat(path); err == nil {
+		cmd.Printf("%s already exists; leaving it unchanged\n", path)
+		backupHint(cmd)
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	sys, err := detectSystem(ctxOf(cmd))
+	if err != nil {
+		return err
+	}
+	def, err := config.Defaults()
+	if err != nil {
+		return err
+	}
+	content, keys := initHostConfig(sys, def)
+	if err := sysRoot.WriteAtomic(path, []byte(content), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	cmd.Printf("wrote %s\n", path)
+	for _, k := range keys {
+		cmd.Printf("  detected %s; check it with: cairn config explain %s\n", k, k)
+	}
+	cmd.Println("Everything else uses the defaults; see any value with: cairn config explain <key> (e.g. host.sleep.lid)")
+	backupHint(cmd)
+	return nil
 }
 
 // backupHint points at backup init when no backup target is configured.

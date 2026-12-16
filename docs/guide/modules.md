@@ -10,6 +10,17 @@ cairn doctor                    # core checks, and those of the modules that are
 cairn doctor --all              # every check, and "module <name>  on (set|detected|kept from v2)"
 ```
 
+Optionally, `cairn init` asks four questions (repositories to pin, the tmux server, hooks, phone
+push) and writes a short commented `cairn.toml`; it never touches a home that is set up already
+(see [commands.md](commands.md#cairn-init)). Try cairn on made-up data first with `cairn system demo`.
+
+## tmux server
+
+Inside tmux, cairn uses the server it runs in. Outside tmux it uses, in this order: `--socket`,
+`$CAIRN_TMUX_SOCKET`, `tmux.socket` in `cairn.toml` (`"cairn"` for its own server, `"default"` for
+yours; `cairn init` sets it), else its own server on a home never used before and the default
+server on one that was.
+
 ## Runtime directory
 
 cairn keeps its sockets and the web token in `$XDG_RUNTIME_DIR/cairn`. Without an absolute
