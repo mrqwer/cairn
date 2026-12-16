@@ -1,0 +1,54 @@
+name: Bug report
+description: Something cairn does wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please remove anything private (paths, project or host names, tokens)
+        before you submit. A security problem goes through SECURITY.md, not an issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Exact steps
+      description: The commands or keys, in order. Can you reproduce it in `cairn system demo`?
+      placeholder: |
+        1. cairn agent new claude
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: cairn --version
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: System
+      options: [Linux, macOS, WSL2, other]
+    validations:
+      required: true
+  - type: input
+    id: tools
+    attributes:
+      label: tmux and AI tool versions
+      placeholder: tmux 3.5a, claude 2.x, codex 0.x
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      multiple: true
+      options: [terminal UI, web, CLI, tmux sync, install]
+  - type: textarea
+    id: doctor
+    attributes:
+      label: cairn doctor output
+      render: text
