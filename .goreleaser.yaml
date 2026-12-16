@@ -1,0 +1,74 @@
+# Release build (spec v3 §9.1), run by .github/workflows/release.yml on a
+# v* tag: linux and darwin, amd64 and arm64 archives, checksums.txt signed
+# keyless with cosign, an SBOM per archive and a changelog. The release is
+# a draft: it goes public when the owner publishes it, and publishing runs
+# the Homebrew tap update (packaging/homebrew/formula.sh).
+#
+# Archive names carry no version (cairn_<os>_<arch>.tar.gz), so install.sh
+# downloads the latest release without asking the GitHub API.
+version: 2
+project_name: cairn
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: cairn
+    main: ./cmd/cairn
+    binary: cairn
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X github.com/mrqwer/cairn/internal/cli.Version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: cairn
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - docs/guide/*.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+sboms:
+  - artifacts: archive
+
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    certificate: "${artifact}.pem"
+    signature: "${artifact}.sig"
+    args:
+      - sign-blob
+      - --output-certificate=${certificate}
+      - --output-signature=${signature}
+      - ${artifact}
+      - --yes
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  use: git
+  sort: asc
+  filters:
+    exclude:
+      - "^Merge branch"
+      - "^Review round"
+
+release:
+  github:
+    owner: mrqwer
+    name: cairn
+  draft: true
+  footer: |
+    Install: `curl -fsSL https://raw.githubusercontent.com/mrqwer/cairn/main/install.sh | sh`
+    or `brew install mrqwer/tap/cairn`. Verify by hand: `sha256sum -c checksums.txt --ignore-missing`.

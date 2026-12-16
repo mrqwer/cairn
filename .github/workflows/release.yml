@@ -1,0 +1,82 @@
+# Release (spec v3 §9.1). A v* tag builds a draft release with goreleaser
+# (.goreleaser.yaml): archives, checksums.txt signed keyless with cosign
+# (GitHub's OIDC token; install.sh checks it when cosign is installed),
+# SBOMs, changelog. Publishing the draft renders the Homebrew formula from
+# the published checksums.txt and pushes it to mrqwer/homebrew-tap (needs
+# the HOMEBREW_TAP_TOKEN secret; skipped without it).
+#
+# Actions are pinned by commit; the release tools are pinned by version
+# and installed with go install, so the Go checksum database verifies them.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # create the draft release
+      id-token: write # cosign keyless signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the changelog reads the history
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Tests
+        run: |
+          sudo apt-get update && sudo apt-get install -y tmux
+          go vet ./...
+          go test -p 4 ./...
+
+      - name: Release tools
+        run: |
+          go install github.com/goreleaser/goreleaser/v2@v2.12.0
+          go install github.com/sigstore/cosign/v2/cmd/cosign@v2.4.1
+          go install github.com/anchore/syft/cmd/syft@v1.18.1
+
+      - name: Build the draft release
+        run: goreleaser release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  tap:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Render and push the formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "HOMEBREW_TAP_TOKEN is not set: the tap is not updated"
+            exit 0
+          fi
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern checksums.txt --dir dist
+          sh packaging/homebrew/formula.sh "${TAG#v}" dist/checksums.txt > cairn.rb
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/mrqwer/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          cp cairn.rb tap/Formula/cairn.rb
+          cd tap
+          git config user.name "cairn release"
+          git config user.email "cairn-release@users.noreply.github.com"
+          git add Formula/cairn.rb
+          git diff --cached --quiet || git commit -m "cairn ${TAG#v}"
+          git push
