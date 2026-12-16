@@ -199,8 +199,8 @@ func redact(s string, fields []string) (string, openValue) {
 		})
 		s = yamlBlocks(s, &open)
 		lines.total = len(s)
-		s = replaceKVTail(secretKV, s, func(key, sep, val, rest, quote string) int {
-			return maskKVTail(key, sep, val, rest, quote, &open, &budget, lines.of)
+		s = replaceKVTail(secretKV, s, func(key, sep, val, rest, quote, before string) int {
+			return maskKVTail(key, sep, val, rest, quote, before, &open, &budget, lines.of)
 		})
 		s = replaceKV(argFlag, s, func(key, _, v, _ string) bool {
 			v = unquote(v)
@@ -246,7 +246,7 @@ func hasTokenRun(s string, n int) bool {
 // quote, separator, value) for which mask(key, separator, value, rest)
 // holds; rest is the text after the value.
 func replaceKV(re *regexp.Regexp, s string, mask func(key, sep, val, rest string) bool) string {
-	return replaceKVTail(re, s, func(key, sep, val, rest, _ string) int {
+	return replaceKVTail(re, s, func(key, sep, val, rest, _, _ string) int {
 		if mask(key, sep, val, rest) {
 			return 0
 		}
@@ -257,8 +257,9 @@ func replaceKV(re *regexp.Regexp, s string, mask func(key, sep, val, rest string
 // replaceKVTail is replaceKV where mask also says how much of rest to
 // mask with the value: -1 keeps the value, 0 masks the value only, n > 0
 // masks the value and the first n bytes of rest; quote is the key's
-// closing quote (", ', \" or none: "api_key" [).
-func replaceKVTail(re *regexp.Regexp, s string, mask func(key, sep, val, rest, quote string) int) string {
+// closing quote (", ', \" or none: "api_key" [) and before the few bytes
+// in front of the key.
+func replaceKVTail(re *regexp.Regexp, s string, mask func(key, sep, val, rest, quote, before string) int) string {
 	idx := re.FindAllStringSubmatchIndex(s, -1)
 	if idx == nil {
 		return s
@@ -270,7 +271,7 @@ func replaceKVTail(re *regexp.Regexp, s string, mask func(key, sep, val, rest, q
 		if m[10] < last {
 			continue // inside a tail already masked
 		}
-		n := mask(g(2), g(4), g(5), s[m[11]:], g(3))
+		n := mask(g(2), g(4), g(5), s[m[11]:], g(3), s[max(0, m[4]-8):m[4]])
 		if n < 0 {
 			continue
 		}
@@ -641,14 +642,15 @@ func maskYAMLLine(l string, ov openValue) (string, bool) {
 // matching closer on a later line too; under a key that only mentions a
 // secret (SESSION_ID, password_file) it is masked whole when it holds a
 // secret-shaped value. A value still open when s ends sets open.
-func maskKVTail(key, sep, val, rest, quote string, open *openValue, budget *int, lineOf func(string) string) int {
+func maskKVTail(key, sep, val, rest, quote, before string, open *openValue, budget *int, lineOf func(string) string) int {
 	line := lineOf(rest)
 	if strings.HasPrefix(val, "[") || strings.HasPrefix(val, "{") {
 		// A value continues past its line only in key-value syntax ("key":
 		// [, key = {, KEY=[, --key [), never after a bare blank (range keys
 		// {, switch key {, if a == token {, func … Session {); a quoted
-		// key or a flag is one ("api_key" [, --token {).
-		multi := (strings.Trim(sep, " \t") != "" || quote != "" || strings.HasPrefix(key, "-")) &&
+		// key or a flag is one ("api_key" [, --token {), unless it is
+		// compared (if name == "GITHUB_TOKEN" {).
+		multi := (strings.Trim(sep, " \t") != "" || quote != "" && !compared(before) || strings.HasPrefix(key, "-")) &&
 			goesOn(val, line)
 		body := rest
 		if !multi {
@@ -749,6 +751,18 @@ func maskKV(key, sep, val, rest string) bool {
 		}
 		return class == keyStrong || credentialLike(v)
 	}
+}
+
+// compared reports whether before (the text in front of a quoted key)
+// ends in a comparison: the key is an operand, not a key.
+func compared(before string) bool {
+	b := strings.TrimRight(strings.TrimRight(before, "\"'`"), " \t")
+	for _, op := range []string{"==", "!=", "<", ">", "&&", "||", "case", "("} {
+		if strings.HasSuffix(b, op) {
+			return true
+		}
+	}
+	return false
 }
 
 // goesOn reports whether the first line of a list or object value (val,
@@ -1097,9 +1111,11 @@ func secretFlag(a string) bool {
 // masked on the lines after it, to its closer or the end of its block,
 // within maxValueLines lines and maxValueBytes bytes as Redact. Under a key
 // that only mentions a secret (SESSION_ID: [) or names ordinary data too
-// (tokens: [) the lines that hold a secret-shaped value are masked, since
-// the whole value is not seen at once. The zero value is ready to use; it
-// is not safe for concurrent use.
+// (tokens: [) a line is masked from the first that holds a secret-shaped
+// value to the closer. Streaming limit: the lines before that first one
+// are already shown, where Redact, seeing the whole value, masks them too
+// (a plain item before a secret one under "keys": [). The zero value is
+// ready to use; it is not safe for concurrent use.
 type LineRedactor struct {
 	open         openValue
 	lines, bytes int
@@ -1117,7 +1133,9 @@ func (r *LineRedactor) Line(l string) string {
 		}
 		var out string
 		if !r.open.leaves || secretLeaf(part) {
-			out = maskLine(part)
+			// Once a secret-shaped item shows, the rest of the value is
+			// masked whole, as Redact masks such a value whole.
+			out, r.open.leaves = maskLine(part), false
 		} else {
 			out, _ = redact(part, nil)
 		}

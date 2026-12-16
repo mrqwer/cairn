@@ -44,6 +44,10 @@ var mustMaskV6 = map[string]string{
 	`-private_key "Zq7hunt3r"`:               "Zq7hunt3r",
 	`-password_file = ["Zq7hunt3r"]`:         "Zq7hunt3r",
 	"-password_file\t{\"v\": \"Zq7hunt3r\"}": "Zq7hunt3r",
+	// Re-review m1: under a collection key, the items after a secret one.
+	"\"keys\": [\n  \"Zq7hunt3r\",\n  \"hunterdragon\"\n]":            "hunterdragon",
+	"tokens = [\n  \"Kq7Lm2Np9R\",\n  \"plainsecret\",\n]":            "plainsecret",
+	"SESSION_ID: [\n  \"Zq7hunt3r\",\n  {\"v\": \"masterqwerty\"}\n]": "masterqwerty",
 	// Review M1: the plural is a secret name too.
 	"\"passwords\": [\n  \"abcdefghij\",\n  \"hunterpasswd\"\n]": "hunterpasswd",
 	// Review I1: continuation lines get every other rule too.
@@ -133,6 +137,8 @@ func TestRedactMultiLineKeeps(t *testing.T) {
 		"const tokens = [\n  \"the\",\n  \"cat\",\n];",
 		"\"tokens\": {\n  \"input\": 1200,\n  \"output\": 300\n}",
 		"MAX_TOKENS = {\n  \"gpt\": 4096,\n  \"claude\": 8192,\n}",
+		"if name == \"GITHUB_TOKEN\" {\n\treturn lookup(\"x2y3z4\")\n}",
+		"switch {\ncase k != \"api_key\" {\n\tuse(\"v2alpha1\")\n}",
 		"\"session\": {\n  \"id\": \"0b9e3c1a-5d2f-4e8a-9c71-2f3a4b5c6d7e\",\n  \"cwd\": \"/home/u/x\"\n}",
 	} {
 		want := redactv5.Redact(in)
