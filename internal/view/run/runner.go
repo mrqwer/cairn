@@ -281,6 +281,9 @@ func (r *Runner) read(job *Job, pr *os.File) {
 	buf := make([]byte, 32<<10)
 	var partial []byte
 	captured, truncated, inKey := 0, false, false
+	// A list or object under a secret key spans lines too; the stream's
+	// LineRedactor carries it from line to line as Redact does in a text.
+	var lr index.LineRedactor
 	emit := func(raw []byte) {
 		// Sanitise first: an escape sequence inside a token must not
 		// hide it from Redact and rebuild it once removed.
@@ -292,9 +295,9 @@ func (r *Runner) read(job *Job, pr *os.File) {
 			line = index.Mask
 		case keyBegin.MatchString(line) && !keyEnd.MatchString(line):
 			inKey = true
-			line = index.Redact(line)
+			line = lr.Line(line)
 		default:
-			line = index.Redact(line)
+			line = lr.Line(line)
 		}
 		r.addLine(job, line)
 	}

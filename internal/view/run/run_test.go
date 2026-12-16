@@ -135,6 +135,13 @@ func fake(mode string) int {
 	case mode == "token":
 		fmt.Println("token=" + "gh" + "p_" + strings.Repeat("Ab1", 12))
 		return 0
+	case mode == "multiline":
+		fmt.Println("\"api_key\": [")
+		fmt.Println("  \"Zq7hunt" + "3r9\",")
+		fmt.Println("  \"Kq7Lm2N" + "p9R\"")
+		fmt.Println("]")
+		fmt.Println("after")
+		return 0
 	case mode == "escapes":
 		fmt.Println("\x1b[31mred\x1b[0m plain")
 		fmt.Println("\x1b]52;c;aGVsbG8=\x07clip")
@@ -462,7 +469,7 @@ func TestOutputCapped1MiB(t *testing.T) {
 }
 
 func TestOutputRedactedAndSafe(t *testing.T) {
-	for _, mode := range []string{"token", "escapes", "key"} {
+	for _, mode := range []string{"token", "escapes", "key", "multiline"} {
 		f := newFixture(t, mode, "ui")
 		j, err := f.r.Start(context.Background(), []string{"x"})
 		if err != nil {
@@ -470,7 +477,8 @@ func TestOutputRedactedAndSafe(t *testing.T) {
 		}
 		j = wait(t, f.r, j.ID, 10*time.Second)
 		all := strings.Join(j.Lines, "\n")
-		if strings.Contains(all, "p_Ab1") || strings.Contains(all, "b3BlbnNzaC1") {
+		if strings.Contains(all, "p_Ab1") || strings.Contains(all, "b3BlbnNzaC1") || strings.Contains(all, "hunt3r9") ||
+			strings.Contains(all, "Lm2Np9R") {
 			t.Errorf("%s: secret shown: %q", mode, j.Lines)
 		}
 		if strings.ContainsAny(all, "\x1b\x07") {
@@ -485,12 +493,16 @@ func TestOutputRedactedAndSafe(t *testing.T) {
 			if !hasLine(j.Lines, "before") || !hasLine(j.Lines, "after") {
 				t.Errorf("key: %q", j.Lines)
 			}
+		case "multiline":
+			if !hasLine(j.Lines, "after") {
+				t.Errorf("multiline: %q", j.Lines)
+			}
 		}
 		out, code, err := f.r.Output(context.Background(), []string{"x"}, 1<<20, 10*time.Second)
 		if err != nil || code != 0 {
 			t.Fatalf("%s: output %v code %d", mode, err, code)
 		}
-		if strings.Contains(string(out), "p_Ab1") || strings.Contains(string(out), "b3BlbnNzaC1") {
+		if strings.Contains(string(out), "p_Ab1") || strings.Contains(string(out), "b3BlbnNzaC1") || strings.Contains(string(out), "hunt3r9") {
 			t.Errorf("%s: Output not redacted: %q", mode, out)
 		}
 	}
