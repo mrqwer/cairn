@@ -1,0 +1,198 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"bufio"
+	"encoding/base64"
+	"encoding/json"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// demoEnv is the environment of a person running cairn system demo from
+// inside their own tmux, with cairn variables of their own set: the demo
+// must ignore all of it.
+func demoEnv(home string) []string {
+	return []string{
+		"PATH=" + fakeBin + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"HOME=" + home,
+		"XDG_CONFIG_HOME=" + filepath.Join(home, "config"),
+		"XDG_STATE_HOME=" + filepath.Join(home, "state"),
+		"XDG_RUNTIME_DIR=" + filepath.Join(home, "run"),
+		"TMUX_TMPDIR=" + sockDir,
+		"TMUX=" + filepath.Join(sockDir, "not-yours") + ",1,0",
+		"CAIRN_TMUX_SOCKET=" + sock,
+		"CAIRN_UI_WEB_PORT=1",
+		"CLAUDE_CONFIG_DIR=" + filepath.Join(home, "claude-real"),
+		"TERM=xterm-256color",
+	}
+}
+
+// startTestDemo builds a demo in a new directory below the test's temp
+// dir and returns the directory; the demo is removed at the end.
+func startTestDemo(t *testing.T, caller string) string {
+	t.Helper()
+	needTmux(t)
+	dir := filepath.Join(t.TempDir(), "demo")
+	out, errOut, err := runWith(t, demoEnv(caller), caller, "system", "demo", "--no-attach", "--dir", dir)
+	if err != nil {
+		t.Fatalf("system demo: %v\n%s%s", err, out, errOut)
+	}
+	t.Cleanup(func() {
+		if _, err := os.Stat(dir); err == nil {
+			_, _, _ = runWith(t, demoEnv(caller), caller, "system", "demo", "--clean", dir)
+		}
+	})
+	for _, w := range []string{"150 made-up conversations (claude 120 · codex 30) in 6 repos", dir + "/in-demo cairn web", "--clean " + dir} {
+		if !strings.Contains(out, w) {
+			t.Fatalf("output lacks %q:\n%s", w, out)
+		}
+	}
+	return dir
+}
+
+// inDemo runs argv inside the demo.
+func inDemo(t *testing.T, dir string, argv ...string) string {
+	t.Helper()
+	c := exec.Command(filepath.Join(dir, "in-demo"), argv...)
+	c.Env = []string{"PATH=" + os.Getenv("PATH"), "TMUX=bogus", "CAIRN_TMUX_SOCKET=" + sock}
+	out, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("in-demo %v: %v\n%s", argv, err, out)
+	}
+	return string(out)
+}
+
+// TestSystemDemo: spec v3 §9.4. The demo builds 150 made-up conversations
+// in 6 repositories with two claude accounts on a tmux server of its own,
+// shows a permission prompt in Needs you that y approves, ignores the
+// caller's tmux and cairn variables, writes nothing in the caller's home
+// beyond the upgrade stamp, and --clean removes it (and nothing it did not
+// make).
+func TestSystemDemo(t *testing.T) {
+	before, hadDefault := defaultSessions()
+	caller := t.TempDir()
+	dir := startTestDemo(t, caller)
+
+	ids := strings.Fields(inDemo(t, dir, "cairn", "agent", "ls", "--ids", "--all"))
+	if len(ids) < 150 {
+		t.Fatalf("%d words in agent ls --ids", len(ids))
+	}
+	if out := inDemo(t, dir, "cairn", "account", "ls"); !strings.Contains(out, "work") {
+		t.Fatalf("accounts:\n%s", out)
+	}
+	sessions := inDemo(t, dir, "tmux", "-L", "demo", "list-sessions", "-F", "#{session_name}")
+	for _, s := range []string{"api", "web", "cairn"} {
+		if !strings.Contains(sessions, s+"\n") {
+			t.Fatalf("sessions:\n%s", sessions)
+		}
+	}
+	pane := func() string { return inDemo(t, dir, "tmux", "-L", "demo", "capture-pane", "-p", "-t", "cairn") }
+	waitFor(t, "Needs you with the prompt", func() bool {
+		p := pane()
+		return strings.Contains(p, "Needs you (1)") && strings.Contains(p, "rm -rf build") && strings.Contains(p, "Working (1)")
+	})
+	inDemo(t, dir, "tmux", "-L", "demo", "send-keys", "-t", "cairn", "y")
+	time.Sleep(500 * time.Millisecond)
+	inDemo(t, dir, "tmux", "-L", "demo", "send-keys", "-t", "cairn", "Y")
+	waitFor(t, "the approval", func() bool { return !strings.Contains(pane(), "rm -rf build") })
+
+	// Nothing of the caller: their home holds only the stamp, their tmux
+	// server (the private default of this test) has no session.
+	var written []string
+	_ = filepath.Walk(caller, func(p string, fi os.FileInfo, err error) error {
+		if err == nil && fi.Mode().IsRegular() {
+			written = append(written, strings.TrimPrefix(p, caller+"/"))
+		}
+		return nil
+	})
+	if len(written) > 1 || len(written) == 1 && written[0] != "state/cairn/modules-baseline.json" {
+		t.Fatalf("the demo wrote in the caller's home: %v", written)
+	}
+	if out, err := exec.Command("tmux", "-L", sock, "list-sessions").CombinedOutput(); err == nil {
+		t.Fatalf("the caller's tmux server got sessions:\n%s", out)
+	}
+
+	// --clean refuses a directory the demo did not make.
+	other := t.TempDir()
+	if _, errOut, err := runWith(t, demoEnv(caller), caller, "system", "demo", "--clean", other); err == nil || !strings.Contains(errOut, "no cairn demo") {
+		t.Fatalf("--clean of another dir: %v %s", err, errOut)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatal(err)
+	}
+	if out, errOut, err := runWith(t, demoEnv(caller), caller, "system", "demo", "--clean", dir); err != nil {
+		t.Fatalf("--clean: %v\n%s%s", err, out, errOut)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("the demo dir is still there: %v", err)
+	}
+	assertDefaultUntouched(t, before, hadDefault)
+}
+
+// TestDemoShots renders the web app of the demo for the README
+// (CAIRN_DEMO_SHOTS=<dir>; skipped otherwise): home on a laptop and on a
+// phone. Only demo data shows: made-up repositories and conversations.
+func TestDemoShots(t *testing.T) {
+	out := os.Getenv("CAIRN_DEMO_SHOTS")
+	if out == "" {
+		t.Skip("CAIRN_DEMO_SHOTS not set")
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := startTestDemo(t, t.TempDir())
+	srv := exec.Command(filepath.Join(dir, "in-demo"), "cairn", "web", "--no-open", "--port", "0")
+	srv.Env = []string{"PATH=" + os.Getenv("PATH")}
+	stdout, err := srv.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- srv.Wait() }()
+	t.Cleanup(func() {
+		_ = srv.Process.Signal(os.Interrupt)
+		select {
+		case <-exited:
+		case <-time.After(5 * time.Second):
+		}
+	})
+	if _, err := bufio.NewReader(stdout).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	printed := strings.TrimSpace(inDemo(t, dir, "cairn", "web", "--url"))
+	if u, err := url.Parse(printed); err != nil || u.Host == "" {
+		t.Fatalf("printed %q", printed)
+	}
+	c := dialCDP(t, startChromium(t))
+	c.call("Page.enable", nil)
+	shot := func(name string, w, h int, mobile bool) {
+		c.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": w, "height": h, "deviceScaleFactor": 1, "mobile": mobile})
+		time.Sleep(800 * time.Millisecond)
+		var r struct {
+			Data string `json:"data"`
+		}
+		_ = json.Unmarshal(c.call("Page.captureScreenshot", map[string]any{"format": "png"}), &r)
+		b, err := base64.StdEncoding.DecodeString(r.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(out, name+".png"), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": false})
+	c.call("Page.navigate", map[string]any{"url": printed})
+	c.waitEval("the app", `!!document.querySelector('.app') && !document.querySelector('.skel') && document.querySelectorAll('tbody tr').length > 0`)
+	shot("demo-web-home", 1280, 800, false)
+	shot("demo-web-phone", 390, 844, true)
+}
