@@ -16,7 +16,9 @@ profile = "laptop"
 
 # Set, not detected, so a fresh machine shows the same surface at once.
 # host is on in profiles/laptop.toml only; servers and nvim stay off.
-# `cairn doctor --all` prints each module and why it is on.
+# `cairn doctor --all` prints each module and why it is on. Until v3.2 the notes module
+# reads `note = …` paths and knows one vault layout (its doctor check says "DevLog registry");
+# `[notes] kind = "markdown"` for any vault arrives with v3.2.
 [modules]
 notes = true
 hub = true
@@ -36,7 +38,7 @@ adopt_tmux_renames = false  # a hand rename shows as drift; K adopts it
 max_running = 3
 
 [agents.account]
-claude = "main"             # projects/api.toml moves its work to the "work" account
+claude = "main"             # projects/api.toml shows how to move its work to a "work" account
 codex = "main"
 
 [tasks]

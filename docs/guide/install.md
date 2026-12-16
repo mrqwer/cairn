@@ -9,7 +9,8 @@ go install github.com/mrqwer/cairn/v3/cmd/cairn@latest
 yay -S cairn-bin          # Arch Linux, from the AUR (any AUR helper, or makepkg)
 ```
 
-Linux and macOS, amd64 and arm64; on Windows use WSL2. Reading your conversations needs nothing
+Linux and macOS, amd64 and arm64 (Linux tested; macOS builds and passes CI; on Windows, WSL2 should
+work but is untested). Reading your conversations needs nothing
 else; project windows need tmux 3.2 or newer; desktop notifications use `notify-send` (Linux) or
 `osascript`/`terminal-notifier` (macOS) when present.
 
@@ -61,9 +62,11 @@ sh packaging/aur/pkgbuild.sh 3.0.0 dist/checksums.txt aur-cairn-bin
 cd aur-cairn-bin && makepkg --verifysource && git add PKGBUILD .SRCINFO && git commit -m 3.0.0 && git push
 ```
 
-`pkgbuild.sh` writes `PKGBUILD` and `.SRCINFO` (the same `makepkg --printsrcinfo` prints) with the
+A packaging-only fix of the same release bumps pkgrel: a fourth argument (`… aur-cairn-bin 2`, default
+1). `pkgbuild.sh` writes `PKGBUILD` and `.SRCINFO` (the same `makepkg --printsrcinfo` prints) with the
 sha256 of both linux archives; the package installs the binary, the license, the README and the
-bash, zsh and fish completions.
+bash, zsh and fish completions. It conflicts with the AUR's unrelated `cairn` package (both
+install `/usr/bin/cairn`) and does not provide it.
 
 The actions are pinned by commit; goreleaser, cosign and syft by version through `go install`
 (the Go checksum database verifies them). `go test ./packaging/` runs `install.sh` against a

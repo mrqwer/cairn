@@ -1,13 +1,16 @@
 # Lines for your own ~/.tmux.conf (cairn never edits it). Reload: tmux source-file ~/.tmux.conf
 
-# prefix C: the cairn terminal UI in a popup (cairn ui --tmux-binding prints this line).
-bind-key C display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui"
+# prefix C: the cairn terminal UI in a popup; Alt-p picks a project
+# (both printed by cairn ui --tmux-binding).
+bind-key C display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui --popup"
+bind-key -n M-p display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui --pick --popup"
+# Alt-q: plan limits of every account, to pick where the next conversation goes (also printed there).
+bind-key -n M-q display-popup -E -w 84 -h 80% "cairn account usage --popup"
 # Alt-n: this project's note from the vault, in $EDITOR.
 bind -n M-n run-shell -b "cairn open #{session_name} --note"
-# Alt-u / Alt-c: a new claude / codex conversation in this project's agents window.
-bind -n M-u run-shell -b -c "#{pane_current_path}" "cairn agents new claude --now"
-bind -n M-c run-shell -b -c "#{pane_current_path}" "cairn agents new codex --now"
-# Alt-a: plan limits of every account, to pick where the next conversation goes.
-bind -n M-a display-popup -E -w 70% -h 60% "cairn account usage | less -R"
+# Alt-u / Alt-c: a new claude / codex conversation in this project, in a window of its own
+# (the binding cairn agent new --help shows).
+bind -n M-u run-shell -b -c "#{pane_current_path}" "cairn agent new claude --client '#{client_name}' >/dev/null"
+bind -n M-c run-shell -b -c "#{pane_current_path}" "cairn agent new codex --client '#{client_name}' >/dev/null"
 # Status line: who needs you and who is working.
 set -g status-right "#(cairn status --tmux) "

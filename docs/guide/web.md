@@ -121,6 +121,13 @@ the bottom leads to Home (with the Needs you count), Conversations, Accounts and
 Buttons are at least 44 px tall. On Home the cards come first and each has **Open**; Approve and
 Deny open a sheet at the bottom whose own button answers, so a double tap on the card never approves.
 
+To reach it, the phone opens an SSH tunnel to the machine's loopback, with the same port on both
+ends (the server answers only `127.0.0.1:<its port>`): run cairn web on a fixed port
+(`cairn web --port 7777 --no-open`, or `ui.web.port = 7777` / `cairn web service`), forward local
+port 7777 to `127.0.0.1:7777` in the phone's SSH app (`ssh -L 7777:127.0.0.1:7777 host` on a
+laptop), and open the URL cairn web printed. A proxy in front of it (a reverse proxy, `tailscale
+serve`) is refused today: the Host and Origin checks accept only loopback.
+
 ## Accounts
 
 The Accounts page lists every account per tool (`cairn account ls --json`): logged in or not,

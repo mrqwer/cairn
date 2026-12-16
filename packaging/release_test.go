@@ -185,12 +185,15 @@ func TestAURPackage(t *testing.T) {
 			t.Errorf(".SRCINFO lacks %q:\n%s", w, src)
 		}
 	}
-	for _, w := range []string{"pkgname=cairn-bin", "pkgver=3.0.0", "license=('MIT')", "provides=('cairn')", "conflicts=('cairn')",
+	for _, w := range []string{"pkgname=cairn-bin", "pkgver=3.0.0", "\npkgrel=1\n", "license=('MIT')", "conflicts=('cairn')",
 		`install -Dm755 cairn "$pkgdir/usr/bin/cairn"`, `install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"`,
 		`HOME="$srcdir/home"`, "system completion bash", "system completion zsh", "system completion fish"} {
 		if !strings.Contains(pkg, w) {
 			t.Errorf("PKGBUILD lacks %q", w)
 		}
+	}
+	if strings.Contains(pkg, "provides=") {
+		t.Error("PKGBUILD provides cairn: the AUR's cairn is another program")
 	}
 	if strings.Contains(pkg, "darwin") {
 		t.Error("PKGBUILD names a darwin archive")
@@ -213,6 +216,16 @@ func TestAURPackage(t *testing.T) {
 	}
 	if b, err := exec.Command("sh", filepath.Join("aur", "pkgbuild.sh"), "3.0.0-rc1", sums, t.TempDir()).CombinedOutput(); err == nil {
 		t.Fatalf("a version makepkg refuses (a hyphen) rendered:\n%s", b)
+	}
+	rel2 := t.TempDir()
+	if b, err := exec.Command("sh", filepath.Join("aur", "pkgbuild.sh"), "3.0.0", sums, rel2, "2").CombinedOutput(); err != nil {
+		t.Fatalf("pkgrel 2: %v\n%s", err, b)
+	}
+	if !strings.Contains(read(t, filepath.Join(rel2, "PKGBUILD")), "\npkgrel=2\n") || !strings.Contains(read(t, filepath.Join(rel2, ".SRCINFO")), "\tpkgrel = 2\n") {
+		t.Error("pkgrel 2 is not in PKGBUILD and .SRCINFO")
+	}
+	if b, err := exec.Command("sh", filepath.Join("aur", "pkgbuild.sh"), "3.0.0", sums, t.TempDir(), "0").CombinedOutput(); err == nil {
+		t.Fatalf("pkgrel 0 rendered:\n%s", b)
 	}
 }
 

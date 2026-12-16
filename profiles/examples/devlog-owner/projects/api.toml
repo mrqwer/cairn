@@ -1,5 +1,4 @@
-# Client work: a Go service. Its conversations run on the "work" claude account,
-# with the deep preset; the note is the project's page in the vault.
+# Client work: a Go service with the deep preset; the note is the project's page in the vault.
 id = "api"
 name = "api"
 root = "~/projects/api"
@@ -9,8 +8,10 @@ tags = ["go", "work"]
 [agents]
 default_profile = "deep"
 
-[agents.account]
-claude = "work"
+# Its conversations on the second claude account: first `cairn account add claude work`,
+# then uncomment (cairn doctor warns about an account that does not exist yet).
+# [agents.account]
+# claude = "work"
 
 [[windows]]
 key = "code"

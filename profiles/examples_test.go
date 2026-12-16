@@ -240,8 +240,8 @@ func TestExampleProfilesHoldNothingPersonal(t *testing.T) {
 }
 
 // cairnCmdRe finds the cairn command lines in tmux.conf.example: inside
-// double quotes or a #( ) status format, up to a pipe.
-var cairnCmdRe = regexp.MustCompile(`(?:"|#\()(cairn [^"|)]*)`)
+// double quotes or a #( ) status format, up to a pipe or a redirection.
+var cairnCmdRe = regexp.MustCompile(`(?:"|#\()(cairn [^"|)>]*)`)
 
 // Every cairn command a tmux.conf.example binds must exist in the real CLI:
 // subcommand, flags, argument count and --screen values.
