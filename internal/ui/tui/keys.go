@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mrqwer/cairn/internal/modules"
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/ui/term"
 	"github.com/mrqwer/cairn/internal/view"
@@ -213,12 +214,19 @@ func bringsClient(a view.Action) bool {
 	return a.ID == view.ActionNewConv || a.ID == view.ActionResume
 }
 
-// prefixHint is the footer while g or n waits for its second key.
-func prefixHint(r rune) string {
-	if r == 'g' {
-		return view.PrefixG
+// prefixHint is the footer while g or n waits for its second key; the
+// jumps of modules that are off are left out (spec v3 §13 #3).
+func prefixHint(r rune, mods modules.Set) string {
+	if r != 'g' {
+		return view.PrefixN
 	}
-	return view.PrefixN
+	h := view.PrefixG
+	for m, jump := range map[string]string{modules.Knowledge: " · k knowledge", modules.Host: " · o host"} {
+		if !mods.On(m) {
+			h = strings.Replace(h, jump, "", 1)
+		}
+	}
+	return h
 }
 
 // startFilter opens the filter line with text typed so far.

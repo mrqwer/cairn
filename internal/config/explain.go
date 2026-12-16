@@ -68,6 +68,8 @@ func (c *Config) Value(key string) (string, bool) {
 		return c.Agents.Notify.MinInterval.SystemdSpan(), true
 	case "agents.notify.max_per_minute":
 		return strconv.Itoa(c.Agents.Notify.MaxPerMinute), true
+	case "tmux.socket":
+		return c.Tmux.Socket, true
 	case "notify.url":
 		return c.Notify.URL, true
 	case "ui.web.port":

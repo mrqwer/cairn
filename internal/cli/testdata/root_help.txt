@@ -10,6 +10,7 @@ Daily:
   status      Show the live state of every active project and agent conversation
   undo        Undo a config change (the latest one by default)
   doctor      What is wrong (core checks, modules on); --all: every check
+  init        Set up cairn in four questions (Enter takes the default)
 
 Nouns:
   agent       AI agent conversations: list, start, open, name, move, archive

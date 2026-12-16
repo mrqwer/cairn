@@ -400,6 +400,36 @@ Times from the future read as age
 `0 s`. Several cairn processes at once are safe: writers take locks, and a command that waited too long
 says so (`try again in a moment`).
 
+## `cairn init`
+
+Sets cairn up in up to four questions, numbered as asked; Enter takes the default, `--yes` takes
+every default without asking (needed when standard input is not a terminal):
+
+1. which repositories with conversations become projects (the 8 most recent; numbers, `a` for
+   all, Enter for none): each runs `cairn project add <id> --root <dir> --template shell`, shown;
+2. the tmux server outside tmux: `own` (yours, `tmux.socket = "default"`) or `separate`
+   (`tmux.socket = "cairn"`, reached with `tmux -L cairn attach`); Enter writes no `tmux.socket`,
+   so cairn keeps the server the first-run rule picks (named in the question; see
+   [modules.md](modules.md#tmux-server));
+3. asked only when `~/.claude` exists: install cairn's hooks for agents you start by hand; yes
+   runs `cairn agent hooks install --tool claude`, which shows its diff and asks again (it writes
+   the main account's `~/.claude/settings.json`, not `$CLAUDE_CONFIG_DIR`);
+4. the phone push URL, an ntfy topic or a webhook (`notify.url`); empty skips it, one that
+   `notify.url` refuses (plain `http://` beyond localhost, no host) is asked again.
+
+It writes one commented `~/.config/cairn/cairn.toml` (at most 30 lines, mode 0600) listing every
+module commented out with a link to the modules guide, as one history event (`cairn undo` removes
+it), then pins the picked repositories and installs the hooks; a step that fails is reported and
+the rest still runs. On the first run it imports your conversations first (read-only on the tools'
+files).
+
+It never touches a home that is set up: when `cairn.toml` exists (a file, a link, even a broken
+one), the projects directory has a project file, the config directory cannot be read, cairn was used
+on this home before (its upgrade stamp says `v2`, or would: history, accounts; a damaged stamp kept
+aside) or cairn's user units are installed, it says so, exits 1 and changes nothing; change settings with `cairn settings <key> <value>` then. The main help
+lists `init` only while it would run. The old `cairn init --host` still writes the detected host
+values (now `cairn system init --host`).
+
 ## `cairn note confirm`
 
 Re-bases the stale anchors of a managed note (or only the --anchor ones) to the
@@ -483,6 +513,36 @@ lands in `cairn.toml` and a note says which layer wins. `--json` prints the sett
 setting) with its layer, default and group, plus the file and its `rev` for `--expect-rev`
 (exit 3 when `cairn.toml` changed since). Setting a value it already has, or unsetting one that is
 not in the file, writes nothing.
+
+## `cairn system demo`
+
+A throw-away cairn to try, record or screenshot: it builds a made-up home in a new directory of
+`$TMPDIR` (or `--dir`, which must not exist): 120 claude and 30 codex conversations in 6 repositories
+(`api`, `web`, `cli` and `infra` declared, the rest implicit), the accounts claude `main` and `work`
+with made-up plan usage, and stand-ins for `claude` and `codex` with no model and no network. It starts a tmux server of
+its own (`TMUX_TMPDIR` inside the directory, socket `demo`) with one conversation asking permission
+(Needs you), one working, and cairn in session `cairn`, then attaches to it. Leaving that session
+(`q` in cairn, or detaching) stops the server and removes the directory, unless `--keep`; so does
+Ctrl-C, `TERM` or a hangup while it builds or while attached. Removing it (`--clean <dir>` too) stops
+its tmux server and every process of the demo: on Linux those whose environment holds the demo's
+`HOME`, elsewhere the process groups of the demo server's panes. A viewer of a demo file, a shell
+inside the directory or the command that removes it is left alone. `--clean` refuses a directory
+without the demo's marker and a link.
+
+Nothing of yours is read or changed: every command in the demo runs through `<dir>/in-demo`, which
+sets its own `HOME`, XDG dirs, tmux server and `PATH` and drops your `CAIRN_*`, `TMUX`,
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
+
+```
+cairn system demo                      # build, attach; leaving removes it
+cairn system demo --no-attach          # build and leave it running; it prints:
+<dir>/in-demo tmux -L demo attach -t cairn
+<dir>/in-demo cairn web                # the browser half, on the made-up data
+cairn system demo --clean <dir>        # stop and remove (refused for a directory it did not make)
+```
+
+`docs/demo.tape` records the README GIF from it with vhs; the README screenshots come from
+`CAIRN_DEMO_SHOTS=<dir> go test -tags e2e -run TestDemoShots ./internal/e2e/`.
 
 ## `cairn system event`
 

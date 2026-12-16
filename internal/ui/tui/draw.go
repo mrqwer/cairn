@@ -306,7 +306,7 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 		}
 		return
 	case m.prefix != 0:
-		put(b, 1, y, b.W-1, prefixHint(m.prefix), m.th.muted)
+		put(b, 1, y, b.W-1, prefixHint(m.prefix, m.o.Modules), m.th.muted)
 		return
 	case m.footer != "":
 		st := bold

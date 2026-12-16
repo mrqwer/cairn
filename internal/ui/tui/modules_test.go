@@ -28,3 +28,22 @@ func TestPaletteHidesModulesThatAreOff(t *testing.T) {
 	keys(t, m, c, typed("host")...)
 	contains(t, frame(m, 160, 60), "host settings")
 }
+
+// TestPrefixHintHidesModulesThatAreOff: the g hint names the knowledge
+// and host jumps only while their module is on (spec v3 §13 #3).
+func TestPrefixHintHidesModulesThatAreOff(t *testing.T) {
+	c := &clock{t: t0}
+	m := tui.New(dataFake(), tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}),
+		Tools: []string{"claude"}, Modules: modules.Set{}})
+	run(t, m, c, m.Init())
+	keys(t, m, c, typed("g")...)
+	f := frame(m, 160, 40)
+	contains(t, f, "d doctor")
+	lacks(t, f, "knowledge", "o host")
+
+	m = tui.New(dataFake(), tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}),
+		Tools: []string{"claude"}, Modules: modules.All()})
+	run(t, m, c, m.Init())
+	keys(t, m, c, typed("g")...)
+	contains(t, frame(m, 160, 40), "k knowledge", "o host")
+}

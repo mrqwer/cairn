@@ -12,6 +12,7 @@ import (
 // Config is the fully merged configuration.
 type Config struct {
 	Profile   string    `toml:"profile"`
+	Tmux      Tmux      `toml:"tmux"`
 	Host      Host      `toml:"host"`
 	Tasks     Tasks     `toml:"tasks"`
 	Agents    Agents    `toml:"agents"`
@@ -27,6 +28,16 @@ type Config struct {
 
 // ModuleNames are the optional modules ([modules] keys).
 var ModuleNames = []string{"host", "notes", "hub", "knowledge", "servers", "nvim"}
+
+// Tmux picks the tmux server of commands run outside tmux (spec v3 §9.2,
+// set by cairn init). Inside tmux cairn uses the server it runs in.
+type Tmux struct {
+	// Socket is the tmux socket name (tmux -L): "cairn" for a server of
+	// cairn's own, "default" for tmux's default server, "" to let cairn
+	// decide (its own on a home never used before). $CAIRN_TMUX_SOCKET
+	// overrides it.
+	Socket string `toml:"socket"`
+}
 
 // Sync configures how cairn follows tmux (spec v3 §5).
 type Sync struct {

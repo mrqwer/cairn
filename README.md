@@ -1,67 +1,83 @@
 # cairn
 
-> Working name. A cairn is a stack of stones that marks the path and survives the weather.
+Every claude and codex conversation you have had and every agent running now, on all your accounts,
+on your laptop or a VPS, in a terminal UI and in a browser, with nothing to configure.
 
-A crash-only developer workspace system for Linux: terminal workspaces, AI coding agents,
-an IDE-grade Neovim and the machine underneath them, all declared, versioned and editable
-live from a CLI, a terminal UI and a web dashboard.
+<img src="docs/img/demo-web-home.png" alt="cairn web: Needs you, Working, projects" width="74%"> <img src="docs/img/demo-web-phone.png" alt="cairn web on a phone: approve, deny, open" width="22%">
 
-It is built to be used by anyone: it adopts *your* tmux, Neovim and AI-tool configs instead
-of imposing a fixed setup. The author's own setup is just one profile in `profiles/`.
+<sub>Made-up data from `cairn system demo`. The 20-second terminal demo is recorded from
+[`docs/demo.tape`](docs/demo.tape) with vhs.</sub>
 
-**Status:** the shared foundation, the optional Linux-laptop module (`cairn host`: sleep,
-hibernation, NVIDIA) and the workspace engine (M1, with end-to-end verification on an isolated tmux server) are
-implemented. AI agent sessions are the next milestone; the rest is in design.
-Every module gets a reviewed design document in `docs/specs/` before any code is written.
-
-## Quickstart
-
-Needs Go, tmux 3.2+ and a Linux user session. Full guide: [docs/guide/workspace.md](docs/guide/workspace.md).
+## Install
 
 ```
-go build -o cairn ./cmd/cairn          # then put it on PATH
-mkdir -p ~/code/api                    # the project root must exist
-cairn project add api --root ~/code/api --template dev
-cairn sync                               # create every project's session
-cairn open api                         # switch to it
-cairn doctor workspace                 # read-only health check
+curl -fsSL https://raw.githubusercontent.com/mrqwer/cairn/main/install.sh | sh   # sha256-checked, ~/.local/bin, no sudo
+brew install mrqwer/tap/cairn
+go install github.com/mrqwer/cairn/cmd/cairn@latest
 ```
 
-Try it without touching your tmux: add `--socket try` to every command. The project config stays
-afterwards, so remove the trial project (`cairn project archive api`, then `cairn project rm api`)
-and run `tmux -L try kill-server`; otherwise a later bare `cairn sync` or cairn-up.service builds it
-on your default server.
+One static binary for Linux and macOS (amd64, arm64; Windows through WSL2). Reading needs nothing
+else; windows need tmux 3.2+. Details: [docs/guide/install.md](docs/guide/install.md).
 
-## Why
+## 60 seconds
 
-Snapshot-and-replay session restore (tmux-resurrect and friends) photographs running
-processes and tries to re-run them. It breaks on power loss, failed hibernation, renamed
-processes and corrupted snapshots, and every workaround adds another layer of glue.
-cairn starts from the opposite assumption: the machine *will* die at the worst moment,
-so recovering must be the same code path as starting.
+```
+cairn          # your history is there, grouped by repo, "needs you" on top; Enter resumes
+cairn web      # the same home in the browser, live; every button shows its cairn command first
+cairn init     # optional: pin repos, pick the tmux server, hooks, phone push (4 questions)
+```
 
-## Modules
+No data of your own yet, or just curious? `cairn system demo` opens a throw-away cairn with 150
+made-up conversations on a tmux server of its own, and removes it when you leave.
 
-The workspace is the product. Everything else is built on it or optional.
+## Why not Agent View, claude-squad or agent-deck
 
-| Dir | Module | What it owns |
+| | cairn | the others |
 |---|---|---|
-| [`engine/`](engine/) | Workspace engine | projects, sessions and windows declared in config, applied live to tmux, history and undo, one CLI |
-| [`agents/`](agents/) | AI agents | task-centric agent sessions, tool adapters, live state, search, notifications |
-| [`knowledge/`](knowledge/) | Knowledge | project knowledge base anchored to code and tasks, playbooks, artifacts |
-| [`confighub/`](confighub/) | Config hub | every config (tmux, Neovim, AI tools, MCP) visible, validated, versioned |
-| [`ui/`](ui/) | Surfaces | terminal popup UI and local web dashboard on top of the engine |
-| [`nvim/`](nvim/) | Editor | IDE-grade Neovim distribution, config-driven integrations, remote/server work |
-| [`host/`](host/) | *Optional:* Linux laptop hardening | sleep and hibernation that never silently lose work, disk hygiene, backups, uncommitted-work snapshots |
-| [`profiles/`](profiles/) | Example profiles | anonymised examples to copy; a person's own profile lives in `~/.config/cairn/` |
+| Accounts | move *this* conversation to the account with headroom, same pane (`a`); every account's 5h/week limits in one view | Agent View ignores accounts; switchers flip the global login |
+| History | hundreds of claude and codex conversations found on disk, titled, grouped by repo, searchable; Enter resumes in the right directory | Agent View: Claude background sessions only; squad and deck: only what they started |
+| Needs you | one list across tools and accounts, the pending command shown, `y` approves from the TUI, the browser or a phone | Claude-only, auto-yes or nothing, or no permission view |
+| Crashes | declarative workspaces with agents inside; after a reboot `cairn sync` brings every window back; headless on a VPS | respawn by hand, tmux state lost, or a Mac app |
+| Trust | the web is the CLI: each action previews and runs the exact argv; plain files; no relay | no other web UI prints its commands |
 
-Every module is usable on its own. Modules talk only through the engine's public model and
-CLI, never through each other's files. `host` is optional and machine-aware (Arch, systemd,
-NVIDIA today); nothing else depends on it.
+## The 10 keys you use daily
 
-## Docs
+| Key | Does |
+|---|---|
+| `Enter` | go to the conversation (resume it in its repo) |
+| `/` | filter conversations as you type |
+| `y` / `!` | approve the pending prompt once / deny it |
+| `a` | continue the conversation on another account |
+| `n` | new conversation in this repo (`u` claude, `c` codex) |
+| `r` | rename |
+| `l` / `h` | expand / collapse a repo |
+| `:` | every action, with its command |
+| `g` | jump: `g i` needs you, `g d` doctor, `g h` history |
+| `?` | help: what each key runs here |
 
-- [Principles](docs/principles.md): the ideas the whole system rests on.
-- Guides: [workspace](docs/guide/workspace.md), [agents](docs/guide/agents.md), [knowledge](docs/guide/knowledge.md), [config hub](docs/guide/config.md), [terminal UI and web dashboard](docs/guide/ui.md), [Neovim](docs/guide/nvim.md), [migrating from a hand-made tmux setup](docs/guide/migration.md); example profiles in [profiles/](profiles/README.md).
-- [Program](docs/program.md): the projects, their order, dependencies and decisions so far.
-- `docs/specs/`: one design document per module, written and reviewed before building.
+## Layers, when you want them
+
+- **Accounts**: `cairn account add claude work`, then `a` on any conversation; limits with `cairn account usage`. [Guide](docs/guide/agents.md#accounts)
+- **Tasks**: a conversation in its own git worktree and branch, reviewed and finished from cairn. [Guide](docs/guide/agents.md#tasks)
+- **Declared projects**: tmux windows, directories and defaults in one TOML per project; `cairn sync` makes tmux match. [Guide](docs/guide/workspace.md)
+- **Modules**: servers, notes, a Linux laptop module, config hub, knowledge, editor plugin; off until you turn one on. [Guide](docs/guide/modules.md)
+
+Heavier setups with modules on and declared projects: [profiles/](profiles/README.md).
+
+## Security
+
+- The web listens on loopback only, with a per-launch token; for a phone, an SSH tunnel or `tailscale serve`.
+- Every action checks Host, Origin and a CSRF token, and runs only the argv its preview showed.
+- Transcripts are never changed or removed, except by `agent rm --purge` (typed confirm), which moves them to cairn's trash; `cairn undo` restores.
+- Login files are never copied or printed; plan usage is read with your consent and sent only to the tool's own endpoint.
+- Approvals are bound to the exact prompt on screen; there is no "always allow" and no auto-approve.
+
+More: [docs/guide/ui.md](docs/guide/ui.md#security-in-short).
+
+## Maintenance
+
+Releases come from tags, with a generated changelog, signed checksums and SBOMs
+([docs/guide/install.md](docs/guide/install.md#release-maintainers)). CI runs the unit and end-to-end
+tests (real tmux on private sockets) on Linux and macOS for every change. The ideas it rests on are in
+[docs/principles.md](docs/principles.md), design documents in [docs/specs/](docs/specs/), per-command
+details in [docs/guide/commands.md](docs/guide/commands.md).

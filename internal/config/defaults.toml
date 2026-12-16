@@ -138,3 +138,7 @@ theme = "dark"
 tmux_hooks = true
 # Off: a hand rename of a managed session or window shows as drift.
 adopt_tmux_renames = false
+
+[tmux]
+# Outside tmux: "cairn" (tmux -L cairn), "default" (your server), "" (cairn decides).
+socket = ""

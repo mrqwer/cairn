@@ -67,6 +67,7 @@ var docs = map[string]string{
 	"tasks.gate_banned":              "extra filler phrases the finish record gate rejects",
 	"ui.web.port":                    "loopback port of cairn web (0 = any free port)",
 	"ui.web.theme":                   "dark, or auto (light when the browser prefers it)",
+	"tmux.socket":                    "tmux server outside tmux: cairn (its own), default (yours), or empty (cairn decides)",
 	"sync.tmux_hooks":                "cairn sync sets tmux hooks (index 77) so hand changes show at once",
 	"sync.adopt_tmux_renames":        "write a hand rename of a managed session or window into its project (off: drift)",
 	"modules.<name>":                 "true or false turns the module on or off; unset, it is on when its own state exists",
