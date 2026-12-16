@@ -284,7 +284,13 @@ func TestCaptureRealTmuxRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Root != root || len(p.Windows) != 3 || p.Windows[0].Key != "code" || p.Windows[2].Key != "work" {
+	// The default root comes from the panes' directories, which tmux
+	// reports resolved (macOS: /private/var for a /var temp dir).
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Root != realRoot || len(p.Windows) != 3 || p.Windows[0].Key != "code" || p.Windows[2].Key != "work" {
 		t.Fatalf("captured:\n%s", data)
 	}
 	code, work := p.Windows[0].Panes, p.Windows[2].Panes
