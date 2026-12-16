@@ -22,10 +22,13 @@ import (
 func checkHome(t *testing.T) (confighub.Env, *fakeHome, string) {
 	t.Helper()
 	e, fh := newFakeHome(t)
-	tmp := filepath.Join(fh.Root, "t")
-	if err := os.MkdirAll(tmp, 0o700); err != nil {
+	// Short, so the check's socket fits (macOS temp dirs are long; the
+	// check skips a socket path longer than about 100 bytes).
+	tmp, err := os.MkdirTemp("/tmp", "cairn-oc-")
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
 	fh.setenv("TMPDIR", tmp)
 	return e, fh, tmp
 }
