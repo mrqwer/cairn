@@ -3,7 +3,7 @@
 Every claude and codex conversation you have had and every agent running now, on all your accounts,
 on your laptop or a VPS, in a terminal UI and in a browser, with nothing to configure.
 
-![cairn web on the demo's made-up data: Needs you, Working, projects](docs/img/demo-web-home.png)
+<img src="docs/img/demo-web-home.png" alt="cairn web: Needs you, Working, projects" width="74%"> <img src="docs/img/demo-web-phone.png" alt="cairn web on a phone: approve, deny, open" width="22%">
 
 <sub>Made-up data from `cairn system demo`. The 20-second terminal demo is recorded from
 [`docs/demo.tape`](docs/demo.tape) with vhs.</sub>
