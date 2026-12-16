@@ -108,7 +108,10 @@ func (o *applyOpts) flags(cmd *cobra.Command, apply bool) {
 	cmd.Flags().BoolVar(&o.pruneAll, "prune-all", false, "allow removing the output of every, or of more than half of the, managed items")
 }
 
-// absTarget is p as the absolute path a plan names ("~/" expanded).
+// absTarget is p as the absolute path a plan names ("~/" expanded). Plans
+// name targets below resolved tool bases, so the existing part of p is
+// resolved too: ~/.claude may be a link into a dotfiles repository, and
+// macOS reaches /tmp and /var through /private.
 func absTarget(he *hubEnv, p string) string {
 	if rest, ok := strings.CutPrefix(p, "~/"); ok {
 		p = filepath.Join(he.Dirs.Home, rest)
@@ -116,7 +119,22 @@ func absTarget(he *hubEnv, p string) string {
 	if abs, err := filepath.Abs(p); err == nil {
 		p = abs
 	}
-	return filepath.Clean(p)
+	return resolveExisting(filepath.Clean(p))
+}
+
+// resolveExisting is p with symlinks resolved in its longest existing
+// prefix; the rest (a target not written yet) is kept as it is.
+func resolveExisting(p string) string {
+	rest := ""
+	for dir := p; ; dir = filepath.Dir(dir) {
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(r, rest)
+		}
+		if parent := filepath.Dir(dir); parent == dir {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+	}
 }
 
 func hasItem(he *hubEnv, ref confighub.Ref) bool {
