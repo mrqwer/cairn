@@ -16,13 +16,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/agents/profile"
-	"github.com/mrqwer/cairn/internal/cli"
-	"github.com/mrqwer/cairn/internal/config"
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/view"
-	"github.com/mrqwer/cairn/internal/workspace"
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/agents/profile"
+	"github.com/mrqwer/cairn/v3/internal/cli"
+	"github.com/mrqwer/cairn/v3/internal/config"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 var sock = fmt.Sprintf("cairn-profiles-%d", os.Getpid())

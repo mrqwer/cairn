@@ -7,8 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/internal/agents/profile"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/agents/profile"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 func newAgentsQuotaCmd() *cobra.Command {

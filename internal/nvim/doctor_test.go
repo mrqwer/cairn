@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/doctor"
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/doctor"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 var t0 = time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)

@@ -5,7 +5,7 @@
 ```
 curl -fsSL https://raw.githubusercontent.com/mrqwer/cairn/main/install.sh | sh
 brew install mrqwer/tap/cairn
-go install github.com/mrqwer/cairn/cmd/cairn@latest
+go install github.com/mrqwer/cairn/v3/cmd/cairn@latest
 yay -S cairn-bin          # Arch Linux, from the AUR (any AUR helper, or makepkg)
 ```
 

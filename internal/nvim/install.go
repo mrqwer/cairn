@@ -13,9 +13,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/xdg"
-	runtime "github.com/mrqwer/cairn/nvim"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
+	runtime "github.com/mrqwer/cairn/v3/nvim"
 )
 
 // Dir is the installed runtime directory: <Data>/nvim (~/.local/share/cairn/nvim).

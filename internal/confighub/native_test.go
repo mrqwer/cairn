@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/testtool"
-	"github.com/mrqwer/cairn/internal/confighub"
-	"github.com/mrqwer/cairn/internal/history"
-	"github.com/mrqwer/cairn/internal/inventory"
+	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v3/internal/confighub"
+	"github.com/mrqwer/cairn/v3/internal/history"
+	"github.com/mrqwer/cairn/v3/internal/inventory"
 )
 
 // nativeRig is a rig with the real trust store, Claude's native MCP and

@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
 )
 
 // writeClaudeTranscript writes a synthetic Claude transcript under the test

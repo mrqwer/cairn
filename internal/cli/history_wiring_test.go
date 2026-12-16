@@ -17,11 +17,11 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/mrqwer/cairn/internal/agents/index"
-	"github.com/mrqwer/cairn/internal/confighub"
-	"github.com/mrqwer/cairn/internal/history"
-	"github.com/mrqwer/cairn/internal/knowledge"
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/confighub"
+	"github.com/mrqwer/cairn/v3/internal/history"
+	"github.com/mrqwer/cairn/v3/internal/knowledge"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 // cairn undo must take the knowledge write lock and confine writes below

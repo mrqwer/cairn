@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/execx"
 )
 
 // worktreeTask is a task in a new worktree of repo, branched from main.

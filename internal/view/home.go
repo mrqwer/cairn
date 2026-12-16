@@ -12,11 +12,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/conv"
-	"github.com/mrqwer/cairn/internal/agents/index"
-	"github.com/mrqwer/cairn/internal/tmux"
-	"github.com/mrqwer/cairn/internal/ui"
-	"github.com/mrqwer/cairn/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/tmux"
+	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 )
 
 // ScreenHome is the home view (spec ux-v2 §3): one row per project with

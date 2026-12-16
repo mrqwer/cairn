@@ -22,9 +22,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/mrqwer/cairn/internal/events"
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/host/disk"
+	"github.com/mrqwer/cairn/v3/internal/events"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/host/disk"
 )
 
 // Verification cadence and sample bounds (§7, Builder's call 13).

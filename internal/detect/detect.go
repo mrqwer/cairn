@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/execx"
-	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
 )
 
 // Tri is a three-valued answer. The zero value is Unknown, so a field left

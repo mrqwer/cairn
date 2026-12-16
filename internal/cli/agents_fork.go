@@ -7,11 +7,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/internal/agents"
-	"github.com/mrqwer/cairn/internal/agents/conv"
-	"github.com/mrqwer/cairn/internal/agents/task"
-	"github.com/mrqwer/cairn/internal/ui"
-	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/agents"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/agents/task"
+	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/view"
 )
 
 func newAgentsForkCmd() *cobra.Command {

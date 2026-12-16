@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/view"
 )
 
 // TestMaybeImportThrottled: the auto-import runs in the background at

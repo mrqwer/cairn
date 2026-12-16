@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 )
 
 // Text edits of a project file for the project commands (window add, rm,

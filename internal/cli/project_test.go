@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/history"
-	"github.com/mrqwer/cairn/internal/workspace"
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/history"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 func testDirs(t *testing.T) xdg.Dirs {

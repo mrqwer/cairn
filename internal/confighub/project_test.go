@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/agents/task"
-	"github.com/mrqwer/cairn/internal/confighub"
-	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/agents/task"
+	"github.com/mrqwer/cairn/v3/internal/confighub"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
 )
 
 // projRig is a trust rig with project p1 registered (root below the fake

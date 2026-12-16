@@ -8,9 +8,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/doctor"
-	"github.com/mrqwer/cairn/internal/host"
-	"github.com/mrqwer/cairn/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/doctor"
+	"github.com/mrqwer/cairn/v3/internal/host"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 )
 
 // IDWebPath is the doctor check comparing the PATH of cairn-web.service

@@ -11,13 +11,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/internal/adopt"
-	"github.com/mrqwer/cairn/internal/capture"
-	"github.com/mrqwer/cairn/internal/history"
-	"github.com/mrqwer/cairn/internal/tmux"
-	"github.com/mrqwer/cairn/internal/ui"
-	"github.com/mrqwer/cairn/internal/workspace"
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/adopt"
+	"github.com/mrqwer/cairn/v3/internal/capture"
+	"github.com/mrqwer/cairn/v3/internal/history"
+	"github.com/mrqwer/cairn/v3/internal/tmux"
+	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 // managedTarget returns the live session cairn capture <name> means when

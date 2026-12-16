@@ -24,11 +24,11 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/mrqwer/cairn/internal/agents/adapter"
-	agentsdoctor "github.com/mrqwer/cairn/internal/agents/doctor"
-	"github.com/mrqwer/cairn/internal/execx"
-	"github.com/mrqwer/cairn/internal/keychain"
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
+	agentsdoctor "github.com/mrqwer/cairn/v3/internal/agents/doctor"
+	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/keychain"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 // Main is the account that is the tool's base dir itself.

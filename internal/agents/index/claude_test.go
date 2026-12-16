@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
 )
 
 func claudeParser(t *testing.T) index.Parser {

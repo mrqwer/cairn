@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents"
-	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/agents"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
 )
 
 func convByID(t *testing.T, dir string) map[string]conv.Conversation {

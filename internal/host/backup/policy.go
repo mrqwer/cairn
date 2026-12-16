@@ -5,9 +5,9 @@ import (
 	"path"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/config"
-	"github.com/mrqwer/cairn/internal/host/units"
-	"github.com/mrqwer/cairn/internal/plan"
+	"github.com/mrqwer/cairn/v3/internal/config"
+	"github.com/mrqwer/cairn/v3/internal/host/units"
+	"github.com/mrqwer/cairn/v3/internal/plan"
 )
 
 // Policy is the inventory policy of the backup units.

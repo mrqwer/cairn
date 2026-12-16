@@ -10,11 +10,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/confighub/tomledit"
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/history"
-	"github.com/mrqwer/cairn/internal/inventory"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/confighub/tomledit"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/history"
+	"github.com/mrqwer/cairn/v3/internal/inventory"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 	"github.com/pelletier/go-toml/v2"
 )
 

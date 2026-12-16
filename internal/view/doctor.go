@@ -1,8 +1,8 @@
 package view
 
 import (
-	"github.com/mrqwer/cairn/internal/doctor"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/doctor"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // DoctorResult is one check in doctor --json.

@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/knowledge"
-	"github.com/mrqwer/cairn/internal/ui"
-	"github.com/mrqwer/cairn/internal/view"
-	"github.com/mrqwer/cairn/internal/workspace/layout"
+	"github.com/mrqwer/cairn/v3/internal/knowledge"
+	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/workspace/layout"
 )
 
 // The pages of spec §5 and §8.3: each screen of view.Load rendered by

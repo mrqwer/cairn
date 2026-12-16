@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/mrqwer/cairn/internal/history"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/history"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // nativeUndo is one native op to invert in the undo hook's Native step.

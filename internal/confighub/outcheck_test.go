@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/confighub"
-	"github.com/mrqwer/cairn/internal/confighub/mdblock"
+	"github.com/mrqwer/cairn/v3/internal/confighub"
+	"github.com/mrqwer/cairn/v3/internal/confighub/mdblock"
 )
 
 // checkHome is a fake home whose temporary directory (TMPDIR of the fake

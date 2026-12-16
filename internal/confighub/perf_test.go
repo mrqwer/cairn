@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/testtool"
-	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v3/internal/confighub"
 )
 
 // Spec 15 targets: status over 200 items x 3 tools < 300 ms, a no-op apply

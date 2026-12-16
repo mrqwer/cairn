@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/internal/host/wip"
+	"github.com/mrqwer/cairn/v3/internal/host/wip"
 )
 
 // wipEnv isolates HOME, XDG and git config, writes a config whose WIP root

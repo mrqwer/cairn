@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/task"
-	"github.com/mrqwer/cairn/internal/config"
-	"github.com/mrqwer/cairn/internal/execx"
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/history"
+	"github.com/mrqwer/cairn/v3/internal/agents/task"
+	"github.com/mrqwer/cairn/v3/internal/config"
+	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/history"
 )
 
 const recTaskID = "01JABCDEFGHJKMNPQRSTVWXYZ0"

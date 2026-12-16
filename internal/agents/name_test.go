@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/agents"
+	"github.com/mrqwer/cairn/v3/internal/agents"
 )
 
 func TestSuggestName(t *testing.T) {

@@ -3,7 +3,7 @@ package view
 import (
 	"context"
 
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // settingsScreen is config explain: one row per key with its effective

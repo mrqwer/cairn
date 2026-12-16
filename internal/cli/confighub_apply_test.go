@@ -12,8 +12,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/internal/confighub"
-	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/confighub"
+	"github.com/mrqwer/cairn/v3/internal/view"
 )
 
 const applyHub = "version = 1\n[context.base]\ntools = [\"claude\"]\n[skill.review]\ntools = [\"claude\"]\n"

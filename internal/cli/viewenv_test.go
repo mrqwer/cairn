@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/doctor"
+	"github.com/mrqwer/cairn/v3/internal/doctor"
 )
 
 // The view's Doctor is doctorResults on the env's tmux server.

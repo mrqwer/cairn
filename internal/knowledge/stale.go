@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
 )
 
 // Anchor states (knowledge spec 7.3).

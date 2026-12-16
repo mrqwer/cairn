@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/testtool"
-	"github.com/mrqwer/cairn/internal/confighub"
-	"github.com/mrqwer/cairn/internal/doctor"
+	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v3/internal/confighub"
+	"github.com/mrqwer/cairn/v3/internal/doctor"
 )
 
 // doctorEnv is a fake home whose PATH is the host's (fake tools are found

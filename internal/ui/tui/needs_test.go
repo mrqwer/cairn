@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/conv"
-	"github.com/mrqwer/cairn/internal/modules"
-	"github.com/mrqwer/cairn/internal/ui/term"
-	"github.com/mrqwer/cairn/internal/ui/tui"
-	"github.com/mrqwer/cairn/internal/view"
-	vrun "github.com/mrqwer/cairn/internal/view/run"
-	"github.com/mrqwer/cairn/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/modules"
+	"github.com/mrqwer/cairn/v3/internal/ui/term"
+	"github.com/mrqwer/cairn/v3/internal/ui/tui"
+	"github.com/mrqwer/cairn/v3/internal/view"
+	vrun "github.com/mrqwer/cairn/v3/internal/view/run"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 )
 
 // sectionsModel is home on dataFake with a permission prompt (01C4, on

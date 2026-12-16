@@ -13,11 +13,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/confighub/jsonedit"
-	"github.com/mrqwer/cairn/internal/confighub/mdblock"
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/history"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/confighub/jsonedit"
+	"github.com/mrqwer/cairn/v3/internal/confighub/mdblock"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/history"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // placeholderID stands for {id} while a target's path pattern is computed.

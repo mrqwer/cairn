@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/execx"
-	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
 )
 
 func TestCopyIncludeGlob(t *testing.T) {

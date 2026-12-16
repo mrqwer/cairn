@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
 )
 
 func TestWriteAtomicReplacesContent(t *testing.T) {

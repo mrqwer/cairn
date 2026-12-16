@@ -11,9 +11,9 @@ import (
 	"path"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/config"
-	"github.com/mrqwer/cairn/internal/detect"
-	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/config"
+	"github.com/mrqwer/cairn/v3/internal/detect"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
 )
 
 // RootBuilder generates the root-level actions for mode from the host config

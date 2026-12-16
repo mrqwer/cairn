@@ -101,7 +101,7 @@ func trustedValues(t *testing.T, extra map[string]string) []string {
 	}
 	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}, Defs: map[*ast.Ident]types.Object{}}
 	conf := types.Config{Importer: importer.ForCompiler(fset, "gc", exportLookup(t))}
-	if _, err := conf.Check("github.com/mrqwer/cairn/internal/web", fset, files, info); err != nil {
+	if _, err := conf.Check("github.com/mrqwer/cairn/v3/internal/web", fset, files, info); err != nil {
 		t.Fatal(err)
 	}
 	var mark types.Object

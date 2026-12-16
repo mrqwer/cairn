@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/conv"
-	"github.com/mrqwer/cairn/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
 )
 
 const forkParentNative = "0b9d6f1e-6c1a-4f3e-9d2b-7a5c3e1f2d40"

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
 )
 
 // migrate-windows moves the conversations of an old agents window into

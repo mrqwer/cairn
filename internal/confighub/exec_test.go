@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/v3/internal/confighub"
 )
 
 const execHub = `version = 1

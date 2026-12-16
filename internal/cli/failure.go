@@ -15,9 +15,9 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/mrqwer/cairn/internal/history"
-	"github.com/mrqwer/cairn/internal/tmux"
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/history"
+	"github.com/mrqwer/cairn/v3/internal/tmux"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 // Explain is the one line main prints for a failed command: the error,

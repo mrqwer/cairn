@@ -1,6 +1,7 @@
 package packaging
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,7 +62,7 @@ func TestFormula(t *testing.T) {
 func TestReleaseNamesAgree(t *testing.T) {
 	gr := read(t, filepath.Join("..", ".goreleaser.yaml"))
 	for _, w := range []string{"version: 2", `name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"`, "formats: [tar.gz]",
-		"goos: [linux, darwin]", "goarch: [amd64, arm64]", "-X github.com/mrqwer/cairn/internal/cli.Version={{ .Version }}",
+		"goos: [linux, darwin]", "goarch: [amd64, arm64]", "-X github.com/mrqwer/cairn/v3/internal/cli.Version={{ .Version }}",
 		"name_template: checksums.txt", "algorithm: sha256", "sboms:", "cmd: cosign", "artifacts: checksum", "draft: true", "project_name: cairn",
 		"main: ./cmd/cairn", "CGO_ENABLED=0", "- LICENSE"} {
 		if !strings.Contains(gr, w) {
@@ -212,5 +213,33 @@ func TestAURPackage(t *testing.T) {
 	}
 	if b, err := exec.Command("sh", filepath.Join("aur", "pkgbuild.sh"), "3.0.0-rc1", sums, t.TempDir()).CombinedOutput(); err == nil {
 		t.Fatalf("a version makepkg refuses (a hyphen) rendered:\n%s", b)
+	}
+}
+
+// releaseMajor is the major version the releases are tagged with (spec v3:
+// v3.0.0 first). Bump it together with the module path.
+const releaseMajor = 3
+
+// TestModulePathMatchesMajor: Go accepts a vN tag (N ≥ 2) only for a
+// module path ending in /vN, so go install …@latest installs the release
+// only then; the ldflags, the justfile and the install lines use that path.
+func TestModulePathMatchesMajor(t *testing.T) {
+	m := regexp.MustCompile(`(?m)^module (\S+)$`).FindStringSubmatch(read(t, filepath.Join("..", "go.mod")))
+	if m == nil {
+		t.Fatal("go.mod has no module line")
+	}
+	mod := m[1]
+	if want := fmt.Sprintf("github.com/mrqwer/cairn/v%d", releaseMajor); mod != want {
+		t.Fatalf("module %s, want %s for v%d.x tags", mod, want, releaseMajor)
+	}
+	for f, w := range map[string]string{
+		".goreleaser.yaml":      "-X " + mod + "/internal/cli.Version=",
+		"justfile":              "-X " + mod + "/internal/cli.Version=",
+		"README.md":             "go install " + mod + "/cmd/cairn@latest",
+		"docs/guide/install.md": "go install " + mod + "/cmd/cairn@latest",
+	} {
+		if !strings.Contains(read(t, filepath.Join("..", f)), w) {
+			t.Errorf("%s lacks %q", f, w)
+		}
 	}
 }

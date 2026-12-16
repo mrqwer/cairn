@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/adapter"
-	"github.com/mrqwer/cairn/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
 )
 
 var tailT0 = time.Date(2026, 11, 2, 9, 30, 0, 0, time.UTC)

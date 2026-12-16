@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // hostApplyAction applies the host settings: it needs root, so sudo asks in

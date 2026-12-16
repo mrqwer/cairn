@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
 )
 
 // TestMain lets this test binary act as a fake native tool.

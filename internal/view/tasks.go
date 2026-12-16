@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/conv"
-	"github.com/mrqwer/cairn/internal/agents/task"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/agents/task"
 )
 
 // TaskRow is one task in task ls --json.

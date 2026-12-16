@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/confighub"
+	"github.com/mrqwer/cairn/v3/internal/confighub"
 )
 
 // trustApprover approves (or not) every trust question and records what

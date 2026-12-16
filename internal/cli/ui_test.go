@@ -9,9 +9,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/ui/tui"
-	"github.com/mrqwer/cairn/internal/view"
-	"github.com/mrqwer/cairn/internal/view/run"
+	"github.com/mrqwer/cairn/v3/internal/ui/tui"
+	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/view/run"
 )
 
 // fakeUI swaps the terminal check and the TUI itself: term says whether

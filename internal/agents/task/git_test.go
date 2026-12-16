@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/execx"
 )
 
 // gitEnv isolates git from the user's configuration and identity: HOME and

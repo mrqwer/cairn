@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/doctor"
-	"github.com/mrqwer/cairn/internal/modules"
+	"github.com/mrqwer/cairn/v3/internal/doctor"
+	"github.com/mrqwer/cairn/v3/internal/modules"
 )
 
 // realModules runs a test with module detection on (TestMain turns every

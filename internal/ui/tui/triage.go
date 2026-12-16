@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/ui/term"
-	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/ui/term"
+	"github.com/mrqwer/cairn/v3/internal/view"
 )
 
 // The triage view (g a, :triage): the conversation list of

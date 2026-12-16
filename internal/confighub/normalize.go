@@ -5,8 +5,8 @@ import (
 	"encoding/hex"
 	"sort"
 
-	"github.com/mrqwer/cairn/internal/confighub/jsonedit"
-	"github.com/mrqwer/cairn/internal/confighub/mdblock"
+	"github.com/mrqwer/cairn/v3/internal/confighub/jsonedit"
+	"github.com/mrqwer/cairn/v3/internal/confighub/mdblock"
 )
 
 // Normalize removes a leading UTF-8 BOM and turns CRLF into LF. A lone \r

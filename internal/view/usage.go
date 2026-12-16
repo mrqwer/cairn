@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/mrqwer/cairn/internal/agents/adapter"
-	"github.com/mrqwer/cairn/internal/agents/conv"
-	"github.com/mrqwer/cairn/internal/agents/profile"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/agents/profile"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // UsageGroup is one row of agents usage.

@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/confighub/jsonedit"
-	"github.com/mrqwer/cairn/internal/confighub/tomledit"
-	"github.com/mrqwer/cairn/internal/fsx"
-	"github.com/mrqwer/cairn/internal/history"
-	"github.com/mrqwer/cairn/internal/inventory"
+	"github.com/mrqwer/cairn/v3/internal/confighub/jsonedit"
+	"github.com/mrqwer/cairn/v3/internal/confighub/tomledit"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/history"
+	"github.com/mrqwer/cairn/v3/internal/inventory"
 )
 
 // entryRec is what an entry write inserted, kept in the ownership record's

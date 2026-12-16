@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/workspace"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 )
 
 // A pane whose cwd is above the project root (a "remote" shell in ~) must

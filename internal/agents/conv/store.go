@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/events"
-	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/events"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
 	"golang.org/x/sys/unix"
 )
 

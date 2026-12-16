@@ -3,7 +3,7 @@ package config_test
 import (
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/config"
+	"github.com/mrqwer/cairn/v3/internal/config"
 )
 
 func TestSizeParseAndJournald(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/view"
 )
 
 // Limits of spec §8.3.

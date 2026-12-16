@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/confighub"
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/confighub"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 // fakeHome is a temporary HOME with the tool directories every descriptor

@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
 )
 
 // Anchor ties a note to a file or directory, optionally to lines or a symbol,

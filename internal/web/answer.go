@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"slices"
 
-	"github.com/mrqwer/cairn/internal/view"
-	"github.com/mrqwer/cairn/internal/view/run"
+	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/view/run"
 )
 
 // Answering a permission prompt from the app (spec v3 §3.2, §8.1), as the

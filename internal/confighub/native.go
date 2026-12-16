@@ -16,11 +16,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/index"
-	"github.com/mrqwer/cairn/internal/execx"
-	"github.com/mrqwer/cairn/internal/inventory"
-	"github.com/mrqwer/cairn/internal/proc"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/inventory"
+	"github.com/mrqwer/cairn/v3/internal/proc"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // NativeOp is what an op of a native target (spec 8.3) keeps to undo it

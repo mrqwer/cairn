@@ -17,8 +17,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/internal/agents/usage"
-	"github.com/mrqwer/cairn/internal/xdg"
+	"github.com/mrqwer/cairn/v3/internal/agents/usage"
+	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
 // The demo's fixture (spec v3 §9.4): made-up conversations in made-up

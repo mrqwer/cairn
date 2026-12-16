@@ -1,8 +1,8 @@
 package tui
 
 import (
-	"github.com/mrqwer/cairn/internal/ui"
-	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/view"
 )
 
 // toNeeds is g i: home, the cursor on the first Needs you row (§14).

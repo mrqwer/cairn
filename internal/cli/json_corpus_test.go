@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
 )
 
 // TestJSONCorpus runs every --json case of the golden corpus on its

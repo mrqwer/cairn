@@ -3,7 +3,7 @@ package view_test
 import (
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/view"
 )
 
 func TestRefreshCommandEveryScreen(t *testing.T) {

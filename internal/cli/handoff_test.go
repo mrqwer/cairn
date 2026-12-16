@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/tmux"
+	"github.com/mrqwer/cairn/v3/internal/tmux"
 )
 
 // fakeHandoff records the handoffs; client "" is no client attached.

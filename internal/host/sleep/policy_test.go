@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/config"
-	"github.com/mrqwer/cairn/internal/detect"
-	"github.com/mrqwer/cairn/internal/host/sleep"
-	"github.com/mrqwer/cairn/internal/plan"
+	"github.com/mrqwer/cairn/v3/internal/config"
+	"github.com/mrqwer/cairn/v3/internal/detect"
+	"github.com/mrqwer/cairn/v3/internal/host/sleep"
+	"github.com/mrqwer/cairn/v3/internal/plan"
 )
 
 const (

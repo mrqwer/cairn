@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/history"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/history"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // execUnit is one piece of executable content a whole-file write would

@@ -3,7 +3,7 @@ package doctor
 import (
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
 )
 
 // Probe details go through the index redactor, the one set of secret

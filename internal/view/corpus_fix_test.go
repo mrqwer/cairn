@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/internal/agents/conv"
-	"github.com/mrqwer/cairn/internal/doctor"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/doctor"
 )
 
 const ctlText = "a\x1b[31mb\x1b]52;c;eA==\x07c\u202ed\x00e\xff"

@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/inventory"
-	"github.com/mrqwer/cairn/internal/plan"
+	"github.com/mrqwer/cairn/v3/internal/inventory"
+	"github.com/mrqwer/cairn/v3/internal/plan"
 )
 
 // enabledStates are `systemctl is-enabled` answers meaning the unit was

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	runtime "github.com/mrqwer/cairn/nvim"
+	runtime "github.com/mrqwer/cairn/v3/nvim"
 )
 
 func embedded(t *testing.T) []string {

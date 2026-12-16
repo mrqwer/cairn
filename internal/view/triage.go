@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mrqwer/cairn/internal/agents/conv"
-	"github.com/mrqwer/cairn/internal/ui"
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/ui"
 )
 
 // ScreenTriage is the conversation triage view (a TUI screen, like home):

@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mrqwer/cairn/internal/agents/index"
-	"github.com/mrqwer/cairn/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
+	"github.com/mrqwer/cairn/v3/internal/fsx"
 )
 
 // Refresh brings the index cache up to date with the notes. It walks the root
