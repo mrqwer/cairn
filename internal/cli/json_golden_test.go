@@ -292,6 +292,13 @@ func jsonCases() []jsonCase {
 		{name: "agent_find", args: []string{"agent", "find", "login", "--archived", "--json"}},
 		{name: "agent_import", args: []string{"agent", "import", "--dry-run", "--json"}},
 		{name: "agent_doctor", args: []string{"agent", "doctor", "--json"}},
+		{name: "doctor_secrets", args: []string{"doctor", "secrets", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			p := filepath.Join(f.dir, "leak.jsonl")
+			writeFile(t, p, secretLine("hello")+secretLine("OPENAI_API_KEY="+secretOpenAI))
+			putConvs(t, f.dir, conv.Conversation{ID: "01JW00000000000000000000S1", Name: "env debug", Tool: "claude",
+				TranscriptRef: p, Project: "demo", LastActivityAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)})
+		}},
 		{name: "agent_hooks_status", args: []string{"agent", "hooks", "status", "--json"}},
 		{name: "agent_hooks_install_plan", args: []string{"agent", "hooks", "install", "--tool", "claude", "--plan", "--json"}, setup: jsonHookSelf},
 		{name: "agent_hooks_uninstall_plan", args: []string{"agent", "hooks", "uninstall", "--tool", "claude", "--plan", "--json"}, setup: func(t *testing.T, f *jsonFix) {

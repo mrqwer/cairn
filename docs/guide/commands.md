@@ -358,6 +358,9 @@ keeps the same list:
   (delete that file once checked; the `damaged` events left behind show nothing).
 - **Conversation records**: unreadable record lines, or conversations with times in the future.
 - **Dead panes**: panes cairn sync does not restart, with what restarts them.
+- **Secrets in transcripts**: `N conversation(s) hold secrets in their transcripts`, fix
+  `cairn doctor secrets` (below). Doctor scans for at most 2 s per run; what it read is cached, so the
+  next run goes on where it stopped (`at least N … scan not finished` until then).
 
 When a command fails, its last line is one `cairn: …` line; when the cause is the environment it ends in
 the fix, which `cairn doctor` checks too:
@@ -399,6 +402,36 @@ older version still running could lose an event it appends while a newer one mov
 Times from the future read as age
 `0 s`. Several cairn processes at once are safe: writers take locks, and a command that waited too long
 says so (`try again in a moment`).
+
+## `cairn doctor secrets`
+
+`cairn doctor secrets [--project P] [--since 90d] [--json]` finds API keys, tokens and private keys that
+leaked into your conversations' transcripts (a `.env` the agent read, `printenv`, a pasted credential), so
+you can revoke them before a transcript is shared or committed:
+
+```
+01KX…                      env debug                    claude@work      api
+    line 2      openai-key            sk-p…j0Kl
+    /home/me/.claude/projects/-home-me-api/5f1c….jsonl
+2 conversation(s) hold 2 secret(s) (148 transcript(s) scanned)
+fix: revoke each key at its provider and make a new one; cairn never changes transcripts
+```
+
+- **Rules**: `anthropic-key`, `openai-key`, `github-token`, `aws-key`, `private-key`, `jwt`, `other-token`
+  (Stripe, Slack, GitLab, Hugging Face, npm, Google and other known formats) and `generic-high-entropy`
+  (a random-looking string of 32 to 256 characters right after a word such as `key`, `token`, `secret` or
+  `password`). These are the patterns cairn's redactor masks. Ids, signatures, encrypted reasoning and
+  inline images in the transcript are skipped, and so are publishable keys (`pk_live_…`), placeholders
+  (`…EXAMPLE`, `0123456789…`), git hashes, UUIDs and checksums (`h1:`, `sha512-`).
+- **Never whole**: each secret shows only its first and last four characters (a private key its `BEGIN`
+  line). Nothing is written but the scan cache, `~/.cache/cairn/agents/secrets-scan.json` (0600), which holds
+  line numbers, rule names and short hashes, never a secret or a part of one. Nothing is sent anywhere.
+- **Incremental**: a transcript is read again only from where the last scan stopped; one that shrank or was
+  rewritten is read again whole.
+- **Committed?** A transcript inside a git work tree is flagged with the command that shows whether it
+  was committed (`git -C <root> log --oneline -- <file>`).
+- `--project` and `--since` (an age like `90d`, `36h`, or a date) select conversations as `agent find` does;
+  archived conversations are included. Exit code 1 when a secret is found, else 0.
 
 ## `cairn init`
 

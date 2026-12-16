@@ -18,6 +18,8 @@
     `cairn agent open` to go to it.
 11. Run on several logged-in accounts: `cairn account add claude work`, then
     `cairn agent switch "fix login" --account work` when one hits its limit (see [Accounts](#accounts)).
+12. Check that no API key leaked into a transcript: `cairn doctor secrets` (read-only; each key shown
+    masked, see [commands](commands.md#cairn-doctor-secrets)).
 
 Tools are described by adapters (`claude`, `codex`, `agy` built in; your own or overrides in
 `~/.config/cairn/tools/<name>.toml`). Records are an append-only file,
