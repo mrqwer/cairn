@@ -34,7 +34,7 @@ restore)
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
-    --target) tgt=$2; echo "$tgt $(stat -c %a "$tgt")" >> "` + e.bin + `/targets"; shift 2 ;;
+    --target) tgt=$2; echo "$tgt $(stat -c %a "$tgt" 2>/dev/null || stat -f %Lp "$tgt")" >> "` + e.bin + `/targets"; shift 2 ;;
     --include) mkdir -p "$tgt$(dirname "$2")"; cp "$FAKE_SNAP$2" "$tgt$2"; shift 2 ;;
     *) shift ;;
     esac

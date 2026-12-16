@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v3/internal/testenv"
 )
 
 var (
@@ -33,7 +34,10 @@ var (
 
 func TestMain(m *testing.M) {
 	testtool.MaybeRun() // the confighub tests' fake claude and codex re-run this binary
-	os.Exit(run(m))
+	cleanup := testenv.ShortTempDir()
+	code := run(m)
+	cleanup()
+	os.Exit(code)
 }
 
 func run(m *testing.M) int {
