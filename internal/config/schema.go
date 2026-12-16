@@ -57,6 +57,7 @@ var docs = map[string]string{
 	"agents.notify.enabled":          "desktop notifications when a conversation waits, finishes or fails",
 	"agents.notify.min_interval":     "shortest time between two notifications of one conversation's state",
 	"agents.notify.max_per_minute":   "cap on notifications per minute over all conversations",
+	"notify.url":                     "phone push: ntfy topic URL or webhook that gets a POST per notification (labels only)",
 	"tasks.default_isolation":        "where a new task works: here, in a worktree, or ask",
 	"tasks.branch_prefix":            "task branches are <prefix>/<slug>",
 	"tasks.worktree_root":            "directory of task worktrees (empty = the state dir)",

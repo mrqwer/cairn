@@ -28,7 +28,7 @@ import (
 //     $WEB_FAKE_DIR/ran and its CAIRN_ORIGIN to origin. A preview (an argv
 //     with --json) prints the file preview and exits with preview.exit
 //     (0 when absent); any other argv acts as the file run says (ok,
-//     token, wait-int, sleep).
+//     token, wait-int, sleep, changed: the CLI's refusal, exit 3).
 //   - cli: the real cairn (internal/cli), as cmd/cairn runs it, in the
 //     temp home its environment names. WEB_CLI_LOCKWAIT shortens the
 //     confighub lock wait of config apply.
@@ -105,6 +105,9 @@ func fakeCairn() int {
 		case <-time.After(20 * time.Second):
 			return 0
 		}
+	case "changed":
+		fmt.Fprintln(os.Stderr, "cairn: prompt changed — open it")
+		return 3
 	case "sleep":
 		appendFile("ready", "1")
 		time.Sleep(20 * time.Second)

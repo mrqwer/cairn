@@ -68,6 +68,8 @@ func (c *Config) Value(key string) (string, bool) {
 		return c.Agents.Notify.MinInterval.SystemdSpan(), true
 	case "agents.notify.max_per_minute":
 		return strconv.Itoa(c.Agents.Notify.MaxPerMinute), true
+	case "notify.url":
+		return c.Notify.URL, true
 	case "ui.web.port":
 		return strconv.Itoa(c.UI.Web.Port), true
 	case "ui.web.theme":

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/mrqwer/cairn/internal/ui"
 	"github.com/mrqwer/cairn/internal/view"
@@ -58,6 +60,9 @@ func (s *Server) jobViewOf(j *run.Job) jobView {
 		jv.Cancel, jv.CSRF, jv.Label = href+"/cancel", s.csrf, view.WebJobCancel
 	case j.Code == 0:
 		jv.Word, jv.Tone = run.ExitWord(j.Code), string(view.ToneOK)
+	case answerJob(j.Argv):
+		// An answer the CLI refused says why (the prompt changed, ...).
+		jv.Word, jv.Tone = view.CLIReason([]byte(strings.Join(j.Lines, "\n")), view.PromptGone), string(view.ToneWarn)
 	case j.Code == run.ExitChanged && run.ExpectsRev(j.Argv):
 		jv.Word, jv.Tone = view.WebJobChanged, string(view.ToneWarn)
 	case j.Code == 3, j.Code == 4, j.Code == 130:
@@ -66,6 +71,11 @@ func (s *Server) jobViewOf(j *run.Job) jobView {
 		jv.Word, jv.Tone = run.ExitWord(j.Code), string(view.ToneCrit)
 	}
 	return jv
+}
+
+// answerJob: argv answers a conversation (agent approve, deny or send).
+func answerJob(argv []string) bool {
+	return len(argv) > 1 && argv[0] == "agent" && slices.Contains([]string{"approve", "deny", "send"}, argv[1])
 }
 
 // jobPage answers GET /jobs/{n}; ?frag=job (or main) is the fragment a

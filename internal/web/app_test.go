@@ -121,7 +121,7 @@ var appActions = map[string]string{
 	view.ActionNewConv: "project=api&tool=claude", "ws.open": "project=api", "ws.plan": "project=api", view.ActionNote: "project=api",
 	view.ActionClean: "project=none", view.ActionDoctor: "", view.ActionSwitch: "conv=01C1&account=work",
 	view.ActionAccountAdd: "tool=claude&account=work", view.ActionAccountLogin: "tool=claude&account=work",
-	view.ActionAccountDefault: "tool=claude&account=work&project=api", "ws.edit": "project=api",
+	view.ActionAccountDefault: "tool=claude&account=work&project=api", "ws.edit": "project=api", view.ActionReply: "conv=01C1&text=yes",
 }
 
 // TestAppActionsPreviewTheirArgv: each app action, with valid

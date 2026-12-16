@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,6 +150,37 @@ func TestWatchDisabledByConfig(t *testing.T) {
 	}
 	if !strings.Contains(out, "agents.notify.enabled") {
 		t.Fatalf("no note that notifications are off:\n%s", out)
+	}
+}
+
+// TestWatchPushesToNotifyURL: with notify.url set, a transition is pushed
+// there (labels only) even with the desktop notifications off, which then
+// send nothing.
+func TestWatchPushesToNotifyURL(t *testing.T) {
+	dir := hostTestEnv(t)
+	log := fakeNotifySend(t)
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, r.Header.Get("Title")+"|"+string(b))
+	}))
+	defer srv.Close()
+	cfg := filepath.Join(dir, "config/cairn/cairn.toml")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("[agents.notify]\nenabled = false\n\n[notify]\nurl = \""+srv.URL+"/topic\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	putLive(t, testStore(dir), watchConv("A1", conv.StateWorking), true)
+	mustRun(t, "", "agent", "watch", "--once")
+	setState(t, dir, "A1", conv.StateWaiting)
+	out := mustRun(t, "", "agent", "watch", "--once")
+	if len(bodies) != 1 || bodies[0] != "cairn: name A1 is waiting for you|demo\ncairn agent open A1" {
+		t.Fatalf("pushes %q\n%s", bodies, out)
+	}
+	if c := notifyCalls(t, log); len(c) != 0 {
+		t.Fatalf("desktop off but notified: %q", c)
 	}
 }
 

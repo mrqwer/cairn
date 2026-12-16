@@ -183,7 +183,7 @@ func (m *Model) JobEvent(ev run.JobEvent) bool {
 		// Refused (exit 3: the prompt or state changed) or failed: why,
 		// and the screens reload (true below) to show where it stands.
 		m.note(run.ExitLine(ev.Code))
-		m.footer, m.warn = ui.SafeLine(cliReason([]byte(m.job.why), view.PromptGone)), true
+		m.footer, m.warn = ui.SafeLine(view.CLIReason([]byte(m.job.why), view.PromptGone)), true
 	case ev.Code == run.ExitChanged && run.ExpectsRev(m.job.argv):
 		// Changed elsewhere: nothing was written; the screens reload
 		// (true below) so the user reviews the new state and retries.

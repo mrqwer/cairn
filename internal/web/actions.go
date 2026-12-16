@@ -79,11 +79,13 @@ var Allowlist = map[string]ActionSpec{
 	"config.untrust":    {ID: "config.untrust", Params: []ParamSpec{{Name: "item", Kind: ParamItem}}},
 	"history.undo":      {ID: "history.undo", Params: []ParamSpec{{Name: "event", Kind: ParamEvent}}},
 	// The home and triage actions (the terminal UI's keys).
-	view.ActionRename:       {ID: view.ActionRename, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}, {Name: "name", Kind: ParamTitle}, revParam}},
-	view.ActionMove:         {ID: view.ActionMove, Params: []ParamSpec{convsParam, {Name: "project", Kind: ParamProject, None: true}, revParam}},
-	view.ActionImportant:    {ID: view.ActionImportant, Params: []ParamSpec{convsParam, revParam}},
-	view.ActionOpen:         {ID: view.ActionOpen, Params: []ParamSpec{convsParam, revParam}},
-	view.ActionUnarchive:    {ID: view.ActionUnarchive, Params: []ParamSpec{convsParam, revParam}},
+	view.ActionRename:    {ID: view.ActionRename, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}, {Name: "name", Kind: ParamTitle}, revParam}},
+	view.ActionMove:      {ID: view.ActionMove, Params: []ParamSpec{convsParam, {Name: "project", Kind: ParamProject, None: true}, revParam}},
+	view.ActionImportant: {ID: view.ActionImportant, Params: []ParamSpec{convsParam, revParam}},
+	view.ActionOpen:      {ID: view.ActionOpen, Params: []ParamSpec{convsParam, revParam}},
+	view.ActionUnarchive: {ID: view.ActionUnarchive, Params: []ParamSpec{convsParam, revParam}},
+	// A reply types one line into a conversation waiting in its pane.
+	view.ActionReply:        {ID: view.ActionReply, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}, {Name: "text", Kind: ParamTitle}}},
 	view.ActionNewConv:      {ID: view.ActionNewConv, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, {Name: "tool", Kind: ParamChoice}}},
 	view.ActionSwitch:       {ID: view.ActionSwitch, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}, {Name: "account", Kind: ParamSlug}, revParam}},
 	view.ActionAccountAdd:   {ID: view.ActionAccountAdd, Params: []ParamSpec{{Name: "tool", Kind: ParamChoice}, {Name: "account", Kind: ParamSlug}}},

@@ -95,6 +95,9 @@ func newConfigExplainCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				if v, _ := cfg.Value(k); view.MaskSetting(k, v) != v {
+					line = strings.Replace(line, v, view.MaskSetting(k, v), 1)
+				}
 				if key == "" {
 					line = k + "  " + line
 				}

@@ -285,6 +285,9 @@ const (
 	// WebPlanChanged refuses a confirmation whose preview is not the one
 	// shown now, was never shown, or already ran.
 	WebPlanChanged = "The plan changed; review it again"
+	// WebPromptUnread: an answer to a prompt this page did not read, or
+	// answered already.
+	WebPromptUnread = "that prompt was not read here or is answered already: read it again"
 	// WebConfirmSlug labels the field a not-undoable run needs.
 	WebConfirmSlug = "Type the task slug to confirm"
 	// WebConfirmWrong refuses a not-undoable run whose typed slug is not
