@@ -334,7 +334,12 @@ func startDemo(p demoPaths) error {
 // cleanDemo stops the demo's tmux server and removes its directory; it
 // refuses a directory the demo did not make.
 func cleanDemo(dir string) error {
-	dir = filepath.Clean(dir)
+	// Absolute: the in-demo script runs with the demo's home as its
+	// working directory.
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
 	if fi, err := os.Lstat(filepath.Join(dir, demoMarker)); err != nil || !fi.Mode().IsRegular() {
 		return fmt.Errorf("%s is no cairn demo (no %s in it); nothing removed", dir, demoMarker)
 	}

@@ -10,7 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -127,12 +129,18 @@ func TestSystemDemo(t *testing.T) {
 	if _, err := os.Stat(other); err != nil {
 		t.Fatal(err)
 	}
-	if out, errOut, err := runWith(t, demoEnv(caller), caller, "system", "demo", "--clean", dir); err != nil {
+	// --clean, given a relative path, stops the demo's tmux server too.
+	pid, err := strconv.Atoi(strings.TrimSpace(inDemo(t, dir, "tmux", "-L", "demo", "display-message", "-p", "#{pid}")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, errOut, err := runWith(t, demoEnv(caller), filepath.Dir(dir), "system", "demo", "--clean", filepath.Base(dir)); err != nil {
 		t.Fatalf("--clean: %v\n%s%s", err, out, errOut)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("the demo dir is still there: %v", err)
 	}
+	waitFor(t, "the demo's tmux server to exit", func() bool { return syscall.Kill(pid, 0) != nil })
 	assertDefaultUntouched(t, before, hadDefault)
 }
 
