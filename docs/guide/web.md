@@ -125,7 +125,8 @@ To reach it, the phone opens an SSH tunnel to the machine's loopback, with the s
 ends (the server answers only `127.0.0.1:<its port>`): run cairn web on a fixed port
 (`cairn web --port 7777 --no-open`, or `ui.web.port = 7777` / `cairn web service`), forward local
 port 7777 to `127.0.0.1:7777` in the phone's SSH app (`ssh -L 7777:127.0.0.1:7777 host` on a
-laptop), and open the URL cairn web printed. A proxy in front of it (a reverse proxy, `tailscale
+laptop), and open the URL with the login token that `cairn web --url` prints on the machine (the
+plain address answers 401). A proxy in front of it (a reverse proxy, `tailscale
 serve`) is refused today: the Host and Origin checks accept only loopback.
 
 ## Accounts
