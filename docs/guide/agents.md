@@ -197,10 +197,12 @@ cairn settings notify.context true       # one notification when a conversation 
   transcripts; codex `compacted`); `--json` gives the last one's time.
 - **Windows** come from the adapter: `[models."<id>"] context_window = …` in
   `tools/<tool>.toml`, by the model id the transcript names; a key ending in `*` is a prefix (the
-  longest wins). The built-in claude table has `[models."claude-*"]` 200 000 tokens with
-  `max_context_window = 1000000`: a conversation whose input is over 200k runs in the 1M mode and
-  is measured against 1M. codex transcripts report their own window (`model_context_window`), used
-  when the adapter lists none. agy has no window: blank.
+  longest wins). The built-in claude table gives the opus-5 and sonnet-5 families
+  (`claude-opus-5*`, `claude-sonnet-5*`) 1 000 000 tokens; other Claude models (`claude-*`) have
+  200 000 with `max_context_window = 1000000`: a conversation whose input is over 200k runs in the 1M
+  mode and is measured against 1M. An input over every window the table lists means a larger window
+  than known: the cell shows at most 100 %. codex transcripts report their own window
+  (`model_context_window`), used when the adapter lists none. agy has no window: blank.
 - The TUI's Conversations (triage) screen and Home's Working rows show it (`ctx 73% ⟲2`); the
   web gets the same data in `/ui/state` (`ctx`, `ctxTone`, `compactions`).
 - Transcripts are read incrementally: each look reads only what was appended (an unchanged file is

@@ -46,11 +46,19 @@ permission_mode = ["acceptEdits", "auto", "bypassPermissions", "default", "dontA
 unset = ["ANTHROPIC_API_KEY"]
 
 # Context windows by the model id of the transcript (context health, the
-# CTX column): every Claude model has 200k tokens; one run with the 1M
-# long-context mode is seen by an input over 200k.
+# CTX column); the longest matching prefix wins. The opus-5 and sonnet-5
+# families run with a 1M window. Older models have 200k, and a run in the
+# 1M long-context mode is seen by an input over 200k. An input over every
+# window listed is taken as the window (100 %).
 [models."claude-*"]
 context_window = 200000
 max_context_window = 1000000
+
+[models."claude-opus-5*"]
+context_window = 1000000
+
+[models."claude-sonnet-5*"]
+context_window = 1000000
 
 [history]
 locator = "~/.claude/projects/*/{native_id}.jsonl"

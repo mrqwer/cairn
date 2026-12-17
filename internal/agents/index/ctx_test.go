@@ -140,7 +140,7 @@ func TestCtxOtherParserAndMissing(t *testing.T) {
 	if len(got) != 0 {
 		t.Fatalf("got %+v", got)
 	}
-	if Pct(0, 100) != -1 || Pct(5, 0) != -1 || Pct(95, 100) != 95 {
+	if Pct(0, 100) != -1 || Pct(5, 0) != -1 || Pct(95, 100) != 95 || Pct(150, 100) != 100 {
 		t.Fatal("Pct")
 	}
 }

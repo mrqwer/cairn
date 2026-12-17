@@ -81,8 +81,31 @@ type Model struct {
 
 // ContextWindow is the context window of model for a conversation whose
 // last input was tokens: the [models] entry's window (its larger one when
-// tokens is over it), else 0 (unknown).
+// tokens is over it), else 0 (unknown). An input over the entry's windows
+// means the model runs with a larger one than the table says: the
+// smallest window the table knows that holds it, else the input itself,
+// so the use is never over 100 %.
 func (a Adapter) ContextWindow(model string, tokens int64) int64 {
+	w := a.modelWindow(model, tokens)
+	if w == 0 || tokens <= w {
+		return w
+	}
+	best := int64(0)
+	for _, m := range a.Models {
+		for _, x := range []int64{m.ContextWindow, m.MaxContextWindow} {
+			if x >= tokens && (best == 0 || x < best) {
+				best = x
+			}
+		}
+	}
+	if best == 0 {
+		return tokens
+	}
+	return best
+}
+
+// modelWindow is ContextWindow by the [models] entry alone.
+func (a Adapter) modelWindow(model string, tokens int64) int64 {
 	m, ok := a.Models[model]
 	if !ok {
 		best := -1

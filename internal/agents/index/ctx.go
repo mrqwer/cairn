@@ -39,13 +39,14 @@ type Ctx struct {
 	SummaryAt int64 `json:"summary_at,omitempty"`
 }
 
-// Pct is tokens as a whole percentage of window, -1 when either is
-// unknown.
+// Pct is tokens as a whole percentage of window, at most 100 (an input
+// over the window means the window is larger than known); -1 when either
+// is unknown.
 func Pct(tokens, window int64) int {
 	if tokens <= 0 || window <= 0 {
 		return -1
 	}
-	return int(tokens * 100 / window)
+	return int(min(tokens, window) * 100 / window)
 }
 
 // CtxFile is one transcript to read: the key its result is returned by
