@@ -196,21 +196,8 @@ func TestCaptureRealTmuxRoundTrip(t *testing.T) {
 	}
 	_, _ = wsTestEnv(t)
 	t.Setenv("SHELL", "/bin/sh")
-	// A stand-in "nvim" (a copy of cat, waiting on the terminal) so no real
-	// editor or user configuration is started.
-	bin := t.TempDir()
-	catPath, err := exec.LookPath("cat")
-	if err != nil {
-		t.Skip("cat not in PATH")
-	}
-	catBin, err := os.ReadFile(catPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "nvim"), catBin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// A stand-in "nvim" so no real editor or configuration is started.
+	fakeNvim(t)
 
 	socket := fmt.Sprintf("cairn-test-capture-%d-%d", os.Getpid(), cliSocketSeq.Add(1))
 	useRealTmux(t, socket)
@@ -297,7 +284,13 @@ func TestCaptureRealTmuxRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Root != root || len(p.Windows) != 3 || p.Windows[0].Key != "code" || p.Windows[2].Key != "work" {
+	// The default root comes from the panes' directories, which tmux
+	// reports resolved (macOS: /private/var for a /var temp dir).
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Root != realRoot || len(p.Windows) != 3 || p.Windows[0].Key != "code" || p.Windows[2].Key != "work" {
 		t.Fatalf("captured:\n%s", data)
 	}
 	code, work := p.Windows[0].Panes, p.Windows[2].Panes

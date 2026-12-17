@@ -6,7 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -295,8 +297,8 @@ func TestIntegrationEditorFallsBackToShell(t *testing.T) {
 		if !okA || !okB || a.Dead || b.Cmd != "sleep" {
 			return false
 		}
-		cl, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", a.PID))
-		return err == nil && !strings.Contains(string(cl), "-c")
+		cl, err := cmdline(a.PID)
+		return err == nil && !strings.Contains(cl, "-c")
 	})
 	if a, _ := paneByKey(s, "ed/w/1"); a.Dead || a.Cwd != p.Root {
 		t.Fatalf("pane after its program: %+v (root %s)", a, p.Root)
@@ -310,6 +312,16 @@ func TestIntegrationEditorFallsBackToShell(t *testing.T) {
 			t.Errorf("pane %s remains on exit", id)
 		}
 	}
+}
+
+// cmdline is the command line of process pid: from /proc on Linux, from
+// ps where there is none (macOS).
+func cmdline(pid int) (string, error) {
+	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); err == nil || runtime.GOOS == "linux" {
+		return string(b), err
+	}
+	out, err := exec.Command("ps", "-o", "args=", "-p", strconv.Itoa(pid)).Output()
+	return string(out), err
 }
 
 // Ctrl-C ends the wrapped program only: the pane goes on with the shell,

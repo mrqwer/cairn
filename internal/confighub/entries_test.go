@@ -509,7 +509,14 @@ func TestReferencesNeverRenderedOrOnArgv(t *testing.T) {
 	fromCmd := "xo" + "xb-" + strings.Repeat("9Lm", 12)
 	r.fh.setenv("GITHUB_TOKEN", token)
 	r.fh.setenv("WEB_TOKEN", webTok)
-	script := filepath.Join(r.fh.Root, "secret.sh")
+	// Not below the test's temp dir: a macOS one holds a random component
+	// (/var/folders/xx/<random>/T) that reads as a literal secret on argv.
+	sdir, err := os.MkdirTemp("/tmp", "cairn-ref-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sdir) })
+	script := filepath.Join(sdir, "secret.sh")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\necho "+fromCmd+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}

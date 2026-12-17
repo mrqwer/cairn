@@ -263,13 +263,21 @@ func relCwd(cwd, root string) string {
 		return ""
 	}
 	cwd = filepath.Clean(cwd)
-	if rel, ok := under(cwd, root); ok {
-		if rel == "." {
-			return ""
+	rel, ok := under(cwd, root)
+	if !ok {
+		// tmux reports the directory resolved (macOS: /private/tmp for
+		// /tmp), so a root reached through a symlink is compared resolved.
+		if r, err := filepath.EvalSymlinks(root); err == nil {
+			rel, ok = under(cwd, r)
 		}
-		return rel
 	}
-	return cwd
+	switch {
+	case !ok:
+		return cwd
+	case rel == ".":
+		return ""
+	}
+	return rel
 }
 
 // under reports whether path is root or inside it, with the relative path.

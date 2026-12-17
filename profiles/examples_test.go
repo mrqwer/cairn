@@ -20,6 +20,7 @@ import (
 	"github.com/mrqwer/cairn/v3/internal/cli"
 	"github.com/mrqwer/cairn/v3/internal/config"
 	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/testenv"
 	"github.com/mrqwer/cairn/v3/internal/view"
 	"github.com/mrqwer/cairn/v3/internal/workspace"
 	"github.com/mrqwer/cairn/v3/internal/xdg"
@@ -52,7 +53,7 @@ func isolate(t *testing.T, example string) (string, xdg.Dirs) {
 	home := t.TempDir()
 	for env, sub := range map[string]string{
 		"XDG_CONFIG_HOME": ".config", "XDG_STATE_HOME": ".local/state", "XDG_DATA_HOME": ".local/share",
-		"XDG_CACHE_HOME": ".cache", "XDG_RUNTIME_DIR": "run", "TMUX_TMPDIR": "tmux",
+		"XDG_CACHE_HOME": ".cache", "XDG_RUNTIME_DIR": "run",
 	} {
 		dir := filepath.Join(home, sub)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -60,6 +61,8 @@ func isolate(t *testing.T, example string) (string, xdg.Dirs) {
 		}
 		t.Setenv(env, dir)
 	}
+	// The socket path must fit its limit whatever the example's name.
+	t.Setenv("TMUX_TMPDIR", testenv.SocketDir(t))
 	t.Setenv("HOME", home)
 	t.Setenv("TMUX", "")
 	t.Setenv("TMUX_PANE", "")

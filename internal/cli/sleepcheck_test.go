@@ -14,6 +14,7 @@ import (
 	"github.com/mrqwer/cairn/v3/internal/config"
 	"github.com/mrqwer/cairn/v3/internal/detect"
 	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v3/internal/host/sleep"
 	"github.com/mrqwer/cairn/v3/internal/plan"
 )
 
@@ -46,6 +47,9 @@ func setupSC(t *testing.T) *scEnv {
 		sysRoot, detectSystem, offsetOf, deviceOf, isRoot, stateOwnerOf, fsTypeOf = oRoot, oDet, oOff, oDev, oIs, oOwn, oFS
 	})
 	fsTypeOf = func(string) (int64, error) { return 0xEF53, nil }
+	// The image estimate reads /proc/meminfo: pinned, so the swap check
+	// does not depend on the machine (and works where there is no /proc).
+	t.Cleanup(sleep.SetImageSizeForTest(func() (int64, error) { return 8 << 30, nil }))
 	sysRoot = e.root
 	detectSystem = func(context.Context) (detect.System, error) { return e.sys, nil }
 	offsetOf = func(string) (uint64, error) { return e.off, e.offE }
@@ -275,7 +279,13 @@ func TestSleepCheckTimesOut(t *testing.T) {
 	t.Cleanup(func() { sleepCheckTimeout = old })
 	sleepCheckTimeout = 20 * time.Millisecond
 	done := make(chan struct{})
-	t.Cleanup(func() { <-done }) // the abandoned run must end before seams are restored
+	t.Cleanup(func() { // the abandoned run must end before seams are restored
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("the system was never probed") // instead of hanging the package
+		}
+	})
 	detectSystem = func(ctx context.Context) (detect.System, error) {
 		defer close(done)
 		<-ctx.Done()

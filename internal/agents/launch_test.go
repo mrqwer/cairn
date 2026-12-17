@@ -194,6 +194,44 @@ func TestDiscoverListParses(t *testing.T) {
 	}
 }
 
+// A cwd reached through a symlink (macOS: /tmp is /private/tmp) is
+// recorded by the tool as its real path: both forms match.
+func TestDiscoverMatchesResolvedCwd(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	root := fsx.Root{Dir: "/"}
+	a := dirDiffAdapter()
+	before, err := agents.TakeSnapshot(context.Background(), root, a, nil, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now().Add(-time.Second)
+	writeSession(t, home, "rollout-x-"+uuid+".jsonl", resolved)
+	if id, err := agents.Discover(context.Background(), root, a, nil, before, started, link); err != nil || id != uuid {
+		t.Fatalf("dir-diff: %q %v", id, err)
+	}
+
+	la := adapter.Adapter{Name: "fake", Capabilities: adapter.Capabilities{Discovery: "list", ListJSON: true},
+		Commands: map[string][]string{"start": {"fake"}, "list": {"fake", "ls"}}}
+	run := &execx.FakeRunner{Responses: map[string]execx.Response{"fake ls": {Out: []byte(`[]`)}}}
+	lbefore, err := agents.TakeSnapshot(context.Background(), root, la, run, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.Responses["fake ls"] = execx.Response{Out: []byte(`[{"id":"new-1","cwd":"` + resolved + `"}]`)}
+	if id, err := agents.Discover(context.Background(), root, la, run, lbefore, started, link); err != nil || id != "new-1" {
+		t.Fatalf("list: %q %v", id, err)
+	}
+}
+
 // Review M4: ids from tool output must be safe in paths, globs and argv.
 func TestDiscoverRejectsUnsafeIDs(t *testing.T) {
 	a := adapter.Adapter{Name: "fake", Capabilities: adapter.Capabilities{Discovery: "list", ListJSON: true},

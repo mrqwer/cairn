@@ -639,3 +639,35 @@ func TestRmPreviewReleaseAndEditedHint(t *testing.T) {
 		t.Fatalf("rm of an edited skill: %v\n%s", err, out)
 	}
 }
+
+// A tool directory kept in a dotfiles repository (~/.claude a symlink
+// into it): a target path given through the link selects the target,
+// whose plan path is the resolved one, and --overwrite accepts it.
+func TestApplyTargetThroughSymlinkedToolDir(t *testing.T) {
+	dir := applyEnv(t)
+	dots := filepath.Join(dir, "dotfiles", "claude")
+	if err := os.MkdirAll(filepath.Dir(dots), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, ".claude"), dots); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dots, filepath.Join(dir, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	claudeMD := filepath.Join(dir, ".claude", "CLAUDE.md")
+	if out, err := runHost(t, "", "config", "diff", claudeMD); err != nil || !strings.Contains(out, "context.base") || strings.Contains(out, "skill.review") {
+		t.Fatalf("diff through the link: %v\n%s", err, out)
+	}
+	if out, err := runHost(t, "", "config", "apply", "--yes", "--item", "skill.review"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	skill := filepath.Join(dir, ".claude", "skills", "review")
+	hubPut(t, filepath.Join(skill, "SKILL.md"), "edited\n")
+	if out, err := runHost(t, "", "config", "apply", "--yes", "--overwrite", skill); err != nil {
+		t.Fatalf("overwrite through the link: %v\n%s", err, out)
+	}
+	if got := readFile(t, filepath.Join(dots, "skills", "review", "SKILL.md")); got == "edited\n" {
+		t.Fatal("not overwritten")
+	}
+}

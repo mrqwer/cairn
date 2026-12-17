@@ -282,3 +282,30 @@ func TestHookSelfPrefersThePathLink(t *testing.T) {
 		t.Fatalf("status:\n%s", st)
 	}
 }
+
+// ~/.claude a link into a dotfiles repository, an account's settings.json
+// a link to the same file: one file, listed once for both accounts.
+func TestAgentHooksSymlinkedToolDirIsOneFile(t *testing.T) {
+	dir, _, _ := hooksHome(t)
+	dots := filepath.Join(dir, "dotfiles", "claude")
+	if err := os.MkdirAll(filepath.Dir(dots), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, ".claude"), dots); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dots, filepath.Join(dir, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	if plan := mustRun(t, "", "agent", "hooks", "install", "--tool", "claude", "--all-accounts", "--plan"); !strings.Contains(plan, "claude@main,work") {
+		t.Fatalf("plan:\n%s", plan)
+	}
+	mustRun(t, "", "agent", "hooks", "install", "--tool", "claude", "--all-accounts", "--yes")
+	if got := readFile(t, filepath.Join(dots, "settings.json")); strings.Count(got, "--from-hook") != 7 {
+		t.Fatalf("settings.json:\n%s", got)
+	}
+	mustRun(t, "", "undo")
+	if got := readFile(t, filepath.Join(dots, "settings.json")); got != userClaudeSettings {
+		t.Fatalf("undo:\n%s", got)
+	}
+}
