@@ -86,7 +86,7 @@ func (s *Server) spendPair(code string) bool {
 		return false
 	}
 	var f pairFile
-	if json.Unmarshal(b, &f) != nil || f.SHA256 == "" || !s.d.Now().Before(f.Expires) || f.Tries >= PairTries {
+	if json.Unmarshal(b, &f) != nil || f.SHA256 == "" || f.SHA256 == s.pairVoid || !s.d.Now().Before(f.Expires) || f.Tries >= PairTries {
 		_ = root.Remove(path)
 		return false
 	}
@@ -94,12 +94,17 @@ func (s *Server) spendPair(code string) bool {
 		_ = root.Remove(path)
 		return true
 	}
-	if f.Tries++; f.Tries >= PairTries {
-		_ = root.Remove(path)
-		return false
+	if f.Tries++; f.Tries < PairTries {
+		nb, err := json.Marshal(f)
+		if err == nil && root.WriteAtomic(path, append(nb, '\n'), 0o600) == nil {
+			return false
+		}
 	}
-	if nb, err := json.Marshal(f); err == nil {
-		_ = root.WriteAtomic(path, append(nb, '\n'), 0o600)
+	// The limit is reached, or the count cannot be kept (disk full,
+	// read-only): fail closed, the code is void. If even the removal
+	// fails, this server refuses that code from memory.
+	if root.Remove(path) != nil {
+		s.pairVoid = f.SHA256
 	}
 	return false
 }

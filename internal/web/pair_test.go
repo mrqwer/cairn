@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -126,5 +127,25 @@ func TestPairCodeNeverLogged(t *testing.T) {
 	postPair(t, l, "123456", nil)
 	if strings.Contains(l.stderr.String(), "123456") || strings.Contains(l.stderr.String(), "654321") {
 		t.Errorf("code in stderr: %s", l.stderr.String())
+	}
+}
+
+func TestPairFailsClosedWhenCountCannotBeKept(t *testing.T) {
+	l := start(t, Options{}, nil)
+	_ = WritePair(l.s.d.Dirs, "123456", time.Now())
+	dir := filepath.Dir(PairFile(l.s.d.Dirs))
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if f, err := os.CreateTemp(dir, "probe"); err == nil { // root ignores modes
+		_ = f.Close()
+		t.Skip("directory stays writable")
+	}
+	if resp, _ := postPair(t, l, "000000", nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong: %d", resp.StatusCode)
+	}
+	if resp, _ := postPair(t, l, "123456", nil); resp.StatusCode != http.StatusUnauthorized || len(resp.Cookies()) != 0 {
+		t.Errorf("right code after an unkept count: %d", resp.StatusCode)
 	}
 }
