@@ -176,16 +176,20 @@ func Desired(p workspace.Project, size layout.Size, rootExists func(string) bool
 // is not an executable file) in the same directory once the program ends.
 // The exec runs from an EXIT trap, so it happens however the program ended:
 // a bash-as-sh aborts the rest of a script whose foreground job died of
-// SIGINT (Ctrl-C). The program runs as a job (set -m) so it owns the
-// terminal: Ctrl-C reaches only it and tmux shows it as the pane's current
-// command. A single element is a shell string, run by /bin/sh (eval) where
+// SIGINT (Ctrl-C). A dash-as-sh (Debian, Ubuntu) instead kills itself
+// with SIGINT when its foreground job dies of it, which skips the EXIT
+// trap and took the pane with it; the INT trap turns that into an exit,
+// so the EXIT trap runs there too (the program itself starts with SIGINT
+// at its default: a caught signal is reset on exec). The program runs as
+// a job (set -m) so it owns the terminal: Ctrl-C reaches only it and tmux
+// shows it as the pane's current command. A single element is a shell string, run by /bin/sh (eval) where
 // tmux would use default-shell; more run as an argv, never re-parsed.
 func ShellFallback(argv []string) []string {
 	run := `"$@"`
 	if len(argv) == 1 {
 		run = `eval "$1"`
 	}
-	const shell = `trap '[ -f "${SHELL:-}" ] && [ -x "$SHELL" ] || SHELL=/bin/sh; exec "$SHELL"' EXIT; set -m; `
+	const shell = `trap '[ -f "${SHELL:-}" ] && [ -x "$SHELL" ] || SHELL=/bin/sh; exec "$SHELL"' EXIT; trap 'exit 130' INT; set -m; `
 	return append([]string{"/bin/sh", "-c", shell + run, "sh"}, argv...)
 }
 

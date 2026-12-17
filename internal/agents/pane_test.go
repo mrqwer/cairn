@@ -3,8 +3,6 @@ package agents_test
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
@@ -423,8 +421,7 @@ func TestPaneTakesNativeLockAfterDiscovery(t *testing.T) {
 func TestPaneDiscoveryLockWaitHonoursCtx(t *testing.T) {
 	f, _ := discoveryFixture(t, "0")
 	c, _, _ := f.store.Get("C1")
-	sum := sha256.Sum256([]byte(c.Cwd))
-	rel, err := f.store.AcquireLock("discover", hex.EncodeToString(sum[:8]))
+	rel, err := f.store.AcquireLock("discover", agents.DiscoverLockKey(c.Cwd))
 	if err != nil {
 		t.Fatal(err)
 	}

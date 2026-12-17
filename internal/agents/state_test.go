@@ -1,6 +1,7 @@
 package agents_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -95,15 +96,22 @@ func TestFoldIgnoresStaleEvents(t *testing.T) {
 	}
 }
 
-func TestFoldNativeIDOnlyFillsUnknown(t *testing.T) {
+func TestFoldNativeIDFollowsTheTool(t *testing.T) {
 	c := conv.Conversation{ID: "C", State: conv.StateWorking, LastActivityAt: t0}
 	got := agents.Fold(c, agents.Event{TS: t0.Add(time.Second), Kind: "activity", NativeID: "abc-1"})
 	if got.NativeID != "abc-1" {
-		t.Fatalf("%+v", got)
+		t.Fatalf("unknown id not filled: %+v", got)
 	}
-	got = agents.Fold(got, agents.Event{TS: t0.Add(2 * time.Second), Kind: "activity", NativeID: "other"})
-	if got.NativeID != "abc-1" {
-		t.Fatalf("known native id overwritten: %+v", got)
+	// claude continued the conversation under a new session id
+	got.TranscriptRef = "/t/abc-1.jsonl"
+	got = agents.Fold(got, agents.Event{TS: t0.Add(2 * time.Second), Kind: "working", NativeID: "abc-2"})
+	if got.NativeID != "abc-2" || got.TranscriptRef != "" || !slices.Equal(got.PriorNativeIDs, []string{"abc-1"}) {
+		t.Fatalf("new session id not followed: %+v", got)
+	}
+	// a stale event of the old id does not take it back
+	got = agents.Fold(got, agents.Event{TS: t0, Kind: "working", NativeID: "abc-1"})
+	if got.NativeID != "abc-2" {
+		t.Fatalf("stale event moved the id back: %+v", got)
 	}
 	got = agents.Fold(c, agents.Event{TS: t0.Add(time.Second), Kind: "activity", NativeID: "../x"})
 	if got.NativeID != "" {

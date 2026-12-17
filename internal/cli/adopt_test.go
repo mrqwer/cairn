@@ -354,20 +354,8 @@ func TestAdoptRealTmux(t *testing.T) {
 	}
 	_, _ = wsTestEnv(t)
 	t.Setenv("SHELL", "/bin/sh")
-	// A stand-in "nvim" (a copy of cat) so no real editor is started.
-	bin := t.TempDir()
-	catPath, err := exec.LookPath("cat")
-	if err != nil {
-		t.Skip("cat not in PATH")
-	}
-	catBin, err := os.ReadFile(catPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "nvim"), catBin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// A stand-in "nvim" so no real editor or configuration is started.
+	fakeNvim(t)
 
 	socket := fmt.Sprintf("cairn-test-adopt-%d-%d", os.Getpid(), cliSocketSeq.Add(1))
 	useRealTmux(t, socket)
@@ -395,21 +383,17 @@ func TestAdoptRealTmux(t *testing.T) {
 	// Session "demo" in the dev shape, built by hand: no cairn markers.
 	root := t.TempDir()
 	size := []string{"-x", fmt.Sprint(tmux.DefaultWidth), "-y", fmt.Sprint(tmux.DefaultHeight)}
-	editor := tm(append(append([]string{"new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "demo", "-n", "code"}, size...), "-c", root, "nvim")...)
+	// "exec": tmux runs a one-word command as "$SHELL -c", and a shell
+	// that forks for it (rather than exec'ing the last command) leaves
+	// pane_current_command at "sh"; the program is what the test needs.
+	editor := tm(append(append([]string{"new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "demo", "-n", "code"}, size...), "-c", root, "exec nvim")...)
 	shell := tm("split-window", "-P", "-F", "#{pane_id}", "-h", "-l", "35%", "-t", editor, "-c", root)
 	tm("new-window", "-t", "=demo:", "-n", "run", "-c", root)
 	client := tmux.NewClient(socket)
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if tm("display-message", "-p", "-t", editor, "#{pane_current_command}") == "nvim" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("editor never started")
-		}
-	}
+	waitPaneCommand(t, tm, editor, "nvim")
 	// A fresh pane briefly reports "tmux" before its shell is exec'd; wait
 	// for every pane to settle so the before/after comparison is stable.
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(paneStartWait); ; time.Sleep(20 * time.Millisecond) {
 		if !strings.Contains(tm("list-panes", "-a", "-F", "#{pane_current_command}"), "tmux") {
 			break
 		}

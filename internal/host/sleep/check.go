@@ -72,6 +72,15 @@ var imageSizeBytes = func() (int64, error) {
 	return (total - avail) * 1024, nil
 }
 
+// SetImageSizeForTest replaces the image size estimate (tests of other
+// packages: it reads /proc/meminfo, which macOS lacks) and returns the
+// function that restores it.
+func SetImageSizeForTest(f func() (int64, error)) (restore func()) {
+	old := imageSizeBytes
+	imageSizeBytes = f
+	return func() { imageSizeBytes = old }
+}
+
 type fnCheck struct {
 	id, title string
 	run       func() doctor.Result

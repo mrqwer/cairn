@@ -14,12 +14,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v3/internal/testenv"
 )
 
 var (
@@ -33,7 +35,10 @@ var (
 
 func TestMain(m *testing.M) {
 	testtool.MaybeRun() // the confighub tests' fake claude and codex re-run this binary
-	os.Exit(run(m))
+	cleanup := testenv.ShortTempDir()
+	code := run(m)
+	cleanup()
+	os.Exit(code)
 }
 
 func run(m *testing.M) int {
@@ -105,8 +110,29 @@ func newEnv(t *testing.T) *env {
 	}
 	kill := func() { e.cmd("tmux", "-L", sock, "kill-server") } // private socket only
 	kill()
-	t.Cleanup(kill)
+	t.Cleanup(func() { kill(); waitStrays(t) })
 	return e
+}
+
+// waitStrays waits (at most 10 s) until no cairn process of this test
+// binary's build runs any more. The tmux server's background hook pokes
+// (run-shell -b) and the pane wrappers it hung up on outlive kill-server
+// for a moment and write the change bus below the test's home: removing
+// the home under them fails with "directory not empty".
+func waitStrays(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		return
+	}
+	var out []byte
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		var err error
+		out, err = exec.Command("pgrep", "-l", "-f", regexp.QuoteMeta(binPath)).Output()
+		if err != nil || len(bytes.TrimSpace(out)) == 0 { // pgrep exits 1 when nothing matches
+			return
+		}
+	}
+	t.Logf("cairn processes still running 10 s after the test's tmux server stopped:\n%s", out)
 }
 
 func (e *env) environ() []string {

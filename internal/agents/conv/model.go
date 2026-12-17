@@ -28,13 +28,17 @@ const (
 // Conversation is one agent conversation (spec §9.3). Pane is the @cairn_p
 // key of the owning pane, not a tmux id.
 type Conversation struct {
-	ID       string   `json:"id"`
-	Tool     string   `json:"tool,omitempty"`
-	NativeID string   `json:"native_id,omitempty"`
-	Name     string   `json:"name,omitempty"`
-	Purpose  string   `json:"purpose,omitempty"`
-	Tags     []string `json:"tags,omitempty"`
-	Project  string   `json:"project,omitempty"`
+	ID       string `json:"id"`
+	Tool     string `json:"tool,omitempty"`
+	NativeID string `json:"native_id,omitempty"`
+	// PriorNativeIDs are the tool's earlier ids of this conversation,
+	// oldest first: claude continues under a new session id after a
+	// compaction or resume, and its earlier transcripts stay its history.
+	PriorNativeIDs []string `json:"prior_native_ids,omitempty"`
+	Name           string   `json:"name,omitempty"`
+	Purpose        string   `json:"purpose,omitempty"`
+	Tags           []string `json:"tags,omitempty"`
+	Project        string   `json:"project,omitempty"`
 	// ProjectManual is set when the project was chosen explicitly (agents
 	// new --project, an attach with --cwd): imports never re-derive it.
 	ProjectManual bool   `json:"project_manual,omitempty"`

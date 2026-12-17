@@ -250,6 +250,12 @@ func countPanes(d DesiredProject) int {
 
 // planWindow compares an existing managed window with its config.
 func planWindow(d DesiredProject, dw DesiredWindow, tw tmux.Window, opts Options) []Op {
+	if tw.Unread > 0 {
+		// A pane cairn could not read may be a configured one: creating
+		// it again would duplicate it, and a layout would not fit.
+		return []Op{{Kind: KindSkipLayout, Project: d.ID, Target: tw.ID, WindowKey: dw.Key,
+			Detail: fmt.Sprintf("window %s: left as it is: tmux listed %d of its panes in a form cairn cannot read", dw.FullKey(), tw.Unread)}}
+	}
 	var ops []Op
 	byKey, extras, rekey := matchWindow(dw, tw)
 	foreign := false // a pane that will stay but is not in the config
@@ -387,9 +393,10 @@ func prunable(tp tmux.Pane, opts Options) bool {
 // windowPrunable reports whether an extra managed window may be killed by
 // --prune: it has panes, every one carries this window's marker prefix (a
 // user's pane, or one of another window or project, is never taken along)
-// and every one is prunable.
+// and every one is prunable. A pane cairn could not read is never known
+// to be idle.
 func windowPrunable(w tmux.Window, opts Options) bool {
-	if len(w.Panes) == 0 {
+	if len(w.Panes) == 0 || w.Unread > 0 {
 		return false
 	}
 	for _, p := range w.Panes {

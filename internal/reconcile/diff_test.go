@@ -124,6 +124,20 @@ func TestPlan(t *testing.T) {
 			want: "demo:create-pane:code:demo/code/2 demo:set-layout:code",
 		},
 		{
+			// The pane tmux listed in a form cairn cannot read may be the
+			// "missing" one: no duplicate, no layout, no respawn.
+			name: "a window with an unread pane is left as it is",
+			ps:   []workspace.Project{demo},
+			snap: func() tmux.Snapshot {
+				s := live(t, demo, 1)
+				s.Windows[0].Panes = s.Windows[0].Panes[:1]
+				s.Windows[0].Panes[0].Dead, s.Windows[0].Panes[0].DeadStatus = true, 2
+				s.Windows[0].Unread = 1
+				return tmux.Snapshot{Sessions: []tmux.Session{s}}
+			},
+			want: "demo:skip-layout:code",
+		},
+		{
 			name: "dead pane on-failure with non-zero status is respawned",
 			ps:   []workspace.Project{demo},
 			snap: func() tmux.Snapshot {
@@ -202,6 +216,17 @@ func TestPlan(t *testing.T) {
 			},
 			opts: Options{Prune: true, PaneIdle: idleSet(9001)},
 			want: "demo:kill-window:old",
+		},
+		{
+			name: "prune keeps an extra window with a pane cairn could not read",
+			ps:   []workspace.Project{demo},
+			snap: func() tmux.Snapshot {
+				s := withExtraWindow(live(t, demo, 1))
+				s.Windows[len(s.Windows)-1].Unread = 1
+				return tmux.Snapshot{Sessions: []tmux.Session{s}}
+			},
+			opts: Options{Prune: true, PaneIdle: idleSet(9001)},
+			want: "demo:report-extra:old",
 		},
 		{
 			name: "prune keeps an extra window with a busy pane",
