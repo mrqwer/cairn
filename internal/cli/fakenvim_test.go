@@ -4,7 +4,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 // maybeRunFakeNvim makes the test binary, run under the name "nvim", act
@@ -41,4 +43,24 @@ func fakeNvim(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// paneStartWait bounds the wait for a new pane's program. It is long: on
+// tmux 3.6 built with systemd every new pane first asks the user manager
+// for a cgroup of its own, and a loaded CI machine answers slowly.
+const paneStartWait = 20 * time.Second
+
+// waitPaneCommand waits until pane runs want, and fails with what the
+// pane runs instead.
+func waitPaneCommand(t *testing.T, tm func(...string) string, pane, want string) {
+	t.Helper()
+	for deadline := time.Now().Add(paneStartWait); ; time.Sleep(20 * time.Millisecond) {
+		got := tm("display-message", "-p", "-t", pane, "#{pane_current_command} (pid #{pane_pid}, dead #{pane_dead})")
+		if strings.HasPrefix(got, want+" (") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pane %s never ran %s: it runs %s", pane, want, got)
+		}
+	}
 }
