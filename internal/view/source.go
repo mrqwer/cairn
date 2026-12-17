@@ -235,7 +235,7 @@ func (s realSource) Tasks(ctx context.Context) (TasksData, error) {
 	for id, state := range ObservedStates(ctx, s.e, cs, d.States, d.Titles, s.Now()) {
 		d.States[id], d.Observed[id] = state, true
 	}
-	d.Ctx = ConvCtxs(s.e, cs, d.Titles)
+	d.Ctx = convCtxs(s.e, cs, d.Titles, RefreshCtxBudget)
 	d.Roots = ImplicitRoots(s.e.Root, s.e.Dirs.Home, cs)
 	d.Seen = ReadSeen(s.e.Root, s.e.Dirs)
 	_, snap, err := s.snapshot(ctx)

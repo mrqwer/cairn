@@ -3,6 +3,7 @@ package view
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -91,9 +92,22 @@ func (c ConvCtx) Tone() Tone {
 // ConvCtxs reads the context health of each conversation of cs whose
 // transcript titles found (ConvTitles), with its adapter's model windows
 // (a model it does not list takes the window the transcript reports, as
-// codex does). The transcripts are read incrementally, cached under the
-// cache dir.
+// codex does). The transcripts of the ids the tool gave a conversation
+// before (PriorNativeIDs) add their compactions. The transcripts are
+// read incrementally, cached under the cache dir.
 func ConvCtxs(e Env, cs []conv.Conversation, titles map[string]index.TitleInfo) map[string]ConvCtx {
+	return convCtxs(e, cs, titles, 0)
+}
+
+// RefreshCtxBudget bounds the transcript bytes one refresh of the TUI
+// or web (realSource.Tasks) reads for context health: about 0.2 s. The
+// first refresh after an upgrade has gigabytes of old transcripts to
+// read; they are read over the next refreshes, the live and most recent
+// conversations first, and blank until then.
+var RefreshCtxBudget int64 = 64 << 20
+
+// convCtxs is ConvCtxs reading at most about budget bytes (0: no bound).
+func convCtxs(e Env, cs []conv.Conversation, titles map[string]index.TitleInfo, budget int64) map[string]ConvCtx {
 	as, _, err := adapter.Load(e.Root, e.Dirs)
 	if err != nil {
 		return map[string]ConvCtx{}
@@ -102,14 +116,34 @@ func ConvCtxs(e Env, cs []conv.Conversation, titles map[string]index.TitleInfo) 
 	for _, a := range as {
 		byName[a.Name] = a
 	}
+	// Live conversations first, then by last activity: a bounded read
+	// spends its budget on what is shown first.
+	order := slices.Clone(cs)
+	slices.SortStableFunc(order, func(a, b conv.Conversation) int {
+		if x, y := archivedConv(a), archivedConv(b); x != y {
+			if x {
+				return 1
+			}
+			return -1
+		}
+		return titles[b.ID].LastActive.Compare(titles[a.ID].LastActive)
+	})
 	var fs []index.CtxFile
-	for _, c := range cs {
+	for _, c := range order {
 		ti, ok := titles[c.ID]
-		if a, known := byName[c.Tool]; ok && known && ti.Path != "" {
-			fs = append(fs, index.CtxFile{Key: c.ID, Path: ti.Path, Parser: a.History.Parser, MTime: ti.LastActive})
+		a, known := byName[c.Tool]
+		if !ok || !known || ti.Path == "" {
+			continue
+		}
+		fs = append(fs, index.CtxFile{Key: c.ID, Path: ti.Path, Parser: a.History.Parser, MTime: ti.LastActive})
+		for _, id := range c.PriorNativeIDs {
+			ps, err := agents.TranscriptPaths(e.Root, e.Dirs.Home, a, id)
+			if err == nil && len(ps) == 1 && ps[0] != ti.Path {
+				fs = append(fs, index.CtxFile{Key: c.ID, Path: ps[0], Parser: a.History.Parser, Prior: true})
+			}
 		}
 	}
-	cc := index.CtxCache{File: filepath.Join(e.Dirs.Cache, "agents", "ctx.json"), Root: e.Root}
+	cc := index.CtxCache{File: filepath.Join(e.Dirs.Cache, "agents", "ctx.json"), Root: e.Root, Budget: budget}
 	read := cc.Read(fs)
 	out := make(map[string]ConvCtx, len(read))
 	for _, c := range cs {
@@ -184,4 +218,9 @@ func ctxPills(c ConvCtx) []Pill {
 		return []Pill{{Label: c.CtxCell(), State: State{Word: c.CtxCell(), Tone: t}}}
 	}
 	return nil
+}
+
+// archivedConv reports whether c is archived.
+func archivedConv(c conv.Conversation) bool {
+	return c.ArchivedAt != nil || c.State == conv.StateArchived
 }

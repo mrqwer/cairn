@@ -189,3 +189,83 @@ func TestCtxKeepsOthers(t *testing.T) {
 		t.Fatalf("gone: %+v", got)
 	}
 }
+
+// A compaction read in the same pass as the turn before it leaves the
+// use unknown: the old turn's tokens do not come back (review M1).
+func TestCtxCompactionClearsUsageInOneRead(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "a.jsonl")
+	writeLines(t, p, claudeUser, claudeAsst, claudeBound)
+	cc := CtxCache{File: filepath.Join(dir, "ctx.json"), Root: fsx.Root{Dir: "/"}}
+	if got := cc.Read([]CtxFile{{Key: "c", Path: p, Parser: "claude-jsonl@1"}})["c"]; got.Tokens != 0 || got.Compactions != 1 {
+		t.Fatalf("claude: %+v", got)
+	}
+	q := filepath.Join(dir, "rollout.jsonl")
+	writeLines(t, q, codexTurn, codexTokens, codexCompact)
+	if got := cc.Read([]CtxFile{{Key: "x", Path: q, Parser: "codex-jsonl@1"}})["x"]; got.Tokens != 0 || got.Compactions != 1 {
+		t.Fatalf("codex: %+v", got)
+	}
+}
+
+func boundary(uuid, at string) string {
+	return `{"type":"system","subtype":"compact_boundary","uuid":"` + uuid + `","timestamp":"` + at + `","compactMetadata":{"trigger":"auto"}}`
+}
+
+// A conversation the tool continued under a new id counts the
+// compactions of all its transcripts: the earlier ones (Prior) and the
+// current one, a boundary the continuation copied counted once (by its
+// uuid). Use and model come from the current transcript (review I2).
+func TestCtxCompactionsAcrossTranscripts(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "old.jsonl")
+	cur := filepath.Join(dir, "cur.jsonl")
+	writeLines(t, old, claudeUser, boundary("b1", "2026-12-01T10:00:00Z"), claudeAsst,
+		boundary("b2", "2026-12-01T11:00:00Z"), claudeAsst, boundary("b3", "2026-12-01T12:00:00Z"), claudeAsst)
+	asst := strings.Replace(claudeAsst, `"cache_read_input_tokens":150000`, `"cache_read_input_tokens":50000`, 1)
+	writeLines(t, cur, boundary("b3", "2026-12-01T12:00:00Z"), claudeAsst, boundary("b4", "2026-12-02T09:00:00Z"), asst)
+	cc := CtxCache{File: filepath.Join(dir, "ctx.json"), Root: fsx.Root{Dir: "/"}}
+	for _, fs := range [][]CtxFile{
+		{{Key: "c", Path: cur, Parser: parserClaude}, {Key: "c", Path: old, Parser: parserClaude, Prior: true}},
+		{{Key: "c", Path: old, Parser: parserClaude, Prior: true}, {Key: "c", Path: cur, Parser: parserClaude}},
+	} {
+		got := cc.Read(fs)["c"]
+		if got.Compactions != 4 || got.Tokens != 70010 || !got.LastCompact.Equal(time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)) {
+			t.Fatalf("%+v", got)
+		}
+	}
+	// The current file alone still counts its own two.
+	if got := cc.Read([]CtxFile{{Key: "c", Path: cur, Parser: parserClaude}})["c"]; got.Compactions != 2 {
+		t.Fatalf("current alone: %+v", got)
+	}
+}
+
+// With a Budget, one Read reads at most about that many bytes: a
+// transcript not read to its end gives no result yet (and keeps its
+// progress), so the first refresh never reads every transcript at once.
+func TestCtxBudget(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.jsonl"), filepath.Join(dir, "b.jsonl")
+	writeLines(t, a, claudeUser, claudeAsst)
+	var many []string
+	for range 50 {
+		many = append(many, claudeUser, claudeAsst)
+	}
+	writeLines(t, b, many...)
+	fa, _ := os.Stat(a)
+	fb, _ := os.Stat(b)
+	cc := CtxCache{File: filepath.Join(dir, "ctx.json"), Root: fsx.Root{Dir: "/"}, Budget: fa.Size() + 1000}
+	fs := []CtxFile{{Key: "a", Path: a, Parser: parserClaude, MTime: fa.ModTime()},
+		{Key: "b", Path: b, Parser: parserClaude, MTime: fb.ModTime()}}
+	got := cc.Read(fs)
+	if _, ok := got["b"]; ok || got["a"].Tokens != 170010 {
+		t.Fatalf("first read: %+v", got)
+	}
+	for i := 0; i < 50; i++ {
+		if got = cc.Read(fs); got["b"].Tokens == 170010 {
+			break
+		}
+	}
+	if got["b"].Tokens != 170010 || got["a"].Tokens != 170010 {
+		t.Fatalf("never finished: %+v", got)
+	}
+}

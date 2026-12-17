@@ -109,3 +109,32 @@ func TestObservedNotAnswerable(t *testing.T) {
 		t.Fatalf("observed: %+v", a)
 	}
 }
+
+// A conversation the tool continued under a new id counts the
+// compactions of its earlier transcripts too (PriorNativeIDs), a copied
+// boundary once.
+func TestConvCtxsPriorTranscripts(t *testing.T) {
+	home := t.TempDir()
+	dirs := xdg.Dirs{Home: home, Config: filepath.Join(home, ".config", "cairn"), State: filepath.Join(home, ".local", "state", "cairn"), Cache: filepath.Join(home, ".cache", "cairn")}
+	e := view.Env{Dirs: dirs, Root: fsx.Root{Dir: "/"}}
+	dir := filepath.Join(home, ".claude", "projects", "-w")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bound := func(id string) string {
+		return `{"type":"system","subtype":"compact_boundary","uuid":"` + id + `","timestamp":"2026-12-01T11:00:00Z"}` + "\n"
+	}
+	asst := `{"type":"assistant","timestamp":"2026-12-01T12:00:05Z","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":99990,"cache_creation_input_tokens":0}}}` + "\n"
+	write := func(name, s string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("old.jsonl", bound("b1")+asst+bound("b2")+asst+bound("b3")+asst)
+	write("new.jsonl", bound("b3")+asst+bound("b4")+asst)
+	cs := []conv.Conversation{{ID: "01A", Tool: "claude", NativeID: "new", PriorNativeIDs: []string{"old"}, Cwd: "/w"}}
+	x := view.ConvCtxs(e, cs, view.ConvTitles(e, cs))["01A"]
+	if x.Compactions != 4 || x.Pct != 10 || x.Window != 1000000 {
+		t.Fatalf("ctx %+v", x)
+	}
+}

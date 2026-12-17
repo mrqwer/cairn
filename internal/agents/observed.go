@@ -93,7 +93,8 @@ const startSlack = 2 * time.Second
 // state (working or idle) of each conversation that runs but that cairn
 // does not track (tracked false: no live cairn wrapper). A process is
 // matched to the conversation named by its CAIRN_CONVERSATION, else by
-// a native id among its arguments (a resume), else to the conversation of
+// a native id among its arguments (a resume; the conversation's current
+// id or one the tool gave it before), else to the conversation of
 // its tool in its directory most recently active since the process
 // started (several match: the newest; none active since: no match, as a
 // fresh one not imported yet must not claim an old one). Each process and
@@ -128,7 +129,7 @@ func ObserveProcs(cs []conv.Conversation, tracked func(conv.Conversation) bool, 
 			if used[c.ID] || c.Tool != p.Tool {
 				return false
 			}
-			return p.Conv != "" && c.ID == p.Conv || p.Conv == "" && c.NativeID != "" && slices.Contains(p.Args, c.NativeID)
+			return p.Conv != "" && c.ID == p.Conv || p.Conv == "" && resumes(p, c)
 		})
 		switch {
 		case i >= 0:
@@ -159,4 +160,14 @@ func ObserveProcs(cs []conv.Conversation, tracked func(conv.Conversation) bool, 
 		}
 	}
 	return out
+}
+
+// resumes reports whether p's arguments name one of c's native ids: the
+// current one or an earlier one (a process started with --resume <old>
+// keeps that argument after the tool moved the record to a new id).
+func resumes(p ToolProc, c conv.Conversation) bool {
+	if c.NativeID != "" && slices.Contains(p.Args, c.NativeID) {
+		return true
+	}
+	return slices.ContainsFunc(c.PriorNativeIDs, func(id string) bool { return id != "" && slices.Contains(p.Args, id) })
 }

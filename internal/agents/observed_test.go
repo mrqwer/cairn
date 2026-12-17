@@ -66,3 +66,20 @@ func TestObserveProcs(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
+
+// A process started with --resume <old id> matches its conversation by
+// that id after the tool moved the record to a new one (PriorNativeIDs),
+// not another conversation of the tool in the same directory.
+func TestObserveProcsPriorNativeID(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	cs := []conv.Conversation{
+		{ID: "other", Tool: "claude", Cwd: "/a"},
+		{ID: "moved", Tool: "claude", NativeID: "n-2", PriorNativeIDs: []string{"n-1"}, Cwd: "/a"},
+	}
+	at := map[string]time.Time{"other": now.Add(-5 * time.Second), "moved": now.Add(-time.Hour)}
+	procs := []ToolProc{{PID: 10, Tool: "claude", Cwd: "/a", Args: []string{"--resume", "n-1"}, Start: now.Add(-2 * time.Hour)}}
+	got := ObserveProcs(cs, func(conv.Conversation) bool { return false }, procs, func(c conv.Conversation) time.Time { return at[c.ID] }, now)
+	if want := map[string]string{"moved": conv.StateIdle}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}

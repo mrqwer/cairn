@@ -194,7 +194,10 @@ cairn settings notify.context true       # one notification when a conversation 
   (sidechain) turns do not count. Amber from 80 %, red from 95 % (TUI, web, `ls --ctx` on a
   terminal).
 - **⟲n** counts the compactions (claude `compact_boundary`, or the summary alone in older
-  transcripts; codex `compacted`); `--json` gives the last one's time.
+  transcripts; codex `compacted`); `--json` gives the last one's time. They are counted per
+  conversation: when claude continues it under a new session id (on resume, so after `cairn up` or
+  `agent switch`), the transcripts of its earlier ids count too, and a boundary the new transcript
+  copied counts once (by its uuid).
 - **Windows** come from the adapter: `[models."<id>"] context_window = …` in
   `tools/<tool>.toml`, by the model id the transcript names; a key ending in `*` is a prefix (the
   longest wins). The built-in claude table gives the opus-5 and sonnet-5 families
@@ -207,7 +210,10 @@ cairn settings notify.context true       # one notification when a conversation 
   web gets the same data in `/ui/state` (`ctx`, `ctxTone`, `compactions`).
 - Transcripts are read incrementally: each look reads only what was appended (an unchanged file is
   not opened), and only lines that can matter are decoded. The cache is
-  `~/.cache/cairn/agents/ctx.json`; delete it any time.
+  `~/.cache/cairn/agents/ctx.json`; delete it any time. A TUI or web refresh reads at most about
+  64 MiB: with an empty cache (the first refresh after an upgrade), live and recent conversations are
+  read first and old ones fill in over the next refreshes, blank until then. `agent ls --ctx` reads
+  everything it shows.
 - With `notify.context = true` (default off), `cairn agent watch` sends one notification per
   conversation when its context use crosses 90 %, through the desktop and `notify.url` like the
   others (same per-minute cap); it says to compact or `cairn agent fork <id>`. It checks every 15 s,
