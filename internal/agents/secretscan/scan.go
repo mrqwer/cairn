@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/mrqwer/cairn/v3/internal/agents/index"
 )
@@ -93,14 +94,37 @@ func (c *Cache) Save() error {
 	return os.Rename(tmp.Name(), c.path)
 }
 
+// Prune drops the entries of transcripts not in listed (archived and
+// purged, or moved), unless partial: a scan that stopped early or saw
+// only some conversations does not know the rest are gone.
+func (c *Cache) Prune(listed map[string]bool, partial bool) {
+	if partial {
+		return
+	}
+	for p := range c.Files {
+		if !listed[p] {
+			delete(c.Files, p)
+		}
+	}
+}
+
 // seamLen is how many bytes before the scanned offset Seam hashes.
 const seamLen = 256
+
+// ErrUnfinished is ScanUntil's error when its deadline passed before the
+// end of the file: the hits so far are returned and cached, and the next
+// scan goes on from the last line read.
+var ErrUnfinished = errors.New("scan not finished")
 
 // Scan returns the hits in the transcript at path, reading only what was
 // appended since the last scan (all of it when the file shrank, was
 // rewritten, or is not in the cache). A last line without its newline is
 // scanned every time and not cached: it may still be written.
-func (c *Cache) Scan(path string) ([]Hit, error) {
+func (c *Cache) Scan(path string) ([]Hit, error) { return c.ScanUntil(path, time.Time{}) }
+
+// ScanUntil is Scan that stops at deadline (zero: none), checked between
+// lines: it then returns the hits of the lines read and ErrUnfinished.
+func (c *Cache) ScanUntil(path string, deadline time.Time) ([]Hit, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -132,6 +156,10 @@ func (c *Cache) Scan(path string) ([]Hit, error) {
 	off, lines := e.Offset, e.Lines
 	var tail []Hit
 	for {
+		if !deadline.IsZero() && time.Now().After(deadline) {
+			c.Files[path] = &entry{Size: size, Mod: mod, Offset: off, Lines: lines, Seam: seam(f, off), Hits: hits}
+			return slices.Clip(hits), ErrUnfinished
+		}
 		line, err := r.ReadBytes('\n')
 		if len(line) > 0 {
 			complete := line[len(line)-1] == '\n'

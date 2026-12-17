@@ -422,12 +422,17 @@ fix: revoke each key at its provider and make a new one; cairn never changes tra
   (a random-looking string of 32 to 256 characters right after a word such as `key`, `token`, `secret` or
   `password`). These are the patterns cairn's redactor masks. Ids, signatures, encrypted reasoning and
   inline images in the transcript are skipped, and so are publishable keys (`pk_live_…`), placeholders
-  (`…EXAMPLE`, `0123456789…`), git hashes, UUIDs and checksums (`h1:`, `sha512-`).
+  (`…EXAMPLE`, `0123456789…`), git hashes, UUIDs, checksums (`h1:`, `sha256-`, `sha512-`), nix store hashes,
+  SSH public keys, claude subagent ids (`agent-…`) and paths. A base64 key with `/` in it is still found.
+- **Earlier transcripts**: when the tool continued a conversation under a new id (claude does on resume, so
+  after `cairn up`, `agent switch` or an auto-switch), the transcripts of its earlier ids are scanned too and
+  listed under the same conversation.
 - **Never whole**: each secret shows only its first and last four characters (a private key its `BEGIN`
   line). Nothing is written but the scan cache, `~/.cache/cairn/agents/secrets-scan.json` (0600), which holds
   line numbers, rule names and short hashes, never a secret or a part of one. Nothing is sent anywhere.
 - **Incremental**: a transcript is read again only from where the last scan stopped; one that shrank or was
-  rewritten is read again whole.
+  rewritten is read again whole. Entries of transcripts no longer listed are dropped from the cache after a
+  full scan. The first scan reads about 100 MiB/s; doctor's row stops at its 2 s budget inside a file too.
 - **Committed?** A transcript inside a git work tree is flagged with the command that shows whether it
   was committed (`git -C <root> log --oneline -- <file>`).
 - `--project` and `--since` (an age like `90d`, `36h`, or a date) select conversations as `agent find` does;

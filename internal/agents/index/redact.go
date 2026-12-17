@@ -32,24 +32,7 @@ var (
 	// of it. The short generic prefixes (sk-, pk-, rk-, SK) keep a word
 	// boundary, or they would match inside "task-management-plan" and
 	// "risk-assessment-framework".
-	prefixed = regexp.MustCompile(`(?:` +
-		`(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{10,}` +
-		`|gh[pousr]_[A-Za-z0-9]{16,}` +
-		`|github_pat_[A-Za-z0-9_]{20,}` +
-		`|glpat-[A-Za-z0-9_-]{20,}` +
-		`|xox[abposr]-[A-Za-z0-9-]{10,}` +
-		`|xapp-[A-Za-z0-9-]{10,}` +
-		`|hf_[A-Za-z0-9]{20,}` +
-		`|npm_[A-Za-z0-9]{20,}` +
-		`|shp(?:at|ca|pa|ss)_[A-Fa-f0-9]{20,}` +
-		`|dop_v1_[a-f0-9]{20,}` +
-		`|ya29\.[A-Za-z0-9_-]{20,}` +
-		`|(?:AKIA|ASIA)[0-9A-Z]{16}` +
-		`|AIza[0-9A-Za-z_-]{35}` +
-		`)|\b(?:` +
-		`(?:sk|pk|rk)-[A-Za-z0-9_-]{10,}` +
-		`|SK[0-9a-fA-F]{32}` +
-		`)`)
+	prefixed = regexp.MustCompile(`(?:` + prefixedGlued + `)|\b(?:` + prefixedWord + `)`)
 	// An assignment, a flag or a "key value" pair whose key mentions a
 	// secret. Whether the value is masked is decided by maskKV; the key
 	// always stays visible.
@@ -215,6 +198,27 @@ func redact(s string, fields []string) (string, openValue) {
 	}
 	return opaque.ReplaceAllStringFunc(s, maskRandom), open
 }
+
+// prefixedGlued are the distinctive token formats of prefixed, matched
+// anywhere; prefixedWord the short generic ones, matched at a word
+// boundary only.
+const (
+	prefixedGlued = `(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{10,}` +
+		`|gh[pousr]_[A-Za-z0-9]{16,}` +
+		`|github_pat_[A-Za-z0-9_]{20,}` +
+		`|glpat-[A-Za-z0-9_-]{20,}` +
+		`|xox[abposr]-[A-Za-z0-9-]{10,}` +
+		`|xapp-[A-Za-z0-9-]{10,}` +
+		`|hf_[A-Za-z0-9]{20,}` +
+		`|npm_[A-Za-z0-9]{20,}` +
+		`|shp(?:at|ca|pa|ss)_[A-Fa-f0-9]{20,}` +
+		`|dop_v1_[a-f0-9]{20,}` +
+		`|ya29\.[A-Za-z0-9_-]{20,}` +
+		`|(?:AKIA|ASIA)[0-9A-Z]{16}` +
+		`|AIza[0-9A-Za-z_-]{35}`
+	prefixedWord = `(?:sk|pk|rk)-[A-Za-z0-9_-]{10,}` +
+		`|SK[0-9a-fA-F]{32}`
+)
 
 // prefixedLiterals are the literals one of which every match of prefixed
 // holds (case as written there).

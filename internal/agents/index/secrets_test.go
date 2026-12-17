@@ -80,3 +80,97 @@ func TestMaskSecret(t *testing.T) {
 		}
 	}
 }
+
+// realisticText is n bytes shaped like a big tool result in a transcript:
+// prose, URLs, Go code, paths, hashes and ids, full of the letters the
+// token formats begin with ("github", "high", "TASK", "DISK", "risk-",
+// "task-", "shp", "hf_", "npm_") but holding no secret.
+func realisticText(n int) string {
+	parts := []string{
+		"The github workflow runs on every push, though the high-memory runner is slower. ",
+		"See https://github.com/mrqwer/cairn/blob/main/internal/agents/index/redact.go#L42 for details. ",
+		"TASK-1234: DISK usage on /var/lib/docker is at 91%; the risk-assessment-framework says ok. ",
+		`func (s *Store) List(f Filter) ([]Conversation, error) { return s.list(f, "task-management-plan") }` + "\\n",
+		"commit 4f1c2a9e8b7d6c5a4f3e2d1c0b9a8f7e6d5c4b3a Author: dev <dev@example.org>\\n",
+		"session 0c9a3f4e-2b1d-4c8e-9f7a-6b5c4d3e2f1a resumed; shipping the shpinx docs via npm_config_cache. ",
+		"hf_hub_download(repo, 'model.safetensors') then ASKED for the xoxo fixture; sk-learn-model-selection. ",
+		"/home/user/projects/cairn/internal/agents/secretscan/scan_test.go:120: ok\\t0.42s\\n",
+		"ghost text in the SKU list: SKU-55, SKY, SKIP; ghosted the AIzaleas plant. ",
+	}
+	var b strings.Builder
+	for i := 0; b.Len() < n; i++ {
+		b.WriteString(parts[i%len(parts)])
+	}
+	return b.String()[:n]
+}
+
+func BenchmarkFindSecretsRealistic(b *testing.B) {
+	s := realisticText(2 << 20)
+	b.SetBytes(int64(len(s)))
+	b.ResetTimer()
+	for range b.N {
+		if got := index.FindSecrets(s); len(got) != 0 {
+			b.Fatalf("%+v", got)
+		}
+	}
+}
+
+// TestFindSecretsThroughput: a 2 MiB line shaped like a real tool result
+// is scanned at well over 25 MiB/s (the target is 100 MiB/s; the bound
+// leaves room for a loaded machine). The old scanner ran the token
+// regexp over the whole line whenever it held "gh" or "SK": 6 MiB/s.
+func TestFindSecretsThroughput(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing")
+	}
+	s := realisticText(2 << 20)
+	r := testing.Benchmark(func(b *testing.B) {
+		b.SetBytes(int64(len(s)))
+		for range b.N {
+			index.FindSecrets(s)
+		}
+	})
+	mibs := float64(r.Bytes) * float64(r.N) / r.T.Seconds() / (1 << 20)
+	if mibs < 25 {
+		t.Fatalf("%.1f MiB/s", mibs)
+	}
+	t.Logf("%.1f MiB/s", mibs)
+}
+
+// Digests, public keys and tool-made ids after a secret word are not
+// secrets (review M1, M2).
+func TestFindSecretsSkipsDigestsKeysAndIDs(t *testing.T) {
+	b32 := "0a1b2c3d4f5g6h7i8j9k0l1m2n3p4q5r" // nix base32: no e, o, u, t
+	for _, in := range []string{
+		"the derivation key sha256-" + b32,
+		"npm integrity key sha512-" + fakeRandom + "Xy9+Zq3/Lm8==",
+		"store key " + b32 + "-go-1.23.4",
+		"authorized key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + fakeRandom + " me@host",
+		"key AAAAB3NzaC1yc2EAAAADAQABAAABAQ" + fakeRandom,
+		"subagent key agent-a" + fakeRandom[:31],
+		"token dir tmp.Xq3L" + fakeRandom,
+		"key go-build" + fakeRandom,
+	} {
+		if got := index.FindSecrets(in); len(got) != 0 {
+			t.Errorf("%q: %+v", in, got)
+		}
+	}
+}
+
+// A base64 secret with '/' in it is found; a path is not (review M3).
+func TestFindSecretsBase64WithSlash(t *testing.T) {
+	aws := "wJalrXUtnFQMI/K7MDENG/bPxRfiCYz9Lp4Kv8Wn3H"
+	got := index.FindSecrets("aws_secret_access_key = " + aws)
+	if len(got) != 1 || got[0].Rule != index.RuleHighEntropy || got[0].Value != aws {
+		t.Fatalf("slashed secret: %+v", got)
+	}
+	for _, in := range []string{
+		"token at internal/agents/index/Qm7Xr2Tz9Lp4Kv8Wn3Hb6Jd1Fs5Gc0Ya",
+		"key file /Qm7Xr2Tz9Lp4Kv8Wn3Hb6Jd1Fs5Gc0Ya/data",
+		"token in src/main/Qm7Xr2Tz9Lp4Kv8Wn3Hb6Jd1Fs5Gc0Ya/",
+	} {
+		if got := index.FindSecrets(in); len(got) != 0 {
+			t.Errorf("%q: %+v", in, got)
+		}
+	}
+}

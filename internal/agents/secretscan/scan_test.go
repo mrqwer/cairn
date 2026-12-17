@@ -2,6 +2,7 @@ package secretscan_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -194,5 +195,90 @@ func TestGitRoot(t *testing.T) {
 	}
 	if got := secretscan.GitRoot(filepath.Join(dir, "t.jsonl")); got != "" && !strings.HasPrefix(dir, got) {
 		t.Fatalf("outside a repo: %q", got)
+	}
+}
+
+// TestScanUntilStopsAtDeadlineAndGoesOn: a scan whose deadline passes
+// stops between lines (ErrUnfinished, the hits so far), caches what it
+// read, and the next scan goes on from there with the right line numbers.
+func TestScanUntilStopsAtDeadlineAndGoesOn(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	write(t, p, line(t, "TOKEN="+fakeGitHub)+line(t, "plain")+line(t, "key "+fakeOpenAI))
+	c := secretscan.LoadCache(filepath.Join(t.TempDir(), "c.json"))
+	hits, err := c.ScanUntil(p, time.Now().Add(-time.Second))
+	if !errors.Is(err, secretscan.ErrUnfinished) || len(hits) > 1 {
+		t.Fatalf("past deadline: %+v %v", hits, err)
+	}
+	hits, err = c.ScanUntil(p, time.Time{})
+	if err != nil || len(hits) != 2 || hits[0].Line != 1 || hits[1].Line != 3 {
+		t.Fatalf("resumed: %+v %v", hits, err)
+	}
+}
+
+// realisticTranscript is about n bytes of claude-like lines whose tool
+// results read like real ones (prose, URLs, code, the letters token
+// formats begin with) and hold no secret.
+func realisticTranscript(n int) string {
+	parts := []string{
+		"The github workflow runs on every push, though the high-memory runner is slower. ",
+		"See https://github.com/mrqwer/cairn/blob/main/internal/agents/index/redact.go#L42 for details. ",
+		"TASK-1234: DISK usage on /var/lib/docker is at 91%; the risk-assessment-framework says ok.\n",
+		`func (s *Store) List(f Filter) ([]Conversation, error) { return s.list(f, "task-management-plan") }` + "\n",
+		"commit 4f1c2a9e8b7d6c5a4f3e2d1c0b9a8f7e6d5c4b3a Author: dev <dev@example.org>\n",
+		"hf_hub_download(repo, 'model.safetensors'); sk-learn-model-selection; SKU-55 SKIP ghost. ",
+	}
+	var body strings.Builder
+	for i := 0; body.Len() < 64<<10; i++ {
+		body.WriteString(parts[i%len(parts)])
+	}
+	b, _ := json.Marshal(map[string]any{
+		"type": "user", "uuid": "0c9a3f4e-2b1d-4c8e-9f7a-6b5c4d3e2f1a",
+		"message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "content": body.String()}}},
+	})
+	l := string(b) + "\n"
+	return strings.Repeat(l, max(1, n/len(l)))
+}
+
+// TestScanThroughput: a transcript shaped like real ones is scanned at
+// well over 25 MiB/s (the target is 100 MiB/s; the bound leaves room for
+// a loaded machine).
+func TestScanThroughput(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing")
+	}
+	dir := t.TempDir()
+	p := filepath.Join(dir, "t.jsonl")
+	write(t, p, realisticTranscript(32<<20))
+	st, _ := os.Stat(p)
+	start := time.Now()
+	c := secretscan.LoadCache(filepath.Join(dir, "c.json"))
+	if hits, err := c.Scan(p); err != nil || len(hits) != 0 {
+		t.Fatalf("%+v %v", hits, err)
+	}
+	mibs := float64(st.Size()) / time.Since(start).Seconds() / (1 << 20)
+	t.Logf("%.0f MiB/s", mibs)
+	if mibs < 25 {
+		t.Fatalf("%.1f MiB/s", mibs)
+	}
+}
+
+// TestPruneDropsUnlistedTranscripts: after a full scan, entries of
+// transcripts no longer listed are dropped; a partial scan keeps them.
+func TestPruneDropsUnlistedTranscripts(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.jsonl"), filepath.Join(dir, "b.jsonl")
+	write(t, a, line(t, "x"))
+	write(t, b, line(t, "y"))
+	cp := filepath.Join(dir, "c.json")
+	c := secretscan.LoadCache(cp)
+	_, _ = c.Scan(a)
+	_, _ = c.Scan(b)
+	c.Prune(map[string]bool{a: true}, true)
+	if len(c.Files) != 2 {
+		t.Fatalf("partial scan pruned: %d", len(c.Files))
+	}
+	c.Prune(map[string]bool{a: true}, false)
+	if len(c.Files) != 1 || c.Files[a] == nil {
+		t.Fatalf("full scan kept: %v", c.Files)
 	}
 }

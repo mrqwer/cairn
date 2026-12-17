@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -49,8 +51,12 @@ func (e *agentsEnv) secretsCacheFile() string {
 
 // scanSecrets scans the transcripts of the conversations f selects
 // (archived included), each file once, through the scan cache, until
-// deadline (zero: no deadline). Findings are not read back (secretsConv.hits
-// only): showFindings does that for the ones printed.
+// deadline (zero: no deadline; checked between lines). A conversation's
+// transcripts are its current one and those of the ids the tool gave it
+// before (PriorNativeIDs: claude continues a conversation under a new id
+// on resume, and the earlier file keeps its history). A conversation is
+// listed once per transcript with findings. Findings are not read back
+// (secretsConv.hits only): showFindings does that for the ones printed.
 func (e *agentsEnv) scanSecrets(f conv.Filter, deadline time.Time) (secretsReport, error) {
 	f.Archived = true
 	cs, err := e.store.List(f)
@@ -60,36 +66,71 @@ func (e *agentsEnv) scanSecrets(f conv.Filter, deadline time.Time) (secretsRepor
 	cache := secretscan.LoadCache(e.secretsCacheFile())
 	rep := secretsReport{Conversations: []secretsConv{}, Skipped: []secretsSkip{}}
 	seen := map[string]bool{}
+scan:
 	for _, c := range cs {
-		if !deadline.IsZero() && time.Now().After(deadline) {
-			rep.Incomplete = true
-			break
-		}
-		a, ok := e.adapters[c.Tool]
-		p := c.TranscriptRef
-		if ok {
-			p = e.transcriptPath(c, a)
-		}
-		if p == "" || seen[p] {
-			continue
-		}
-		seen[p] = true
-		hits, err := cache.Scan(p)
-		if err != nil {
-			rep.Skipped = append(rep.Skipped, secretsSkip{Path: p, Reason: err.Error()})
-			continue
-		}
-		rep.Scanned++
-		if len(hits) > 0 {
-			rep.Conversations = append(rep.Conversations, secretsConv{
-				ID: c.ID, Name: c.Name, Tool: c.Tool, Account: accountOf(c), Project: c.Project,
-				Transcript: p, GitRoot: secretscan.GitRoot(p), hits: hits,
-			})
+		for _, p := range e.secretsTranscripts(c) {
+			if seen[p] {
+				continue
+			}
+			if !deadline.IsZero() && time.Now().After(deadline) {
+				rep.Incomplete = true
+				break scan
+			}
+			seen[p] = true
+			hits, err := cache.ScanUntil(p, deadline)
+			if errors.Is(err, secretscan.ErrUnfinished) {
+				rep.Incomplete = true
+			} else if err != nil {
+				rep.Skipped = append(rep.Skipped, secretsSkip{Path: p, Reason: err.Error()})
+				continue
+			} else {
+				rep.Scanned++
+			}
+			if len(hits) > 0 {
+				rep.Conversations = append(rep.Conversations, secretsConv{
+					ID: c.ID, Name: c.Name, Tool: c.Tool, Account: accountOf(c), Project: c.Project,
+					Transcript: p, GitRoot: secretscan.GitRoot(p), hits: hits,
+				})
+			}
+			if rep.Incomplete {
+				break scan
+			}
 		}
 	}
+	cache.Prune(seen, rep.Incomplete || f.Project != "" || !f.Since.IsZero())
 	// A cache that cannot be written costs only time on the next scan.
 	_ = cache.Save()
 	return rep, nil
+}
+
+// secretsTranscripts are c's transcript files: the current one, then
+// those of its earlier native ids that are still on disk.
+func (e *agentsEnv) secretsTranscripts(c conv.Conversation) []string {
+	a, ok := e.adapters[c.Tool]
+	var ps []string
+	if p := c.TranscriptRef; !ok && p != "" {
+		ps = append(ps, p)
+	}
+	if ok {
+		if p := e.transcriptPath(c, a); p != "" {
+			ps = append(ps, p)
+		}
+		for _, id := range c.PriorNativeIDs {
+			if p := e.transcriptOfID(a, id); p != "" && !slices.Contains(ps, p) {
+				ps = append(ps, p)
+			}
+		}
+	}
+	return ps
+}
+
+// conversations is how many distinct conversations r lists.
+func (r secretsReport) conversations() int {
+	ids := map[string]bool{}
+	for _, c := range r.Conversations {
+		ids[c.ID] = true
+	}
+	return len(ids)
 }
 
 // showFindings reads each conversation's hits back, masked.
@@ -191,7 +232,7 @@ func renderSecrets(cmd *cobra.Command, rep secretsReport) {
 	case len(rep.Conversations) == 0:
 		_, _ = fmt.Fprintf(out, "no secrets found in %d transcript(s)\n", rep.Scanned)
 	default:
-		_, _ = fmt.Fprintf(out, "%d conversation(s) hold %d secret(s) (%d transcript(s) scanned)\n", len(rep.Conversations), n, rep.Scanned)
+		_, _ = fmt.Fprintf(out, "%d conversation(s) hold %d secret(s) (%d transcript(s) scanned)\n", rep.conversations(), n, rep.Scanned)
 		_, _ = fmt.Fprintln(out, "fix: revoke each key at its provider and make a new one; cairn never changes transcripts")
 	}
 	if len(rep.Skipped) > 0 {
@@ -217,7 +258,7 @@ func secretsChecks(now time.Time) []doctor.Check {
 	if err != nil || len(rep.Conversations) == 0 {
 		return nil
 	}
-	ev := fmt.Sprintf("%d conversation(s) hold secrets in their transcripts", len(rep.Conversations))
+	ev := fmt.Sprintf("%d conversation(s) hold secrets in their transcripts", rep.conversations())
 	if rep.Incomplete {
 		ev = "at least " + ev + " (scan not finished; it goes on at the next run)"
 	}

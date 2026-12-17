@@ -131,3 +131,52 @@ func TestDoctorSecretsClean(t *testing.T) {
 		t.Fatalf("clean home shows %d secrets rows", len(cs))
 	}
 }
+
+// A conversation the tool continued under a new id (main's Fold keeps the
+// old one in PriorNativeIDs) is scanned in its earlier transcripts too: a
+// key pasted before an account switch is still found.
+func TestDoctorSecretsScansPriorTranscripts(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	proj := filepath.Join(os.Getenv("HOME"), ".claude", "projects", "-demo")
+	oldT := filepath.Join(proj, "0a1b2c3d-old.jsonl")
+	newT := filepath.Join(proj, "9f8e7d6c-new.jsonl")
+	writeFile(t, oldT, secretLine("hi")+secretLine("export OPENAI_API_KEY="+secretOpenAI))
+	writeFile(t, newT, secretLine("continued, nothing here"))
+	putConvs(t, dir, conv.Conversation{ID: "01SWITCHED", Tool: "claude", NativeID: "9f8e7d6c-new",
+		PriorNativeIDs: []string{"0a1b2c3d-old"}, Project: "demo", LastActivityAt: time.Now()})
+	out, err := runHost(t, "", "doctor", "secrets")
+	var ee *ExitError
+	if !errors.As(err, &ee) || ee.Code != 1 {
+		t.Fatalf("want exit 1, got %v\n%s", err, out)
+	}
+	for _, want := range []string{"01SWITCHED", "line 2", "openai-key", oldT, "1 conversation(s) hold 1 secret(s) (2 transcript(s) scanned)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if cs := secretsChecks(time.Now()); len(cs) != 1 || runOnly(t, cs).Evidence != "1 conversation(s) hold secrets in their transcripts" {
+		t.Fatalf("doctor row: %+v", cs)
+	}
+}
+
+// The doctor row's scan stops inside a big transcript at its deadline
+// (the deadline is checked between lines, not only between files).
+func TestDoctorSecretsDeadlineInsideAFile(t *testing.T) {
+	dir, _, _ := agentsTestEnv(t)
+	big := filepath.Join(dir, "big.jsonl")
+	writeFile(t, big, strings.Repeat(secretLine("plain text "+strings.Repeat("words ", 2000)), 3000)+
+		secretLine("OPENAI_API_KEY="+secretOpenAI))
+	putConvs(t, dir, conv.Conversation{ID: "01BIG", Tool: "claude", TranscriptRef: big, LastActivityAt: time.Now()})
+	e, err := loadAgents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := e.scanSecrets(conv.Filter{}, time.Now().Add(time.Millisecond))
+	if err != nil || !rep.Incomplete || len(rep.Conversations) != 0 {
+		t.Fatalf("first: %+v %v", rep, err)
+	}
+	rep, err = e.scanSecrets(conv.Filter{}, time.Time{})
+	if err != nil || rep.Incomplete || len(rep.Conversations) != 1 || rep.Conversations[0].hits[0].Line != 3001 {
+		t.Fatalf("second: %+v %v", rep, err)
+	}
+}
