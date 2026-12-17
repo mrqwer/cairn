@@ -297,7 +297,14 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	shape := func(sess string) string {
 		return e.tmux("list-panes", "-s", "-t", sess, "-F", "#{window_name} #{pane_index} #{?#{==:#{pane_left},0},left,right}")
 	}
-	if a, b := shape("handmade"), shape("copy-session"); a != b {
+	// tmux on macOS names a just-started pane's window "kernel_task" until
+	// its shell runs (automatic-rename): wait for the names to settle.
+	var a, b string
+	deadline := time.Now().Add(10 * time.Second)
+	for a, b = shape("handmade"), shape("copy-session"); a != b && time.Now().Before(deadline); a, b = shape("handmade"), shape("copy-session") {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if a != b {
 		t.Fatalf("captured session differs\n handmade:\n%s\n copy:\n%s", a, b)
 	}
 	if n := strings.Count(shape("copy-session"), "\n"); n != 2 {

@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
@@ -186,6 +187,18 @@ func startChromium(t *testing.T) string {
 	// Its own process group, killed whole (a renderer left behind writes
 	// into the profile while it is removed), and its temporary socket
 	// directories inside the profile, removed with it.
+	if os.Getenv("CI") != "" {
+		// CI runners (Ubuntu 24.04+) forbid the unprivileged user
+		// namespaces chromium's sandbox needs; the page is a local test page.
+		c.Args = append(c.Args[:1], append([]string{"--no-sandbox"}, c.Args[1:]...)...)
+	}
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("chromium stderr:\n%s", stderr.String())
+		}
+	})
 	c.Env = append(os.Environ(), "HOME="+prof, "TMPDIR="+prof)
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := c.Start(); err != nil {

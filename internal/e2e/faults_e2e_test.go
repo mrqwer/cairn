@@ -691,7 +691,9 @@ func TestFaultDamagedStampKeepsTheDefaultServer(t *testing.T) {
 				out, _ := e.run("doctor", "--json")
 				var keep []string
 				for _, m := range regexp.MustCompile(`"id": "([^"]+)"`).FindAllStringSubmatch(out, -1) {
-					if m[1] != "workspace.baseline" && m[1] != "workspace.storage" { // the rows saying what happened
+					// the rows saying what happened, and the hooks row, which shows
+					// once up has started a server with cairn's hooks
+					if m[1] != "workspace.baseline" && m[1] != "workspace.storage" && m[1] != "workspace.hooks" {
 						keep = append(keep, m[1])
 					}
 				}
