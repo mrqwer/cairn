@@ -92,6 +92,10 @@ claude, codex and agy) is rendered once per existing dir and passed with the pro
 `{profile_args...}`. A tool without `add_dir`, or a command without `{profile_args...}`, gets none.
 `agent doctor` checks the flag against the tool's help like the others.
 
+When writing adapter arguments in `commands`, `profile_flags` or `add_dir`, use `{{` and `}}` for
+literal braces. For example, the TOML argument `'--json={{"a":1}}'` passes `--json={"a":1}` as one
+argument. Use single braces for placeholders such as `{dir}`.
+
 ## Live state
 
 States: `starting → working ⇄ waiting → idle → done | failed | stopped`. `waiting` means the tool needs
