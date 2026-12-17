@@ -407,10 +407,16 @@ func TestPaneTakesNativeLockAfterDiscovery(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	time.Sleep(100 * time.Millisecond)
-	if rel, err := f.store.AcquireLock("fake", uuid); err == nil {
-		rel()
-		t.Fatal("native id lock not held while the tool runs")
+	// the lock follows the recorded id: poll for it (a loaded CI runner
+	// takes more than a fixed pause), within the tool's 2 s run
+	for held := false; !held; time.Sleep(20 * time.Millisecond) {
+		rel, err := f.store.AcquireLock("fake", uuid)
+		if held = err != nil; !held {
+			rel()
+			if time.Now().After(deadline) {
+				t.Fatal("native id lock not held while the tool runs")
+			}
+		}
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
