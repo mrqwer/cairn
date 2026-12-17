@@ -290,13 +290,22 @@ func TestRedactPathologicalLinear(t *testing.T) {
 	if os.Getenv("CAIRN_PERF") == "1" {
 		size = 1 << 20
 	}
-	for name, in := range pathological(size) {
+	// best of three, interleaved: a loaded CI runner (other packages run
+	// in parallel) can stall any single run
+	best := func(f func(string) string, in string, prev time.Duration) time.Duration {
 		start := time.Now()
-		redactv5.Redact(in)
-		old := time.Since(start)
-		start = time.Now()
-		index.Redact(in)
-		cur := time.Since(start)
+		f(in)
+		if d := time.Since(start); prev == 0 || d < prev {
+			return d
+		}
+		return prev
+	}
+	for name, in := range pathological(size) {
+		var old, cur time.Duration
+		for i := 0; i < 3; i++ {
+			old = best(redactv5.Redact, in, old)
+			cur = best(index.Redact, in, cur)
+		}
 		t.Logf("%s, %d KiB: v5 %v, current %v", name, size>>10, old, cur)
 		if cur > 2*old+100*time.Millisecond {
 			t.Errorf("%s: %v, v5 %v", name, cur, old)

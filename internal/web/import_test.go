@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"net"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -63,5 +64,34 @@ func TestMaybeImportThrottled(t *testing.T) {
 	<-done
 	if calls.Load() != 2 {
 		t.Fatalf("imports %d, want 2", calls.Load())
+	}
+}
+
+// TestServeWaitsForTheImport: Serve returns only after a running import,
+// cancelled by the shutdown, has ended (it writes agent records).
+func TestServeWaitsForTheImport(t *testing.T) {
+	s, _ := newServer(t, Options{}, nil)
+	var ended atomic.Bool
+	started := make(chan struct{})
+	s.d.Import = func(ctx context.Context, _ func(view.ImportProgress)) error {
+		close(started)
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond) // a last write after the cancel
+		ended.Store(true)
+		return ctx.Err()
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- s.Serve(ctx, ln) }()
+	s.MaybeImport()
+	<-started
+	cancel()
+	<-served
+	if !ended.Load() {
+		t.Fatal("Serve returned while the import still ran")
 	}
 }

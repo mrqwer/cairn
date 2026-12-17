@@ -106,6 +106,8 @@ type Server struct {
 	importing  *view.ImportProgress
 	importAt   time.Time
 	importRuns bool
+	// importDone is closed when the running import ends (Serve waits for it).
+	importDone chan struct{}
 	// The last doctor run's results (plain /doctor shows them, spec
 	// §5.6) and each screen's last good data (a failed refresh keeps it,
 	// §5.7).
@@ -213,6 +215,8 @@ func (s *Server) MaybeImport() {
 		return
 	}
 	s.importRuns, s.importAt = true, now
+	done := make(chan struct{})
+	s.importDone = done
 	s.mu.Unlock()
 	go func() {
 		defer func() {
@@ -220,9 +224,26 @@ func (s *Server) MaybeImport() {
 			s.mu.Lock()
 			s.importing, s.importRuns = nil, false
 			s.mu.Unlock()
+			close(done)
 		}()
 		_ = s.d.Import(s.jobCtx, func(p view.ImportProgress) { s.SetImport(&p) })
 	}()
+}
+
+// waitImport waits, at most shutdownTimeout, for a background import that
+// stopJobs cancelled: it writes agent records, which must not change after
+// Serve returned.
+func (s *Server) waitImport() {
+	s.mu.Lock()
+	done := s.importDone
+	s.mu.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-time.After(shutdownTimeout):
+	}
 }
 
 // SetImport sets the background import's progress the Now line shows
@@ -344,6 +365,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	done := make(chan error, 1)
 	go func() { done <- hs.Serve(ln) }()
 	defer s.events.Close()
+	defer s.waitImport()
 	defer s.stopJobs()
 	select {
 	case err := <-done:
