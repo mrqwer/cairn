@@ -122,7 +122,7 @@ type Agents struct {
 	// tool = name); a missing tool uses main. A project's own wins.
 	Account map[string]string `toml:"account"`
 	// Route is how limits steer accounts (spec v3 §8.6): "suggest" shows
-	// ↷ <account> <pct>% on conversations whose account is at 90 % or
+	// "↷ <account> · limits <pct>%" on conversations whose account is at 90 % or
 	// more and preselects it in the account prompts; "off" shows nothing.
 	Route string `toml:"route"`
 	// AutoSwitch: a conversation that stops on its tool's limit message

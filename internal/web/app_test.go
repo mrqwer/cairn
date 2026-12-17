@@ -52,8 +52,8 @@ func TestAppStateRouteHint(t *testing.T) {
 	f := dataFake()
 	f.TasksData.Routes = &view.Routes{Suggest: true, Names: map[string][]string{"claude": {"main", "work"}},
 		Report: usage.Report{Accounts: []usage.Account{
-			{Tool: "claude", Name: "main", State: usage.StateOK, Windows: []usage.Window{{Label: "5h", Percent: 92}}},
-			{Tool: "claude", Name: "work", State: usage.StateOK, Windows: []usage.Window{{Label: "7d", Percent: 31}}},
+			{Tool: "claude", Name: "main", State: usage.StateOK, Windows: []usage.Window{{Label: "5h", Percent: 92}}, FetchedAt: time.Now()},
+			{Tool: "claude", Name: "work", State: usage.StateOK, Windows: []usage.Window{{Label: "7d", Percent: 31}}, FetchedAt: time.Now()},
 		}}}
 	l := start(t, Options{}, f)
 	_, body := l.get(t, "/ui/state")
@@ -64,7 +64,7 @@ func TestAppStateRouteHint(t *testing.T) {
 	for _, c := range st.Convs {
 		want := ""
 		if c.Tool == "claude" {
-			want = "↷ work 31%"
+			want = "↷ work · limits 31%"
 		}
 		if c.Route != want || (want != "" && c.RouteAccount != "work") {
 			t.Errorf("%s (%s): route %q %q, want %q", c.ID, c.Tool, c.Route, c.RouteAccount, want)

@@ -148,7 +148,7 @@ type uiConv struct {
 	Need    string   `json:"need,omitempty"`
 	Answers []string `json:"answers,omitempty"`
 	// Route is routing's hint when its account is at 90 % of a limit
-	// ("↷ work 31%", spec v3 §8.6) and RouteAccount the account the
+	// ("↷ work · limits 31%", spec v3 §8.6) and RouteAccount the account the
 	// switch form preselects.
 	Route        string `json:"route,omitempty"`
 	RouteAccount string `json:"routeAccount,omitempty"`

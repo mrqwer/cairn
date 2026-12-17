@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrqwer/cairn/v3/internal/agents/usage"
 	"github.com/mrqwer/cairn/v3/internal/modules"
@@ -19,8 +20,8 @@ func routeModel(t *testing.T) (*tui.Model, *clock) {
 	f := dataFake()
 	f.TasksData.Routes = &view.Routes{Suggest: true, Names: map[string][]string{"claude": {"main", "work"}},
 		Report: usage.Report{Accounts: []usage.Account{
-			{Tool: "claude", Name: "main", State: usage.StateOK, Windows: []usage.Window{{Label: "5h", Percent: 95}}},
-			{Tool: "claude", Name: "work", State: usage.StateOK, Windows: []usage.Window{{Label: "5h", Percent: 12}, {Label: "7d", Percent: 31}}},
+			{Tool: "claude", Name: "main", State: usage.StateOK, Windows: []usage.Window{{Label: "5h", Percent: 95}}, FetchedAt: time.Now()},
+			{Tool: "claude", Name: "work", State: usage.StateOK, Windows: []usage.Window{{Label: "5h", Percent: 12}, {Label: "7d", Percent: 31}}, FetchedAt: time.Now()},
 		}}}
 	c := &clock{t: t0}
 	m := tui.New(f, tui.Options{Modules: modules.All(), Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Tools: []string{"claude", "codex", "agy"}})
@@ -44,7 +45,7 @@ func TestRouteHintAndSwitchPreselect(t *testing.T) {
 	m, c := routeModel(t)
 	// The waiting claude conversation on main shows where to go.
 	onLine(t, m, c, "login")
-	contains(t, frame(m, 120, 40), "↷ work 31%")
+	contains(t, frame(m, 120, 40), "↷ work · limits 31%")
 	keys(t, m, c, typed("a")...)
 	contains(t, frame(m, 120, 40), view.FormSwitch, "work")
 	e := keys(t, m, c, key(term.KeyEnter))

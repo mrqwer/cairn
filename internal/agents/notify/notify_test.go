@@ -374,3 +374,19 @@ func TestTerminalNotifierArgv(t *testing.T) {
 		t.Fatalf("sound for done: %q", got)
 	}
 }
+
+// Take counts one notification sent outside Decide (an auto-switch's)
+// against the same per-minute cap.
+func TestLedgerTake(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	l := Ledger{Sent: []time.Time{now.Add(-2 * time.Minute), now.Add(-30 * time.Second)}}
+	if !l.Take(2, now) || len(l.Sent) != 2 {
+		t.Fatalf("under the cap: %+v", l)
+	}
+	if l.Take(2, now) {
+		t.Fatal("over the cap taken")
+	}
+	if !l.Take(0, now) {
+		t.Fatal("no cap refused")
+	}
+}

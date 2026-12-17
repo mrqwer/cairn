@@ -14,7 +14,8 @@ import (
 )
 
 func routeAcct(name string, pct float64) usage.Account {
-	return usage.Account{Tool: "claude", Name: name, State: usage.StateOK, Windows: []usage.Window{{Label: "5h", Percent: pct}}}
+	return usage.Account{Tool: "claude", Name: name, State: usage.StateOK, Windows: []usage.Window{{Label: "5h", Percent: pct}},
+		FetchedAt: time.Date(2026, 12, 17, 8, 59, 0, 0, time.UTC)}
 }
 
 func TestLoadRoutesHintAndNewAccount(t *testing.T) {
@@ -43,7 +44,7 @@ func TestLoadRoutesHintAndNewAccount(t *testing.T) {
 	if r == nil || !r.Suggest || len(r.Names["claude"]) != 3 || r.Names["agy"] != nil {
 		t.Fatalf("routes %+v", r)
 	}
-	if h := r.Hint("claude", ""); h == nil || h.Text() != "↷ spare 25%" {
+	if h := r.Hint("claude", ""); h == nil || h.Text() != "↷ spare · limits 25%" {
 		t.Fatalf("hint on main: %+v", h)
 	}
 	if h := r.Hint("claude", "work"); h != nil {
@@ -90,4 +91,19 @@ func TestConvActionsCarryTheSuggestion(t *testing.T) {
 		}
 	}
 	t.Fatal("no switch action")
+}
+
+// A hint is judged by each account's own fetch time: in a cache written
+// a minute ago, an account whose figures were kept from 3 hours ago is
+// not suggested (review I1).
+func TestRouteHintSkipsStaleAccounts(t *testing.T) {
+	now := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	hot := routeAcct("main", 95)
+	old := routeAcct("work", 10)
+	old.State, old.Stale, old.FetchedAt = usage.StateError, true, now.Add(-3*time.Hour)
+	r := &view.Routes{Suggest: true, Now: now, Names: map[string][]string{"claude": {"main", "work"}},
+		Report: usage.Report{UpdatedAt: now.Add(-time.Minute), Accounts: []usage.Account{hot, old}}}
+	if h := r.Hint("claude", ""); h != nil {
+		t.Fatalf("stale account suggested: %+v", h)
+	}
 }

@@ -166,13 +166,37 @@ func switchOnLimit(cmd *cobra.Command, e *agentsEnv, ref string) error {
 	default:
 		n.State = "hit its limit; no account has more headroom"
 	}
-	sendNotice(ctx, cfg, n, out)
+	sendNotice(ctx, e.dirs, cfg, n, out)
 	return runErr
 }
 
+// noticeAllowed counts one notification at now in the watcher's ledger
+// against its per-minute cap limit: false when the cap is reached. A
+// ledger that cannot be read or written does not hold it back.
+func noticeAllowed(dirs xdg.Dirs, limit int, now time.Time) bool {
+	p := filepath.Join(dirs.State, "agents", "notify.json")
+	l, err := notify.LoadLedger(wsRoot, p)
+	if err != nil {
+		return true
+	}
+	if !l.Take(limit, now) {
+		return false
+	}
+	_ = notify.SaveLedger(wsRoot, p, l)
+	return true
+}
+
 // sendNotice shows n as the watcher does: a desktop notification when
-// agents.notify.enabled, a push to notify.url when set.
-func sendNotice(ctx context.Context, cfg *config.Config, n notify.Notice, out interface{ Write([]byte) (int, error) }) {
+// agents.notify.enabled, a push to notify.url when set; within the
+// watcher's per-minute cap (agents.notify.max_per_minute).
+func sendNotice(ctx context.Context, dirs xdg.Dirs, cfg *config.Config, n notify.Notice, out interface{ Write([]byte) (int, error) }) {
+	if !cfg.Agents.Notify.Enabled && cfg.Notify.URL == "" {
+		return
+	}
+	if !noticeAllowed(dirs, cfg.Agents.Notify.MaxPerMinute, autoSwitchNow()) {
+		_, _ = fmt.Fprintf(out, "notification held back: more than %d a minute (agents.notify.max_per_minute)\n", cfg.Agents.Notify.MaxPerMinute)
+		return
+	}
 	if cfg.Agents.Notify.Enabled {
 		if nf, err := notify.FindNotifier(notifyOS, notifyLookPath); err == nil {
 			if err := notify.Send(ctx, notifyRunner, nf, n); err != nil {

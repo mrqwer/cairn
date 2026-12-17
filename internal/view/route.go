@@ -18,15 +18,19 @@ type RouteHint struct {
 	Pct     float64
 }
 
-// Text is the hint as rows show it: "↷ work 31%".
+// Text is the hint as rows show it: "↷ work · limits 31%" (the plan
+// limits used, told apart from the context use "ctx 31%" beside it).
 func (h RouteHint) Text() string {
-	return "↷ " + h.Account + " " + strconv.Itoa(int(h.Pct+0.5)) + "%"
+	return "↷ " + h.Account + " · limits " + strconv.Itoa(int(h.Pct+0.5)) + "%"
 }
 
 // Routes is what routing reads: whether it suggests (agents.route =
 // "suggest" and a usage cache no older than usage.RouteMaxAge), that
 // cache, each tool's accounts (main first) and its [agents.account].
+//
+// Now is the time accounts' figures are judged at (zero: the clock).
 type Routes struct {
+	Now      time.Time
 	Suggest  bool
 	Report   usage.Report
 	Names    map[string][]string
@@ -36,7 +40,7 @@ type Routes struct {
 // LoadRoutes reads the routing inputs of the tools with accounts (cfg
 // may be nil: no defaults, no suggestions); nil without such tools.
 func LoadRoutes(e Env, cfg *config.Config, tools map[string]bool, now time.Time) *Routes {
-	r := &Routes{Names: map[string][]string{}, Defaults: map[string]string{}}
+	r := &Routes{Now: now, Names: map[string][]string{}, Defaults: map[string]string{}}
 	var reg account.Registry
 	if b, err := e.Root.ReadFile(account.RegistryPath(e.Dirs)); err == nil {
 		reg, _ = account.DecodeRegistry(b)
@@ -73,11 +77,15 @@ func (r *Routes) Hint(tool, acct string) *RouteHint {
 	if acct == "" {
 		acct = account.Main
 	}
-	a, ok := usage.Suggest(r.Report, tool, acct, r.Names[tool])
+	now := r.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	a, ok := usage.Suggest(r.Report, tool, acct, r.Names[tool], now)
 	if !ok {
 		return nil
 	}
-	return &RouteHint{Account: ui.SafeLine(a.Name), Pct: a.Load()}
+	return &RouteHint{Account: ui.SafeLine(a.Name), Pct: a.LoadAt(now)}
 }
 
 // NewAccount is the account the n a form preselects for a new

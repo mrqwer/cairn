@@ -24,7 +24,7 @@ func saveUsage(t *testing.T, dir string, at time.Time, as ...usage.Account) {
 }
 
 func lim(tool, name string, five, week float64) usage.Account {
-	return usage.Account{Tool: tool, Name: name, State: usage.StateOK,
+	return usage.Account{Tool: tool, Name: name, State: usage.StateOK, FetchedAt: time.Now(),
 		Windows: []usage.Window{{Label: "5h", Percent: five}, {Label: "7d", Percent: week}}}
 }
 
@@ -45,7 +45,7 @@ func TestSwitchAccountAuto(t *testing.T) {
 	saveUsage(t, dir, now, lim("claude", "main", 92, 10), lim("claude", "work", 31, 40), spare)
 
 	out := mustRun(t, "", "agent", "switch", id, "--account", "auto")
-	if c := onlyConv(t, dir); c.Account != "work" || !strings.Contains(out, "account auto: work (40% of its limits used)") {
+	if c := onlyConv(t, dir); c.Account != "work" || !strings.Contains(out, "account auto: work (40% of its limits used; figures from just now)") {
 		t.Fatalf("auto did not pick work: %+v\n%s", c, out)
 	}
 	// Already on the account with the most headroom: nothing moves.
@@ -88,6 +88,58 @@ func TestSwitchAccountAuto(t *testing.T) {
 	}
 }
 
+// --account auto judges each account by its own fetch time: a cache
+// refreshed just now whose work figures were kept from 3 hours ago (every
+// fetch of work failed) does not pick work; the note says how old the
+// figures are. A window whose reset passed counts 0 (review I1).
+func TestAutoAccountJudgesEachAccountsFetchTime(t *testing.T) {
+	dir, _ := usageTestEnv(t, `{}`)
+	id := stoppedConv(t, dir, "claude", "r1", "")
+	now := time.Now()
+	stale := lim("claude", "work", 13, 13)
+	stale.State, stale.Stale, stale.FetchedAt = usage.StateError, true, now.Add(-3*time.Hour)
+	saveUsage(t, dir, now, lim("claude", "main", 50, 60), stale)
+	out := mustRun(t, "", "agent", "switch", id, "--account", "auto")
+	if !strings.Contains(out, "already on account main") && !strings.Contains(out, "account auto: main") {
+		t.Fatalf("stale work considered:\n%s", out)
+	}
+	if c := onlyConv(t, dir); c.Account != "" {
+		t.Fatalf("moved to %q on 3-hour-old figures", c.Account)
+	}
+	// Only stale figures: refused, naming --refresh.
+	m := lim("claude", "main", 1, 1)
+	m.FetchedAt = now.Add(-time.Hour)
+	saveUsage(t, dir, now, m, stale)
+	if _, err := runHost(t, "", "agent", "switch", id, "--account", "auto"); err == nil || !strings.Contains(err.Error(), "--refresh") {
+		t.Fatalf("stale figures only: %v", err)
+	}
+	// Kept figures a few minutes old: the note gives their age; a 5h
+	// window that reset counts 0.
+	kept := lim("claude", "work", 95, 20)
+	kept.Windows[0].ResetsAt = now.Add(-time.Minute)
+	kept.State, kept.Stale, kept.FetchedAt = usage.StateError, true, now.Add(-7*time.Minute)
+	saveUsage(t, dir, now, lim("claude", "main", 50, 60), kept)
+	out = mustRun(t, "", "agent", "switch", id, "--account", "auto")
+	if c := onlyConv(t, dir); c.Account != "work" || !strings.Contains(out, "account auto: work (20% of its limits used; figures from 7 min ago)") {
+		t.Fatalf("kept figures: %+v\n%s", c, out)
+	}
+}
+
+// An account logged out since the cache was written is not picked: the
+// login file is checked (stat only) at pick time (review M3).
+func TestAutoAccountChecksLoginFile(t *testing.T) {
+	dir, _ := usageTestEnv(t, `{}`)
+	id := stoppedConv(t, dir, "claude", "r1", "")
+	saveUsage(t, dir, time.Now(), lim("claude", "main", 50, 60), lim("claude", "work", 5, 5))
+	if err := os.Remove(filepath.Join(dir, "data/cairn/accounts/claude/work/.credentials.json")); err != nil {
+		t.Fatal(err)
+	}
+	out := mustRun(t, "", "agent", "switch", id, "--account", "auto")
+	if c := onlyConv(t, dir); c.Account != "" {
+		t.Fatalf("picked logged-out work: %+v\n%s", c, out)
+	}
+}
+
 func TestNewAccountAuto(t *testing.T) {
 	dir, _ := accountsTestEnv(t)
 	p := filepath.Join(dir, "config/cairn/tools/fake.toml")
@@ -99,6 +151,7 @@ func TestNewAccountAuto(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustRun(t, "", "account", "add", "fake", "work", "--no-login")
+	writePriv(t, filepath.Join(dir, "data/cairn/accounts/fake/work/.credentials.json"), "work login")
 	saveUsage(t, dir, time.Now(), lim("fake", "main", 95, 20), lim("fake", "work", 12, 30))
 	out := mustRun(t, "", "agent", "new", "fake", "--project", "demo", "--name", "n1", "--account", "auto")
 	if c := onlyConv(t, dir); c.Account != "work" || !strings.Contains(out, "account auto: work (30%") {
@@ -275,5 +328,23 @@ func TestSwitchOnLimitNeedsTheMessageAndTheSetting(t *testing.T) {
 	}
 	if out := mustRun(t, "", "agent", "switch", id, "--account", "auto", "--on-limit"); !strings.Contains(out, "auto_switch is off") {
 		t.Fatalf("off:\n%s", out)
+	}
+}
+
+// An auto-switch's notification counts against the watcher's per-minute
+// cap (agents.notify.max_per_minute), in the watcher's ledger (review M5).
+func TestAutoSwitchNoticeRespectsCap(t *testing.T) {
+	dirs := xdg.Dirs{State: t.TempDir()}
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	for i := range 3 {
+		if !noticeAllowed(dirs, 3, now.Add(time.Duration(i)*time.Second)) {
+			t.Fatalf("notice %d held back under the cap", i)
+		}
+	}
+	if noticeAllowed(dirs, 3, now.Add(5*time.Second)) {
+		t.Fatal("a fourth notice within the minute was allowed")
+	}
+	if !noticeAllowed(dirs, 3, now.Add(2*time.Minute)) {
+		t.Fatal("held back after the minute passed")
 	}
 }

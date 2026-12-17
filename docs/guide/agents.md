@@ -903,16 +903,22 @@ cairn settings agents.auto_switch true                   # opt-in: move on the l
   in `cairn.toml`, else `main`.
 - **`--account auto`** (on `agent new` and `agent switch`) picks, among the tool's logged-in accounts
   (`main` and the ones of `account ls`), the one with the lowest *max(5-hour %, weekly %)* in the
-  usage cache; per-model windows do not count, and a tie goes to `main`, then the order of `account
-  ls`. Logged out and expired accounts are never picked; an idle one (its token renews when the
-  tool runs) and one whose last fetch failed count with their last figures. It prints the choice
-  (`account auto: work (31% of its limits used)`). It refuses, saying what to do, when the cache is
-  older than 10 minutes (add `--refresh`: every tool is asked first, as `account usage --refresh`),
-  when no account has figures, when every account is at 100 %, and for a tool whose limits cairn
-  cannot read (agy, or an adapter without `limits`). `auto` is never an account name.
+  usage cache (every plan window counts, codex's `1d` too; per-model windows such as `7d opus` do
+  not; a window whose reset time has passed counts 0), and a tie goes to `main`, then the order of
+  `account ls`. Logged out and expired accounts are never picked, nor one whose login file is gone
+  (checked when picking). Each account is judged by **its own figures' age**: an idle one (its token
+  renews when the tool runs) and one whose last fetch failed count with their kept figures only
+  while those are at most 10 minutes old. It prints the choice and the figures' age (`account auto:
+  work (31% of its limits used; figures from 2 min ago)`). It refuses, saying what to do, when the
+  cache is older than 10 minutes, or every account's figures are (add `--refresh`: every tool is
+  asked first, as `account usage --refresh`), when no account has figures, when every account is at
+  100 %, and for a tool whose limits cairn cannot read (agy, or an adapter without `limits`).
+  `auto` is never an account name.
 - **Suggest** (`agents.route = "suggest"`, the default). When a conversation's account is at 90 %
-  or more of a limit and another account of the tool is below 90 %, the row shows `↷ <account>
-  <pct>%` (the one `auto` would pick, its max(5h, week)): in `cairn ui` on the Needs you and
+  or more of a limit and another account of the tool is below 90 %, the row shows `↷ <account> ·
+  limits <pct>%` (the one `auto` would pick, its max(5h, week); "limits" tells it from the context
+  use `ctx <pct>%` on the same row), both accounts judged by their own figures' age as above: in
+  `cairn ui` on the Needs you and
   Working rows and as a pill in Tasks › Conversations, and in the web state as `route` /
   `routeAccount`. `a` on that conversation opens the switch form with that account filled in;
   Enter runs `cairn agent switch <id> --account <account>`. `n a` on a project opens *New
@@ -929,7 +935,8 @@ cairn settings agents.auto_switch true                   # opt-in: move on the l
   …`, `usage limit reached`, `You've hit your limit`; codex `You've hit your usage limit`). It then
   switches as `--account auto --refresh` would, at most **once per conversation per 5 hours**
   (`$XDG_STATE_HOME/cairn/agents/autoswitch.json`), and notifies the outcome like `agent watch`
-  (desktop when `agents.notify.enabled`, `notify.url` when set): `moved to account work`, or that
+  (desktop when `agents.notify.enabled`, `notify.url` when set, within
+  `agents.notify.max_per_minute`): `moved to account work`, or that
   no account had more headroom, or why the switch failed. A conversation without a live pane, a
   screen without the message, or the setting off do nothing.
   **Vendor terms:** moving work between several paid logins of one vendor to keep going past a
