@@ -86,9 +86,33 @@ func TestMain(m *testing.M) {
 		return exec.LookPath(name)
 	}
 	cleanup := testenv.ShortTempDir()
+	realHome = hermeticHome()
 	code := m.Run()
 	cleanup()
 	os.Exit(code)
+}
+
+// realHome is the HOME the test binary started with: no test may read or
+// write below it (hermeticHome moves HOME and the XDG directories away).
+var realHome string
+
+// hermeticHome points HOME and every XDG base directory at fresh
+// directories under the test's TMPDIR, so a command that a test runs
+// without its own environment (cairn doctor's rows, the secrets scan, the
+// usage cache) never reads the developer's transcripts or writes into
+// their ~/.cache. It returns the HOME it replaced.
+func hermeticHome() string {
+	old := os.Getenv("HOME")
+	root, err := os.MkdirTemp("", "home")
+	if err != nil {
+		panic(err)
+	}
+	_ = os.Setenv("HOME", root)
+	for k, sub := range map[string]string{"XDG_CONFIG_HOME": ".config", "XDG_CACHE_HOME": ".cache",
+		"XDG_DATA_HOME": ".local/share", "XDG_STATE_HOME": ".local/state"} {
+		_ = os.Setenv(k, filepath.Join(root, sub))
+	}
+	return old
 }
 
 const cairnTestMainEnv = "CAIRN_CLI_TEST_MAIN"
