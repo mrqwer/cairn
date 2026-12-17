@@ -74,3 +74,30 @@ func TestScreenJumpsUnique(t *testing.T) {
 		}
 	}
 }
+
+// TestScreensRouteChat: #/c/<id> resolves to the chat screen (view chat,
+// tab chat; /screen its Screen tab), through nav.js's chatRoute, which
+// chat.js names as its route and screens.js exports as the view "chat".
+func TestScreensRouteChat(t *testing.T) {
+	if !strings.Contains(string(mustStatic("js/screens.js")), "export { default as chat } from './chat.js';") {
+		t.Fatal("screens.js does not export chat")
+	}
+	if !strings.Contains(string(mustStatic("js/chat.js")), "  route: chatRoute,") {
+		t.Fatal("chat.js does not route by chatRoute")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	js := filepath.Join(t.TempDir(), "nav.mjs")
+	if err := os.WriteFile(js, mustStatic("js/nav.js"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, filepath.Join("testdata", "screens_route.mjs"), js)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("chatRoute: %v\n%s", err, out)
+	}
+}

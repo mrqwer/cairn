@@ -92,7 +92,12 @@ export function renderMain() {
   if (s.before) s.before();
   if (key !== S.mainKey) buildMain(key);
   if (s.after) s.after();
-  if (s.panel && s.panel()) { replace(MAIN.querySelector('.listwrap'), s.panelBody()); ROWS = []; renderPreview(); return; }
+  if (s.panel && s.panel()) {
+    // A panel that keeps its node (the chat) stays in place: its scroll and focus too.
+    const lw = MAIN.querySelector('.listwrap'), pb = s.panelBody();
+    if (lw.childNodes.length !== 1 || lw.firstChild !== pb) replace(lw, pb);
+    ROWS = []; renderPreview(); return;
+  }
   ROWS = rowsNow();
   patchRows();
   renderBulk();
@@ -198,6 +203,8 @@ export function markCur(scroll) {
 }
 export function rowClick(ev, key) {
   const r = ROWS.find((x) => x.key === key);
+  // A phone has no preview pane: a conversation row opens its chat.
+  if (innerWidth < 700 && r && r.kind === 'conv' && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.target.closest('.check')) { go('#/c/' + encodeURIComponent(r.conv.id)); return; }
   if (ev.shiftKey && r && r.conv && S.route.view !== 'home') {
     const a = ROWS.indexOf(curRow()), b = ROWS.indexOf(r);
     for (const x of ROWS.slice(Math.min(a, b), Math.max(a, b) + 1)) if (x.conv) S.picked.add(x.conv.id);
@@ -242,6 +249,7 @@ export function previewBody() {
   const head = [pvHead(h('span', { class: 'av tool lg' }, toolIcon(c.tool)), c.label, statePill(c)),
     kv(['tool', toolMark(c.tool)], ['project', c.project ? h('span', { class: 'proj' }, icon('folder', 'sm'), c.project) : 'unassigned'], ['last active', age(c.at) + ' ago'],
       c.account ? ['account', c.account] : null, c.task ? ['task', h('span', { class: 'mono' }, c.task)] : null, ['id', h('span', { class: 'mono muted' }, c.id)]),
+    h('a', { class: 'btn sm openchat', href: '#/c/' + encodeURIComponent(c.id) }, icon('chat', 'sm'), 'Open chat'),
     c.title && c.title !== c.label ? [h('h3', {}, icon('chat', 'sm'), 'First prompt'), h('p', { class: 'quote' }, c.title)] : null, h('h3', {}, icon('term', 'sm'), 'Transcript')];
   const want = c.id + '@' + c.at;
   const t = S.tails.get(c.id);

@@ -647,6 +647,44 @@ div.mrow{grid-template-columns:20px minmax(0,1fr) auto 40px}
 .toast.out{opacity:0;transform:translateY(6px)}
 @keyframes toastin{from{opacity:0;transform:translateY(6px)}}
 
+/* ---------- the chat (#/c/<id>) ---------- */
+.chathead{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--px);min-width:0}
+.chathead .ct{flex:1;min-width:0}
+.chathead .big{font-size:var(--fs-h2);font-weight:650;color:var(--strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chathead .sub{display:flex;align-items:center;gap:var(--s2);font-size:var(--fs-caption);color:var(--muted);white-space:nowrap;overflow:hidden}
+.chathead .sub .mono{overflow:hidden;text-overflow:ellipsis}
+.listwrap:has(>.chat){display:flex;overflow:hidden}
+.chat{position:relative;flex:1;display:flex;flex-direction:column;min-height:0;max-width:920px;margin:0 auto}
+.msgs{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:var(--s2);padding:var(--s3) var(--px)}
+.older,.when{align-self:center;font-size:var(--fs-caption);color:var(--faint);padding:2px 0}
+.msg{max-width:min(86%,720px);padding:8px 12px;border-radius:var(--r-lg);line-height:1.45;overflow-wrap:anywhere;word-break:break-word}
+.msg .tx{white-space:pre-wrap}
+.msg .tx+.tx,.msg .code+.tx,.msg .tx+.code{margin-top:6px}
+.msg.asst{align-self:flex-start;background:var(--panel2);border:1px solid var(--line2);color:var(--fg)}
+.msg.user{align-self:flex-end;background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--strong)}
+.msg.sending{opacity:.6}
+.msg .code,.msg.tool pre{margin:0;font:var(--fs-mono-sm)/1.5 var(--mono);white-space:pre-wrap;background:var(--term);border:1px solid var(--line2);border-radius:var(--r-sm);padding:8px 10px;max-height:50vh;overflow:auto}
+.msg.tool{align-self:stretch;max-width:none;padding:0;border:1px solid var(--line2);border-radius:var(--r);background:var(--panel)}
+.msg.tool summary{display:flex;align-items:center;gap:6px;min-height:36px;padding:0 10px;list-style:none;cursor:pointer;font:var(--fs-mono-sm)/1.4 var(--mono);color:var(--muted)}
+.msg.tool summary::-webkit-details-marker{display:none}
+.msg.tool summary::before{content:'▸';flex:none;transition:transform var(--d-fast) var(--ease)}
+.msg.tool[open] summary::before{transform:rotate(90deg)}
+.msg.tool summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.msg.tool pre{margin:0 8px 8px}
+.msg.tool pre.out{color:var(--muted)}
+.jump{position:absolute;right:var(--s4);bottom:96px;width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--raise);color:var(--fg);display:grid;place-items:center;box-shadow:var(--e2)}
+.jump[hidden]{display:none}
+.composer{flex:none;padding:var(--s2) var(--px) var(--s3);border-top:1px solid var(--line2);background:var(--bg)}
+.cnote{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);font-size:var(--fs-caption)}
+.cnote:not(:empty){margin-bottom:var(--s2)}
+.crow{display:flex;align-items:flex-end;gap:var(--s2)}
+.crow textarea{flex:1;min-width:0;min-height:44px;max-height:calc(6 * 1.4em + 22px);resize:none;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-lg);
+  background:var(--panel);color:var(--strong);font:var(--fs-body)/1.4 var(--ui);box-sizing:border-box;overflow-y:auto}
+.crow textarea:focus{outline:none;border-color:var(--accent)}
+.btn.send{height:44px;min-width:44px;flex:none}
+.acts{display:grid;gap:var(--s2)}
+.acts .btn{justify-content:flex-start;height:44px}
+
 /* ---------- shorter and narrower windows ---------- */
 @media (max-height:820px){
   .empty{padding:32px var(--s5)}
@@ -697,4 +735,15 @@ div.mrow{grid-template-columns:20px minmax(0,1fr) auto 40px}
   .scrim:has(.answer){place-items:end stretch;padding:0}
   .modal.answer{width:100%;border-radius:var(--r-xl) var(--r-xl) 0 0}
   .modal.answer footer .btn{flex:1;height:48px}
+  .chathead{padding:var(--s1) var(--s2)}
+  .msgs{padding:var(--s3) var(--s3)}
+  .msg{max-width:88%}
+  .composer{padding:var(--s2)}
+  .crow textarea{font-size:16px}
+  .btn.send .sl{display:none}
+  .btn.send{width:48px;padding:0}
+  .main:has(.chat){overflow:hidden}
+  .main:has(.chat) .body{border-top:0}
+  body.kb:has(.chat) .mbar,body.kb:has(.chat) .dock{display:none}
+  body.kb:has(.chat) .app{position:fixed;left:0;right:0;top:var(--vvt,0px);height:var(--vvh,100dvh)}
 }

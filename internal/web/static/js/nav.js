@@ -23,3 +23,7 @@ export function navOf(screens, modules, reserved) {
 
 // goEntries are the palette's "go:" entries of jumps: key, label, hash, icon.
 export const goEntries = (jumps) => jumps.map((j) => ({ key: 'g ' + j.key, label: 'go: ' + j.label, hash: j.hash, icon: j.icon }));
+
+// chatRoute is the conversation screen's route: #/c/<id> (the chat) and
+// #/c/<id>/screen (its pane).
+export const chatRoute = (p) => p[0] === 'c' && !!p[1] && { view: 'chat', id: p[1], tab: p[2] === 'screen' ? 'screen' : 'chat' };

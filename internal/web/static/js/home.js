@@ -4,7 +4,7 @@ import { MAIN, READONLY, S, count, age, avatar, btn, chev, convFields, convOf, e
 import { LIST, PREVIEW, curRow, renderMain, setCur, toggleOpen } from './table.js';
 import { OVER, closeOverlay, dialog, openAction, overlay, palette } from './palette.js';
 import { act, copyBtn, renderDock, toast, toggleDock } from './commands.js';
-import { viewKey } from './router.js';
+import { go, viewKey } from './router.js';
 export function homeRows() {
   const d = S.data;
   const ws = words();
@@ -89,7 +89,7 @@ export function needCard(c) {
   if (has(c, 'agents.deny')) acts.push(b('Deny', 'x', '!', () => answer(c, 'deny'), 'danger', 'deny (!): asks first'));
   if (has(c, 'agents.send')) acts.push(b('Reply', 'pencil', 'R', () => { S.replyTo = S.replyTo === c.id ? null : c.id; renderNeeds(); }, '', 'reply one line (R)'));
   if (c.state !== 'waiting') acts.push(b('Read', 'eye', '', () => markSeen(c), '', 'mark read: leaves Needs you'));
-  acts.push(b('Open', 'play', '', () => act('agents.resume', { conv: c.id }, [c]), 'phone'));
+  acts.push(b('Open', 'chat', '', () => go('#/c/' + encodeURIComponent(c.id)), 'phone'));
   return h('div', { class: 'need ' + c.tone, 'data-conv': c.id, tabindex: '0', onclick: (e) => { if (!e.target.closest('button, input')) goConv(c); } },
     h('div', { class: 'nt' }, stateIcon(c), h('span', { class: 'nl' }, c.label), tip(h('span', { class: 'age' }, age(c.at)), 'waiting since the last activity')),
     h('div', { class: 'nf' }, h('span', { class: 'tat' }, toolMark(c.tool, true), c.toolAt), h('span', { class: 'proj' }, icon(c.project ? 'folder' : 'dash', 'sm'), c.project || 'unassigned')),
@@ -200,13 +200,14 @@ export function renderBar() {
   if (MBAR.dataset.sig === v + n) return;
   MBAR.dataset.sig = v + n;
   const it = (hash, ic, label, on, badge) => h('a', { class: 'mi' + (on ? ' on' : ''), href: hash, 'aria-current': on ? 'page' : null }, icon(ic), h('span', {}, label), badge ? count(badge, 'warn') : null);
-  replace(MBAR, it('#/', 'home', 'Home', v === '', n), it('#/conversations/all', 'chat', 'Conversations', v === 'conversations'), it('#/accounts', 'users', 'Accounts', v === 'accounts'),
+  replace(MBAR, it('#/', 'home', 'Home', v === '', n), it('#/conversations/all', 'chat', 'Conversations', v === 'conversations' || v === 'c'),
     h('button', { class: 'mi', type: 'button', onclick: palette }, icon('cmd'), h('span', {}, 'More')));
 }
 addEventListener('hashchange', renderBar);
 setInterval(renderBar, 3000);
 // goConv selects conversation c on the home (its project expanded).
 export function goConv(c) {
+  if (narrow()) { go('#/c/' + encodeURIComponent(c.id)); return; }
   S.open.add(c.project ? 'p:' + c.project : 'g:unassigned');
   renderMain();
   setCur('c:' + c.id, true);

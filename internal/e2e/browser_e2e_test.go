@@ -379,3 +379,203 @@ func screenRail(t *testing.T) string {
 	}
 	return strings.Join(append(names, "Doctor", "Classic pages"), ",")
 }
+
+// chattyScript is a fake tool for the chat: it writes a claude transcript
+// where the history locator finds it, shows claude's input box and
+// waits; the terminal echoes whatever is pasted into its pane.
+const chattyScript = `#!/bin/sh
+d=CHATTY_DIR
+mkdir -p "$HOME/chat"
+for a; do id=$a; done
+cp "$d/t.jsonl" "$HOME/chat/$id.jsonl"
+cat "$d/input.txt"
+: > "$d/shown"
+sleep 600
+`
+
+// TestBrowserChatSend: on a phone-sized page, #/c/<id> shows the
+// conversation's history as bubbles; two lines typed in the composer and
+// sent reach the conversation's pane. With CAIRN_WEB_SHOTS set it saves
+// the chat at 390×844 and 1280×800 there.
+func TestBrowserChatSend(t *testing.T) {
+	if _, err := exec.LookPath("chromium"); err != nil {
+		t.Skip("chromium not installed")
+	}
+	before, hadDefault := defaultSessions()
+	e := newEnv(t)
+	d := t.TempDir()
+	for name, src := range map[string]string{"input.txt": filepath.Join("..", "agents", "approval", "testdata", "claude_input.txt"),
+		"t.jsonl": filepath.Join("..", "agents", "index", "testdata", "history", "claude.jsonl")} {
+		b, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tool := filepath.Join(d, "chatty")
+	if err := os.WriteFile(tool, []byte(strings.Replace(chattyScript, `d=CHATTY_DIR`, `d='`+d+`'`, 1)), 0o755); err != nil { //nolint:gosec // test executable
+		t.Fatal(err)
+	}
+	claude, err := os.ReadFile(filepath.Join("..", "agents", "adapter", "builtin", "claude.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvalTable := string(claude[strings.Index(string(claude), "[approval]"):])
+	approvalTable = approvalTable[:strings.Index(approvalTable, "\n# Several")]
+	writeShotFile(t, filepath.Join(e.home, "config/cairn/tools/chatty.toml"), `name = "chatty"
+binary = "chatty"
+
+[capabilities]
+preassign_id = true
+resume_by_id = true
+hooks = "settings-file"
+
+[commands]
+start = ["`+tool+`", "{id}"]
+resume = ["`+tool+`", "{native_id}"]
+
+[history]
+locator = "~/chat/{native_id}.jsonl"
+parser = "claude-jsonl@1"
+
+[hooks]
+flag = "--settings"
+format = "claude-settings@1"
+
+[hooks.events]
+PreToolUse = "tool"
+Notification = "waiting"
+Stop = "idle"
+
+`+approvalTable+"\n")
+	e.cairn("project", "add", "demo", "--root", e.root)
+	e.cairn("up")
+	e.cairn("agents", "new", "chatty", "--project", "demo", "--name", "phone", "--now")
+	waitFor(t, "the input box", func() bool { _, err := os.Stat(filepath.Join(d, "shown")); return err == nil })
+	var id string
+	for _, l := range strings.Split(e.cairn("agents", "ls", "--ids"), "\n") {
+		if f := strings.Fields(l); len(f) > 2 && f[1] == "phone" {
+			id = f[0]
+		}
+	}
+	if id == "" {
+		t.Fatal("no conversation phone")
+	}
+	if out, err := e.cmd("sh", "-c", `printf '{}' | "$0" event --conversation "$1" --kind idle --stdin-json`, binPath, id); err != nil {
+		t.Fatalf("event: %v %s", err, out)
+	}
+
+	srv := exec.Command(binPath, "web", "--no-open", "--port", "0")
+	srv.Env, srv.Dir = e.environ(), e.home
+	stdout, err := srv.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- srv.Wait() }()
+	t.Cleanup(func() {
+		_ = srv.Process.Signal(os.Interrupt)
+		select {
+		case <-exited:
+		case <-time.After(5 * time.Second):
+		}
+	})
+	line, _ := bufio.NewReader(stdout).ReadString('\n')
+	printed := tokenURL(t, e.environ(), e.home, strings.TrimSpace(line))
+
+	c := dialCDP(t, startChromium(t))
+	c.call("Page.enable", nil)
+	size := func(w, h int, mobile bool) {
+		c.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": w, "height": h, "deviceScaleFactor": 1, "mobile": mobile})
+	}
+	shots := os.Getenv("CAIRN_WEB_SHOTS")
+	// shot audits the layout (testdata/layout_audit.js) and saves the page.
+	shot := func(name string) {
+		time.Sleep(400 * time.Millisecond)
+		var found []string
+		if err := json.Unmarshal([]byte(c.eval(layoutAudit)), &found); err != nil {
+			t.Fatalf("%s: the layout audit: %v", name, err)
+		}
+		for _, f := range found {
+			t.Errorf("%s: %s", name, f)
+		}
+		if shots == "" {
+			return
+		}
+		var r struct {
+			Data string `json:"data"`
+		}
+		_ = json.Unmarshal(c.call("Page.captureScreenshot", map[string]any{"format": "png"}), &r)
+		b, err := base64.StdEncoding.DecodeString(r.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeShotFile(t, filepath.Join(shots, name+".png"), string(b))
+	}
+	size(390, 844, true)
+	c.call("Page.navigate", map[string]any{"url": printed})
+	c.waitEval("the app", `!location.search.includes("t=") && document.readyState === "complete" && !!document.querySelector('.mbar')`)
+	// A conversation row on a phone opens its chat.
+	c.eval(`location.hash = '#/conversations/all'; "ok"`)
+	c.waitEval("the conversation row", `document.querySelectorAll("tbody tr.row").length > 0`)
+	c.eval(`document.querySelector("tbody tr.row td.strong").click(); "ok"`)
+	c.waitEval("the chat", `location.hash === '#/c/' + `+jsString(id)+` && document.querySelectorAll('.chat .msg').length >= 2`)
+	if got := c.eval(`[...document.querySelectorAll('.chat .msg.user')].map((m) => m.textContent).join('|')`); !strings.Contains(got, "Run the tests please") {
+		t.Errorf("user bubbles: %q", got)
+	}
+	if got := c.eval(`[...document.querySelectorAll('.chat details.tool summary')].map((m) => m.textContent).join('|')`); !strings.Contains(got, "Bash") {
+		t.Errorf("tool rows: %q", got)
+	}
+	if got := c.eval(`(() => { const b = document.querySelector('.composer .send').getBoundingClientRect(); return b.height >= 44 && b.width >= 44 })()`); got != "true" {
+		t.Errorf("Send is smaller than 44 px")
+	}
+	c.eval(`document.querySelector('.chat details.tool').open = true; "ok"`)
+	if got := c.eval(`document.querySelector('.chat details.tool pre.out').textContent`); !strings.Contains(got, "demo/pkg") {
+		t.Errorf("the tool row's result: %q", got)
+	}
+	shot("chat-390x844")
+	// An on-screen keyboard (the visual viewport 480 px high): the
+	// composer sits right above it, the bottom bar steps aside.
+	c.eval(`document.documentElement.style.setProperty('--vvh', '480px'); document.body.classList.add('kb'); "ok"`)
+	if got := c.eval(`(() => { const b = document.querySelector('.composer').getBoundingClientRect(); return b.bottom <= 480 && b.bottom > 440 && getComputedStyle(document.querySelector('.mbar')).display === 'none' })()`); got != "true" {
+		t.Errorf("the composer with a keyboard open: %s", c.eval(`JSON.stringify(document.querySelector('.composer').getBoundingClientRect())`))
+	}
+	shot("chat-keyboard-390x844")
+	c.eval(`document.documentElement.style.removeProperty('--vvh'); document.body.classList.remove('kb'); "ok"`)
+	// ⋯ opens the conversation's actions as a sheet.
+	c.eval(`document.querySelector('.chathead [aria-label="Actions"]').click(); "ok"`)
+	c.waitEval("the actions sheet", `[...document.querySelectorAll('.modal.sheet .acts .btn')].map((b) => b.textContent).join('|').includes('Rename')`)
+	shot("chat-sheet-390x844")
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
+	c.waitEval("the sheet to close", `!document.querySelector('.modal')`)
+	c.eval(`(() => { const ta = document.querySelector('.composer textarea'); ta.value = 'first line\nsecond line'; ta.dispatchEvent(new Event('input')); document.querySelector('.composer .send').click(); return 'ok' })()`)
+	c.waitEval("the optimistic bubble", `[...document.querySelectorAll('.chat .msg.user')].some((m) => m.textContent.includes('second line')) && document.querySelector('.composer textarea').value === ''`)
+	var pane string
+	waitFor(t, "both lines in the pane", func() bool {
+		for _, p := range strings.Fields(e.tmux("list-panes", "-a", "-F", "#{pane_id}")) {
+			out := e.tmux("capture-pane", "-p", "-J", "-t", p)
+			if strings.Contains(out, "first line") && strings.Contains(out, "second line") {
+				pane = p
+				return true
+			}
+		}
+		return false
+	})
+	// Its pane gone, a send is refused: the text comes back, the reason
+	// shows and Send becomes Resume.
+	e.tmux("kill-pane", "-t", pane)
+	c.eval(`(() => { const ta = document.querySelector('.composer textarea'); ta.value = 'third'; document.querySelector('.composer .send').click(); return 'ok' })()`)
+	c.waitEval("the refusal", `document.querySelector('.composer .send').textContent.includes('Resume') && document.querySelector('.composer textarea').value === 'third' && document.querySelector('.cnote').textContent.length > 0`)
+	size(1280, 800, false)
+	c.waitEval("the desktop chat", `getComputedStyle(document.querySelector('.mbar')).display === 'none' && !!document.querySelector('.chat .composer')`)
+	shot("chat-1280x800")
+	// The desktop conversations list keeps its preview pane, with a way to the chat.
+	c.eval(`location.hash = '#/conversations/all'; "ok"`)
+	c.waitEval("the preview's Open chat", `!!document.querySelector('.preview a.openchat')`)
+	assertDefaultUntouched(t, before, hadDefault)
+}

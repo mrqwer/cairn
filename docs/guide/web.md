@@ -117,9 +117,19 @@ The rows are the terminal UI's (`cairn status`); a finished conversation stays u
 ## On a phone
 
 Below 700 px wide the page is one column: the rail, the top strip and the preview hide, and a bar at
-the bottom leads to Home (with the Needs you count), Conversations, Accounts and the palette (More).
-Buttons are at least 44 px tall. On Home the cards come first and each has **Open**; Approve and
-Deny open a sheet at the bottom whose own button answers, so a double tap on the card never approves.
+the bottom leads to Home (with the Needs you count), Conversations and the palette (More; Accounts
+is there). Buttons are at least 44 px tall. On Home the cards come first and each has **Open**, which
+opens the conversation's chat; Approve and Deny open a sheet at the bottom whose own button answers,
+so a double tap on the card never approves.
+
+A conversation's chat (`#/c/<id>`; a conversation row on a phone, **Open chat** in the desktop
+preview) shows its whole history: your prompts on the right, the agent's replies on the left, each
+tool call folded into one row (tap to see its input and result); scrolling up loads older messages
+and new ones arrive live. The composer at the bottom pastes a prompt, several lines too, into the
+conversation's pane (`cairn agent send --stdin`), also while the agent works; Enter is a new line,
+Ctrl/Cmd-Enter sends. It is refused, with the reason, when the conversation has no live pane (Send
+becomes **Resume**) or shows a permission prompt (answer it first). ⋯ holds the conversation's
+actions: resume, another account, rename, mark, move, archive.
 
 To reach it from a phone, use Tailscale: `cairn web phone` sets it up and prints a pairing code
 (see the [phone guide](phone.md)). The SSH-tunnel way still works: run cairn web on a fixed port
