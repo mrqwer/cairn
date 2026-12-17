@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mrqwer/cairn/v3/internal/testenv"
 )
 
 // Fault injection (spec v3 WP27): cairn meets a broken environment — no
@@ -60,7 +62,7 @@ func faultEnv(t *testing.T, path string) *env {
 	if hasTmux(path) {
 		kill := func() { e.cmd("tmux", "-L", sock, "kill-server") }
 		kill()
-		t.Cleanup(kill)
+		t.Cleanup(func() { kill(); waitStrays(t) })
 	}
 	return e
 }
@@ -671,7 +673,9 @@ func TestFaultDamagedStampKeepsTheDefaultServer(t *testing.T) {
 				t.Skip("root reads anything")
 			}
 			e := faultEnv(t, toolPath(t, "tmux"))
-			tmp := t.TempDir()
+			// Not t.TempDir: below this test's long name the socket path
+			// passes the 104-byte limit of macOS.
+			tmp := testenv.SocketDir(t)
 			sockDir := filepath.Join(tmp, "tmux-"+strconv.Itoa(os.Getuid()))
 			defSock, cairnSock := filepath.Join(sockDir, "default"), filepath.Join(sockDir, "cairn")
 			e.extra = append(e.extra, "TMUX_TMPDIR="+tmp, "CAIRN_TMUX_SOCKET=")

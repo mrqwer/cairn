@@ -56,8 +56,17 @@ resume = ["`+tool+`", "resume", "{native_id}"]
 	e.tmux("send-keys", "-t", "ui", "/", "one")
 	e.waitPane("the filter on the conversation", []string{"/one"})
 	e.tmux("send-keys", "-t", "ui", "Enter")
-	waitFor(t, "the resume", func() bool { return strings.Contains(calls(), "ARGV:\n  resume\n") })
-	resume := calls()[strings.LastIndex(calls(), "ARGV:\n  resume\n"):]
+	// The tool writes its record line by line: wait for the record's END.
+	resumeRecord := func() string {
+		c := calls()
+		i := strings.LastIndex(c, "ARGV:\n  resume\n")
+		if i < 0 || !strings.Contains(c[i:], "\nEND\n") {
+			return ""
+		}
+		return c[i:]
+	}
+	waitFor(t, "the resume", func() bool { return resumeRecord() != "" })
+	resume := resumeRecord()
 	if !strings.Contains(resume, "\nPWD="+sub+"\n") {
 		t.Fatalf("resumed outside its directory %s:\n%s", sub, resume)
 	}
