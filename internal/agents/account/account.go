@@ -34,6 +34,10 @@ import (
 // Main is the account that is the tool's base dir itself.
 const Main = "main"
 
+// Auto is not an account: --account auto picks the logged-in account with
+// the most headroom (spec v3 §8.6), so no account may take the name.
+const Auto = "auto"
+
 var nameRe = regexp.MustCompile(`^[a-z0-9-]+$`)
 
 // ValidName reports whether n is an account name ([a-z0-9-]+; main

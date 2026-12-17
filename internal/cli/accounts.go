@@ -262,8 +262,8 @@ func newAccountsAddCmd() *cobra.Command {
 				return err
 			}
 			name := args[1]
-			if !account.ValidName(name) || name == account.Main {
-				return fmt.Errorf("account name %q must match [a-z0-9-]+ and not be main", ui.SafeLine(name))
+			if !account.ValidName(name) || name == account.Main || name == account.Auto {
+				return fmt.Errorf("account name %q must match [a-z0-9-]+ and be neither main nor auto", ui.SafeLine(name))
 			}
 			r, before, existed, err := e.registry()
 			if err != nil {
@@ -548,14 +548,44 @@ var switchWait = 30 * time.Second
 func newAgentsSwitchCmd() *cobra.Command {
 	var acct string
 	var revs []string
+	var refresh, onLimit bool
 	cmd := &cobra.Command{
-		Use:   "switch <id|name> --account NAME",
+		Use:   "switch <id|name> --account NAME|auto",
 		Short: "Move a conversation to another account and continue it in its pane",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, err := loadAgents()
 			if err != nil {
 				return err
+			}
+			if acct == "" {
+				return errors.New("--account is required (see: cairn account ls)")
+			}
+			if err := checkRefreshFlag(acct, refresh); err != nil {
+				return err
+			}
+			if onLimit {
+				if acct != account.Auto {
+					return errors.New("--on-limit goes with --account auto")
+				}
+				return switchOnLimit(cmd, e, args[0])
+			}
+			if acct == account.Auto {
+				// Chosen before the edit lock: a refresh may take seconds.
+				c, err := e.resolve(args[0])
+				if err != nil {
+					return err
+				}
+				a, err := e.accountTool(c.Tool)
+				if err != nil {
+					return err
+				}
+				best, err := e.autoAccount(cmd, a, refresh)
+				if err != nil {
+					return err
+				}
+				acct = best.Name
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), autoNote(best))
 			}
 			// The edit lock covers the check and the change or the
 			// request to the pane, not the wait for the pane.
@@ -568,9 +598,6 @@ func newAgentsSwitchCmd() *cobra.Command {
 			a, err := e.accountTool(c.Tool)
 			if err != nil {
 				return err
-			}
-			if acct == "" {
-				return errors.New("--account is required (see: cairn account ls)")
 			}
 			if err := e.checkAccount(a, acct); err != nil {
 				return err
@@ -631,7 +658,10 @@ func newAgentsSwitchCmd() *cobra.Command {
 			}
 		},
 	}
-	cmd.Flags().StringVar(&acct, "account", "", "the account to continue on (main: the tool's own)")
+	cmd.Flags().StringVar(&acct, "account", "", "the account to continue on (main: the tool's own; auto: the logged-in one with the most headroom)")
+	cmd.Flags().BoolVar(&refresh, "refresh", false, "with --account auto: ask every tool for its limits first (else the cache must be under 10 min old)")
+	cmd.Flags().BoolVar(&onLimit, "on-limit", false, "run by the event hook (agents.auto_switch): switch only when the pane shows the tool's limit message, once per 5 h")
+	_ = cmd.Flags().MarkHidden("on-limit")
 	addExpectRev(cmd, &revs)
 	return cmd
 }

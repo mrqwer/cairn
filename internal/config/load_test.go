@@ -474,6 +474,26 @@ func TestConfigUIWebThemeKey(t *testing.T) {
 	}
 }
 
+func TestConfigAgentsRouteKeys(t *testing.T) {
+	root := fsx.Root{Dir: t.TempDir()}
+	cfg, prov, err := config.Load(root, testDirs, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := config.Explain(cfg, prov, "agents.route"); got != "suggest  defaults  (embedded)" {
+		t.Fatalf("route %q", got)
+	}
+	if got, _ := config.Explain(cfg, prov, "agents.auto_switch"); got != "false  defaults  (embedded)" {
+		t.Fatalf("auto_switch %q", got)
+	}
+	if cfg = loadUser(t, "[agents]\nroute = \"off\"\nauto_switch = true\n"); len(cfg.Validate()) != 0 || cfg.Agents.Route != "off" || !cfg.Agents.AutoSwitch {
+		t.Fatalf("off: %v", cfg.Validate())
+	}
+	if cfg = loadUser(t, "[agents]\nroute = \"always\"\n"); !keys(cfg.Validate())["agents.route"] {
+		t.Fatalf("always accepted: %v", cfg.Validate())
+	}
+}
+
 func TestHostHygieneDefaults(t *testing.T) {
 	root := fsx.Root{Dir: t.TempDir()}
 	cfg, _, err := config.Load(root, testDirs, env(nil))

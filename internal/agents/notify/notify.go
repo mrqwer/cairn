@@ -388,6 +388,24 @@ func pushAll(ctx context.Context, client *http.Client, target string, ns []Notic
 	return out
 }
 
+// Take counts one notification sent at now outside Decide against the
+// per-minute cap limit (0: none): false, and nothing counted, when limit were
+// already sent in the last minute.
+func (l *Ledger) Take(limit int, now time.Time) bool {
+	kept := l.Sent[:0]
+	for _, t := range l.Sent {
+		if now.Sub(t) < time.Minute {
+			kept = append(kept, t)
+		}
+	}
+	l.Sent = kept
+	if limit > 0 && len(l.Sent) >= limit {
+		return false
+	}
+	l.Sent = append(l.Sent, now)
+	return true
+}
+
 // LoadLedger reads the ledger; a missing or unreadable one starts over
 // (unseeded), so a corrupt file never stops the watcher.
 func LoadLedger(root fsx.Root, path string) (Ledger, error) {

@@ -39,6 +39,7 @@ var Groups = []string{"General", "Agents", "Notifications", "Web", "Modules"}
 var enums = map[string][]string{
 	"ui.web.theme":                {"dark", "auto"},
 	"tasks.default_isolation":     {"ask", "worktree", "here"},
+	"agents.route":                {"suggest", "off"},
 	"tasks.pr_tool":               {"", "gh", "glab"},
 	"host.sleep.lid":              lidActions,
 	"host.sleep.lid_ac":           lidActions,
@@ -54,6 +55,8 @@ var docs = map[string]string{
 	"profile":                        "named profile file (profiles/<name>.toml) layered over cairn.toml",
 	"agents.max_running":             "most agents running at once; more starts queue (0 = no limit)",
 	"agents.account.<tool>":          "account a tool launches on unless the project names one",
+	"agents.route":                   "suggest: show the account with headroom on conversations at 90 % of a limit; off",
+	"agents.auto_switch":             "move a conversation that hit its limit to the account with the most headroom (once per 5 h)",
 	"agents.notify.enabled":          "desktop notifications when a conversation waits, finishes or fails",
 	"agents.notify.min_interval":     "shortest time between two notifications of one conversation's state",
 	"agents.notify.max_per_minute":   "cap on notifications per minute over all conversations",

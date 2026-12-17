@@ -46,6 +46,32 @@ func TestAppState(t *testing.T) {
 	}
 }
 
+// TestAppStateRouteHint: a conversation whose account is at 90 % of a
+// limit carries routing's hint and the account to preselect (§8.6).
+func TestAppStateRouteHint(t *testing.T) {
+	f := dataFake()
+	f.TasksData.Routes = &view.Routes{Suggest: true, Names: map[string][]string{"claude": {"main", "work"}},
+		Report: usage.Report{Accounts: []usage.Account{
+			{Tool: "claude", Name: "main", State: usage.StateOK, Windows: []usage.Window{{Label: "5h", Percent: 92}}, FetchedAt: time.Now()},
+			{Tool: "claude", Name: "work", State: usage.StateOK, Windows: []usage.Window{{Label: "7d", Percent: 31}}, FetchedAt: time.Now()},
+		}}}
+	l := start(t, Options{}, f)
+	_, body := l.get(t, "/ui/state")
+	var st uiState
+	if json.Unmarshal([]byte(body), &st) != nil {
+		t.Fatal(body)
+	}
+	for _, c := range st.Convs {
+		want := ""
+		if c.Tool == "claude" {
+			want = "↷ work · limits 31%"
+		}
+		if c.Route != want || (want != "" && c.RouteAccount != "work") {
+			t.Errorf("%s (%s): route %q %q, want %q", c.ID, c.Tool, c.Route, c.RouteAccount, want)
+		}
+	}
+}
+
 // appPreview is GET /ui/action/id?q answered 200.
 func appPreview(t *testing.T, l *live, id, q string) uiPreviewDoc {
 	t.Helper()
@@ -140,6 +166,10 @@ func TestAppActionsPreviewTheirArgv(t *testing.T) {
 		if doc := appPreview(t, l, id, appActions[id]); doc.Command != cmd || doc.Digest == "" {
 			t.Errorf("%s: %+v", id, doc)
 		}
+	}
+	// Routing (§8.6): the web switches to auto as the CLI does.
+	if doc := appPreview(t, l, view.ActionSwitch, "conv=01C1&account=auto"); doc.Command != "cairn agent switch 01C1 --account=auto" {
+		t.Errorf("switch auto: %+v", doc)
 	}
 	if resp, body := l.get(t, "/ui/action/"+view.ActionNewConv+"?project=api&tool=bash"); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("a tool the server does not know: %d %s", resp.StatusCode, body)

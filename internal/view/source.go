@@ -125,6 +125,9 @@ type TasksData struct {
 	// Ctx is the context health of each conversation with a transcript
 	// (ConvCtxs).
 	Ctx map[string]ConvCtx
+	// Routes is what account routing reads (route.go); nil without tools
+	// with accounts.
+	Routes *Routes
 }
 
 // ErrTmuxUnavailable wraps a tmux client that could not be made (tmux is
@@ -230,6 +233,8 @@ func (s realSource) Tasks(ctx context.Context) (TasksData, error) {
 	for _, c := range cs {
 		d.States[c.ID] = ConvState(st, c)
 	}
+	cfg, _ := s.config() // a broken cairn.toml: no defaults, no hints
+	d.Routes = LoadRoutes(s.e, cfg, d.AccountTools, s.Now())
 	d.Titles = ConvTitles(s.e, cs)
 	d.Observed = map[string]bool{}
 	for id, state := range ObservedStates(ctx, s.e, cs, d.States, d.Titles, s.Now()) {

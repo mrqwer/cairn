@@ -35,6 +35,8 @@ func TestSchemaCoversEveryKey(t *testing.T) {
 	}
 	want := map[string]Field{
 		"agents.max_running":         {Group: "Agents", Type: "int", Default: "4"},
+		"agents.route":               {Group: "Agents", Type: "string", Default: "suggest"},
+		"agents.auto_switch":         {Group: "Agents", Type: "bool", Default: "false"},
 		"agents.notify.min_interval": {Group: "Notifications", Type: "duration", Default: "30s"},
 		"ui.web.theme":               {Group: "Web", Type: "string", Default: "dark"},
 		"tasks.gate_banned":          {Group: "Agents", Type: "list", Default: ""},

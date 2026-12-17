@@ -72,6 +72,9 @@ type Action struct {
 	// conflict (exit 3), not a lost write (spec §5). Command, the line a
 	// UI shows, leaves them out.
 	Rev []string
+	// Value is what the action's form starts with (switch account: the
+	// account routing suggests, spec v3 §8.6); never part of Argv.
+	Value string
 }
 
 // Command is the exact command line the action runs, as every surface

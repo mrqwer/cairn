@@ -116,6 +116,10 @@ private = [".credentials.json*", ".claude.json*", "policy-limits*", "remote-sett
 shared_dirs = ["projects"]
 login = ["claude", "/login"]
 logged_in = ".credentials.json"
+# What the tool shows when the account hit a plan limit ("5-hour limit
+# reached ∙ resets 3pm", "You've hit your limit · resets 3am", "Claude usage
+# limit reached"): with agents.auto_switch the conversation moves on.
+limit_message = '(?i)usage limit reached|limit reached\s*[∙·•]\s*resets|you[’\x27]ve (hit|reached) your (usage |session |weekly )?limit'
 
 [account.copy]
 from = "~/.claude.json"

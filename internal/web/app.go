@@ -154,6 +154,11 @@ type uiConv struct {
 	CtxTone     string `json:"ctxTone,omitempty"`
 	Compactions int    `json:"compactions,omitempty"`
 	Observed    bool   `json:"observed,omitempty"`
+	// Route is routing's hint when its account is at 90 % of a limit
+	// ("↷ work · limits 31%", spec v3 §8.6) and RouteAccount the account the
+	// switch form preselects.
+	Route        string `json:"route,omitempty"`
+	RouteAccount string `json:"routeAccount,omitempty"`
 }
 
 type uiKey struct {
@@ -267,6 +272,9 @@ func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
 			Archived: c.Archived, Task: line(c.Task), Accounts: c.Accounts, Account: line(c.Account), Rev: c.Rev, ToolAt: line(view.ToolAt(c))}
 		if c.Ctx.Known() {
 			uc.CtxTone = tone(c.Ctx.Tone())
+		}
+		if c.Route != nil {
+			uc.Route, uc.RouteAccount = line(c.Route.Text()), line(c.Route.Account)
 		}
 		if n, ok := needs[c.ID]; ok {
 			uc.Waiting, uc.Need = n.Waiting, line(view.NeedWhat(n))

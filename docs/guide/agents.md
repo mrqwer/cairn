@@ -818,6 +818,7 @@ cairn account add claude work          # makes the account, then runs `claude /l
 cairn account ls                       # TOOL NAME LOGGED-IN RUNNING DIR
 cairn agent new claude --project api --account work
 cairn agent switch "fix login" --account main
+cairn agent switch "fix login" --account auto   # the logged-in account with the most headroom
 ```
 
 - An account is a directory, `~/.local/share/cairn/accounts/<tool>/<name>/`, passed to the tool in its
@@ -839,7 +840,7 @@ cairn agent switch "fix login" --account main
   `hasCompletedOnboarding` and `theme` (the adapter's `copy.keep_keys`), so user-level MCP servers and
   project trust carry over and the login or an API key does not. Tokens inside `mcpServers` (`env`,
   `headers`) are copied on purpose.
-- `accounts add <tool> <name> [--no-login]`: a name is `[a-z0-9-]+`, not `main`.
+- `accounts add <tool> <name> [--no-login]`: a name is `[a-z0-9-]+`, neither `main` nor `auto`.
   `accounts login <tool> <name>` runs the login again (an expired token).
 - `accounts rm <tool> <name> [--force]` refuses while a conversation runs on the account and asks
   first unless `--force`. It unlinks the links (never following one, so the shared history and
@@ -870,7 +871,7 @@ cairn agent switch "fix login" --account main
   included), so one conversation never runs twice. A running conversation whose tool id is not known
   yet (codex before it is found) is refused: a relaunch could only start a new one. When it is not
   running, only the account is recorded; the next `agent open` uses it. The same account is a
-  no-op. There is no automatic switch on a limit.
+  no-op. Switching on a limit by itself is opt-in: see [Routing](#routing-across-accounts).
 - History is shared, so `agent import` and `agent find` see every account's conversations, and a
   conversation started on one account resumes on any other. `agent quota` reads the shared codex
   sessions, so it shows the limits of whichever account wrote last, not one per account.
@@ -954,6 +955,65 @@ switch <id> --account work` (a conversation running or waiting on it), else `cai
 - **Status line.** `cairn status --tmux --usage` adds the fullest window of any account
   (`claude@work 92%`, in its colour) from the cache only; a cache older than 5 minutes shows it
   muted with `~`.
+
+### Routing across accounts
+
+Which account a conversation runs on, and where it goes when that one is full (spec v3 §8.6):
+
+```
+cairn agent new claude --project api                    # project default → cairn.toml default → main
+cairn agent new claude --project api --account auto     # the account with the most headroom
+cairn agent switch <conv> --account auto [--refresh]
+cairn settings agents.route off                          # no ↷ hints (default: suggest)
+cairn settings agents.auto_switch true                   # opt-in: move on the limit message
+```
+
+- **Default.** Without `--account`, `agent new` uses the project's `[agents.account]`, else the one
+  in `cairn.toml`, else `main`.
+- **`--account auto`** (on `agent new` and `agent switch`) picks, among the tool's logged-in accounts
+  (`main` and the ones of `account ls`), the one with the lowest *max(5-hour %, weekly %)* in the
+  usage cache (every plan window counts, codex's `1d` too; per-model windows such as `7d opus` do
+  not; a window whose reset time has passed counts 0), and a tie goes to `main`, then the order of
+  `account ls`. Logged out and expired accounts are never picked, nor one whose login file is gone
+  (checked when picking). Each account is judged by **its own figures' age**: an idle one (its token
+  renews when the tool runs) and one whose last fetch failed count with their kept figures only
+  while those are at most 10 minutes old. It prints the choice and the figures' age (`account auto:
+  work (31% of its limits used; figures from 2 min ago)`). It refuses, saying what to do, when the
+  cache is older than 10 minutes, or every account's figures are (add `--refresh`: every tool is
+  asked first, as `account usage --refresh`), when no account has figures, when every account is at
+  100 %, and for a tool whose limits cairn cannot read (agy, or an adapter without `limits`).
+  `auto` is never an account name.
+- **Suggest** (`agents.route = "suggest"`, the default). When a conversation's account is at 90 %
+  or more of a limit and another account of the tool is below 90 %, the row shows `↷ <account> ·
+  limits <pct>%` (the one `auto` would pick, its max(5h, week); "limits" tells it from the context
+  use `ctx <pct>%` on the same row), both accounts judged by their own figures' age as above: in
+  `cairn ui` on the Needs you and
+  Working rows and as a pill in Tasks › Conversations, and in the web state as `route` /
+  `routeAccount`. `a` on that conversation opens the switch form with that account filled in;
+  Enter runs `cairn agent switch <id> --account <account>`. `n a` on a project opens *New
+  conversation on an account*: ←/→ picks the tool (tools with accounts), the account is filled with
+  the project's default, or the suggested one when the default is at 90 %; Enter runs `cairn agent
+  new <tool> --project=<p> --now --account=<account>` (an emptied field leaves `--account` out).
+  Hints use the usage cache only when it is at most 10 minutes old (`cairn web` and the `M-q`
+  popup keep it fresh); `agents.route = "off"` turns them off.
+- **Auto-switch** (`agents.auto_switch = true`; **off by default**). When a cairn-started
+  conversation turns waiting or idle, its event hook starts `cairn agent switch <id> --account auto
+  --on-limit` in the background (never blocking the tool). That run waits a second, reads the
+  conversation's pane and acts only when one of its last 15 lines matches the tool's limit message
+  (the adapter's `[account] limit_message`, a regular expression: claude `… limit reached ∙ resets
+  …`, `usage limit reached`, `You've hit your limit`; codex `You've hit your usage limit`). It then
+  switches as `--account auto --refresh` would, at most **once per conversation per 5 hours**
+  (`$XDG_STATE_HOME/cairn/agents/autoswitch.json`), and notifies the outcome like `agent watch`
+  (desktop when `agents.notify.enabled`, `notify.url` when set, within
+  `agents.notify.max_per_minute`): `moved to account work`, or that
+  no account had more headroom, or why the switch failed. A conversation without a live pane, a
+  screen without the message, or the setting off do nothing.
+  **Vendor terms:** moving work between several paid logins of one vendor to keep going past a
+  limit may be against that vendor's terms of use; read them before you turn this on. The `↷`
+  suggestion and an explicit `--account auto` leave the decision to you.
+- **Model routers** stay outside cairn: cairn picks accounts, never models. A router that speaks
+  the vendor's API (set with the tool's own `ANTHROPIC_BASE_URL`) is configured outside cairn;
+  profiles have no environment key yet.
 
 ## Usage
 
