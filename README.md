@@ -7,7 +7,8 @@
 Every claude and codex conversation you have had and every agent running now, on all your accounts,
 on your laptop or a VPS, in a terminal UI and in a browser, with nothing to configure.
 
-<!-- hero GIF: vhs docs/demo.tape writes docs/img/demo-terminal.gif; show it here, above the stills -->
+<img src="docs/img/demo-terminal.gif" alt="cairn in the terminal: approve a prompt, search every conversation, continue one on another account" width="100%">
+
 <img src="docs/img/demo-web-home.png" alt="cairn web: Needs you, Working, projects" width="74%"> <img src="docs/img/demo-web-phone.png" alt="cairn web on a phone: approve, deny, open" width="22%">
 
 <sub>Made-up data from `cairn system demo`. The 30-second terminal demo is recorded from

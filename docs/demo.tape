@@ -42,9 +42,9 @@ Type "run it ten times" Sleep 300ms Enter Sleep 2.5s
 Ctrl+B Type "L" Sleep 2s
 Escape Sleep 500ms
 
-# 4. a continues a conversation on another account (claude main is at 92%).
-Type "a" Sleep 1s
-Type "work" Sleep 1s
+# 4. a continues a conversation on another account (claude main is at 92%);
+# the form already offers work, the account with room.
+Type "a" Sleep 2s
 Enter Sleep 3s
 
 # 5. Leaving removes the demo.
