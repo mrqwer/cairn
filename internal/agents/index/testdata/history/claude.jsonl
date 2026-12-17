@@ -1,0 +1,6 @@
+{"type":"summary","summary":"Demo","leafUuid":"11111111-1111-4111-8111-111111111111"}
+{"type":"user","sessionId":"aaaa0000-0000-4000-8000-000000000001","cwd":"/home/u/demo","timestamp":"2026-10-01T09:00:00.000Z","message":{"role":"user","content":"<system-reminder>injected</system-reminder>"}}
+{"type":"user","sessionId":"aaaa0000-0000-4000-8000-000000000001","cwd":"/home/u/demo","timestamp":"2026-10-01T09:00:01.000Z","message":{"role":"user","content":"<command-name>/clear</command-name>"}}
+{"type":"user","sessionId":"aaaa0000-0000-4000-8000-000000000001","cwd":"/home/u/demo","timestamp":"2026-10-01T09:00:02.000Z","message":{"role":"user","content":"Run the tests please"}}
+{"type":"assistant","sessionId":"aaaa0000-0000-4000-8000-000000000001","cwd":"/home/u/demo","timestamp":"2026-10-01T09:00:03.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"Running them now."},{"type":"tool_use","id":"t1","name":"Bash","input":{"description":"run tests","command":"go test ./..."}}]}}
+{"type":"user","sessionId":"aaaa0000-0000-4000-8000-000000000001","cwd":"/home/u/demo","timestamp":"2026-10-01T09:00:04.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"\nok  \tdemo/pkg\t0.01s\nok  \tdemo/cmd\t0.02s"}]}}
