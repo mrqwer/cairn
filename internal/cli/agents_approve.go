@@ -332,6 +332,11 @@ func newAgentsSendCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				// Refuse before the CRLF replace: a longer input must not
+				// shrink under the limit and be sent cut short.
+				if len(b) > approval.MaxText {
+					return fmt.Errorf("the text is longer than %d bytes", approval.MaxText)
+				}
 				// A browser sends a textarea's line ends as CRLF.
 				text = strings.ReplaceAll(string(b), "\r\n", "\n")
 				if err := approval.CheckText(text); err != nil {

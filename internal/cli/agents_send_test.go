@@ -58,6 +58,8 @@ func TestSendStdinRefusals(t *testing.T) {
 		{"a\x1b[31mb", []string{"agent", "send", "bad", "--stdin"}},
 		{strings.Repeat("x", 32<<10+1), []string{"agent", "send", "bad", "--stdin"}},
 		{"x", []string{"agent", "send", "bad", "--stdin", "--", "more"}},
+		// Over the limit with CRLFs: never cut to the first 32 KiB.
+		{strings.Repeat("ab\r\n", (32<<10+100)/4), []string{"agent", "send", "bad", "--stdin"}},
 	} {
 		if out, err := runHost(t, tc.stdin, tc.args...); err == nil {
 			t.Errorf("%q %v: sent: %s", tc.stdin[:min(len(tc.stdin), 20)], tc.args, out)
