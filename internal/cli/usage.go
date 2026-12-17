@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/v3/internal/agents/account"
+	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
 	"github.com/mrqwer/cairn/v3/internal/agents/conv"
 	"github.com/mrqwer/cairn/v3/internal/agents/usage"
 	"github.com/mrqwer/cairn/v3/internal/ui"
@@ -109,21 +110,36 @@ func (e *agentsEnv) usageTranscripts(now time.Time) []usage.Transcript {
 		if !ok {
 			continue
 		}
-		p := c.TranscriptRef
-		if p == "" && a.History.Locator != "" && c.NativeID != "" && !strings.ContainsAny(c.NativeID, `*?[\/`) {
-			loc := a.History.Locator
-			if strings.HasPrefix(loc, "~/") {
-				loc = filepath.Join(e.dirs.Home, loc[2:])
-			}
-			if ms, _ := filepath.Glob(wsRoot.Path(strings.ReplaceAll(loc, "{native_id}", c.NativeID))); len(ms) == 1 {
-				p = ms[0]
-			}
-		}
-		if p != "" {
+		if p := e.transcriptPath(c, a); p != "" {
 			out = append(out, usage.Transcript{Key: c.Tool + "/" + accountOf(c), Path: p, Parser: a.History.Parser})
 		}
 	}
 	return out
+}
+
+// transcriptPath is c's transcript: its transcript_ref, else the one
+// file a's history.locator finds for its native id ("" when none).
+func (e *agentsEnv) transcriptPath(c conv.Conversation, a adapter.Adapter) string {
+	if c.TranscriptRef != "" {
+		return c.TranscriptRef
+	}
+	return e.transcriptOfID(a, c.NativeID)
+}
+
+// transcriptOfID is the transcript of the tool's conversation id by
+// the adapter's locator ("" when not exactly one file matches).
+func (e *agentsEnv) transcriptOfID(a adapter.Adapter, id string) string {
+	if a.History.Locator == "" || id == "" || strings.ContainsAny(id, `*?[\/`) {
+		return ""
+	}
+	loc := a.History.Locator
+	if strings.HasPrefix(loc, "~/") {
+		loc = filepath.Join(e.dirs.Home, loc[2:])
+	}
+	if ms, _ := filepath.Glob(wsRoot.Path(strings.ReplaceAll(loc, "{native_id}", id))); len(ms) == 1 {
+		return ms[0]
+	}
+	return ""
 }
 
 // usageTokens counts transcript tokens incrementally across refreshes of

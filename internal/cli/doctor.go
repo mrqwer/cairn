@@ -366,6 +366,7 @@ func doctorResults(ctx context.Context, socket, scope string) ([]doctor.Result, 
 		if dirs, err := xdg.Resolve(os.Getenv); err == nil {
 			checks = append(checks, recordsChecks(dirs, time.Now())...)
 		}
+		checks = append(checks, secretsChecks(time.Now())...)
 	}
 	if in("confighub", modules.Hub) {
 		cc, err := confighubChecks(ctx)
@@ -405,8 +406,8 @@ func newDoctorCmd() *cobra.Command {
 		Use:   "doctor [area]",
 		Short: "What is wrong (core checks, modules on); --all: every check",
 		Example: "  cairn doctor\n" +
-			"  cairn doctor agents\n" +
-			"  cairn doctor --all",
+			"  cairn doctor --all\n" +
+			"  cairn doctor secrets",
 		Args:      cobra.MatchAll(cobra.MaximumNArgs(1), cobra.OnlyValidArgs),
 		ValidArgs: []string{"host", "workspace", "agents", "knowledge", "confighub", "nvim"},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -428,6 +429,7 @@ func newDoctorCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print results as JSON (every check)")
 	cmd.Flags().BoolVar(&all, "all", false, "show every check, not only the problems")
+	cmd.AddCommand(newDoctorSecretsCmd())
 	return cmd
 }
 
