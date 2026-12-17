@@ -214,7 +214,8 @@ func Lock(dirs xdg.Dirs, wait time.Duration) (func(), error) {
 }
 
 // ErrNotPrivate refuses a credential file others can read or that is not
-// a regular file of this user.
+// a regular file of this user. The reason comes before the path in the
+// error, so a note cut to its length keeps it with a long home.
 var ErrNotPrivate = errors.New("not a regular file of yours with owner-only permissions (chmod 600)")
 
 // ReadPrivate reads at most max bytes of path: opened without following a
@@ -224,7 +225,7 @@ var ErrNotPrivate = errors.New("not a regular file of yours with owner-only perm
 func ReadPrivate(path string, max int64, ownerOnly bool) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0) //nolint:gosec // a tool's own file of this account
 	if errors.Is(err, unix.ELOOP) {
-		return nil, fmt.Errorf("%s: %w", path, ErrNotPrivate)
+		return nil, fmt.Errorf("%w: %s", ErrNotPrivate, path)
 	}
 	if err != nil {
 		return nil, err
@@ -236,7 +237,7 @@ func ReadPrivate(path string, max int64, ownerOnly bool) ([]byte, error) {
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !fi.Mode().IsRegular() || !ok || int(st.Uid) != os.Getuid() || (ownerOnly && fi.Mode().Perm()&0o077 != 0) {
-		return nil, fmt.Errorf("%s: %w", path, ErrNotPrivate)
+		return nil, fmt.Errorf("%w: %s", ErrNotPrivate, path)
 	}
 	if fi.Size() > max {
 		return nil, fmt.Errorf("%s is larger than %d bytes", path, max)

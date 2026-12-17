@@ -18,6 +18,7 @@ import (
 
 	"github.com/mrqwer/cairn/v3/internal/cli"
 	"github.com/mrqwer/cairn/v3/internal/confighub"
+	"github.com/mrqwer/cairn/v3/internal/testenv"
 	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
 )
 
@@ -43,7 +44,7 @@ func TestMain(m *testing.M) {
 	case "flock":
 		os.Exit(holdFlock())
 	}
-	os.Exit(m.Run())
+	testenv.Main(m)
 }
 
 func fakeFile(name string) string { return filepath.Join(os.Getenv("WEB_FAKE_DIR"), name) }

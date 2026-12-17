@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 // Pane is one tmux pane. Key is its @cairn_p marker ("" when unmanaged).
@@ -22,6 +24,10 @@ type Window struct {
 	ID, Key, Name string
 	Index, W, H   int
 	Panes         []Pane
+	// Unread counts this window's panes whose list line could not be
+	// parsed: Panes lacks them, so the window must not be planned as if
+	// Panes were all of it.
+	Unread int
 }
 
 // Session is one tmux session. Key is its @cairn_s marker ("" when unmanaged).
@@ -99,15 +105,19 @@ func (c Client) Snapshot(ctx context.Context) (Snapshot, error) {
 	}
 
 	panes := map[string][]Pane{}
+	unread := map[string]int{}
 	for _, l := range pl {
-		f, n, ok := parseLine(l, 15, 2, 4, 5, 6, 7, 8, 10, 11)
+		f, n, ok := parseLine(l, 15, 2, 4, 5, 6, 7, 8, 10)
 		if !ok {
 			snap.Skipped = append(snap.Skipped, l)
+			if w, _, _ := strings.Cut(l, "\t"); strings.HasPrefix(w, "@") {
+				unread[w]++
+			}
 			continue
 		}
 		status := n[6]
-		if status == 0 && n[7] > 0 {
-			status = 128 + n[7] // killed by a signal: tmux has no status, report it as the shell does
+		if sig := deadSignal(f[11]); status == 0 && sig > 0 {
+			status = 128 + sig // killed by a signal: tmux has no status, report it as the shell does
 		}
 		panes[f[0]] = append(panes[f[0]], Pane{
 			ID: f[1], Key: markerKey(f[3], 2), Agent: agentMarker(f[12]), Index: n[0], PID: n[1],
@@ -126,7 +136,7 @@ func (c Client) Snapshot(ctx context.Context) (Snapshot, error) {
 		ps := panes[f[1]]
 		sort.Slice(ps, func(i, j int) bool { return ps[i].Index < ps[j].Index })
 		windows[f[0]] = append(windows[f[0]], Window{
-			ID: f[1], Key: markerKey(f[4], 1), Name: f[3], Index: n[0], W: n[1], H: n[2], Panes: ps,
+			ID: f[1], Key: markerKey(f[4], 1), Name: f[3], Index: n[0], W: n[1], H: n[2], Panes: ps, Unread: unread[f[1]],
 		})
 	}
 
@@ -143,6 +153,27 @@ func (c Client) Snapshot(ctx context.Context) (Snapshot, error) {
 		})
 	}
 	return snap, nil
+}
+
+// deadSignal is the signal number of #{pane_dead_signal}, 0 when empty.
+// tmux prints the number where the C library has no signal names (Linux,
+// "9") and the name otherwise (macOS and the BSDs, "kill"); a name this
+// system does not know still counts as a signal death.
+func deadSignal(v string) int {
+	if v == "" {
+		return 0
+	}
+	if n, err := strconv.Atoi(v); err == nil {
+		return n
+	}
+	name := strings.ToUpper(v)
+	if !strings.HasPrefix(name, "SIG") {
+		name = "SIG" + name
+	}
+	if n := unix.SignalNum(name); n > 0 {
+		return int(n)
+	}
+	return 127 // unknown name: still a failure (DeadStatus 255)
 }
 
 // parseLine splits a tab-separated line into exactly n fields and parses the

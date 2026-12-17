@@ -16,6 +16,7 @@ import (
 	"github.com/mrqwer/cairn/v3/internal/agents/conv"
 	"github.com/mrqwer/cairn/v3/internal/agents/task"
 	"github.com/mrqwer/cairn/v3/internal/cli"
+	"github.com/mrqwer/cairn/v3/internal/testenv"
 	"github.com/mrqwer/cairn/v3/internal/tmux"
 	"github.com/mrqwer/cairn/v3/internal/view"
 	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
@@ -51,10 +52,8 @@ func parityHome(t *testing.T) (*viewtest.Home, view.Env) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
-	t.Setenv("TMUX_TMPDIR", filepath.Join(h.Dir, "tmux"))
-	if err := os.MkdirAll(filepath.Join(h.Dir, "tmux"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	// Short: the socket path must fit its limit (104 bytes on macOS).
+	t.Setenv("TMUX_TMPDIR", testenv.SocketDir(t))
 	socket := "cairn-test-ui-" + strconv.Itoa(os.Getpid()) + "-parity"
 	t.Setenv("CAIRN_TMUX_SOCKET", socket)
 	t.Cleanup(func() { _ = exec.Command(tmuxBin, "-L", socket, "kill-server").Run() })

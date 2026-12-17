@@ -175,6 +175,11 @@ func startChromium(t *testing.T) string {
 	if err != nil {
 		t.Skip("chromium not installed")
 	}
+	// Ubuntu ships chromium as a snap, whose confinement refuses a profile
+	// outside ~/snap: it never writes DevToolsActivePort here.
+	if real, err := filepath.EvalSymlinks(bin); strings.HasPrefix(bin, "/snap/") || (err == nil && strings.HasPrefix(real, "/snap/")) || real == "/usr/bin/snap" {
+		t.Skip("chromium is a snap: its confinement refuses a temporary profile")
+	}
 	prof := t.TempDir()
 	c := exec.Command(bin, "--headless=new", "--remote-debugging-port=0", "--user-data-dir="+prof, "--no-first-run",
 		"--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking", "about:blank")

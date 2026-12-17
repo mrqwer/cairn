@@ -31,7 +31,7 @@ if [ "$(basename "$0")" = restic ]; then
   env | grep '^RESTIC_' | sort >> "` + bin + `/env"
   if [ "$1" = backup ] && [ -n "$FAKE_RESTIC_OUT" ]; then cat "$FAKE_RESTIC_OUT"; fi
   for a in "$@"; do
-    case "$a" in --exclude-file|--iexclude-file) want=1 ;; *) if [ -n "$want" ]; then stat -c '%a' "$a" >> "` + bin + `/modes"; cat "$a" >> "` + bin + `/excl"; want=; fi ;; esac
+    case "$a" in --exclude-file|--iexclude-file) want=1 ;; *) if [ -n "$want" ]; then { stat -c '%a' "$a" 2>/dev/null || stat -f '%Lp' "$a"; } >> "` + bin + `/modes"; cat "$a" >> "` + bin + `/excl"; want=; fi ;; esac
   done
 fi
 if [ "$(basename "$0")" = git ] && [ -n "$FAKE_GIT_OUT" ]; then printf '%s\0' "$FAKE_GIT_OUT"; fi

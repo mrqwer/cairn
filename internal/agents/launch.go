@@ -286,7 +286,7 @@ func Discover(ctx context.Context, root fsx.Root, a adapter.Adapter, run execx.R
 			if err != nil || fi.ModTime().Before(since) {
 				continue
 			}
-			if cwd != "" && !mentions(m, cwd) {
+			if cwd != "" && !mentions(m, cwd) && !mentions(m, resolvePath(cwd)) {
 				continue
 			}
 			if id := idFromPath(a, m); ValidNativeID(id) {
@@ -299,7 +299,7 @@ func Discover(ctx context.Context, root fsx.Root, a adapter.Adapter, run execx.R
 			return "", err
 		}
 		for _, e := range entries {
-			if !ValidNativeID(e.id) || before.IDs[e.id] || (e.cwd != "" && cwd != "" && filepath.Clean(e.cwd) != filepath.Clean(cwd)) {
+			if !ValidNativeID(e.id) || before.IDs[e.id] || (e.cwd != "" && cwd != "" && !sameDir(e.cwd, cwd)) {
 				continue
 			}
 			if !e.at.IsZero() && e.at.Before(since) {
@@ -363,6 +363,13 @@ func resolvePath(p string) string {
 		return r
 	}
 	return filepath.Clean(p)
+}
+
+// sameDir reports whether a and b name one directory, as written or with
+// symlinks resolved: a tool records the cwd it sees (macOS: /private/tmp
+// for /tmp).
+func sameDir(a, b string) bool {
+	return filepath.Clean(a) == filepath.Clean(b) || resolvePath(a) == resolvePath(b)
 }
 
 func dedupe(s []string) []string {

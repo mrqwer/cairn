@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -42,6 +43,21 @@ func hostTestEnv(t *testing.T) string {
 	} {
 		t.Setenv(env, filepath.Join(dir, sub))
 	}
+	// A change-bus write of a goroutine still finishing (a server's last
+	// event) can land while t.TempDir is removed; on macOS that fails the
+	// test with "directory not empty". Clear the runtime dir first, until
+	// it stays gone.
+	t.Cleanup(func() {
+		rt := filepath.Join(dir, "run")
+		for i := 0; i < 20; i++ {
+			if os.RemoveAll(rt) == nil {
+				if _, err := os.Stat(rt); os.IsNotExist(err) {
+					return
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
 	// cairn up reads the user manager's environment: never the real one.
 	old := sessionEnvRunner
 	t.Cleanup(func() { sessionEnvRunner = old })

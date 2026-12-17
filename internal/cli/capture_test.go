@@ -196,21 +196,8 @@ func TestCaptureRealTmuxRoundTrip(t *testing.T) {
 	}
 	_, _ = wsTestEnv(t)
 	t.Setenv("SHELL", "/bin/sh")
-	// A stand-in "nvim" (a copy of cat, waiting on the terminal) so no real
-	// editor or user configuration is started.
-	bin := t.TempDir()
-	catPath, err := exec.LookPath("cat")
-	if err != nil {
-		t.Skip("cat not in PATH")
-	}
-	catBin, err := os.ReadFile(catPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "nvim"), catBin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// A stand-in "nvim" so no real editor or configuration is started.
+	fakeNvim(t)
 
 	socket := fmt.Sprintf("cairn-test-capture-%d-%d", os.Getpid(), cliSocketSeq.Add(1))
 	useRealTmux(t, socket)
@@ -247,20 +234,23 @@ func TestCaptureRealTmuxRoundTrip(t *testing.T) {
 	// Session b mirrors the dev template by hand, plus a window "work"
 	// whose third pane is split from the first (not the last) pane.
 	size := []string{"-x", fmt.Sprint(tmux.DefaultWidth), "-y", fmt.Sprint(tmux.DefaultHeight)}
-	editor := tm(append(append([]string{"new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "b", "-n", "code"}, size...), "-c", root, "nvim")...)
+	// "exec": tmux runs a one-word command as "$SHELL -c", and a shell
+	// that forks for it (rather than exec'ing the last command) leaves
+	// pane_current_command at "sh"; the program is what the test needs.
+	editor := tm(append(append([]string{"new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "b", "-n", "code"}, size...), "-c", root, "exec nvim")...)
 	tm("split-window", "-h", "-l", "35%", "-t", editor, "-c", root)
 	tm("new-window", "-t", "=b:", "-n", "run", "-c", filepath.Join(root, "api"))
 	first := tm("new-window", "-P", "-F", "#{pane_id}", "-t", "=b:", "-n", "work", "-c", root)
-	sleeper := tm("split-window", "-P", "-F", "#{pane_id}", "-v", "-l", "40%", "-t", first, "-c", filepath.Join(root, "web"), "sleep 1000")
+	sleeper := tm("split-window", "-P", "-F", "#{pane_id}", "-v", "-l", "40%", "-t", first, "-c", filepath.Join(root, "web"), "exec sleep 1000")
 	tm("split-window", "-h", "-l", "30%", "-t", first, "-c", filepath.Join(root, "with space"))
-	for pane, want := range map[string]string{editor: "nvim", sleeper: "sleep"} {
-		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-			if tm("display-message", "-p", "-t", pane, "#{pane_current_command}") == want {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("pane %s never ran %s", pane, want)
-			}
+	waitPaneCommand(t, tm, editor, "nvim")
+	waitPaneCommand(t, tm, sleeper, "sleep")
+	// A fresh pane reports "tmux" until its shell is exec'd (for up to
+	// about 2 s on tmux 3.6 built with systemd); the idle check below
+	// would skip such a pane, and capture would read the server's cwd.
+	for deadline := time.Now().Add(paneStartWait); strings.Contains(tm("list-panes", "-s", "-t", "=b", "-F", "#{pane_current_command}"), "tmux"); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("panes never started:\n%s", tm("list-panes", "-s", "-t", "=b", "-F", "#{pane_id} #{pane_pid} #{pane_current_command}"))
 		}
 	}
 
@@ -297,7 +287,13 @@ func TestCaptureRealTmuxRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Root != root || len(p.Windows) != 3 || p.Windows[0].Key != "code" || p.Windows[2].Key != "work" {
+	// The default root comes from the panes' directories, which tmux
+	// reports resolved (macOS: /private/var for a /var temp dir).
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Root != realRoot || len(p.Windows) != 3 || p.Windows[0].Key != "code" || p.Windows[2].Key != "work" {
 		t.Fatalf("captured:\n%s", data)
 	}
 	code, work := p.Windows[0].Panes, p.Windows[2].Panes

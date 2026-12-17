@@ -16,19 +16,21 @@ import (
 	"github.com/mrqwer/cairn/v3/internal/confighub"
 	"github.com/mrqwer/cairn/v3/internal/keychain"
 	"github.com/mrqwer/cairn/v3/internal/modules"
+	"github.com/mrqwer/cairn/v3/internal/testenv"
 )
 
 // TestMain lets the test binary act as cairn itself when an agent pane in a
 // real-tmux test runs "<self> agents pane <id>" (self is a wrapper script
 // setting cairnTestMainEnv).
 func TestMain(m *testing.M) {
+	maybeRunFakeNvim()
 	testtool.MaybeRun()
 	// The running-tool scan never sees the machine's real processes.
 	confighub.SetRunningToolsForTest(func([]string) ([]string, error) { return nil, nil })
 	// The OS switches are pinned to Linux, so every test means the same on
 	// a Mac (the macOS tests set them to darwin themselves), and no test
 	// reaches a real Keychain.
-	serviceOS, notifyOS = "linux", "linux"
+	serviceOS, notifyOS, goos = "linux", "linux", "linux"
 	account.SetGOOSForTest("linux")
 	keychain.SetRunnerForTest(keychain.NotFoundRunner{})
 	if os.Getenv(cairnTestMainEnv) == "1" {
@@ -83,7 +85,10 @@ func TestMain(m *testing.M) {
 		}
 		return exec.LookPath(name)
 	}
-	os.Exit(m.Run())
+	cleanup := testenv.ShortTempDir()
+	code := m.Run()
+	cleanup()
+	os.Exit(code)
 }
 
 const cairnTestMainEnv = "CAIRN_CLI_TEST_MAIN"

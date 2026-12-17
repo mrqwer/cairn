@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -275,6 +276,9 @@ func TestRoundTrip(t *testing.T) {
 }
 
 func TestApplyRootRepairPrintsBuilderNotes(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the real device probe (sleep.DeviceOf) is linux-only, like the host module")
+	}
 	root := fsx.Root{Dir: t.TempDir()}
 	if err := root.WriteAtomic("/boot/loader/loader.conf", []byte("default arch.conf\n"), 0o644); err != nil {
 		t.Fatal(err)
