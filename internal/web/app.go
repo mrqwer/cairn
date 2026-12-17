@@ -147,6 +147,13 @@ type uiConv struct {
 	Waiting string   `json:"waiting,omitempty"`
 	Need    string   `json:"need,omitempty"`
 	Answers []string `json:"answers,omitempty"`
+	// Context health (view.ConvCtx): "73%" ("" unknown), its tone, the
+	// compactions; Observed: the state was observed from a process
+	// started by hand (lighter glyph, never approvable).
+	Ctx         string `json:"ctx,omitempty"`
+	CtxTone     string `json:"ctxTone,omitempty"`
+	Compactions int    `json:"compactions,omitempty"`
+	Observed    bool   `json:"observed,omitempty"`
 }
 
 type uiKey struct {
@@ -254,10 +261,13 @@ func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, c := range all {
-		g, t := view.ConvGlyph(c.State)
-		uc := uiConv{ID: c.ID, Label: line(c.Label), Title: line(c.Title), Tool: c.Tool, Project: c.Project,
+		g, t := c.Glyph()
+		uc := uiConv{Observed: c.Observed, Ctx: c.Ctx.CtxCell(), Compactions: c.Ctx.Compactions, ID: c.ID, Label: line(c.Label), Title: line(c.Title), Tool: c.Tool, Project: c.Project,
 			State: line(c.State), Glyph: g, Tone: tone(t), At: unixMs(c.At), Live: c.Live, Open: c.Open, Important: c.Important,
 			Archived: c.Archived, Task: line(c.Task), Accounts: c.Accounts, Account: line(c.Account), Rev: c.Rev, ToolAt: line(view.ToolAt(c))}
+		if c.Ctx.Known() {
+			uc.CtxTone = tone(c.Ctx.Tone())
+		}
 		if n, ok := needs[c.ID]; ok {
 			uc.Waiting, uc.Need = n.Waiting, line(view.NeedWhat(n))
 			for _, a := range view.AnswerActions(n) {

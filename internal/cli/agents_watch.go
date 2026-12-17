@@ -128,6 +128,35 @@ type watcher struct {
 	said map[string]bool
 	// good is the last notification config that loaded and validated.
 	good *notify.Config
+	// ctxAt is when context use was last read (every ctxEvery).
+	ctxAt time.Time
+}
+
+// ctxEvery is how often the watcher reads context use (notify.context);
+// ctxRecent bounds it to conversations active that recently.
+const (
+	ctxEvery  = 15 * time.Second
+	ctxRecent = time.Hour
+)
+
+// ctxPcts is the known context use of the conversations of cs active
+// within ctxRecent, by id.
+func (w *watcher) ctxPcts(cs []conv.Conversation, now time.Time) map[string]int {
+	env := envFor(w.dirs)
+	titles := view.ConvTitles(env, cs)
+	var recent []conv.Conversation
+	for _, c := range cs {
+		if ti, ok := titles[c.ID]; ok && now.Sub(ti.LastActive) < ctxRecent {
+			recent = append(recent, c)
+		}
+	}
+	out := map[string]int{}
+	for id, x := range view.ConvCtxs(env, recent, titles) {
+		if x.Known() {
+			out[id] = x.Pct
+		}
+	}
+	return out
 }
 
 func (w *watcher) note(key, format string, a ...any) {
@@ -164,7 +193,7 @@ func (w *watcher) config() notify.Config {
 		}
 	}
 	n := c.Agents.Notify
-	good := notify.Config{Enabled: n.Enabled, MinInterval: n.MinInterval.Duration, MaxPerMinute: n.MaxPerMinute, URL: c.Notify.URL}
+	good := notify.Config{Enabled: n.Enabled, MinInterval: n.MinInterval.Duration, MaxPerMinute: n.MaxPerMinute, URL: c.Notify.URL, Context: c.Notify.Context}
 	w.good = &good
 	return good
 }
@@ -201,6 +230,11 @@ func (w *watcher) tick(ctx context.Context, now time.Time) error {
 	decide := cfg
 	decide.Enabled = cfg.Enabled || cfg.URL != ""
 	notices, held := notify.Decide(&l, cs, w.effectiveState, decide, now)
+	if cfg.Context && now.Sub(w.ctxAt) >= ctxEvery {
+		w.ctxAt = now
+		more, h := notify.DecideCtx(&l, cs, w.ctxPcts(cs, now), decide, now)
+		notices, held = append(notices, more...), held+h
+	}
 	if len(notices) > 0 && cfg.Enabled {
 		nf, err := notify.FindNotifier(notifyOS, notifyLookPath)
 		if err != nil {

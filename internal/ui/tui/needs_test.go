@@ -417,3 +417,30 @@ func TestHomeResumeOutsideTmux(t *testing.T) {
 		t.Fatalf("Enter inside tmux: %+v", e.Run)
 	}
 }
+
+// TestWorkingCtx: a Working row shows its context use (spec v3 §8.4);
+// an observed one has the lighter glyph.
+func TestWorkingCtx(t *testing.T) {
+	f := dataFake()
+	working := ""
+	for id, s := range f.TasksData.States {
+		if s == conv.StateWorking {
+			working = id
+		}
+	}
+	f.TasksData.Ctx = map[string]view.ConvCtx{working: {Pct: 91, Tokens: 182000, Window: 200000, Compactions: 2}}
+	f.TasksData.Observed = map[string]bool{working: true}
+	c := &clock{t: t0}
+	m := tui.New(f, tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{}), Tools: []string{"claude"}})
+	run(t, m, c, m.Init())
+	b := frame(m, 140, 40)
+	for _, l := range lines(b) {
+		if strings.Contains(l, "ctx 91% ⟲2") {
+			if !strings.Contains(l, "◔") {
+				t.Errorf("observed working row %q lacks ◔", l)
+			}
+			return
+		}
+	}
+	t.Fatalf("no Working row with its context use:\n%s", b.Text())
+}

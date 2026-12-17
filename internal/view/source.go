@@ -119,6 +119,12 @@ type TasksData struct {
 	Roots map[string]string
 	// Seen are the read marks (seen.go), by conversation id.
 	Seen map[string]time.Time
+	// Observed are the conversations whose state in States was observed
+	// from a running process (ObservedStates), not tracked by cairn.
+	Observed map[string]bool
+	// Ctx is the context health of each conversation with a transcript
+	// (ConvCtxs).
+	Ctx map[string]ConvCtx
 }
 
 // ErrTmuxUnavailable wraps a tmux client that could not be made (tmux is
@@ -222,9 +228,14 @@ func (s realSource) Tasks(ctx context.Context) (TasksData, error) {
 		}
 	}
 	for _, c := range cs {
-		d.States[c.ID] = convState(st, c)
+		d.States[c.ID] = ConvState(st, c)
 	}
 	d.Titles = ConvTitles(s.e, cs)
+	d.Observed = map[string]bool{}
+	for id, state := range ObservedStates(ctx, s.e, cs, d.States, d.Titles, s.Now()) {
+		d.States[id], d.Observed[id] = state, true
+	}
+	d.Ctx = convCtxs(s.e, cs, d.Titles, RefreshCtxBudget)
 	d.Roots = ImplicitRoots(s.e.Root, s.e.Dirs.Home, cs)
 	d.Seen = ReadSeen(s.e.Root, s.e.Dirs)
 	_, snap, err := s.snapshot(ctx)
@@ -273,9 +284,9 @@ func (s realSource) ConversationList(ctx context.Context, archived bool) ([]Conv
 	return Conversations(s.e, conv.Filter{Archived: archived})
 }
 
-// convState is c's state word as agents uses it: archived when archived,
+// ConvState is c's state word as agents uses it: archived when archived,
 // stopped when a live state's tool lock is dead.
-func convState(st conv.Store, c conv.Conversation) string {
+func ConvState(st conv.Store, c conv.Conversation) string {
 	if c.ArchivedAt != nil || c.State == conv.StateArchived {
 		return conv.StateArchived
 	}

@@ -796,7 +796,7 @@ func (m *Model) homeLine(h *view.Home, it homeItem, idW, noteW, w int) line {
 		}
 		return m.treeLine(seg{"▫ ", m.th.muted}, it.win.Key, view.WindowKind, word, st, "", w)
 	case itemConv:
-		g, tone := view.ConvGlyph(it.c.State)
+		g, tone := it.c.Glyph()
 		if nested(h, it.p) {
 			return append(line{{"  ", term.Style{}}}, m.treeLine(seg{g + " ", m.tone(tone)}, markLabel(it.c), it.c.Tool, it.c.State, m.tone(tone), view.ShortAge(now.Sub(it.c.At)), w-2)...)
 		}
@@ -853,7 +853,7 @@ func (m *Model) homeLine(h *view.Home, it homeItem, idW, noteW, w int) line {
 		if i >= inlineConvs {
 			break
 		}
-		g, tone := view.ConvGlyph(c.State)
+		g, tone := c.Glyph()
 		if i > 0 {
 			mid = append(mid, seg{"   ", term.Style{}})
 		}
@@ -881,7 +881,7 @@ func (m *Model) sectLine(h *view.Home, it homeItem, w int) line {
 		return line{{view.SectionRow(title, n), m.th.strong}}
 	}
 	c := it.c
-	g, tone := view.ConvGlyph(c.State)
+	g, tone := c.Glyph()
 	pr := c.Project
 	if pr == "" {
 		pr = view.Unassigned
@@ -892,8 +892,14 @@ func (m *Model) sectLine(h *view.Home, it homeItem, w int) line {
 		{ui.Pad(ui.Truncate(clean(view.ToolAt(c)), colW), colW) + "  ", m.th.muted},
 		{ui.Pad(ui.Truncate(clean(pr), colW), colW) + "  ", m.th.muted},
 		{ui.Pad(ui.Truncate(clean(markLabel(c)), lw), lw) + "  ", term.Style{}}}
-	// Working rows keep this column for the context use (spec v3 WP16).
+	// Working rows show the context use here (spec v3 §8.4).
 	what, st := "", m.th.muted
+	if it.sect == sectWork {
+		what = view.CtxLine(c.Ctx)
+		if t := c.Ctx.Tone(); t != view.ToneIdle {
+			st = m.tone(t)
+		}
+	}
 	if it.sect == sectNeed {
 		what = view.NeedWhat(c)
 		if c.Waiting == view.WaitingPermission {
@@ -990,7 +996,7 @@ func markLabel(c view.HomeConv) string {
 // another text.
 func (m *Model) convHead(c view.HomeConv) []line {
 	now := m.o.Now()
-	g, tone := view.ConvGlyph(c.State)
+	g, tone := c.Glyph()
 	pr := c.Project
 	if pr == "" {
 		pr = view.Unassigned

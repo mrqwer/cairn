@@ -35,6 +35,8 @@ type TitleInfo struct {
 	Title      string
 	LastActive time.Time
 	NoPrompt   bool
+	// Path is the transcript's path (context health reads it).
+	Path string
 }
 
 // Titles derives TitleInfo from transcripts and caches it in File (a
@@ -133,7 +135,7 @@ func (t Titles) Lookup(as []adapter.Adapter, cs []conv.Conversation) map[string]
 				// Unreadable (a symlink, no permission, an unknown parser):
 				// not "no prompt", and read again next time. A file without
 				// one transcript line has no prompt.
-				out[c.ID] = TitleInfo{LastActive: fi.ModTime().UTC()}
+				out[c.ID] = TitleInfo{LastActive: fi.ModTime().UTC(), Path: path}
 				continue
 			}
 			first := tr.FirstPrompt
@@ -146,7 +148,7 @@ func (t Titles) Lookup(as []adapter.Adapter, cs []conv.Conversation) map[string]
 			ent.NoPrompt = ent.Title == "" && !tr.HasUser
 			cache[c.ID], dirty = ent, true
 		}
-		out[c.ID] = TitleInfo{Title: ent.Title, LastActive: fi.ModTime().UTC(), NoPrompt: ent.NoPrompt}
+		out[c.ID] = TitleInfo{Title: ent.Title, LastActive: fi.ModTime().UTC(), NoPrompt: ent.NoPrompt, Path: path}
 	}
 	if dirty {
 		if b, err := json.Marshal(cache); err == nil {

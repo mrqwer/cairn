@@ -124,6 +124,8 @@ max_per_minute = 6
 [notify]
 # Phone push: an ntfy topic URL or a webhook; empty sends none.
 url = ""
+# One notification when a conversation's context use crosses 90 %.
+context = false
 
 [confighub]
 tools = []

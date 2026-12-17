@@ -86,7 +86,7 @@ func triageKeep(tab, project string, c HomeConv) bool {
 // first, on the tab p.Tab; p.ID is the current project.
 func triageScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 	s := Screen{ID: ScreenTriage, Title: ScreenTriage.Title(), Subtitle: TriageSubtitle, Tabs: triageTabs(p.ID), Tab: TabAll,
-		Columns: []string{"", "CONVERSATION", "TOOL", "PROJECT", "STATE", "AGE"}, LoadedAt: src.Now()}
+		Columns: []string{"", "CONVERSATION", "TOOL", "PROJECT", "STATE", "CTX", "⟲", "AGE"}, LoadedAt: src.Now()}
 	for _, t := range s.Tabs {
 		if strings.EqualFold(p.Tab, t) {
 			s.Tab = t
@@ -119,9 +119,9 @@ func triageScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 		if pr == "" {
 			pr = "—"
 		}
-		g, tone := ConvGlyph(c.State)
-		s.Rows = append(s.Rows, Row{ID: c.ID, Cells: []string{TriageGlyph(c), c.Label, c.Tool, pr, c.State, ShortAge(now.Sub(c.At))},
-			State: State{c.State, tone}, Glyph: g, Actions: TriageActions(c, []HomeConv{c})})
+		g, tone := c.Glyph()
+		s.Rows = append(s.Rows, Row{ID: c.ID, Cells: []string{TriageGlyph(c), c.Label, c.Tool, pr, c.State, c.Ctx.CtxCell(), c.Ctx.CompactCell(), ShortAge(now.Sub(c.At))},
+			State: State{c.State, tone}, Glyph: g, Pills: ctxPills(c.Ctx), Actions: TriageActions(c, []HomeConv{c})})
 	}
 	if len(s.Rows) == 0 {
 		s.Empty = TriageEmpty
@@ -142,7 +142,8 @@ func AllConvs(d TasksData) []HomeConv {
 		hc := HomeConv{ID: c.ID, Label: d.Label(c), Tool: ui.SafeLine(c.Tool), Project: ui.SafeLine(c.Project), State: state,
 			At: d.LastActive(c), Live: LiveState(state), Accounts: d.AccountTools[c.Tool],
 			Title: d.Titles[c.ID].Title, Open: conv.Open(c), Important: conv.Important(c), Archived: convArchived(d, c),
-			Task: c.Task, Account: ui.SafeLine(c.Account), Rev: conv.Rev(c), Cwd: c.Cwd}
+			Task: c.Task, Account: ui.SafeLine(c.Account), Rev: conv.Rev(c), Cwd: c.Cwd,
+			Observed: d.Observed[c.ID], Ctx: CtxOf(d.Ctx, c.ID)}
 		if hc.Archived {
 			hc.State = conv.StateArchived
 		}

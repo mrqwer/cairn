@@ -74,6 +74,10 @@ type HomeConv struct {
 	Waiting, Reason, Pending string
 	Unread                   bool
 	Cwd                      string
+	// Observed: State was observed from a running process the conversation
+	// was started by hand in (never approvable); Ctx is its context health.
+	Observed bool
+	Ctx      ConvCtx
 }
 
 // HomeWindow is one window of a project: its key and whether it runs.
@@ -212,7 +216,8 @@ func BuildHome(w *WorkspaceData, t *TasksData) Home {
 				State: state, At: at, Live: LiveState(state), Bound: bound, Accounts: t.AccountTools[c.Tool],
 				Title: t.Titles[c.ID].Title, Open: conv.Open(c), Important: conv.Important(c), Rev: conv.Rev(c),
 				Account: ui.SafeLine(c.Account), Waiting: waiting, Reason: ui.SafeLine(index.Redact(c.WaitingReason)),
-				Pending: ui.SafeLine(index.Redact(pendingOf(c, waiting))), Unread: at.After(t.Seen[c.ID]), Cwd: c.Cwd})
+				Pending: ui.SafeLine(index.Redact(pendingOf(c, waiting))), Unread: at.After(t.Seen[c.ID]), Cwd: c.Cwd,
+				Observed: t.Observed[c.ID], Ctx: CtxOf(t.Ctx, c.ID)})
 			switch state {
 			case conv.StateWaiting:
 				h.Waiting++

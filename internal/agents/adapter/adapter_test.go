@@ -153,6 +153,13 @@ func TestValidateErrors(t *testing.T) {
 		{"unknown placeholder in profile flag", func(a *adapter.Adapter) {
 			a.ProfileFlags = map[string][]string{"model": {"{nope}"}}
 		}, `profile_flags.model: unknown placeholder {nope} in "{nope}"`},
+		{"model window zero", func(a *adapter.Adapter) { a.Models = map[string]adapter.Model{"m": {}} },
+			"models.m.context_window: must be > 0"},
+		{"model max under window", func(a *adapter.Adapter) {
+			a.Models = map[string]adapter.Model{"m": {ContextWindow: 10, MaxContextWindow: 5}}
+		}, "models.m.max_context_window: must be over context_window (or unset)"},
+		{"model inner star", func(a *adapter.Adapter) { a.Models = map[string]adapter.Model{"a*b": {ContextWindow: 1}} },
+			`models: "a*b": a model id, or a prefix ending in one *`},
 		{"discovery missing", func(a *adapter.Adapter) { a.Capabilities.Discovery = "" },
 			"capabilities.discovery: required when neither preassign_id nor name_at_start is set"},
 		{"discovery bad enum", func(a *adapter.Adapter) { a.Capabilities.Discovery = "magic" },
@@ -392,6 +399,46 @@ func TestValidateAddDir(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("add_dir %q must be refused", bad)
+		}
+	}
+}
+
+func TestContextWindow(t *testing.T) {
+	c := loadBuiltins(t)["claude"]
+	for _, tc := range []struct {
+		model  string
+		tokens int64
+		want   int64
+	}{
+		{"claude-opus-4-5", 100000, 200000},
+		{"claude-opus-4-5", 200000, 200000},
+		{"claude-opus-4-5", 200001, 1000000}, // the 1M mode, seen by its input
+		{"claude-opus-5-5", 1000, 1000000},   // the opus-5 and sonnet-5 families run with 1M
+		{"claude-opus-5-5", 185000, 1000000},
+		{"claude-sonnet-5-5", 185000, 1000000},
+		{"claude-opus-5-5", 1200000, 1200000}, // over every window: never over 100 %
+		{"gpt-5", 1, 0},
+		{"", 1, 0},
+	} {
+		if got := c.ContextWindow(tc.model, tc.tokens); got != tc.want {
+			t.Errorf("%s %d: %d, want %d", tc.model, tc.tokens, got, tc.want)
+		}
+	}
+	if pct := 185000 * 100 / c.ContextWindow("claude-opus-5-5", 185000); pct >= 80 {
+		t.Errorf("185k on claude-opus-5-5 is %d %%", pct)
+	}
+	a := adapter.Adapter{Models: map[string]adapter.Model{"g*": {ContextWindow: 1}, "gpt-*": {ContextWindow: 2}, "gpt-5": {ContextWindow: 3}}}
+	for m, want := range map[string]int64{"gpt-5": 3, "gpt-4": 2, "gx": 1, "x": 0} {
+		if got := a.ContextWindow(m, 0); got != want {
+			t.Errorf("%s: %d, want %d", m, got, want)
+		}
+	}
+	// An input over the model's window takes the next larger window the
+	// table knows, else the input itself (100 %).
+	b := adapter.Adapter{Models: map[string]adapter.Model{"small": {ContextWindow: 100}, "big": {ContextWindow: 400}}}
+	for tokens, want := range map[int64]int64{50: 100, 150: 400, 500: 500} {
+		if got := b.ContextWindow("small", tokens); got != want {
+			t.Errorf("small %d: %d, want %d", tokens, got, want)
 		}
 	}
 }

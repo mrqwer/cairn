@@ -294,3 +294,25 @@ func TestAppUsage(t *testing.T) {
 		t.Fatalf("%s", body)
 	}
 }
+
+// TestAppStateCtx: /ui/state carries each conversation's context use,
+// its tone, its compactions and whether its state was observed.
+func TestAppStateCtx(t *testing.T) {
+	f := dataFake()
+	f.TasksData.Ctx = map[string]view.ConvCtx{"01C1": {Pct: 96, Tokens: 192000, Window: 200000, Compactions: 1}}
+	f.TasksData.Observed = map[string]bool{"01C1": true}
+	l := start(t, Options{}, f)
+	_, body := l.get(t, "/ui/state")
+	var st uiState
+	if err := json.Unmarshal([]byte(body), &st); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range st.Convs {
+		switch {
+		case c.ID == "01C1" && (c.Ctx != "96%" || c.CtxTone != "crit" || c.Compactions != 1 || !c.Observed):
+			t.Errorf("01C1: %+v", c)
+		case c.ID != "01C1" && (c.Ctx != "" || c.CtxTone != "" || c.Observed):
+			t.Errorf("%s: %+v", c.ID, c)
+		}
+	}
+}
