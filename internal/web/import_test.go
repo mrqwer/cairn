@@ -90,7 +90,9 @@ func TestServeWaitsForTheImport(t *testing.T) {
 	s.MaybeImport()
 	<-started
 	cancel()
-	<-served
+	if err := <-served; err != nil {
+		t.Fatal(err)
+	}
 	if !ended.Load() {
 		t.Fatal("Serve returned while the import still ran")
 	}

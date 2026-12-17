@@ -289,6 +289,7 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	// capture a hand-made session, save it, and up creates an equivalent one
 	e.tmux("new-session", "-d", "-s", "handmade", "-c", e.root)
 	e.tmux("split-window", "-t", "handmade", "-h", "-c", e.root)
+	e.namesSettled("handmade")
 	e.cairn("capture", "handmade", "--id", "copy", "--write")
 	e.editProject("copy", `session = "handmade"`, `session = "copy-session"`)
 	e.cairn("up")
@@ -334,6 +335,7 @@ func TestAdoptKeepsPanes(t *testing.T) {
 	e := newEnv(t)
 	e.tmux("new-session", "-d", "-s", "hand", "-c", e.root)
 	e.tmux("split-window", "-t", "hand", "-v", "-c", e.root)
+	e.namesSettled("hand")
 	ids := e.paneIDs("hand")
 	e.cairn("adopt", "hand", "--id", "hand", "--root", e.root)
 	if out := e.cairn("plan"); !strings.Contains(out, "nothing to do") {
@@ -351,6 +353,7 @@ func TestAdoptKeepsPanes(t *testing.T) {
 func TestCaptureKeepsHandMadeWindow(t *testing.T) {
 	e := newEnv(t)
 	e.tmux("new-session", "-d", "-s", "gateway", "-c", e.root)
+	e.namesSettled("gateway")
 	e.cairn("adopt", "gateway", "--root", e.root)
 	e.tmux("new-window", "-t", "gateway", "-n", "logs", "-c", e.root)
 	e.tmux("split-window", "-t", "gateway:0", "-h", "-c", e.root)
@@ -441,6 +444,17 @@ func assertDefaultUntouched(t *testing.T, before string, had bool) {
 	if !ok || after != before {
 		t.Fatalf("default tmux server changed\nbefore:\n%s\nafter (ok=%v):\n%s", before, ok, after)
 	}
+}
+
+// namesSettled waits until tmux's automatic-rename has named every window
+// of a hand-made session after its shell: on macOS a just-started pane's
+// window reads "kernel_task" for a moment, and adopting or capturing then
+// records that name.
+func (e *env) namesSettled(sess string) {
+	e.t.Helper()
+	waitFor(e.t, "window names of "+sess, func() bool {
+		return !strings.Contains(e.tmux("list-windows", "-t", sess, "-F", "#{window_name}"), "kernel_task")
+	})
 }
 
 func waitFor(t *testing.T, what string, cond func() bool) {
