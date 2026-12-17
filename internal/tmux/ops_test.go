@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrqwer/cairn/v3/internal/execx"
 )
@@ -708,5 +709,62 @@ func TestMarkerFailureRemovesNewWindowAndPane(t *testing.T) {
 	r = &failRespawn{failAt: "remain-on-exit"}
 	if _, err := (Client{R: r}).SplitPane(context.Background(), "%9", "h", 50, PaneSpec{Key: "demo/w/2", RemainOnExit: true}); !errors.Is(err, errBoom) || !r.did("kill-pane -t %10") {
 		t.Fatalf("remain-on-exit: %v %q", err, r.calls)
+	}
+}
+
+// failingRunner answers its first fails calls with err and msg, then
+// succeeds; it records every call.
+type failingRunner struct {
+	fails int
+	msg   string
+	calls [][]string
+}
+
+func (r *failingRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	r.calls = append(r.calls, append([]string{name}, args...))
+	if len(r.calls) <= r.fails {
+		return []byte(r.msg), errors.New("exit status 1")
+	}
+	return nil, nil
+}
+
+// A respawn that fails to fork (macOS out of pseudo terminals for a
+// moment: "Device not configured") is tried again; any other failure, and
+// a fork failure that lasts, is returned at once or after the last try.
+func TestRespawnRetriesForkFailure(t *testing.T) {
+	old := respawnWaits
+	respawnWaits = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { respawnWaits = old })
+	fork := "respawn pane failed: fork failed: Device not configured"
+	for _, tc := range []struct {
+		name      string
+		fails     int
+		msg       string
+		wantCalls int
+		wantErr   bool
+	}{
+		{"passing fork failure", 2, fork, 3, false},
+		{"lasting fork failure", 10, fork, 4, true},
+		{"other failure", 10, "can't find pane: %9", 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, call := range []func(Client) error{
+				func(c Client) error { return c.RespawnPane(context.Background(), "%1", []string{"sleep", "1"}) },
+				func(c Client) error {
+					return c.startCommand(context.Background(), "%1", PaneSpec{Key: "p/w/1", Argv: []string{"sleep", "1"}})
+				},
+			} {
+				r := &failingRunner{fails: tc.fails, msg: tc.msg}
+				err := call(Client{R: r, Socket: "s"})
+				if (err != nil) != tc.wantErr || len(r.calls) != tc.wantCalls {
+					t.Fatalf("err %v after %d calls, want error %v after %d", err, len(r.calls), tc.wantErr, tc.wantCalls)
+				}
+				for _, c := range r.calls {
+					if !slices.Contains(c, "respawn-pane") {
+						t.Fatalf("call %q", c)
+					}
+				}
+			}
+		})
 	}
 }

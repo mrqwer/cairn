@@ -360,6 +360,11 @@ func TestIntegrationUserValuesReachTmuxIntact(t *testing.T) {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// tmux reports the resolved directory (macOS: /var is /private/var).
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sleep := []string{"sleep", "60"}
 	sid, _, _, err := c.NewSession(ctx, "s#1;", 0, 0, WindowSpec{Key: "demo/main", Name: "main", PaneSpec: PaneSpec{RemainOnExit: true, Key: "demo/main/1", Cwd: dir, Argv: sleep}})
 	if err != nil {
@@ -377,8 +382,17 @@ func TestIntegrationUserValuesReachTmuxIntact(t *testing.T) {
 		if got := display(t, c, wid, "#{window_name}"); got != name {
 			t.Errorf("window name %q arrived as %q", name, got)
 		}
-		if got := display(t, c, pid, "#{pane_current_path}"); got != dir {
-			t.Errorf("cwd %q arrived as %q", dir, got)
+		// Before tmux 3.7 a pane just spawned can report the server's
+		// directory for a moment (a race between fork and
+		// pane_current_path, tmux issue 4719): wait for it to settle.
+		var got string
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if got = display(t, c, pid, "#{pane_current_path}"); got == realDir || time.Now().After(deadline) {
+				break
+			}
+		}
+		if got != realDir {
+			t.Errorf("cwd %q arrived as %q", realDir, got)
 		}
 	}
 	for _, v := range []string{"x;", `x\;`, "#{session_name}"} {

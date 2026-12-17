@@ -2,6 +2,8 @@ package capture
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -614,5 +616,31 @@ func TestSessionMappingFollowsRectsNotIndex(t *testing.T) {
 	}
 	if last := r.Mapping[3]; last != (PaneRef{Window: "run", WindowID: "@2", WindowKey: "run", Pane: 1, PaneID: "%z"}) {
 		t.Fatalf("run ref %+v", last)
+	}
+}
+
+// tmux reports a pane's directory resolved (macOS: /private/tmp for /tmp):
+// below a root reached through a symlink it is still relative.
+func TestRelCwdUnderSymlinkedRoot(t *testing.T) {
+	real := t.TempDir()
+	if err := os.Mkdir(filepath.Join(real, "web"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "proj")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := relCwd(filepath.Join(resolved, "web"), link); got != "web" {
+		t.Fatalf("below the root: %q", got)
+	}
+	if got := relCwd(resolved, link); got != "" {
+		t.Fatalf("the root itself: %q", got)
+	}
+	if got := relCwd("/elsewhere", link); got != "/elsewhere" {
+		t.Fatalf("outside: %q", got)
 	}
 }

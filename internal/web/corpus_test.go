@@ -12,6 +12,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/mrqwer/cairn/v3/internal/testenv"
 	"github.com/mrqwer/cairn/v3/internal/view"
 	"github.com/mrqwer/cairn/v3/internal/view/run"
 	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
@@ -62,7 +63,7 @@ func corpusCLI(t *testing.T, fx viewtest.Fixture) *run.Runner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tmp := t.TempDir()
+	tmp := testenv.SocketDir(t)
 	env := append(childEnv(t, fx.Dir), "CAIRN_WEB_CHILD=cli", "TMUX_TMPDIR="+tmp,
 		fmt.Sprintf("CAIRN_TMUX_SOCKET=cairn-test-corpus-%d", os.Getpid()))
 	return run.NewRunner(bin, "web", "web", "", env)

@@ -2,6 +2,7 @@ package tmux
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -124,7 +125,33 @@ func (c Client) startCommand(ctx context.Context, id string, p PaneSpec) error {
 	for _, v := range p.Argv {
 		args = append(args, escSemi(v))
 	}
-	return c.run(ctx, args...)
+	return c.respawn(ctx, args...)
+}
+
+// respawnWaits are the pauses before each new try of a respawn-pane that
+// failed to fork (about 3 s in all).
+var respawnWaits = []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, 800 * time.Millisecond, 1600 * time.Millisecond}
+
+// respawn runs a respawn-pane command, trying again while tmux reports
+// "fork failed": the pane is still there (a respawn keeps it), and the
+// cause is a passing shortage, such as macOS running out of pseudo
+// terminals for a moment ("Device not configured") or of processes, when
+// many panes start at once. Any other error, or the last one, is returned.
+func (c Client) respawn(ctx context.Context, args ...string) error {
+	err := c.run(ctx, args...)
+	for _, wait := range respawnWaits {
+		var te *Error
+		if err == nil || !errors.As(err, &te) || !strings.Contains(te.Msg, "fork failed") {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(wait):
+		}
+		err = c.run(ctx, args...)
+	}
+	return err
 }
 
 // ids splits -P -F output into exactly n ids.
@@ -413,7 +440,7 @@ func (c Client) RespawnPane(ctx context.Context, paneID string, argv []string) e
 			args = append(args, escSemi(v))
 		}
 	}
-	return c.run(ctx, args...)
+	return c.respawn(ctx, args...)
 }
 
 // SwapPanes swaps the positions of two panes in their window's pane list; the

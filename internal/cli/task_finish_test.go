@@ -462,7 +462,9 @@ func TestReviewDoesNotUndoAFinish(t *testing.T) {
 	newWorktreeTask(t, dir)
 	// While the viewer is open, the task is finished in another terminal.
 	bin := filepath.Join(t.TempDir(), "viewer")
-	writeFile(t, bin, "#!/bin/sh\nsed -i 's/^status = .*/status = \"done\"/' '"+taskFilePath(t, dir)+"'\n")
+	// Portable: BSD sed (macOS) has no GNU "sed -i".
+	f := "'" + taskFilePath(t, dir) + "'"
+	writeFile(t, bin, "#!/bin/sh\nsed 's/^status = .*/status = \"done\"/' "+f+" > "+f+".new && mv "+f+".new "+f+"\n")
 	if err := os.Chmod(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}

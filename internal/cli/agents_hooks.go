@@ -54,6 +54,8 @@ type hookFile struct {
 	// bad: the account's file cannot be resolved (no directory, a
 	// dangling or looping link); it is reported, never written.
 	bad string
+	// same is Target with every symlink resolved: the file's identity.
+	same string
 }
 
 // hookTool is the adapter of tool when cairn can install hooks for it.
@@ -115,11 +117,15 @@ func hookFiles(e *agentsEnv, tool, acct string, all bool) (adapter.Adapter, []ho
 				bad: err.Error() + " (fix or remove the link; cairn leaves this account alone)"})
 			continue
 		}
-		if i := slices.IndexFunc(out, func(f hookFile) bool { return f.Target == target }); i >= 0 {
+		// One file however it is reached: a directory link above it
+		// (~/.claude into a dotfiles repository) is resolved for the
+		// comparison only.
+		same := resolveExisting(target)
+		if i := slices.IndexFunc(out, func(f hookFile) bool { return f.same == same }); i >= 0 {
 			out[i].Account = append(out[i].Account, n)
 			continue
 		}
-		out = append(out, hookFile{Tool: tool, Account: []string{n}, Path: p, Target: target, perm: perm})
+		out = append(out, hookFile{Tool: tool, Account: []string{n}, Path: p, Target: target, perm: perm, same: same})
 	}
 	return a, out, nil
 }
