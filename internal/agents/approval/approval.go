@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
 	"github.com/mrqwer/cairn/v3/internal/agents/index"
@@ -360,6 +361,10 @@ type Pane interface {
 	Keys(ctx context.Context, keys ...string) error
 	// Line types text literally and then Enter, in one tmux command.
 	Line(ctx context.Context, text string) error
+	// Paste pastes text (bracketed when the program asked for it, so a
+	// newline inside does not submit) and then presses Enter, in one tmux
+	// command.
+	Paste(ctx context.Context, text string) error
 }
 
 // ErrApproveOff: the adapter does not turn approve on.
@@ -461,4 +466,49 @@ func Send(ctx context.Context, g Guard, ap adapter.Approval, pane Pane, text str
 		return err
 	}
 	return pane.Line(ctx, text)
+}
+
+// MaxText bounds one multi-line text (agent send --stdin), in bytes.
+const MaxText = 32 << 10
+
+// CheckText refuses a text that is empty or blank, over MaxText, not
+// UTF-8, or holds a control character other than newline and tab (an
+// escape could drive the terminal, a carriage return submit early).
+func CheckText(text string) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("nothing to send")
+	}
+	if len(text) > MaxText {
+		return fmt.Errorf("the text is longer than %d bytes", MaxText)
+	}
+	if !utf8.ValidString(text) {
+		return errors.New("the text is not UTF-8")
+	}
+	for _, r := range text {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return errors.New("the text holds a control character (only newlines and tabs may be sent)")
+		}
+	}
+	return nil
+}
+
+// SendText pastes text and Enter when the pane passes InputReady, under
+// g's lock: the same checks as Send, for a multi-line text.
+func SendText(ctx context.Context, g Guard, ap adapter.Approval, pane Pane, text string) error {
+	if err := CheckText(text); err != nil {
+		return err
+	}
+	release, err := g.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	s, err := pane.Capture(ctx)
+	if err != nil {
+		return err
+	}
+	if err := InputReady(ap, s); err != nil {
+		return err
+	}
+	return pane.Paste(ctx, text)
 }

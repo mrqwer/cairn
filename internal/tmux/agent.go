@@ -2,9 +2,15 @@ package tmux
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/mrqwer/cairn/v3/internal/execx"
 )
 
 // SessionAttached reports whether the session of pane paneID ("%n") has at
@@ -90,4 +96,41 @@ func (c Client) SendLine(ctx context.Context, paneID, text string) error {
 		return fmt.Errorf("tmux: %q is not a pane id", paneID)
 	}
 	return c.run(ctx, "send-keys", "-t", paneID, "-l", "--", escSemi(text), ";", "send-keys", "-t", paneID, "Enter")
+}
+
+// PasteText pastes text into pane paneID and presses Enter, in one tmux
+// invocation: load-buffer reads the text from stdin into a buffer of its
+// own name, paste-buffer -p pastes it (bracketed when the program asked
+// for it, so a newline inside does not submit) and deletes it, send-keys
+// presses Enter. Trailing newlines are dropped first, so one Enter
+// submits. Only a real tmux (an OSRunner) can take stdin.
+func (c Client) PasteText(ctx context.Context, paneID, text string) error {
+	if !strings.HasPrefix(paneID, "%") {
+		return fmt.Errorf("tmux: %q is not a pane id", paneID)
+	}
+	text = strings.TrimRight(text, "\n")
+	if text == "" {
+		return errors.New("tmux: nothing to paste")
+	}
+	r, ok := c.runner().(execx.OSRunner)
+	if !ok {
+		return errors.New("tmux: pasting needs the real tmux")
+	}
+	var nonce [8]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return err
+	}
+	buf := "cairn-paste-" + hex.EncodeToString(nonce[:])
+	r.Stdin = strings.NewReader(text)
+	in := Client{R: r, Socket: c.Socket, SocketFile: c.SocketFile}
+	err := in.run(ctx, "load-buffer", "-b", buf, "-", ";",
+		"paste-buffer", "-p", "-d", "-b", buf, "-t", paneID, ";",
+		"send-keys", "-t", paneID, "Enter")
+	if err != nil {
+		// paste-buffer -d deletes the buffer only once it pasted.
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = c.run(dctx, "delete-buffer", "-b", buf)
+	}
+	return err
 }

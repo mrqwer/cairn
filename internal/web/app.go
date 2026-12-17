@@ -81,6 +81,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /ui/jobs/{n}/cancel", s.uiCancel)
 	mux.HandleFunc("POST /ui/prompt", s.uiPrompt)
 	mux.HandleFunc("POST /ui/answer", s.uiAnswer)
+	mux.HandleFunc("POST /ui/send", s.uiSend)
 	mux.HandleFunc("POST /ui/seen", s.uiSeen)
 }
 

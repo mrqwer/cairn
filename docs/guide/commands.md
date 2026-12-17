@@ -136,10 +136,12 @@ that cannot be undone. Details: guide/agents.md, Approvals.
 
 ## `cairn agent send`
 
-`cairn agent send <id> -- <text>` types one line and Enter into a conversation that is idle
-or waiting for input, only when its pane shows the tool's input line and no permission
-prompt or menu; otherwise exit 3, nothing typed. History records the reply's length, not
-its text.
+`cairn agent send <id> -- <text>` types one line and Enter into a conversation that is idle,
+waiting for input or working (claude and codex queue what is typed during a turn), only when
+its pane shows the tool's input line and no permission prompt or menu; otherwise exit 3,
+nothing typed. `cairn agent send <id> --stdin` reads a multi-line text (at most 32 KiB; newlines
+and tabs, no other control characters) from stdin and pastes it as one bracketed paste, then
+Enter, under the same checks. History records the text's length, not its text.
 
 ## `cairn agent rm`
 
