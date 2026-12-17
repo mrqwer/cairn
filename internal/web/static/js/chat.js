@@ -27,7 +27,22 @@ function body(t) {
   return out;
 }
 const bubble = (m) => h('div', { class: 'msg ' + (m.role === 'user' ? 'user' : 'asst'), title: when(m.at) }, body(m.text));
-const toolRow = (m) => h('details', { class: 'msg tool', title: when(m.at) }, h('summary', {}, h('span', {}, m.summary || m.kind)), m.text ? h('pre', { class: 'in' }, m.text) : null);
+// input: a tool call's JSON input as text to read (the command, the
+// file and its edit…), else indented JSON, else as it came.
+function input(t) {
+  let o;
+  try { o = JSON.parse(t); } catch (e) { return t; }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return JSON.stringify(o, null, 2);
+  const out = [];
+  for (const [k, v] of Object.entries(o)) {
+    if (typeof v !== 'string') out.push(k + ': ' + JSON.stringify(v));
+    else if (k === 'command') out.unshift(v);
+    else if (v.includes('\n') || /string|content|prompt/.test(k)) out.push('— ' + k + ' —\n' + v);
+    else out.push(k + ': ' + v);
+  }
+  return out.length ? out.join('\n') : t;
+}
+const toolRow = (m) => h('details', { class: 'msg tool', title: when(m.at) }, h('summary', {}, h('span', {}, m.summary || m.kind)), m.text ? h('pre', { class: 'in' }, input(m.text)) : null);
 function result(m, row) {
   const r = h('pre', { class: 'out' }, m.text || '(no output)');
   if (row) { row.append(r); return null; }
@@ -103,7 +118,8 @@ function append(ms) {
   c.last = keyOf(ms[ms.length - 1]);
   for (const m of ms) {
     if (m.role !== 'user' || m.kind !== 'text') continue;
-    const p = c.pend.find((x) => norm(x.text) === norm(m.text));
+    // The tool may record the prompt otherwise: the first user turn after a send it took stands for it.
+    const p = c.pend.find((x) => norm(x.text) === norm(m.text)) || c.pend.find((x) => x.ok);
     if (p) { p.el.remove(); c.pend = c.pend.filter((x) => x !== p); }
   }
   const at = c.pend.length ? c.pend[0].el : null;
@@ -158,7 +174,7 @@ async function send() {
   setSend(false);
 }
 function sent(c, p, job) {
-  if (job.code === 0) { p.el.classList.remove('sending'); setTimeout(refresh, 700); return; }
+  if (job.code === 0) { p.ok = true; p.el.classList.remove('sending'); setTimeout(refresh, 700); return; }
   p.el.remove();
   c.pend = c.pend.filter((x) => x !== p);
   if (!c.ta.value) { c.ta.value = p.text; grow(); }

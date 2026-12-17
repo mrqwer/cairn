@@ -523,6 +523,12 @@ Stop = "idle"
 	// A conversation row on a phone opens its chat.
 	c.eval(`location.hash = '#/conversations/all'; "ok"`)
 	c.waitEval("the conversation row", `document.querySelectorAll("tbody tr.row").length > 0`)
+	// A phone row: the label in view, no sideways scroll, a 44 px target.
+	if got := c.eval(`(() => { const w = document.querySelector('.listwrap'), r = document.querySelector('tbody tr.row'), l = r.querySelector('.lab').getBoundingClientRect();
+		return w.scrollWidth <= w.clientWidth && document.documentElement.scrollWidth <= innerWidth && r.getBoundingClientRect().height >= 44 && l.width > 0 && l.right <= innerWidth })()`); got != "true" {
+		t.Errorf("the conversations list at 390 px scrolls sideways or hides the label")
+	}
+	shot("conversations-390x844")
 	c.eval(`document.querySelector("tbody tr.row td.strong").click(); "ok"`)
 	c.waitEval("the chat", `location.hash === '#/c/' + `+jsString(id)+` && document.querySelectorAll('.chat .msg').length >= 2`)
 	if got := c.eval(`[...document.querySelectorAll('.chat .msg.user')].map((m) => m.textContent).join('|')`); !strings.Contains(got, "Run the tests please") {
@@ -537,6 +543,9 @@ Stop = "idle"
 	c.eval(`document.querySelector('.chat details.tool').open = true; "ok"`)
 	if got := c.eval(`document.querySelector('.chat details.tool pre.out').textContent`); !strings.Contains(got, "demo/pkg") {
 		t.Errorf("the tool row's result: %q", got)
+	}
+	if got := c.eval(`document.querySelector('.chat details.tool pre.in').textContent`); !strings.HasPrefix(got, "go test ./...\n") || strings.Contains(got, "{") {
+		t.Errorf("the tool row's input: %q", got)
 	}
 	shot("chat-390x844")
 	// An on-screen keyboard (the visual viewport 480 px high): the
@@ -566,6 +575,25 @@ Stop = "idle"
 		}
 		return false
 	})
+	// The transcript records the prompt: it shows once, the sent bubble gone.
+	ents, err := os.ReadDir(filepath.Join(e.home, "chat"))
+	if err != nil || len(ents) != 1 {
+		t.Fatalf("transcript: %v %v", ents, err)
+	}
+	rec, _ := json.Marshal(map[string]any{"type": "user", "timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+		"message": map[string]any{"role": "user", "content": "first line\nsecond line"}})
+	f, err := os.OpenFile(filepath.Join(e.home, "chat", ents[0].Name()), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.Write(append(rec, '\n'))
+	if cerr := f.Close(); err != nil || cerr != nil {
+		t.Fatal(err, cerr)
+	}
+	if out, err := e.cmd("sh", "-c", `printf '{}' | "$0" event --conversation "$1" --kind idle --stdin-json`, binPath, id); err != nil {
+		t.Fatalf("event: %v %s", err, out)
+	}
+	c.waitEval("the prompt once, from the transcript", `(() => { const us = [...document.querySelectorAll('.chat .msg.user')].filter((m) => m.textContent.includes('second line')); return us.length === 1 && !us[0].classList.contains('sending') && !document.querySelector('.chat .msg.user.sending') })() && document.querySelectorAll('.chat .msg.user').length === 2`)
 	// Its pane gone, a send is refused: the text comes back, the reason
 	// shows and Send becomes Resume.
 	e.tmux("kill-pane", "-t", pane)

@@ -114,6 +114,7 @@ export function buildMain(key) {
   S.slide = false;
   const body = h('div', { class: 'body' + (S.preview && wantPreview ? '' : ' nopreview') }, LIST, wantPreview ? PREVIEW : null);
   const probs = S.data.problems.length ? h('div', { class: 'problems', role: 'status' }, icon('alert', 'warn'), h('div', {}, S.data.problems.map((p) => h('div', {}, p.msg, p.fix ? h('span', { class: 'muted mono' }, '  fix: ' + p.fix) : null)))) : null;
+  MAIN.dataset.view = S.route.view;
   replace(MAIN, h('div', { class: 'page' }, headOf(), s.above ? s.above() : null, tabsOf(), probs, s.below ? s.below() : null, h('div', { class: 'bulkslot' })), body);
   if (s.panel && s.panel()) return;
   const cols = columns();
