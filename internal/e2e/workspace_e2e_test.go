@@ -295,10 +295,11 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	// same windows, same panes, split the same way (sizes differ: the hand-made
 	// session was detached at 80x24, cairn creates sessions at its default size)
 	shape := func(sess string) string {
-		return e.tmux("list-panes", "-s", "-t", sess, "-F", "#{window_name} #{pane_index} #{?#{==:#{pane_left},0},left,right}")
+		return e.tmux("list-panes", "-s", "-t", sess, "-F", "#{window_index} #{pane_index} #{?#{==:#{pane_left},0},left,right}")
 	}
-	// tmux on macOS names a just-started pane's window "kernel_task" until
-	// its shell runs (automatic-rename): wait for the names to settle.
+	// Windows are compared by index, not name: their names come from tmux's
+	// automatic-rename, which on macOS shows "kernel_task" or "tmux" for a
+	// pane cairn started. Wait for the shape to settle.
 	var a, b string
 	deadline := time.Now().Add(10 * time.Second)
 	for a, b = shape("handmade"), shape("copy-session"); a != b && time.Now().Before(deadline); a, b = shape("handmade"), shape("copy-session") {

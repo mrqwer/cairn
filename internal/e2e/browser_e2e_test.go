@@ -178,7 +178,15 @@ func startChromium(t *testing.T) string {
 	}
 	// Ubuntu ships chromium as a snap, whose confinement refuses a profile
 	// outside ~/snap: it never writes DevToolsActivePort here.
-	if real, err := filepath.EvalSymlinks(bin); strings.HasPrefix(bin, "/snap/") || (err == nil && strings.HasPrefix(real, "/snap/")) || real == "/usr/bin/snap" {
+	real, _ := filepath.EvalSymlinks(bin)
+	head := make([]byte, 4096) // a wrapper script's start, not the whole binary
+	if f, err := os.Open(real); err == nil {
+		n, _ := f.Read(head)
+		head = head[:n]
+		_ = f.Close()
+	}
+	if strings.HasPrefix(bin, "/snap/") || strings.HasPrefix(real, "/snap/") || real == "/usr/bin/snap" ||
+		(bytes.HasPrefix(head, []byte("#!")) && bytes.Contains(head, []byte("snap"))) {
 		t.Skip("chromium is a snap: its confinement refuses a temporary profile")
 	}
 	prof := t.TempDir()
