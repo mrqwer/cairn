@@ -76,7 +76,8 @@ func archived(c conv.Conversation) bool {
 // refreshes the time and reason). activity only moves last_activity_at.
 // An event older than last_activity_at, of an unknown kind, on an archived
 // conversation or not in the table is ignored and counted in IgnoredEvents.
-// A native id from the event fills an unknown one only.
+// A native id from an accepted event replaces the recorded one: the tool
+// may continue the conversation under a new id.
 func Fold(c conv.Conversation, ev Event) conv.Conversation {
 	ignore := func() conv.Conversation {
 		if c.IgnoredEvents < MaxIgnoredEvents {
@@ -87,7 +88,14 @@ func Fold(c conv.Conversation, ev Event) conv.Conversation {
 	if archived(c) || ev.TS.Before(c.LastActivityAt) || !ValidKind(ev.Kind) {
 		return ignore()
 	}
-	if c.NativeID == "" && ev.NativeID != "" && ValidNativeID(ev.NativeID) {
+	if ev.NativeID != "" && ev.NativeID != c.NativeID && ValidNativeID(ev.NativeID) {
+		// The tool continues a conversation under a new id of its own
+		// (claude after a compaction, /clear or --resume): follow it, or
+		// a later resume (cairn up, agents switch) reopens the old one.
+		// ponytail: an id another record already holds is not checked.
+		if c.NativeID != "" {
+			c.TranscriptRef = "" // re-located from the new id
+		}
 		c.NativeID = ev.NativeID
 	}
 	if ev.Kind == KindActivity {
