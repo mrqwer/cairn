@@ -41,6 +41,8 @@ type Fake struct {
 	Tails       map[string]view.TailJSON
 	Stamps      map[string]string // TranscriptStamp per conversation
 	TailErr     error
+	Chats       map[string]view.ChatJSON // Chat per conversation (any page)
+	ChatErr     error
 	Changed     map[string][]string // task id → changed files
 	ChangedErr  error
 	Root        string // knowledge root
@@ -187,6 +189,13 @@ func (f *Fake) Transcript(ctx context.Context, id string, _ int) (view.TailJSON,
 		return view.TailJSON{}, err
 	}
 	return f.Tails[id], f.TailErr
+}
+
+func (f *Fake) Chat(ctx context.Context, id string, _ int64, _ int) (view.ChatJSON, error) {
+	if err := f.enter(ctx, "Chat"); err != nil {
+		return view.ChatJSON{}, err
+	}
+	return f.Chats[id], f.ChatErr
 }
 
 // MarkSeen counts the read mark; Seen records the ids marked.
