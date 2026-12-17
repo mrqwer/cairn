@@ -364,6 +364,7 @@ func TestCaptureKeepsHandMadeWindow(t *testing.T) {
 	}
 	ids := e.paneIDs("gateway")
 	contains(t, e.cairn("capture", "gateway"), `key = "logs"`)
+	e.namesSettled("gateway")
 	e.cairn("capture", "gateway", "--write")
 	if out := e.cairn("plan", "gateway"); !strings.Contains(out, "nothing to do") {
 		t.Fatalf("plan after capture:\n%s", out)
@@ -448,12 +449,21 @@ func assertDefaultUntouched(t *testing.T, before string, had bool) {
 
 // namesSettled waits until tmux's automatic-rename has named every window
 // of a hand-made session after its shell: on macOS a just-started pane's
-// window reads "kernel_task" for a moment, and adopting or capturing then
+// window reads "kernel_task" or "tmux" for a moment, and adopting or capturing then
 // records that name.
 func (e *env) namesSettled(sess string) {
 	e.t.Helper()
 	waitFor(e.t, "window names of "+sess, func() bool {
-		return !strings.Contains(e.tmux("list-windows", "-t", sess, "-F", "#{window_name}"), "kernel_task")
+		// an automatic name equals the active pane's command once it runs;
+		// "kernel_task" and "tmux" are macOS's names before that
+		for _, l := range strings.Split(strings.TrimSpace(e.tmux("list-windows", "-t", sess, "-F",
+			"#{automatic-rename} #{window_name} #{pane_current_command}")), "\n") {
+			f := strings.Fields(l)
+			if len(f) == 3 && f[0] == "1" && (f[1] != f[2] || f[1] == "kernel_task" || f[1] == "tmux") {
+				return false
+			}
+		}
+		return true
 	})
 }
 
