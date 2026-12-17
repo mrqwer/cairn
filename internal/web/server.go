@@ -12,6 +12,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +38,10 @@ type Options struct {
 	// Theme is ui.web.theme: "dark" (the default) or "auto" (light when
 	// the browser prefers it).
 	Theme string
+	// Origin is ui.web.origin: the one https origin (tailscale serve) that
+	// may reach this server besides loopback; its host is admitted and its
+	// writes accepted. Empty: loopback only. Assumed validated.
+	Origin string
 	// Token, when set, is the token instead of a new one (the service
 	// keeps one across restarts, so an open page stays signed in).
 	Token string
@@ -282,6 +287,9 @@ func (s *Server) bound(port int) {
 	s.hosts = map[string]bool{"127.0.0.1:" + p: true, "localhost:" + p: true, "[::1]:" + p: true}
 	if s.remote {
 		s.hosts[net.JoinHostPort(s.bind, p)] = true
+	}
+	if u, err := url.Parse(s.o.Origin); err == nil && s.o.Origin != "" {
+		s.hosts[u.Host] = true
 	}
 }
 

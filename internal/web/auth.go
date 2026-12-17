@@ -115,9 +115,28 @@ func (s *Server) checkToken(next http.Handler) http.Handler {
 	})
 }
 
-// setCookie sets the session cookie: the token, HttpOnly, SameSite=Strict.
+// setCookie sets the session cookie: the token, HttpOnly, SameSite=Strict,
+// and Secure when ui.web.origin is set (the browser reaches it over https).
 func (s *Server) setCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: s.token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: s.token, Path: "/", HttpOnly: true,
+		Secure: s.o.Origin != "", SameSite: http.SameSiteStrictMode})
+}
+
+// originOK reports whether r carries exactly one Origin header that is
+// this server's own: ui.web.origin when Host is that origin's host,
+// else http://<Host>. X-Forwarded-* and Tailscale headers are never read.
+func (s *Server) originOK(r *http.Request) bool {
+	o := r.Header.Values("Origin")
+	if len(o) != 1 {
+		return false
+	}
+	if s.o.Origin != "" {
+		if u, err := url.Parse(s.o.Origin); err == nil && r.Host == u.Host {
+			// Reached through the https origin: only that origin writes.
+			return o[0] == s.o.Origin
+		}
+	}
+	return o[0] == "http://"+r.Host
 }
 
 // authorized reports whether r carries the token: an Authorization header,
@@ -171,7 +190,7 @@ func (s *Server) checkWrite(next http.Handler) http.Handler {
 			refuse(w, view.WebReadOnly, http.StatusForbidden)
 			return
 		}
-		if o := r.Header.Values("Origin"); len(o) != 1 || o[0] != "http://"+r.Host {
+		if !s.originOK(r) {
 			forbidden(w)
 			return
 		}

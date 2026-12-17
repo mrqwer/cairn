@@ -62,6 +62,12 @@ func (c *Config) Validate() []FieldError {
 	if t := c.UI.Web.Theme; t != "" && t != "dark" && t != "auto" {
 		errs = append(errs, FieldError{"ui.web.theme", fmt.Sprintf("%q must be dark or auto", t)})
 	}
+	if o := c.UI.Web.Origin; o != "" {
+		if u, err := url.Parse(o); err != nil || u.Scheme != "https" || u.Host == "" ||
+			u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.User != nil {
+			errs = append(errs, FieldError{"ui.web.origin", fmt.Sprintf("%q must be https://host[:port] with no path or query", o)})
+		}
+	}
 	return errs
 }
 

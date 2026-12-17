@@ -63,6 +63,9 @@ type UIWeb struct {
 	// Theme is "dark" (the default) or "auto": light when the browser
 	// prefers it.
 	Theme string `toml:"theme"`
+	// Origin is the https origin that fronts cairn web (tailscale serve),
+	// e.g. https://laptop.tail1234.ts.net; empty: loopback only.
+	Origin string `toml:"origin"`
 }
 
 // Confighub configures the config hub (cairn config).

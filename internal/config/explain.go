@@ -82,6 +82,8 @@ func (c *Config) Value(key string) (string, bool) {
 		return strconv.Itoa(c.UI.Web.Port), true
 	case "ui.web.theme":
 		return c.UI.Web.Theme, true
+	case "ui.web.origin":
+		return c.UI.Web.Origin, true
 	case "sync.tmux_hooks":
 		return strconv.FormatBool(c.Sync.TmuxHooks), true
 	case "sync.adopt_tmux_renames":
