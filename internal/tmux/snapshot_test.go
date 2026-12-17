@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/mrqwer/cairn/v3/internal/execx"
 )
 
@@ -52,7 +54,8 @@ func TestSnapshotParses(t *testing.T) {
 		{ID: "$1", Name: "scratch", Windows: []Window{
 			{ID: "@2", Name: "bash", W: 80, H: 24, Panes: []Pane{
 				{ID: "%3", PID: 104, W: 80, H: 24, Cwd: "/home/u", Cmd: "bash"},
-			}},
+			}, Unread: 1}, // %5: a tab in its path
+
 		}},
 		// A session key with a slash is not a session marker; a window showing
 		// the session's value is not a window marker.
@@ -105,6 +108,10 @@ func TestSnapshotMalformedLinesSkipped(t *testing.T) {
 	}
 	if len(snap.Skipped) != 4 {
 		t.Fatalf("skipped %q", snap.Skipped)
+	}
+	// The pane line of @1 broken by the newline counts as unread.
+	if w := snap.Sessions[0].Windows[0]; len(w.Panes) != 0 || w.Unread != 1 {
+		t.Fatalf("window %+v, want no pane and 1 unread", w)
 	}
 }
 
@@ -165,5 +172,33 @@ func TestSnapshotSignalDeathIsFailure(t *testing.T) {
 	}
 	if ps[1].DeadStatus != 0 {
 		t.Errorf("clean exit: DeadStatus %d, want 0", ps[1].DeadStatus)
+	}
+}
+
+// Where the C library has signal names (macOS, the BSDs) tmux prints
+// pane_dead_signal as a name ("kill"), not a number. The pane is read
+// like on Linux: the same window, the same failure status.
+func TestSnapshotSignalNameIsFailure(t *testing.T) {
+	f := snapFake(
+		execx.Response{Out: []byte("$0\tdemo\tdemo\t0\n")},
+		execx.Response{Out: []byte("$0\t@0\t0\tcode\tdemo/code\t200\t50\n")},
+		execx.Response{Out: []byte(
+			"@0\t%0\t0\tdemo/code/1\t\t0\t0\t100\t50\t1\t\tkill\t\t/home/u\tsleep\n" +
+				"@0\t%1\t1\tdemo/code/2\t\t101\t0\t99\t50\t1\t\tTERM\t\t/home/u\tsh\n" +
+				"@0\t%2\t2\tdemo/code/3\t\t101\t0\t99\t50\t1\t\tnosuchsig\t\t/home/u\tsh\n")},
+	)
+	snap, err := Client{R: f, Socket: "s"}.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Skipped) != 0 {
+		t.Fatalf("skipped %q", snap.Skipped)
+	}
+	ps := snap.Sessions[0].Windows[0].Panes
+	if len(ps) != 3 {
+		t.Fatalf("panes %+v", ps)
+	}
+	if ps[0].DeadStatus != 128+int(unix.SIGKILL) || ps[1].DeadStatus != 128+int(unix.SIGTERM) || ps[2].DeadStatus != 255 {
+		t.Errorf("DeadStatus %d %d %d, want %d %d 255", ps[0].DeadStatus, ps[1].DeadStatus, ps[2].DeadStatus, 128+int(unix.SIGKILL), 128+int(unix.SIGTERM))
 	}
 }
