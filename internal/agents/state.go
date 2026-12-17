@@ -95,6 +95,9 @@ func Fold(c conv.Conversation, ev Event) conv.Conversation {
 		// ponytail: an id another record already holds is not checked.
 		if c.NativeID != "" {
 			c.TranscriptRef = "" // re-located from the new id
+			c.PriorNativeIDs = append(slices.DeleteFunc(slices.Clone(c.PriorNativeIDs), func(id string) bool {
+				return id == c.NativeID || id == ev.NativeID
+			}), c.NativeID)
 		}
 		c.NativeID = ev.NativeID
 	}

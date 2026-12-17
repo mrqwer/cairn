@@ -1,6 +1,7 @@
 package agents_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -104,7 +105,7 @@ func TestFoldNativeIDFollowsTheTool(t *testing.T) {
 	// claude continued the conversation under a new session id
 	got.TranscriptRef = "/t/abc-1.jsonl"
 	got = agents.Fold(got, agents.Event{TS: t0.Add(2 * time.Second), Kind: "working", NativeID: "abc-2"})
-	if got.NativeID != "abc-2" || got.TranscriptRef != "" {
+	if got.NativeID != "abc-2" || got.TranscriptRef != "" || !slices.Equal(got.PriorNativeIDs, []string{"abc-1"}) {
 		t.Fatalf("new session id not followed: %+v", got)
 	}
 	// a stale event of the old id does not take it back
