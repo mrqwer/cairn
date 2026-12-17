@@ -51,6 +51,9 @@ type Source interface {
 	// history (tool calls included) before byte offset `before` (0: the
 	// end), oldest first; Prev is the offset of the older page.
 	Chat(ctx context.Context, convID string, before int64, n int) (ChatJSON, error)
+	// Screen is the last lines of conversation convID's live pane
+	// (redacted); Live false when it has none.
+	Screen(ctx context.Context, convID string) (ScreenJSON, error)
 	// TranscriptStamp is the size and modification time of conversation
 	// convID's transcript as one string ("" without one): a preview
 	// rereads the transcript only when it changed.

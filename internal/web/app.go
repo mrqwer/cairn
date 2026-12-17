@@ -71,6 +71,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /ui/state", s.uiState)
 	mux.HandleFunc("GET /ui/tail", s.uiTail)
 	mux.HandleFunc("GET /ui/chat", s.uiChat)
+	mux.HandleFunc("GET /ui/screen", s.uiScreen)
 	mux.HandleFunc("GET /ui/jobs", s.uiJobs)
 	mux.HandleFunc("GET /ui/history", s.uiHistory)
 	mux.HandleFunc("GET /ui/accounts", s.uiAccounts)
@@ -82,6 +83,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /ui/prompt", s.uiPrompt)
 	mux.HandleFunc("POST /ui/answer", s.uiAnswer)
 	mux.HandleFunc("POST /ui/send", s.uiSend)
+	mux.HandleFunc("POST /ui/keys", s.uiKeys)
 	mux.HandleFunc("POST /ui/seen", s.uiSeen)
 }
 

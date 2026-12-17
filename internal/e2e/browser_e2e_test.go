@@ -594,11 +594,23 @@ Stop = "idle"
 		t.Fatalf("event: %v %s", err, out)
 	}
 	c.waitEval("the prompt once, from the transcript", `(() => { const us = [...document.querySelectorAll('.chat .msg.user')].filter((m) => m.textContent.includes('second line')); return us.length === 1 && !us[0].classList.contains('sending') && !document.querySelector('.chat .msg.user.sending') })() && document.querySelectorAll('.chat .msg.user').length === 2`)
+	// The Screen tab shows the pane's text; a key button presses the key in
+	// the pane (the terminal echoes it); the keys are 44 px targets.
+	c.eval(`document.querySelector('.ctabs a[data-t="screen"]').click(); "ok"`)
+	c.waitEval("the pane's text", `location.hash.endsWith('/screen') && document.querySelector('.scrtext').textContent.includes('first line')`)
+	if got := c.eval(`(() => { const bs = [...document.querySelectorAll('.krow .btn')]; return bs.length === 16 && bs.every((b) => { const r = b.getBoundingClientRect(); return r.height >= 44 && r.width >= 44 && !b.disabled }) && document.documentElement.scrollWidth <= innerWidth })()`); got != "true" {
+		t.Errorf("the key row: 16 enabled 44 px buttons, no sideways page scroll")
+	}
+	shot("screen-390x844")
+	c.eval(`document.querySelector('.krow [data-k="7"]').click(); "ok"`)
+	c.waitEval("the key in the pane text", `/first line[\s\S]*7/.test(document.querySelector('.scrtext').textContent)`)
+	c.eval(`document.querySelector('.ctabs a[data-t="chat"]').click(); "ok"`)
+	c.waitEval("the chat tab", `!!document.querySelector('.chat[data-tab="chat"] .composer') && getComputedStyle(document.querySelector('.chat .composer')).display !== 'none' && getComputedStyle(document.querySelector('.chat .scr')).display === 'none'`)
 	// Its pane gone, a send is refused: the text comes back, the reason
 	// shows and Send becomes Resume.
 	e.tmux("kill-pane", "-t", pane)
 	c.eval(`(() => { const ta = document.querySelector('.composer textarea'); ta.value = 'third'; document.querySelector('.composer .send').click(); return 'ok' })()`)
-	c.waitEval("the refusal", `document.querySelector('.composer .send').textContent.includes('Resume') && document.querySelector('.composer textarea').value === 'third' && document.querySelector('.cnote').textContent.length > 0`)
+	c.waitEval("the refusal", `document.querySelector('.composer .send').textContent.includes('Resume') && document.querySelector('.composer textarea').value === 'third' && document.querySelector('.composer .cnote').textContent.length > 0`)
 	size(1280, 800, false)
 	c.waitEval("the desktop chat", `getComputedStyle(document.querySelector('.mbar')).display === 'none' && !!document.querySelector('.chat .composer')`)
 	shot("chat-1280x800")

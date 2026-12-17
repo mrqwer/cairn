@@ -91,6 +91,17 @@ func (g Guard) lock(ctx context.Context) (func(), error) {
 	}
 }
 
+// Locked runs fn holding the conversation's answer lock, so that keys
+// sent from different callers to one pane do not interleave.
+func (g Guard) Locked(ctx context.Context, fn func() error) error {
+	release, err := g.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return fn()
+}
+
 // state is the guard's file: tokens answered (oldest first) and nonces
 // issued (nonce → screen token and time).
 type state struct {

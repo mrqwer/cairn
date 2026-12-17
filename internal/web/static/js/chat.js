@@ -9,6 +9,7 @@ import { answer } from './home.js';
 import { closeOverlay, dialog, overlay } from './palette.js';
 import { go } from './router.js';
 
+const KEYS = [['Enter', '⏎ Enter'], ['Escape', 'Esc'], ['Up', '↑'], ['Down', '↓'], ['Tab', 'Tab'], ['BTab', '⇧Tab'], ['C-c', '^C'], '1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const N = 50, GAP = 5 * 60e3;
 let C = null, back = '#/conversations/all', liveT = 0;
 const q = (id, before) => '/ui/chat?conv=' + encodeURIComponent(id) + '&n=' + N + (before ? '&before=' + before : '');
@@ -67,6 +68,11 @@ function open(id) {
   const c = C = { id, ta, st: { at: 0, open: [] }, pend: [], prev: 0, last: null, loaded: false, stick: true, busy: false, again: false,
     head: h('div', { class: 'chathead' }), older: h('div', { class: 'older' }), note: h('div', { class: 'cnote', role: 'status' }),
     btn: h('span', { class: 'sendslot' }), jump: h('button', { class: 'jump', type: 'button', hidden: true, 'aria-label': 'newest', onclick: () => bottom(true) }, icon('chevD')) };
+  c.tabs = h('nav', { class: 'ctabs', 'aria-label': 'view' }, ...[['chat', 'Chat', ''], ['screen', 'Screen', '/screen']].map(([t, l, p]) => h('a', { href: '#/c/' + id + p, 'data-t': t }, l)));
+  c.pre = h('pre', { class: 'scrtext', tabindex: '0', 'aria-label': 'pane', 'aria-live': 'off' }, '');
+  c.snote = h('div', { class: 'cnote snote', role: 'status' });
+  c.krow = h('div', { class: 'krow' }, ...KEYS.map((k) => { const [n, l] = Array.isArray(k) ? k : [k, k]; return h('button', { class: 'btn' + (n === 'C-c' ? ' danger' : ''), type: 'button', 'data-k': n, disabled: READONLY, onclick: () => press(n) }, l); }));
+  c.scr = h('div', { class: 'scr' }, c.pre, c.snote, c.krow);
   c.list = h('div', { class: 'msgs', role: 'log' }, c.older);
   c.list.addEventListener('scroll', () => {
     c.stick = c.list.scrollHeight - c.list.scrollTop - c.list.clientHeight < 48;
@@ -74,7 +80,7 @@ function open(id) {
     if (c.list.scrollTop < 400) older();
   }, { passive: true });
   new ResizeObserver(() => { if (c.stick) bottom(); }).observe(c.list);
-  c.el = h('div', { class: 'chat' }, c.list, c.jump, h('form', { class: 'composer', onsubmit: (e) => { e.preventDefault(); send(); } }, c.note, h('div', { class: 'crow' }, ta, c.btn)));
+  c.el = h('div', { class: 'chat', 'data-tab': 'chat' }, c.tabs, c.list, c.scr, c.jump, h('form', { class: 'composer', onsubmit: (e) => { e.preventDefault(); send(); } }, c.note, h('div', { class: 'crow' }, ta, c.btn)));
   setSend(false);
   refresh();
 }
@@ -190,6 +196,43 @@ function setSend(busy) {
     : h('button', { class: 'btn primary send', type: 'submit', disabled: busy || READONLY || !!c.perm, 'aria-label': 'Send' }, icon('send'), h('span', { class: 'sl' }, 'Send')));
 }
 
+// The Screen tab: the pane's last lines (GET /ui/screen, polled once a
+// second while this tab is showing) and a row of keys (POST /ui/keys).
+// The text goes in as a text node; nothing here is markup.
+async function screen() {
+  const c = C;
+  if (!c || c.sbusy) return;
+  c.sbusy = true;
+  try {
+    const d = await getJSON('/ui/screen?conv=' + encodeURIComponent(c.id));
+    if (C !== c) return;
+    const stick = c.pre.scrollHeight - c.pre.scrollTop - c.pre.clientHeight < 40;
+    c.pre.textContent = d.live ? d.text : 'no live pane';
+    if (stick) c.pre.scrollTop = c.pre.scrollHeight;
+    c.live = d.live;
+    c.krow.querySelectorAll('button').forEach((b) => { b.disabled = READONLY || !d.live; });
+    const v = convOf(c.id);
+    replace(c.snote, d.live ? null : h('span', { class: 'muted' }, 'the conversation has no live pane'), d.live || !v || READONLY ? null : h('button', { class: 'btn primary sm', type: 'button', onclick: () => act('agents.resume', { conv: c.id }, [v]) }, icon('play'), 'Resume'));
+  } catch (e) { if (C === c) replace(c.snote, h('span', { class: 'crit' }, e.message)); } finally { c.sbusy = false; }
+}
+async function press(key) {
+  const c = C;
+  if (READONLY || !c.live) return;
+  try {
+    const r = await fetch('/ui/keys', { method: 'POST', body: new URLSearchParams({ csrf: CSRF, conv: c.id, key }) });
+    const j = await r.json().catch(() => ({ error: r.statusText }));
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    S.seen.set(j.id, j.done);
+    jobsSoon();
+    whenDone(j, (job) => {
+      if (job.code !== 0) replace(c.snote, h('span', { class: 'crit' }, 'not sent: ' + ((job.lines || []).filter((l) => l.trim()).pop() || 'exit ' + job.code).replace(/^cairn: /, '').slice(0, 200)));
+      else if (c.snote.firstChild) replace(c.snote, null);
+      screen();
+    });
+  } catch (e) { replace(c.snote, h('span', { class: 'crit' }, e.message)); }
+}
+setInterval(() => { if (C && S.route.view === 'chat' && S.route.tab === 'screen' && document.visibilityState === 'visible') screen(); }, 1000);
+
 // drawHead: back, the title, project · tool@account, the state, ⋯.
 function drawHead() {
   const c = C, v = convOf(c.id), d = c.meta || {};
@@ -206,6 +249,9 @@ function drawHead() {
     setSend(false);
   }
   if (READONLY) note('read-only server: sending is off');
+  const tab = S.route.tab === 'screen' ? 'screen' : 'chat';
+  if (c.el.dataset.tab !== tab) { c.el.dataset.tab = tab; if (tab === 'screen') screen(); else requestAnimationFrame(() => bottom()); }
+  c.tabs.querySelectorAll('a').forEach((a) => a.toggleAttribute('aria-current', a.dataset.t === tab));
 }
 // sheet: the conversation's actions, as a sheet on a phone.
 function sheet(v) {

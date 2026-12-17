@@ -43,7 +43,8 @@ type Fake struct {
 	TailErr     error
 	Chats       map[string]view.ChatJSON // Chat per conversation (any page)
 	ChatErr     error
-	Changed     map[string][]string // task id → changed files
+	Screens     map[string]view.ScreenJSON // Screen per conversation (none: no live pane)
+	Changed     map[string][]string        // task id → changed files
 	ChangedErr  error
 	Root        string // knowledge root
 	RootErr     error
@@ -196,6 +197,13 @@ func (f *Fake) Chat(ctx context.Context, id string, _ int64, _ int) (view.ChatJS
 		return view.ChatJSON{}, err
 	}
 	return f.Chats[id], f.ChatErr
+}
+
+func (f *Fake) Screen(ctx context.Context, id string) (view.ScreenJSON, error) {
+	if err := f.enter(ctx, "Screen"); err != nil {
+		return view.ScreenJSON{}, err
+	}
+	return f.Screens[id], f.ChatErr
 }
 
 // MarkSeen counts the read mark; Seen records the ids marked.
