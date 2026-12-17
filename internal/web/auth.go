@@ -23,8 +23,12 @@ const csrfField = "csrf"
 
 // unauthorizedPage is the whole answer to a request without the token: it
 // says where the token is and nothing else.
-const unauthorizedPage = "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>cairn web</title></head>" +
-	"<body><p>" + view.WebOpenURL + "</p></body></html>\n"
+const unauthorizedPage = "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">" +
+	"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>cairn web</title></head>" +
+	"<body><p>" + view.WebOpenURL + "</p>" +
+	"<form method=\"post\" action=\"/pair\"><p><label>Pairing code (cairn web pair) " +
+	"<input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" pattern=\"[0-9 ]*\" maxlength=\"7\" autofocus></label> " +
+	"<button>Sign in</button></p></form></body></html>\n"
 
 // CSRF is the form token of a launch: hex HMAC-SHA256(token, "csrf").
 func CSRF(token string) string {
@@ -77,6 +81,10 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 // has no fix (__Host- needs Secure); spec §10 lists it.
 func (s *Server) checkToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/pair" {
+			s.pair(w, r)
+			return
+		}
 		q, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {
 			unauthorized(w)

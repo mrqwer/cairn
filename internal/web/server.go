@@ -100,6 +100,8 @@ type Server struct {
 	slots       chan struct{}   // the concurrency cap
 	bodyTimeout time.Duration   // how long a request body may take to arrive
 
+	pairMu sync.Mutex // serializes reads and rewrites of the pair file
+
 	mu    sync.Mutex
 	codes map[string]time.Time // unused launch codes → expiry
 	// What the Now line keeps from screens loaded through this server:

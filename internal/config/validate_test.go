@@ -227,7 +227,7 @@ func TestTargetNormalized(t *testing.T) {
 func TestValidateWebOrigin(t *testing.T) {
 	for origin, bad := range map[string]bool{
 		"": false, "https://a.b.ts.net": false, "https://a.b.ts.net:8443": false,
-		"http://x": true, "https://x/path": true, "https://x?q": true, "ftp://x": true, "https://x/": true,
+		"http://x": true, "https://x/path": true, "https://x?q": true, "ftp://x": true, "https://x/": true, "https://Box.ts.net": true,
 	} {
 		c := &config.Config{}
 		c.UI.Web.Origin = origin

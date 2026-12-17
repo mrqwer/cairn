@@ -64,8 +64,8 @@ func (c *Config) Validate() []FieldError {
 	}
 	if o := c.UI.Web.Origin; o != "" {
 		if u, err := url.Parse(o); err != nil || u.Scheme != "https" || u.Host == "" ||
-			u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.User != nil {
-			errs = append(errs, FieldError{"ui.web.origin", fmt.Sprintf("%q must be https://host[:port] with no path or query", o)})
+			o != strings.ToLower(o) || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.User != nil {
+			errs = append(errs, FieldError{"ui.web.origin", fmt.Sprintf("%q must be https://host[:port] with no path or query, all lowercase", o)})
 		}
 	}
 	return errs

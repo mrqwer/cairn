@@ -270,10 +270,10 @@ func TestNoTokenIs401Everywhere(t *testing.T) {
 			}
 		}
 	}
-	// The page says where the token is, and nothing else: no link, no
-	// script, no form, no token.
+	// The page says where the token is and offers the pairing-code form,
+	// nothing else: no link, no script, no token.
 	if !strings.Contains(unauthorizedPage, view.WebOpenURL) || strings.Contains(unauthorizedPage, "<script") ||
-		strings.Contains(unauthorizedPage, "<a ") || strings.Contains(unauthorizedPage, "<form") || strings.Contains(unauthorizedPage, l.s.token) {
+		strings.Contains(unauthorizedPage, "<a ") || strings.Contains(unauthorizedPage, l.s.token) {
 		t.Fatalf("401 page: %s", unauthorizedPage)
 	}
 	// Credentials that are not the token.
