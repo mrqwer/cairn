@@ -109,8 +109,8 @@ func (o *applyOpts) flags(cmd *cobra.Command, apply bool) {
 }
 
 // absTarget is p as the absolute path a plan names ("~/" expanded). Plans
-// name targets below resolved tool bases, so the existing part of p is
-// resolved too: ~/.claude may be a link into a dotfiles repository, and
+// name targets below resolved tool bases, so the existing directories of p
+// are resolved too: ~/.claude may be a link into a dotfiles repository, and
 // macOS reaches /tmp and /var through /private.
 func absTarget(he *hubEnv, p string) string {
 	if rest, ok := strings.CutPrefix(p, "~/"); ok {
@@ -119,7 +119,10 @@ func absTarget(he *hubEnv, p string) string {
 	if abs, err := filepath.Abs(p); err == nil {
 		p = abs
 	}
-	return resolveExisting(filepath.Clean(p))
+	// Only the directories are resolved: a target that is itself a link (a
+	// stowed CLAUDE.md) keeps the name the plan gives it.
+	p = filepath.Clean(p)
+	return filepath.Join(resolveExisting(filepath.Dir(p)), filepath.Base(p))
 }
 
 // resolveExisting is p with symlinks resolved in its longest existing
