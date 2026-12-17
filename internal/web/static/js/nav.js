@@ -27,3 +27,23 @@ export const goEntries = (jumps) => jumps.map((j) => ({ key: 'g ' + j.key, label
 // chatRoute is the conversation screen's route: #/c/<id> (the chat) and
 // #/c/<id>/screen (its pane).
 export const chatRoute = (p) => p[0] === 'c' && !!p[1] && { view: 'chat', id: p[1], tab: p[2] === 'screen' ? 'screen' : 'chat' };
+
+// changesRoute is the changes screen's route: #/changes (a project to
+// pick), #/changes/<project> (its files), #/changes/<project>/<n> (the
+// n-th file's diff).
+export const changesRoute = (p) => p[0] === 'changes' && { view: 'changes', id: p[1] || '', tab: p[2] || '' };
+// diffLines are a unified diff's lines, each with its kind (hunk, ctx,
+// add, del, note) and its line number: in the new file, in the old for a
+// removed line, 0 for a hunk header or a note.
+export function diffLines(d) {
+  let o = 0, n = 0;
+  const out = [];
+  for (const text of d.split('\n')) {
+    const c = text[0], m = text.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/);
+    if (m) { o = +m[1]; n = +m[2]; out.push({ kind: 'hunk', n: 0, text }); } else if (c === '+') out.push({ kind: 'add', n: n++, text });
+    else if (c === '-') out.push({ kind: 'del', n: o++, text });
+    else if (c === ' ') out.push({ kind: 'ctx', n: (o++, n++), text });
+    else if (text) out.push({ kind: 'note', n: 0, text });
+  }
+  return out;
+}

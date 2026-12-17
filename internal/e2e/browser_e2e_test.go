@@ -606,6 +606,40 @@ Stop = "idle"
 	c.waitEval("the key in the pane text", `/first line[\s\S]*7/.test(document.querySelector('.scrtext').textContent)`)
 	c.eval(`document.querySelector('.ctabs a[data-t="chat"]').click(); "ok"`)
 	c.waitEval("the chat tab", `!!document.querySelector('.chat[data-tab="chat"] .composer') && getComputedStyle(document.querySelector('.chat .composer')).display !== 'none' && getComputedStyle(document.querySelector('.chat .scr')).display === 'none'`)
+	// Changes: the project's root is a git work tree with a modified and
+	// an untracked file. The bar's Changes opens its list, a file its
+	// diff (wrapped, no sideways scroll), and Reply on a line opens this
+	// chat, the only live one of the project, with the line quoted.
+	gitc := func(args ...string) {
+		if out, err := e.cmd("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-C", e.root}, args...)...); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	writeShotFile(t, filepath.Join(e.root, "main.go"), "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hi\")\n}\n")
+	gitc("init", "-q", "-b", "main")
+	gitc("add", "main.go")
+	gitc("commit", "-q", "-m", "init")
+	writeShotFile(t, filepath.Join(e.root, "main.go"), "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hello from the phone, a line long enough that it has to wrap on a narrow screen\")\n\tfmt.Println(\"bye\")\n}\n")
+	writeShotFile(t, filepath.Join(e.root, "NOTES.md"), "# notes\n\n- review the diff on the phone\n")
+	c.eval(`location.hash = '#/project/demo'; "ok"`)
+	c.waitEval("the project", `location.hash === '#/project/demo' && document.querySelector('.mbar a[href="#/changes/demo"]') !== null`)
+	c.eval(`document.querySelector('.mbar a[href="#/changes/demo"]').click(); "ok"`)
+	c.waitEval("the changed files", `location.hash === '#/changes/demo' && [...document.querySelectorAll('.chg .cf')].map((r) => r.textContent).join('|').includes('main.go')`)
+	if got := c.eval(`(() => { const rs = [...document.querySelectorAll('.chg .cf')]; return rs.length === 2 && rs.every((r) => r.getBoundingClientRect().height >= 44) && document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.mbar .mi').length === 4 })()`); got != "true" {
+		t.Errorf("the changes list: two 44 px rows, four bar items, no sideways scroll")
+	}
+	shot("changes-390x844")
+	c.eval(`[...document.querySelectorAll('.chg .cf')].find((r) => r.textContent.includes('main.go')).click(); "ok"`)
+	c.waitEval("the diff", `!!document.querySelector('.dls .dl.add')`)
+	if got := c.eval(`(() => { const d = document.querySelector('.dls'); return d.scrollWidth <= d.clientWidth && document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.dl.add')].some((l) => l.getBoundingClientRect().height > 30) })()`); got != "true" {
+		t.Errorf("the diff does not wrap at 390 px")
+	}
+	c.eval(`document.querySelector('.dl.add').click(); "ok"`)
+	c.waitEval("Reply", `(document.querySelector('.creply .btn') || {}).textContent === 'Reply about main.go:6'`)
+	shot("changes-diff-390x844")
+	c.eval(`document.querySelector('.creply .btn').click(); "ok"`)
+	c.waitEval("the quoted line in the composer", `location.hash === '#/c/' + `+jsString(id)+` && document.querySelector('.composer textarea').value.startsWith('main.go:6\n> +\tfmt.Println("hello from the phone')`)
+	c.eval(`document.querySelector('.composer textarea').value = ''; "ok"`)
 	// Its pane gone, a send is refused: the text comes back, the reason
 	// shows and Send becomes Resume.
 	e.tmux("kill-pane", "-t", pane)

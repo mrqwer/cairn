@@ -11,3 +11,4 @@ export { default as accounts } from './accounts.js';
 export { default as history } from './history.js';
 export { default as harness } from './harness.js';
 export { default as chat } from './chat.js';
+export { default as changes } from './changes.js';

@@ -695,6 +695,25 @@ div.mrow{grid-template-columns:20px minmax(0,1fr) auto 40px}
 .krow{flex:none;display:flex;gap:var(--s2);overflow-x:auto;padding-bottom:var(--s1);-webkit-overflow-scrolling:touch}
 .krow .btn{flex:none;min-width:44px;height:44px;justify-content:center}
 
+/* ---------- changes (#/changes/<project>) ---------- */
+.chg{max-width:920px;margin:0 auto;padding:var(--s2) var(--px) var(--s4)}
+.cf{display:flex;align-items:center;gap:var(--s2);min-height:48px;padding:6px var(--s2);border-bottom:1px solid var(--line2);color:var(--fg);text-decoration:none}
+.cf:hover{background:var(--hover)}
+.cf .cp{flex:1;min-width:0;overflow-wrap:anywhere}
+.cn{flex:none;display:flex;gap:6px;font-size:var(--fs-mono-sm)}
+.cs{flex:none;width:22px;height:22px;display:grid;place-items:center;border-radius:var(--r-sm);font:600 12px var(--mono);background:var(--panel2);color:var(--muted)}
+.cs.sA,.cs.sN{color:var(--ok);background:var(--ok-soft)}.cs.sD{color:var(--crit);background:var(--crit-soft)}.cs.sM,.cs.sU{color:var(--warn);background:var(--warn-soft)}
+.ctree{display:flex;align-items:center;gap:var(--s2);margin:var(--s3) 0 var(--s1);font-size:var(--fs-label);min-width:0}
+.ctree .mono{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dls{font:var(--fs-mono-sm)/1.5 var(--mono);tab-size:4;background:var(--term);border:1px solid var(--line2);border-radius:var(--r);overflow:hidden}
+.dl{position:relative;min-height:1.5em;padding:1px 8px 1px calc(4ch + 14px);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fg)}
+.dl::before{content:attr(data-n);position:absolute;left:0;width:4ch;padding:1px 6px;text-align:right;color:var(--faint);user-select:none}
+.dl.add{background:var(--ok-soft)}.dl.del{background:var(--crit-soft)}.dl.hunk{color:var(--accent);background:var(--panel2)}.dl.note{color:var(--faint)}
+.dl.on{outline:2px solid var(--accent);outline-offset:-2px}
+.creply{position:sticky;bottom:0;padding:var(--s2) 0;background:var(--bg)}
+.creply:empty{display:none}
+.creply .btn{width:100%;height:44px;justify-content:center}
+
 /* ---------- shorter and narrower windows ---------- */
 @media (max-height:820px){
   .empty{padding:32px var(--s5)}

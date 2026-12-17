@@ -197,10 +197,13 @@ const MBAR = h('nav', { class: 'mbar', 'aria-label': 'sections' });
 document.body.append(MBAR);
 export function renderBar() {
   const v = (location.hash.match(/^#\/([a-z]*)/) || ['', ''])[1], n = needsOf().length;
-  if (MBAR.dataset.sig === v + n) return;
-  MBAR.dataset.sig = v + n;
+  // Changes: of the project shown (or the last one), else pick one.
+  const cv = S.route.view === 'chat' && convOf(S.route.id), pid = (cv && cv.project) || S.lastProject || '';
+  if (MBAR.dataset.sig === v + n + pid) return;
+  MBAR.dataset.sig = v + n + pid;
   const it = (hash, ic, label, on, badge) => h('a', { class: 'mi' + (on ? ' on' : ''), href: hash, 'aria-current': on ? 'page' : null }, icon(ic), h('span', {}, label), badge ? count(badge, 'warn') : null);
   replace(MBAR, it('#/', 'home', 'Home', v === '', n), it('#/conversations/all', 'chat', 'Conversations', v === 'conversations' || v === 'c'),
+    it('#/changes' + (pid ? '/' + encodeURIComponent(pid) : ''), 'branch', 'Changes', v === 'changes'),
     h('button', { class: 'mi', type: 'button', onclick: palette }, icon('cmd'), h('span', {}, 'More')));
 }
 addEventListener('hashchange', renderBar);

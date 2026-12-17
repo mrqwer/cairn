@@ -290,6 +290,9 @@ export default {
   panel: () => true,
   panelBody: () => {
     if (!C || C.id !== S.route.id) open(S.route.id);
+    // #/c/<id>?quote=<text> (Reply about this, changes.js) prefills the composer once.
+    const qt = S.route.qs && S.route.qs.get('quote');
+    if (qt && C.quoted !== qt && !READONLY) { C.quoted = qt; C.ta.value = (C.ta.value ? C.ta.value + '\n' : '') + qt; history.replaceState(null, '', '#/c/' + encodeURIComponent(C.id)); requestAnimationFrame(() => { grow(); C.ta.focus(); }); } else if (!qt) C.quoted = '';
     if (!C.el.isConnected) requestAnimationFrame(() => { if (C.stick) bottom(); refresh(); });
     drawHead();
     return C.el;

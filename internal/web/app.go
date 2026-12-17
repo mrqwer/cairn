@@ -72,6 +72,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /ui/tail", s.uiTail)
 	mux.HandleFunc("GET /ui/chat", s.uiChat)
 	mux.HandleFunc("GET /ui/screen", s.uiScreen)
+	mux.HandleFunc("GET /ui/changes", s.uiChanges)
 	mux.HandleFunc("GET /ui/jobs", s.uiJobs)
 	mux.HandleFunc("GET /ui/history", s.uiHistory)
 	mux.HandleFunc("GET /ui/accounts", s.uiAccounts)
@@ -361,6 +362,33 @@ func (s *Server) uiChat(w http.ResponseWriter, r *http.Request) {
 	}
 	if c.Msgs == nil {
 		c.Msgs = []view.ChatMsg{}
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+// uiChanges answers GET /ui/changes?project=<id>: the files the project's
+// work trees changed and their diffs (read-only git, capped, redacted).
+func (s *Server) uiChanges(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("project")
+	if err := view.CheckID(id); err != nil {
+		jsonError(w, http.StatusBadRequest, "parameter project: want a project id", view.WebAPIFix)
+		return
+	}
+	c, err := s.d.Source.Changes(r.Context(), id)
+	if r.Context().Err() != nil {
+		return
+	}
+	if err != nil {
+		jsonError(w, http.StatusNotFound, view.Safe(err.Error()), view.WebAPIFix)
+		return
+	}
+	if c.Trees == nil {
+		c.Trees = []view.ChangedTree{}
+	}
+	for i := range c.Trees {
+		if c.Trees[i].Files == nil {
+			c.Trees[i].Files = []view.ChangedFile{}
+		}
 	}
 	writeJSON(w, http.StatusOK, c)
 }

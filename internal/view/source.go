@@ -54,6 +54,10 @@ type Source interface {
 	// Screen is the last lines of conversation convID's live pane
 	// (redacted); Live false when it has none.
 	Screen(ctx context.Context, convID string) (ScreenJSON, error)
+	// Changes are the files project projectID's work trees changed
+	// against HEAD with their diffs (read-only, hardened git; capped,
+	// safe and redacted).
+	Changes(ctx context.Context, projectID string) (ChangesJSON, error)
 	// TranscriptStamp is the size and modification time of conversation
 	// convID's transcript as one string ("" without one): a preview
 	// rereads the transcript only when it changed.
@@ -158,7 +162,8 @@ func CheckID(id string) error {
 const maxProjectFile = 1 << 20
 
 // NewSource is the real Source over e. Reads never start a tool: only
-// Usage (ccusage), Doctor (the probes) and ChangedFiles (read-only git) do,
+// Usage (ccusage), Doctor (the probes), ChangedFiles and Changes
+// (read-only git) do,
 // and only when called.
 func NewSource(e Env) Source { return realSource{e: e} }
 
