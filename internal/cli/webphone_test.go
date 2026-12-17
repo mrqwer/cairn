@@ -63,6 +63,10 @@ func TestWebPhoneSetsUp(t *testing.T) {
 	if !strings.Contains(out, "https://box.tail1.ts.net") || !regexp.MustCompile(`pairing code: \d{3} \d{3}`).MatchString(out) {
 		t.Errorf("out %q", out)
 	}
+	tok := filepath.Join(webDirs(t).State, "web", "token")
+	if fi, err := os.Stat(tok); err != nil || fi.Mode().Perm() != 0o600 || !strings.Contains(out, "--keep-token") {
+		t.Errorf("token %v %v; out %q", fi, err, out)
+	}
 	if !strings.Contains(out, "cairn agent watch") {
 		t.Errorf("no watch note: %q", out)
 	}

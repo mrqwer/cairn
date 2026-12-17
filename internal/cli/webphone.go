@@ -85,6 +85,9 @@ func webPhoneOn(cmd *cobra.Command, yes bool) error {
 	if err != nil {
 		return err
 	}
+	if _, err := keptToken(dirs); err != nil {
+		return err
+	}
 	var st struct {
 		BackendState string
 		Self         struct{ DNSName string }
@@ -124,6 +127,7 @@ func webPhoneOn(cmd *cobra.Command, yes bool) error {
 	if err := writeSetting(cmd, "ui.web.origin", origin, false, nil, false); err != nil {
 		return err
 	}
+	_, _ = fmt.Fprintln(out, "the web server must run with --keep-token (cairn web service does) so the phone stays signed in across restarts")
 	if watchRunning(dirs.State) {
 		_, _ = fmt.Fprintln(out, "cairn agent watch: running (phone notifications work)")
 	} else {
