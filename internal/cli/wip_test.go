@@ -23,6 +23,13 @@ func wipEnv(t *testing.T) string {
 	dir := hostTestEnv(t)
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// No background maintenance: its objects/maintenance.lock comes and
+	// goes while a test compares the tree (seen on macOS runners).
+	t.Setenv("GIT_CONFIG_COUNT", "2")
+	t.Setenv("GIT_CONFIG_KEY_0", "maintenance.auto")
+	t.Setenv("GIT_CONFIG_VALUE_0", "false")
+	t.Setenv("GIT_CONFIG_KEY_1", "gc.auto")
+	t.Setenv("GIT_CONFIG_VALUE_1", "0")
 	root := filepath.Join(dir, "code")
 	repo := filepath.Join(root, "r")
 	must := func(err error) {

@@ -219,15 +219,17 @@ func startChromium(t *testing.T) string {
 		<-done
 		time.Sleep(100 * time.Millisecond) // the group's other processes exit
 	})
+	// A chromium that never opens its DevTools port did not start here
+	// (a confined or sandbox-less runner): that says nothing about cairn.
 	var port string
-	waitFor(t, "chromium's DevTools port", func() bool {
-		b, err := os.ReadFile(filepath.Join(prof, "DevToolsActivePort"))
-		if err != nil {
-			return false
+	for deadline := time.Now().Add(15 * time.Second); port == ""; time.Sleep(50 * time.Millisecond) {
+		if b, err := os.ReadFile(filepath.Join(prof, "DevToolsActivePort")); err == nil {
+			port = strings.SplitN(string(b), "\n", 2)[0]
 		}
-		port = strings.SplitN(string(b), "\n", 2)[0]
-		return port != ""
-	})
+		if port == "" && time.Now().After(deadline) {
+			t.Skipf("chromium (%s) did not open its DevTools port in 15 s; stderr: %q", bin, stderr.String())
+		}
+	}
 	var targets []struct {
 		Type string `json:"type"`
 		WS   string `json:"webSocketDebuggerUrl"`
