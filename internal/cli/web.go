@@ -82,7 +82,7 @@ func newWebCmd() *cobra.Command {
 	f.BoolVar(&o.InsecureRemote, "insecure-remote", false, "allow --listen beyond loopback: read-only, no TLS")
 	f.BoolVar(&urlOut, "url", false, "print the running server's URL and exit")
 	f.BoolVar(&keepToken, "keep-token", false, "keep the token across restarts (in <state>/web/token): the service's open pages stay signed in")
-	cmd.AddCommand(newWebServiceCmd(), newWebPairCmd())
+	cmd.AddCommand(newWebServiceCmd(), newWebPairCmd(), newWebPhoneCmd())
 	return cmd
 }
 

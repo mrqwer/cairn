@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -26,19 +27,23 @@ func newWebPairCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			code, err := web.NewPairCode()
-			if err != nil {
-				return err
-			}
-			if err := web.WritePair(dirs, code, time.Now()); err != nil {
-				return err
-			}
-			out := cmd.OutOrStdout()
-			_, _ = fmt.Fprintf(out, "pairing code: %s %s (%d minutes)\n", code[:3], code[3:], int(web.PairTTL/time.Minute))
-			if origin != "" {
-				_, _ = fmt.Fprintf(out, "open %s and enter it\n", origin)
-			}
-			return nil
+			return printPair(cmd.OutOrStdout(), dirs, origin)
 		},
 	}
+}
+
+// printPair makes a pairing code and prints it with the URL to open.
+func printPair(out io.Writer, dirs xdg.Dirs, origin string) error {
+	code, err := web.NewPairCode()
+	if err != nil {
+		return err
+	}
+	if err := web.WritePair(dirs, code, time.Now()); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(out, "pairing code: %s %s (%d minutes)\n", code[:3], code[3:], int(web.PairTTL/time.Minute))
+	if origin != "" {
+		_, _ = fmt.Fprintf(out, "open %s and enter it\n", origin)
+	}
+	return nil
 }
