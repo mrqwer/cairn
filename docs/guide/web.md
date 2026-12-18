@@ -131,6 +131,19 @@ Ctrl/Cmd-Enter sends. It is refused, with the reason, when the conversation has 
 becomes **Resume**) or shows a permission prompt (answer it first). ⋯ holds the conversation's
 actions: resume, another account, rename, mark, move, archive.
 
+The chat's **Screen** tab shows the last 60 lines of the live pane (`GET /ui/screen`, refreshed
+about once a second) with a row of keys: 1-9, Enter, Escape, Up, Down, Tab, Shift-Tab and Ctrl-C
+(`cairn agent keys <id> <key>`, `POST /ui/keys`), for a menu the chat cannot answer. A key outside
+that list is refused before tmux runs.
+
+**Changes** (`#/changes/<project>`) lists what the project's work trees changed (status, then each
+file's diff, `GET /ui/changes`); **Reply about this** on a diff line sends it to a conversation as
+a prompt.
+
+The page installs as an app ("Add to Home Screen"): a manifest, icons and a service worker that
+caches nothing (every request goes to the network), and it reopens the last screen. A push from
+`notify.url` opens the conversation's chat (`#/c/<id>`).
+
 To reach it from a phone, use Tailscale: `cairn web phone` sets it up and prints a pairing code
 (see the [phone guide](phone.md)). The SSH-tunnel way still works: run cairn web on a fixed port
 (`cairn web --port 7777 --no-open`, or `ui.web.port = 7777` / `cairn web service`), forward local
@@ -199,6 +212,17 @@ same-origin fetch and the CSRF field, and run only what the preview showed (an a
 runs only the command the CLI printed for that prompt, once). `--read-only` refuses every action,
 answers and read marks included. Output passes the same redaction as the terminal UI. See the web section of the
 [UI guide](ui.md) for the rest.
+
+With `ui.web.origin` (one `https://` origin, set by `cairn web phone`) that origin is admitted for
+Host and Origin besides loopback, and the cookie is `Secure`; empty (the default) changes nothing.
+A phone signs in with `cairn web pair`'s code: 6 digits, one use, 5 minutes, 5 tries, `POST /pair`;
+a code whose try count cannot be saved fails closed. Sending a prompt (`POST /ui/send`, at most
+32 KiB) and keys (`POST /ui/keys`) are writes like the others: cookie, Host, Origin,
+Sec-Fetch-Site and CSRF checks, `--read-only` refuses them, and they run fixed commands
+(`cairn agent send --stdin`, `cairn agent keys`), never a shell. Only `/sw.js`,
+`/manifest.webmanifest` and `/static/icon-*` answer without the cookie (the browser fetches them
+unauthenticated); nothing in them is private. Changes reads git with no external diff, textconv,
+fsmonitor or filter driver, a 15 s limit for the whole read and at most 8 work trees.
 
 If the app cannot start (a module failed to load, for example during an upgrade), the page says
 "cairn did not load" after 4 seconds, with a reload link and a link to the classic pages.

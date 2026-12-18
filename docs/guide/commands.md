@@ -143,6 +143,12 @@ nothing typed. `cairn agent send <id> --stdin` reads a multi-line text (at most 
 and tabs, no other control characters) from stdin and pastes it as one bracketed paste, then
 Enter, under the same checks. History records the text's length, not its text.
 
+## `cairn agent keys`
+
+`cairn agent keys <id> <key>` presses one key in a conversation's live pane: 1-9, Enter, Escape,
+Up, Down, Tab, BTab or C-c. Any other key is refused before tmux runs. It takes the same lock as
+approve, so it cannot land on a prompt that changed.
+
 ## `cairn agent rm`
 
 Removes the conversation from cairn's lists and closes its pane; only cairn's record changes (kept as
@@ -742,6 +748,10 @@ without one (approval is never given by a script), and prints each approval it g
 Serves the dashboard on 127.0.0.1 until Ctrl-C and prints its URL with a per-launch token.
 A second cairn web prints the running server's URL instead. --listen beyond loopback needs
 --insecure-remote and is always read-only: there is no TLS.
+
+`cairn web pair` prints a one-time pairing code (6 digits, 5 minutes, 5 tries) that signs a phone in.
+`cairn web phone [--yes] [--off]` runs `tailscale serve`, sets `ui.web.origin`, keeps the login
+token and prints the address and a code; `--off` undoes it. See [phone.md](phone.md).
 
 ## `cairn task review`
 
