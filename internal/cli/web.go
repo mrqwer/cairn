@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -191,7 +192,16 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 			_, _ = fmt.Fprintf(errOut, "cannot open a browser (%v); open the URL above\n", err)
 		}
 	}
-	go usageLoop(ctx, trigger)
+	// The refresher writes the usage cache and the change bus: it ends
+	// with the server, and the command returns only once it has (a
+	// refresh still running would write after cairn web is gone).
+	lctx, stop := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() { usageLoop(lctx, trigger) })
+	defer func() {
+		stop()
+		wg.Wait()
+	}()
 	s.MaybeImport()
 	return s.Serve(ctx, ln)
 }
