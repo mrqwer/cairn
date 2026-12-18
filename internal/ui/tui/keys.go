@@ -130,11 +130,9 @@ func (m *Model) runeKey(r rune) Effect {
 		m.mode, m.input, m.htop = modeHelp, "", 0
 	case 'L':
 		m.logOn = !m.logOn
-	case 'N':
-		return m.openNote()
 	case 'T':
 		return m.boardAdd()
-	case 'E':
+	case 'E', 'N':
 		return m.boardNotes()
 	case 'e', 'r', 'a', 'd', 'X', 'D', 's', 'w', 'W':
 		return m.action(string(r))
@@ -783,21 +781,6 @@ func (m *Model) confirmObject(a view.Action) string {
 		return m.selObject()
 	}
 	return ""
-}
-
-// openNote is N: the selected project's DevLog note in the editor.
-func (m *Model) openNote() Effect {
-	hp, ok := m.selProject()
-	switch {
-	case !ok:
-		m.footer, m.warn = view.NoProject, true
-	case hp.Note == nil:
-		m.footer, m.warn = view.NoNote, true
-	default:
-		m.note("$ " + ui.SafeLine(view.QuoteArgv(append(editorWords(), hp.Note.Path))))
-		return Effect{Edit: hp.Note.Path}
-	}
-	return Effect{}
 }
 
 // show puts cmd in the footer and the log as the command a key shows.

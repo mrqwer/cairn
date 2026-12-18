@@ -10,7 +10,7 @@ export const HINT = {
   'ws.open': 'запускает проект и переключает tmux · start the project, switch tmux to it',
   'agents.resume': 'продолжает разговор в его окне · resume the conversation in its window',
   'agents.new': 'новый разговор в проекте · new conversation in the project',
-  'note.open': 'открывает заметку DevLog · open the DevLog note',
+  'note.open': 'открывает заметки проекта · edit the project notes',
   'agents.name': 'переименовывает разговор · rename the conversation',
   'agents.move': 'переносит в проект · put in a project',
   'agents.mark.important': 'помечает важным · mark important',
@@ -46,7 +46,7 @@ export function hintOf(cmd) {
   w = w.map((x) => x.replace(/^--/, ''));
   const noun = { agent: 'agents', agents: 'agents', account: 'accounts', accounts: 'accounts' }[w[0]];
   let id;
-  if (w.includes('note') && w[0] === 'open') id = 'note.open';
+  if (w[0] === 'note' || (w.includes('note') && w[0] === 'open')) id = 'note.open';
   else if (w[0] === 'project' && w[1] === 'edit') id = 'ws.edit';
   else if (w[0] === 'project' && w[1] === 'window') id = 'project.window.' + w[2];
   else if (w[0] === 'project') id = 'project.' + w[1];

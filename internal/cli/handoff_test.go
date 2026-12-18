@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -56,45 +57,47 @@ func TestOpenWithoutTerminalSwitchesTheLastClient(t *testing.T) {
 	}
 }
 
-// TestOpenNote: cairn open <p> --note opens the registry's note (the
-// config key wins) in the editor here on a terminal, in a tmux popup
-// inside tmux, in a new window of the owner's client without either, and
-// prints the path with no client; no note is exit 1 naming the fix.
+// TestOpenNote: cairn open <p> --note edits the project's board notes
+// (cairn note <p>): here on a terminal, and in a tmux popup running
+// cairn note inside tmux without one (a key binding's run-shell).
 func TestOpenNote(t *testing.T) {
-	dir, _ := wsTestEnv(t)
+	_, _ = wsTestEnv(t)
 	t.Setenv("EDITOR", "nvim")
 	t.Setenv("VISUAL", "")
+	t.Setenv("TMUX", "")
 	mustRun(t, "", "project", "add", "demo", "--root", t.TempDir(), "--template", "shell")
-	mustRun(t, "", "project", "add", "other", "--root", t.TempDir(), "--template", "shell")
-	note := filepath.Join(dir, "DevLog", "25_Projects", "Demo Note.md")
-	writeFile(t, filepath.Join(dir, "DevLog", "99_System", "system", "project_registry.json"),
-		`{"projects":[{"id":"x","tmux_session":"demo","devlog_note":"~/DevLog/25_Projects/Demo Note.md"}]}`)
 	var ran [][]string
-	runEditor = func(argv []string) error { ran = append(ran, argv); return nil }
+	runEditor = func(argv []string) error {
+		ran = append(ran, argv)
+		if argv[0] == "nvim" {
+			return os.WriteFile(argv[len(argv)-1], []byte("edited\n"), 0o600)
+		}
+		return nil
+	}
 
 	setAttachTTY(t, true)
-	mustRun(t, "", "open", "demo", "--note")
+	if out := mustRun(t, "", "open", "demo", "--note"); !strings.Contains(out, "saved the notes of demo") {
+		t.Fatalf("terminal: %v\n%s", ran, out)
+	}
+	if out := mustRun(t, "", "note", "demo", "--print"); out != "edited\n" {
+		t.Fatalf("notes: %q", out)
+	}
+
+	self := filepath.Join(t.TempDir(), "cairn")
+	writeFile(t, self, "x")
+	oldExe := exePath
+	t.Cleanup(func() { exePath = oldExe })
+	exePath = func() (string, error) { return self, nil }
+	setAttachTTY(t, false)
 	t.Setenv("TMUX", "/tmp/tmux-1/default,1,0")
+	ran = nil
 	mustRun(t, "", "open", "demo", "--note")
-	t.Setenv("TMUX", "")
-	want := [][]string{{"nvim", note}, {"tmux", "display-popup", "-E", "-w", "90%", "-h", "85%", "nvim '" + note + "'"}}
+	want := [][]string{{"tmux", "display-popup", "-E", "-w", "90%", "-h", "85%", self + " note demo"}}
 	if fmt.Sprint(ran) != fmt.Sprint(want) {
 		t.Fatalf("ran %q\nwant %q", ran, want)
 	}
-
-	setAttachTTY(t, false)
-	h := setHandoff(t, "/dev/pts/3")
-	out := mustRun(t, "", "open", "demo", "--note")
-	if len(h.calls) != 1 || h.calls[0] != "window $9 note demo nvim "+note || !strings.Contains(out, `opened in tmux window "note demo"`) {
-		t.Fatalf("handoff %v\n%s", h.calls, out)
-	}
-	setHandoff(t, "")
-	if out := mustRun(t, "", "open", "demo", "--note"); !strings.Contains(out, "note: "+note) {
-		t.Fatalf("no client:\n%s", out)
-	}
-	_, errOut, err := runSplit(t, "open", "other", "--note")
-	if err == nil || !strings.Contains(errOut, "no DevLog note for other") || !strings.Contains(errOut, "cairn project edit other") {
-		t.Fatalf("no note: %v\n%s", err, errOut)
+	if _, _, err := runSplit(t, "open", "nope", "--note"); err == nil {
+		t.Fatal("an unknown project opened")
 	}
 }
 

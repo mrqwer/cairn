@@ -252,10 +252,12 @@ const (
 	ActionDoctor = "doctor"
 )
 
-// NoteAction opens project's DevLog note (cairn open --note): in a tmux
-// popup inside tmux, in $EDITOR on a terminal, else it prints the path.
+// NoteAction edits project's board notes (cairn note <project>), as
+// NoteEditAction does, under the N key and the note.open id.
 func NoteAction(project string) Action {
-	return Action{ID: ActionNote, Label: "Open note", Key: "N", Argv: argThen([]string{"open"}, project, "--note"), Mode: ModeHandoff, Web: ModeShow}
+	a := NoteEditAction(project)
+	a.ID, a.Key = ActionNote, "N"
+	return a
 }
 
 // CleanAction archives (never deletes) the empty conversations nobody

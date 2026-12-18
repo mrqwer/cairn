@@ -1,8 +1,7 @@
-# Client work: a Go service with the deep preset; the note is the project's page in the vault.
+# Client work: a Go service with the deep preset; its notes and todos: cairn note api, cairn todo -p api.
 id = "api"
 name = "api"
 root = "~/projects/api"
-note = "~/notes/projects/api.md"
 tags = ["go", "work"]
 
 [agents]

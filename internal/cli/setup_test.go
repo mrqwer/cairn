@@ -277,8 +277,8 @@ func TestInitTOMLShape(t *testing.T) {
 		if !strings.Contains(body, "[notify]\n") || !strings.Contains(body, `url = "`+url+`"`) {
 			t.Fatalf("notify (%q):\n%s", url, body)
 		}
-		if strings.Contains(body, "modules") || strings.Contains(strings.ToLower(body), "devlog") {
-			t.Fatalf("removed modules / owner words:\n%s", body)
+		if strings.Contains(body, "modules") {
+			t.Fatalf("removed modules:\n%s", body)
 		}
 	}
 }
@@ -286,7 +286,7 @@ func TestInitTOMLShape(t *testing.T) {
 // TestDefaultSurfaceAfterInit is spec v3 acceptance #3 on a fresh home
 // after cairn init --yes: cairn.toml ≤ 30 lines, the main help ≤ 12
 // entries, and no help that a newcomer meets names a removed module (host,
-// knowledge, config hub, nvim) or DevLog.
+// knowledge, config hub, nvim).
 func TestDefaultSurfaceAfterInit(t *testing.T) {
 	dir := hostTestEnv(t)
 	oldRule := outsideTmuxSocket
@@ -296,7 +296,7 @@ func TestDefaultSurfaceAfterInit(t *testing.T) {
 	if n := strings.Count(userConfig(t, dir), "\n"); n > 30 {
 		t.Fatalf("cairn.toml: %d lines", n)
 	}
-	bad := regexp.MustCompile(`(?i)\b(host|devlog|nvim|neovim|servers|knowledge|confighub|wip|modules?)\b`)
+	bad := regexp.MustCompile(`(?i)\b(host|nvim|neovim|servers|knowledge|confighub|wip|modules?)\b`)
 	main, _ := runDoctor(t, "--help")
 	entries := 0
 	for _, l := range strings.Split(main, "\n") {

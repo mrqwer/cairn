@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"strings"
 	"syscall"
 	"time"
 
@@ -323,52 +321,10 @@ func (a *app) apply(eff Effect) error {
 		}
 		a.quitting, a.quitC = true, time.After(quitWait)
 	}
-	if eff.Edit != "" {
-		return a.edit(eff.Edit)
-	}
 	if eff.Run != nil && a.r != nil {
 		return a.run(*eff.Run)
 	}
 	return nil
-}
-
-// edit opens path in the editor with the terminal handed over (N), then
-// takes the terminal back.
-func (a *app) edit(path string) error {
-	if err := a.t.Suspend(); err != nil {
-		a.m.Ended(-1, err)
-		return nil
-	}
-	ed := a.m.o.Edit
-	if ed == nil {
-		ed = runEditor
-	}
-	err := ed(path, a.t.TTY())
-	if rerr := a.t.Resume(); rerr != nil {
-		return rerr
-	}
-	a.m.Ended(0, err)
-	return nil
-}
-
-// editorWords are $VISUAL, else $EDITOR, else vi, split on spaces.
-func editorWords() []string {
-	for _, k := range []string{"VISUAL", "EDITOR"} {
-		if f := strings.Fields(os.Getenv(k)); len(f) > 0 {
-			return f
-		}
-	}
-	return []string{"vi"}
-}
-
-// runEditor runs $VISUAL, else $EDITOR, else vi on path, on tty.
-func runEditor(path string, tty *os.File) error {
-	args := append(editorWords(), path)
-	cmd := exec.Command(args[0], args[1:]...)
-	if tty != nil {
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
-	}
-	return cmd.Run()
 }
 
 // load starts req, or keeps it for when the screen's load in flight ends

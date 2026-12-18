@@ -16,7 +16,7 @@ var KeyMap = []KeyHelp{
 	{"l → / h ←", "expand / collapse"},
 	{"Ctrl-/", "toggle the preview"},
 	{"n u c i a", "new conversation: claude / codex / agy / on an account"},
-	{"N T E", "DevLog note ($EDITOR) · board: add a task · edit its notes"},
+	{"T E N", "board: add a task · edit its notes (E or N: cairn note)"},
 	{"r", "rename the conversation, or the project"},
 	{"a", "switch the conversation's account"},
 	{"d", "archive the conversation or project (asks y/N; undoable)"},

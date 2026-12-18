@@ -3,7 +3,6 @@ id = "web"
 name = "web"
 root = "~/projects/web"
 dirs = ["~/projects/web-design"]
-note = "~/notes/projects/web.md"
 tags = ["ts"]
 
 [[windows]]

@@ -207,18 +207,14 @@ func TestHomeVerbKeys(t *testing.T) {
 			t.Fatalf("%s: %+v, want %q", k.key, e.Run, want)
 		}
 	}
-	// N opens the DevLog note in the editor.
-	if e := keys(t, m, c, typed("N")...); e.Edit != "/v/25_Projects/Api-Gateway.md" {
-		t.Fatalf("N: %+v", e)
+	// N edits the project's board notes, as E does (cairn note <project>).
+	for _, k := range []string{"N", "E"} {
+		if e := keys(t, m, c, typed(k)...); e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"note", "api"}) {
+			t.Fatalf("%s: %+v", k, e.Run)
+		}
 	}
-	keys(t, m, c, typed("j")...)
-	if e := keys(t, m, c, typed("N")...); e.Edit != "" {
-		t.Fatalf("N without a note: %+v", e)
-	}
-	contains(t, frame(m, 120, 40), view.NoNote)
 	// a needs a conversation; on a project r renames the project (a
 	// form asks the new id).
-	keys(t, m, c, typed("k")...)
 	keys(t, m, c, typed("a")...)
 	contains(t, frame(m, 120, 40), view.NoConversation)
 	keys(t, m, c, typed("r")...)
@@ -252,7 +248,7 @@ func TestHomeVerbKeys(t *testing.T) {
 
 func TestHomePreviewToggleAndPalette(t *testing.T) {
 	m, c := homeModel(t)
-	contains(t, frame(m, 120, 40), "preview (ctrl-/)", "Сузить контекст")
+	contains(t, frame(m, 120, 40), "preview (ctrl-/)", "git:")
 	lacks(t, frame(m, 80, 24), "preview (ctrl-/)") // off below 120 columns
 	keys(t, m, c, key(term.KeyCtrlSlash))
 	contains(t, frame(m, 80, 24), "preview (ctrl-/)")
@@ -273,12 +269,11 @@ func TestHomePreviewToggleAndPalette(t *testing.T) {
 	}
 }
 
-func TestHomeStripAndDaily(t *testing.T) {
+func TestHomeStrip(t *testing.T) {
 	f := dataFake()
-	f.DailyNote = view.Daily{}
 	m, _ := open(t, f, view.ScreenHome, false)
 	l := lines(frame(m, 120, 40))[0]
-	for _, want := range []string{"● 1 waiting", "◐ 1 working", "drift 1", view.NoDaily, "12:04"} {
+	for _, want := range []string{"● 1 waiting", "◐ 1 working", "drift 1", "12:04"} {
 		if !strings.Contains(l, want) {
 			t.Errorf("strip %q lacks %q", l, want)
 		}
@@ -286,18 +281,18 @@ func TestHomeStripAndDaily(t *testing.T) {
 }
 
 // TestHomeExtrasOnTheirOwnClock: a poll's refresh reloads the records and
-// tmux only; git and the DevLog are reread every 15 s while home shows.
+// tmux only; git is reread every 15 s while home shows.
 func TestHomeExtrasOnTheirOwnClock(t *testing.T) {
 	f := dataFake()
 	m, c := open(t, f, view.ScreenHome, true)
-	if f.Calls("GitStatus") != 2 || f.Calls("Daily") != 1 {
-		t.Fatalf("entry: git %d daily %d", f.Calls("GitStatus"), f.Calls("Daily"))
+	if f.Calls("GitStatus") != 2 {
+		t.Fatalf("entry: git %d", f.Calls("GitStatus"))
 	}
 	run(t, m, c, m.Refresh(view.ScreenHome))
 	if f.Calls("GitStatus") != 2 {
 		t.Fatalf("a poll reread git (%d)", f.Calls("GitStatus"))
 	}
-	contains(t, frame(m, 120, 40), "main*", "Api-Gateway", "today 2/3 MUST") // kept
+	contains(t, frame(m, 120, 40), "main*") // kept
 	c.add(5 * time.Second)
 	if e := m.Poll(); slices.ContainsFunc(e.Loads, func(r tui.LoadReq) bool { return r.Screen != tui.ScreenTail }) {
 		t.Fatalf("extras reread after 5 s: %+v", e.Loads)
@@ -315,14 +310,13 @@ func homeBench() *viewtest.Fake {
 	f.WS.Ops, f.WS.Unmanaged = nil, nil
 	f.WS.WS = &view.Workspace{}
 	f.TasksData = view.TasksData{States: map[string]string{}, AccountTools: map[string]bool{"claude": true}}
-	f.GitByDir, f.Cockpits = map[string]view.GitInfo{}, map[string]view.Cockpit{}
+	f.GitByDir = map[string]view.GitInfo{}
 	states := []string{conv.StateWaiting, conv.StateWorking, conv.StateIdle, conv.StateStopped}
 	for i := range 10 {
 		id := fmt.Sprintf("project-%02d", i)
 		p := project(id, workspace.Window{Key: "code"}, workspace.Window{Key: "run"}, workspace.Window{Key: "agents"})
 		f.WS.WS.Projects = append(f.WS.WS.Projects, p)
 		f.GitByDir[p.Root] = view.GitInfo{Branch: "main", Changed: i}
-		f.Cockpits[id] = view.Cockpit{Path: "/v/" + id + ".md", Name: id, Now: []string{"now"}, Next: []string{"next"}}
 	}
 	for i := range 300 {
 		cid := fmt.Sprintf("01C%04d", i)

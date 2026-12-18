@@ -33,7 +33,7 @@ func TestFirstRunAnywhere(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, "bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	module := regexp.MustCompile(`(?i)\b(host|devlog|nvim|neovim|servers|knowledge|confighub|config hub|module)\b`)
+	module := regexp.MustCompile(`(?i)\b(host|nvim|neovim|servers|knowledge|confighub|config hub|module)\b`)
 	for _, args := range [][]string{{"ls"}, {"agent", "ls"}, {"doctor"}, {"doctor", "--all"}, {"status"}, {"--version"}, {"--help"}, {}} {
 		out, err := bare(t, home, tmp, args...)
 		if err != nil {

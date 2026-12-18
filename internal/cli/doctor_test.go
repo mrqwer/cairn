@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/mrqwer/cairn/v4/internal/doctor"
 	"github.com/mrqwer/cairn/v4/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 type stubCheck struct{ r doctor.Result }
@@ -233,19 +235,31 @@ func TestDoctorWorkspaceSnapshotErrorIsAResult(t *testing.T) {
 	}
 }
 
-// TestDoctorRegistryOnlyWithNotes: the DevLog registry row shows only when
-// notes are in use (a registry file or a project naming a note).
-func TestDoctorRegistryOnlyWithNotes(t *testing.T) {
+// TestDoctorRemovedProjectKeys: a project file that still sets note
+// (removed in v4) loads, and the doctor names it in one warning.
+func TestDoctorRemovedProjectKeys(t *testing.T) {
 	dir, _ := wsTestEnv(t)
 	addProject(t, "demo", dir)
 	stubWorkspaceEnv(t, &roRunner{version: "3.4"})
 	out, _ := runDoctor(t, "doctor", "workspace", "--all", "--socket", "cairn-test-doc")
-	if strings.Contains(out, "DevLog") {
-		t.Fatalf("registry row without notes:\n%s", out)
+	if strings.Contains(out, "Removed project keys") {
+		t.Fatalf("removed row without a removed key:\n%s", out)
 	}
-	writeFile(t, filepath.Join(dir, "DevLog", "99_System", "system", "project_registry.json"), `{"projects":[]}`)
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dirs.Config, "projects", "demo.toml")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, file, `note = "~/notes/demo.md"`+"\n"+string(data))
 	out, _ = runDoctor(t, "doctor", "workspace", "--all", "--socket", "cairn-test-doc")
-	if !strings.Contains(out, "DevLog registry") {
-		t.Fatalf("no registry row with a registry:\n%s", out)
+	if !strings.Contains(out, "Removed project keys") || !strings.Contains(out, "demo: note") {
+		t.Fatalf("no removed row:\n%s", out)
+	}
+	if got := mustRun(t, "", "project", "ls"); !strings.Contains(got, "demo") {
+		t.Fatalf("the project did not load:\n%s", got)
 	}
 }

@@ -18,7 +18,7 @@ export function homeRows() {
     }
   };
   for (const p of d.projects) {
-    const own = matches([p.id, p.root, p.note && p.note.name, p.git && p.git.branch], ws);
+    const own = matches([p.id, p.root, p.git && p.git.branch], ws);
     let only = null;
     if (!own) {
       only = new Set(p.convs.filter((id) => { const c = convOf(id); return c && matches(convFields(c), ws); }));
@@ -38,15 +38,14 @@ export function homeRows() {
   return rows;
 }
 // homeCols are the home's columns: Conversations takes the rest (at least
-// half the table); git, note and plan only when a project has one; up to
+// half the table); git and plan only when a project has one; up to
 // three conversations per row when the table is wide.
 export function homeCols() {
   const ps = (S.data && S.data.projects) || [];
   const w = LIST && LIST.clientWidth ? LIST.clientWidth : innerWidth * 0.55;
-  const f = { git: ps.some((p) => p.git), note: ps.some((p) => p.note) && w > 900, plan: ps.some((p) => p.changes) };
+  const f = { git: ps.some((p) => p.git), plan: ps.some((p) => p.changes) };
   const cols = [['', 'g'], ['Project', 'name', w > 760 ? '200px' : '168px'], ['Windows', 'ctr', '96px'], ['Conversations', 'convs']];
   if (f.git) cols.push(['Git', 'git', '120px']);
-  if (f.note) cols.push(['Note', 'note', '168px']);
   if (f.plan) cols.push(['Plan', 'num', '64px']);
   // As many conversation chips as the column holds at a readable width.
   const rest = w - 44 - cols.reduce((n, c) => n + (parseInt(c[2], 10) || 0), 0);
@@ -254,7 +253,6 @@ export function homeCells(r) {
       h('td', { class: 'ctr' }, h('span', { class: 'wins-n' + (p.live < p.total ? ' warn' : '') }, p.live + '/' + p.total)),
       h('td', {}, cs.length ? h('div', { class: 'cvs' }, cs.map(chip)) : h('span', { class: 'faint' }, 'no conversations'))];
     if (hc.f.git) cells.push(h('td', { class: 'mono' }, p.git ? h('span', { class: 'gitb' }, icon('branch', 'sm'), h('span', { class: 'lab' }, p.git.branch), p.git.changed ? tip(h('span', { class: 'warn' }, '*'), p.git.changed + ' changed') : '') : h('span', { class: 'faint' }, '—')));
-    if (hc.f.note) cells.push(h('td', {}, p.note ? tip(h('span', { class: 'notel' }, icon('note', 'sm'), h('span', { class: 'lab' }, p.note.name)), p.note.path) : h('span', { class: 'faint' }, '—')));
     if (hc.f.plan) cells.push(h('td', { class: 'num' }, p.changes ? h('span', { class: 'pill warn' }, p.changes) : ''));
     return cells;
   }
@@ -284,11 +282,8 @@ export function homePreview(r) {
   if (r.kind === 'conv') seeLater(r);
   if (r.kind === 'project' || (r.kind === 'window' && S.route.view !== 'project')) {
     const p = projectOf(r.kind === 'project' ? r.id : r.project);
-    const lines = (xs) => xs.length ? xs.map((l) => h('p', {}, l)) : h('p', { class: 'muted' }, '—');
     replace(PREVIEW, pvHead(avatar(p.id, p.state.tone, true), p.id, h('span', { class: 'pill ' + p.state.tone }, p.state.text)),
       kv(['root', pathText(p.root)], ['windows', p.live + ' of ' + p.total + ' live'], ['git', h('span', { class: 'mono' }, p.git ? p.git.branch + ' · ' + (p.git.changed ? p.git.changed + ' changed' : 'clean') : '—')]),
-      p.note ? h('div', { class: 'callouts' }, h('div', { class: 'callout' }, h('b', {}, icon('target', 'sm'), 'Сейчас'), lines(p.note.now)),
-        h('div', { class: 'callout next' }, h('b', {}, icon('chevR', 'sm'), 'Следующий шаг'), lines(p.note.next))) : null,
       p.git && p.git.lines.length ? [h('h3', {}, icon('branch', 'sm'), 'Changes'), h('pre', { class: 'pre' }, p.git.lines.slice(0, 12).join('\n'))] : null,
       convList(p));
     return true;

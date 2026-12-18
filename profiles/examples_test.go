@@ -156,8 +156,8 @@ func TestExampleProfilesLoadAndPlan(t *testing.T) {
 				t.Fatalf("profile.Load: %v %v", err, perrs)
 			}
 			for _, p := range projects {
-				if ex == "devlog-owner" && !strings.HasPrefix(p.Note, filepath.Join(dirs.Home, "notes")+"/") {
-					t.Fatalf("project %s: note %q, want a path in the vault ~/notes", p.ID, p.Note)
+				if len(p.Removed) > 0 {
+					t.Fatalf("project %s sets keys removed in v4: %v", p.ID, p.Removed)
 				}
 				if d := p.Agents.DefaultProfile; d != "" {
 					if _, ok := profs[d]; !ok {

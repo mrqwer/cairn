@@ -69,18 +69,3 @@ func TestHomeImplicitOnly(t *testing.T) {
 		t.Fatalf("rows side %d blog %d, want both, newest first:\n%s", side, blog, b.Text())
 	}
 }
-
-// TestHomeWithoutNotesModule: a fresh HOME (notes module off) shows no
-// DevLog daily in the strip and no DevLog line in a project's preview.
-func TestHomeWithoutNotesModule(t *testing.T) {
-	f := implicitFake()
-	f.Cockpits, f.DailyNote = nil, view.Daily{}
-	c := &clock{t: t0}
-	m := tui.New(f, tui.Options{NoNotes: true, Now: c.now, Runner: newFakeRunner(&recorder{})})
-	run(t, m, c, m.Init())
-	run(t, m, c, m.Refresh(view.ScreenHome))
-	keys(t, m, c, key(term.KeyCtrlL))
-	b := frame(m, 200, 40)
-	lacks(t, b, view.NoDaily, "DevLog")
-	contains(t, b, "api")
-}

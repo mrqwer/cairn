@@ -80,14 +80,8 @@ func TestWebShots(t *testing.T) {
 		e.cairn("project", "add", p, "--root", dir, "--template", "shell")
 	}
 	e.cairn("up")
-	// A cockpit note for one project, through the registry.
-	dev := filepath.Join(e.home, "DevLog")
-	note := filepath.Join(dev, "25_Projects", "Gateway-Mesh.md")
-	writeShotFile(t, note, "# Gateway\n\n> [!todo] Сейчас\n> довести прод-хайлоад до 5k rps\n> проверить пул соединений\n\n"+
-		"> [!tip] Следующий шаг\n> нагрузочный прогон на стенде\n")
-	writeShotFile(t, filepath.Join(dev, "99_System", "system", "project_registry.json"),
-		`{"projects":[{"id":"gateway_mesh","tmux_session":"gateway","devlog_note":"`+note+`","primary_repo":"`+filepath.Join(e.root, "gateway")+`"}]}`)
-	writeShotFile(t, filepath.Join(dev, "40_Journal", "Dailies", time.Now().Format("2006-01-02")+".md"), "## MUST\n- [x] a\n- [ ] b\n- [x] c\n")
+	// Board notes for one project.
+	e.cairn("note", "gateway", "--append", "довести прод-хайлоад до 5k rps; проверить пул соединений")
 	e.cairn("accounts", "add", "claude", "work", "--no-login")
 	seedConvs(t, e, projects, 300)
 
@@ -184,7 +178,7 @@ func TestWebShots(t *testing.T) {
 	c.eval(`document.querySelector('.top .density').click(); "ok"`)
 
 	nav("#/project/gateway")
-	c.waitEval("the project", `document.body.textContent.includes('Следующий шаг')`)
+	c.waitEval("the project", `!!document.querySelector('.summary')`)
 	shots("project")
 
 	nav("#/conversations/all")
@@ -235,13 +229,13 @@ func TestWebShots(t *testing.T) {
 	shots("tasks-running-and-done")
 	lock()
 	c.waitEval("sync to end", `document.querySelectorAll('.task.running').length === 0`)
-	// A command that fails: the DevLog note of a project that has none
-	// (cairn open accounting --note exits 1 and names the fix).
+	// A command that fails: the notes editor needs a terminal and no tmux
+	// client is attached (cairn note accounting exits 1 and names the fix).
 	nav("#/project/accounting")
 	c.waitEval("the accounting project", `[...document.querySelectorAll(".head .btn")].some(b => b.textContent.startsWith("Plan"))`)
 	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'N', bubbles: true})); "ok"`)
-	c.waitEval("the failed command", `[...document.querySelectorAll('.task.done')].some(r => r.textContent.includes(' open accounting --note'))`)
-	c.eval(`[...document.querySelectorAll('.task.done')].find(r => r.textContent.includes(' open accounting --note')).click(); "ok"`)
+	c.waitEval("the failed command", `[...document.querySelectorAll('.task.done')].some(r => r.textContent.includes(' note accounting'))`)
+	c.eval(`[...document.querySelectorAll('.task.done')].find(r => r.textContent.includes(' note accounting')).click(); "ok"`)
 	nav("#/")
 	time.Sleep(800 * time.Millisecond)
 	shots("tasks-output")

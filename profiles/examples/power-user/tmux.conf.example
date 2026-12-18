@@ -6,7 +6,7 @@ bind-key C display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui --
 bind-key -n M-p display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui --pick --popup"
 # Alt-q: plan limits of every account, to pick where the next conversation goes (also printed there).
 bind-key -n M-q display-popup -E -w 84 -h 80% "cairn account usage --popup"
-# Alt-n: this project's note from the vault, in $EDITOR.
+# Alt-n: this project's notes (cairn note), in $EDITOR in a popup.
 bind -n M-n run-shell -b "cairn open #{session_name} --note"
 # Alt-u / Alt-c: a new claude / codex conversation in this project, in a window of its own
 # (the binding cairn agent new --help shows).

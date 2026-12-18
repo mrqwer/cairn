@@ -91,6 +91,9 @@ func Decode(data []byte) (Project, error) {
 	if err := dec.Decode(&p); err != nil {
 		return Project{}, friendlyDecodeError(err)
 	}
+	if p.NoteRemoved != "" {
+		p.NoteRemoved, p.Removed = "", append(p.Removed, "note")
+	}
 	return p, nil
 }
 
@@ -132,9 +135,6 @@ func Marshal(p Project) ([]byte, error) {
 	kv("root", quote(p.Root))
 	if len(p.Dirs) > 0 {
 		kv("dirs", quoteList(p.Dirs))
-	}
-	if p.Note != "" {
-		kv("note", quote(p.Note))
 	}
 	if p.Session != "" && p.Session != p.ID {
 		kv("session", quote(p.Session))

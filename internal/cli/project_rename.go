@@ -179,9 +179,6 @@ func renameProject(cmd *cobra.Command, e *agentsEnv, o *projectOut, from, to str
 			o.say("renamed its tmux session to %s", newSession)
 		}
 	}
-	if ve, err := viewEnv(cmd); err == nil && registryNames(ve.DevLogDir(), from) {
-		o.say("note: the DevLog project registry still names %s; update it there (the session switcher reads it)", from)
-	}
 	return nil
 }
 
@@ -361,11 +358,4 @@ func afterRenameUndo(cmd *cobra.Command, e history.Event) {
 	if err := rekeyLive(ctxOf(cmd), drv, from, to, p.Session); err != nil {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "the tmux session of %s was not renamed back: %v; check with: cairn sync --plan %s\n", from, err, to)
 	}
-}
-
-// registryNames reports whether the DevLog project registry (when there is
-// one) mentions project id: the owner's session switcher reads it.
-func registryNames(devlog, id string) bool {
-	data, err := wsRoot.ReadFile(filepath.Join(devlog, "99_System", "system", "project_registry.json"))
-	return err == nil && strings.Contains(string(data), strconv.Quote(id))
 }

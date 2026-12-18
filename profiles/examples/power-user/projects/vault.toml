@@ -2,7 +2,6 @@
 id = "vault"
 name = "vault"
 root = "~/notes"
-note = "~/notes/Home.md"
 tags = ["notes"]
 
 [agents]

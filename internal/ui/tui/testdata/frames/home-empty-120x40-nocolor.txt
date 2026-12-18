@@ -1,4 +1,4 @@
- cairn · doctor needs attention · no daily → /day                                                                 12:04 
+ cairn · doctor needs attention                                                                                   12:04 
  No projects yet · : add one (cairn project add <id> --root <dir>) · ? keys                                             
                                                                                                                         
                                                                                                                         

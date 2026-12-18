@@ -641,7 +641,7 @@ func newWsOpenCmd() *cobra.Command {
 			return switchOrAttach(cmd, drv, socket, p.Session, sid)
 		},
 	}
-	cmd.Flags().BoolVar(&note, "note", false, "open the project's DevLog note in the editor instead")
+	cmd.Flags().BoolVar(&note, "note", false, "edit the project's notes (cairn note) instead; inside tmux in a popup")
 	return cmd
 }
 

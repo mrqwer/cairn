@@ -1,4 +1,4 @@
- cairn · today 2/3 MUST                                                   12:04 
+ cairn                                                                    12:04 
  ▌▸ jobwatch    1/1   · build the djinni import… 0s                             
   ▸ accounting  1/1   · fix the salary report f… 0s                             
   ▸ binai       1/1   · довести модель до прода… 0s                             
@@ -23,7 +23,7 @@
                                                                                 
  /  type to pick · Enter go · Esc clear                                         
 ---
-.bbbbbdddBBBBBBBBBBBBBB...................................................ddddd.
+.bbbbb....................................................................ddddd.
 .bsssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss.
 ..ddbbbbbbbbbbbbddddddgg.........................dd.............................
 ..ddbbbbbbbbbbbbddddddgg.........................dd.............................
