@@ -138,7 +138,8 @@ that list is refused before tmux runs.
 
 **Changes** (`#/changes/<project>`) lists what the project's work trees changed (status, then each
 file's diff, `GET /ui/changes`); **Reply about this** on a diff line sends it to a conversation as
-a prompt.
+a prompt. Listing the root's worktrees needs git 2.36 or later (`git worktree list -z`); an older
+git shows the root only, with a note that the worktrees are missing.
 
 The page installs as an app ("Add to Home Screen"): a manifest, icons and a service worker that
 caches nothing (every request goes to the network), and it reopens the last screen. A push from

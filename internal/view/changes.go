@@ -179,10 +179,12 @@ func (s realSource) Changes(ctx context.Context, projectID string) (ChangesJSON,
 	all, cancel := context.WithTimeout(ctx, ChangesDeadline)
 	defer cancel()
 	c := &changes{ctx: all, root: s.e.Root, out: ChangesJSON{Project: projectID, Trees: []ChangedTree{}}, budget: ChangesMaxDiff}
+	note := ""
 	if len(dirs) > 0 {
-		wts, cut := worktreesOf(all, dirs[0])
+		wts, cut, n := worktreesOf(all, dirs[0])
 		dirs = append(dirs, wts...)
 		c.out.Cut = c.out.Cut || cut
+		note = n
 	}
 	tops := map[string]bool{}
 	for _, d := range dirs {
@@ -204,6 +206,16 @@ func (s realSource) Changes(ctx context.Context, projectID string) (ChangesJSON,
 		}
 		tops[top] = true
 		c.tree(d, top)
+		if note != "" && d == dirs[0] {
+			// The root's tree: say its worktrees are missing.
+			if t := &c.out.Trees[len(c.out.Trees)-1]; t.Error == "" {
+				t.Error = note
+			}
+			c.out.Cut, note = true, ""
+		}
+	}
+	if note != "" {
+		c.out.Cut = true
 	}
 	if err := ctx.Err(); err != nil {
 		return ChangesJSON{}, err
@@ -228,15 +240,24 @@ func gitCommonDir(ctx context.Context, dir string) string {
 // worktreesOf are the worktrees of the repository at root, only those of
 // the same repository (the same common git directory): an entry written
 // to point elsewhere on disk is left out. At most ChangesMaxTrees are
-// kept (4× that looked at); cut: there were more.
-func worktreesOf(ctx context.Context, root string) (out []string, cut bool) {
+// kept (4× that looked at); cut: there were more. note says why the
+// worktrees could not be listed at all (git older than 2.36 has no
+// `worktree list -z`); "" when listed or root is no git work tree.
+func worktreesOf(ctx context.Context, root string) (out []string, cut bool, note string) {
+	if _, _, err := changesGit(ctx, root, 4096, "rev-parse", "--git-dir"); err != nil {
+		return nil, false, "" // not a git work tree
+	}
+	const old = "worktrees not listed: needs git 2.36 or later"
 	common := gitCommonDir(ctx, root)
 	if common == "" {
-		return nil, false
+		return nil, false, old
 	}
 	b, _, err := changesGit(ctx, root, 1<<20, "worktree", "list", "--porcelain", "-z")
+	if errors.Is(err, errGitTimeout) {
+		return nil, true, ""
+	}
 	if err != nil {
-		return nil, false
+		return nil, false, old
 	}
 	n := 0
 	for _, f := range strings.Split(string(b), "\x00") {
@@ -246,13 +267,13 @@ func worktreesOf(ctx context.Context, root string) (out []string, cut bool) {
 		}
 		// Full, or too many entries looked at (each costs a git call).
 		if n++; len(out) >= ChangesMaxTrees || n > 4*ChangesMaxTrees {
-			return out, true
+			return out, true, ""
 		}
 		if gitCommonDir(ctx, p) == common {
 			out = append(out, p)
 		}
 	}
-	return out, false
+	return out, false, ""
 }
 
 type changes struct {

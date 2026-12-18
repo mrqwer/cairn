@@ -333,3 +333,32 @@ func TestChangesForeignWorktree(t *testing.T) {
 		t.Fatalf("%d trees, cut %v", len(got.Trees), got.Cut)
 	}
 }
+
+// TestChangesOldGitWorktrees: a git too old for `worktree list -z`
+// (before 2.36) still shows the root, and says the worktrees are
+// missing (a note on the root and Cut) instead of hiding them silently.
+func TestChangesOldGitWorktrees(t *testing.T) {
+	h := viewtest.NewHome(t)
+	repo := filepath.Join(h.Dir, "repo")
+	git := changesRepo(t, h, repo)
+	git("worktree", "add", "-q", "-b", "feat", filepath.Join(h.Dir, "wt"))
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\ncase \" $* \" in *\" worktree list \"*\" -z \"*) echo \"error: unknown switch \\`z'\" >&2; exit 129;; esac\nexec " + real + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	h.WriteFile(filepath.Join(repo, "a.txt"), "changed\n")
+	h.AddProject(workspace.Project{ID: "app", Session: "app", Status: workspace.StatusActive, Root: repo, Windows: []workspace.Window{{Name: "w"}}})
+	got := changesOf(t, h, "app")
+	if len(got.Trees) != 1 || got.Trees[0].Dir != repo || len(got.Trees[0].Files) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	if !got.Cut || !strings.Contains(got.Trees[0].Error, "git 2.36") {
+		t.Errorf("no note: cut %v error %q", got.Cut, got.Trees[0].Error)
+	}
+}
