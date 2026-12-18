@@ -97,20 +97,6 @@ func Wrap(t string, n int) []string {
 	return lines
 }
 
-// Bytes formats a size in binary units with one decimal ("6.0 GiB").
-func Bytes(n uint64) string {
-	const unit = 1024
-	if n < unit {
-		return strconv.FormatUint(n, 10) + " B"
-	}
-	div, exp := uint64(unit), 0
-	for m := n / unit; m >= unit; m /= unit {
-		div *= unit
-		exp++
-	}
-	return strconv.FormatFloat(float64(n)/float64(div), 'f', 1, 64) + " " + string("KMGTPE"[exp]) + "iB"
-}
-
 // Plural returns "1 thing" or "n things".
 func Plural(n int, one, many string) string {
 	if n == 1 {

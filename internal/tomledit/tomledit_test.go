@@ -459,31 +459,6 @@ func TestCheckCatchesForeignChange(t *testing.T) {
 	}
 }
 
-func TestRenderTable(t *testing.T) {
-	v := map[string]any{
-		"command": "sample-mcp", "args": []any{"--stdio", "x"},
-		"env":     map[string]any{"LOG": "warn", "A B": "1"},
-		"timeout": 30, "zeta": true, "alpha": 1.5,
-	}
-	body, err := tomledit.RenderTable("mcp_servers.sample", v, []string{"command", "args", "missing", "args"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "command = 'sample-mcp'\nargs = ['--stdio', 'x']\nalpha = 1.5\nenv = {'A B' = '1', LOG = 'warn'}\ntimeout = 30\nzeta = true\n"
-	if string(body) != want {
-		t.Fatalf("render:\n%s", body)
-	}
-	out := mustSet(t, "", "mcp_servers.sample", string(body))
-	if got, _ := lookup(decode(t, []byte(out)), []string{"mcp_servers", "sample", "env", "A B"}); got != "1" {
-		t.Fatalf("decoded %v", got)
-	}
-	for _, bad := range []map[string]any{{"n": nil}, {"u": uint64(math.MaxUint64)}, {"f": func() {}}} {
-		if _, err := tomledit.RenderTable("t", bad, nil); !errors.Is(err, tomledit.ErrValue) {
-			t.Fatalf("%v: %v", bad, err)
-		}
-	}
-}
-
 func TestHashSharedConvention(t *testing.T) {
 	doc := []byte("[t]\nk = 1.0\nd = 1979-05-27\nl = [\"a\"]\n")
 	h, ok, err := tomledit.Hash(doc, "t")

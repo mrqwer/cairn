@@ -6,14 +6,6 @@ import (
 	"testing"
 )
 
-func TestBytes(t *testing.T) {
-	for n, want := range map[uint64]string{512: "512 B", 1536: "1.5 KiB", 6 << 30: "6.0 GiB"} {
-		if got := Bytes(n); got != want {
-			t.Errorf("Bytes(%d) = %q, want %q", n, got, want)
-		}
-	}
-}
-
 func TestTruncatePadWrap(t *testing.T) {
 	if got := Truncate("héllo wörld", 6); got != "héllo…" {
 		t.Errorf("Truncate = %q", got)

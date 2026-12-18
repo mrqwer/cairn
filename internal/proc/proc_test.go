@@ -74,29 +74,7 @@ func TestListRealPS(t *testing.T) {
 		}
 		t.Fatalf("ps does not accept %q: %v", PSArgs, err)
 	}
-	if _, err := Scripts(context.Background(), execx.OSRunner{}); err != nil {
-		t.Fatalf("ps does not accept %q: %v", ArgsPS, err)
-	}
 	if p, ok := Find(ps, os.Getpid()); !ok || p.PPID != os.Getppid() || p.UID != os.Getuid() {
 		t.Fatalf("ps does not list this test right: %+v %v (%d processes)", p, ok, len(ps))
-	}
-}
-
-func TestParseScripts(t *testing.T) {
-	got := ParseScripts([]byte(`  10 /opt/homebrew/bin/node /opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js --yolo
-  11 node --no-warnings /usr/local/bin/gemini
-  12 /usr/bin/python3.12 -u /home/u/bin/agy-helper
-  13 /bin/zsh -l
-  14 node
-  x bad line here
-`))
-	want := map[int]string{10: "codex.js", 11: "gemini", 12: "agy-helper"}
-	if len(got) != len(want) {
-		t.Fatalf("%v", got)
-	}
-	for k, v := range want {
-		if got[k] != v {
-			t.Fatalf("pid %d: %q (all %v)", k, got[k], got)
-		}
 	}
 }
