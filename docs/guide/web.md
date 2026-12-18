@@ -217,7 +217,9 @@ With `ui.web.origin` (one `https://` origin, set by `cairn web phone`) that orig
 Host and Origin besides loopback, and the cookie is `Secure`; empty (the default) changes nothing.
 A phone signs in with `cairn web pair`'s code: 6 digits, one use, 5 minutes, 5 tries, `POST /pair`;
 a code whose try count cannot be saved fails closed. Sending a prompt (`POST /ui/send`, at most
-32 KiB) and keys (`POST /ui/keys`) are writes like the others: cookie, Host, Origin,
+32 KiB; the whole form is capped at 64 KiB and the browser percent-encodes each non-ASCII byte as
+three, so a prompt in Cyrillic or another non-ASCII script fits about 21 KiB, some 10 000
+characters) and keys (`POST /ui/keys`) are writes like the others: cookie, Host, Origin,
 Sec-Fetch-Site and CSRF checks, `--read-only` refuses them, and they run fixed commands
 (`cairn agent send --stdin`, `cairn agent keys`), never a shell. Only `/sw.js`,
 `/manifest.webmanifest` and `/static/icon-*` answer without the cookie (the browser fetches them

@@ -4,8 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 )
 
 // fakeTailscale puts a tailscale script first on PATH: it logs its argv
@@ -103,6 +107,13 @@ func TestWebPhoneNoTailscale(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "https://tailscale.com/download") {
 		t.Fatalf("%v", err)
 	}
+	old := goos
+	t.Cleanup(func() { goos = old })
+	goos = "darwin"
+	_, _, err = runSplit(t, "web", "phone", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "Install CLI") {
+		t.Fatalf("darwin: %v", err)
+	}
 }
 
 func TestWebPhoneServeHints(t *testing.T) {
@@ -177,6 +188,78 @@ func TestWebPhoneLidWarning(t *testing.T) {
 		}
 		if got := strings.Contains(out, "HandleLidSwitchExternalPower=ignore"); got != c.warn {
 			t.Errorf("%q: warned=%v\n%s", c.conf, got, out)
+		}
+	}
+}
+
+// TestWebPhoneInstalledService: with ui.web.port unset but the web
+// service installed, serve points at the service's port (7878) and,
+// after ui.web.origin is written, the service is restarted so it reads
+// it (systemctl on Linux, launchctl kickstart on macOS) — shown first in
+// the "will run" list and asked for without --yes.
+func TestWebPhoneInstalledService(t *testing.T) {
+	for _, osName := range []string{"linux", "darwin"} {
+		t.Run(osName, func(t *testing.T) {
+			var dir string
+			var r *execx.FakeRunner
+			if osName == "darwin" {
+				dir, r = launchdEnv(t)
+			} else {
+				dir, r = svcEnv(t)
+				old := serviceOS
+				t.Cleanup(func() { serviceOS = old })
+				serviceOS = "linux"
+			}
+			noLogind(t)
+			restart := "systemctl --user restart cairn-web.service"
+			file := filepath.Join(dir, "config/systemd/user", workspace.WebUnit)
+			if osName == "darwin" {
+				restart = "launchctl kickstart -k gui/" + strconv.Itoa(os.Getuid()) + "/" + workspace.LaunchdWeb
+				file = filepath.Join(dir, "Library/LaunchAgents", workspace.PlistName(workspace.LaunchdWeb))
+			}
+			r.Responses[restart] = execx.Response{}
+			writeFile(t, file, "installed\n")
+			phoneCfg(t, dir, "[ui]\n")
+			log := fakeTailscale(t, "Running", "")
+
+			out, _, err := runSplit(t, "web", "phone") // no --yes, empty stdin: no
+			if err != nil || !strings.Contains(out, "will run: "+restart) || !strings.Contains(out, "tailscale serve --bg 7878") {
+				t.Fatalf("%v %q", err, out)
+			}
+			if called(r, restart) {
+				t.Fatal("restarted without consent")
+			}
+			out, _, err = runSplit(t, "web", "phone", "--yes")
+			if err != nil {
+				t.Fatalf("%v %q", err, out)
+			}
+			if b, _ := os.ReadFile(log); !strings.Contains(string(b), "serve --bg 7878") {
+				t.Errorf("serve: %q", b)
+			}
+			if !called(r, restart) || !strings.Contains(out, "restarted the web service") {
+				t.Errorf("not restarted: %v %q", r.Calls, out)
+			}
+		})
+	}
+}
+
+// TestWebPhoneNoServiceSaysRestart: without an installed service, the
+// output says a running cairn web must be restarted; nothing is run.
+func TestWebPhoneNoServiceSaysRestart(t *testing.T) {
+	dir, r := svcEnv(t)
+	old := serviceOS
+	t.Cleanup(func() { serviceOS = old })
+	serviceOS = "linux"
+	noLogind(t)
+	phoneCfg(t, dir, "[ui.web]\nport = 7777\n")
+	fakeTailscale(t, "Running", "")
+	out, _, err := runSplit(t, "web", "phone", "--yes")
+	if err != nil || !strings.Contains(out, "restart a running `cairn web`") {
+		t.Fatalf("%v %q", err, out)
+	}
+	for _, c := range r.Calls {
+		if c[0] == "systemctl" || c[0] == "launchctl" {
+			t.Errorf("ran %v", c)
 		}
 	}
 }

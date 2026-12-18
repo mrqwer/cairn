@@ -14,6 +14,8 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
+	"github.com/mrqwer/cairn/v3/internal/host"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
@@ -44,6 +46,9 @@ func newWebPhoneCmd() *cobra.Command {
 func tailscaleBin() (string, error) {
 	p, err := exec.LookPath("tailscale")
 	if err != nil {
+		if goos == "darwin" {
+			return "", errors.New("the tailscale command is not installed: in Tailscale.app open Settings → Install CLI (or `brew install tailscale`); app: https://tailscale.com/download")
+		}
 		return "", errors.New("tailscale is not installed: https://tailscale.com/download")
 	}
 	return p, nil
@@ -54,9 +59,17 @@ func webPhoneOff(cmd *cobra.Command, yes bool) error {
 	if err != nil {
 		return err
 	}
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		return err
+	}
+	restart := webServiceRestart(dirs)
 	out := cmd.OutOrStdout()
 	_, _ = fmt.Fprintln(out, "will run: tailscale serve --https=443 off")
 	_, _ = fmt.Fprintln(out, "will unset: ui.web.origin")
+	if restart != nil {
+		_, _ = fmt.Fprintf(out, "will run: %s\n", strings.Join(restart, " "))
+	}
 	if !yes {
 		ok, err := ask(ctxOf(cmd), cmd.InOrStdin(), out, "Continue?")
 		if err != nil || !ok {
@@ -66,7 +79,42 @@ func webPhoneOff(cmd *cobra.Command, yes bool) error {
 	if b, err := exec.CommandContext(ctxOf(cmd), ts, "serve", "--https=443", "off").CombinedOutput(); err != nil {
 		return fmt.Errorf("tailscale serve off: %v: %s", err, strings.TrimSpace(string(b)))
 	}
-	return writeSetting(cmd, "ui.web.origin", "", true, nil, false)
+	if err := writeSetting(cmd, "ui.web.origin", "", true, nil, false); err != nil {
+		return err
+	}
+	restartWebService(cmd, restart)
+	return nil
+}
+
+// webServiceRestart is the command that restarts the installed web
+// service (systemd unit or launch agent); nil when it is not installed.
+func webServiceRestart(dirs xdg.Dirs) []string {
+	if launchd() {
+		if !wsRoot.Exists(filepath.Join(workspace.LaunchAgentsDir(dirs.Home), workspace.PlistName(workspace.LaunchdWeb))) {
+			return nil
+		}
+		return workspace.LaunchctlKickstart(os.Getuid(), workspace.LaunchdWeb)
+	}
+	if !wsRoot.Exists(filepath.Join(host.UserUnitDir(dirs), workspace.WebUnit)) {
+		return nil
+	}
+	return []string{"systemctl", "--user", "restart", workspace.WebUnit}
+}
+
+// restartWebService runs argv (from webServiceRestart) so the service
+// picks up the new ui.web.origin; with no service it says that a running
+// cairn web must be restarted by hand. A failure is reported, not fatal:
+// the setting is written.
+func restartWebService(cmd *cobra.Command, argv []string) {
+	if argv == nil {
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "no web service is installed: restart a running `cairn web` so it reads ui.web.origin (or install it: cairn web service install)")
+		return
+	}
+	if _, err := hostRunner.Run(ctxOf(cmd), argv[0], argv[1:]...); err != nil {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "cannot restart the web service (%v); run: %s\n", err, strings.Join(argv, " "))
+		return
+	}
+	_, _ = fmt.Fprintln(cmd.OutOrStdout(), "restarted the web service")
 }
 
 func webPhoneOn(cmd *cobra.Command, yes bool) error {
@@ -78,8 +126,15 @@ func webPhoneOn(cmd *cobra.Command, yes bool) error {
 	if err != nil {
 		return err
 	}
+	restart := webServiceRestart(dirs)
+	if port == 0 && restart != nil {
+		// The installed service listens on its own port (7878 unless set).
+		if port, err = webServicePort(dirs); err != nil {
+			return err
+		}
+	}
 	if port == 0 {
-		return errors.New("cairn web needs a fixed port first: run `cairn settings ui.web.port 7777` (or `cairn web service install`)")
+		return errors.New("cairn web needs a fixed port first: run `cairn web service install` (port 7878) or `cairn settings ui.web.port 7777`")
 	}
 	ts, err := tailscaleBin()
 	if err != nil {
@@ -106,6 +161,9 @@ func webPhoneOn(cmd *cobra.Command, yes bool) error {
 	origin := "https://" + host
 	out := cmd.OutOrStdout()
 	_, _ = fmt.Fprintf(out, "will run: tailscale serve --bg %d\nwill set: ui.web.origin = %q\n", port, origin)
+	if restart != nil {
+		_, _ = fmt.Fprintf(out, "will run: %s (the web service reads ui.web.origin when it starts)\n", strings.Join(restart, " "))
+	}
 	if !yes {
 		ok, err := ask(ctxOf(cmd), cmd.InOrStdin(), out, "Continue?")
 		if err != nil || !ok {
@@ -127,6 +185,7 @@ func webPhoneOn(cmd *cobra.Command, yes bool) error {
 	if err := writeSetting(cmd, "ui.web.origin", origin, false, nil, false); err != nil {
 		return err
 	}
+	restartWebService(cmd, restart)
 	_, _ = fmt.Fprintln(out, "the web server must run with --keep-token (cairn web service does) so the phone stays signed in across restarts")
 	if watchRunning(dirs.State) {
 		_, _ = fmt.Fprintln(out, "cairn agent watch: running (phone notifications work)")

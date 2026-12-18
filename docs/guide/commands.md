@@ -146,8 +146,9 @@ Enter, under the same checks. History records the text's length, not its text.
 ## `cairn agent keys`
 
 `cairn agent keys <id> <key>` presses one key in a conversation's live pane: 1-9, Enter, Escape,
-Up, Down, Tab, BTab or C-c. Any other key is refused before tmux runs. It takes the same lock as
-approve, so it cannot land on a prompt that changed.
+Up, Down, Tab, BTab or C-c. Any other key is refused before tmux runs. It does not check the
+screen: the key goes to whatever the pane shows. It only takes the same lock as approve and send,
+so it never lands in the middle of one of them.
 
 ## `cairn agent rm`
 
@@ -750,8 +751,9 @@ A second cairn web prints the running server's URL instead. --listen beyond loop
 --insecure-remote and is always read-only: there is no TLS.
 
 `cairn web pair` prints a one-time pairing code (6 digits, 5 minutes, 5 tries) that signs a phone in.
-`cairn web phone [--yes] [--off]` runs `tailscale serve`, sets `ui.web.origin`, keeps the login
-token and prints the address and a code; `--off` undoes it. See [phone.md](phone.md).
+`cairn web phone [--yes] [--off]` runs `tailscale serve` to the web port (`ui.web.port`, else the
+installed service's 7878), sets `ui.web.origin`, restarts the installed web service so it reads it,
+keeps the login token and prints the address and a code; `--off` undoes it. See [phone.md](phone.md).
 
 ## `cairn task review`
 
