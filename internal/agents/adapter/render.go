@@ -15,19 +15,30 @@ var knownPlaceholders = map[string]bool{
 }
 
 // scan walks one template element in a single pass, calling emit with each
-// literal run and each placeholder name. Substituted text is never rescanned.
+// literal run and each placeholder name. Doubled braces emit one literal
+// brace. Substituted text is never rescanned.
 func scan(elem string, lit func(string), ph func(string) error) error {
 	for i := 0; i < len(elem); {
-		j := strings.IndexByte(elem[i:], '{')
+		j := strings.IndexAny(elem[i:], "{}")
 		if j < 0 {
 			lit(elem[i:])
 			return nil
 		}
 		lit(elem[i : i+j])
 		i += j
+		if i+1 < len(elem) && elem[i] == elem[i+1] {
+			lit(elem[i : i+1])
+			i += 2
+			continue
+		}
+		if elem[i] == '}' {
+			lit(elem[i : i+1])
+			i++
+			continue
+		}
 		end := strings.IndexByte(elem[i:], '}')
 		if end < 0 {
-			lit(elem[i:])
+			lit(strings.ReplaceAll(elem[i:], "{{", "{"))
 			return nil
 		}
 		if err := ph(elem[i+1 : i+end]); err != nil {
@@ -36,6 +47,15 @@ func scan(elem string, lit func(string), ph func(string) error) error {
 		i += end + 1
 	}
 	return nil
+}
+
+func containsPlaceholder(elem, name string) bool {
+	found := false
+	_ = scan(elem, func(string) {}, func(p string) error {
+		found = found || p == name
+		return nil
+	})
+	return found
 }
 
 type ctxKind int
@@ -47,8 +67,6 @@ const (
 )
 
 // checkPlaceholder is the single rule for one placeholder name in one element.
-// ponytail: there is no escape for a literal "{...}" in an element; such text
-// fails as an unknown placeholder. Known limit, add a "{{" escape if needed.
 func checkPlaceholder(name, elem string, k ctxKind) error {
 	switch k {
 	case ctxDir:
@@ -186,7 +204,7 @@ func (a Adapter) Validate() []FieldError {
 		add("commands.start", "required")
 	}
 	for _, e := range start {
-		if strings.Contains(e, "{id}") && !c.PreassignID {
+		if containsPlaceholder(e, "id") && !c.PreassignID {
 			add("commands.start", "{id} requires capabilities.preassign_id")
 			break
 		}
@@ -263,7 +281,7 @@ func (a Adapter) Validate() []FieldError {
 			if err := checkElement(e, ctxDir); err != nil {
 				add("add_dir", err.Error())
 			}
-			hasDir = hasDir || strings.Contains(e, "{dir}")
+			hasDir = hasDir || containsPlaceholder(e, "dir")
 		}
 		if !hasDir {
 			add("add_dir", "must contain {dir}")
