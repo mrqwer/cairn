@@ -166,7 +166,10 @@ conversation there at once, on the same account (the pane takes the request with
 tool runs at a time). A conversation that does not run is opened in its pane instead, without
 moving your tmux client (`cairn agent open <id> --no-switch`). Refused: a running conversation whose
 tool id is not known yet (a relaunch would start a new conversation), and one running outside a
-cairn pane (exit the tool, then `cairn agent open`). The terminal UI's `X` and the web's Restart run it.
+cairn pane (exit the tool, then `cairn agent open`). A conversation that is working or waiting on a
+permission prompt loses that turn or prompt: the y/N question names the state, and off a terminal
+the restart needs `--yes`. The terminal UI's `X` and the web's Restart run it (their question names
+the state too, then they pass `--yes`).
 
 ## `cairn agent set`
 

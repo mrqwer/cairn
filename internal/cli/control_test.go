@@ -253,3 +253,31 @@ func TestProjectStopRealTmux(t *testing.T) {
 		t.Fatal("forced stop left the session")
 	}
 }
+
+// A restart cuts off a conversation that works or waits on a permission
+// prompt: the question names the state, and off a terminal it needs --yes.
+func TestAgentsRestartBusyNeedsYes(t *testing.T) {
+	for _, c := range []struct{ state, waiting, word string }{
+		{conv.StateWorking, "", "working"},
+		{conv.StateWaiting, conv.WaitingPermission, "permission prompt"},
+	} {
+		t.Run(c.word, func(t *testing.T) {
+			dir, _ := accountsTestEnv(t)
+			putConv(t, dir, conv.Conversation{ID: conv.NewID(findT0, nil), Tool: "fake", NativeID: nativeUUID(9), Cwd: t.TempDir(),
+				LaunchArgv: []string{"fake"}, State: c.state, WaitingFor: c.waiting, CreatedAt: findT0, LastActivityAt: findT0})
+			cv := onlyConv(t, dir)
+			rel, err := testStore(dir).AcquireLock("fake", "cairn-"+cv.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rel()
+			_, err = runHost(t, "", "agent", "restart", cv.ID)
+			if err == nil || !strings.Contains(err.Error(), c.word) || !strings.Contains(err.Error(), "--yes") {
+				t.Fatalf("restart of a busy conversation: %v", err)
+			}
+			if ents, _ := os.ReadDir(filepath.Join(testStore(dir).Dir, "switch")); len(ents) != 0 {
+				t.Fatal("a restart was requested")
+			}
+		})
+	}
+}

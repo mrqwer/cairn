@@ -28,8 +28,10 @@ func newAgentsRestartCmd() *cobra.Command {
 	cmd := renamed(newAgentsResumeCmd(), "restart")
 	cmd.Use = "restart <id|name>"
 	cmd.Short = "Restart a conversation's tool in its pane (the same conversation resumes); not running: open it"
-	cmd.Example = "  cairn agent restart \"fix login\""
+	cmd.Example = "  cairn agent restart \"fix login\"\n" +
+		"  cairn agent restart \"fix login\" --yes   # also while it works"
 	open := cmd.RunE
+	var yes bool
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		e, err := loadAgents()
 		if err != nil {
@@ -57,6 +59,19 @@ func newAgentsRestartCmd() *cobra.Command {
 			return fmt.Errorf("%s runs, but its %s id is not known yet, so a restart would start a new conversation; "+
 				"wait until it is found (or run cairn agent import), then restart again", convTitle(c), c.Tool)
 		}
+		if busy := restartCuts(c); busy != "" && !yes {
+			if !interactive(cmd.InOrStdin()) {
+				return fmt.Errorf("%s is %s: a restart cuts that off; re-run with --yes", convTitle(c), busy)
+			}
+			ok, err := ask(ctxOf(cmd), cmd.InOrStdin(), out, fmt.Sprintf("Restart %s? It is %s: a restart cuts that off.", convTitle(c), busy))
+			if err != nil {
+				return err
+			}
+			if !ok {
+				_, _ = fmt.Fprintln(out, "nothing restarted")
+				return nil
+			}
+		}
 		acct := c.Account
 		if acct == "" {
 			acct = "main"
@@ -83,7 +98,20 @@ func newAgentsRestartCmd() *cobra.Command {
 		_, _ = fmt.Fprintf(out, "restarted %s: its pane resumes it; go to it with: cairn agent open %s\n", convTitle(c), c.ID)
 		return nil
 	}
+	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask when it works or waits on a permission prompt")
 	return cmd
+}
+
+// restartCuts names what a restart of running conversation c cuts off:
+// its turn ("working") or a permission prompt; "" when it is idle.
+func restartCuts(c conv.Conversation) string {
+	switch {
+	case c.State == conv.StateWorking:
+		return c.State
+	case c.State == conv.StateWaiting && c.WaitingFor == conv.WaitingPermission:
+		return "waiting on a permission prompt"
+	}
+	return ""
 }
 
 // newProjectStopCmd is "project stop": close the project's tmux session

@@ -81,8 +81,8 @@ func TestControlKeys(t *testing.T) {
 
 	// On a conversation: X restarts, D deletes; both ask.
 	keys(t, m, c, typed("ljjj")...)
-	asks("X", `cairn agent restart 01C1`)
-	runs("y", "agent", "restart", "01C1")
+	asks("X", `cairn agent restart 01C1 --yes`)
+	runs("y", "agent", "restart", "01C1", "--yes")
 	asks("D", `cairn agent rm 01C1`)
 	runs("y", "agent", "rm", "01C1")
 	// The palette lists them, the go action and a new conversation first.

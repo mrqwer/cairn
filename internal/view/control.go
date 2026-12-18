@@ -1,6 +1,10 @@
 package view
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+)
 
 // The control surface (spec v4 "Control surface"): every action on a
 // conversation, a project's windows and its tmux session, as one key in
@@ -20,10 +24,19 @@ const (
 	ActionProjectArchive = "project.archive"
 )
 
-// RestartAction restarts conversation id's tool in its pane (the same
-// conversation resumes); one that does not run is opened there.
-func RestartAction(id string) Action {
-	return Action{ID: ActionRestart, Label: "Restart conversation", Key: "X", Argv: withArg([]string{"agent", "restart"}, id), Mode: ModeRun, Web: ModeConfirm}
+// RestartAction restarts conversation c's tool in its pane (the same
+// conversation resumes); one that does not run is opened there. Its label
+// names a state the restart cuts off (a turn, a permission prompt), so
+// the y/N question does; the UI asked, so it runs with --yes.
+func RestartAction(c HomeConv) Action {
+	label := "Restart conversation"
+	switch {
+	case c.State == conv.StateWorking:
+		label += " (now working)"
+	case c.State == conv.StateWaiting && c.Waiting == WaitingPermission:
+		label += " (waiting on a permission prompt)"
+	}
+	return Action{ID: ActionRestart, Label: label, Key: "X", Argv: argThen([]string{"agent", "restart"}, c.ID, "--yes"), Mode: ModeRun, Web: ModeConfirm}
 }
 
 // RmAction removes conversation id's record (undoable; the transcript

@@ -23,7 +23,7 @@ func TestAppControlActions(t *testing.T) {
 		id, q, cmd string
 		destroys   bool
 	}{
-		{view.ActionRestart, "conv=01C1", "cairn agent restart 01C1", true},
+		{view.ActionRestart, "conv=01C1", "cairn agent restart 01C1 --yes", true},
 		{view.ActionRm, "conv=01C1", "cairn agent rm 01C1", true},
 		{view.ActionPurge, "conv=01C1", "cairn agent rm 01C1 --purge --yes", true},
 		{view.ActionStop, "project=api", "cairn project stop api --yes", true},
@@ -57,6 +57,10 @@ func TestAppControlActions(t *testing.T) {
 		if !slices.Contains(runs, w) {
 			t.Errorf("never ran %q (ran %q)", w, runs)
 		}
+	}
+	// The restart of a working conversation names its state in the confirm.
+	if doc := appPreview(t, l, view.ActionRestart, "conv=01C3"); !strings.Contains(doc.Label, "now working") {
+		t.Errorf("restart of a working conversation: %+v", doc)
 	}
 	// A window name that could be read as a flag or a path is refused.
 	for _, q := range []string{"project=api&name=-x", "project=api&name=a/b", "project=nope&name=x"} {
