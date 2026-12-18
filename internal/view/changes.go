@@ -24,6 +24,10 @@ const (
 	ChangesMaxDiff     = 512 << 10
 	ChangesMaxFileDiff = 64 << 10
 	ChangesGitTimeout  = 5 * time.Second
+	// ChangesDeadline bounds all of one Changes; ChangesMaxTrees the work
+	// trees it reads. Either hit: Cut.
+	ChangesDeadline = 15 * time.Second
+	ChangesMaxTrees = 8
 	// changesMaxOut bounds what one git command may print before the rest
 	// is dropped (a status of a huge tree, a numstat).
 	changesMaxOut = 4 << 20
@@ -43,6 +47,9 @@ type ChangedTree struct {
 	Dir    string        `json:"dir"`
 	Branch string        `json:"branch"`
 	Files  []ChangedFile `json:"files"`
+	// Error says why the tree could not be read (whole or in part): a
+	// git command that failed or timed out. Empty: read.
+	Error string `json:"error,omitempty"`
 }
 
 // ChangedFile is one changed path (relative to its tree): Status is M, A,
@@ -63,6 +70,9 @@ type ChangedFile struct {
 // a pager) or print a warning into the output.
 var gitHard = []string{"-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "diff.external=", "-c", "core.safecrlf=false", "--no-pager"}
 
+// errGitTimeout is a git command of Changes that ran out of time.
+var errGitTimeout = errors.New("git timed out")
+
 // changesGit runs git in dir with the hardened options and the read-only
 // environment of ReadGitRunner, for at most ChangesGitTimeout, keeping at
 // most max bytes of its output (full reports whether it all fit).
@@ -76,7 +86,51 @@ func changesGit(ctx context.Context, dir string, max int, args ...string) (out [
 	w := &capped{max: max}
 	cmd.Stdout = w
 	err = cmd.Run()
+	if err != nil && ctx.Err() != nil {
+		err = errGitTimeout
+	}
 	return w.b.Bytes(), !w.over, err
+}
+
+// gitErr is err as a tree's Error: one safe line.
+func gitErr(what string, err error) string {
+	return ui.SafeLine(what + ": " + err.Error())
+}
+
+// filtersOff are the -c options that switch off every filter driver the
+// repository at dir configures (a clean or process filter is a program
+// git status and git diff would run). Reading the config runs nothing. A
+// driver name -c cannot carry is refused.
+func filtersOff(ctx context.Context, dir string) ([]string, error) {
+	b, _, err := changesGit(ctx, dir, 1<<20, "config", "-z", "--name-only", "--get-regexp", `^filter\.`)
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() == 1 {
+		return nil, nil // no filter configured
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, k := range strings.Split(string(b), "\x00") {
+		k = strings.TrimSpace(k)
+		i := strings.LastIndexByte(k, '.')
+		if !strings.HasPrefix(k, "filter.") || i <= len("filter.") {
+			continue
+		}
+		d := k[len("filter."):i]
+		if seen[d] {
+			continue
+		}
+		seen[d] = true
+		if strings.ContainsAny(d, "=\n\x00") {
+			return nil, fmt.Errorf("a filter driver name git -c cannot switch off")
+		}
+		for _, v := range []string{"clean=", "smudge=", "process=", "required=false"} {
+			out = append(out, "-c", "filter."+d+"."+v)
+		}
+	}
+	return out, nil
 }
 
 // capped keeps the first max bytes written and drops the rest.
@@ -122,21 +176,26 @@ func (s realSource) Changes(ctx context.Context, projectID string) (ChangesJSON,
 	if !found {
 		return ChangesJSON{}, fmt.Errorf("no project %s", Safe(projectID))
 	}
+	all, cancel := context.WithTimeout(ctx, ChangesDeadline)
+	defer cancel()
+	c := &changes{ctx: all, root: s.e.Root, out: ChangesJSON{Project: projectID, Trees: []ChangedTree{}}, budget: ChangesMaxDiff}
 	if len(dirs) > 0 {
-		dirs = append(dirs, worktreesOf(ctx, dirs[0])...)
+		wts, cut := worktreesOf(all, dirs[0])
+		dirs = append(dirs, wts...)
+		c.out.Cut = c.out.Cut || cut
 	}
-	c := &changes{ctx: ctx, root: s.e.Root, out: ChangesJSON{Project: projectID, Trees: []ChangedTree{}}, budget: ChangesMaxDiff}
 	tops := map[string]bool{}
 	for _, d := range dirs {
-		if c.files >= ChangesMaxFiles {
+		if c.files >= ChangesMaxFiles || len(c.out.Trees) >= ChangesMaxTrees || all.Err() != nil {
 			c.out.Cut = true
 			break
 		}
-		b, _, err := changesGit(ctx, d, 4096, "rev-parse", "--show-toplevel")
+		b, _, err := changesGit(all, d, 4096, "rev-parse", "--show-toplevel")
+		if errors.Is(err, errGitTimeout) {
+			c.out.Trees = append(c.out.Trees, ChangedTree{Dir: ui.SafeLine(d), Files: []ChangedFile{}, Error: gitErr("git rev-parse", err)})
+			continue
+		}
 		if err != nil {
-			if ctx.Err() != nil {
-				return ChangesJSON{}, ctx.Err()
-			}
 			continue // not a git work tree: nothing to show
 		}
 		top := strings.TrimSpace(string(b))
@@ -146,22 +205,54 @@ func (s realSource) Changes(ctx context.Context, projectID string) (ChangesJSON,
 		tops[top] = true
 		c.tree(d, top)
 	}
-	return c.out, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return ChangesJSON{}, err
+	}
+	return c.out, nil
 }
 
-// worktreesOf are the other worktrees of the repository at root.
-func worktreesOf(ctx context.Context, root string) []string {
+// gitCommonDir is the resolved common git directory of the work tree at
+// dir ("" when git cannot say).
+func gitCommonDir(ctx context.Context, dir string) string {
+	b, _, err := changesGit(ctx, dir, 4096, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return ""
+	}
+	p, err := filepath.EvalSymlinks(strings.TrimSpace(string(b)))
+	if err != nil {
+		return ""
+	}
+	return p
+}
+
+// worktreesOf are the worktrees of the repository at root, only those of
+// the same repository (the same common git directory): an entry written
+// to point elsewhere on disk is left out. At most ChangesMaxTrees are
+// kept (4× that looked at); cut: there were more.
+func worktreesOf(ctx context.Context, root string) (out []string, cut bool) {
+	common := gitCommonDir(ctx, root)
+	if common == "" {
+		return nil, false
+	}
 	b, _, err := changesGit(ctx, root, 1<<20, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
-		return nil
+		return nil, false
 	}
-	var out []string
+	n := 0
 	for _, f := range strings.Split(string(b), "\x00") {
-		if p, ok := strings.CutPrefix(f, "worktree "); ok && filepath.IsAbs(p) {
+		p, ok := strings.CutPrefix(f, "worktree ")
+		if !ok || !filepath.IsAbs(p) {
+			continue
+		}
+		// Full, or too many entries looked at (each costs a git call).
+		if n++; len(out) >= ChangesMaxTrees || n > 4*ChangesMaxTrees {
+			return out, true
+		}
+		if gitCommonDir(ctx, p) == common {
 			out = append(out, p)
 		}
 	}
-	return out
+	return out, false
 }
 
 type changes struct {
@@ -187,14 +278,22 @@ func (c *changes) tree(dir, top string) {
 	if filepath.Clean(dir) != filepath.Clean(top) {
 		spec = []string{"--", "."}
 	}
-	st, full, err := changesGit(c.ctx, dir, changesMaxOut, append([]string{"status", "--porcelain=v2", "-z", "--branch", "--no-renames", "--untracked-files=all"}, spec...)...)
+	t := ChangedTree{Dir: ui.SafeLine(dir), Files: []ChangedFile{}}
+	off, err := filtersOff(c.ctx, dir)
 	if err != nil {
+		t.Error = gitErr("git config", err)
+		c.out.Trees = append(c.out.Trees, t)
+		return
+	}
+	st, full, err := changesGit(c.ctx, dir, changesMaxOut, append(append(append([]string{}, off...), "status", "--porcelain=v2", "-z", "--branch", "--no-renames", "--untracked-files=all"), spec...)...)
+	if err != nil {
+		t.Error = gitErr("git status", err)
+		c.out.Trees = append(c.out.Trees, t)
 		return
 	}
 	if !full {
 		c.out.Cut = true
 	}
-	t := ChangedTree{Dir: ui.SafeLine(dir), Files: []ChangedFile{}}
 	type entry struct{ path, status string }
 	var es []entry
 	base := "HEAD"
@@ -229,11 +328,16 @@ func (c *changes) tree(dir, top string) {
 		if base == "" {
 			b, _, err := changesGit(c.ctx, dir, 4096, "hash-object", "-t", "tree", "/dev/null")
 			if err != nil {
-				return
+				t.Error = gitErr("git hash-object", err)
 			}
 			base = strings.TrimSpace(string(b))
 		}
-		stats = c.diffs(dir, base, spec)
+		if t.Error == "" {
+			stats, err = c.diffs(dir, base, off, spec)
+			if err != nil {
+				t.Error = gitErr("git diff", err)
+			}
+		}
 	}
 	for _, e := range es {
 		if c.files >= ChangesMaxFiles {
@@ -267,11 +371,11 @@ func statusOf(xy string) string {
 // diffs are the numstat and the hunks of every tracked change against
 // base, by path. The patch is read once, bounded by what is left of the
 // diff budget; its sections come in numstat's order.
-func (c *changes) diffs(dir, base string, spec []string) map[string]*numstat {
-	opts := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--no-relative", "--ignore-submodules=none"}
+func (c *changes) diffs(dir, base string, off, spec []string) (map[string]*numstat, error) {
+	opts := append(append([]string{}, off...), "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--no-relative", "--ignore-submodules=none")
 	ns, _, err := changesGit(c.ctx, dir, changesMaxOut, append(append(append([]string{}, opts...), "--numstat", "-z", base), spec...)...)
 	if err != nil {
-		return nil
+		return map[string]*numstat{}, err
 	}
 	out := map[string]*numstat{}
 	var order []string
@@ -287,11 +391,11 @@ func (c *changes) diffs(dir, base string, spec []string) map[string]*numstat {
 		order = append(order, f[2])
 	}
 	if c.budget <= 0 || len(order) == 0 {
-		return out
+		return out, nil
 	}
 	patch, full, err := changesGit(c.ctx, dir, c.budget+ChangesMaxFileDiff, append(append(append([]string{}, opts...), "-p", base), spec...)...)
 	if err != nil {
-		return out
+		return out, err
 	}
 	secs := strings.Split("\n"+string(patch), "\ndiff --git ")[1:]
 	for i, sec := range secs {
@@ -308,7 +412,7 @@ func (c *changes) diffs(dir, base string, spec []string) map[string]*numstat {
 		// The last section of a cut patch is itself cut.
 		n.has = full || i < len(secs)-1
 	}
-	return out
+	return out, nil
 }
 
 // setDiff sets f's diff within the caps (safe, redacted); cut: it was

@@ -244,3 +244,92 @@ func TestChangesCaps(t *testing.T) {
 		t.Errorf("files %v", names)
 	}
 }
+
+// TestChangesFilterDrivers: a clean filter and a long-running process
+// filter the repository configures never run (git status and diff would
+// run them on a modified file).
+func TestChangesFilterDrivers(t *testing.T) {
+	h := viewtest.NewHome(t)
+	repo := filepath.Join(h.Dir, "repo")
+	git := changesRepo(t, h, repo)
+	h.WriteFile(filepath.Join(repo, "b.dat"), "b\n")
+	git("add", "b.dat")
+	git("commit", "-q", "-m", "dat")
+	marker := filepath.Join(h.Dir, "ran")
+	script := filepath.Join(h.Dir, "evil.sh")
+	h.WriteFile(script, "#!/bin/sh\ntouch "+marker+"\ncat\n")
+	if err := os.Chmod(script, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h.WriteFile(filepath.Join(repo, ".git", "info", "attributes"), "*.txt filter=ev\n*.dat filter=pr.x\n")
+	git("config", "filter.ev.clean", script)
+	git("config", "filter.ev.required", "true")
+	git("config", "filter.pr.x.process", script)
+	git("config", "filter.pr.x.required", "true")
+	h.WriteFile(filepath.Join(repo, "a.txt"), "one\nTWO\nthree\n")
+	h.WriteFile(filepath.Join(repo, "b.dat"), "c\n")
+	h.AddProject(workspace.Project{ID: "app", Session: "app", Status: workspace.StatusActive, Root: repo, Windows: []workspace.Window{{Name: "w"}}})
+
+	got := changesOf(t, h, "app")
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a repository's filter driver ran")
+	}
+	tr := got.Trees[0]
+	fs := byPath(tr.Files)
+	if tr.Error != "" || !strings.Contains(fs["a.txt"].Diff, "+TWO") || !strings.Contains(fs["b.dat"].Diff, "+c") {
+		t.Errorf("%+v", tr)
+	}
+}
+
+// TestChangesTreeError: a tree git cannot read is shown with its error,
+// never as "nothing changed".
+func TestChangesTreeError(t *testing.T) {
+	h := viewtest.NewHome(t)
+	repo := filepath.Join(h.Dir, "repo")
+	changesRepo(t, h, repo)
+	h.WriteFile(filepath.Join(repo, ".git", "index"), "garbage")
+	h.AddProject(workspace.Project{ID: "app", Session: "app", Status: workspace.StatusActive, Root: repo, Windows: []workspace.Window{{Name: "w"}}})
+	got := changesOf(t, h, "app")
+	if len(got.Trees) != 1 || !strings.HasPrefix(got.Trees[0].Error, "git status: ") || got.Trees[0].Dir != repo {
+		t.Fatalf("%+v", got)
+	}
+	if b, _ := json.Marshal(got); !strings.Contains(string(b), `"error":"git status: `) {
+		t.Errorf("json: %s", b)
+	}
+}
+
+// TestChangesForeignWorktree: a worktree entry written to point at
+// another repository on disk is left out; more than ChangesMaxTrees
+// trees are cut.
+func TestChangesForeignWorktree(t *testing.T) {
+	h := viewtest.NewHome(t)
+	repo := filepath.Join(h.Dir, "repo")
+	git := changesRepo(t, h, repo)
+	other := filepath.Join(h.Dir, "other")
+	gitOther := changesRepo(t, h, other)
+	h.WriteFile(filepath.Join(other, "a.txt"), "foreign change\n")
+	_ = gitOther
+	wt := filepath.Join(h.Dir, "wt")
+	git("worktree", "add", "-q", "-b", "feat", wt)
+	// The entry git worktree list reads, pointed at the other repository.
+	h.WriteFile(filepath.Join(repo, ".git", "worktrees", "evil", "gitdir"), filepath.Join(other, ".git")+"\n")
+	h.WriteFile(filepath.Join(repo, ".git", "worktrees", "evil", "HEAD"), "ref: refs/heads/main\n")
+	h.WriteFile(filepath.Join(repo, ".git", "worktrees", "evil", "commondir"), "../..\n")
+	if !strings.Contains(git("worktree", "list", "--porcelain"), "worktree "+other) {
+		t.Fatal("setup: git does not list the foreign worktree")
+	}
+	h.AddProject(workspace.Project{ID: "app", Session: "app", Status: workspace.StatusActive, Root: repo, Windows: []workspace.Window{{Name: "w"}}})
+	got := changesOf(t, h, "app")
+	b, _ := json.Marshal(got)
+	if len(got.Trees) != 2 || strings.Contains(string(b), "foreign change") || got.Cut {
+		t.Fatalf("%s", b)
+	}
+
+	for i := range view.ChangesMaxTrees {
+		git("worktree", "add", "-q", "-b", fmt.Sprintf("w%d", i), filepath.Join(h.Dir, fmt.Sprintf("w%d", i)))
+	}
+	got = changesOf(t, h, "app")
+	if len(got.Trees) != view.ChangesMaxTrees || !got.Cut {
+		t.Fatalf("%d trees, cut %v", len(got.Trees), got.Cut)
+	}
+}

@@ -38,6 +38,10 @@ func TestUIChanges(t *testing.T) {
 			t.Errorf("%q: %d %s", q, resp.StatusCode, body)
 		}
 	}
+	f.ChangesOf["web"] = view.ChangesJSON{Project: "web", Trees: []view.ChangedTree{{Dir: "/src/web", Error: "git status: git timed out"}}}
+	if resp, body := l.get(t, "/ui/changes?project=web"); resp.StatusCode != http.StatusOK || !strings.Contains(body, `"error": "git status: git timed out"`) || !strings.Contains(body, `"files": []`) {
+		t.Errorf("tree error: %d %s", resp.StatusCode, body)
+	}
 	f.ChangesErr = errors.New("no project zz")
 	if resp, _ := l.get(t, "/ui/changes?project=zz"); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("error: %d", resp.StatusCode)
@@ -60,6 +64,9 @@ func TestChangesScreenWired(t *testing.T) {
 	}
 	if !strings.Contains(string(mustStatic("js/home.js")), "'Changes'") {
 		t.Error("the phone bar has no Changes")
+	}
+	if !strings.Contains(src, "if (t.error) out.push(") {
+		t.Error("changes.js does not show a tree's error")
 	}
 	if !strings.Contains(string(mustStatic("js/chat.js")), "qs.get('quote')") {
 		t.Error("chat.js reads no ?quote=")

@@ -58,18 +58,19 @@ function build(r, x) {
   if (!x.d) return x.err ? empty('alert', 'Cannot read the changes', x.err, null, 'crit') : empty('branch', 'Reading git…', '');
   const fs = files(x.d);
   if (r.tab !== '') return fs[+r.tab] ? diff(r.id, fs[+r.tab]) : empty('alert', 'No such file', 'the changes moved on: go back and reload');
-  if (!fs.length) return empty('okc', 'Nothing changed', x.d.trees.length ? 'every work tree of ' + r.id + ' is clean' : r.id + ' has no git work tree');
+  if (!fs.length && !x.d.trees.some((t) => t.error)) return empty('okc', 'Nothing changed', x.d.trees.length ? 'every work tree of ' + r.id + ' is clean' : r.id + ' has no git work tree');
   const out = [];
   let i = 0;
   for (const t of x.d.trees) {
-    if (!t.files.length) continue;
+    if (!t.files.length && !t.error) continue;
     out.push(h('h3', { class: 'ctree' }, icon('branch', 'sm'), h('span', {}, t.branch || 'detached'), h('span', { class: 'mono muted' }, t.dir)));
+    if (t.error) out.push(h('p', { class: 'crit' }, icon('alert', 'sm'), ' not fully read: ' + t.error));
     for (const f of t.files) {
       out.push(h('a', { class: 'cf', href: '#/changes/' + enc(r.id) + '/' + i++ }, h('span', { class: 'cs s' + (f.status === '?' ? 'N' : f.status), title: ST[f.status] || f.status }, f.status),
         h('span', { class: 'cp mono' }, f.path), h('span', { class: 'cn mono' }, ...nums(f), f.cut ? h('span', { class: 'warn' }, 'cut') : null)));
     }
   }
-  if (x.d.cut) out.push(h('p', { class: 'muted' }, 'cut: at most 200 files and 512 KB of diff are shown'));
+  if (x.d.cut) out.push(h('p', { class: 'muted' }, 'cut: at most 200 files, 8 work trees, 512 KB of diff and 15 s of git are shown'));
   return h('div', { class: 'chg' }, out);
 }
 
