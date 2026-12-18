@@ -362,8 +362,8 @@ type Pane interface {
 	// Line types text literally and then Enter, in one tmux command.
 	Line(ctx context.Context, text string) error
 	// Paste pastes text (bracketed when the program asked for it, so a
-	// newline inside does not submit) and then presses Enter, in one tmux
-	// command.
+	// newline inside does not submit), waits a short settle and then
+	// presses Enter; the caller holds the guard lock throughout.
 	Paste(ctx context.Context, text string) error
 }
 

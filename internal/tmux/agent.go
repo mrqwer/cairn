@@ -98,11 +98,18 @@ func (c Client) SendLine(ctx context.Context, paneID, text string) error {
 	return c.run(ctx, "send-keys", "-t", paneID, "-l", "--", escSemi(text), ";", "send-keys", "-t", paneID, "Enter")
 }
 
-// PasteText pastes text into pane paneID and presses Enter, in one tmux
-// invocation: load-buffer reads the text from stdin into a buffer of its
-// own name, paste-buffer -p pastes it (bracketed when the program asked
-// for it, so a newline inside does not submit) and deletes it, send-keys
-// presses Enter. Trailing newlines are dropped first, so one Enter
+// pasteSettle is the pause between the paste and the Enter: a TUI that
+// is still taking a large paste in reads an Enter sent with it as part of
+// the text, and the prompt is not submitted.
+var pasteSettle = 200 * time.Millisecond
+
+// PasteText pastes text into pane paneID and presses Enter: load-buffer
+// reads the text from stdin into a buffer of its own name and
+// paste-buffer -p pastes it (bracketed when the program asked for it, so
+// a newline inside does not submit) and deletes it, in one tmux
+// invocation; after pasteSettle (cut short by ctx, then no Enter) a
+// send-keys presses Enter. The caller holds the pane's guard lock across
+// the whole call. Trailing newlines are dropped first, so one Enter
 // submits. Only a real tmux (an OSRunner) can take stdin.
 func (c Client) PasteText(ctx context.Context, paneID, text string) error {
 	if !strings.HasPrefix(paneID, "%") {
@@ -124,13 +131,20 @@ func (c Client) PasteText(ctx context.Context, paneID, text string) error {
 	r.Stdin = strings.NewReader(text)
 	in := Client{R: r, Socket: c.Socket, SocketFile: c.SocketFile}
 	err := in.run(ctx, "load-buffer", "-b", buf, "-", ";",
-		"paste-buffer", "-p", "-d", "-b", buf, "-t", paneID, ";",
-		"send-keys", "-t", paneID, "Enter")
+		"paste-buffer", "-p", "-d", "-b", buf, "-t", paneID)
 	if err != nil {
 		// paste-buffer -d deletes the buffer only once it pasted.
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = c.run(dctx, "delete-buffer", "-b", buf)
+		return err
 	}
-	return err
+	t := time.NewTimer(pasteSettle)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("tmux: pasted, Enter not sent: %w", ctx.Err())
+	case <-t.C:
+	}
+	return c.run(ctx, "send-keys", "-t", paneID, "Enter")
 }

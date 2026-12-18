@@ -116,3 +116,60 @@ func TestPasteTextMultiline(t *testing.T) {
 		t.Fatal("pasted into a non-pane id")
 	}
 }
+
+// TestPasteTextSettlesBeforeEnter: the Enter reaches the pane only after
+// the pasted text had time to settle (a TUI that has not finished taking
+// the paste would otherwise read the Enter as part of it), and a context
+// cancelled while settling sends no Enter.
+func TestPasteTextSettlesBeforeEnter(t *testing.T) {
+	c := testServer(t, true)
+	dir := t.TempDir()
+	cmd := exec.Command("tmux", "-L", c.Socket, "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", holder+":", "-c", dir,
+		`stty raw -echo; printf '\033[?2004h'; exec cat > raw`)
+	cmd.Env = cleanEnv(os.Environ())
+	b, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane := strings.TrimSpace(string(b))
+	raw := filepath.Join(dir, "raw")
+	waitFor(t, "raw cat", func() bool { _, err := os.Stat(raw); return err == nil })
+	done := make(chan error, 1)
+	go func() { done <- c.PasteText(ctxT(t), pane, "a\nb") }()
+	var pasted, entered time.Time
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && entered.IsZero(); time.Sleep(2 * time.Millisecond) {
+		got, _ := os.ReadFile(raw)
+		if pasted.IsZero() && strings.Contains(string(got), "\x1b[201~") {
+			pasted = time.Now()
+		}
+		if strings.HasSuffix(string(got), "\x1b[201~\r") {
+			entered = time.Now()
+		}
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if pasted.IsZero() || entered.IsZero() {
+		t.Fatal("no paste or no Enter")
+	}
+	if gap := entered.Sub(pasted); gap < 100*time.Millisecond {
+		t.Fatalf("Enter came %v after the paste, want a settle of ~%v", gap, pasteSettle)
+	}
+
+	// Cancelled while settling: the text is pasted, no Enter follows.
+	if err := os.Truncate(raw, 0); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), pasteSettle/2+50*time.Millisecond)
+	defer cancel()
+	if err := c.PasteText(ctx, pane, "c"); err == nil {
+		t.Fatal("a cancelled paste reported success")
+	}
+	time.Sleep(pasteSettle + 100*time.Millisecond)
+	if got, _ := os.ReadFile(raw); strings.Contains(string(got), "\r") {
+		t.Fatalf("Enter sent after cancel: %q", got)
+	}
+	if bufs, err := c.output(ctxT(t), "list-buffers", "-F", "#{buffer_name}"); err != nil || strings.Contains(bufs, "cairn") {
+		t.Fatalf("buffers left: %v %q", err, bufs)
+	}
+}
