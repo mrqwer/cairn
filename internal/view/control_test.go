@@ -17,7 +17,7 @@ func TestControlActions(t *testing.T) {
 		cmd     string
 		confirm bool
 	}{
-		{RestartAction(c.ID), "cairn agent restart 01A", true},
+		{RestartAction(c), "cairn agent restart 01A --yes", true},
 		{RmAction(c.ID), "cairn agent rm 01A", true},
 		{PurgeAction(c.ID), "cairn agent rm 01A --purge --yes", true},
 		{StopAction("api"), "cairn project stop api --yes", true},
@@ -70,7 +70,7 @@ func TestControlWebActions(t *testing.T) {
 		p    map[string]string
 		argv string
 	}{
-		{ActionRestart, map[string]string{"conv": "01A"}, "agent restart 01A"},
+		{ActionRestart, map[string]string{"conv": "01A"}, "agent restart 01A --yes"},
 		{ActionRm, map[string]string{"conv": "01A", "rev": "ab"}, "agent rm --expect-rev=ab 01A"},
 		{ActionPurge, map[string]string{"conv": "01A"}, "agent rm 01A --purge --yes"},
 		{ActionStop, map[string]string{"project": "api"}, "project stop api --yes"},
@@ -87,6 +87,23 @@ func TestControlWebActions(t *testing.T) {
 		}
 		if got := strings.Join(a.WebArgv(), " "); got != tc.argv {
 			t.Errorf("%s: web runs %q, want %q", tc.id, got, tc.argv)
+		}
+	}
+}
+
+// The restart's question names a state it cuts off.
+func TestRestartActionNamesState(t *testing.T) {
+	for _, c := range []struct {
+		hc   HomeConv
+		want string
+	}{
+		{HomeConv{ID: "01A", State: "idle"}, "Restart conversation"},
+		{HomeConv{ID: "01A", State: "working"}, "Restart conversation (now working)"},
+		{HomeConv{ID: "01A", State: "waiting", Waiting: WaitingPermission}, "Restart conversation (waiting on a permission prompt)"},
+		{HomeConv{ID: "01A", State: "waiting", Waiting: "input"}, "Restart conversation"},
+	} {
+		if got := RestartAction(c.hc).Label; got != c.want {
+			t.Errorf("%+v: %q, want %q", c.hc, got, c.want)
 		}
 	}
 }

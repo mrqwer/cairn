@@ -36,7 +36,7 @@
                                                                                                                         
  What the keys run here                                                                                                 
  r              rename conversation   cairn agent name 01C1                                                             
- X              restart conversation  cairn agent restart 01C1                                                          
+ X              restart conversation  cairn agent restart 01C1 --yes                                                    
                                                                                                                         
 ---
 .bbbbb..................................................................................................................

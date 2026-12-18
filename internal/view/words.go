@@ -249,6 +249,9 @@ const (
 	WebPromptUnread = "that prompt was not read here or is answered already: read it again"
 	// WebConfirmSlug labels the field a not-undoable run needs.
 	WebConfirmSlug = "Type the task slug to confirm"
+	// WebConfirmProject labels it for a project stop that closes unsaved
+	// work or the server's own session.
+	WebConfirmProject = "Type the project id to confirm"
 	// WebConfirmWrong refuses a not-undoable run whose typed slug is not
 	// the task's.
 	WebConfirmWrong = "The typed slug is not the task's; nothing ran"

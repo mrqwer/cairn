@@ -52,7 +52,7 @@ commented `cairn.toml`. Or start from an example:
   ```
 
   Do not copy the example's `projects/`: step 3 creates your projects from your live sessions,
-  and an example project would show up in `cairn sync --plan` and `cairn project ls`. If `init --host`
+  and an example project would show up in `cairn sync --plan` and `cairn project ls`. If `cairn init`
   already wrote a `cairn.toml`, `cp -n` keeps it: merge the example's lines by hand.
 
 **Check:** `cairn config validate` prints `configuration ok`; `cairn config explain` lists every

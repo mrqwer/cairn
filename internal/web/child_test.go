@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -71,6 +72,12 @@ func fakeCairn() int {
 				n, _ := strconv.Atoi(strings.TrimSpace(string(c)))
 				return n
 			}
+			return 0
+		}
+	}
+	if slices.Contains(args, "--plan") {
+		if b, err := os.ReadFile(fakeFile("plan")); err == nil {
+			_, _ = os.Stdout.Write(b)
 			return 0
 		}
 	}

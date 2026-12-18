@@ -166,7 +166,10 @@ conversation there at once, on the same account (the pane takes the request with
 tool runs at a time). A conversation that does not run is opened in its pane instead, without
 moving your tmux client (`cairn agent open <id> --no-switch`). Refused: a running conversation whose
 tool id is not known yet (a relaunch would start a new conversation), and one running outside a
-cairn pane (exit the tool, then `cairn agent open`). The terminal UI's `X` and the web's Restart run it.
+cairn pane (exit the tool, then `cairn agent open`). A conversation that is working or waiting on a
+permission prompt loses that turn or prompt: the y/N question names the state, and off a terminal
+the restart needs `--yes`. The terminal UI's `X` and the web's Restart run it (their question names
+the state too, then they pass `--yes`).
 
 ## `cairn agent set`
 
@@ -241,6 +244,10 @@ keeps the same list:
 - **Removed settings**: `cairn.toml` or a profile still sets keys of parts removed in v4 (`[host]`,
   `[knowledge]`, `[confighub]`, `[modules]`, `tasks.gate_banned`). They are ignored; one note lists
   them and the data directories those parts left, which cairn never touches.
+- **Host module leftovers** (Linux): the user units, `/var/lib/cairn/host` or the sleep hooks that
+  v3's `cairn host apply` installed are still there, whatever `cairn.toml` says. It prints the
+  `systemctl --user disable --now`, `rm` and `sudo rm` commands that remove them
+  ([upgrade-v4.md](upgrade-v4.md)).
 - **History**: unreadable `history.jsonl` lines, or their copies kept in `history.damaged.jsonl`
   (delete that file once checked; the `damaged` events left behind show nothing).
 - **Conversation records**: unreadable record lines, or conversations with times in the future.
@@ -351,8 +358,8 @@ It never touches a home that is set up: when `cairn.toml` exists (a file, a link
 one), the projects directory has a project file, the config directory cannot be read, cairn was used
 on this home before (its upgrade stamp says `v2`, or would: history, accounts; a damaged stamp kept
 aside) or cairn's user units are installed, it says so, exits 1 and changes nothing; change settings with `cairn settings <key> <value>` then. The main help
-lists `init` only while it would run. The old `cairn init --host` still writes the detected host
-values (now `cairn system init --host`).
+lists `init` only while it would run. (`cairn init --host` went with the host module in v4:
+[upgrade-v4.md](upgrade-v4.md).)
 
 ## `cairn note`
 
@@ -404,7 +411,14 @@ closed; a session of the same name made by hand is left alone. It asks y/N, nami
 its windows and the conversations it stops; off a terminal it needs `--yes`. `--plan` only says what
 would be closed. Not undoable: `cairn open <p>` starts the session again and its conversations
 resume in their panes. The project file is not changed (`cairn project archive` also stops managing
-it). The terminal UI's `s` and the web's Stop session run it.
+it).
+
+A pane whose foreground program is not a shell (an editor, a server, `sleep`: unsaved work there is
+lost) and the session the command itself runs in (its own terminal would close) are named in the
+plan and the question, and the stop is refused without `--force`, also with `--yes`. Conversation
+panes are not counted: cairn resumes them. The terminal UI's `s` and the web's Stop session run it:
+they read `--plan` first; when it names such a pane the terminal UI asks for Shift+Y and the web for
+the project id typed, then they run it with `--force`.
 
 ## `cairn settings`
 

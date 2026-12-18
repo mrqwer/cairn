@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -162,6 +163,7 @@ func doctorResults(ctx context.Context, socket, scope string) ([]doctor.Result, 
 			wc = append(wc, historyChecks(dirs)...)
 		}
 		wc = append(wc, configChecks()...)
+		wc = append(wc, hostLeftoverChecks(runtime.GOOS)...)
 		checks = append(checks, wc...)
 	}
 	if in("agents") {

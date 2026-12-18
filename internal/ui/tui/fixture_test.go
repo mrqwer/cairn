@@ -116,7 +116,7 @@ func dataFake() *viewtest.Fake {
 			Now: []string{"Сузить контекст до логина."}, Next: []string{"Добавить тест на редирект."}}},
 		DailyNote: view.Daily{Found: true, Done: 2, Total: 3},
 		SettingList: []view.SettingJSON{
-			{Key: "knowledge.root", Value: "~/notes", Layer: "user", File: "/h/.config/cairn/cairn.toml", Changed: true},
+			{Key: "tmux.socket", Value: "cairn", Layer: "user", File: "/h/.config/cairn/cairn.toml", Changed: true},
 			{Key: "tasks.branch_prefix", Value: "task", Layer: "defaults", File: "embedded"},
 			{Key: "tasks.worktree_root", Value: "~/wt", Layer: "defaults", File: "embedded"},
 		},

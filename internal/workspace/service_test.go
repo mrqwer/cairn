@@ -69,8 +69,8 @@ func TestServiceActionsShape(t *testing.T) {
 		if err := plan.CheckUserAction(a); err != nil {
 			t.Errorf("action %d rejected: %v", i, err)
 		}
-		if a.NeedsRoot || a.Policy == "" && a.Kind != plan.RunCommand {
-			t.Errorf("action %d: bad NeedsRoot/Policy: %+v", i, a)
+		if a.Policy == "" && a.Kind != plan.RunCommand {
+			t.Errorf("action %d: no Policy: %+v", i, a)
 		}
 		switch a.Kind {
 		case plan.WriteFile:

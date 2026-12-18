@@ -231,6 +231,10 @@ const (
 	PromptGone  = "no permission prompt to answer"
 	ReadingAsk  = "reading the prompt…"
 	PromptMoved = "the prompt came back after the cursor moved: press y again"
+	// ReadingStop and StopMoved: the terminal UI reads a stop's plan
+	// before it asks y/N.
+	ReadingStop = "reading what the stop closes…"
+	StopMoved   = "the stop's plan came back after the cursor moved: press s again"
 	ReplyOff    = "it is not waiting for a reply in its pane"
 )
 

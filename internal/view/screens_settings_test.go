@@ -36,7 +36,7 @@ func TestSettingsLayerTagAndHint(t *testing.T) {
 	hints := map[string]string{
 		"tasks.worktree_root": "Where tasks that ask for a worktree get one.",
 		"tasks.branch_prefix": "",
-		"knowledge.root":      "",
+		"tmux.socket":         "",
 		"nope":                "",
 	}
 	for k, want := range hints {

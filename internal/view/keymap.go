@@ -195,7 +195,7 @@ func ProjectActions(id, rev string, changes int, known bool) []Action {
 // its tool has accounts), archive (d), delete (D), delete with the
 // transcript (palette).
 func ConvActions(c HomeConv) []Action {
-	as := []Action{resumeAction(c.ID), withRev(RenameAction(c.ID), c.Rev), RestartAction(c.ID)}
+	as := []Action{resumeAction(c.ID), withRev(RenameAction(c.ID), c.Rev), RestartAction(c)}
 	if c.Accounts {
 		sw := withRev(switchAction(c.ID), c.Rev)
 		if c.Route != nil {

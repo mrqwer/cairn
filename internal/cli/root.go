@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"runtime/debug"
 	"slices"
@@ -62,6 +63,9 @@ func NewRootCmd() *cobra.Command {
 		// main cancels the context on SIGINT/SIGTERM; a command that has
 		// not started yet does not start.
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Annotations[annGroup] != "" {
+				return nil // a group's help or unknown subcommand: nothing runs
+			}
 			// Before anything is written: the one-time upgrade stamp.
 			stampBaseline()
 			running.Store(cmd)
@@ -135,7 +139,32 @@ func NewRootCmd() *cobra.Command {
 	system.Hidden = true
 	root.AddCommand(system)
 	annotate(root, annFooter, "\nMore: cairn system --help · change a setting: cairn settings <key> <value>")
+	strictGroups(root)
 	return root
+}
+
+// annGroup marks a group command strictGroups gave a run of its own.
+const annGroup = "cairn.group"
+
+// strictGroups makes every group command under root (it has subcommands
+// and no run of its own) refuse an unknown subcommand: alone it shows its
+// help, as before; with any argument it is an error naming it (exit 1),
+// not the help with exit 0.
+func strictGroups(c *cobra.Command) {
+	for _, sub := range c.Commands() {
+		strictGroups(sub)
+	}
+	if !c.HasParent() || !c.HasSubCommands() || c.Run != nil || c.RunE != nil {
+		return
+	}
+	annotate(c, annGroup, "1")
+	c.Args = cobra.ArbitraryArgs
+	c.RunE = func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return cmd.Help()
+		}
+		return fmt.Errorf("unknown command %q for %q; see: %s --help", args[0], cmd.CommandPath(), cmd.CommandPath())
+	}
 }
 
 // annOrder places a command in the main help (lower first; unset last).

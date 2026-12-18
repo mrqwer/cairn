@@ -143,7 +143,17 @@ func webAction(ctx context.Context, src Source, id string, p map[string]string) 
 		}
 		return Action{ID: id, Label: "Reply", Disabled: ReplyOff}, nil
 	case ActionRestart:
-		return RestartAction(p["conv"]), nil
+		c := HomeConv{ID: p["conv"]}
+		if src != nil { // its state names what the restart cuts off
+			hc, ok, err := FindHomeConv(ctx, src, c.ID)
+			if err != nil {
+				return Action{}, err
+			}
+			if ok {
+				c = hc
+			}
+		}
+		return RestartAction(c), nil
 	case ActionRm:
 		return RmAction(p["conv"]), nil
 	case ActionPurge:

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrqwer/cairn/v3/internal/ui/term"
 )
@@ -26,13 +27,36 @@ func TestControlKeys(t *testing.T) {
 		}
 		contains(t, frame(m, 120, 40), question)
 	}
-	// On the project: s stops its session (asks), n cancels.
-	asks("s", "cairn project stop api --yes")
+	// On the project: s reads the stop's plan, then asks; n cancels.
+	stop := func(plan string) {
+		t.Helper()
+		e := keys(t, m, c, typed("s")...)
+		if e.Run != nil || e.Prompt == nil || !slices.Equal(e.Prompt.Preview, []string{"project", "stop", "api", "--plan"}) {
+			t.Fatalf("s: %+v", e)
+		}
+		m.SetPrompt(e.PromptSeq, *e.Prompt, []byte(plan), 0, nil)
+	}
+	const calm = "would close the tmux session api of project api (2 windows)\nnot undoable; cairn open api starts it again\n"
+	stop(calm)
+	contains(t, frame(m, 120, 40), "cairn project stop api --yes")
 	if e := keys(t, m, c, typed("n")...); e.Run != nil {
 		t.Fatal("n confirmed the stop")
 	}
-	asks("s", "[y/N]")
+	stop(calm)
+	contains(t, frame(m, 120, 40), "[y/N]")
 	runs("y", "project", "stop", "api", "--yes")
+	// Unsaved work: the question names it, y does not answer, Y runs it
+	// with --force.
+	risky := "would close the tmux session api of project api (2 windows)\n  unsaved work: window editor (pane %3) runs nvim\n  (closing it anyway needs --force)\nnot undoable\n"
+	stop(risky)
+	contains(t, frame(m, 200, 40), "unsaved work: window editor (pane %3) runs nvim", "--force")
+	c.add(time.Second)
+	if e := keys(t, m, c, typed("y")...); e.Run != nil {
+		t.Fatal("y confirmed a stop with unsaved work")
+	}
+	stop(risky)
+	c.add(time.Second)
+	runs("Y", "project", "stop", "api", "--yes", "--force")
 	// w asks the window's name, then runs at once (nothing destroyed).
 	keys(t, m, c, typed("w")...)
 	contains(t, frame(m, 120, 40), "New window", "cairn project window add api")
@@ -57,8 +81,8 @@ func TestControlKeys(t *testing.T) {
 
 	// On a conversation: X restarts, D deletes; both ask.
 	keys(t, m, c, typed("ljjj")...)
-	asks("X", `cairn agent restart 01C1`)
-	runs("y", "agent", "restart", "01C1")
+	asks("X", `cairn agent restart 01C1 --yes`)
+	runs("y", "agent", "restart", "01C1", "--yes")
 	asks("D", `cairn agent rm 01C1`)
 	runs("y", "agent", "rm", "01C1")
 	// The palette lists them, the go action and a new conversation first.

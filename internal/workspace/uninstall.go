@@ -28,7 +28,7 @@ var enabledStates = []string{
 // removed (a backed-up original is restored), managed directories are
 // removed when empty, then systemd reloads.
 func UninstallPlan(inv *inventory.Inventory) plan.Plan {
-	p := plan.Plan{Mode: plan.ModeUninstall}
+	var p plan.Plan
 	if inv == nil {
 		return p
 	}

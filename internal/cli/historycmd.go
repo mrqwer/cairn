@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,7 +127,8 @@ func newHistoryCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "restored (event %s): %s\n%s\n", e.ID, ui.SafeLine(e.Summary), nextStep(s.OriginKind(restoring)))
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "restored (event %s): %s\n", e.ID, ui.SafeLine(e.Summary))
+			printStep(cmd.OutOrStdout(), s.OriginKind(restoring))
 			afterLiveUndo(cmd, e, s.OriginKind(restoring))
 			return syncDriftMarks(cmd, s, e, s.OriginKind(restoring))
 		},
@@ -231,7 +233,8 @@ func newUndoCmd() *cobra.Command {
 			case err != nil:
 				return err
 			}
-			_, _ = fmt.Fprintf(out, "%s\n%s\n", ui.SafeLine(e.Summary), nextStep(s.OriginKind(undoing)))
+			_, _ = fmt.Fprintf(out, "%s\n", ui.SafeLine(e.Summary))
+			printStep(out, s.OriginKind(undoing))
 			if undoing.Kind == "task.new" {
 				afterTaskUndo(cmd, undoing, force)
 			}
@@ -267,7 +270,29 @@ func nextStep(kind string) string {
 	if strings.HasPrefix(kind, "trash.") {
 		return "The transcript is back in cairn's trash: cairn system trash ls"
 	}
-	return "Run: cairn sync   (config only; tmux was not changed)"
+	if workspaceKind(kind) {
+		return "Run: cairn sync   (config only; tmux was not changed)"
+	}
+	return ""
+}
+
+// workspaceKind reports a change of project or workspace config (a
+// project file, cairn.toml): the kinds that cairn sync brings to tmux.
+func workspaceKind(kind string) bool {
+	switch {
+	case kind == "adopt", kind == "capture", kind == "settings":
+		return true
+	case strings.HasPrefix(kind, "project."), strings.HasPrefix(kind, "capture."), strings.HasPrefix(kind, "settings."):
+		return true
+	}
+	return false
+}
+
+// printStep writes nextStep(kind) on its own line when there is one.
+func printStep(w io.Writer, kind string) {
+	if s := nextStep(kind); s != "" {
+		_, _ = fmt.Fprintln(w, s)
+	}
 }
 
 // newestDamaged refuses a bare undo when the newest history line cannot be

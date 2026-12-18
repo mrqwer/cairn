@@ -82,7 +82,7 @@
     return !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable);
   }
 
-  // A page of an on-demand load (doctor, host, usage: fetch=1) shows a
+  // A page of an on-demand load (doctor, usage: fetch=1) shows a
   // result that only an explicit run replaces, and an action's preview
   // (data-frozen) is what its confirmation runs: neither is refreshed.
   function onDemand() {

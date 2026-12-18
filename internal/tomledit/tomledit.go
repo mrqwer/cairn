@@ -60,7 +60,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -919,54 +918,4 @@ func out(e Edit, err error) ([]byte, error) {
 		return nil, err
 	}
 	return e.Out, err
-}
-
-// RenderTable writes the body of one table (no header) with go-toml's
-// encoder, nested tables inline: the keys of order first (those present,
-// each once), then the others sorted. The body must read back as v
-// (ValueHash), else ErrValue (nil values, unsigned integers above int64).
-// path names the table in errors.
-func RenderTable(path string, v map[string]any, order []string) ([]byte, error) {
-	seen := map[string]bool{}
-	var keys []string
-	for _, k := range order {
-		if _, ok := v[k]; ok && !seen[k] {
-			seen[k] = true
-			keys = append(keys, k)
-		}
-	}
-	var rest []string
-	for k := range v {
-		if !seen[k] {
-			rest = append(rest, k)
-		}
-	}
-	sort.Strings(rest)
-	keys = append(keys, rest...)
-	var buf bytes.Buffer
-	for _, k := range keys {
-		var one bytes.Buffer
-		enc := toml.NewEncoder(&one)
-		enc.SetTablesInline(true)
-		if err := encode(enc, map[string]any{k: v[k]}); err != nil {
-			return nil, fmt.Errorf("%w: table %s, key %s: cannot encode", ErrValue, path, quoteKey(k))
-		}
-		buf.Write(one.Bytes())
-	}
-	back, err := readBody(buf.Bytes())
-	if err != nil || ValueHash(back) == "" || ValueHash(back) != ValueHash(v) {
-		return nil, fmt.Errorf("%w: table %s does not read back as written", ErrValue, path)
-	}
-	return buf.Bytes(), nil
-}
-
-// encode runs the encoder, turning its panics (values it cannot handle)
-// into errors.
-func encode(enc *toml.Encoder, v any) (err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("encode: %v", r)
-		}
-	}()
-	return enc.Encode(v)
 }

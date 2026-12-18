@@ -25,7 +25,7 @@ go install github.com/mrqwer/cairn/v3/cmd/cairn@latest
 On Arch Linux: `yay -S cairn-cli-bin` (AUR). One static binary for Linux and macOS, amd64 and arm64 (Linux
 is tested daily; macOS builds and passes CI; WSL2 should work but is untested). Reading needs nothing
 else; windows need tmux 3.2+. Details: [docs/guide/install.md](docs/guide/install.md); on a Mac, step by step:
-[docs/guide/macos.md](docs/guide/macos.md).
+[docs/guide/macos.md](docs/guide/macos.md). Upgrading from v3: [docs/guide/upgrade-v4.md](docs/guide/upgrade-v4.md).
 
 ## 60 seconds
 

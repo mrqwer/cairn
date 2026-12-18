@@ -73,7 +73,7 @@ func TestHistoryJSONUndoneAndLatest(t *testing.T) {
 
 func TestHistoryShowJSONRedactsNeverSnapshots(t *testing.T) {
 	tok := "gh" + "p_" + strings.Repeat("Ab1", 12)
-	e := hev("000007", "config.apply", "apply")
+	e := hev("000007", "agents.hooks.install", "install hooks")
 	e.Files = []history.FileChange{{Path: "/home/u/.codex/config.toml",
 		Before: []byte("a = 1\n"), After: []byte("a = 1\ntoken = \"" + tok + "\"\n"), BeforeExists: true, AfterExists: true}}
 	got := HistoryShowOf(e, true, false)

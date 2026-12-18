@@ -384,3 +384,46 @@ func TestDoctorNotesRemovedSettings(t *testing.T) {
 		t.Fatalf("note without removed keys:\n%s", out)
 	}
 }
+
+// What cairn host apply (v3) left behind is named with the exact commands
+// that remove it, whatever cairn.toml says.
+func TestHostLeftoverChecks(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	root := t.TempDir()
+	old := hostLeftoverRoot
+	t.Cleanup(func() { hostLeftoverRoot = old })
+	hostLeftoverRoot = root
+	if cs := hostLeftoverChecks("linux"); len(cs) != 0 {
+		t.Fatalf("nothing left, but %d checks", len(cs))
+	}
+	units := filepath.Join(home, "config/systemd/user")
+	for _, u := range []string{"cairn-wip.timer", "cairn-wip.service", "cairn-disk-clean.timer", "cairn-host-notify.service", "cairn-host-boot-check.service", "cairn-web.service"} {
+		writeTestFile(t, filepath.Join(units, u), "[Unit]\n")
+	}
+	writeTestFile(t, filepath.Join(root, "var/lib/cairn/host/state.json"), "{}")
+	writeTestFile(t, filepath.Join(root, "etc/systemd/system/systemd-hibernate.service.d/50-cairn.conf"), "[Service]\n")
+	r := runOnly(t, hostLeftoverChecks("linux"))
+	if r.Status != doctor.Warn {
+		t.Fatalf("status %v", r.Status)
+	}
+	for _, want := range []string{
+		"systemctl --user disable --now cairn-disk-clean.timer cairn-host-boot-check.service cairn-host-notify.service cairn-wip.service cairn-wip.timer",
+		"rm " + filepath.Join(units, "cairn-disk-clean.timer"),
+		"systemctl --user daemon-reload",
+		"sudo rm -r /var/lib/cairn/host",
+		"sudo rm /etc/systemd/system/systemd-hibernate.service.d/50-cairn.conf",
+		"sudo systemctl daemon-reload",
+	} {
+		if !strings.Contains(r.Fix, want) {
+			t.Errorf("fix lacks %q:\n%s", want, r.Fix)
+		}
+	}
+	if strings.Contains(r.Fix, "cairn-web") || strings.Contains(r.Fix, "suspend-then-hibernate") {
+		t.Errorf("fix names what is not a leftover:\n%s", r.Fix)
+	}
+	if cs := hostLeftoverChecks("darwin"); len(cs) != 0 {
+		t.Fatal("a check off Linux")
+	}
+}

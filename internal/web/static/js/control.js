@@ -6,7 +6,7 @@ import { btn, h, icon, projectOf } from './core.js';
 import { act, rename, toast } from './commands.js';
 import { ask, form, pick } from './palette.js';
 
-const NAME = '^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$';
+const NAME = '^[a-z0-9][a-z0-9_-]{0,62}$'; // the server's id rule (view.CheckID)
 const ASK = { ask: true };
 
 export const restart = (c) => act('agents.restart', { conv: c.id }, [c], ASK);
@@ -31,10 +31,10 @@ export function closeWindow(pid, w) {
 }
 export function renameWindow(pid, w) {
   pickWindow(pid, w, 'Rename a window', (x) => ask('Rename window ' + x + ' · ' + pid, x, 'new name',
-    (v) => (new RegExp(NAME).test(v) ? v !== x && act('project.window.rename', { project: pid, window: x, name: v }, null, ASK) : toast('warn', 'a window name: letters, digits, - and _'))));
+    (v) => (new RegExp(NAME).test(v) ? v !== x && act('project.window.rename', { project: pid, window: x, name: v }, null, ASK) : toast('warn', 'a window name: lowercase letters, digits, - and _'))));
 }
 export function renameProject(pid) {
-  ask('Rename project ' + pid, pid, 'new id', (v) => (new RegExp(NAME).test(v) ? v !== pid && act('project.rename', { project: pid, name: v }, null, ASK) : toast('warn', 'a project id: letters, digits, - and _')));
+  ask('Rename project ' + pid, pid, 'new id', (v) => (new RegExp(NAME).test(v) ? v !== pid && act('project.rename', { project: pid, name: v }, null, ASK) : toast('warn', 'a project id: lowercase letters, digits, - and _')));
 }
 
 // convButtons are a conversation's actions as the ⋯ sheet shows them:

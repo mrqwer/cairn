@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -147,5 +149,135 @@ func TestProjectStop(t *testing.T) {
 	}
 	if !strings.Contains(readFile(t, projectPath(t, "demo")), `id = "demo"`) || strings.Contains(readFile(t, projectPath(t, "demo")), "archived") {
 		t.Fatal("stop changed the project file")
+	}
+}
+
+// A pane that runs a program (not a shell, not a cairn agent pane) holds
+// work the stop would lose: the plan names it and the stop refuses
+// without --force, also with --yes.
+func TestProjectStopUnsavedWork(t *testing.T) {
+	_, fd, _ := agentsTestEnv(t)
+	mustRun(t, "", "sync", "demo")
+	s := fd.session(t, "demo")
+	s.windows[0].panes[0].cmd = "nvim"
+	s.windows = append(s.windows, &fWindow{id: "@90", key: "demo/agent", name: "agent",
+		panes: []*fPane{{id: "%90", key: "demo/agent/0", cmd: "claude", agent: "01X"}, {id: "%91", key: "demo/agent/1", cmd: "zsh"}}})
+	out := mustRun(t, "", "project", "stop", "demo", "--plan")
+	if !strings.Contains(out, "unsaved work: window "+s.windows[0].name) || !strings.Contains(out, "nvim") ||
+		strings.Contains(out, "claude") || strings.Contains(out, "zsh") {
+		t.Fatalf("plan:\n%s", out)
+	}
+	_, err := runHost(t, "", "project", "stop", "demo", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "nvim") || !strings.Contains(err.Error(), "--force") || fd.called("KillSession") {
+		t.Fatalf("stop with unsaved work: %v", err)
+	}
+	if out := mustRun(t, "", "project", "stop", "demo", "--yes", "--force"); !strings.Contains(out, "stopped project demo") || !fd.called("KillSession") {
+		t.Fatalf("forced stop:\n%s", out)
+	}
+}
+
+// The stop of the session the command runs in (its own pane would close)
+// is refused without --force.
+func TestProjectStopOwnSession(t *testing.T) {
+	_, fd, _ := agentsTestEnv(t)
+	mustRun(t, "", "sync", "demo")
+	s := fd.session(t, "demo")
+	fd.socketPath = "/tmp/tmux-0/lab"
+	t.Setenv("TMUX", "/tmp/tmux-0/lab,1,0")
+	t.Setenv("TMUX_PANE", s.windows[0].panes[0].id)
+	out := mustRun(t, "", "project", "stop", "demo", "--plan")
+	if !strings.Contains(out, "you are in this session") {
+		t.Fatalf("plan:\n%s", out)
+	}
+	if _, err := runHost(t, "", "project", "stop", "demo", "--yes"); err == nil || !strings.Contains(err.Error(), "you are in") || fd.called("KillSession") {
+		t.Fatalf("stop of the own session: %v", err)
+	}
+	// Another server's pane of the same id is not this session.
+	fd.socketPath = "/tmp/tmux-0/other"
+	if out := mustRun(t, "", "project", "stop", "demo", "--plan"); strings.Contains(out, "you are in") {
+		t.Fatalf("plan names another server's pane:\n%s", out)
+	}
+	fd.socketPath = "/tmp/tmux-0/lab"
+	mustRun(t, "", "project", "stop", "demo", "--yes", "--force")
+	if !fd.called("KillSession") {
+		t.Fatal("forced stop did not close the session")
+	}
+}
+
+// On a real tmux server (private socket): a pane running a program is
+// found by its foreground command and keeps the session alive until
+// --force.
+func TestProjectStopRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not in PATH")
+	}
+	_, _ = wsTestEnv(t)
+	t.Setenv("SHELL", "/bin/sh")
+	socket := fmt.Sprintf("cairn-test-stop-%d-%d", os.Getpid(), cliSocketSeq.Add(1))
+	useRealTmux(t, socket)
+	tm := func(args ...string) (string, error) {
+		out, err := exec.Command("tmux", append([]string{"-L", socket}, args...)...).CombinedOutput()
+		return string(out), err
+	}
+	t.Cleanup(func() {
+		path, err := tm("display-message", "-p", "#{socket_path}")
+		_, _ = tm("kill-server")
+		if p := strings.TrimSpace(path); err == nil && filepath.Base(p) == socket {
+			_ = os.Remove(p)
+		}
+	})
+	if out, err := tm("-f", "/dev/null", "new-session", "-d", "-s", "cairn-test-holder"); err != nil {
+		t.Fatalf("start test server: %v: %s", err, out)
+	}
+	mustRun(t, "", "project", "add", "demo", "--root", t.TempDir())
+	mustRun(t, "", "--socket", socket, "apply", "--yes")
+	if out, err := tm("send-keys", "-t", "=demo:", "exec sleep 300", "Enter"); err != nil {
+		t.Fatalf("send-keys: %v: %s", err, out)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if out, _ := tm("display-message", "-p", "-t", "=demo:", "#{pane_current_command}"); strings.TrimSpace(out) == "sleep" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the pane did not start sleep")
+		}
+	}
+	if _, err := runHost(t, "", "--socket", socket, "project", "stop", "demo", "--yes"); err == nil || !strings.Contains(err.Error(), "sleep") {
+		t.Fatalf("stop with sleep running: %v", err)
+	}
+	if _, err := tm("has-session", "-t", "=demo"); err != nil {
+		t.Fatal("refused stop closed the session")
+	}
+	mustRun(t, "", "--socket", socket, "project", "stop", "demo", "--yes", "--force")
+	if _, err := tm("has-session", "-t", "=demo"); err == nil {
+		t.Fatal("forced stop left the session")
+	}
+}
+
+// A restart cuts off a conversation that works or waits on a permission
+// prompt: the question names the state, and off a terminal it needs --yes.
+func TestAgentsRestartBusyNeedsYes(t *testing.T) {
+	for _, c := range []struct{ state, waiting, word string }{
+		{conv.StateWorking, "", "working"},
+		{conv.StateWaiting, conv.WaitingPermission, "permission prompt"},
+	} {
+		t.Run(c.word, func(t *testing.T) {
+			dir, _ := accountsTestEnv(t)
+			putConv(t, dir, conv.Conversation{ID: conv.NewID(findT0, nil), Tool: "fake", NativeID: nativeUUID(9), Cwd: t.TempDir(),
+				LaunchArgv: []string{"fake"}, State: c.state, WaitingFor: c.waiting, CreatedAt: findT0, LastActivityAt: findT0})
+			cv := onlyConv(t, dir)
+			rel, err := testStore(dir).AcquireLock("fake", "cairn-"+cv.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rel()
+			_, err = runHost(t, "", "agent", "restart", cv.ID)
+			if err == nil || !strings.Contains(err.Error(), c.word) || !strings.Contains(err.Error(), "--yes") {
+				t.Fatalf("restart of a busy conversation: %v", err)
+			}
+			if ents, _ := os.ReadDir(filepath.Join(testStore(dir).Dir, "switch")); len(ents) != 0 {
+				t.Fatal("a restart was requested")
+			}
+		})
 	}
 }
