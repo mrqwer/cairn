@@ -14,6 +14,7 @@ import (
 
 	"github.com/mrqwer/cairn/v3/internal/agents/conv"
 	"github.com/mrqwer/cairn/v3/internal/agents/task"
+	"github.com/mrqwer/cairn/v3/internal/board"
 	"github.com/mrqwer/cairn/v3/internal/history"
 	"github.com/mrqwer/cairn/v3/internal/workspace"
 	"github.com/mrqwer/cairn/v3/internal/xdg"
@@ -154,6 +155,12 @@ func renameProject(cmd *cobra.Command, e *agentsEnv, o *projectOut, from, to str
 		}
 		edits = append(edits, ed)
 	}
+	bedits, unlockBoard, err := boardRenameEdits(dirs, from, to)
+	if err != nil {
+		return err
+	}
+	defer unlockBoard()
+	edits = append(edits, bedits...)
 	if err := commitEdits(dirs, kindProjectRename, fmt.Sprintf("rename project %s to %s", from, to), edits); err != nil {
 		return err
 	}
@@ -176,6 +183,47 @@ func renameProject(cmd *cobra.Command, e *agentsEnv, o *projectOut, from, to str
 		o.say("note: the DevLog project registry still names %s; update it there (the session switcher reads it)", from)
 	}
 	return nil
+}
+
+// boardRenameEdits are the moves of project from's board (tasks and
+// notes) to to's, the tasks file's project rewritten, made under the
+// board lock (the returned func releases it once the edits are
+// committed). A board under to already is refused: two boards are not
+// merged.
+func boardRenameEdits(dirs xdg.Dirs, from, to string) ([]fileEdit, func(), error) {
+	s := boardStore(dirs)
+	unlock, err := s.Lock()
+	if err != nil {
+		return nil, nil, err
+	}
+	var edits []fileEdit
+	for _, p := range [][2]string{{s.TasksPath(from), s.TasksPath(to)}, {s.NotesPath(from), s.NotesPath(to)}} {
+		if _, err := wsRoot.Lstat(p[1]); err == nil {
+			unlock()
+			return nil, nil, fmt.Errorf("project %s has a board already (%s); move or remove it before renaming %s to it", to, p[1], from)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			unlock()
+			return nil, nil, err
+		}
+		data, err := wsRoot.ReadFile(p[0])
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			unlock()
+			return nil, nil, err
+		}
+		after := data
+		if p[0] == s.TasksPath(from) {
+			if after, err = board.Retitle(data, from, to); err != nil {
+				unlock()
+				return nil, nil, fmt.Errorf("%s: %w; fix it (or move it aside) before renaming", p[0], err)
+			}
+		}
+		edits = append(edits, fileEdit{path: p[0], before: data, beforeExists: true, perm: 0o600},
+			fileEdit{path: p[1], after: after, afterExists: true, perm: 0o600})
+	}
+	return edits, unlock, nil
 }
 
 // rekeyLive moves the live session of project from to project to: its

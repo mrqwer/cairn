@@ -105,8 +105,12 @@ type HomeProject struct {
 	// Accounts is the project's [agents.account] (tool → account), which
 	// the n a form preselects from (Routes.NewAccount).
 	Accounts map[string]string
-	// Board is the project board (board.go); nil when it cannot be read.
-	Board *BoardView
+	// Board is the project board (board.go); nil when it cannot be read,
+	// BoardErr then says why.
+	Board    *BoardView
+	BoardErr string
+	// rawRoot is an implicit project's root as found (Root is printable).
+	rawRoot string
 }
 
 // Home is the home view's data. Extras (git, the cockpit notes, the

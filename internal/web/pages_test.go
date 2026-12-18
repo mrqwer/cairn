@@ -356,7 +356,8 @@ func TestStaticBudget60KiB(t *testing.T) {
 	// conversation screen (chat.js and its CSS, +19.2 KB) took it to 224;
 	// the Changes screen (changes.js, its CSS, the bar item, +6.9 KB) to 231; remembering the last screen and the safe-area insets (+1.2 KB) to 233;
 	// the project board's tab (board.js and its CSS, +7.9 KB) to 241;
-	// the control surface (control.js, the sheet's More, +6.7 KB) to 248.
+	// the control surface (control.js, the sheet's More, +6.7 KB) to 248;
+	// the board's stale-notes guard and the note size checks (+1.9 KB) to 250.
 	// Neither may parse markup from data.
 	total, app := 0, 0
 	for name, f := range staticByHash {
@@ -374,8 +375,8 @@ func TestStaticBudget60KiB(t *testing.T) {
 	}
 	// cairn.css, cairn.js, cairn.svg, app.css, the modules, sw.js, the manifest
 	// and the two icons.
-	if total > 60<<10 || app > 248<<10 || len(staticByHash) != 4+2+2+len(appModules(t)) {
-		t.Fatalf("static: %d files, %d bytes (budget 60 KiB), app %d bytes (budget 248 KiB)", len(staticByHash), total, app)
+	if total > 60<<10 || app > 250<<10 || len(staticByHash) != 4+2+2+len(appModules(t)) {
+		t.Fatalf("static: %d files, %d bytes (budget 60 KiB), app %d bytes (budget 250 KiB)", len(staticByHash), total, app)
 	}
 	js := string(mustStatic("cairn.js"))
 	if n := strings.Count(js, "\n"); n > 400 {

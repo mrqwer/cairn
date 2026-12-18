@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -63,8 +64,10 @@ type File struct {
 	Version int    `json:"version"`
 	Project string `json:"project"`
 	Root    string `json:"root,omitempty"`
-	Next    int    `json:"next"`
 	Tasks   []Task `json:"tasks"`
+	// Next is written after the tasks: an added task then changes only
+	// the end of the file (its history record stays small, compact.go).
+	Next int `json:"next"`
 }
 
 var keyRE = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]{0,62}|~[0-9a-f]{16})$`)
@@ -73,10 +76,16 @@ var keyRE = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]{0,62}|~[0-9a-f]{16})$`)
 func ValidKey(key string) bool { return keyRE.MatchString(key) }
 
 // KeyOf is the board key of a project: its id when declared (root ""),
-// else "~" and the first 16 hex digits of the SHA-256 of its root.
+// else "~" and the first 16 hex digits of the SHA-256 of its root, with
+// symlinks resolved (when it exists), so the CLI (which resolves its
+// directory) and the views (which take a conversation's recorded cwd)
+// agree on the key.
 func KeyOf(id, implicitRoot string) string {
 	if implicitRoot == "" {
 		return id
+	}
+	if real, err := filepath.EvalSymlinks(implicitRoot); err == nil {
+		implicitRoot = real
 	}
 	sum := sha256.Sum256([]byte(implicitRoot))
 	return "~" + hex.EncodeToString(sum[:8])
@@ -120,18 +129,47 @@ func CheckNotes(b []byte) error {
 	return nil
 }
 
+// Rev is the revision of a notes text: the first 16 hex digits of its
+// SHA-256. cairn note --stdin --base <rev> refuses to save over notes
+// whose revision is no longer rev.
+func Rev(notes []byte) string {
+	sum := sha256.Sum256(notes)
+	return hex.EncodeToString(sum[:8])
+}
+
+var revRE = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// ValidRev reports whether s has the form of a Rev.
+func ValidRev(s string) bool { return revRE.MatchString(s) }
+
 // NormID is a task id as typed ("#3", " 3") as stored ("3").
 func NormID(id string) string { return strings.TrimPrefix(strings.TrimSpace(id), "#") }
 
-// Find is the task with id, or an error naming it.
+// Find is the task with id, or an error naming it. An id that is on the
+// board more than once (a hand-edited file) is refused: which one was
+// meant cannot be told.
 func (f *File) Find(id string) (*Task, error) {
 	id = NormID(id)
+	var hit *Task
+	n := 0
 	for i := range f.Tasks {
 		if f.Tasks[i].ID == id {
-			return &f.Tasks[i], nil
+			hit, n = &f.Tasks[i], n+1
 		}
 	}
-	return nil, fmt.Errorf("no task %s on board %s", id, f.Project)
+	switch n {
+	case 0:
+		return nil, fmt.Errorf("no task %s on board %s", id, f.Project)
+	case 1:
+		return hit, nil
+	}
+	return nil, fmt.Errorf("task id %s is on board %s more than once (the file was edited by hand); give each task its own id in the board file first", id, f.Project)
+}
+
+// Has reports whether the board has a task with id (once or more).
+func (f *File) Has(id string) bool {
+	id = NormID(id)
+	return slices.ContainsFunc(f.Tasks, func(t Task) bool { return t.ID == id })
 }
 
 // Add appends a todo with title (trimmed) and the optional conversation.
@@ -277,4 +315,15 @@ func encode(f File) ([]byte, error) {
 		return nil, err
 	}
 	return append(b, '\n'), nil
+}
+
+// Retitle is tasks file data with its project set to project (a renamed
+// declared project's board).
+func Retitle(data []byte, key, project string) ([]byte, error) {
+	f, err := decode(data, key)
+	if err != nil {
+		return nil, err
+	}
+	f.Project = project
+	return encode(f)
 }

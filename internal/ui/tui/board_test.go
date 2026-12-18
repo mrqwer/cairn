@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -56,4 +57,24 @@ func TestBoardPreviewKeysAndPalette(t *testing.T) {
 	if e.Run == nil || !slices.Equal(e.Run.Argv, []string{"todo", "done", "api/1"}) {
 		t.Fatalf("palette done: %+v", e.Run)
 	}
+}
+
+// TestBoardPreviewHints: an empty board names the command that adds a
+// task (-p), and a board that cannot be read says so instead of
+// vanishing.
+func TestBoardPreviewHints(t *testing.T) {
+	f := dataFake()
+	f.BoardErrs = map[string]error{"api": errors.New("board api: invalid character 'x'")}
+	c := &clock{t: t0}
+	m := tui.New(f, tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Tools: []string{"claude"}})
+	run(t, m, c, m.Init())
+	onProject(t, m, c, "api")
+	contains(t, frame(m, 160, 40), "board:  cannot be read", "cairn todo ls api")
+
+	f.BoardErrs = nil
+	f.Boards = map[string]view.BoardView{"api": {Key: "api"}}
+	m = tui.New(f, tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Tools: []string{"claude"}})
+	run(t, m, c, m.Init())
+	onProject(t, m, c, "api")
+	contains(t, frame(m, 200, 40), "T adds one · cairn todo add -p api <title>")
 }

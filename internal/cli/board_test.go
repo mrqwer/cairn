@@ -83,10 +83,10 @@ func TestTodoErrors(t *testing.T) {
 		want string
 	}{
 		{[]string{"todo", "add", "x"}, "no project contains"},
-		{[]string{"todo", "add", "api", strings.Repeat("x", 201)}, "at most 200"},
+		{[]string{"todo", "add", "-p", "api", strings.Repeat("x", 201)}, "at most 200"},
 		{[]string{"todo", "done", "9"}, "no task 9"},
 		{[]string{"todo", "ls", "nope"}, `no project "nope"`},
-		{[]string{"todo", "add", "api", "t", "--conv", "a b"}, "not a conversation id"},
+		{[]string{"todo", "add", "-p", "api", "t", "--conv", "a b"}, "not a conversation id"},
 		{[]string{"note", "api", "--print", "--stdin"}, "exclude each other"},
 	} {
 		out, err := runHost(t, "", c.args...)
@@ -95,7 +95,7 @@ func TestTodoErrors(t *testing.T) {
 		}
 	}
 	// Outside a project, ls lists every board with open tasks.
-	mustRun(t, "", "todo", "add", "api", "one")
+	mustRun(t, "", "todo", "add", "-p", "api", "one")
 	if b := todoLs(t); len(b) != 1 || b[0].Key != "api" {
 		t.Fatalf("ls outside: %+v", b)
 	}
@@ -105,7 +105,7 @@ func TestTodoErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	addProject(t, "web", other)
-	mustRun(t, "", "todo", "add", "web", "two")
+	mustRun(t, "", "todo", "add", "web", "--", "two")
 	if out, err := runHost(t, "", "todo", "done", "1"); err == nil || !strings.Contains(err.Error(), "api/1, web/1") {
 		t.Fatalf("ambiguous: %v %q", err, out)
 	}

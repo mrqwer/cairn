@@ -4,12 +4,17 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/mrqwer/cairn/v3/internal/board"
 	"github.com/mrqwer/cairn/v3/internal/view"
 )
 
 // Limits of spec §8.3.
 const (
-	maxBody           = 64 << 10
+	maxBody = 64 << 10
+	// noteMaxBody is POST /ui/note's own cap: notes of up to
+	// board.MaxNotes bytes, URL-encoded (3 bytes a byte at worst: Russian
+	// text is 6 a character), and the other fields.
+	noteMaxBody       = 3*board.MaxNotes + 1<<10
 	maxHeaderBytes    = 16 << 10
 	maxInFlight       = 32
 	readHeaderTimeout = 5 * time.Second
@@ -56,8 +61,8 @@ func (s *Server) capConcurrency(next http.Handler) http.Handler {
 	})
 }
 
-// capBody refuses a declared body over maxBody before anything reads it,
-// and cuts an undeclared one at maxBody (the reader then fails with
+// capBody refuses a declared body over maxBody (noteMaxBody for POST
+// /ui/note) before anything reads it, and cuts an undeclared one there (the reader then fails with
 // *http.MaxBytesError). A request with a body gets a read deadline of
 // bodyTimeout; whoever reads the whole body clears it (checkWrite), so a
 // long handler is not cut. Requests without a body get none: a read
@@ -65,14 +70,18 @@ func (s *Server) capConcurrency(next http.Handler) http.Handler {
 // request's context.
 func (s *Server) capBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.ContentLength > maxBody {
+		limit := int64(maxBody)
+		if r.Method == http.MethodPost && r.URL.Path == "/ui/note" {
+			limit = noteMaxBody
+		}
+		if r.ContentLength > limit {
 			refuse(w, view.WebTooLarge, http.StatusRequestEntityTooLarge)
 			return
 		}
 		if r.ContentLength != 0 {
 			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.bodyTimeout))
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next.ServeHTTP(w, r)
 	})
 }

@@ -263,10 +263,10 @@ func jsonCases() []jsonCase {
 			old := boardNow
 			boardNow = func() time.Time { return time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC) }
 			t.Cleanup(func() { boardNow = old })
-			mustRun(t, "", "todo", "add", "demo", "write the docs")
-			mustRun(t, "", "todo", "add", "demo", "fix login", "--conv", jsonConvWorking)
+			mustRun(t, "", "todo", "add", "-p", "demo", "write the docs")
+			mustRun(t, "", "todo", "add", "-p", "demo", "fix login", "--conv", jsonConvWorking)
 			mustRun(t, "", "todo", "start", "demo/1")
-			mustRun(t, "", "todo", "add", "demo", "ship it")
+			mustRun(t, "", "todo", "add", "-p", "demo", "ship it")
 			mustRun(t, "", "todo", "done", "demo/3")
 		}},
 		{name: "doctor_workspace", args: []string{"doctor", "workspace", "--json"}},
