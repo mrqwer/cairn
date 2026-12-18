@@ -522,7 +522,7 @@ func (s *Server) uiPreview(w http.ResponseWriter, r *http.Request) {
 		s.issue(previewKey(spec.ID, p, pr.digest))
 		doc.Digest = pr.digest
 		if pr.undo {
-			doc.ConfirmTyp = view.WebConfirmSlug
+			doc.ConfirmTyp = spec.confirmLabel()
 		}
 	} else {
 		doc.Command = ui.SafeText(pr.a.Command())

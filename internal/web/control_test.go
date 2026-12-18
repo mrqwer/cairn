@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mrqwer/cairn/v3/internal/view"
@@ -62,5 +63,39 @@ func TestAppControlActions(t *testing.T) {
 		if resp, _ := l.get(t, "/ui/action/"+view.ActionWindowAdd+"?"+q); resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("%s: %d", q, resp.StatusCode)
 		}
+	}
+}
+
+// A stop whose plan names unsaved work (or the server's own session)
+// runs only with the project id typed, and then with --force.
+func TestAppStopUnsavedWork(t *testing.T) {
+	f := newFakeCLI(t)
+	f.write(t, "run", "ok")
+	f.write(t, "plan", "would close the tmux session api of project api (2 windows)\n  "+view.StopUnsaved+"window editor (pane %3) runs nvim\nnot undoable\n")
+	l := startActions(t, Options{}, dataFake(), f)
+	doc := appPreview(t, l, view.ActionStop, "project=api")
+	if doc.Command != "cairn project stop api --yes --force" || doc.ConfirmTyp != view.WebConfirmProject || !strings.Contains(doc.Preview, "runs nvim") {
+		t.Fatalf("preview: %+v", doc)
+	}
+	form := url.Values{"project": {"api"}, "digest": {doc.Digest}}
+	for _, typed := range []string{"", "nope"} {
+		if typed != "" {
+			form.Set("confirm", typed)
+		}
+		if resp, body := l.post(t, "/ui/action/"+view.ActionStop, form); resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("confirm %q: %d %s", typed, resp.StatusCode, body)
+		}
+	}
+	doc = appPreview(t, l, view.ActionStop, "project=api")
+	form.Set("digest", doc.Digest)
+	form.Set("confirm", "api")
+	resp, body := l.post(t, "/ui/action/"+view.ActionStop, form)
+	var job uiJob
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &job) != nil || job.Command != doc.Command {
+		t.Fatalf("run: %d %s", resp.StatusCode, body)
+	}
+	waitAppJob(t, l, job.ID)
+	if !slices.Contains(f.runs(), "project stop api --yes --force") {
+		t.Fatalf("ran %q", f.runs())
 	}
 }

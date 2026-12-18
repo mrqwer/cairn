@@ -1,5 +1,7 @@
 package view
 
+import "strings"
+
 // The control surface (spec v4 "Control surface"): every action on a
 // conversation, a project's windows and its tmux session, as one key in
 // the terminal UI and one button in the web. Each runs an existing cairn
@@ -96,6 +98,27 @@ func ControlAction(id string) bool {
 	switch id {
 	case ActionRestart, ActionRm, ActionPurge, ActionStop, ActionWindowAdd, ActionWindowRm, ActionWindowRename, ActionProjectRename, ActionProjectArchive:
 		return true
+	}
+	return false
+}
+
+// Lines of "cairn project stop --plan" that make the stop risky: a pane
+// that runs a program (unsaved work there is lost) and the session the
+// command runs in. The y/N question repeats them; the web asks for the
+// project id typed, the terminal UI for Shift+Y.
+const (
+	StopUnsaved = "unsaved work: "
+	StopOwn     = "you are in this session: "
+)
+
+// StopRisky reports a stop preview that names unsaved work or the
+// caller's own session.
+func StopRisky(preview []byte) bool {
+	for _, l := range strings.Split(string(preview), "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, StopUnsaved) || strings.HasPrefix(l, StopOwn) {
+			return true
+		}
 	}
 	return false
 }

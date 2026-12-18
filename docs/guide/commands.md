@@ -404,7 +404,14 @@ closed; a session of the same name made by hand is left alone. It asks y/N, nami
 its windows and the conversations it stops; off a terminal it needs `--yes`. `--plan` only says what
 would be closed. Not undoable: `cairn open <p>` starts the session again and its conversations
 resume in their panes. The project file is not changed (`cairn project archive` also stops managing
-it). The terminal UI's `s` and the web's Stop session run it.
+it).
+
+A pane whose foreground program is not a shell (an editor, a server, `sleep`: unsaved work there is
+lost) and the session the command itself runs in (its own terminal would close) are named in the
+plan and the question, and the stop is refused without `--force`, also with `--yes`. Conversation
+panes are not counted: cairn resumes them. The terminal UI's `s` and the web's Stop session run it:
+they read `--plan` first; when it names such a pane the terminal UI asks for Shift+Y and the web for
+the project id typed, then they run it with `--force`.
 
 ## `cairn settings`
 

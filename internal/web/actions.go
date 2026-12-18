@@ -42,6 +42,28 @@ type ActionSpec struct {
 	Params      []ParamSpec
 	NotUndoable func(preview []byte) bool
 	Refuse      func(preview []byte) string
+	// ConfirmParam is the parameter a not-undoable run has typed back
+	// ("" = task, the task slug); Force adds --force to such a run (a
+	// project stop whose preview names unsaved work or this server's own
+	// session).
+	ConfirmParam string
+	Force        bool
+}
+
+// confirmParam is the parameter spec's not-undoable run has typed.
+func (spec ActionSpec) confirmParam() string {
+	if spec.ConfirmParam == "" {
+		return "task"
+	}
+	return spec.ConfirmParam
+}
+
+// confirmLabel labels the field it is typed in.
+func (spec ActionSpec) confirmLabel() string {
+	if spec.confirmParam() == "project" {
+		return view.WebConfirmProject
+	}
+	return view.WebConfirmSlug
 }
 
 // Choices of the parameters that pick a flag: the flag without its "--".
@@ -59,8 +81,8 @@ func flagWords(flags []string) []string {
 }
 
 // Allowlist is every action cairn web runs: exactly those whose Web mode
-// is confirm (spec §5). There is no trust, adopt, prune, force, sudo or
-// restore. A new task's tool choices are the server's (Deps.Tools).
+// is confirm (spec §5). There is no trust, adopt, prune, sudo or restore,
+// and --force only on a project stop with the project id typed. A new task's tool choices are the server's (Deps.Tools).
 var Allowlist = map[string]ActionSpec{
 	"ws.up":    {ID: "ws.up"},
 	"ws.apply": {ID: "ws.apply", Params: []ParamSpec{{Name: "project", Kind: ParamProject}, revParam}},
@@ -103,10 +125,11 @@ var Allowlist = map[string]ActionSpec{
 	view.ActionTodoRm:     {ID: view.ActionTodoRm, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, todoParam}},
 	// The control surface (spec v4): a conversation's restart and delete,
 	// a project's windows, session, name and archive.
-	view.ActionRestart:        {ID: view.ActionRestart, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}}},
-	view.ActionRm:             {ID: view.ActionRm, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}, revParam}},
-	view.ActionPurge:          {ID: view.ActionPurge, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}}},
-	view.ActionStop:           {ID: view.ActionStop, Params: []ParamSpec{{Name: "project", Kind: ParamProject}}},
+	view.ActionRestart: {ID: view.ActionRestart, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}}},
+	view.ActionRm:      {ID: view.ActionRm, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}, revParam}},
+	view.ActionPurge:   {ID: view.ActionPurge, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}}},
+	view.ActionStop: {ID: view.ActionStop, Params: []ParamSpec{{Name: "project", Kind: ParamProject}},
+		NotUndoable: view.StopRisky, ConfirmParam: "project", Force: true},
 	view.ActionWindowAdd:      {ID: view.ActionWindowAdd, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, {Name: "name", Kind: ParamSlug}}},
 	view.ActionWindowRm:       {ID: view.ActionWindowRm, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, {Name: "window", Kind: ParamSlug}}},
 	view.ActionWindowRename:   {ID: view.ActionWindowRename, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, {Name: "window", Kind: ParamSlug}, {Name: "name", Kind: ParamSlug}}},
@@ -232,7 +255,7 @@ type previewed struct {
 	failed bool     // the preview did not exit 0 (out says why)
 	digest string   // sha256 hex of out
 	refuse string   // why it does not run from the web ("" = it runs)
-	undo   bool     // not undoable: the task slug must be typed
+	undo   bool     // not undoable: the task slug (or project id) must be typed
 }
 
 // preview builds action spec from p and runs its preview. The digest is
@@ -270,6 +293,9 @@ func (s *Server) preview(ctx context.Context, spec ActionSpec, p map[string]stri
 			pr.refuse = spec.Refuse(out)
 		}
 		pr.undo = spec.NotUndoable != nil && spec.NotUndoable(out)
+		if pr.undo && spec.Force && pr.refuse == "" {
+			pr.argv = append(slices.Clone(pr.argv), "--force")
+		}
 	}
 	sum := sha256.Sum256(pr.out)
 	pr.digest = hex.EncodeToString(sum[:])
@@ -337,7 +363,7 @@ func (s *Server) actionPage(w http.ResponseWriter, r *http.Request) {
 			pv.Hidden = append(pv.Hidden, hiddenField{k, p[k]})
 		}
 		if pr.undo {
-			pv.Confirm = view.WebConfirmSlug
+			pv.Confirm = spec.confirmLabel()
 		}
 	}
 	s.writeAction(w, r, http.StatusOK, pv)
@@ -426,7 +452,7 @@ func (s *Server) startAction(ctx context.Context, spec ActionSpec, post url.Valu
 		return nil, &actionErr{http.StatusConflict, line(pr.refuse)}
 	case pr.digest != digest[0]:
 		return nil, &actionErr{http.StatusConflict, view.WebPlanChanged}
-	case pr.undo && (len(confirm) != 1 || confirm[0] != p["task"]):
+	case pr.undo && (len(confirm) != 1 || confirm[0] != p[spec.confirmParam()]):
 		return nil, &actionErr{http.StatusBadRequest, view.WebConfirmWrong}
 	}
 	// Once: a second confirmation of the same preview (a replay, a double

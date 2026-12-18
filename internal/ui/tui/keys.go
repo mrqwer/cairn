@@ -711,6 +711,13 @@ func (m *Model) run(a view.Action) Effect {
 		m.footer, m.warn = view.ReadingAsk, false
 		return Effect{Prompt: &a, PromptSeq: m.promptSeq}
 	}
+	if a.ID == view.ActionStop && a.Preview != nil && m.job == nil {
+		// SetPrompt asks y/N once the plan says what the stop closes:
+		// unsaved work or this terminal's session needs Shift+Y and --force.
+		m.promptSeq++
+		m.footer, m.warn = view.ReadingStop, false
+		return Effect{Prompt: &a, PromptSeq: m.promptSeq}
+	}
 	if a.ID == view.ActionReply {
 		m.form = &form{title: view.FormReply, act: a, arg: true, fields: []field{{label: view.FieldReply, text: true}}}
 		m.mode = modeForm
