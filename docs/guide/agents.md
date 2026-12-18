@@ -9,8 +9,7 @@
 4. Open it: `cairn open api` (the tool starts on first attach), or later `cairn agent open "fix login"`.
 5. See who needs you: `cairn agent ls`, `cairn status` (`!` marks a conversation with risky flags).
 6. Work in a task: `cairn task new "Fix login" --worktree`, then `cairn task review fix-login`.
-7. Finish it: `cairn task finish fix-login --merge` (or `--pr`, `--abandon`), then
-   `cairn task record fix-login --edit` (the record is a note, see the [knowledge guide](knowledge.md)).
+7. Finish it: `cairn task finish fix-login --merge` (or `--pr`, `--abandon`).
 8. Find old work: `cairn agent import`, then `cairn agent find login retry`.
 9. See what it cost: `cairn agent usage --by project` (estimates; needs the optional `ccusage`), and
    how much of your plan is left: `cairn agent quota`.
@@ -72,8 +71,7 @@ bind -n M-i run-shell -b -c "#{pane_current_path}" "cairn agent new agy --client
 
 tmux expands `#{client_name}` when the key is pressed, so `--client` switches the terminal you pressed
 it in, even with two clients on one session. `>/dev/null` hides the "created agent" line; an error
-still shows. The tool is `agy` in cairn (an older script may call it `antigravity`). In Neovim,
-`:Cairn agent claude` does the same from Neovim's directory (see the [Neovim guide](nvim.md)).
+still shows. The tool is `agy` in cairn (an older script may call it `antigravity`).
 
 **Older configs.** Before this, `new` added a pane to one `agents` window per project. A project file
 that still has that window keeps working: its conversations stay there (resume, jump, archive and rm
@@ -538,42 +536,6 @@ cairn task finish fix-login --abandon            # drop it
   is recognised, and what is left is removed under the same rules. A finished task whose worktree
   was kept is listed by `task recover`; `cairn task finish <task> --abandon` removes it then
   (the status and the branch stay). A branch deleted by hand can only be closed with `--abandon`.
-
-### Finish record
-
-After a merge or pull request, `task finish` prints a draft record (Goal, Changed, Decision,
-Verify, Links) and saves it to `<State>/agents/drafts/<task>.md` (owner only). Changed lists the
-real files of the diff and Links the branch and commit range; what cannot be known stays `TODO`.
-Fill it in with `cairn task record <task> --edit` (or `--text-file FILE`, `-` for standard input).
-The record is written to `<knowledge.root>/<project>/<slug>.md` (default `<Data>/knowledge`; an
-existing `<State>/records` from before keeps being used while `<Data>/knowledge` does not exist) only
-when the quality gate passes: at most 120 words, at least 2 distinct concrete references (paths,
-7-hex commits, `go test`, `make <target>`, `pnpm`), no `TODO`, none of the filler phrases (robust,
-seamless, leverage, cutting-edge, state-of-the-art, best practices, plus `tasks.gate_banned`).
-Each check is printed as pass or fail. The record is a managed knowledge note (`cairn: 1`, `id`,
-`title`, `type: record`, `project`, `task`, `conversations`, `anchors`), found by
-`cairn note find` and `ls`. Its anchors are the files the text names, taken at the task's
-finish commit: `task finish` stores it in the task as `finish_commit` (the commit the base points
-at after `--merge`, the pushed branch tip for `--pr`). For a task finished before that field
-existed, `task record` uses the branch tip while the branch exists, else the HEAD of the base
-branch; it prints which one (`baseline: 3f2a9c1 (finish commit)`). Anchors belong to the
-project's primary repository. A file the text names that does not exist at that commit is listed as
-`not anchored` and left out. When no baseline can be taken at all (the project is not registered,
-the task lives in a repository other than the project's primary one, the repository has no
-commits, git fails) the record is still written: the anchors are kept as
-bare paths, listed as `unbaselined`, and show as `unknown` until `cairn note confirm`.
-
-Run `task record` again to redo it: the redo resets the record's `type` (record), `title` (the
-task's title) and body, and keeps its `id`, its `created` time and keys you added yourself; the write is a `knowledge.record` event in history, so `cairn undo` restores the previous
-record (records written by earlier versions as `task.record` events undo the same way). A file at
-that path that is not the record of the same task (a `type: record` note of that task, or a record
-written by an earlier version) is never overwritten, not even a note of the same task; a record written by an
-earlier version (no `cairn:` key) is replaced in place. A configured `knowledge.root` that does not
-exist (an unmounted vault) is refused, never created. The draft is private (0600); the record is a
-note meant to be read by other tools and people (0644). `knowledge.root` may not be, or contain, your
-home, state or config directory, nor lie inside `~/.ssh`, `~/.gnupg`, `~/.aws` or `~/.kube`.
-`task record --edit` does not hold the task lock while the editor is open, and no lock is held while
-any prompt or editor waits.
 
 ## Concurrency limit
 

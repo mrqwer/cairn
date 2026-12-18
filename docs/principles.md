@@ -95,7 +95,7 @@ Everything beyond that is opt-in.
 
 ## 13. Product vs profile
 
-The product (`engine/`, `agents/`, `confighub/`, `ui/`, `nvim/`, `host/` modules) contains
+The product (`engine/`, `agents/`, `ui/` modules) contains
 only generic behaviour. Everything specific to one person or machine (project list, paths,
 tool choices, keymaps, hardware quirks such as a particular GPU) lives in a profile under
 `profiles/` or in the user's own config directory. A rule for reviews: if a change mentions
