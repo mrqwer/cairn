@@ -782,12 +782,12 @@ func newAgentsCmd() *cobra.Command {
 		Short: "AI agent conversations: list, start, open, name, move, archive",
 	}
 	cmd.AddCommand(newAgentsNewCmd(), newAgentsOpenCmd(), newAgentsLsCmd(), newAgentsNameCmd(), newAgentsShowCmd(),
-		newAgentsTagCmd(), newAgentsMoveCmd(), newAgentsMarkCmd(), newAgentsArchiveCmd(), newAgentsUnarchiveCmd(), newAgentsCleanCmd(), newAgentsRmCmd(), newAgentsSetCmd(), silent(newAgentsPaneCmd()), newAgentsDoctorCmd(),
+		newAgentsTagCmd(), newAgentsMoveCmd(), newAgentsMarkCmd(), newAgentsArchiveCmd(), newAgentsRestartCmd(), newAgentsUnarchiveCmd(), newAgentsCleanCmd(), newAgentsRmCmd(), newAgentsSetCmd(), silent(newAgentsPaneCmd()), newAgentsDoctorCmd(),
 		newAgentsImportCmd(), newAgentsFindCmd(), newAgentsIndexCmd(), newAgentsProfileCmd(), newAgentsUsageCmd(),
 		newAgentsWatchCmd(), newAgentsForkCmd(), newAgentsQuotaCmd(), newAgentsSwitchCmd(),
 		newAgentsAnswerCmd(false), newAgentsAnswerCmd(true), newAgentsSendCmd(), newAgentsKeysCmd(), newAgentsHooksCmd(),
 		newAgentsMigrateWindowsCmd(), newMoreCmd())
-	hideAllBut(cmd, "ls", "new", "open", "name", "move", "mark", "archive", "clean")
+	hideAllBut(cmd, "ls", "new", "open", "restart", "name", "move", "mark", "archive", "clean")
 	cmd.AddCommand(oldSpelling(newAgentsResumeCmd(), "resume", "open"), oldSpelling(newAgentsJumpCmd(), "jump", "open"))
 	return annotate(cmd, annFooter, "\nMore: cairn agent more --help")
 }

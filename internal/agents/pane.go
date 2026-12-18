@@ -132,6 +132,10 @@ func CancelSwitch(s conv.Store, id string) bool {
 	return os.Remove(s.Root.Path(switchPath(s, id))) == nil
 }
 
+// SwitchPending reports a switch (or restart) request of conversation id
+// that no pane took yet.
+func SwitchPending(s conv.Store, id string) bool { return s.Root.Exists(switchPath(s, id)) }
+
 func switchPath(s conv.Store, id string) string {
 	return s.Dir + "/switch/" + strings.TrimPrefix(startPath(s, id), s.Dir+"/start/")
 }
