@@ -99,10 +99,15 @@ func NewRootCmd() *cobra.Command {
 	agent, account := newAgentsCmd(), renamed(newAccountsCmd(), "account")
 	agent.GroupID, account.GroupID = "nouns", "nouns"
 	root.AddCommand(annotate(agent, annOrder, "0"), annotate(account, annOrder, "1"))
+	// The project board: tasks per project (its notes are cairn note,
+	// listed by cairn system --help).
+	todo := newTodoCmd()
+	todo.GroupID = "nouns"
+	root.AddCommand(annotate(todo, annOrder, "2"))
 	// Current, listed by cairn system --help.
 	for _, c := range []*cobra.Command{renamed(newAgentsNewCmd(), "new"), newLsCmd(), newFindCmd(), newSyncCmd(), newHistoryCmd(),
-		newProjectCmd(), newTaskCmd(), newConfigCmd(), newSettingsCmd(), annotate(newHostCmd(), annModule, modules.Host),
-		annotate(renamed(newKnowledgeCmd(), "note"), annModule, modules.Knowledge), annotate(newWipCmd(), annModule, modules.Host)} {
+		newProjectCmd(), newTaskCmd(), withKnowledgeNotes(newNoteCmd()), newConfigCmd(), newSettingsCmd(), annotate(newHostCmd(), annModule, modules.Host),
+		annotate(newWipCmd(), annModule, modules.Host)} {
 		c.Hidden = true
 		root.AddCommand(c)
 	}

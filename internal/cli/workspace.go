@@ -242,6 +242,7 @@ func historyStoreCtx(ctx context.Context, d xdg.Dirs) history.Store {
 		return confighub.RestoreCheck(e, ds)(ev)
 	}}
 	addTrashHooks(&h, d)
+	boardHistory(&h, d)
 	return h
 }
 

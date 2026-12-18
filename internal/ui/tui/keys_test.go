@@ -249,7 +249,7 @@ func TestHelpListsKeysAndCommands(t *testing.T) {
 
 	k, kc := open(t, dataFake(), view.ScreenKnowledge, true)
 	press(t, k, kc, typed("?")...)
-	contains(t, frame(k, 120, 40), "cairn note edit api/pool.md", "cairn note archive api/pool.md")
+	contains(t, frame(k, 120, 42), "cairn note edit api/pool.md", "cairn note archive api/pool.md")
 	// Typing searches the help.
 	press(t, k, kc, typed("palette")...)
 	b = frame(k, 120, 40)

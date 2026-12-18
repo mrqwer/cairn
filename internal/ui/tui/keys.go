@@ -133,6 +133,10 @@ func (m *Model) runeKey(r rune) Effect {
 		m.logOn = !m.logOn
 	case 'N':
 		return m.openNote()
+	case 'T':
+		return m.boardAdd()
+	case 'E':
+		return m.boardNotes()
 	case 'e', 'r', 'a', 'd':
 		return m.action(string(r))
 	case 'y', '!', 'R':

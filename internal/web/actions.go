@@ -98,9 +98,19 @@ var Allowlist = map[string]ActionSpec{
 	view.ActionNote:   {ID: view.ActionNote, Params: []ParamSpec{{Name: "project", Kind: ParamProject}}},
 	view.ActionClean:  {ID: view.ActionClean, Params: []ParamSpec{{Name: "project", Kind: ParamProject, None: true, Optional: true}}},
 	view.ActionDoctor: {ID: view.ActionDoctor},
+	// The project board (cairn todo).
+	view.ActionTodoAdd:    {ID: view.ActionTodoAdd, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, {Name: "title", Kind: ParamTitle}}},
+	view.ActionTodoEdit:   {ID: view.ActionTodoEdit, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, todoParam, {Name: "title", Kind: ParamTitle}}},
+	view.ActionTodoStart:  {ID: view.ActionTodoStart, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, todoParam}},
+	view.ActionTodoDone:   {ID: view.ActionTodoDone, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, todoParam}},
+	view.ActionTodoReopen: {ID: view.ActionTodoReopen, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, todoParam}},
+	view.ActionTodoRm:     {ID: view.ActionTodoRm, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, todoParam}},
 	view.ActionHooksInstall: {ID: view.ActionHooksInstall, Params: []ParamSpec{{Name: "tool", Kind: ParamChoice, Choices: []string{"claude", "codex"}},
 		{Name: "account", Kind: ParamSlug, Optional: true}}},
 }
+
+// todoParam is a board task's id (the command checks that it exists).
+var todoParam = ParamSpec{Name: "id", Kind: ParamSlug}
 
 // convsParam is the conversations a bulk action acts on.
 var convsParam = ParamSpec{Name: "convs", Kind: ParamConvs}

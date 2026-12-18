@@ -1435,3 +1435,20 @@ func TestRepairFailureStillAppends(t *testing.T) {
 		t.Fatalf("after the retry %+v", d)
 	}
 }
+
+func TestUndoWritesPrivateRootsOwnerOnly(t *testing.T) {
+	s, root := newStore(t)
+	p := "/home/u/.config/cairn/board/api.json"
+	s.Private = []string{"/home/u/.config/cairn/board"}
+	if err := root.WriteAtomic(p, []byte("new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, _ := s.Append("board.task", "edit", []history.FileChange{{Path: p, Before: []byte("old\n"), After: []byte("new\n"), BeforeExists: true, AfterExists: true}})
+	if _, err := s.Undo(e.ID); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(root.Path(p))
+	if err != nil || st.Mode().Perm() != 0o600 || read(t, root, p) != "old\n" {
+		t.Fatalf("after undo: %v %v", st.Mode().Perm(), err)
+	}
+}

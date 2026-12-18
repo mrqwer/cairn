@@ -17,6 +17,7 @@ var KeyMap = []KeyHelp{
 	{"Ctrl-/", "toggle the preview"},
 	{"n u c i a", "new conversation: claude / codex / agy / on an account"},
 	{"N", "open the project's DevLog note in $EDITOR"},
+	{"T E", "board: add a task · edit the notes in $EDITOR (: has the rest)"},
 	{"r", "rename the conversation"},
 	{"a", "switch the conversation's account"},
 	{"d", "archive (asks y/N; cairn undo brings it back)"},
@@ -43,7 +44,7 @@ var KeyMap = []KeyHelp{
 
 // MapKeys are the printable keys the map binds outside the filter (/
 // starts the filter; other letters do nothing there).
-const MapKeys = "jkgGlhnNradeLJKq?:/mou*xy!R"
+const MapKeys = "jkgGlhnNradeLJKq?:/mou*xy!RTE"
 
 // ActionKeys are, per key, the actions that may carry it: the verb the
 // key means on every view.

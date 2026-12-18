@@ -1073,6 +1073,7 @@ func (m *Model) previewLines(it homeItem, w int) []line {
 	}
 	if hp.Implicit {
 		out = append(out, line{label("root:"), {clean(hp.Root), term.Style{}}})
+		out = append(out, m.boardLines(hp, w)...)
 		out = append(out, lastConv()...)
 		out = append(out, line{{view.ImplicitHelp, m.th.muted}})
 		for i, wl := range ui.Wrap(view.PromoteAction(hp.Root).Command(), max(w-10, 20)) {
@@ -1116,6 +1117,7 @@ func (m *Model) previewLines(it homeItem, w int) []line {
 		out = append(out, line{label("drift:"), {view.DriftLine(hp.Changes), m.tone(view.ToneWarn)},
 			{"  cairn sync " + clean(hp.ID) + " --plan", m.th.muted}})
 	}
+	out = append(out, m.boardLines(hp, w)...)
 	out = append(out, lastConv()...)
 	if hp.Changes > 0 { // the state is the drift
 		return append(out, line{label("root:"), {clean(hp.Root), m.th.muted}})

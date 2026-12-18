@@ -1,0 +1,32 @@
+[
+  {
+    "project": "demo",
+    "key": "demo",
+    "open": 2,
+    "tasks": [
+      {
+        "id": "1",
+        "title": "write the docs",
+        "status": "doing",
+        "created": "2026-12-18T09:00:00Z",
+        "updated": "2026-12-18T09:00:00Z"
+      },
+      {
+        "id": "2",
+        "title": "fix login",
+        "status": "todo",
+        "created": "2026-12-18T09:00:00Z",
+        "updated": "2026-12-18T09:00:00Z",
+        "conv": "01JW00000000000000000000R1"
+      },
+      {
+        "id": "3",
+        "title": "ship it",
+        "status": "done",
+        "created": "2026-12-18T09:00:00Z",
+        "updated": "2026-12-18T09:00:00Z",
+        "done_at": "2026-12-18T09:00:00Z"
+      }
+    ]
+  }
+]

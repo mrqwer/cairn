@@ -104,6 +104,9 @@ func (m *Model) runAction(a view.Action) Effect {
 		m.footer, m.warn = view.Busy(commandOf(m.job.argv)), true
 		return Effect{}
 	}
+	if m.boardForm(a) {
+		return Effect{}
+	}
 	switch a.ID {
 	case view.ActionNewTask:
 		return m.openNewTask(a)

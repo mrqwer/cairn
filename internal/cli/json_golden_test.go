@@ -311,6 +311,17 @@ func jsonCases() []jsonCase {
 		{name: "agent_profile_ls", args: []string{"agent", "profile", "ls", "--json"}},
 		{name: "agent_usage_by_project", args: []string{"agent", "usage", "--by", "project", "--json"}},
 		{name: "task_ls", args: []string{"task", "ls", "--json"}},
+		{name: "todo_ls", args: []string{"todo", "ls", "demo", "--all", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+			t.Helper()
+			old := boardNow
+			boardNow = func() time.Time { return time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC) }
+			t.Cleanup(func() { boardNow = old })
+			mustRun(t, "", "todo", "add", "demo", "write the docs")
+			mustRun(t, "", "todo", "add", "demo", "fix login", "--conv", jsonConvWorking)
+			mustRun(t, "", "todo", "start", "demo/1")
+			mustRun(t, "", "todo", "add", "demo", "ship it")
+			mustRun(t, "", "todo", "done", "demo/3")
+		}},
 		{name: "note_find", args: []string{"note", "find", "login", "--json"}},
 		{name: "note_ls", args: []string{"note", "ls", "--json"}},
 		{name: "note_show", args: []string{"note", "show", "demo/pool", "--json"}},

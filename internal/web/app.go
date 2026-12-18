@@ -461,7 +461,7 @@ type uiPreviewDoc struct {
 // destructive are the actions the app asks about, naming the items:
 // they hide, remove or rewrite something (archive, clean, undo, apply,
 // finish, untrust).
-var destructive = map[string]bool{"agents.archive": true, view.ActionClean: true, "history.undo": true, "ws.apply": true,
+var destructive = map[string]bool{view.ActionTodoRm: true, "agents.archive": true, view.ActionClean: true, "history.undo": true, "ws.apply": true,
 	"ws.up": true, view.ActionFinish: true, "config.untrust": true, "config.apply": true, "knowledge.archive": true,
 	view.ActionHooksInstall: true}
 

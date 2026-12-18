@@ -56,6 +56,7 @@ func (m *Model) openPalette() {
 				addAct(view.NewConvAction(hp.ID, t), hp.ID, "n "+string(nt.Key))
 			}
 		}
+		m.boardPalette(hp, addAct)
 		if hp.Note != nil && m.o.Modules.On(modules.Notes) {
 			path := hp.Note.Path
 			es = append(es, palEntry{label: "open note · " + hp.Note.Name, key: "N", right: "$EDITOR " + path,

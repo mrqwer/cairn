@@ -28,6 +28,8 @@ import (
 // Source is every read a screen makes. The real one (NewSource) is thin
 // over the loaders the CLI's --json uses; tests use fakes (viewtest).
 type Source interface {
+	// Board is a project's board (board.go) by its key.
+	Board(ctx context.Context, key string) (BoardView, error)
 	Workspace(ctx context.Context) (WorkspaceData, error)
 	// ProjectFile is the path and content of project id's config file.
 	ProjectFile(ctx context.Context, id string) (string, []byte, error)

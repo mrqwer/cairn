@@ -123,7 +123,7 @@ func TestHelpNamesNoModuleThatIsOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, _ = runDoctor(t, "system", "--help")
-	if !strings.Contains(out, "\n  host ") || !strings.Contains(out, "\n  wip ") || strings.Contains(out, "\n  note ") {
+	if !strings.Contains(out, "\n  host ") || !strings.Contains(out, "\n  wip ") || !strings.Contains(out, "\n  note ") {
 		t.Errorf("host on:\n%s", out)
 	}
 	// Hidden from help, a module's command still runs.
