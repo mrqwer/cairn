@@ -26,6 +26,10 @@ export const goEntries = (jumps) => jumps.map((j) => ({ key: 'g ' + j.key, label
 
 // chatRoute is the conversation screen's route: #/c/<id> (the chat) and
 // #/c/<id>/screen (its pane).
+// lastHash is the screen kept for the next start: the hash path only. A
+// query is dropped: ?quote= holds text pasted from a diff, ?sel=&do= an
+// action to ask about; neither may come back on a cold start.
+export const lastHash = (hash) => (hash || '').split('?')[0].replace(/^#?\/?$/, '') || '#/';
 export const chatRoute = (p) => p[0] === 'c' && !!p[1] && { view: 'chat', id: p[1], tab: p[2] === 'screen' ? 'screen' : 'chat' };
 
 // changesRoute is the changes screen's route: #/changes (a project to

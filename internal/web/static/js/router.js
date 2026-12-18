@@ -1,7 +1,7 @@
 // The router: the hash routes (each screen in screens.js names its own),
 // the rail, and what a route change does.
 import * as SCREENS from './screens.js';
-import { navOf } from './nav.js';
+import { lastHash, navOf } from './nav.js';
 import { RAIL, S, store, avatar, convOf, count, fades, h, icon, ids, render, replace, tip } from './core.js';
 import { renderMain, setCur } from './table.js';
 import { act, targets } from './commands.js';
@@ -68,7 +68,7 @@ export function cycleTab(n) {
 export function restoreLast() {
   if (location.hash && location.hash !== '#/') return false;
   let last = '';
-  try { last = store.getItem('cairn.last') || ''; } catch { return false; }
+  try { last = lastHash(store.getItem('cairn.last')); } catch { return false; }
   if (!last || last === '#/') return false;
   const r = parseRoute(last), ps = S.data ? S.data.projects : [];
   const ok = r.view !== 'home' && (r.view === 'chat' ? S.convs.has(r.id) : r.view === 'project' || (r.view === 'changes' && r.id) ? ps.some((p) => p.id === r.id) : true);
@@ -79,7 +79,7 @@ export function restoreLast() {
 export function onRoute() {
   const prev = S.route;
   S.route = parseRoute();
-  try { store.setItem('cairn.last', location.hash || '#/'); } catch { /* storage off: nothing remembered */ }
+  try { store.setItem('cairn.last', lastHash(location.hash)); } catch { /* storage off: nothing remembered */ }
   if (prev.view !== S.route.view) S.picked.clear();
   if (S.route.view === 'project') S.lastProject = S.route.id;
   S.mainKey = '';
