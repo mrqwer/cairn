@@ -78,20 +78,22 @@ something (the change bus, see `cairn system poke`), and otherwise records every
 | `n u` / `n c` / `n i` | new claude / codex / agy conversation in the project |
 | `n a` | new conversation on an account: ←/→ tool, the account preselected by routing (`cairn agent new <tool> --project=<p> --now --account=<a>`) |
 | `N` | open the project's DevLog note in `$EDITOR` |
-| `r` · `a` · `d` | rename · switch account · archive (asks y/N; `cairn undo` brings it back); `a` starts with the `↷` account when routing suggests one |
+| `r` · `a` · `d` | rename · switch account · archive (asks y/N; `cairn undo` brings it back); `a` starts with the `↷` account when routing suggests one. On a project row `r` renames the project (`cairn project rename`) and `d` archives it (`cairn project archive`, asks y/N) |
+| `X` · `D` | on a conversation: restart its tool in its pane (`cairn agent restart`, the same conversation resumes; one that does not run is opened) · delete its record (`cairn agent rm`, undoable; the palette also has *delete with transcript*, `--purge`, which moves the transcript to cairn's trash). Both ask y/N |
+| `w` · `W` · `s` | on a project: new window (asks its name; `cairn project window add`) · close a window (pick it, then y/N; `cairn project window rm`) · stop its tmux session (y/N; `cairn project stop --yes`, not undoable: `Enter`/`cairn open` starts it again). *Rename window* is in the palette |
 | `e` | edit the project config (on Knowledge: the note) |
-| `:` or `Ctrl-P` | palette: every action as "verb object" with its `cairn` command on the right |
+| `:` or `Ctrl-P` | palette: every action as "verb object" with its `cairn` command on the right. The essentials come first (go there, new conversation, rename, restart, windows, session, archive, delete), then the screens; the agent-config and host actions and screens last |
 | `g d` `h` `t` `k` `c` `s` `o` `w` | jump to Doctor, History, Tasks, Knowledge, agent Config, Settings, hOst, Workspaces |
 | `g a` (`:triage`) | triage every conversation: `Space` selects (`x` clears), `m` move, `r` rename, `*` important, `o` open, `d` archive, `u` unarchive; `Enter` in its filter keeps the filter (see the [agents guide](agents.md#triage)) |
 | `Tab` `Shift-Tab` | next / previous tab (Tasks: Tasks, Conversations, Usage; a project's windows) |
 | `J` `K` | scroll the preview or detail (a conversation's preview starts at its end and scrolls up from there) |
 | `Ctrl-/` | toggle the preview (on by default from 120 columns) |
-| `Ctrl-L` | refresh now; also what runs usage, staleness and the doctor probes |
-| `L` | command log: the last 200 commands with output and exit word (else a one-line toast) |
+| `Ctrl-L` / `L` | refresh now (also what runs usage, staleness and the doctor probes) / command log: the last 200 commands with output and exit word (else a one-line toast) |
 | `?` | help; type to search it |
 | `q` `Esc` | back; on home, close. `Ctrl-C` quits (asks while a command runs) |
 
-The same keys mean the same thing on every screen; actions without a key are in the palette.
+The same keys mean the same thing on every screen; actions without a key are in the palette. The
+footer lists the everyday keys only; `?` and the palette list the control keys (`X D w W s`) too.
 An action runs one of four ways: **run** in the background (output in the log), **handoff** (the UI
 gives the terminal to the command, e.g. an editor or a `sudo` prompt, and comes back), **exec**
 (`open` replaces the UI, so the popup closes), or **show** (the command is printed for you to run).
