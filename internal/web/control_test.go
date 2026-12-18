@@ -2,8 +2,10 @@ package web
 
 import (
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -101,5 +103,24 @@ func TestAppStopUnsavedWork(t *testing.T) {
 	waitAppJob(t, l, job.ID)
 	if !slices.Contains(f.runs(), "project stop api --yes --force") {
 		t.Fatalf("ran %q", f.runs())
+	}
+}
+
+// control.js checks a window name or project id with the server's rule
+// (view.CheckID) before it asks: the same names pass both.
+func TestControlJSNameMatchesServer(t *testing.T) {
+	b, err := fs.ReadFile(staticFS, "static/js/control.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`const NAME = '([^']+)';`).FindSubmatch(b)
+	if m == nil {
+		t.Fatal("control.js: no NAME")
+	}
+	re := regexp.MustCompile(string(m[1]))
+	for _, s := range []string{"logs", "a", "web-2", "x_y", "Logs", "LOGS", "-x", "_x", "a/b", "a b", "", strings.Repeat("a", 63), strings.Repeat("a", 64), "é"} {
+		if js, srv := re.MatchString(s), view.CheckID(s) == nil; js != srv {
+			t.Errorf("%q: control.js %v, server %v", s, js, srv)
+		}
 	}
 }
