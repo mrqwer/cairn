@@ -238,7 +238,12 @@ func removedChecks(cfg *config.Config) []doctor.Check {
 			ev += "; their files are left as they were: " + strings.Join(left, ", ")
 		}
 	}
-	r := doctor.Result{Status: doctor.Warn, Evidence: ev, Fix: "delete these keys from your cairn.toml (or profile); they no longer do anything"}
+	fix := "edit the file by hand and delete these keys (cairn settings does not know them, so it cannot unset them); they no longer do anything"
+	if dirs, err := xdg.Resolve(os.Getenv); err == nil {
+		fix = "edit " + filepath.Join(dirs.Config, "cairn.toml") + " (or the profile that sets them) by hand and delete these keys; " +
+			"cairn settings does not know them, so it cannot unset them, and they no longer do anything"
+	}
+	r := doctor.Result{Status: doctor.Warn, Evidence: ev, Fix: fix}
 	return []doctor.Check{check{IDRemoved, "Removed settings", func(context.Context) doctor.Result { return r }}}
 }
 

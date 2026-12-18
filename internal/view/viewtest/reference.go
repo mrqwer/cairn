@@ -277,17 +277,17 @@ func Populate(t testing.TB, dirs xdg.Dirs, s Size) Fixture {
 	codex := filepath.Join(dirs.Home, ".codex", "config.toml")
 	w(codex, readOr(codex, "")+"\n[mcp_servers.theirs]\ncommand = \"x\"\nargs = [\""+f.Secret+"\"]\n")
 
-	// History: a config change whose snapshot holds a part of a tool file
-	// cairn does not own (another MCP server with the secret in its env),
-	// and an event with the corpus in its summary.
-	claudeJSON := filepath.Join(dirs.Home, ".claude.json")
+	// History: a hooks install whose snapshot holds a part of a tool file
+	// cairn does not own (an MCP server with the secret in its env), and
+	// an event with the corpus in its summary.
+	claudeJSON := filepath.Join(dirs.Home, ".claude", "settings.json")
 	before := `{"mcpServers":{"theirs":{"command":"x","env":{"GH":"` + f.Secret + `"}}}}` + "\n"
 	after := `{"mcpServers":{"theirs":{"command":"x","env":{"GH":"` + f.Secret + `"}},"corpus":{"command":"corpus-mcp","args":["--password","` + ArgSecret + `"]}}}` + "\n"
 	hs := history.Store{Root: fsx.Root{Dir: "/"}, Path: filepath.Join(dirs.State, "history.jsonl")}
 	if err := os.MkdirAll(dirs.State, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := hs.Append("config.apply", "config apply", []history.FileChange{{Path: claudeJSON, Before: []byte(before),
+	if _, err := hs.Append("agents.hooks.install", "install claude hooks", []history.FileChange{{Path: claudeJSON, Before: []byte(before),
 		After: []byte(after), BeforeExists: true, AfterExists: true}}); err != nil {
 		t.Fatal(err)
 	}
