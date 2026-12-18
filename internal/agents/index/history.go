@@ -13,8 +13,13 @@ import (
 	"unicode/utf8"
 )
 
-// EntryTextMax caps the Text of one history entry.
-const EntryTextMax = 16 << 10
+// EntryTextMax caps the Text of one history entry as shown (CapText,
+// after redaction). EntryReadMax caps it as read (four times as much), so
+// a secret across the shown cut is still whole when it is redacted.
+const (
+	EntryTextMax = 16 << 10
+	EntryReadMax = 4 * EntryTextMax
+)
 
 // HistoryEntry is one item of a conversation as a person reads it: a
 // text turn, a tool call or a tool's result. (index.Entry is the index
@@ -23,7 +28,7 @@ type HistoryEntry struct {
 	Role    string // "user" | "assistant" | "tool"
 	Kind    string // "text" | "tool_use" | "tool_result"
 	At      time.Time
-	Text    string // capped at EntryTextMax
+	Text    string // capped at EntryReadMax: redact, then CapText
 	Summary string // tool_use: "Bash · go test ./..."; tool_result: first line; else ""
 	Off     int64  // byte offset of the source line
 }
@@ -212,12 +217,19 @@ func max64(a, b int64) int64 {
 	return b
 }
 
-// capText cuts s to EntryTextMax bytes on a rune boundary.
-func capText(s string) string {
-	if len(s) <= EntryTextMax {
+// capText cuts s to EntryReadMax bytes on a rune boundary.
+func capText(s string) string { return cutBytes(s, EntryReadMax) }
+
+// CapText cuts s to EntryTextMax bytes on a rune boundary: the shown
+// text of an entry, after it was redacted.
+func CapText(s string) string { return cutBytes(s, EntryTextMax) }
+
+// cutBytes cuts s to at most max bytes on a rune boundary.
+func cutBytes(s string, max int) string {
+	if len(s) <= max {
 		return s
 	}
-	i := EntryTextMax
+	i := max
 	for i > 0 && !utf8.RuneStart(s[i]) {
 		i--
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
 	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/agents/index"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -120,4 +121,26 @@ func readFile(t *testing.T, p string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// TestChatRedactsBeforeCap (ruling L): a token across the EntryTextMax
+// cut is masked whole, not cut into a fragment the redaction no longer
+// knows; the shown text still fits EntryTextMax.
+func TestChatRedactsBeforeCap(t *testing.T) {
+	e := testEnv(t)
+	tok := "ghp_" + strings.Repeat("aB3", 12)
+	pad := strings.Repeat("lorem ipsum ", index.EntryTextMax/12)
+	pad = pad[:index.EntryTextMax-12] + " "
+	writeTail(t, e, "n1", pad+tok+" tail")
+	got, err := ConvChat(e, tailAdapter(), tailConv("n1"), 0, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Msgs) != 1 {
+		t.Fatalf("msgs %d", len(got.Msgs))
+	}
+	txt := got.Msgs[0].Text
+	if strings.Contains(txt, "ghp_aB3") || len(txt) > index.EntryTextMax {
+		t.Fatalf("len %d, end %q", len(txt), txt[len(txt)-40:])
+	}
 }

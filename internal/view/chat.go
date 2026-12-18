@@ -84,7 +84,9 @@ func ConvChat(e Env, a adapter.Adapter, c conv.Conversation, before int64, n int
 	}
 	for _, x := range es {
 		out.Msgs = append(out.Msgs, ChatMsg{Role: ui.SafeLine(x.Role), Kind: ui.SafeLine(x.Kind), At: x.At,
-			Text:    index.RedactFields(ui.SafeText(x.Text), a.History.SecretFields),
+			// Redacted first, then cut (ruling L): a secret across the cut is
+			// masked whole.
+			Text:    index.CapText(index.RedactFields(ui.SafeText(x.Text), a.History.SecretFields)),
 			Summary: ui.SafeLine(index.RedactFields(ui.SafeLine(x.Summary), a.History.SecretFields))})
 	}
 	out.Prev = prev

@@ -250,22 +250,25 @@ func TestHistoryHugeAndOversize(t *testing.T) {
 	if o.Kind != "text" || o.Role != "user" || o.Text != "(message too large to show)" || o.At.IsZero() {
 		t.Fatalf("oversize entry %+v", o)
 	}
-	if es[49].Text != "after the big one" || len(es[47].Text) > index.EntryTextMax {
+	if es[49].Text != "after the big one" || len(es[47].Text) > index.EntryReadMax {
 		t.Fatalf("last %q", es[49].Text)
 	}
 }
 
 func TestHistoryTextCapped(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "s.jsonl")
-	if err := os.WriteFile(p, []byte(claudeText(strings.Repeat("ж", index.EntryTextMax))+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(claudeText(strings.Repeat("ж", index.EntryReadMax))+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	es, _, err := history(t, "claude-jsonl@1").Page(p, 0, 5)
 	if err != nil || len(es) != 1 {
 		t.Fatal(err)
 	}
-	if len(es[0].Text) > index.EntryTextMax || !strings.HasPrefix(es[0].Text, "жж") || strings.ContainsRune(es[0].Text, '\uFFFD') {
+	if len(es[0].Text) > index.EntryReadMax || len(es[0].Text) < index.EntryReadMax-1 || !strings.HasPrefix(es[0].Text, "жж") || strings.ContainsRune(es[0].Text, '\uFFFD') {
 		t.Fatalf("text not capped on a rune: %d bytes", len(es[0].Text))
+	}
+	if c := index.CapText(es[0].Text); len(c) > index.EntryTextMax || len(c) < index.EntryTextMax-1 || strings.ContainsRune(c, '\uFFFD') {
+		t.Fatalf("shown text not capped on a rune: %d bytes", len(c))
 	}
 }
 
