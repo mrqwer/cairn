@@ -12,7 +12,7 @@ import { renderMain } from './table.js';
 // the notes editor's project and its draft, the add field's draft, and
 // the panel built last (kept while nothing it shows changed, so typing
 // survives a refresh).
-const B = { edit: '', notes: '', draft: '', add: '', node: null, sig: '' };
+const B = { edit: '', notes: '', draft: '', add: '', addFor: '', node: null, sig: '' };
 const redraw = () => { B.sig = ''; S.mainKey = ''; renderMain(); };
 const day = (ms) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
@@ -103,6 +103,7 @@ function notesCard(p) {
 // boardPanel is project p's Board tab.
 export function boardPanel(p) {
   if (!p) return empty('folder', 'No such project', '');
+  if (B.addFor !== p.id) { B.addFor = p.id; B.add = ''; B.edit = ''; }
   if (!p.board) return empty('check', 'No board', 'The board of ' + p.id + ' cannot be read: cairn todo ls ' + p.id + ' says why.');
   const sig = JSON.stringify([p.id, p.board, p.convs.slice(0, 8).map((id) => { const c = convOf(id); return c && [c.label, c.state, age(c.at)]; }), B.edit, B.notes, READONLY]);
   if (B.node && sig === B.sig) return B.node;
