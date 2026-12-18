@@ -113,6 +113,16 @@ func startWith(t *testing.T, o Options, src view.Source, set func(*Server)) *liv
 	go func() { _ = hs.Serve(ln) }()
 	t.Cleanup(func() {
 		_ = hs.Close()
+		// As Serve does on its way out, and then wait: a job's child or
+		// the import still running would write into the test's
+		// directories while they are removed.
+		s.stopJobs()
+		if s.d.Runner != nil {
+			for end := time.Now().Add(5 * time.Second); s.d.Runner.Busy() != nil && time.Now().Before(end); {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		s.waitImport()
 		if strings.Contains(errb.String(), s.token) {
 			t.Errorf("the token reached stderr:\n%s", errb.String())
 		}
@@ -454,12 +464,16 @@ func TestHeadersOnEveryResponse(t *testing.T) {
 		}
 		checkHeaders(t, c.name, resp.Header)
 	}
-	// 413 and 503 through the same chain.
-	resp, _ := l.do(t, http.MethodPost, "/workspaces", "", merge(l.cookie(), origin), bytes.NewReader(make([]byte, maxBody+1)))
-	if resp.StatusCode != http.StatusRequestEntityTooLarge {
-		t.Errorf("413: %d", resp.StatusCode)
+	// 413 and 503 through the same chain. The client must read the 413,
+	// not a reset of its unfinished upload: repeated, since the reset was
+	// a race.
+	for i := range 50 {
+		resp, _ := l.do(t, http.MethodPost, "/workspaces", "", merge(l.cookie(), origin), bytes.NewReader(make([]byte, maxBody+1)))
+		if resp.StatusCode != http.StatusRequestEntityTooLarge {
+			t.Fatalf("413 (try %d): %d", i, resp.StatusCode)
+		}
+		checkHeaders(t, "413", resp.Header)
 	}
-	checkHeaders(t, "413", resp.Header)
 	s, _ := newServer(t, Options{}, nil)
 	s.bound(8000)
 	b := &blocker{in: make(chan struct{}, maxInFlight), release: make(chan struct{})}
@@ -529,6 +543,20 @@ func TestBodyAndHeaderLimits(t *testing.T) {
 	h.ServeHTTP(rec, authed(s, httptest.NewRequest(http.MethodGet, "/", bytes.NewReader(make([]byte, maxBody+1)))))
 	if rec.Code != http.StatusRequestEntityTooLarge || len(read) != 0 {
 		t.Fatalf("declared over limit: %d, inner read %v", rec.Code, read)
+	}
+	// The middleware reads that body to its end before the 413, so the
+	// client's upload is not reset and it reads the answer; a body over
+	// twice the cap is not read at all.
+	for _, c := range []struct {
+		size int
+		left int
+	}{{maxBody + 1, 0}, {2 * maxBody, 0}, {2*maxBody + 1, 2*maxBody + 1}} {
+		body := bytes.NewReader(make([]byte, c.size))
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, authed(s, httptest.NewRequest(http.MethodPost, "/", body)))
+		if rec.Code != http.StatusRequestEntityTooLarge || body.Len() != c.left || len(read) != 0 {
+			t.Fatalf("drain %d: %d, %d bytes left, want %d", c.size, rec.Code, body.Len(), c.left)
+		}
 	}
 	// A body without a declared length is cut at the limit.
 	req := authed(s, httptest.NewRequest(http.MethodGet, "/", io.MultiReader(bytes.NewReader(make([]byte, maxBody)), strings.NewReader("x"))))

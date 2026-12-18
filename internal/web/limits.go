@@ -1,6 +1,7 @@
 package web
 
 import (
+	"io"
 	"net/http"
 	"time"
 
@@ -25,6 +26,9 @@ const (
 	// for ever. http.Server.ReadTimeout is not used because it would also
 	// cut the SSE stream, which clears this deadline for itself.
 	bodyTimeout = 10 * time.Second
+	// drainTimeout bounds how long a refused over-long body is read and
+	// thrown away before the 413 goes out (tooLarge).
+	drainTimeout = 2 * time.Second
 	// launchCodeTTL is how long a browser launch code stays valid.
 	launchCodeTTL = 60 * time.Second
 )
@@ -62,7 +66,7 @@ func (s *Server) capConcurrency(next http.Handler) http.Handler {
 }
 
 // capBody refuses a declared body over maxBody (noteMaxBody for POST
-// /ui/note) before anything reads it, and cuts an undeclared one there (the reader then fails with
+// /ui/note) before anything past it reads, and cuts an undeclared one there (the reader then fails with
 // *http.MaxBytesError). A request with a body gets a read deadline of
 // bodyTimeout; whoever reads the whole body clears it (checkWrite), so a
 // long handler is not cut. Requests without a body get none: a read
@@ -70,18 +74,52 @@ func (s *Server) capConcurrency(next http.Handler) http.Handler {
 // request's context.
 func (s *Server) capBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		limit := int64(maxBody)
-		if r.Method == http.MethodPost && r.URL.Path == "/ui/note" {
-			limit = noteMaxBody
-		}
+		limit := bodyCap(r)
 		if r.ContentLength > limit {
-			refuse(w, view.WebTooLarge, http.StatusRequestEntityTooLarge)
+			tooLarge(w, r)
 			return
 		}
 		if r.ContentLength != 0 {
 			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.bodyTimeout))
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, limit)
+		r.Body = &cappedBody{ReadCloser: http.MaxBytesReader(w, r.Body, limit), raw: r.Body}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// bodyCap is the most a request body may hold: maxBody, or noteMaxBody
+// for POST /ui/note.
+func bodyCap(r *http.Request) int64 {
+	if r.Method == http.MethodPost && r.URL.Path == "/ui/note" {
+		return noteMaxBody
+	}
+	return maxBody
+}
+
+// cappedBody is a request body cut at limit that keeps the raw body
+// underneath, so tooLarge can throw away what is left of it.
+type cappedBody struct {
+	io.ReadCloser
+	raw io.ReadCloser
+}
+
+// tooLarge answers 413 to a body over its route's cap. It first reads
+// and throws away the rest of the body, up to twice the cap and for at
+// most drainTimeout: a server that closes the connection on unread
+// request bytes makes the kernel reset it, and the client (a phone
+// sending an over-long note) then sees a network error instead of the
+// answer. A body larger than that, or one the client holds back for
+// "Expect: 100-continue", is not read: it is refused at once and the
+// connection closed as before.
+func tooLarge(w http.ResponseWriter, r *http.Request) {
+	raw, limit := r.Body, bodyCap(r)
+	if c, ok := r.Body.(*cappedBody); ok {
+		raw = c.raw
+	}
+	drain := 2 * limit
+	if raw != nil && r.ContentLength <= drain && r.Header.Get("Expect") == "" {
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(drainTimeout))
+		_, _ = io.Copy(io.Discard, io.LimitReader(raw, drain))
+	}
+	refuse(w, view.WebTooLarge, http.StatusRequestEntityTooLarge)
 }
