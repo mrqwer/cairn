@@ -445,8 +445,11 @@ func InputReady(ap adapter.Approval, capture string) error {
 func betweenRules(re *regexp.Regexp, capture string) bool {
 	raw := strings.Split(strings.ReplaceAll(capture, "\r", ""), "\n")
 	isRule := func(l string) bool {
-		l = strings.TrimSpace(l)
-		return strings.ContainsAny(l, "─━═") && strings.Trim(l, "─━═╭╮╰╯┌┐└┘╔╗╚╝│┃ ") == ""
+		// The rule may carry a label (claude writes the session name into
+		// the top rule: "──── name ─"), so a rule is a line that starts
+		// with a run of rule characters.
+		l = strings.TrimLeft(strings.TrimSpace(l), "╭╰┌└╔╚│┃ ")
+		return strings.HasPrefix(l, "───") || strings.HasPrefix(l, "━━━") || strings.HasPrefix(l, "═══")
 	}
 	near := func(i, step int) bool {
 		for i += step; i >= 0 && i < len(raw); i += step {

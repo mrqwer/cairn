@@ -857,4 +857,9 @@ func TestInputReadyRefusesMenusAndPickers(t *testing.T) {
 			t.Errorf("%s: %v", f, err)
 		}
 	}
+	// claude writes the session name into the top rule of the box.
+	labelled := "done\n\n" + rule + " sample_name ─\n❯\u00a0\n" + rule + "\n  ⏵⏵ auto mode on (shift+tab to cycle)\n"
+	if err := approval.InputReady(ap, labelled); err != nil {
+		t.Errorf("labelled rule: %v", err)
+	}
 }
