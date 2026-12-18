@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
 )
 
 // hookFake is the fake driver with hooks (fakeDriver has none, so the

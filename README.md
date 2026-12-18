@@ -19,13 +19,13 @@ on your laptop or a VPS, in a terminal UI and in a browser, with nothing to conf
 ```
 curl -fsSL https://raw.githubusercontent.com/mrqwer/cairn/main/install.sh | sh   # sha256-checked, ~/.local/bin, no sudo
 brew install mrqwer/tap/cairn
-go install github.com/mrqwer/cairn/v3/cmd/cairn@latest
+go install github.com/mrqwer/cairn/v4/cmd/cairn@latest
 ```
 
 On Arch Linux: `yay -S cairn-cli-bin` (AUR). One static binary for Linux and macOS, amd64 and arm64 (Linux
 is tested daily; macOS builds and passes CI; WSL2 should work but is untested). Reading needs nothing
 else; windows need tmux 3.2+. Details: [docs/guide/install.md](docs/guide/install.md); on a Mac, step by step:
-[docs/guide/macos.md](docs/guide/macos.md).
+[docs/guide/macos.md](docs/guide/macos.md). Upgrading from v3: [docs/guide/upgrade-v4.md](docs/guide/upgrade-v4.md).
 
 ## 60 seconds
 
@@ -76,10 +76,12 @@ loopback only: a phone reaches it through your tailnet (`tailscale serve`, never
 
 - **Accounts**: `cairn account add claude work`, then `a` on any conversation; limits with `cairn account usage`. [Guide](docs/guide/agents.md#accounts)
 - **Tasks**: a conversation in its own git worktree and branch, reviewed and finished from cairn. [Guide](docs/guide/agents.md#tasks)
+- **Project board**: per project a task list and Markdown notes, "what did I do last here": `cairn todo add "…"`, `cairn note`; `T` / `E` in the UI, the Board tab on the web. [Guide](docs/guide/board.md)
 - **Declared projects**: tmux windows, directories and defaults in one TOML per project; `cairn sync` makes tmux match. [Guide](docs/guide/workspace.md)
-- **Modules**: servers, notes, a Linux laptop module, config hub, knowledge, editor plugin; off until you turn one on. [Guide](docs/guide/modules.md)
+- **Notes**: one markdown note per project (`note = "…"` in its file), opened with `N`. [Guide](docs/guide/workspace.md#the-projects-devlog-note)
+- **Harness**: what each AI tool is set up with (instructions, MCP servers, hooks, skills) on the web's Harness page and `cairn config ls`. [Guide](docs/guide/web.md#harness)
 
-Heavier setups with modules on and declared projects: [profiles/](profiles/README.md). A power user's
+Heavier setups with declared projects: [profiles/](profiles/README.md). A power user's
 whole setup, every layer used once: see [profiles/examples/devlog-owner](profiles/examples/devlog-owner/cairn.toml).
 
 ## Security

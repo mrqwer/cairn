@@ -6,11 +6,11 @@ package reconcile
 import (
 	"fmt"
 
-	"github.com/mrqwer/cairn/v3/internal/agents"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/tmux"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
-	"github.com/mrqwer/cairn/v3/internal/workspace/layout"
+	"github.com/mrqwer/cairn/v4/internal/agents"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/workspace/layout"
 )
 
 // NewSize is the size of the detached sessions (and so of their windows)

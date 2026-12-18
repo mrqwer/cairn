@@ -1,34 +1,28 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/index"
-	"github.com/mrqwer/cairn/v3/internal/confighub"
-	"github.com/mrqwer/cairn/v3/internal/history"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/agents/index"
+	"github.com/mrqwer/cairn/v4/internal/history"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 func openHistory() (history.Store, error) {
-	return openHistoryCtx(context.Background())
-}
-
-// openHistoryCtx is openHistory whose lock waits end when ctx is done.
-func openHistoryCtx(ctx context.Context) (history.Store, error) {
 	dirs, err := xdg.Resolve(os.Getenv)
 	if err != nil {
 		return history.Store{}, err
 	}
-	return historyStoreCtx(ctx, dirs), nil
+	return historyStore(dirs), nil
 }
 
 // safeField is a one-line field of an event as printed: redacted, then
@@ -119,21 +113,11 @@ func newHistoryCmd() *cobra.Command {
 		Short: "Put the files of an event back to the state it produced",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			s, err := openHistoryCtx(ctxOf(cmd))
+			s, err := openHistory()
 			if err != nil {
 				return err
 			}
 			restoring, _ := s.Get(args[0])
-			// A restore event has no per-entry ops: on a structured tool file
-			// it is final. Say so before writing.
-			if strings.HasPrefix(s.OriginKind(restoring), "config.") {
-				if dirs, err := xdg.Resolve(os.Getenv); err == nil {
-					he, ds, _ := hubHistoryEnv(dirs)
-					if confighub.RestoreIsFinal(he, ds, restoring) {
-						_, _ = fmt.Fprintln(cmd.OutOrStdout(), "note: this restore writes structured tool files whole; restore events on structured targets cannot be undone; re-apply the hub or restore the earlier event to go back")
-					}
-				}
-			}
 			unlock, err := lockWriters(cmd)
 			if err != nil {
 				return err
@@ -143,7 +127,8 @@ func newHistoryCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "restored (event %s): %s\n%s\n", e.ID, ui.SafeLine(e.Summary), nextStep(s.OriginKind(restoring)))
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "restored (event %s): %s\n", e.ID, ui.SafeLine(e.Summary))
+			printStep(cmd.OutOrStdout(), s.OriginKind(restoring))
 			afterLiveUndo(cmd, e, s.OriginKind(restoring))
 			return syncDriftMarks(cmd, s, e, s.OriginKind(restoring))
 		},
@@ -196,7 +181,7 @@ func newUndoCmd() *cobra.Command {
 		Short: "Undo a config change (the latest one by default)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			s, err := openHistoryCtx(ctxOf(cmd))
+			s, err := openHistory()
 			if err != nil {
 				return err
 			}
@@ -219,23 +204,6 @@ func newUndoCmd() *cobra.Command {
 				}
 			}
 			undoing, _ := s.Get(id)
-			// Undoing an untrust (or a rm that revoked an approval) approves
-			// again: never silently, and never off a terminal (approval is a
-			// human act, spec 12).
-			regrant := confighub.RegrantedByUndo(undoing)
-			if len(regrant) > 0 {
-				list := strings.Join(view.SafeAll(regrant), ", ")
-				if !hubStdinTTY(cmd) {
-					return fmt.Errorf("undoing event %s gives approvals back (%s): that needs a terminal; nothing was undone", id, list)
-				}
-				ok, err := ask(ctxOf(cmd), cmd.InOrStdin(), out, "Undoing event "+id+" gives these approvals back: "+list+". Undo it?")
-				if err != nil {
-					return err
-				}
-				if !ok {
-					return fmt.Errorf("not undone: event %s", id)
-				}
-			}
 			unlock, err := lockWriters(cmd)
 			if err != nil {
 				return err
@@ -265,10 +233,8 @@ func newUndoCmd() *cobra.Command {
 			case err != nil:
 				return err
 			}
-			_, _ = fmt.Fprintf(out, "%s\n%s\n", ui.SafeLine(e.Summary), nextStep(s.OriginKind(undoing)))
-			for _, k := range regrant {
-				_, _ = fmt.Fprintf(out, "approval given back: %s\n", view.Safe(k))
-			}
+			_, _ = fmt.Fprintf(out, "%s\n", ui.SafeLine(e.Summary))
+			printStep(out, s.OriginKind(undoing))
 			if undoing.Kind == "task.new" {
 				afterTaskUndo(cmd, undoing, force)
 			}
@@ -290,9 +256,7 @@ func newUndoCmd() *cobra.Command {
 	return cmd
 }
 
-// nextStep is the command that follows an undo or restore: the config hub's
-// events are re-applied with cairn config apply, every other kind with
-// cairn apply.
+// nextStep is the command that follows an undo or restore.
 func nextStep(kind string) string {
 	switch kind {
 	case kindProjectRename:
@@ -300,16 +264,35 @@ func nextStep(kind string) string {
 	case kindWindowRename:
 		return "The live tmux window was renamed to match (when it runs)."
 	}
-	if strings.HasPrefix(kind, "config.") {
-		return "To apply the hub again: cairn config apply   (config only; tmux was not changed)"
-	}
 	if strings.HasPrefix(kind, "agents.hooks.") {
 		return "The tool's settings file is written; see: cairn agent hooks status"
 	}
 	if strings.HasPrefix(kind, "trash.") {
 		return "The transcript is back in cairn's trash: cairn system trash ls"
 	}
-	return "Run: cairn sync   (config only; tmux was not changed)"
+	if workspaceKind(kind) {
+		return "Run: cairn sync   (config only; tmux was not changed)"
+	}
+	return ""
+}
+
+// workspaceKind reports a change of project or workspace config (a
+// project file, cairn.toml): the kinds that cairn sync brings to tmux.
+func workspaceKind(kind string) bool {
+	switch {
+	case kind == "adopt", kind == "capture", kind == "settings":
+		return true
+	case strings.HasPrefix(kind, "project."), strings.HasPrefix(kind, "capture."), strings.HasPrefix(kind, "settings."):
+		return true
+	}
+	return false
+}
+
+// printStep writes nextStep(kind) on its own line when there is one.
+func printStep(w io.Writer, kind string) {
+	if s := nextStep(kind); s != "" {
+		_, _ = fmt.Fprintln(w, s)
+	}
 }
 
 // newestDamaged refuses a bare undo when the newest history line cannot be

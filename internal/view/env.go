@@ -8,11 +8,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/doctor"
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/tmux"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/doctor"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // Env is everything a loader reads the machine through. The cli fills it
@@ -32,17 +32,11 @@ type Env struct {
 	// GitRunner runs the read-only git of a task detail's changed files;
 	// nil is ReadGitRunner.
 	GitRunner execx.Runner
-	// HubLookPath finds the AI tools the config hub renders for.
-	HubLookPath func(string) (string, error)
-	Now         func() time.Time
-	// Doctor runs the doctor checks of scope ("" = all, else host,
-	// workspace, agents, knowledge, confighub or nvim) on Socket's tmux server.
+	Now       func() time.Time
+	// Doctor runs the doctor checks of scope ("" = all, else workspace or
+	// agents) on Socket's tmux server.
 	// The cli owns the checks (they reach the host through its seams).
 	Doctor func(ctx context.Context, scope string) ([]doctor.Result, error)
-	// HostPlan is cairn host plan --json. The cli owns the host loader
-	// (detection, sudo and the root preview reach the host through its
-	// seams).
-	HostPlan func(ctx context.Context) (HostPlanJSON, error)
 	// Settings is cairn config explain --json: every key of the merged
 	// configuration with the layer that set it.
 	Settings func() ([]SettingJSON, error)

@@ -12,10 +12,10 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/account"
-	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
-	agentsdoctor "github.com/mrqwer/cairn/v3/internal/agents/doctor"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/agents/account"
+	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
+	agentsdoctor "github.com/mrqwer/cairn/v4/internal/agents/doctor"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 func fakeAdapter() adapter.Adapter {

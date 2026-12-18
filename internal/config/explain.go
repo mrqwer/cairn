@@ -16,26 +16,9 @@ type Provenance map[string]Origin
 
 // Value returns the effective value of key as text.
 func (c *Config) Value(key string) (string, bool) {
-	s, g := c.Host.Sleep, c.Host.GPU.Nvidia
 	switch key {
 	case "profile":
 		return c.Profile, true
-	case "host.sleep.lid":
-		return s.Lid, true
-	case "host.sleep.lid_ac":
-		return s.LidAC, true
-	case "host.sleep.critical_battery":
-		return s.CriticalBattery, true
-	case "host.sleep.idle_battery":
-		return s.IdleBattery, true
-	case "host.sleep.hibernate_after":
-		return s.HibernateAfter.SystemdSpan(), true
-	case "host.sleep.hibernation_swap.path":
-		return s.HibernationSwap.Path, true
-	case "host.gpu.nvidia.manage":
-		return strconv.FormatBool(g.Manage), true
-	case "host.gpu.nvidia.temporary_file_path":
-		return g.TemporaryFilePath, true
 	case "tasks.default_isolation":
 		return c.Tasks.DefaultIsolation, true
 	case "tasks.branch_prefix":
@@ -48,18 +31,6 @@ func (c *Config) Value(key string) (string, bool) {
 		return c.Tasks.PRTool, true
 	case "tasks.pr_remote":
 		return c.Tasks.PRRemote, true
-	case "tasks.gate_banned":
-		return strings.Join(c.Tasks.GateBanned, ", "), true
-	case "knowledge.root":
-		return c.Knowledge.Root, true
-	case "knowledge.ignore":
-		return strings.Join(c.Knowledge.Ignore, ", "), true
-	case "knowledge.stale_lines":
-		return strconv.Itoa(c.Knowledge.StaleLines), true
-	case "confighub.tools":
-		return strings.Join(c.Confighub.Tools, ", "), true
-	case "confighub.follow_roots":
-		return strings.Join(c.Confighub.FollowRoots, ", "), true
 	case "agents.max_running":
 		return strconv.Itoa(c.Agents.MaxRunning), true
 	case "agents.route":
@@ -89,7 +60,7 @@ func (c *Config) Value(key string) (string, bool) {
 	case "sync.adopt_tmux_renames":
 		return strconv.FormatBool(c.Sync.AdoptTmuxRenames), true
 	}
-	return c.hygieneValue(key)
+	return "", false
 }
 
 // Explain renders "<value>  <layer>  (<file>)" for key.

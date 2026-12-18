@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/mrqwer/cairn/v3/internal/events"
+	"github.com/mrqwer/cairn/v4/internal/events"
 )
 
 // busScreens maps a change kind on the bus (spec v3 §5) to the screens
@@ -16,7 +16,7 @@ var busScreens = map[string][]ScreenID{
 	events.ChangeConv:     {ScreenTasks, ScreenTriage, ScreenHome},
 	events.ChangeAccount:  {ScreenTasks, ScreenHome},
 	events.ChangeUsage:    {ScreenTasks, ScreenHome},
-	events.ChangeSettings: {ScreenSettings, ScreenConfig, ScreenHome},
+	events.ChangeSettings: {ScreenSettings, ScreenHome},
 	events.ChangeServer:   {ScreenHome},
 	events.ChangeHistory:  {ScreenHistory},
 }

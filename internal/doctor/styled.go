@@ -5,7 +5,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
 // groupTitles maps a check ID prefix (the part before the first dot) to the

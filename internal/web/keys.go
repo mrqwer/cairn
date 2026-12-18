@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/run"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/run"
 )
 
 func validConvID(id string) bool {

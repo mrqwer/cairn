@@ -1,6 +1,5 @@
-[host.sleep]
-critical_battery = "poweroff"
-hibernate_after = "30min"
+[agents]
+max_running = 2
 
-[host.sleep.hibernation_swap]
-path = "/swap/swapfile"
+[agents.notify]
+min_interval = "1min"

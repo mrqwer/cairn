@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/approval"
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/approval"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
 )
 
 // screenPane is a fixture pane: a fixed screen (after, when set, once

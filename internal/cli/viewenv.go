@@ -3,13 +3,15 @@ package cli
 import (
 	"context"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/doctor"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/doctor"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // envFor is the view environment over dirs, filled from the cli seams as
@@ -22,9 +24,7 @@ func envFor(dirs xdg.Dirs) view.Env {
 		NewTmux:       func(socket string) (view.Tmux, error) { return newDriver(socket) },
 		UsageRunner:   usageRunner,
 		UsageLookPath: usageLookPath,
-		HubLookPath:   hubLookPath,
 		Now:           time.Now,
-		HostPlan:      envHostPlan,
 		Settings:      envSettings,
 	}
 	return withSocket(e, "")
@@ -73,4 +73,25 @@ func envSettings() ([]view.SettingJSON, error) {
 		return nil, err
 	}
 	return view.Settings(cfg, prov), nil
+}
+
+// notesShown reports whether the views show DevLog notes: a project names
+// a note, or the DevLog project registry exists.
+func notesShown() bool {
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		return false
+	}
+	ws, err := loadWorkspace()
+	if err != nil {
+		return wsRoot.Exists(envFor(dirs).RegistryPath())
+	}
+	return notesUsed(dirs, ws.Projects)
+}
+
+// notesUsed reports whether a project names a note or the DevLog
+// registry exists: only then do the notes parts show.
+func notesUsed(dirs xdg.Dirs, ps []workspace.Project) bool {
+	return slices.ContainsFunc(ps, func(p workspace.Project) bool { return p.Note != "" }) ||
+		wsRoot.Exists(envFor(dirs).RegistryPath())
 }

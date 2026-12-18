@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
 // ErrNotWebAction is WebAction's answer for an id the web never runs: an
-// action whose web mode is show (trust, adopt, restore, open, host apply,
+// action whose web mode is show (adopt, restore, open,
 // prune) or no action at all.
 var ErrNotWebAction = errors.New("not an action cairn web runs")
 
@@ -111,14 +111,6 @@ func webAction(ctx context.Context, src Source, id string, p map[string]string) 
 			}
 		}
 		return Action{ID: id, Label: "Archive", Disabled: NothingToArchive}, nil
-	case "knowledge.confirm":
-		return confirmNoteAction(p["note"]), nil
-	case "knowledge.archive":
-		return archiveNoteAction(p["note"]), nil
-	case "config.apply":
-		return configApplyAction(p["item"]), nil
-	case "config.untrust":
-		return configUntrustAction(p["item"]), nil
 	case ActionRename:
 		return webRun(RenameAction(p["conv"]).WithArg(p["name"])), nil
 	case ActionMove, ActionImportant, ActionOpen, ActionUnarchive:
@@ -150,6 +142,34 @@ func webAction(ctx context.Context, src Source, id string, p map[string]string) 
 			}
 		}
 		return Action{ID: id, Label: "Reply", Disabled: ReplyOff}, nil
+	case ActionRestart:
+		c := HomeConv{ID: p["conv"]}
+		if src != nil { // its state names what the restart cuts off
+			hc, ok, err := FindHomeConv(ctx, src, c.ID)
+			if err != nil {
+				return Action{}, err
+			}
+			if ok {
+				c = hc
+			}
+		}
+		return RestartAction(c), nil
+	case ActionRm:
+		return RmAction(p["conv"]), nil
+	case ActionPurge:
+		return PurgeAction(p["conv"]), nil
+	case ActionStop:
+		return StopAction(p["project"]), nil
+	case ActionWindowAdd:
+		return webRun(WindowAddAction(p["project"]).WithArg(p["name"])), nil
+	case ActionWindowRm:
+		return WindowRmAction(p["project"]).WithArg(p["window"]), nil
+	case ActionWindowRename:
+		return webRun(WindowRenameAction(p["project"]).WithArg(p["window"]).WithArg(p["name"])), nil
+	case ActionProjectRename:
+		return webRun(ProjectRenameAction(p["project"]).WithArg(p["name"])), nil
+	case ActionProjectArchive:
+		return ProjectArchiveAction(p["project"]), nil
 	case ActionNewConv:
 		return webRun(NewConvAction(p["project"], p["tool"])), nil
 	case "ws.open":
@@ -170,13 +190,15 @@ func webAction(ctx context.Context, src Source, id string, p map[string]string) 
 		return webRun(AccountAction(id, p["tool"], p["account"], p["project"])), nil
 	case ActionHooksInstall:
 		return HooksInstallAction(p["tool"], p["account"]), nil
+	case ActionTodoAdd:
+		return webRun(TodoAddAction(p["project"]).WithTitle(p["title"])), nil
+	case ActionTodoEdit:
+		return webRun(TodoEditAction(p["project"], p["id"]).WithTitle(p["title"])), nil
+	case ActionTodoStart, ActionTodoDone, ActionTodoReopen, ActionTodoRm:
+		a, _ := TodoAction(id, p["project"], p["id"])
+		return webRun(a), nil
 	case "history.undo":
-		ev := p["event"]
-		regrants, err := src.Regrants(ctx, []string{ev})
-		if cancelled(err) {
-			return Action{}, err
-		}
-		return undoAction(ev, regrants[ev], err != nil), nil
+		return undoAction(p["event"]), nil
 	}
 	return Action{}, ErrNotWebAction
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"embed"
-	"encoding/json"
 	"errors"
 	"html/template"
 	"net/http"
@@ -14,10 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/knowledge"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/workspace/layout"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/workspace/layout"
 )
 
 // The pages of spec §5 and §8.3: each screen of view.Load rendered by
@@ -228,7 +226,7 @@ func screenPath(id view.ScreenID, item string, q url.Values) string {
 // hasRowDetail reports whether a row of screen id (tab) opens a detail.
 func hasRowDetail(id view.ScreenID, tab string) bool {
 	switch id {
-	case view.ScreenWorkspaces, view.ScreenKnowledge, view.ScreenConfig, view.ScreenHistory:
+	case view.ScreenWorkspaces, view.ScreenHistory:
 		return true
 	case view.ScreenTasks:
 		return tab == "" || tab == view.TabTasks
@@ -236,15 +234,10 @@ func hasRowDetail(id view.ScreenID, tab string) bool {
 	return false
 }
 
-// paramsOf maps the query of a page to view.Params: ?tab=, ?q= (a filter;
-// a search on Knowledge), ?more= and ?fetch=1.
-func paramsOf(id view.ScreenID, item string, q url.Values) view.Params {
-	p := view.Params{Tab: q.Get("tab"), ID: item, Fetch: q.Get("fetch") == "1"}
-	if id == view.ScreenKnowledge {
-		p.Query = q.Get("q")
-	} else {
-		p.Filter = q.Get("q")
-	}
+// paramsOf maps the query of a page to view.Params: ?tab=, ?q= (a
+// filter), ?more= and ?fetch=1.
+func paramsOf(item string, q url.Values) view.Params {
+	p := view.Params{Tab: q.Get("tab"), ID: item, Fetch: q.Get("fetch") == "1", Filter: q.Get("q")}
 	if n, err := strconv.Atoi(q.Get("more")); err == nil && n > 0 {
 		p.More = min(n, 100)
 	}
@@ -258,7 +251,7 @@ func keep(id view.ScreenID, p view.Params) url.Values {
 	if id != view.ScreenWorkspaces && p.Tab != view.TabAll && p.Tab != view.TabTasks {
 		q.Set("tab", p.Tab)
 	}
-	q.Set("q", p.Filter+p.Query)
+	q.Set("q", p.Filter)
 	return q
 }
 
@@ -271,12 +264,10 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	p := paramsOf(id, item, q)
+	p := paramsOf(item, q)
 	frag := q.Get("frag") == "main"
 	wait := frag || q.Get("wait") == "1"
-	// live=1 is a swap an event or the fallback poll asked for: it runs
-	// no knowledge staleness check (on entry and r only, spec §9).
-	md, err := s.mainOf(r.Context(), id, p, wait, frag && q.Get("live") == "1")
+	md, err := s.mainOf(r.Context(), id, p, wait)
 	if r.Context().Err() != nil {
 		return
 	}
@@ -298,8 +289,8 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	// An id the loaded list does not have (a refused or missing note
-	// ref, a gone project) is not found; the page says why.
+	// An id the loaded list does not have (a gone project) is not found;
+	// the page says why.
 	if md.S != nil && p.ID != "" && md.S.Detail == nil && len(md.S.Rows) > 0 {
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -326,10 +317,10 @@ func (s *Server) frame(id view.ScreenID, title string, md mainData) pageData {
 		Icon: StaticPath("cairn.svg"), Mark: markSVG, W: frameWords, Nav: nav, Main: md}
 }
 
-// entryHref is the link that enters screen id: Doctor and Host run their
-// probes on entry (spec §5.6), never on a timer.
+// entryHref is the link that enters screen id: Doctor runs its probes on
+// entry (spec §5.6), never on a timer.
 func entryHref(id view.ScreenID) string {
-	if id == view.ScreenDoctor || id == view.ScreenHost {
+	if id == view.ScreenDoctor {
 		return "/" + string(id) + "?fetch=1"
 	}
 	return "/" + string(id)
@@ -347,10 +338,8 @@ var errPanic = errors.New("the screen could not be built")
 
 // mainOf loads screen id and the Now line. Unless wait is set, a load
 // that takes longer than loadingAfter gives the loading state instead.
-// A live load of the Knowledge list skips the staleness check and keeps
-// the last check's pills. An error is the request's end or a load that
-// panicked.
-func (s *Server) mainOf(ctx context.Context, id view.ScreenID, p view.Params, wait, live bool) (mainData, error) {
+// An error is the request's end or a load that panicked.
+func (s *Server) mainOf(ctx context.Context, id view.ScreenID, p view.Params, wait bool) (mainData, error) {
 	md := mainData{W: frameWords, Screen: string(id)}
 	lp := p // the params loaded: a kept doctor run loads as a run
 	ctx, cancel := context.WithCancel(ctx)
@@ -369,15 +358,7 @@ func (s *Server) mainOf(ctx context.Context, id view.ScreenID, p view.Params, wa
 			return
 		}
 		defer release()
-		src := s.doctorSource(id, &lp)
-		listOnly := live && id == view.ScreenKnowledge && p.ID == ""
-		if listOnly {
-			src = noStaleness{src}
-		}
-		scr, err := view.Load(ctx, src, id, lp)
-		if err == nil && listOnly {
-			scr = s.keptPills(p, scr)
-		}
+		scr, err := view.Load(ctx, s.doctorSource(id, &lp), id, lp)
 		sc <- loaded{scr, err}
 	}()
 	nc := make(chan view.NowInputs, 1)
@@ -422,8 +403,6 @@ func (s *Server) mainOf(ctx context.Context, id view.ScreenID, p view.Params, wa
 	md.S.RunsHere = !s.o.ReadOnly && s.d.Runner != nil
 	if !md.S.RunsHere {
 		noRuns(md.S)
-	} else if id == view.ScreenConfig && p.ID != "" && md.S.Detail != nil && scr.Detail != nil {
-		md.S.Detail.Sections = append(md.S.Detail.Sections, s.trustSections(ctx, scr.Detail.Actions)...)
 	}
 	md.Help = helpData{Global: view.WebKeys, Screen: md.S.Actions}
 	return md, nil
@@ -446,32 +425,6 @@ func noRuns(v *screenView) {
 			drop(v.Panels[i].Rows[j].Cmds)
 		}
 	}
-}
-
-// trustSections show, for an item a trust waits for, what cairn config
-// trust --preview shows (its Preview, a read-only command) and where it
-// is approved: on a terminal, never from the web (spec §10).
-func (s *Server) trustSections(ctx context.Context, as []view.Action) []sectionView {
-	i := slices.IndexFunc(as, func(a view.Action) bool { return a.ID == "config.trust" && a.Preview != nil })
-	if i < 0 {
-		return nil
-	}
-	out, code, err := s.d.Runner.Output(ctx, as[i].Preview, previewLimit, previewTimeout)
-	var tp view.TrustPreviewJSON
-	if err != nil || code != 0 || json.Unmarshal(out, &tp) != nil {
-		return []sectionView{{Title: view.WebTrustTitle, Lines: []string{line(view.WebTrustWhere(as[i].Command()))}}}
-	}
-	var prompts []string
-	hidden := false
-	for _, r := range tp.Renderings {
-		prompts = append(prompts, r.Prompt)
-		hidden = hidden || r.Hidden
-	}
-	where := []string{line(view.WebTrustWhere(as[i].Command()))}
-	if hidden {
-		where = append([]string{view.TrustHiddenNote}, where...)
-	}
-	return []sectionView{{Title: view.WebTrustTitle, Code: pText(strings.Join(prompts, "\n"))}, {Lines: where}}
 }
 
 // doctorRun is the result of the last doctor run through this server.
@@ -568,43 +521,7 @@ func (s *Server) keepOrKept(id view.ScreenID, p view.Params, sc view.Screen) (vi
 	return sc, at, false
 }
 
-// noStaleness is a source whose staleness check finds nothing at once:
-// the Knowledge list without its pills.
-type noStaleness struct{ view.Source }
-
-func (noStaleness) Staleness(context.Context, knowledge.Filter) (view.KnowledgeStatusJSON, error) {
-	return view.KnowledgeStatusJSON{}, nil
-}
-
-// keptPills is sc, a Knowledge list loaded without the staleness check,
-// with the check pills, keys and count of the data kept for the same
-// params (by note); with none kept it has no count, so the Now line keeps
-// the last check's.
-func (s *Server) keptPills(p view.Params, sc view.Screen) view.Screen {
-	p.Fetch, p.More = false, 0
-	s.mu.Lock()
-	k, ok := s.kept[view.ScreenKnowledge]
-	s.mu.Unlock()
-	if !ok || k.p != p {
-		sc.StaleCount = nil
-		return sc
-	}
-	prev := map[string]view.Row{}
-	for _, r := range k.s.Rows {
-		prev[r.ID] = r
-	}
-	rows := make([]view.Row, len(sc.Rows))
-	for i, r := range sc.Rows {
-		if old, ok := prev[r.ID]; ok {
-			r.Pills, r.Actions = old.Pills, old.Actions
-		}
-		rows[i] = r
-	}
-	sc.Rows, sc.StaleCount = rows, k.s.StaleCount
-	return sc
-}
-
-// fetchSlot holds the one on-demand load (doctor, usage, host probes) that
+// fetchSlot holds the one on-demand load (doctor, usage) that
 // may run at a time (spec §9); a load without fetch needs none.
 func (s *Server) fetchSlot(ctx context.Context, fetch bool) (func(), error) {
 	if !fetch {
@@ -619,7 +536,7 @@ func (s *Server) fetchSlot(ctx context.Context, fetch bool) (func(), error) {
 }
 
 // remember keeps what the Now line takes from a screen: the doctor
-// verdict of a run, and the stale count of the whole knowledge root.
+// verdict of a run.
 func (s *Server) remember(id view.ScreenID, p view.Params, sc view.Screen) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -633,9 +550,6 @@ func (s *Server) remember(id view.ScreenID, p view.Params, sc view.Screen) {
 			}
 			s.doctor = &view.DoctorVerdict{Word: w, At: at}
 		}
-	case id == view.ScreenKnowledge && sc.StaleCount != nil && sc.Tab == view.TabAll && p.Query == "" && p.ID == "":
-		n := *sc.StaleCount
-		s.stale = &n
 	}
 }
 
@@ -660,12 +574,6 @@ func (s *Server) nowInputs(ctx context.Context) view.NowInputs {
 		func() func(*view.NowInputs) {
 			if d, err := s.d.Source.Tasks(ctx); err == nil {
 				return func(in *view.NowInputs) { in.Tasks = &d }
-			}
-			return nil
-		},
-		func() func(*view.NowInputs) {
-			if h, err := s.d.Source.Hub(ctx, false); err == nil {
-				return func(in *view.NowInputs) { in.Hub = &h }
 			}
 			return nil
 		},
@@ -699,7 +607,7 @@ func (s *Server) nowOf(in *view.NowInputs, complete bool) nowData {
 		all = *in
 	}
 	s.mu.Lock()
-	all.Doctor, all.Stale = s.doctor, s.stale
+	all.Doctor = s.doctor
 	s.mu.Unlock()
 	n := view.NowLine(all, s.d.Source.Now())
 	nd := nowData{Label: view.WebNowLabel}
@@ -732,19 +640,12 @@ func screenModel(id view.ScreenID, p view.Params, sc view.Screen) *screenView {
 		v.Back = screenPath(id, "", kq)
 	}
 	if id != view.ScreenWorkspaces {
-		v.Chips = id == view.ScreenKnowledge
 		for _, t := range sc.Tabs {
 			q := url.Values{"tab": {t}}
-			if id == view.ScreenKnowledge {
-				q.Set("q", p.Query)
-			}
 			v.Tabs = append(v.Tabs, tabView{Href: screenPath(id, "", q), Text: line(t), Current: t == sc.Tab})
 		}
 	}
 	v.Filter = formView{Action: "/" + string(id), Label: view.WebFilter, Value: line(p.Filter), Submit: view.WebFilter}
-	if id == view.ScreenKnowledge {
-		v.Filter.Label, v.Filter.Value, v.Filter.Submit = view.WebSearch, line(p.Query), view.WebSearch
-	}
 	if id != view.ScreenWorkspaces && sc.Tab != "" && sc.Tab != view.TabTasks && sc.Tab != view.TabAll {
 		v.Filter.Tab = line(sc.Tab)
 	}

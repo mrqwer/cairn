@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
 // The two sections above home's project rows (spec v3 §3.2, §3.3): Needs
@@ -231,6 +231,10 @@ const (
 	PromptGone  = "no permission prompt to answer"
 	ReadingAsk  = "reading the prompt…"
 	PromptMoved = "the prompt came back after the cursor moved: press y again"
+	// ReadingStop and StopMoved: the terminal UI reads a stop's plan
+	// before it asks y/N.
+	ReadingStop = "reading what the stop closes…"
+	StopMoved   = "the stop's plan came back after the cursor moved: press s again"
 	ReplyOff    = "it is not waiting for a reply in its pane"
 )
 

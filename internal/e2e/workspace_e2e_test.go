@@ -1,8 +1,7 @@
 //go:build e2e
 
 // Package e2e drives the built cairn binary against an isolated tmux server
-// (workspace tests; skipped without tmux) or without tmux (knowledge and
-// confighub tests).
+// (workspace tests; skipped without tmux) or without tmux.
 // Every tmux command uses the private socket cairn-e2e-<pid> and a temporary
 // HOME, XDG and TMUX_TMPDIR; the default tmux server is only ever listed
 // (read-only) to prove it is left alone.
@@ -20,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
-	"github.com/mrqwer/cairn/v3/internal/testenv"
+	"github.com/mrqwer/cairn/v4/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v4/internal/testenv"
 )
 
 var (
@@ -34,7 +33,7 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	testtool.MaybeRun() // the confighub tests' fake claude and codex re-run this binary
+	testtool.MaybeRun() // fake claude and codex re-run this binary
 	cleanup := testenv.ShortTempDir()
 	code := run(m)
 	cleanup()
@@ -63,7 +62,7 @@ func run(m *testing.M) int {
 		return 1
 	}
 	binPath = filepath.Join(dir, "cairn")
-	build := exec.Command("go", "build", "-o", binPath, "github.com/mrqwer/cairn/v3/cmd/cairn")
+	build := exec.Command("go", "build", "-o", binPath, "github.com/mrqwer/cairn/v4/cmd/cairn")
 	if out, err := build.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "build: %v\n%s", err, out)
 		return 1
@@ -80,7 +79,7 @@ func run(m *testing.M) int {
 }
 
 // needTmux skips a test that drives tmux when tmux is not installed. The
-// knowledge tests never call it: they run without tmux.
+// tests that run without tmux never call it.
 func needTmux(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {

@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/approval"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/run"
+	"github.com/mrqwer/cairn/v4/internal/agents/approval"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/run"
 )
 
 // uiSend answers POST /ui/send (conv, text): the phone's composer. It

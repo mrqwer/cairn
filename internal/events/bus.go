@@ -18,7 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
 )
 
 // The change bus (spec v3 §5): $RUNTIME/cairn/bus/seq is the number of the

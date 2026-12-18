@@ -7,13 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/modules"
-	"github.com/mrqwer/cairn/v3/internal/ui/term"
-	"github.com/mrqwer/cairn/v3/internal/ui/tui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	vrun "github.com/mrqwer/cairn/v3/internal/view/run"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/ui/term"
+	"github.com/mrqwer/cairn/v4/internal/ui/tui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	vrun "github.com/mrqwer/cairn/v4/internal/view/run"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // sectionsModel is home on dataFake with a permission prompt (01C4, on
@@ -32,7 +31,7 @@ func sectionsModel(t *testing.T, noTmux bool) (*tui.Model, *clock) {
 	f.WS.WS.Projects[0].Windows = append(f.WS.WS.Projects[0].Windows, workspace.Window{Key: workspace.ConvWindowPrefix + "01C1",
 		Panes: []workspace.Pane{{Role: workspace.RoleAgent, Agent: "01C1"}}})
 	c := &clock{t: t0}
-	m := tui.New(f, tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{}), NoTmux: noTmux,
+	m := tui.New(f, tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{}), NoTmux: noTmux,
 		Tools: []string{"claude", "codex", "agy"}})
 	run(t, m, c, m.Init())
 	return m, c
@@ -91,7 +90,7 @@ func TestHomeSections(t *testing.T) {
 // project, as before v3.
 func TestHomePickerWithoutSections(t *testing.T) {
 	c := &clock{t: t0}
-	m := tui.New(dataFake(), tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
+	m := tui.New(dataFake(), tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{}), Pick: true})
 	run(t, m, c, m.Init())
 	lacks(t, frame(m, 120, 40), "Needs you", "Working (")
 	if e := keys(t, m, c, key(term.KeyEnter)); e.Run == nil || !slices.Equal(plain(e.Run.Argv), []string{"open", "api"}) || e.Run.Mode != view.ModeExec {
@@ -105,7 +104,7 @@ func TestHomePickerWithoutSections(t *testing.T) {
 func TestHomeSectionSelectionByIdentity(t *testing.T) {
 	f := dataFake()
 	c := &clock{t: t0}
-	m := tui.New(f, tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{})})
+	m := tui.New(f, tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{})})
 	run(t, m, c, m.Init())
 	keys(t, m, c, typed("j")...) // Working: cache
 	if !strings.Contains(selected(t, frame(m, 120, 40)), "cache") {
@@ -197,7 +196,7 @@ func TestHomeAnswerKeys(t *testing.T) {
 func TestHomePreviewMarksRead(t *testing.T) {
 	f := dataFake()
 	c := &clock{t: t0}
-	m := tui.New(f, tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{})})
+	m := tui.New(f, tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{})})
 	run(t, m, c, m.Init())
 	m.SetSize(120, 40)
 	for _, k := range []string{"j", "k", "j"} { // over login and back, quickly
@@ -431,7 +430,7 @@ func TestWorkingCtx(t *testing.T) {
 	f.TasksData.Ctx = map[string]view.ConvCtx{working: {Pct: 91, Tokens: 182000, Window: 200000, Compactions: 2}}
 	f.TasksData.Observed = map[string]bool{working: true}
 	c := &clock{t: t0}
-	m := tui.New(f, tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{}), Tools: []string{"claude"}})
+	m := tui.New(f, tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{}), Tools: []string{"claude"}})
 	run(t, m, c, m.Init())
 	b := frame(m, 140, 40)
 	for _, l := range lines(b) {

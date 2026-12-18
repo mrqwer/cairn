@@ -10,11 +10,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
-	"github.com/mrqwer/cairn/v3/internal/ui/term"
-	"github.com/mrqwer/cairn/v3/internal/ui/tui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/run"
+	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v4/internal/ui/term"
+	"github.com/mrqwer/cairn/v4/internal/ui/tui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/run"
 )
 
 // tmuxBinding are the lines cairn ui --tmux-binding prints for the user's
@@ -62,7 +62,7 @@ func newUICmd() *cobra.Command {
 			return runUI(cmd, start, project, f)
 		},
 	}
-	cmd.Flags().StringVar(&screen, "screen", "", "screen to open on (home, workspaces, tasks, knowledge, config, host, history, doctor, settings)")
+	cmd.Flags().StringVar(&screen, "screen", "", "screen to open on (home, workspaces, tasks, history, doctor, settings)")
 	cmd.Flags().StringVar(&project, "project", "", "open the Workspaces detail of this project")
 	cmd.Flags().BoolVar(&binding, "tmux-binding", false, "print the tmux.conf lines that open cairn ui in a popup, and exit")
 	cmd.Flags().BoolVar(&f.pick, "pick", false, "start in filter mode: type to pick a project or conversation, Enter goes there (Esc: letters are keys again)")
@@ -117,7 +117,7 @@ func runUI(cmd *cobra.Command, start view.ScreenID, project string, f uiFlags) e
 	o := tui.Options{Start: start, Project: project, Color: os.Getenv("NO_COLOR") == "", Server: e.Socket,
 		Runner: run.NewRunner(bin, "ui", "tui", e.Socket, os.Environ()), Tools: uiTools(e), Pick: f.pick, Popup: inPopup(f),
 		NoTmux:  os.Getenv("TMUX") == "",
-		Modules: moduleSet(), Import: func(ctx context.Context, progress func(view.ImportProgress)) error {
+		NoNotes: !notesShown(), Import: func(ctx context.Context, progress func(view.ImportProgress)) error {
 			_, err := autoImport(ctx, progress)
 			return err
 		}}

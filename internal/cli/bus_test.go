@@ -5,9 +5,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/events"
-	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/events"
+	"github.com/mrqwer/cairn/v4/internal/execx"
 )
 
 // busKinds flushes what the commands so far noted and returns the kinds

@@ -10,14 +10,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/confighub"
-	"github.com/mrqwer/cairn/v3/internal/knowledge"
-	"github.com/mrqwer/cairn/v3/internal/rev"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/task"
+	"github.com/mrqwer/cairn/v4/internal/rev"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // ParamKind is the type of an action parameter: what it is checked as.
@@ -32,10 +30,6 @@ const (
 	// ParamConv is an existing conversation's exact id: no name or prefix,
 	// so the preview and the run cannot resolve it differently.
 	ParamConv
-	// ParamNote is an existing note ref (knowledge.NormRef).
-	ParamNote
-	// ParamItem is a config hub item (confighub.ParseRef).
-	ParamItem
 	// ParamEvent is a history event id: six digits.
 	ParamEvent
 	// ParamTitle is free text of 1–200 runes on one line; it is passed
@@ -146,7 +140,7 @@ func checkParam(ctx context.Context, ps ParamSpec, v string, src view.Source) (s
 	if strings.HasPrefix(v, "-") {
 		return "", errors.New("starts with -")
 	}
-	if ps.Kind != ParamNote && strings.Contains(v, "/") {
+	if strings.Contains(v, "/") {
 		return "", errors.New("holds /")
 	}
 	switch ps.Kind {
@@ -199,19 +193,6 @@ func checkParam(ctx context.Context, ps ParamSpec, v string, src view.Source) (s
 				return "", errors.New("want exact conversation ids, each once, separated by commas")
 			}
 			seen[id] = true
-		}
-	case ParamNote:
-		ref, err := knowledge.NormRef(v)
-		if err != nil {
-			return "", err
-		}
-		if _, err := src.Note(ctx, ref); err != nil {
-			return "", errors.New("no such note")
-		}
-		return ref, nil
-	case ParamItem:
-		if _, err := confighub.ParseRef(v); err != nil {
-			return "", err
 		}
 	case ParamEvent:
 		if !eventRE.MatchString(v) {

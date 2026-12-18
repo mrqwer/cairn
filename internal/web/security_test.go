@@ -26,9 +26,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // wantHeaders are the headers every response carries (spec §8.3).

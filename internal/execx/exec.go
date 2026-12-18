@@ -3,7 +3,7 @@ package execx
 import (
 	"syscall"
 
-	"github.com/mrqwer/cairn/v3/internal/events"
+	"github.com/mrqwer/cairn/v4/internal/events"
 )
 
 // execve replaces the process (a seam for tests).

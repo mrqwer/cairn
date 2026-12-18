@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/tmux"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // ErrNothing is a Drift of a session with nothing made by hand.

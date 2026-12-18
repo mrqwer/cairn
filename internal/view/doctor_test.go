@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/doctor"
+	"github.com/mrqwer/cairn/v4/internal/doctor"
 )
 
 func TestDoctorJSONStatusWords(t *testing.T) {

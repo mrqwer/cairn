@@ -9,10 +9,10 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/inventory"
-	"github.com/mrqwer/cairn/v3/internal/plan"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/inventory"
+	"github.com/mrqwer/cairn/v4/internal/plan"
 )
 
 // macOS launch agents: the counterparts of cairn-tmux.service,

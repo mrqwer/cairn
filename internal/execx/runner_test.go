@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/execx"
 )
 
 func TestFakeRunnerRecordsCalls(t *testing.T) {

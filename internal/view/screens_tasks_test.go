@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/task"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/viewtest"
 )
 
 func TestTaskPillTable(t *testing.T) {
@@ -94,7 +94,6 @@ func TestTaskActionsArgvAndModes(t *testing.T) {
 		{"agents.resume", "", "cairn agent open 01C1", view.ModeRun, view.ModeConfirm},
 		{"task.review", "", "cairn task review fix-login", view.ModeHandoff, view.ModeShow},
 		{"task.finish", "", "cairn task finish fix-login", view.ModeHandoff, view.ModeConfirm},
-		{"task.record", "", "cairn task record fix-login --edit", view.ModeHandoff, view.ModeShow},
 		{"agents.archive", "d", "cairn agent archive 01C1", view.ModeRun, view.ModeConfirm},
 	}
 	for _, w := range want {

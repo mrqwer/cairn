@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/config"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/config"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 var testDirs = xdg.Dirs{Home: "/home/u", Config: "/home/u/.config/cairn"}
@@ -29,16 +29,13 @@ func TestDefaultsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Host.Sleep.HibernateAfter.Duration != 15*time.Minute {
-		t.Errorf("hibernate_after = %v", cfg.Host.Sleep.HibernateAfter)
+	if cfg.Agents.Notify.MinInterval.Duration != 30*time.Second {
+		t.Errorf("min_interval = %v", cfg.Agents.Notify.MinInterval)
 	}
-	if cfg.Host.Sleep.Lid != "suspend-then-hibernate" {
-		t.Errorf("lid = %q", cfg.Host.Sleep.Lid)
+	if cfg.UI.Web.Theme != "dark" {
+		t.Errorf("theme = %q", cfg.UI.Web.Theme)
 	}
-	if !cfg.Host.GPU.Nvidia.Manage || cfg.Host.GPU.Nvidia.TemporaryFilePath != "/var/tmp" {
-		t.Errorf("nvidia = %+v", cfg.Host.GPU.Nvidia)
-	}
-	if got := prov["host.sleep.lid"]; got.Layer != "defaults" {
+	if got := prov["ui.web.theme"]; got.Layer != "defaults" {
 		t.Errorf("origin = %+v", got)
 	}
 	if errs := cfg.Validate(); len(errs) != 0 {
@@ -48,36 +45,36 @@ func TestDefaultsOnly(t *testing.T) {
 
 func TestLayerOrder(t *testing.T) {
 	root := fsx.Root{Dir: t.TempDir()}
-	write(t, root, "/etc/cairn/cairn.toml", "[host.sleep]\nlid = \"suspend\"\nlid_ac = \"suspend\"\n")
-	write(t, root, "/home/u/.config/cairn/cairn.toml", "[host.sleep]\nlid = \"hibernate\"\n")
-	cfg, prov, err := config.Load(root, testDirs, env(map[string]string{"CAIRN_HOST_SLEEP_LID": "ignore"}))
+	write(t, root, "/etc/cairn/cairn.toml", "[tasks]\nbranch_prefix = \"sys\"\npr_remote = \"sysremote\"\n")
+	write(t, root, "/home/u/.config/cairn/cairn.toml", "[tasks]\nbranch_prefix = \"user\"\n")
+	cfg, prov, err := config.Load(root, testDirs, env(map[string]string{"CAIRN_TASKS_BRANCH_PREFIX": "envp"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Host.Sleep.Lid != "ignore" || prov["host.sleep.lid"].Layer != "env" {
-		t.Errorf("lid = %q origin %+v", cfg.Host.Sleep.Lid, prov["host.sleep.lid"])
+	if cfg.Tasks.BranchPrefix != "envp" || prov["tasks.branch_prefix"].Layer != "env" {
+		t.Errorf("prefix = %q origin %+v", cfg.Tasks.BranchPrefix, prov["tasks.branch_prefix"])
 	}
-	if prov["host.sleep.lid"].File != "CAIRN_HOST_SLEEP_LID" {
-		t.Errorf("env origin file = %q", prov["host.sleep.lid"].File)
+	if prov["tasks.branch_prefix"].File != "CAIRN_TASKS_BRANCH_PREFIX" {
+		t.Errorf("env origin file = %q", prov["tasks.branch_prefix"].File)
 	}
-	if cfg.Host.Sleep.LidAC != "suspend" || prov["host.sleep.lid_ac"].Layer != "system" {
-		t.Errorf("lid_ac = %q origin %+v", cfg.Host.Sleep.LidAC, prov["host.sleep.lid_ac"])
+	if cfg.Tasks.PRRemote != "sysremote" || prov["tasks.pr_remote"].Layer != "system" {
+		t.Errorf("pr_remote = %q origin %+v", cfg.Tasks.PRRemote, prov["tasks.pr_remote"])
 	}
-	if prov["host.sleep.lid_ac"].File != "/etc/cairn/cairn.toml" {
-		t.Errorf("system file = %q", prov["host.sleep.lid_ac"].File)
+	if prov["tasks.pr_remote"].File != "/etc/cairn/cairn.toml" {
+		t.Errorf("system file = %q", prov["tasks.pr_remote"].File)
 	}
 }
 
 func TestUserLayerBeatsSystem(t *testing.T) {
 	root := fsx.Root{Dir: t.TempDir()}
-	write(t, root, "/etc/cairn/cairn.toml", "[host.sleep]\nlid = \"suspend\"\n")
-	write(t, root, "/home/u/.config/cairn/cairn.toml", "[host.sleep]\nlid = \"hibernate\"\n")
+	write(t, root, "/etc/cairn/cairn.toml", "[tasks]\nbranch_prefix = \"sys\"\n")
+	write(t, root, "/home/u/.config/cairn/cairn.toml", "[tasks]\nbranch_prefix = \"user\"\n")
 	cfg, prov, err := config.Load(root, testDirs, env(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Host.Sleep.Lid != "hibernate" || prov["host.sleep.lid"].Layer != "user" {
-		t.Errorf("lid = %q origin %+v", cfg.Host.Sleep.Lid, prov["host.sleep.lid"])
+	if cfg.Tasks.BranchPrefix != "user" || prov["tasks.branch_prefix"].Layer != "user" {
+		t.Errorf("prefix = %q origin %+v", cfg.Tasks.BranchPrefix, prov["tasks.branch_prefix"])
 	}
 }
 
@@ -85,27 +82,27 @@ func TestProfileLayer(t *testing.T) {
 	root := fsx.Root{Dir: t.TempDir()}
 	write(t, root, "/home/u/.config/cairn/cairn.toml", "profile = \"laptop\"\n")
 	write(t, root, "/home/u/.config/cairn/profiles/laptop.toml",
-		"[host.sleep.hibernation_swap]\npath = \"/swap/file\"\n")
+		"[ui.web]\ntheme = \"auto\"\n")
 	cfg, prov, err := config.Load(root, testDirs, env(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Profile != "laptop" || cfg.Host.Sleep.HibernationSwap.Path != "/swap/file" {
+	if cfg.Profile != "laptop" || cfg.UI.Web.Theme != "auto" {
 		t.Errorf("cfg = %+v", cfg)
 	}
-	if prov["host.sleep.hibernation_swap.path"].Layer != "profile" {
-		t.Errorf("origin = %+v", prov["host.sleep.hibernation_swap.path"])
+	if prov["ui.web.theme"].Layer != "profile" {
+		t.Errorf("origin = %+v", prov["ui.web.theme"])
 	}
 }
 
 func TestProfileFromEnv(t *testing.T) {
 	root := fsx.Root{Dir: t.TempDir()}
-	write(t, root, "/home/u/.config/cairn/profiles/desk.toml", "[host.sleep]\nlid = \"ignore\"\n")
+	write(t, root, "/home/u/.config/cairn/profiles/desk.toml", "[ui.web]\ntheme = \"auto\"\n")
 	cfg, _, err := config.Load(root, testDirs, env(map[string]string{"CAIRN_PROFILE": "desk"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Profile != "desk" || cfg.Host.Sleep.Lid != "ignore" {
+	if cfg.Profile != "desk" || cfg.UI.Web.Theme != "auto" {
 		t.Errorf("cfg = %+v", cfg)
 	}
 }
@@ -120,12 +117,12 @@ func TestProfileNameCannotEscape(t *testing.T) {
 
 func TestUnknownKeyIsError(t *testing.T) {
 	root := fsx.Root{Dir: t.TempDir()}
-	write(t, root, "/home/u/.config/cairn/cairn.toml", "[host.sleep]\nlidd = \"suspend\"\n")
+	write(t, root, "/home/u/.config/cairn/cairn.toml", "[ui.web]\nthemee = \"auto\"\n")
 	_, _, err := config.Load(root, testDirs, env(nil))
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	for _, want := range []string{"/home/u/.config/cairn/cairn.toml", "host.sleep.lidd"} {
+	for _, want := range []string{"/home/u/.config/cairn/cairn.toml", "ui.web.themee"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q lacks %q", err, want)
 		}
@@ -134,7 +131,7 @@ func TestUnknownKeyIsError(t *testing.T) {
 
 func TestMalformedTOMLNamesFile(t *testing.T) {
 	root := fsx.Root{Dir: t.TempDir()}
-	write(t, root, "/etc/cairn/cairn.toml", "# a comment\n[host.sleep\n")
+	write(t, root, "/etc/cairn/cairn.toml", "# a comment\n[ui.web\n")
 	_, _, err := config.Load(root, testDirs, env(nil))
 	if err == nil || !strings.Contains(err.Error(), "/etc/cairn/cairn.toml: line 2:") {
 		t.Fatalf("err = %v", err)
@@ -143,18 +140,18 @@ func TestMalformedTOMLNamesFile(t *testing.T) {
 
 func TestWrongTypeNamesFile(t *testing.T) {
 	root := fsx.Root{Dir: t.TempDir()}
-	write(t, root, "/home/u/.config/cairn/cairn.toml", "[host.gpu.nvidia]\nmanage = \"yes\"\n")
+	write(t, root, "/home/u/.config/cairn/cairn.toml", "[agents.notify]\nenabled = \"yes\"\n")
 	_, _, err := config.Load(root, testDirs, env(nil))
-	if err == nil || !strings.Contains(err.Error(), "host.gpu.nvidia.manage") {
+	if err == nil || !strings.Contains(err.Error(), "agents.notify.enabled") {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestBadDurationNamesKey(t *testing.T) {
 	root := fsx.Root{Dir: t.TempDir()}
-	write(t, root, "/home/u/.config/cairn/cairn.toml", "[host.sleep]\nhibernate_after = \"soon\"\n")
+	write(t, root, "/home/u/.config/cairn/cairn.toml", "[agents.notify]\nmin_interval = \"soon\"\n")
 	_, _, err := config.Load(root, testDirs, env(nil))
-	if err == nil || !strings.Contains(err.Error(), "host.sleep.hibernate_after") ||
+	if err == nil || !strings.Contains(err.Error(), "agents.notify.min_interval") ||
 		!strings.Contains(err.Error(), "cairn.toml") {
 		t.Fatalf("err = %v", err)
 	}
@@ -163,31 +160,20 @@ func TestBadDurationNamesKey(t *testing.T) {
 func TestEnvTypedValues(t *testing.T) {
 	root := fsx.Root{Dir: t.TempDir()}
 	cfg, _, err := config.Load(root, testDirs, env(map[string]string{
-		"CAIRN_HOST_GPU_NVIDIA_MANAGE":           "false",
-		"CAIRN_HOST_SLEEP_HIBERNATE_AFTER":       "2h",
-		"CAIRN_HOST_SLEEP_HIBERNATION_SWAP_PATH": "/s",
+		"CAIRN_AGENTS_NOTIFY_ENABLED":      "false",
+		"CAIRN_AGENTS_NOTIFY_MIN_INTERVAL": "2h",
+		"CAIRN_TASKS_WORKTREE_ROOT":        "/s",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Host.GPU.Nvidia.Manage || cfg.Host.Sleep.HibernateAfter.Duration != 2*time.Hour ||
-		cfg.Host.Sleep.HibernationSwap.Path != "/s" {
-		t.Errorf("cfg = %+v", cfg.Host)
+	if cfg.Agents.Notify.Enabled || cfg.Agents.Notify.MinInterval.Duration != 2*time.Hour ||
+		cfg.Tasks.WorktreeRoot != "/s" {
+		t.Errorf("cfg = %+v %+v", cfg.Agents, cfg.Tasks)
 	}
-	_, _, err = config.Load(root, testDirs, env(map[string]string{"CAIRN_HOST_GPU_NVIDIA_MANAGE": "maybe"}))
-	if err == nil || !strings.Contains(err.Error(), "CAIRN_HOST_GPU_NVIDIA_MANAGE") {
+	_, _, err = config.Load(root, testDirs, env(map[string]string{"CAIRN_AGENTS_NOTIFY_ENABLED": "maybe"}))
+	if err == nil || !strings.Contains(err.Error(), "CAIRN_AGENTS_NOTIFY_ENABLED") {
 		t.Fatalf("err = %v", err)
-	}
-}
-
-func TestCheckEnv(t *testing.T) {
-	ok := []string{"CAIRN_PROFILE=x", "CAIRN_HOST_SLEEP_LID=ignore", "PATH=/bin", "CAIRN_OTHER=1"}
-	if err := config.CheckEnv(ok); err != nil {
-		t.Errorf("unexpected: %v", err)
-	}
-	err := config.CheckEnv([]string{"CAIRN_HOST_SLEEP_LIDD=x"})
-	if err == nil || !strings.Contains(err.Error(), "CAIRN_HOST_SLEEP_LIDD") {
-		t.Errorf("err = %v", err)
 	}
 }
 
@@ -227,11 +213,11 @@ func TestExplain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := config.Explain(cfg, prov, "host.sleep.hibernate_after")
-	if err != nil || got != "15min  defaults  (embedded)" {
+	got, err := config.Explain(cfg, prov, "agents.notify.min_interval")
+	if err != nil || got != "30s  defaults  (embedded)" {
 		t.Errorf("got %q err %v", got, err)
 	}
-	if _, err := config.Explain(cfg, prov, "host.nope"); err == nil {
+	if _, err := config.Explain(cfg, prov, "ui.nope"); err == nil {
 		t.Error("unknown key accepted")
 	}
 }
@@ -247,8 +233,8 @@ func TestTestdataFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Host.Sleep.CriticalBattery != "poweroff" {
-		t.Errorf("cfg = %+v", cfg.Host.Sleep)
+	if cfg.Agents.MaxRunning != 2 || cfg.Agents.Notify.MinInterval.Duration != time.Minute {
+		t.Errorf("cfg = %+v", cfg.Agents)
 	}
 }
 
@@ -314,36 +300,6 @@ func TestTaskFinishKeys(t *testing.T) {
 	}
 }
 
-func TestRecordKeys(t *testing.T) {
-	root := fsx.Root{Dir: t.TempDir()}
-	cfg, _, err := config.Load(root, testDirs, env(nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Knowledge.Root != "" || len(cfg.Tasks.GateBanned) != 0 {
-		t.Fatalf("defaults %+v %+v", cfg.Knowledge, cfg.Tasks.GateBanned)
-	}
-	cfg = loadUser(t, "[knowledge]\nroot = \"~/kb\"\n[tasks]\ngate_banned = [\"holistic\", \"надёжный\"]\n")
-	if errs := cfg.Validate(); len(errs) != 0 || cfg.Knowledge.Root != "~/kb" || len(cfg.Tasks.GateBanned) != 2 {
-		t.Fatalf("%+v %v", cfg, errs)
-	}
-	if v, ok := cfg.Value("tasks.gate_banned"); !ok || v != "holistic, надёжный" {
-		t.Fatalf("value %q %v", v, ok)
-	}
-	if v, ok := cfg.Value("knowledge.root"); !ok || v != "~/kb" {
-		t.Fatalf("value %q %v", v, ok)
-	}
-	cfg, _, err = config.Load(root, testDirs, env(map[string]string{"CAIRN_TASKS_GATE_BANNED": "a, b,,c"}))
-	if err != nil || strings.Join(cfg.Tasks.GateBanned, "|") != "a|b|c" {
-		t.Fatalf("env: %+v %v", cfg.Tasks.GateBanned, err)
-	}
-	cfg = loadUser(t, "[knowledge]\nroot = \"rel/kb\"\n[tasks]\ngate_banned = [\"ok\", \" \"]\n")
-	got := keys(cfg.Validate())
-	if !got["knowledge.root"] || !got["tasks.gate_banned"] {
-		t.Fatalf("no error: %v", got)
-	}
-}
-
 // The acknowledgement of risky agent flags exists per project only; the
 // global config must refuse it (spec §9.7).
 func TestGlobalRiskAcknowledgementRefused(t *testing.T) {
@@ -351,81 +307,6 @@ func TestGlobalRiskAcknowledgementRefused(t *testing.T) {
 	write(t, root, filepath.Join(testDirs.Config, "cairn.toml"), "[agents]\ni_understand_the_risk = true\n")
 	if _, _, err := config.Load(root, testDirs, env(nil)); err == nil || !strings.Contains(err.Error(), "i_understand_the_risk") {
 		t.Fatalf("a global i_understand_the_risk must be an error, got %v", err)
-	}
-}
-
-func TestConfigKnowledgeKeys(t *testing.T) {
-	root := fsx.Root{Dir: t.TempDir()}
-	cfg, _, err := config.Load(root, testDirs, env(nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cfg.Knowledge.Ignore) != 0 || cfg.Knowledge.StaleLines != 10 {
-		t.Fatalf("defaults %+v", cfg.Knowledge)
-	}
-	if v, ok := cfg.Value("knowledge.stale_lines"); !ok || v != "10" {
-		t.Fatalf("stale_lines %q %v", v, ok)
-	}
-	cfg = loadUser(t, "[knowledge]\nignore = [\"Archive/\", \"**/*.draft.md\"]\nstale_lines = 3\n")
-	if errs := cfg.Validate(); len(errs) != 0 {
-		t.Fatalf("valid refused: %v", errs)
-	}
-	if v, ok := cfg.Value("knowledge.ignore"); !ok || v != "Archive/, **/*.draft.md" {
-		t.Fatalf("ignore %q %v", v, ok)
-	}
-	if out, err := config.Explain(cfg, config.Provenance{}, "knowledge.stale_lines"); err != nil || !strings.HasPrefix(out, "3") {
-		t.Fatalf("explain %q %v", out, err)
-	}
-	keys0 := strings.Join(config.Keys(), " ")
-	if !strings.Contains(keys0, "knowledge.ignore") || !strings.Contains(keys0, "knowledge.stale_lines") {
-		t.Fatalf("keys %s", keys0)
-	}
-	for _, bad := range []string{"stale_lines = 0", "ignore = [\"!x\"]", "ignore = [\"\"]", "ignore = [\"/abs\"]"} {
-		cfg = loadUser(t, "[knowledge]\n"+bad+"\n")
-		got := keys(cfg.Validate())
-		if !got["knowledge.stale_lines"] && !got["knowledge.ignore"] {
-			t.Errorf("%s accepted: %v", bad, got)
-		}
-	}
-}
-
-func TestConfighubKeys(t *testing.T) {
-	root := fsx.Root{Dir: t.TempDir()}
-	cfg, _, err := config.Load(root, testDirs, env(nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cfg.Confighub.Tools) != 0 || len(cfg.Confighub.FollowRoots) != 0 {
-		t.Fatalf("defaults %+v", cfg.Confighub)
-	}
-	cfg = loadUser(t, "[confighub]\ntools = [\"claude\", \"codex\"]\nfollow_roots = [\"~/dotfiles\", \"/srv/cfg\"]\n")
-	if errs := cfg.Validate(); len(errs) != 0 {
-		t.Fatalf("valid refused: %v", errs)
-	}
-	if v, ok := cfg.Value("confighub.tools"); !ok || v != "claude, codex" {
-		t.Fatalf("tools %q %v", v, ok)
-	}
-	if v, ok := cfg.Value("confighub.follow_roots"); !ok || v != "~/dotfiles, /srv/cfg" {
-		t.Fatalf("follow_roots %q %v", v, ok)
-	}
-	if out, err := config.Explain(cfg, config.Provenance{}, "confighub.tools"); err != nil || !strings.HasPrefix(out, "claude, codex") {
-		t.Fatalf("explain %q %v", out, err)
-	}
-	ks := strings.Join(config.Keys(), " ")
-	if !strings.Contains(ks, "confighub.tools") || !strings.Contains(ks, "confighub.follow_roots") {
-		t.Fatalf("keys %s", ks)
-	}
-	for _, bad := range []string{"tools = [\"Claude\"]", "tools = [\"-x\"]", "tools = [\"a/b\"]", "tools = [\"\"]"} {
-		got := keys(loadUser(t, "[confighub]\n"+bad+"\n").Validate())
-		if !got["confighub.tools"] {
-			t.Errorf("%s accepted: %v", bad, got)
-		}
-	}
-	for _, bad := range []string{"follow_roots = [\"rel/dir\"]", "follow_roots = [\"\"]", "follow_roots = [\"/a/../b\"]", "follow_roots = [\"~\"]"} {
-		got := keys(loadUser(t, "[confighub]\n"+bad+"\n").Validate())
-		if !got["confighub.follow_roots"] {
-			t.Errorf("%s accepted: %v", bad, got)
-		}
 	}
 }
 
@@ -494,99 +375,6 @@ func TestConfigAgentsRouteKeys(t *testing.T) {
 	}
 }
 
-func TestHostHygieneDefaults(t *testing.T) {
-	root := fsx.Root{Dir: t.TempDir()}
-	cfg, _, err := config.Load(root, testDirs, env(nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := cfg.Host
-	d := h.Disk
-	if d.Watch.Warn.Value != 85 || d.Watch.Critical.Value != 95 || d.Watch.Interval.Duration != 15*time.Minute ||
-		len(d.Watch.Roots) != 0 {
-		t.Errorf("watch %+v", d.Watch)
-	}
-	if d.Journal.SystemMaxUse.Bytes != 1<<30 || d.Journal.SystemKeepFree.Bytes != 5<<30 || d.Coredump.MaxUse.Bytes != 2<<30 {
-		t.Errorf("journal %+v coredump %+v", d.Journal, d.Coredump)
-	}
-	if !d.PackageCache.Manage || d.PackageCache.Keep != 2 {
-		t.Errorf("package cache %+v", d.PackageCache)
-	}
-	c := d.Containers
-	if c.Manage || c.BuildCacheAge.Duration != 14*24*time.Hour || !c.PruneDangling || c.PruneUnusedImages ||
-		c.UnusedImageAge.Duration != 30*24*time.Hour {
-		t.Errorf("containers %+v", c)
-	}
-	if d.Trash.Empty || d.Trash.Age.Duration != 30*24*time.Hour || len(d.Tmp) != 0 {
-		t.Errorf("trash %+v tmp %+v", d.Trash, d.Tmp)
-	}
-	want := []config.Cache{
-		{Name: "go-build", Path: "~/.cache/go-build", Max: config.Size{Bytes: 10 << 30}},
-		{Name: "pip", Path: "~/.cache/pip", Max: config.Size{Bytes: 2 << 30}},
-		{Name: "npm", Path: "~/.npm/_cacache", Max: config.Size{Bytes: 2 << 30}},
-		{Name: "yarn", Path: "~/.cache/yarn", Max: config.Size{Bytes: 2 << 30}},
-		{Name: "pnpm", Path: "~/.local/share/pnpm/store", Max: config.Size{Bytes: 5 << 30}},
-		{Name: "cargo", Path: "~/.cargo/registry/cache", Max: config.Size{Bytes: 2 << 30}},
-	}
-	if len(d.Caches) != len(want) {
-		t.Fatalf("caches %+v", d.Caches)
-	}
-	for i := range want {
-		if d.Caches[i] != want[i] {
-			t.Errorf("cache %d = %+v, want %+v", i, d.Caches[i], want[i])
-		}
-	}
-	b := h.Backup
-	if b.Keep != (config.Keep{Hourly: 24, Daily: 7, Weekly: 4, Monthly: 12}) || b.MinBattery != 30 ||
-		b.LargeFile.Bytes != 1<<30 || len(b.Targets) != 0 {
-		t.Errorf("backup %+v", b)
-	}
-	w := h.WIP
-	if !w.Enable || len(w.Roots) != 0 || w.Interval.Duration != 5*time.Minute || w.MaxFileSize.Bytes != 20<<20 ||
-		w.Expire.Duration != 14*24*time.Hour || w.SizeCap.Bytes != 500<<20 || w.MaxRepos != 50 {
-		t.Errorf("wip %+v", w)
-	}
-	if errs := cfg.Validate(); len(errs) != 0 {
-		t.Errorf("defaults invalid: %v", errs)
-	}
-}
-
-func TestHostHygieneUserOverridesAndExplain(t *testing.T) {
-	cfg := loadUser(t, `[host.disk.watch]
-warn = "70%"
-[[host.disk.cache]]
-name = "mine"
-path = "~/.cache/mine"
-max = "3G"
-[[host.backup.target]]
-name = "usb"
-kind = "mirror"
-url = "path:/mnt/b"
-interval = "2h"
-max_age = "3d"
-git_ignore = false
-`)
-	if cfg.Host.Disk.Watch.Warn.Value != 70 || len(cfg.Host.Disk.Caches) != 1 || cfg.Host.Disk.Caches[0].Max.Bytes != 3<<30 {
-		t.Fatalf("disk %+v", cfg.Host.Disk)
-	}
-	ts := cfg.Host.Backup.Targets
-	if len(ts) != 1 || ts[0].Kind != "mirror" || ts[0].Interval.Duration != 2*time.Hour ||
-		ts[0].MaxAge.Duration != 72*time.Hour || ts[0].GitIgnore == nil || *ts[0].GitIgnore {
-		t.Fatalf("targets %+v", ts)
-	}
-	if errs := cfg.Validate(); len(errs) != 0 {
-		t.Fatalf("valid refused: %v", errs)
-	}
-	for _, k := range config.Keys() {
-		if _, err := config.Explain(cfg, config.Provenance{}, k); err != nil {
-			t.Errorf("explain %s: %v", k, err)
-		}
-	}
-	if v, _ := cfg.Value("host.disk.journal.system_max_use"); v != "1G" {
-		t.Errorf("journal value %q", v)
-	}
-}
-
 func TestNotifyConfigDefaultsAndValidation(t *testing.T) {
 	root := fsx.Root{Dir: t.TempDir()}
 	cfg, prov, err := config.Load(root, testDirs, env(nil))
@@ -641,25 +429,62 @@ func TestAgentAccountKeys(t *testing.T) {
 	}
 }
 
-func TestModuleKeys(t *testing.T) {
-	cfg := loadUser(t, "[modules]\nhost = true\nnotes = false\n")
-	if on, set := cfg.Modules["host"]; !on || !set {
-		t.Fatalf("modules %v", cfg.Modules)
+// A config written before v4 still loads: the sections and keys of the
+// removed modules are ignored and listed in Removed, in every layer.
+func TestRemovedKeysIgnored(t *testing.T) {
+	cfg := loadUser(t, `[modules]
+host = true
+notes = false
+
+[host.sleep]
+lid = "suspend"
+
+[[host.disk.cache]]
+name = "go"
+path = "~/.cache/go-build"
+
+[knowledge]
+root = "~/kb"
+stale_lines = 3
+
+[confighub]
+tools = ["claude"]
+
+[tasks]
+gate_banned = ["holistic"]
+branch_prefix = "me"
+`)
+	if errs := cfg.Validate(); len(errs) != 0 {
+		t.Fatalf("a config with removed keys must validate: %v", errs)
 	}
-	if on, set := cfg.Modules["notes"]; on || !set {
-		t.Fatalf("modules %v", cfg.Modules)
+	if cfg.Tasks.BranchPrefix != "me" {
+		t.Fatalf("kept key lost: %+v", cfg.Tasks)
 	}
-	if _, set := cfg.Modules["nvim"]; set {
-		t.Fatalf("an unset module must stay unset: %v", cfg.Modules)
-	}
-	if d, err := config.Defaults(); err != nil || len(d.Modules) != 0 {
-		t.Fatalf("defaults set modules: %v %v", d.Modules, err)
+	want := "confighub.tools host.disk.cache host.sleep.lid knowledge.root knowledge.stale_lines modules.host modules.notes tasks.gate_banned"
+	if got := strings.Join(cfg.Removed, " "); got != want {
+		t.Fatalf("Removed = %q, want %q", got, want)
 	}
 	root := fsx.Root{Dir: t.TempDir()}
-	for _, body := range []string{"[modules]\nfoo = true\n", "[modules]\nhost = \"yes\"\n", "[modules.host]\nx = true\n"} {
-		write(t, root, filepath.Join(testDirs.Config, "cairn.toml"), body)
-		if _, _, err := config.Load(root, testDirs, env(nil)); err == nil {
-			t.Fatalf("%q must be an error", body)
+	write(t, root, "/etc/cairn/cairn.toml", "[host.wip]\nenable = false\n")
+	write(t, root, "/home/u/.config/cairn/cairn.toml", "profile = \"p\"\n")
+	write(t, root, "/home/u/.config/cairn/profiles/p.toml", "[knowledge]\nignore = [\"x\"]\n")
+	cfg, _, err := config.Load(root, testDirs, env(map[string]string{"CAIRN_HOST_SLEEP_LID": "ignore"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cfg.Removed, " "); got != "host.wip.enable knowledge.ignore" {
+		t.Fatalf("Removed = %q", got)
+	}
+	for _, k := range config.Keys() {
+		for _, s := range config.RemovedSections {
+			if strings.HasPrefix(k, s+".") {
+				t.Errorf("known key %s is in removed section %s", k, s)
+			}
 		}
+	}
+	// A key that was never cairn's stays an error.
+	write(t, root, "/home/u/.config/cairn/cairn.toml", "[hostx]\na = 1\n")
+	if _, _, err := config.Load(root, testDirs, env(nil)); err == nil {
+		t.Fatal("[hostx] must be an error")
 	}
 }

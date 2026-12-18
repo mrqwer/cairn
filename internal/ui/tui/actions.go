@@ -8,10 +8,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/ui/term"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/run"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/ui/term"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/run"
 )
 
 // Runner runs cairn as a child process (*run.Runner; tests use a fake):
@@ -66,10 +66,10 @@ func (j *jobRef) answers() bool {
 // commandOf is the command line of argv as the footer shows it.
 func commandOf(argv []string) string { return strings.TrimPrefix(run.CommandLine(argv), "$ ") }
 
-// terminalOnly are the commands that ask on a terminal (trust, sudo, a
-// finish, a task's setup approval): the TUI only ever hands the terminal
+// terminalOnly are the commands that ask on a terminal (a finish, a
+// task's setup approval): the TUI only ever hands the terminal
 // to them, whatever mode a screen gave.
-var terminalOnly = [][]string{{"config", "trust"}, {"host", "apply"}, {"task", "finish"}, {"task", "new"}}
+var terminalOnly = [][]string{{"task", "finish"}, {"task", "new"}}
 
 func isTerminalOnly(argv []string) bool {
 	for _, p := range terminalOnly {
@@ -81,9 +81,15 @@ func isTerminalOnly(argv []string) bool {
 }
 
 // refused reports an argv a UI never runs: apply --prune, --force (work
-// that would be lost) and sudo. Free text after "--" is not a flag.
+// that would be lost) and sudo. Free text after "--" is not a flag. The
+// one --force run is a project stop's, answered with Shift+Y after its
+// plan named the unsaved work (setStopPrompt).
 func refused(argv []string) bool {
+	stop := len(argv) > 1 && argv[0] == "project" && argv[1] == "stop"
 	for _, a := range argv {
+		if a == "--force" && stop {
+			continue
+		}
 		switch a {
 		case "--":
 			return false
@@ -104,6 +110,9 @@ func (m *Model) runAction(a view.Action) Effect {
 		m.footer, m.warn = view.Busy(commandOf(m.job.argv)), true
 		return Effect{}
 	}
+	if m.boardForm(a) {
+		return Effect{}
+	}
 	switch a.ID {
 	case view.ActionNewTask:
 		return m.openNewTask(a)
@@ -119,6 +128,11 @@ func (m *Model) runAction(a view.Action) Effect {
 	case view.ActionMove:
 		if !slices.ContainsFunc(a.Argv, func(s string) bool { return strings.HasPrefix(s, "--project=") }) {
 			m.openMove(a)
+			return Effect{}
+		}
+	case view.ActionWindowAdd, view.ActionWindowRm, view.ActionWindowRename, view.ActionProjectRename:
+		if needsForm(a) {
+			m.openControlForm(a)
 			return Effect{}
 		}
 	case view.ActionAddProject:

@@ -2,21 +2,18 @@ package tui_test
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/knowledge"
-	"github.com/mrqwer/cairn/v3/internal/modules"
-	"github.com/mrqwer/cairn/v3/internal/tmux"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/ui/term"
-	"github.com/mrqwer/cairn/v3/internal/ui/tui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/ui/term"
+	"github.com/mrqwer/cairn/v4/internal/ui/tui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // selected is the frame line with the selection bar.
@@ -103,7 +100,7 @@ func TestKeyNavigation(t *testing.T) {
 		nav  string
 	}{
 		{typed("gt"), "Tasks"},
-		{typed("gk"), "Knowledge"},
+		{typed("gh"), "History"},
 		{typed("q"), "Home"},
 		{typed("gs"), "Settings"},
 		{[]term.Key{key(term.KeyEsc)}, "Home"},
@@ -208,32 +205,6 @@ func TestFilterNarrowsRows(t *testing.T) {
 	b = frame(m, 120, 40)
 	contains(t, b, "demo")
 	lacks(t, b, "/xyz")
-
-	// On Knowledge / runs knowledge find.
-	k, kc := open(t, dataFake(), view.ScreenKnowledge, true)
-	k.Key(typed("/")[0])
-	for _, kk := range typed("pool") {
-		k.Key(kk)
-	}
-	e := k.Key(key(term.KeyEnter))
-	if len(e.Loads) != 1 || e.Loads[0].Params.Query != "pool" {
-		t.Fatalf("knowledge / loads %+v", e.Loads)
-	}
-	run(t, k, kc, e)
-}
-
-func TestKnowledgeSlashRunsFind(t *testing.T) {
-	f := dataFake()
-	f.Found.Hits = []knowledge.Hit{{Summary: note("web/deploy.md", "Deploy steps", "runbook", "web")}}
-	m, c := open(t, f, view.ScreenKnowledge, true)
-	press(t, m, c, typed("/deploy")...)
-	press(t, m, c, key(term.KeyEnter))
-	if f.Calls("FindNotes") != 1 {
-		t.Fatalf("find calls %d", f.Calls("FindNotes"))
-	}
-	b := frame(m, 120, 40)
-	contains(t, b, "Deploy steps")
-	lacks(t, b, "Retry budget")
 }
 
 func TestHelpListsKeysAndCommands(t *testing.T) {
@@ -247,9 +218,9 @@ func TestHelpListsKeysAndCommands(t *testing.T) {
 	press(t, m, c, key(term.KeyEsc))
 	lacks(t, frame(m, 120, 40), view.HelpTitle+" ")
 
-	k, kc := open(t, dataFake(), view.ScreenKnowledge, true)
+	k, kc := open(t, dataFake(), view.ScreenTasks, true)
 	press(t, k, kc, typed("?")...)
-	contains(t, frame(k, 120, 40), "cairn note edit api/pool.md", "cairn note archive api/pool.md")
+	contains(t, frame(k, 120, 40), "cairn agent archive 01C1")
 	// Typing searches the help.
 	press(t, k, kc, typed("palette")...)
 	b = frame(k, 120, 40)
@@ -304,9 +275,9 @@ func TestFrameWideNames(t *testing.T) {
 		f.WS.WS.Projects = append(f.WS.WS.Projects, p)
 	}
 	f.TasksData.Tasks[0].Title = names[0] + " " + names[1]
-	f.NoteList[1].Title = names[2] + " " + names[0]
+	f.TasksData.Convs[0].Name = names[2] + " " + names[0]
 	for _, sz := range []size{{80, 24}, {120, 40}, {200, 50}} {
-		for _, id := range []view.ScreenID{view.ScreenWorkspaces, view.ScreenTasks, view.ScreenKnowledge} {
+		for _, id := range []view.ScreenID{view.ScreenWorkspaces, view.ScreenTasks, view.ScreenHistory} {
 			m, c := open(t, f, id, true)
 			press(t, m, c, typed("l")...)
 			for _, b := range []*term.Buffer{frame(m, sz.w, sz.h)} {
@@ -358,7 +329,7 @@ func TestFrameStripsHostileText(t *testing.T) {
 	f := dataFake()
 	f.WS.WS.Projects[0].Root = hostile("/src/api")
 	f.TasksData.Tasks[0].Title = hostile("Fix login")
-	f.NoteList[1].Title = hostile("Deploy")
+	f.Hist.Events[0].Summary = hostile("config untrust")
 	check := func(name string, b *term.Buffer) {
 		t.Helper()
 		for i, c := range b.Cells {
@@ -370,7 +341,7 @@ func TestFrameStripsHostileText(t *testing.T) {
 			t.Errorf("%s: escape text left:\n%s", name, b.Text())
 		}
 	}
-	for _, id := range []view.ScreenID{view.ScreenWorkspaces, view.ScreenTasks, view.ScreenKnowledge} {
+	for _, id := range []view.ScreenID{view.ScreenWorkspaces, view.ScreenTasks, view.ScreenHistory} {
 		m, c := open(t, f, id, true)
 		check(string(id), frame(m, 120, 40))
 		press(t, m, c, key(term.KeyEnter))
@@ -455,7 +426,7 @@ func TestSlowLoadKeepsKeysResponsive(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				s, err := m.Fetch(ctx, req, nil)
+				s, err := m.Fetch(ctx, req)
 				results <- result{req, s, err}
 			}()
 		}
@@ -587,7 +558,7 @@ func TestLogRingBounded(t *testing.T) {
 
 func TestStartAtOnlyBeforeKeys(t *testing.T) {
 	c := &clock{t: t0}
-	m := tui.New(dataFake(), tui.Options{Modules: modules.All(), Now: c.now})
+	m := tui.New(dataFake(), tui.Options{Now: c.now})
 	e := m.Init()
 	if len(e.Loads) != 1 || e.Loads[0].Screen != view.ScreenHome {
 		t.Fatalf("init %+v", e.Loads)
@@ -606,52 +577,14 @@ func TestStartAtOnlyBeforeKeys(t *testing.T) {
 }
 
 func TestServerNamedInHeader(t *testing.T) {
-	m := tui.New(dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenHost, Server: "work", Now: func() time.Time { return t0 }})
+	m := tui.New(dataFake(), tui.Options{Start: view.ScreenHistory, Server: "work", Now: func() time.Time { return t0 }})
 	if l := lines(frame(m, 120, 40))[0]; !strings.Contains(l, "· server work") {
 		t.Fatalf("nav %q", l)
 	}
-	m = tui.New(dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenHost, Now: func() time.Time { return t0 }})
+	m = tui.New(dataFake(), tui.Options{Start: view.ScreenHistory, Now: func() time.Time { return t0 }})
 	if l := lines(frame(m, 120, 40))[0]; strings.Contains(l, "server") {
 		t.Fatalf("nav %q", l)
 	}
-}
-
-func TestKnowledgeListBeforeStalePills(t *testing.T) {
-	f := dataFake()
-	block := make(chan struct{})
-	f.Block = map[string]chan struct{}{"Staleness": block}
-	c := &clock{t: t0}
-	m := newModel(f, c, view.ScreenKnowledge, true)
-	req := m.Init().Loads[0]
-	partial := make(chan view.Screen, 1)
-	final := make(chan view.Screen, 1)
-	go func() {
-		s, _ := m.Fetch(context.Background(), req, func(s view.Screen) { partial <- s })
-		final <- s
-	}()
-	var p view.Screen
-	select {
-	case p = <-partial:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no list before staleness")
-	}
-	if len(p.Rows) != 3 || len(p.Rows[0].Pills) != 0 {
-		t.Fatalf("partial rows %+v", p.Rows)
-	}
-	close(block)
-	s := <-final
-	if len(s.Rows) != 3 || len(s.Rows[0].Pills) != 1 || s.Rows[0].Pills[0].Label != view.StaleMark {
-		t.Fatalf("final rows %+v", s.Rows)
-	}
-	m.Loaded(req, p, nil, c.now())
-	m.Loaded(req, s, nil, c.now())
-	contains(t, frame(m, 120, 40), "check")
-
-	// A staleness load that fails falls back to the full load's problem.
-	f2 := dataFake()
-	f2.StaleErr = errors.New("git not found")
-	m2, _ := open(t, f2, view.ScreenKnowledge, true)
-	contains(t, frame(m2, 120, 40), "cannot check which notes are stale")
 }
 
 type panicSource struct{ *viewtest.Fake }
@@ -662,7 +595,7 @@ func TestFetchRecoversPanic(t *testing.T) {
 	c := &clock{t: t0}
 	m := newModel(panicSource{dataFake()}, c, view.ScreenWorkspaces, true)
 	req := m.Init().Loads[0]
-	s, err := m.Fetch(context.Background(), req, nil)
+	s, err := m.Fetch(context.Background(), req)
 	if err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("fetch %v", err)
 	}
@@ -677,7 +610,7 @@ func TestDoctorEnterJumpsOrShowsFix(t *testing.T) {
 	contains(t, frame(m, 120, 40), "show: add ~/go/bin to PATH")
 	press(t, m, c, typed("k")...)
 	press(t, m, c, key(term.KeyEnter))
-	if navCurrent(frame(m, 120, 40)) != "Knowledge" {
+	if navCurrent(frame(m, 120, 40)) != "Tasks" {
 		t.Fatalf("doctor jump:\n%s", frame(m, 120, 40).Text())
 	}
 }
@@ -714,7 +647,7 @@ func TestRefreshSkipsOnDemandLoads(t *testing.T) {
 
 func TestProjectOptionOpensDetail(t *testing.T) {
 	c := &clock{t: t0}
-	m := tui.New(dataFake(), tui.Options{Modules: modules.All(), Start: view.ScreenWorkspaces, Project: "api", Now: c.now})
+	m := tui.New(dataFake(), tui.Options{Start: view.ScreenWorkspaces, Project: "api", Now: c.now})
 	e := m.Init()
 	if len(e.Loads) != 1 || e.Loads[0].Params.ID != "api" {
 		t.Fatalf("init %+v", e.Loads)
@@ -829,7 +762,7 @@ func TestPanicKeepsStackOffScreen(t *testing.T) {
 	c := &clock{t: t0}
 	m := newModel(panicSource{dataFake()}, c, view.ScreenWorkspaces, true)
 	req := m.Init().Loads[0]
-	_, err := m.Fetch(context.Background(), req, nil)
+	_, err := m.Fetch(context.Background(), req)
 	if err == nil || !strings.Contains(err.Error(), "goroutine") {
 		t.Fatalf("no stack in %v", err)
 	}

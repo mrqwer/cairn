@@ -6,11 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/usage"
-	"github.com/mrqwer/cairn/v3/internal/modules"
-	"github.com/mrqwer/cairn/v3/internal/ui/term"
-	"github.com/mrqwer/cairn/v3/internal/ui/tui"
-	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/agents/usage"
+	"github.com/mrqwer/cairn/v4/internal/ui/term"
+	"github.com/mrqwer/cairn/v4/internal/ui/tui"
+	"github.com/mrqwer/cairn/v4/internal/view"
 )
 
 // routeModel is the home of dataFake with claude's main account at 95 %
@@ -24,7 +23,7 @@ func routeModel(t *testing.T) (*tui.Model, *clock) {
 			{Tool: "claude", Name: "work", State: usage.StateOK, Windows: []usage.Window{{Label: "5h", Percent: 12}, {Label: "7d", Percent: 31}}, FetchedAt: time.Now()},
 		}}}
 	c := &clock{t: t0}
-	m := tui.New(f, tui.Options{Modules: modules.All(), Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Tools: []string{"claude", "codex", "agy"}})
+	m := tui.New(f, tui.Options{Color: true, Now: c.now, Runner: newFakeRunner(&recorder{}), Tools: []string{"claude", "codex", "agy"}})
 	run(t, m, c, m.Init())
 	return m, c
 }

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/workspace/layout"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/workspace/layout"
 )
 
 // Tone is the colour class of a state: the prototype's pill classes.
@@ -188,30 +188,13 @@ type ScreenID string
 const (
 	ScreenWorkspaces ScreenID = "workspaces"
 	ScreenTasks      ScreenID = "tasks"
-	ScreenKnowledge  ScreenID = "knowledge"
-	ScreenConfig     ScreenID = "config"
-	ScreenHost       ScreenID = "host"
 	ScreenHistory    ScreenID = "history"
 	ScreenDoctor     ScreenID = "doctor"
 	ScreenSettings   ScreenID = "settings"
 )
 
-// Screens is every screen in nav order (the TUI keys 1–8).
-var Screens = []ScreenID{ScreenWorkspaces, ScreenTasks, ScreenKnowledge, ScreenConfig,
-	ScreenHost, ScreenHistory, ScreenDoctor, ScreenSettings}
-
-// Module is the optional module a screen belongs to ("" core).
-func (id ScreenID) Module() string {
-	switch id {
-	case ScreenHost:
-		return "host"
-	case ScreenKnowledge:
-		return "knowledge"
-	case ScreenConfig:
-		return "hub"
-	}
-	return ""
-}
+// Screens is every screen in nav order (the TUI keys 1–5).
+var Screens = []ScreenID{ScreenWorkspaces, ScreenTasks, ScreenHistory, ScreenDoctor, ScreenSettings}
 
 // Title is the screen's name in the nav.
 func (id ScreenID) Title() string {
@@ -224,12 +207,6 @@ func (id ScreenID) Title() string {
 		return "Workspaces"
 	case ScreenTasks:
 		return "Tasks"
-	case ScreenKnowledge:
-		return "Knowledge"
-	case ScreenConfig:
-		return "Agent config"
-	case ScreenHost:
-		return "Host"
 	case ScreenHistory:
 		return "History"
 	case ScreenDoctor:
@@ -255,12 +232,12 @@ func ParseScreen(s string) (ScreenID, error) {
 }
 
 // Params select what a screen shows: a tab, a detail (ID), an in-memory
-// filter, a search query, how many pages (More) and whether to run the
+// filter, how many pages (More) and whether to run the
 // on-demand loads (Fetch: usage, doctor).
 type Params struct {
-	Tab, ID, Filter, Query string
-	More                   int
-	Fetch                  bool
+	Tab, ID, Filter string
+	More            int
+	Fetch           bool
 }
 
 // Row is one line of a list.
@@ -354,10 +331,6 @@ type Screen struct {
 	More     bool
 	Actions  []Action
 	LoadedAt time.Time
-	// StaleCount is, on Knowledge, how many notes of the tab the staleness
-	// check found stale; nil when the check did not run. The Now line
-	// takes it from here, so staleness runs only when Knowledge loads.
-	StaleCount *int
 	// Home is the home view's data (ScreenHome only).
 	Home *Home
 	// Triage is the triage view's data (ScreenTriage only).
@@ -384,12 +357,6 @@ func Load(ctx context.Context, src Source, id ScreenID, p Params) (Screen, error
 		s, err = workspacesScreen(ctx, src, p)
 	case ScreenTasks:
 		s, err = tasksScreen(ctx, src, p)
-	case ScreenKnowledge:
-		s, err = knowledgeScreen(ctx, src, p)
-	case ScreenConfig:
-		s, err = configScreen(ctx, src, p)
-	case ScreenHost:
-		s, err = hostScreen(ctx, src, p)
 	case ScreenHistory:
 		s, err = historyScreen(ctx, src, p)
 	case ScreenDoctor:

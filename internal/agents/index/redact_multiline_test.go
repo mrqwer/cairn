@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/index"
-	"github.com/mrqwer/cairn/v3/internal/agents/index/internal/redactv5"
+	"github.com/mrqwer/cairn/v4/internal/agents/index"
+	"github.com/mrqwer/cairn/v4/internal/agents/index/internal/redactv5"
 )
 
 // mustMaskV6 are the leak classes the WP21 re-review found (R1): a value

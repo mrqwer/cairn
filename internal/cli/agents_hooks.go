@@ -14,14 +14,15 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/account"
-	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
-	agentsdoctor "github.com/mrqwer/cairn/v3/internal/agents/doctor"
-	"github.com/mrqwer/cairn/v3/internal/agents/index"
-	"github.com/mrqwer/cairn/v3/internal/harness"
-	"github.com/mrqwer/cairn/v3/internal/history"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/agents/account"
+	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
+	agentsdoctor "github.com/mrqwer/cairn/v4/internal/agents/doctor"
+	"github.com/mrqwer/cairn/v4/internal/agents/index"
+	"github.com/mrqwer/cairn/v4/internal/harness"
+	"github.com/mrqwer/cairn/v4/internal/history"
+	"github.com/mrqwer/cairn/v4/internal/plan"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // History kinds of agent hooks install and uninstall.
@@ -141,7 +142,7 @@ func hookSelf() (string, error) {
 	}
 	if p, err := exec.LookPath("cairn"); err == nil {
 		if abs, err := filepath.Abs(p); err == nil {
-			if r, err := filepath.EvalSymlinks(abs); err == nil && r == self && checkSelfPath(abs) == nil {
+			if r, err := filepath.EvalSymlinks(abs); err == nil && r == self && plan.CheckSelfPath(abs) == nil {
 				return abs, nil
 			}
 		}
@@ -284,7 +285,7 @@ func newHooksEditCmd(install bool) *cobra.Command {
 				return nil
 			}
 			if !yes {
-				if !hubStdinTTY(cmd) {
+				if !stdinTTY(cmd) {
 					return errors.New("refusing without confirmation: standard input is not a terminal; pass --yes (or --plan to only show the diff)")
 				}
 				ok, err := ask(ctxOf(cmd), cmd.InOrStdin(), out, "Write this?")

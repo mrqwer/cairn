@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/web"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/web"
 )
 
 // webAPICase is one /api/v1 document and the CLI command whose --json
@@ -33,16 +33,10 @@ var webAPICases = []webAPICase{
 	{api: "conversations?archived=1", args: []string{"agent", "ls", "--archived", "--json"}},
 	{api: "usage", args: []string{"agent", "usage", "--json"}},
 	{api: "usage?by=project", args: []string{"agent", "usage", "--by", "project", "--json"}},
-	{api: "knowledge", args: []string{"note", "ls", "--json"}},
-	{api: "knowledge?q=login", args: []string{"note", "find", "login", "--json"}},
-	{api: "config/status", args: []string{"config", "status", "--json"}},
-	{api: "config/diff", args: []string{"config", "diff", "--json"}},
 	{api: "history", args: []string{"history", "--json"}},
 	{api: "history?limit=1", args: []string{"history", "-n", "1", "--json"}},
 	{api: "doctor?scope=workspace", args: []string{"doctor", "workspace", "--json"}},
-	{api: "doctor?scope=knowledge", args: []string{"doctor", "knowledge", "--json"}},
-	{api: "doctor?scope=confighub", args: []string{"doctor", "confighub", "--json"}},
-	{api: "host/plan", args: []string{"host", "plan", "--json"}, setup: jsonHostStubs},
+	{api: "doctor?scope=agents", args: []string{"doctor", "agents", "--json"}},
 	{api: "settings", args: []string{"config", "explain", "--json"}},
 }
 
@@ -84,8 +78,8 @@ func TestWebAPIMatchesCLIJSON(t *testing.T) {
 			}
 		})
 	}
-	for _, name := range []string{"status", "plan", "tasks", "conversations", "usage", "knowledge", "config/status", "config/diff",
-		"history", "doctor", "host/plan", "settings"} {
+	for _, name := range []string{"status", "plan", "tasks", "conversations", "usage",
+		"history", "doctor", "settings"} {
 		if !names[name] {
 			t.Errorf("no parity case for /api/v1/%s", name)
 		}

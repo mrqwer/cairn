@@ -3,10 +3,10 @@ package view
 import (
 	"context"
 
-	"github.com/mrqwer/cairn/v3/internal/capture"
-	"github.com/mrqwer/cairn/v3/internal/tmux"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/capture"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // Live states of a project in project ls.

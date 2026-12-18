@@ -7,14 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/doctor"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/history"
-	"github.com/mrqwer/cairn/v3/internal/host"
-	"github.com/mrqwer/cairn/v3/internal/modules"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/doctor"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/history"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 func faultDirs(t *testing.T) xdg.Dirs {
@@ -160,7 +159,7 @@ func TestDamagedBaselineRecovers(t *testing.T) {
 			p := filepath.Join(dirs.State, "modules-baseline.json")
 			switch {
 			case c.evidence == "unit":
-				writeTestFile(t, filepath.Join(host.UserUnitDir(dirs), "cairn-up.service"), "[Unit]\n")
+				writeTestFile(t, filepath.Join(workspace.UserUnitDir(dirs), "cairn-up.service"), "[Unit]\n")
 			case strings.HasPrefix(c.evidence, "config:"):
 				writeTestFile(t, filepath.Join(dirs.Config, strings.TrimPrefix(c.evidence, "config:")), "")
 			case c.evidence != "":
@@ -182,7 +181,7 @@ func TestDamagedBaselineRecovers(t *testing.T) {
 				t.Fatalf("kept bytes %q", b)
 			}
 			r := runOnly(t, baselineChecks(dirs))
-			if r.Status != doctor.Warn || !strings.Contains(r.Evidence, kept[0]) || !strings.Contains(r.Fix, "cairn settings modules.") {
+			if r.Status != doctor.Warn || !strings.Contains(r.Evidence, kept[0]) || !strings.Contains(r.Fix, "cairn settings tmux.socket") {
 				t.Fatalf("doctor: %+v", r)
 			}
 			// A second damage keeps both copies.
@@ -342,18 +341,89 @@ func TestDamagedFreshStampSocket(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			dirs := baselineHome(t)
-			oldSet, oldSys := moduleSet, sysRoot
-			t.Cleanup(func() { moduleSet, sysRoot = oldSet, oldSys })
-			moduleSet, sysRoot = detectModules, fsx.Root{Dir: t.TempDir()} // no system host state
+			oldSys := sysRoot
+			t.Cleanup(func() { sysRoot = oldSys })
+			sysRoot = fsx.Root{Dir: t.TempDir()} // no system host state
 			if c.earlier {
 				writeTestFile(t, filepath.Join(dirs.State, damagedStampPrefix+"20260101T000000Z"), "{y")
 			}
 			p := filepath.Join(dirs.State, "modules-baseline.json")
 			writeTestFile(t, p, c.stamp)
 			writeBaseline()
-			if st := readStamp(dirs); st.From != modules.BaselineFresh || st.Socket != c.want {
+			if st := readStamp(dirs); st.From != BaselineFresh || st.Socket != c.want {
 				t.Fatalf("stamp %+v, want socket %q", st, c.want)
 			}
 		})
+	}
+}
+
+// TestDoctorNotesRemovedSettings: a cairn.toml that still sets the
+// sections of the modules removed in v4 loads, every command works, and
+// cairn doctor prints one note naming the ignored keys; the files those
+// modules left are named and left as they were.
+func TestDoctorNotesRemovedSettings(t *testing.T) {
+	dir := hostTestEnv(t)
+	writeTestFile(t, filepath.Join(dir, "config/cairn/cairn.toml"), "[agents]\nmax_running = 2\n\n[modules]\nhost = true\nknowledge = true\n\n"+
+		"[host.sleep]\nlid = \"suspend\"\n\n[knowledge]\nroot = \"~/notes\"\n\n[confighub]\ntools = [\"claude\"]\n\n[tasks]\ngate_banned = [\"x\"]\n")
+	kept := filepath.Join(dir, "data/cairn/knowledge/a.md")
+	writeTestFile(t, kept, "# A\n")
+	if got := mustRun(t, "", "settings", "agents.max_running"); got != "2\n" {
+		t.Fatalf("settings: %q", got)
+	}
+	out, _ := runDoctor(t, "doctor", "workspace")
+	want := "removed in v4, ignored: confighub.tools, host.sleep.lid, knowledge.root, modules.host, modules.knowledge, tasks.gate_banned"
+	if strings.Count(out, "removed in v4") != 1 || !strings.Contains(out, want) || !strings.Contains(out, filepath.Join(dir, "data/cairn/knowledge")) {
+		t.Fatalf("doctor:\n%s", out)
+	}
+	if b, err := os.ReadFile(kept); err != nil || string(b) != "# A\n" {
+		t.Fatalf("knowledge data touched: %q %v", b, err)
+	}
+	// Without removed keys there is no note.
+	writeTestFile(t, filepath.Join(dir, "config/cairn/cairn.toml"), "[agents]\nmax_running = 2\n")
+	if out, _ := runDoctor(t, "doctor", "workspace", "--all"); strings.Contains(out, "removed in v4") {
+		t.Fatalf("note without removed keys:\n%s", out)
+	}
+}
+
+// What cairn host apply (v3) left behind is named with the exact commands
+// that remove it, whatever cairn.toml says.
+func TestHostLeftoverChecks(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	root := t.TempDir()
+	old := hostLeftoverRoot
+	t.Cleanup(func() { hostLeftoverRoot = old })
+	hostLeftoverRoot = root
+	if cs := hostLeftoverChecks("linux"); len(cs) != 0 {
+		t.Fatalf("nothing left, but %d checks", len(cs))
+	}
+	units := filepath.Join(home, "config/systemd/user")
+	for _, u := range []string{"cairn-wip.timer", "cairn-wip.service", "cairn-disk-clean.timer", "cairn-host-notify.service", "cairn-host-boot-check.service", "cairn-web.service"} {
+		writeTestFile(t, filepath.Join(units, u), "[Unit]\n")
+	}
+	writeTestFile(t, filepath.Join(root, "var/lib/cairn/host/state.json"), "{}")
+	writeTestFile(t, filepath.Join(root, "etc/systemd/system/systemd-hibernate.service.d/50-cairn.conf"), "[Service]\n")
+	r := runOnly(t, hostLeftoverChecks("linux"))
+	if r.Status != doctor.Warn {
+		t.Fatalf("status %v", r.Status)
+	}
+	for _, want := range []string{
+		"systemctl --user disable --now cairn-disk-clean.timer cairn-host-boot-check.service cairn-host-notify.service cairn-wip.service cairn-wip.timer",
+		"rm " + filepath.Join(units, "cairn-disk-clean.timer"),
+		"systemctl --user daemon-reload",
+		"sudo rm -r /var/lib/cairn/host",
+		"sudo rm /etc/systemd/system/systemd-hibernate.service.d/50-cairn.conf",
+		"sudo systemctl daemon-reload",
+	} {
+		if !strings.Contains(r.Fix, want) {
+			t.Errorf("fix lacks %q:\n%s", want, r.Fix)
+		}
+	}
+	if strings.Contains(r.Fix, "cairn-web") || strings.Contains(r.Fix, "suspend-then-hibernate") {
+		t.Errorf("fix names what is not a leftover:\n%s", r.Fix)
+	}
+	if cs := hostLeftoverChecks("darwin"); len(cs) != 0 {
+		t.Fatal("a check off Linux")
 	}
 }

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/index"
-	"github.com/mrqwer/cairn/v3/internal/agents/index/internal/redactv5"
+	"github.com/mrqwer/cairn/v4/internal/agents/index"
+	"github.com/mrqwer/cairn/v4/internal/agents/index/internal/redactv5"
 )
 
 // diffRecord is one generated input: the text and the secrets in it.

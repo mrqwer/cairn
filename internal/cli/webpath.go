@@ -8,9 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/doctor"
-	"github.com/mrqwer/cairn/v3/internal/host"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/doctor"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // IDWebPath is the doctor check comparing the PATH of cairn-web.service
@@ -22,7 +21,7 @@ const IDWebPath = "agents.web-path"
 // service would refresh usage, or launch agents, with another version).
 func webPathCheck(e *agentsEnv) doctor.Check {
 	return check{IDWebPath, "Web service PATH", func(context.Context) doctor.Result {
-		name, file, manager := workspace.WebUnit, filepath.Join(host.UserUnitDir(e.dirs), workspace.WebUnit), "systemd's"
+		name, file, manager := workspace.WebUnit, filepath.Join(workspace.UserUnitDir(e.dirs), workspace.WebUnit), "systemd's"
 		if launchd() {
 			name, manager = workspace.LaunchdWeb, "launchd's"
 			file = filepath.Join(workspace.LaunchAgentsDir(e.dirs.Home), workspace.PlistName(name))

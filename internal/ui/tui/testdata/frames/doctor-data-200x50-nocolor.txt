@@ -1,9 +1,9 @@
  cairn › Doctor  ● needs attention · ● 1 waiting · ◐ 1 working                                                                                                                                    12:04 
- CHECK                STATE                                                                                                                                                                             
-▌tmux found           ● ok    tmux 3.5a                                                                                                                                                                 
- Swap file present    ● ok    16 GiB at /swapfile                                                                                                                                                       
- Notes root readable  ● warn  2 notes skipped · fix: cairn doctor knowledge                                                                                                                             
- cairn on PATH        ● warn  not found · fix: add ~/go/bin to PATH                                                                                                                                     
+ CHECK                  STATE                                                                                                                                                                           
+▌tmux found             ● ok    tmux 3.5a                                                                                                                                                               
+ cairn directories      ● ok    all writable                                                                                                                                                            
+ Agent config readable  ● warn  2 files skipped · fix: cairn doctor agents                                                                                                                              
+ cairn on PATH          ● warn  not found · fix: add ~/go/bin to PATH                                                                                                                                   
                                                                                                                                                                                                         
                                                                                                                                                                                                         
                                                                                                                                                                                                         
@@ -53,7 +53,7 @@
 ........................................................................................................................................................................................................
 brrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr.
 .bbbbbbbbbbbbbbbbb......................................................................................................................................................................................
-.bbbbbbbbbbbbbbbbbbb....................................................................................................................................................................................
+.bbbbbbbbbbbbbbbbbbbbb..................................................................................................................................................................................
 .bbbbbbbbbbbbb..........................................................................................................................................................................................
 ........................................................................................................................................................................................................
 ........................................................................................................................................................................................................

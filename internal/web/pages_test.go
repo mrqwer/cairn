@@ -14,14 +14,12 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/confighub"
-	"github.com/mrqwer/cairn/v3/internal/knowledge"
-	"github.com/mrqwer/cairn/v3/internal/tmux"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/task"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // entry is the path that enters screen id as the nav does (Doctor and
@@ -48,8 +46,8 @@ func esc(s string) string {
 
 // blockers are the source methods each screen's main load waits on.
 var blockers = map[view.ScreenID]string{
-	view.ScreenWorkspaces: "Workspace", view.ScreenTasks: "Tasks", view.ScreenKnowledge: "Notes", view.ScreenConfig: "Hub",
-	view.ScreenHost: "HostPlan", view.ScreenHistory: "History", view.ScreenDoctor: "Doctor", view.ScreenSettings: "Settings",
+	view.ScreenWorkspaces: "Workspace", view.ScreenTasks: "Tasks",
+	view.ScreenHistory: "History", view.ScreenDoctor: "Doctor", view.ScreenSettings: "Settings",
 }
 
 func TestEveryScreenRendersAllStates(t *testing.T) {
@@ -63,7 +61,7 @@ func TestEveryScreenRendersAllStates(t *testing.T) {
 				checkPage(t, id, resp, body)
 				// The page shows what view built: rows, problems (crit ones
 				// with the error pill), the empty sentence.
-				s, err := view.Load(context.Background(), mk(), id, paramsOf(id, "", mustQuery(entry(id))))
+				s, err := view.Load(context.Background(), mk(), id, paramsOf("", mustQuery(entry(id))))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -89,7 +87,7 @@ func TestEveryScreenRendersAllStates(t *testing.T) {
 						t.Errorf("error state missing:\n%s", body)
 					}
 				case "partial":
-					if id != view.ScreenDoctor && id != view.ScreenSettings && (len(s.Rows) == 0 || len(s.Problems) == 0) {
+					if id != view.ScreenDoctor && id != view.ScreenSettings && id != view.ScreenHistory && (len(s.Rows) == 0 || len(s.Problems) == 0) {
 						t.Errorf("partial state needs rows and problems: %d rows, %d problems", len(s.Rows), len(s.Problems))
 					}
 				case "empty":
@@ -166,17 +164,15 @@ func TestNowLineLinksEachPart(t *testing.T) {
 		`<a class="pill warn" href="/tasks">2 waiting for you</a>`,
 		`<a class="pill info" href="/tasks">1 working</a>`,
 		`<a class="pill warn" href="/workspaces">1 project to apply</a>`,
-		`<a class="pill warn" href="/config">1 config item needs attention</a>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Now line lacks %s", want)
 		}
 	}
-	// The doctor verdict and the stale count appear once their screens ran.
+	// The doctor verdict appears once its screen ran.
 	l.get(t, "/doctor?fetch=1")
-	l.get(t, "/knowledge")
 	_, body = l.get(t, "/settings")
-	for _, want := range []string{`href="/knowledge">1 stale note</a>`, `href="/doctor?fetch=1">doctor: needs attention (0 s ago)</a>`} {
+	for _, want := range []string{`href="/doctor?fetch=1">doctor: needs attention (0 s ago)</a>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Now line lacks %s:\n%s", want, body)
 		}
@@ -194,10 +190,7 @@ func TestDetailsAndParams(t *testing.T) {
 		{"/workspaces/api?tab=logs", `aria-selected="true">logs</a>`},
 		{"/tasks/01T1", esc("Found it: the session cookie is not set on redirect.")},
 		{"/tasks?tab=Conversations", "login"},
-		{"/knowledge/api%2Fpool.md", "Pool size is 2×CPU."},
-		{"/knowledge?tab=runbook", "Deploy steps"},
-		{"/config/mcp.srv", esc("+ [mcp_servers.srv]")},
-		{"/history/000003", "trust.json"},
+		{"/history/000003", "cairn.toml"},
 		{"/workspaces?q=web", "/src/web"},
 	}
 	for _, c := range cases {
@@ -208,9 +201,6 @@ func TestDetailsAndParams(t *testing.T) {
 	}
 	if _, body := l.get(t, "/workspaces?q=web"); strings.Contains(body, "/src/api") {
 		t.Errorf("filter kept api")
-	}
-	if _, body := l.get(t, "/knowledge?tab=runbook"); strings.Contains(body, "Retry budget") {
-		t.Errorf("chip kept a how-to")
 	}
 	for _, p := range []string{"/nope", "/nope/x", "/workspaces/", "/static/cairn.css", "/static/nope.0123456789.css"} {
 		resp, body := l.get(t, p)
@@ -230,8 +220,8 @@ func TestOnDemandLoadsOnlyWhenAsked(t *testing.T) {
 	l.get(t, "/doctor")
 	l.get(t, "/doctor?frag=main")
 	l.get(t, "/tasks?tab=Usage")
-	if src.Calls("Doctor") != 0 || src.Calls("Usage") != 0 || src.Calls("HostPlan") != 0 {
-		t.Fatalf("probes ran without fetch=1: doctor %d usage %d host %d", src.Calls("Doctor"), src.Calls("Usage"), src.Calls("HostPlan"))
+	if src.Calls("Doctor") != 0 || src.Calls("Usage") != 0 {
+		t.Fatalf("probes ran without fetch=1: doctor %d usage %d", src.Calls("Doctor"), src.Calls("Usage"))
 	}
 	_, body := l.get(t, "/doctor")
 	if !strings.Contains(body, esc(view.DoctorNotRun)) || !strings.Contains(body, `href="/doctor?fetch=1"`) {
@@ -246,10 +236,8 @@ func TestOnDemandLoadsOnlyWhenAsked(t *testing.T) {
 
 func TestReadOnlyActionsAreCommandBlocks(t *testing.T) {
 	src := dataFake()
-	src.Regrant = map[string][]string{"000003": {"mcp.srv"}}
 	l := start(t, Options{}, src)
-	for _, path := range []string{"/workspaces", "/workspaces/api", "/tasks/01T1", "/knowledge/api%2Fpool.md", "/config/mcp.srv",
-		"/history/000003", "/host?fetch=1"} {
+	for _, path := range []string{"/workspaces", "/workspaces/api", "/tasks/01T1", "/history/000003"} {
 		_, body := l.get(t, path)
 		parts := strings.SplitN(strings.Split(strings.TrimPrefix(path, "/"), "?")[0], "/", 2)
 		id, _ := screenOf(parts[0])
@@ -257,7 +245,7 @@ func TestReadOnlyActionsAreCommandBlocks(t *testing.T) {
 		if len(parts) == 2 {
 			item = strings.ReplaceAll(parts[1], "%2F", "/")
 		}
-		s, err := view.Load(context.Background(), src, id, paramsOf(id, item, mustQuery(path)))
+		s, err := view.Load(context.Background(), src, id, paramsOf(item, mustQuery(path)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -285,18 +273,8 @@ func TestReadOnlyActionsAreCommandBlocks(t *testing.T) {
 			t.Errorf("%s: a form that is not the GET filter", path)
 		}
 	}
-	// Trust is shown as the terminal command only; the undo that gives
-	// approvals back says why it stays in a terminal.
-	_, body := l.get(t, "/config/mcp.srv")
-	if !strings.Contains(body, "<code>cairn config trust mcp.srv</code>") {
-		t.Errorf("trust command missing")
-	}
-	_, body = l.get(t, "/history/000003")
-	if !strings.Contains(body, esc("Undoing this gives approvals back (mcp.srv); run cairn undo 000003 in a terminal")) {
-		t.Errorf("web-disabled undo reason missing:\n%s", body)
-	}
 	// Rows that open no detail carry their own commands.
-	_, body = l.get(t, "/workspaces")
+	_, body := l.get(t, "/workspaces")
 	if !strings.Contains(body, "<code>cairn project import scratch</code>") || !strings.Contains(body, "<code>cairn project import scratch --print</code>") {
 		t.Errorf("unmanaged session commands missing")
 	}
@@ -305,8 +283,7 @@ func TestReadOnlyActionsAreCommandBlocks(t *testing.T) {
 // allPages are the paths that render every screen, list and detail, of
 // src's data.
 var allPages = []string{"/workspaces", "/workspaces/api", "/tasks", "/tasks/01T1", "/tasks?tab=Conversations",
-	"/tasks?tab=Usage&fetch=1", "/knowledge", "/knowledge/api%2Fpool.md", "/config", "/config/mcp.srv", "/host?fetch=1",
-	"/history", "/history/000003", "/doctor?fetch=1", "/doctor/knowledge.root?fetch=1", "/settings", "/nope"}
+	"/tasks?tab=Usage&fetch=1", "/history", "/history/000003", "/doctor?fetch=1", "/doctor/agents.config?fetch=1", "/settings", "/nope"}
 
 var (
 	scriptTag   = regexp.MustCompile(`(?is)<script\b([^>]*)>`)
@@ -377,7 +354,10 @@ func TestStaticBudget60KiB(t *testing.T) {
 	// 192). A web WP may add 8 KiB per new screen file, up to 256 KiB; the
 	// rest (56 KiB) is left for the screens still to come. The phone's
 	// conversation screen (chat.js and its CSS, +19.2 KB) took it to 224;
-	// the Changes screen (changes.js, its CSS, the bar item, +6.9 KB) to 231; remembering the last screen and the safe-area insets (+1.2 KB) to 233.
+	// the Changes screen (changes.js, its CSS, the bar item, +6.9 KB) to 231; remembering the last screen and the safe-area insets (+1.2 KB) to 233;
+	// the project board's tab (board.js and its CSS, +7.9 KB) to 241;
+	// the control surface (control.js, the sheet's More, +6.7 KB) to 248;
+	// the board's stale-notes guard and the note size checks (+1.9 KB) to 250.
 	// Neither may parse markup from data.
 	total, app := 0, 0
 	for name, f := range staticByHash {
@@ -395,8 +375,8 @@ func TestStaticBudget60KiB(t *testing.T) {
 	}
 	// cairn.css, cairn.js, cairn.svg, app.css, the modules, sw.js, the manifest
 	// and the two icons.
-	if total > 60<<10 || app > 233<<10 || len(staticByHash) != 4+2+2+len(appModules(t)) {
-		t.Fatalf("static: %d files, %d bytes (budget 60 KiB), app %d bytes (budget 233 KiB)", len(staticByHash), total, app)
+	if total > 60<<10 || app > 250<<10 || len(staticByHash) != 4+2+2+len(appModules(t)) {
+		t.Fatalf("static: %d files, %d bytes (budget 60 KiB), app %d bytes (budget 250 KiB)", len(staticByHash), total, app)
 	}
 	js := string(mustStatic("cairn.js"))
 	if n := strings.Count(js, "\n"); n > 400 {
@@ -602,25 +582,16 @@ func referenceFake() *viewtest.Fake {
 		snap.Sessions = append(snap.Sessions, session(id))
 	}
 	f.WS = view.WorkspaceData{WS: &view.Workspace{Projects: ps}, Snap: snap}
-	f.NoteList = nil
-	for i := range 2000 {
-		f.NoteList = append(f.NoteList, note(fmt.Sprintf("project-%02d/note-%04d.md", i%30, i), fmt.Sprintf("Note about part %d of the system", i),
-			knowledge.TypeDecision, fmt.Sprintf("project-%02d", i%30)))
-	}
-	f.Stale = view.KnowledgeStatusJSON{Notes: 2000}
 	return f
 }
 
 func TestPageHTMLBudget150KiB(t *testing.T) {
 	l := start(t, Options{}, referenceFake())
-	for _, p := range []string{"/workspaces", "/workspaces/project-07", "/knowledge"} {
+	for _, p := range []string{"/workspaces", "/workspaces/project-07"} {
 		resp, body := l.get(t, p)
 		if resp.StatusCode != http.StatusOK || len(body) > 150<<10 {
 			t.Errorf("%s: %d, %d bytes (budget 150 KiB)", p, resp.StatusCode, len(body))
 		}
-	}
-	if _, body := l.get(t, "/knowledge"); strings.Count(body, `class="rowlink"`) != view.KnowledgePage || !strings.Contains(body, "more=1") {
-		t.Errorf("knowledge must show one page of %d with a link to more", view.KnowledgePage)
 	}
 }
 
@@ -655,9 +626,9 @@ func TestCacheHeadersStaticVsPages(t *testing.T) {
 func TestAPIErrorShape(t *testing.T) {
 	src := dataFake()
 	l := start(t, Options{}, src)
-	bad := &viewtest.Fake{WSErr: errors.New("broken <b> \x1b[31m"), TasksErr: errDenied, HubErr: errDenied, HistErr: errDenied,
-		SettingsErr: errDenied, NotesErr: errDenied, FindErr: errDenied, ConvErr: errDenied, TaskRowErr: errDenied,
-		UsageErr: errDenied, DoctorErr: errDenied, HostErr: errDenied}
+	bad := &viewtest.Fake{WSErr: errors.New("broken <b> \x1b[31m"), TasksErr: errDenied, HistErr: errDenied,
+		SettingsErr: errDenied, ConvErr: errDenied, TaskRowErr: errDenied,
+		UsageErr: errDenied, DoctorErr: errDenied}
 	lb := start(t, Options{}, bad)
 	cases := []struct {
 		l    *live
@@ -676,18 +647,13 @@ func TestAPIErrorShape(t *testing.T) {
 		{l, "/api/v1/history?limit=-1", 400},
 		{l, "/api/v1/doctor?scope=all", 400},
 		{l, "/api/v1/conversations?archived=yes", 400},
-		{l, "/api/v1/knowledge?q=%20%20", 400},
 		{lb, "/api/v1/status", 500},
 		{lb, "/api/v1/plan", 500},
 		{lb, "/api/v1/tasks", 500},
 		{lb, "/api/v1/conversations", 500},
 		{lb, "/api/v1/usage", 500},
-		{lb, "/api/v1/knowledge", 500},
-		{lb, "/api/v1/config/status", 500},
-		{lb, "/api/v1/config/diff", 500},
 		{lb, "/api/v1/history", 500},
 		{lb, "/api/v1/doctor", 500},
-		{lb, "/api/v1/host/plan", 500},
 		{lb, "/api/v1/settings", 500},
 	}
 	for _, c := range cases {
@@ -759,22 +725,14 @@ func hostileFake() *viewtest.Fake {
 	f.TasksData.Convs[0].Name = h
 	f.Tails["01C1"] = view.TailJSON{ID: "01C1", Lines: []view.TailLine{{Role: "user", Text: h}, {Role: h, Text: corpus("\n")}}}
 	f.Changed["01T1"] = []string{h}
-	f.NoteList[0].Title, f.NoteList[0].Project = h, h
-	n := f.NoteByRef["api/pool.md"]
-	n.Title, n.Body, n.StaleWhy = h, corpus("\n"), h
-	f.NoteByRef["api/pool.md"] = n
-	f.HubData.Report.Items[0].Renderings[0].Diff = corpus("\n")
-	f.HubData.Report.Items[0].Renderings[0].Path = h
 	f.Hist.Events[0].Summary = h
 	sh := f.Shown["000003"]
 	sh.Files[0].Diff, sh.Summary = corpus("\n"), h
 	f.Shown["000003"] = sh
 	f.DoctorRes[2].Evidence, f.DoctorRes[2].Fix, f.DoctorRes[2].Title = h, h, h
 	f.SettingList[0].Value = h
-	f.Host.Root[0].Content = corpus("\n")
 	f.UsageData.Groups[0].Key = h
 	f.TasksData.Tasks = append(f.TasksData.Tasks, task.Task{ID: "01T9", Title: h, Slug: "h", Project: h, Status: task.StatusOpen})
-	f.HubData.Report.Items = append(f.HubData.Report.Items, confighub.ItemReport{ID: "mcp.x", Kind: "mcp", Renderings: []confighub.Rendering{{Tool: h, State: h, Path: h}}})
 	return f
 }
 
@@ -803,7 +761,7 @@ var (
 
 func TestContentCorpusHTML(t *testing.T) {
 	l := start(t, Options{}, hostileFake())
-	paths := append([]string{"/tasks/01T9", "/config/mcp.x"}, allPages...)
+	paths := append([]string{"/tasks/01T9"}, allPages...)
 	for _, p := range paths {
 		resp, body := l.get(t, p)
 		if resp.StatusCode != http.StatusOK && p != "/nope" {
@@ -918,7 +876,7 @@ func TestDoctorKeepsItsResult(t *testing.T) {
 		!strings.Contains(body, esc(view.WebRanAgo(src.Now(), src.Now()))) {
 		t.Fatalf("kept result missing:\n%s", body)
 	}
-	if _, body := l.get(t, "/doctor/knowledge.root"); !strings.Contains(body, `id="detail"`) {
+	if _, body := l.get(t, "/doctor/agents.config"); !strings.Contains(body, `id="detail"`) {
 		t.Errorf("kept result has no detail")
 	}
 	if src.Calls("Doctor") != 1 {
@@ -953,17 +911,17 @@ func TestFailedRefreshKeepsData(t *testing.T) {
 	}
 }
 
-// TestUnknownDetailIs404: a refused or missing note ref, or any id the
-// loaded list does not have, answers 404 with the screen's problem.
+// TestUnknownDetailIs404: any id the loaded list does not have answers
+// 404 with the screen's problem.
 func TestUnknownDetailIs404(t *testing.T) {
 	l := start(t, Options{}, dataFake())
-	for _, p := range []string{"/knowledge/..%2F..%2Fetc%2Fpasswd", "/knowledge/nope.md", "/workspaces/nope", "/history/999999"} {
+	for _, p := range []string{"/workspaces/nope", "/history/999999", "/history/..%2F..%2Fetc%2Fpasswd"} {
 		resp, body := l.get(t, p)
 		if resp.StatusCode != http.StatusNotFound || !strings.Contains(body, `<main`) {
 			t.Errorf("%s: %d", p, resp.StatusCode)
 		}
 	}
-	if resp, _ := l.get(t, "/knowledge/api%2Fpool.md"); resp.StatusCode != http.StatusOK {
-		t.Errorf("a known note: %d", resp.StatusCode)
+	if resp, _ := l.get(t, "/history/000003"); resp.StatusCode != http.StatusOK {
+		t.Errorf("a known event: %d", resp.StatusCode)
 	}
 }

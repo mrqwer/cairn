@@ -14,8 +14,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/mrqwer/cairn/v3/internal/reconcile"
-	"github.com/mrqwer/cairn/v3/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/reconcile"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
 )
 
 func countCalls(fd *fakeDriver, prefix string) int {

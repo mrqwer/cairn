@@ -1,4 +1,0 @@
-# Only for the vault project: how notes are written there.
-version = 1
-
-[context.vault]                # vault/context/vault.md

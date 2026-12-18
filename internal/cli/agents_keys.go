@@ -7,8 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/approval"
-	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/agents/approval"
+	"github.com/mrqwer/cairn/v4/internal/view"
 )
 
 // newAgentsKeysCmd is "agent keys": press one allowed key (view.KeyAllow)

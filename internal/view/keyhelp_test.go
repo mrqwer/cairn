@@ -3,7 +3,7 @@ package view_test
 import (
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view"
 )
 
 func TestRefreshCommandEveryScreen(t *testing.T) {
@@ -17,8 +17,5 @@ func TestRefreshCommandEveryScreen(t *testing.T) {
 	}
 	if got := view.RefreshCommand(view.ScreenTasks, view.TabConversations); got != "cairn agent ls" {
 		t.Errorf("conversations tab: %q", got)
-	}
-	if view.SearchCommand(view.ScreenKnowledge) == "" || view.SearchCommand(view.ScreenWorkspaces) != "" {
-		t.Error("search command")
 	}
 }

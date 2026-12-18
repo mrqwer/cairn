@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/execx"
 )
 
 // worktreeTask is a task in a new worktree of repo, branched from main.
@@ -765,4 +765,10 @@ func TestFinishCommitMustBeACommitID(t *testing.T) {
 	if err != nil || strings.Contains(string(b), "finish_commit") {
 		t.Fatalf("empty finish_commit written: %v\n%s", err, b)
 	}
+}
+
+func recTask() Task {
+	return Task{ID: "01JABCDEFGHJKMNPQRSTVWXYZ0", Title: "Fix login", Slug: "fix-login", Project: "demo",
+		Status: StatusDone, Isolation: IsolationHere,
+		Repos: []Repo{{Repo: "/home/u/src/demo", Branch: "task/fix-login", Base: "main"}}}
 }

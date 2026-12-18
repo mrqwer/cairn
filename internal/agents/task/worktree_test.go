@@ -2,6 +2,8 @@ package task
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
 )
 
 func TestCopyIncludeGlob(t *testing.T) {
@@ -432,7 +434,7 @@ func TestSetupApproverSeesHash(t *testing.T) {
 	write(t, file, body, 0o644)
 	var got string
 	_ = Setup(context.Background(), &fakeSetup{}, trustStore(t), "demo", file, func(_ []string, h string) bool { got = h; return false })
-	if got != SetupHash([]byte(body)) || len(got) != 64 {
+	if sum := sha256.Sum256([]byte(body)); got != hex.EncodeToString(sum[:]) {
 		t.Fatalf("hash %q", got)
 	}
 }

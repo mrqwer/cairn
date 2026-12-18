@@ -12,10 +12,10 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/mrqwer/cairn/v3/internal/testenv"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/run"
-	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v4/internal/testenv"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/run"
+	"github.com/mrqwer/cairn/v4/internal/view/viewtest"
 )
 
 var hrefRE = regexp.MustCompile(`\shref="([^"]*)"`)
@@ -123,7 +123,7 @@ func TestCorpusWeb(t *testing.T) {
 		t.Fatalf("the crawl reached %d pages and %d previews", pages, previews)
 	}
 	// The fixture reached the pages: rows, the corpus as text, the masks.
-	for _, want := range []string{"project-01", "conversation 1", "mcp.corpus", esc("<script>alert(1)</script>"), "[redacted]"} {
+	for _, want := range []string{"project-01", "conversation 1", esc("<script>alert(1)</script>"), "[redacted]"} {
 		if !strings.Contains(all.String(), want) {
 			t.Errorf("no page shows %q", want)
 		}

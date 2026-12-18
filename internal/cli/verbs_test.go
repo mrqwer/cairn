@@ -29,7 +29,7 @@ func TestAgentHelpShowsOnlyDailyVerbs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"archive", "clean", "ls", "mark", "move", "name", "new", "open"}
+	want := []string{"archive", "clean", "ls", "mark", "move", "name", "new", "open", "restart"}
 	if got := listed(out); !slices.Equal(got, want) {
 		t.Fatalf("agent help lists %v, want %v\n%s", got, want, out)
 	}
@@ -58,19 +58,19 @@ func TestSystemHelpListsTheRest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := listed(out), []string{"completion", "demo", "event", "init", "nvim", "poke", "tmux", "trash"}; !slices.Equal(got, want) {
+	if got, want := listed(out), []string{"completion", "demo", "event", "poke", "tmux", "trash"}; !slices.Equal(got, want) {
 		t.Fatalf("system lists %v, want %v", got, want)
 	}
 	_, more, ok := strings.Cut(out, "More commands")
 	if !ok {
 		t.Fatalf("no other commands:\n%s", out)
 	}
-	for _, c := range []string{"find", "history", "host", "ls", "new", "note", "project", "sync", "task", "config", "wip"} {
+	for _, c := range []string{"find", "history", "ls", "new", "note", "project", "sync", "task", "config"} {
 		if !regexp.MustCompile(`(?m)^  ` + c + ` +\S`).MatchString(more) {
 			t.Errorf("system help lacks %s:\n%s", c, more)
 		}
 	}
-	for _, c := range []string{"agents", "accounts", "knowledge", "adopt", "capture", "up", "plan", "apply", "version", "help", "system"} {
+	for _, c := range []string{"agents", "accounts", "knowledge", "host", "wip", "adopt", "capture", "up", "plan", "apply", "version", "help", "system"} {
 		if regexp.MustCompile(`(?m)^  ` + c + ` `).MatchString(more) {
 			t.Errorf("system help lists old or listed %s:\n%s", c, more)
 		}
@@ -110,14 +110,14 @@ func TestOldSpellingsResolve(t *testing.T) {
 		}
 	}
 	walk(root)
-	for _, want := range []string{"cairn agents", "cairn accounts", "cairn knowledge", "cairn adopt", "cairn capture", "cairn up",
-		"cairn plan", "cairn apply", "cairn version", "cairn event", "cairn nvim", "cairn tmux",
-		"cairn agent resume", "cairn agent jump", "cairn project resume", "cairn wip list"} {
+	for _, want := range []string{"cairn agents", "cairn accounts", "cairn adopt", "cairn capture", "cairn up",
+		"cairn plan", "cairn apply", "cairn version", "cairn event", "cairn tmux",
+		"cairn agent resume", "cairn agent jump", "cairn project resume"} {
 		if !slices.Contains(olds, want) {
 			t.Errorf("no old spelling %s (have %v)", want, olds)
 		}
 	}
-	for _, alias := range [][]string{{"kb", "ls"}, {"agents", "resume"}, {"agents", "jump"}, {"accounts", "ls"}} {
+	for _, alias := range [][]string{{"agents", "resume"}, {"agents", "jump"}, {"accounts", "ls"}} {
 		if c, _, err := root.Find(alias); err != nil || c == root {
 			t.Errorf("%v does not resolve: %v", alias, err)
 		}
@@ -141,17 +141,17 @@ func TestOldSpellingRunsWithOneNote(t *testing.T) {
 	if err != nil || old != out || oldErr != "note: \"cairn version\" is now \"cairn --version\" (the old spelling keeps working)\n" {
 		t.Fatalf("version: %q %q %v", old, oldErr, err)
 	}
-	now, nowErr, err := runSplit(t, "wip", "ls", "--all")
+	now, nowErr, err := runSplit(t, "agent", "ls")
 	if err != nil || nowErr != "" {
-		t.Fatalf("wip ls: %q %v", nowErr, err)
+		t.Fatalf("agent ls: %q %v", nowErr, err)
 	}
-	old, oldErr, err = runSplit(t, "wip", "list", "--all")
-	if err != nil || old != now || strings.Count(oldErr, "\n") != 1 || !strings.Contains(oldErr, `"cairn wip ls"`) {
-		t.Fatalf("wip list: %q %q %v", old, oldErr, err)
+	old, oldErr, err = runSplit(t, "agents", "ls")
+	if err != nil || old != now || strings.Count(oldErr, "\n") != 1 || !strings.Contains(oldErr, `"cairn agent ls"`) {
+		t.Fatalf("agents ls: %q %q %v", old, oldErr, err)
 	}
 	// Machine output stays clean.
-	if _, oldErr, err = runSplit(t, "wip", "list", "--all", "--json"); err != nil || oldErr != "" {
-		t.Fatalf("wip list --json: %q %v", oldErr, err)
+	if _, oldErr, err = runSplit(t, "agents", "ls", "--json"); err != nil || oldErr != "" {
+		t.Fatalf("agents ls --json: %q %v", oldErr, err)
 	}
 	// So do commands machines run (the login unit runs cairn up, hooks
 	// cairn event).

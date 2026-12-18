@@ -38,11 +38,9 @@ or `skip`, not an error).
 
 ## 2. First configuration
 
-cairn works with no config file at all. Two optional starts:
+cairn works with no config file at all. `cairn init` asks up to four questions and writes a
+commented `cairn.toml`. Or start from an example:
 
-- **Host values** (only if you will use the host module, step 8): `cairn system init --host` writes
-  `~/.config/cairn/cairn.toml` with the detected hibernation swap. It never overwrites an existing
-  file and applies nothing.
 - **Settings from an example profile** (`profiles/examples/` in the repository). Try the whole
   example in a throwaway config, then copy only its `cairn.toml`, without overwriting:
 
@@ -54,7 +52,7 @@ cairn works with no config file at all. Two optional starts:
   ```
 
   Do not copy the example's `projects/`: step 3 creates your projects from your live sessions,
-  and an example project would show up in `cairn sync --plan` and `cairn project ls`. If `init --host`
+  and an example project would show up in `cairn sync --plan` and `cairn project ls`. If `cairn init`
   already wrote a `cairn.toml`, `cp -n` keeps it: merge the example's lines by hand.
 
 **Check:** `cairn config validate` prints `configuration ok`; `cairn config explain` lists every
@@ -123,23 +121,15 @@ cairn web --url               # open this once; the token is kept across restart
 **Check:** `cairn web service status` shows it `active`; the page lists your projects.
 **Undo:** `cairn web service uninstall` (stops it and removes exactly its unit file; on macOS its launch agent, unloaded with `launchctl bootout`).
 
-## 5. AI tool settings: CLAUDE.md, AGENTS.md, MCP (no tool file written)
+## 5. AI tool settings: CLAUDE.md, AGENTS.md, MCP (read-only)
 
 ```
-cairn config init                    # empty hub in ~/.config/cairn/hub/
-cairn config adopt                   # what each tool has, with a verdict per item
-cairn config adopt --show claude:mcp.github     # one item, redacted
-cairn config adopt                   # on a terminal: accept item by item
-cairn config diff                    # must be empty for every adopted item
+cairn config ls                      # what each tool has: memory, skills, MCP, hooks
+cairn config memory <project>        # the memory files a project's conversations load
 ```
 
-`adopt` copies items into the hub and records their bytes as cairn's; it opens no tool file for
-writing. An MCP server that uses env references (`${VAR}`) is not adopted: declare it in
-`hub.toml` by hand (see the [config hub guide](config.md#secrets)). Only later, when you change
-the hub, does `cairn config apply` write (**live**: it shows the plan and asks first).
-
-**Check:** `cairn config status` shows adopted items `in-sync`; `cairn config diff` is empty.
-**Undo:** `cairn undo` (reverts the adopt event; the tool files were never changed).
+Both only read; cairn writes no tool file here. The web shows the same on its Harness page
+(see the [harness guide](config.md)).
 
 ## 6. Your AI conversations: agent import (records only)
 
@@ -175,9 +165,8 @@ while. Your old script stays on disk until you no longer want it.
 | Old (hand-made) | cairn | Line for `~/.tmux.conf` |
 |---|---|---|
 | Alt-p: fzf project switcher script | the picker: home in filter mode, type, `Enter` switches | `bind -n M-p display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui --pick --popup"` |
-| Alt-n: open the project's note | Knowledge screen; inside Neovim, `:Cairn note` opens the note anchored to the current file (see `docs/guide/nvim.md`) | `bind -n M-n display-popup -E -w 85% -h 85% -d "#{pane_current_path}" "cairn ui --screen knowledge"` |
+| Alt-n: open the project's note | the project's `note` in `$EDITOR` (see [workspace.md](workspace.md#the-projects-devlog-note)) | `bind -n M-n run-shell "cairn open '#{session_name}' --note"` |
 | Alt-u / Alt-c / Alt-i: a session per AI tool and project, a tab per conversation | a new conversation in a window of its own (`✻ <name>`) in this project's session; the tool starts at once and the client switches to it | `bind -n M-u run-shell -b -c "#{pane_current_path}" "cairn agent new claude --client '#{client_name}' >/dev/null"` (same with `codex` on M-c, `agy` on M-i: the tool is `agy` in cairn, not `antigravity`) |
-| Neovim `<leader>tu` / `<leader>tc` / `<leader>ti`: a new conversation from the editor | `:Cairn agent claude` (`codex`, `agy`) from Neovim's directory, same result as Alt-u | in your Neovim config: `vim.keymap.set("n", "<leader>tu", "<cmd>Cairn agent claude<cr>")` (see `docs/guide/nvim.md`) |
 | Alt-f: cross-tool session picker script | Tasks screen, Conversations tab (`/` filters, `R` resumes); or `cairn agent find` | `bind -n M-f display-popup -E -w 90% -h 85% "cairn ui --screen tasks"` |
 | Alt-q: usage report script | `cairn account usage --popup`: plan limits of every account of every tool, from a cache (instant), `r` refreshes | `bind-key -n M-q display-popup -E -w 84 -h 80% "cairn account usage --popup"` |
 | status-right usage script | who is waiting or working, beside the script (keep it) | `set -g status-right "#(cairn status --tmux)   #(ai_usage_report.py --tmux-right '#{session_name}') "` (your line with the badge prepended) |
@@ -187,45 +176,14 @@ while. Your old script stays on disk until you no longer want it.
 In the `|` row of Alt-q, write a plain `|` in your tmux.conf (it is escaped here for the table).
 `profiles/examples/tmux-heavy/tmux.conf.example` holds all these lines in one file.
 
-tmux-resurrect and tmux-continuum stay until step 9.
+tmux-resurrect and tmux-continuum stay until step 8.
 
 **Check:** press the key; `tmux list-keys -n | grep M-p` shows the new binding.
 **Undo:** delete the line (or `cp ~/.tmux.conf.before-cairn ~/.tmux.conf`), then
 `tmux source-file ~/.tmux.conf`; a key you unbound stays unbound until you restart tmux or
 re-add your old line.
 
-## 8. Host module, optional (live: system files through sudo)
-
-Sleep and hibernate settings, disk limits and cleanup, backups and WIP snapshots of uncommitted
-work, all as files cairn marks as its own. Opt-in: nothing happens until you apply. Settings
-and examples: `docs/guide/host.md`.
-
-```
-cairn host plan                      # every file it would write, user-level and needs-root
-cairn host apply                     # asks, then runs the root part through sudo once
-```
-
-`disk-clean`, `disk-watch`, `backup run` and `backup verify` print their plan first; add `--run`
-to act now (the timers pass it themselves):
-
-```
-cairn host disk-clean                # what the cache, container and trash cleanup would free
-cairn host disk-watch                # free space on each real filesystem
-cairn host backup init <name>        # after adding a [[host.backup.target]]: password and repository
-cairn host backup run                # what each target would back up
-cairn host backup verify             # the check and sample restore that would run
-cairn wip ls                       # WIP snapshots of the current repository
-cairn wip restore <id>               # a snapshot into a new branch
-```
-
-If you had a hand-made backup timer or cron job, keep it until `cairn doctor host` shows a
-successful backup and verification for the target that replaces it, then remove yours.
-
-**Check:** `cairn doctor host`.
-**Undo:** `cairn host uninstall` (removes everything it manages and restores what it replaced;
-`refs/wip/*`, backup repositories and mirrors stay).
-
-## 9. Retire tmux-resurrect and tmux-continuum, last (live: your tmux.conf and scripts)
+## 8. Retire tmux-resurrect and tmux-continuum, last (live: your tmux.conf and scripts)
 
 Only after one reboot restored everything through step 4. Two restore systems on one server
 fight each other. Back up first, outside anything you might delete later:
@@ -248,15 +206,13 @@ longer want them (they are in the backup).
 `tmux source-file ~/.tmux.conf`. Note that the full uninstall below removes
 `~/.local/share/cairn`: move `$B` elsewhere first if you still want it.
 
-## 10. Roll back or uninstall
+## 9. Roll back or uninstall
 
 In reverse order of what you did; each line is optional:
 
 ```
-# 9: the Undo of step 9 (restore tmux.conf and scripts from the backup)
-# 8: cairn host uninstall
+# 8: the Undo of step 8 (restore tmux.conf and scripts from the backup)
 # 7: cp ~/.tmux.conf.before-cairn ~/.tmux.conf && tmux source-file ~/.tmux.conf
-# 5: cairn config rm <item> for items cairn wrote; cairn config release <item> to keep the bytes
 # 4: cairn web service uninstall; cairn system tmux service uninstall
 # 3: cairn project import --release <id> for each project (sessions keep running)
 #    cairn system tmux hooks off   (the runtime hooks cairn sync set at index 77)
@@ -264,7 +220,7 @@ rm -r ~/.config/cairn ~/.local/state/cairn ~/.local/share/cairn ~/.cache/cairn
 rm ~/.local/bin/cairn
 ```
 
-Run the module commands before deleting the directories: they read what to remove from
+Run these commands before deleting the directories: they read what to remove from
 cairn's state. There is no single `cairn uninstall` command yet.
 
 **Check:** `tmux ls` matches `~/tmux-sessions.before-cairn` (minus sessions you closed
@@ -285,10 +241,8 @@ works as a hidden alias; run from a terminal it prints one line on stderr naming
 | `cairn capture <project> --write` | `cairn project import <project> --keep` |
 | `cairn agents …`, `agents jump`, `agents resume` | `cairn agent …`, `agent open` |
 | `cairn accounts …` | `cairn account …` |
-| `cairn knowledge …`, `cairn kb …` | `cairn note …` |
 | `cairn project resume` | `cairn project unarchive` |
-| `cairn wip list` | `cairn wip ls` |
-| `cairn event`, `nvim`, `tmux`, `init` | `cairn system event`, `system nvim`, `system tmux`, `system init` |
+| `cairn event`, `tmux` | `cairn system event`, `system tmux` |
 | `cairn version` | `cairn --version` |
 
 `cairn --help` shows only the daily set (open, ui, web, status, undo, doctor, agent, account);

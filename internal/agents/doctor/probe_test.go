@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
-	"github.com/mrqwer/cairn/v3/internal/agents/doctor"
-	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
-	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v4/internal/agents/doctor"
+	"github.com/mrqwer/cairn/v4/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v4/internal/execx"
 )
 
 const fullHelp = `Usage: fake [options] [command]

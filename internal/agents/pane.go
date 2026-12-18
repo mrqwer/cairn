@@ -13,11 +13,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/task"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
 )
 
 // PaneEnv is what the pane wrapper needs from its surroundings; every side
@@ -131,6 +131,10 @@ func CancelSwitch(s conv.Store, id string) bool {
 	// one of the pane and the CLI owns the request.
 	return os.Remove(s.Root.Path(switchPath(s, id))) == nil
 }
+
+// SwitchPending reports a switch (or restart) request of conversation id
+// that no pane took yet.
+func SwitchPending(s conv.Store, id string) bool { return s.Root.Exists(switchPath(s, id)) }
 
 func switchPath(s conv.Store, id string) string {
 	return s.Dir + "/switch/" + strings.TrimPrefix(startPath(s, id), s.Dir+"/start/")

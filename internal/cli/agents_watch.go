@@ -20,18 +20,17 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/agents/notify"
-	"github.com/mrqwer/cairn/v3/internal/config"
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/host"
-	"github.com/mrqwer/cairn/v3/internal/inventory"
-	"github.com/mrqwer/cairn/v3/internal/plan"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/notify"
+	"github.com/mrqwer/cairn/v4/internal/config"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/inventory"
+	"github.com/mrqwer/cairn/v4/internal/plan"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // Seams for tests: how notify-send (terminal-notifier or osascript on
@@ -300,7 +299,7 @@ func loadWatchSvc() (*svcState, error) {
 		return nil, err
 	}
 	return &svcState{
-		dirs: dirs, unitDir: host.UserUnitDir(dirs), invPath: invPath, inv: inv,
+		dirs: dirs, unitDir: workspace.UserUnitDir(dirs), invPath: invPath, inv: inv,
 		env: plan.Env{
 			Root: wsRoot, Runner: hostRunner, UserInv: inv, UserInvPath: invPath,
 			UserBackupDir: filepath.Join(dirs.State, "agents", "backup"),
@@ -357,7 +356,7 @@ func newAgentsWatchUninstallCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			p := host.UninstallPlan(nil, s.inv)
+			p := workspace.UninstallPlan(s.inv)
 			if len(p.Actions) == 0 {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "nothing to uninstall")
 				return nil

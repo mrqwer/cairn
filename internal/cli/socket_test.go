@@ -6,8 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/modules"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
 )
 
 // TestOutsideTmuxSocket: spec v3 §9.2. Outside tmux a fresh home's
@@ -16,9 +15,9 @@ import (
 // from v2 or with the host module keeps the default server.
 func TestOutsideTmuxSocket(t *testing.T) {
 	dir, fd := wsTestEnv(t)
-	oldSet, oldStamp, oldRule, oldSys := moduleSet, stampBaseline, outsideTmuxSocket, sysRoot
-	t.Cleanup(func() { moduleSet, stampBaseline, outsideTmuxSocket, sysRoot = oldSet, oldStamp, oldRule, oldSys })
-	moduleSet, stampBaseline, outsideTmuxSocket = detectModules, writeBaseline, firstRunSocket
+	oldStamp, oldRule, oldSys := stampBaseline, outsideTmuxSocket, sysRoot
+	t.Cleanup(func() { stampBaseline, outsideTmuxSocket, sysRoot = oldStamp, oldRule, oldSys })
+	stampBaseline, outsideTmuxSocket = writeBaseline, firstRunSocket
 	sysRoot = fsx.Root{Dir: t.TempDir()} // no system host state
 	addProject(t, "api", dir)            // the first command stamps the home fresh
 	sync := func() string {
@@ -29,7 +28,7 @@ func TestOutsideTmuxSocket(t *testing.T) {
 	if out := sync(); fd.socket != cairnSocket || !strings.Contains(out, "attach with: tmux -L cairn attach") {
 		t.Fatalf("fresh home outside tmux: socket %q\n%s", fd.socket, out)
 	}
-	stampFile := filepath.Join(dir, "state/cairn", modules.BaselineFile)
+	stampFile := filepath.Join(dir, "state/cairn", BaselineFile)
 	if b, _ := os.ReadFile(stampFile); !strings.Contains(string(b), `"socket":"cairn"`) {
 		t.Fatalf("the choice is not recorded: %s", b)
 	}
@@ -83,12 +82,12 @@ func TestOutsideTmuxSocketUsedHome(t *testing.T) {
 	for _, body := range []string{"", "{}", `{"fr`, "\x00garbage", `{"from":"fresh"}`} {
 		t.Run(body, func(t *testing.T) {
 			dir, fd := wsTestEnv(t)
-			oldSet, oldStamp, oldRule, oldSys := moduleSet, stampBaseline, outsideTmuxSocket, sysRoot
-			t.Cleanup(func() { moduleSet, stampBaseline, outsideTmuxSocket, sysRoot = oldSet, oldStamp, oldRule, oldSys })
-			moduleSet, stampBaseline, outsideTmuxSocket = detectModules, writeBaseline, firstRunSocket
+			oldStamp, oldRule, oldSys := stampBaseline, outsideTmuxSocket, sysRoot
+			t.Cleanup(func() { stampBaseline, outsideTmuxSocket, sysRoot = oldStamp, oldRule, oldSys })
+			stampBaseline, outsideTmuxSocket = writeBaseline, firstRunSocket
 			sysRoot = fsx.Root{Dir: t.TempDir()}
 			addProject(t, "api", dir)
-			stampFile := filepath.Join(dir, "state/cairn", modules.BaselineFile)
+			stampFile := filepath.Join(dir, "state/cairn", BaselineFile)
 			if err := os.WriteFile(stampFile, []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -115,23 +114,23 @@ func TestOutsideTmuxSocketUsedHome(t *testing.T) {
 	}
 	// Fresh on an otherwise empty home, beside a damaged stamp kept aside.
 	dir, _ := wsTestEnv(t)
-	oldSet, oldSys := moduleSet, sysRoot
-	t.Cleanup(func() { moduleSet, sysRoot = oldSet, oldSys })
-	moduleSet, sysRoot = detectModules, fsx.Root{Dir: t.TempDir()}
+	oldSys := sysRoot
+	t.Cleanup(func() { sysRoot = oldSys })
+	sysRoot = fsx.Root{Dir: t.TempDir()}
 	state := filepath.Join(dir, "state/cairn")
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(state, modules.BaselineFile), []byte(`{"from":"fresh"}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(state, BaselineFile), []byte(`{"from":"fresh"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if got := firstRunSocket(); got != cairnSocket {
 		t.Fatalf("an unused fresh home: %q, want cairn", got)
 	}
-	if err := os.WriteFile(filepath.Join(state, modules.BaselineFile), []byte(`{"from":"fresh"}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(state, BaselineFile), []byte(`{"from":"fresh"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(state, modules.BaselineFile+".damaged"), []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(state, BaselineFile+".damaged"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if got := firstRunSocket(); got != "" {
@@ -146,9 +145,9 @@ func TestOutsideTmuxSocketUnreadableProjects(t *testing.T) {
 		t.Skip("root reads any directory")
 	}
 	dir, _ := wsTestEnv(t)
-	oldSet, oldSys := moduleSet, sysRoot
-	t.Cleanup(func() { moduleSet, sysRoot = oldSet, oldSys })
-	moduleSet, sysRoot = detectModules, fsx.Root{Dir: t.TempDir()}
+	oldSys := sysRoot
+	t.Cleanup(func() { sysRoot = oldSys })
+	sysRoot = fsx.Root{Dir: t.TempDir()}
 	projects := filepath.Join(dir, "config/cairn/projects")
 	if err := os.MkdirAll(projects, 0o700); err != nil {
 		t.Fatal(err)
@@ -161,7 +160,7 @@ func TestOutsideTmuxSocketUnreadableProjects(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(projects, 0o700) })
 	writeBaseline()
-	b, _ := os.ReadFile(filepath.Join(dir, "state/cairn", modules.BaselineFile))
+	b, _ := os.ReadFile(filepath.Join(dir, "state/cairn", BaselineFile))
 	if !strings.Contains(string(b), `"socket":"default"`) {
 		t.Fatalf("stamp over an unreadable projects dir: %s", b)
 	}

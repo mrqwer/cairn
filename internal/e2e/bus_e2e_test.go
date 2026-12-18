@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/events"
+	"github.com/mrqwer/cairn/v4/internal/events"
 )
 
 // TestBusBumpedAtExit: the built binary announces what a command wrote on

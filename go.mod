@@ -1,4 +1,4 @@
-module github.com/mrqwer/cairn/v3
+module github.com/mrqwer/cairn/v4
 
 go 1.25.0
 

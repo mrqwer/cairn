@@ -1,104 +1,5 @@
 profile = ""
 
-[host.sleep]
-lid = "suspend-then-hibernate"
-lid_ac = "suspend-then-hibernate"
-critical_battery = "hibernate"
-idle_battery = "hibernate"
-hibernate_after = "15min"
-
-[host.sleep.hibernation_swap]
-path = ""
-
-[host.gpu.nvidia]
-manage = true
-temporary_file_path = "/var/tmp"
-
-[host.disk]
-tmp = []
-
-[host.disk.watch]
-warn = "85%"
-critical = "95%"
-interval = "15min"
-roots = []
-
-[host.disk.journal]
-system_max_use = "1G"
-system_keep_free = "5G"
-
-[host.disk.coredump]
-max_use = "2G"
-
-[host.disk.package_cache]
-manage = true
-keep = 2
-
-[host.disk.containers]
-# Off by default: container prunes touch shared state outside cairn.
-manage = false
-build_cache_age = "14d"
-prune_dangling = true
-prune_unused_images = false
-unused_image_age = "30d"
-
-[host.disk.trash]
-empty = false
-age = "30d"
-
-[[host.disk.cache]]
-name = "go-build"
-path = "~/.cache/go-build"
-max = "10G"
-
-[[host.disk.cache]]
-name = "pip"
-path = "~/.cache/pip"
-max = "2G"
-
-[[host.disk.cache]]
-name = "npm"
-path = "~/.npm/_cacache"
-max = "2G"
-
-[[host.disk.cache]]
-name = "yarn"
-path = "~/.cache/yarn"
-max = "2G"
-
-[[host.disk.cache]]
-name = "pnpm"
-path = "~/.local/share/pnpm/store"
-max = "5G"
-
-[[host.disk.cache]]
-name = "cargo"
-path = "~/.cargo/registry/cache"
-max = "2G"
-
-[host.backup]
-roots = []
-excludes = []
-git_ignore = true
-large_file = "1G"
-min_battery = 30
-target = []
-
-[host.backup.keep]
-hourly = 24
-daily = 7
-weekly = 4
-monthly = 12
-
-[host.wip]
-enable = true
-roots = []
-interval = "5min"
-max_file_size = "20MB"
-expire = "14d"
-size_cap = "500MB"
-max_repos = 50
-
 [tasks]
 default_isolation = "ask"
 branch_prefix = "task"
@@ -106,12 +7,6 @@ worktree_root = ""
 diff_viewer = "git diff"
 pr_tool = ""
 pr_remote = "origin"
-gate_banned = []
-
-[knowledge]
-root = ""
-ignore = []
-stale_lines = 10
 
 [agents]
 max_running = 4
@@ -130,10 +25,6 @@ max_per_minute = 6
 url = ""
 # One notification when a conversation's context use crosses 90 %.
 context = false
-
-[confighub]
-tools = []
-follow_roots = []
 
 [ui.web]
 port = 0

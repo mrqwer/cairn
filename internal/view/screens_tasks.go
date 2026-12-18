@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/task"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // TaskPill is the state of task t (spec §5.3, first match): a waiting
@@ -116,10 +116,6 @@ func finishAction(slug string) Action {
 		Preview: argThen([]string{"task", "finish"}, slug, "--dry-run", "--json"), NotUndoable: true, Yes: true}
 }
 
-func recordAction(slug string) Action {
-	return Action{ID: "task.record", Label: "Write record", Key: "", Argv: argThen([]string{"task", "record"}, slug, "--edit"), Mode: ModeHandoff, Web: ModeShow}
-}
-
 func archiveAction(convID string) Action {
 	return Action{ID: "agents.archive", Label: "Archive conversation", Key: "d", Argv: withArg([]string{"agent", "archive"}, convID), Mode: ModeRun, Web: ModeConfirm}
 }
@@ -167,7 +163,7 @@ func taskActions(d TasksData, t task.Task, st State, cs []conv.Conversation) []A
 	if live {
 		out = append(out, reviewAction(t.Slug), finishAction(t.Slug))
 	}
-	return append(out, recordAction(t.Slug))
+	return out
 }
 
 // checkout is "path (branch)" of t's checkout.

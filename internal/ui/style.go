@@ -49,7 +49,6 @@ func (s Style) Dim(t string) string    { return s.paint("2", t) }
 func (s Style) Green(t string) string  { return s.paint("32", t) }
 func (s Style) Yellow(t string) string { return s.paint("33", t) }
 func (s Style) Red(t string) string    { return s.paint("31", t) }
-func (s Style) Blue(t string) string   { return s.paint("34", t) }
 func (s Style) Cyan(t string) string   { return s.paint("36", t) }
 
 // Pad right-pads t with spaces to n display columns (see Width).
@@ -96,20 +95,6 @@ func Wrap(t string, n int) []string {
 		lines = append(lines, line)
 	}
 	return lines
-}
-
-// Bytes formats a size in binary units with one decimal ("6.0 GiB").
-func Bytes(n uint64) string {
-	const unit = 1024
-	if n < unit {
-		return strconv.FormatUint(n, 10) + " B"
-	}
-	div, exp := uint64(unit), 0
-	for m := n / unit; m >= unit; m /= unit {
-		div *= unit
-		exp++
-	}
-	return strconv.FormatFloat(float64(n)/float64(div), 'f', 1, 64) + " " + string("KMGTPE"[exp]) + "iB"
 }
 
 // Plural returns "1 thing" or "n things".

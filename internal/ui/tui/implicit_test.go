@@ -6,12 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/modules"
-	"github.com/mrqwer/cairn/v3/internal/ui/term"
-	"github.com/mrqwer/cairn/v3/internal/ui/tui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/ui/term"
+	"github.com/mrqwer/cairn/v4/internal/ui/tui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/viewtest"
 )
 
 // implicitFake is dataFake with two repositories of conversations that
@@ -31,7 +30,7 @@ func implicitFake() *viewtest.Fake {
 // conversations; a repo's only action is promote; a filter finds them.
 func TestHomeOtherRepos(t *testing.T) {
 	c := &clock{t: t0}
-	m := tui.New(implicitFake(), tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{}), Tools: []string{"claude"}})
+	m := tui.New(implicitFake(), tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{}), Tools: []string{"claude"}})
 	run(t, m, c, m.Init())
 	contains(t, frame(m, 120, 40), view.OtherReposRow(2))
 	lacks(t, frame(m, 120, 40), "side", "blog")
@@ -47,7 +46,7 @@ func TestHomeOtherRepos(t *testing.T) {
 	keys(t, m, c, key(term.KeyEnter))
 	contains(t, frame(m, 120, 40), "flaky test")
 	// The filter finds an implicit repo without opening the group.
-	m2 := tui.New(implicitFake(), tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{})})
+	m2 := tui.New(implicitFake(), tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{})})
 	run(t, m2, c, m2.Init())
 	keys(t, m2, c, typed("/blog")...)
 	contains(t, frame(m2, 120, 40), view.OtherReposRow(2), "blog")
@@ -60,7 +59,7 @@ func TestHomeImplicitOnly(t *testing.T) {
 	f := implicitFake()
 	f.WS = view.WorkspaceData{WS: &view.Workspace{}}
 	c := &clock{t: t0}
-	m := tui.New(f, tui.Options{Modules: modules.All(), Now: c.now, Runner: newFakeRunner(&recorder{})})
+	m := tui.New(f, tui.Options{Now: c.now, Runner: newFakeRunner(&recorder{})})
 	run(t, m, c, m.Init())
 	b := frame(m, 120, 40)
 	lacks(t, b, view.OtherRepos, view.HomeEmpty)
@@ -77,7 +76,7 @@ func TestHomeWithoutNotesModule(t *testing.T) {
 	f := implicitFake()
 	f.Cockpits, f.DailyNote = nil, view.Daily{}
 	c := &clock{t: t0}
-	m := tui.New(f, tui.Options{Modules: modules.Set{}, Now: c.now, Runner: newFakeRunner(&recorder{})})
+	m := tui.New(f, tui.Options{NoNotes: true, Now: c.now, Runner: newFakeRunner(&recorder{})})
 	run(t, m, c, m.Init())
 	run(t, m, c, m.Refresh(view.ScreenHome))
 	keys(t, m, c, key(term.KeyCtrlL))

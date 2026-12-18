@@ -14,18 +14,39 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 //go:embed defaults.toml
 var defaultsTOML []byte
 
 const (
-	systemFile  = "/etc/cairn/cairn.toml"
-	envPrefix   = "CAIRN_"
-	hostEnvPref = "CAIRN_HOST_"
+	systemFile = "/etc/cairn/cairn.toml"
+	envPrefix  = "CAIRN_"
 )
+
+// RemovedSections are the config tables of the modules removed in v4 (the
+// host module, the knowledge notes, the config hub, the module switches)
+// and RemovedKeys single keys removed with them. A file that still sets
+// them loads: the keys are ignored and listed in Config.Removed.
+var (
+	RemovedSections = []string{"host", "knowledge", "confighub", "modules"}
+	RemovedKeys     = []string{"tasks.gate_banned"}
+)
+
+// removedKey reports a key RemovedSections or RemovedKeys covers.
+func removedKey(k string) bool {
+	if slices.Contains(RemovedKeys, k) {
+		return true
+	}
+	for _, s := range RemovedSections {
+		if k == s || strings.HasPrefix(k, s+".") {
+			return true
+		}
+	}
+	return false
+}
 
 // defaults and knownKeys are derived once from the embedded defaults file,
 // which therefore doubles as the schema of valid keys and value types.
@@ -87,29 +108,12 @@ func EnvName(key string) string {
 	return envPrefix + strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
 }
 
-// CheckEnv rejects CAIRN_HOST_* variables that map to no known key. Load
-// takes a getenv func and cannot enumerate, so callers pass os.Environ().
-func CheckEnv(environ []string) error {
-	valid := map[string]struct{}{}
-	for k := range knownKeys {
-		valid[EnvName(k)] = struct{}{}
-	}
-	for _, kv := range environ {
-		name, _, _ := strings.Cut(kv, "=")
-		if !strings.HasPrefix(name, hostEnvPref) {
-			continue
-		}
-		if _, ok := valid[name]; !ok {
-			return fmt.Errorf("unknown config variable %s", name)
-		}
-	}
-	return nil
-}
-
 type loader struct {
 	flat map[string]any
 	prov Provenance
 	read func(string) ([]byte, error)
+	// removed collects the removed keys the files set.
+	removed []string
 }
 
 func (l *loader) set(key string, v any, o Origin) {
@@ -147,6 +151,12 @@ func (l *loader) applyFile(layer, file string) error {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
+		if removedKey(k) {
+			if !slices.Contains(l.removed, k) {
+				l.removed = append(l.removed, k)
+			}
+			continue
+		}
 		if _, ok := knownKeys[k]; !ok && !openKey(k) {
 			return fmt.Errorf("config: %s: unknown key %q", file, k)
 		}
@@ -159,11 +169,8 @@ func (l *loader) applyFile(layer, file string) error {
 }
 
 // openKey reports a key of a table whose keys are names chosen by the
-// user (agents.account.<tool>) or have no default (modules.<module>).
+// user (agents.account.<tool>).
 func openKey(k string) bool {
-	if name, ok := strings.CutPrefix(k, "modules."); ok {
-		return slices.Contains(ModuleNames, name)
-	}
 	rest, ok := strings.CutPrefix(k, "agents.account.")
 	return ok && rest != "" && !strings.Contains(rest, ".")
 }
@@ -266,6 +273,8 @@ func load(read func(string) ([]byte, error), dirs xdg.Dirs, getenv func(string) 
 	if err := dec.Decode(&cfg); err != nil {
 		return nil, nil, l.decodeError(err)
 	}
+	sort.Strings(l.removed)
+	cfg.Removed = l.removed
 	return &cfg, l.prov, nil
 }
 

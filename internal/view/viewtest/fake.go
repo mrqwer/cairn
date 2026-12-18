@@ -8,10 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/knowledge"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/agents/task"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // Fake is a view.Source returning its fields. Each method's error field,
@@ -24,6 +23,8 @@ type Fake struct {
 	Marked []string
 
 	WS          view.WorkspaceData
+	Boards      map[string]view.BoardView // Board per key (none: an empty board)
+	BoardErrs   map[string]error          // Board's error per key
 	WSErr       error
 	Files       map[string][]byte // project id → config file
 	TasksData   view.TasksData
@@ -48,25 +49,9 @@ type Fake struct {
 	ChangesOf   map[string]view.ChangesJSON // Changes per project
 	ChangesErr  error
 	ChangedErr  error
-	Root        string // knowledge root
-	RootErr     error
-	NoteList    []knowledge.Summary
-	NoteSkips   []knowledge.Skip
-	NotesErr    error
-	Stale       view.KnowledgeStatusJSON
-	StaleErr    error
-	Found       view.KnowledgeJSON
-	FindErr     error
-	NoteByRef   map[string]knowledge.Note
-	HubData     view.HubState
-	HubErr      error
-	Host        view.HostPlanJSON
-	HostErr     error
 	Hist        view.HistoryJSON
 	HistErr     error
 	Shown       map[string]view.HistoryShowJSON
-	Regrant     map[string][]string
-	RegrantErr  error
 	DoctorRes   []view.DoctorResult
 	DoctorErr   error
 	SettingList []view.SettingJSON
@@ -233,52 +218,6 @@ func (f *Fake) TranscriptStamp(ctx context.Context, id string) (string, error) {
 	return f.Stamps[id], nil
 }
 
-func (f *Fake) Notes(ctx context.Context, _ knowledge.Filter) ([]knowledge.Summary, []knowledge.Skip, error) {
-	if err := f.enter(ctx, "Notes"); err != nil {
-		return nil, nil, err
-	}
-	return f.NoteList, f.NoteSkips, f.NotesErr
-}
-
-func (f *Fake) Staleness(ctx context.Context, _ knowledge.Filter) (view.KnowledgeStatusJSON, error) {
-	if err := f.enter(ctx, "Staleness"); err != nil {
-		return view.KnowledgeStatusJSON{}, err
-	}
-	return f.Stale, f.StaleErr
-}
-
-func (f *Fake) FindNotes(ctx context.Context, _ string) (view.KnowledgeJSON, error) {
-	if err := f.enter(ctx, "FindNotes"); err != nil {
-		return view.KnowledgeJSON{}, err
-	}
-	return f.Found, f.FindErr
-}
-
-func (f *Fake) Note(ctx context.Context, ref string) (knowledge.Note, error) {
-	if err := f.enter(ctx, "Note"); err != nil {
-		return knowledge.Note{}, err
-	}
-	n, ok := f.NoteByRef[ref]
-	if !ok {
-		return knowledge.Note{}, knowledge.ErrNotFound
-	}
-	return n, nil
-}
-
-func (f *Fake) Hub(ctx context.Context, _ bool) (view.HubState, error) {
-	if err := f.enter(ctx, "Hub"); err != nil {
-		return view.HubState{}, err
-	}
-	return f.HubData, f.HubErr
-}
-
-func (f *Fake) HostPlan(ctx context.Context) (view.HostPlanJSON, error) {
-	if err := f.enter(ctx, "HostPlan"); err != nil {
-		return view.HostPlanJSON{}, err
-	}
-	return f.Host, f.HostErr
-}
-
 func (f *Fake) History(ctx context.Context, _ int) (view.HistoryJSON, error) {
 	if err := f.enter(ctx, "History"); err != nil {
 		return view.HistoryJSON{}, err
@@ -297,34 +236,11 @@ func (f *Fake) HistoryShow(ctx context.Context, id string) (view.HistoryShowJSON
 	return s, nil
 }
 
-func (f *Fake) Regrants(ctx context.Context, ids []string) (map[string][]string, error) {
-	if err := f.enter(ctx, "Regrants"); err != nil {
-		return nil, err
-	}
-	if f.RegrantErr != nil {
-		return nil, f.RegrantErr
-	}
-	out := map[string][]string{}
-	for _, id := range ids {
-		if r := f.Regrant[id]; len(r) > 0 {
-			out[id] = r
-		}
-	}
-	return out, nil
-}
-
 func (f *Fake) ChangedFiles(ctx context.Context, t task.Task) ([]string, error) {
 	if err := f.enter(ctx, "ChangedFiles"); err != nil {
 		return nil, err
 	}
 	return f.Changed[t.ID], f.ChangedErr
-}
-
-func (f *Fake) NotesRoot(ctx context.Context) (string, error) {
-	if err := f.enter(ctx, "NotesRoot"); err != nil {
-		return "", err
-	}
-	return f.Root, f.RootErr
 }
 
 func (f *Fake) Doctor(ctx context.Context, _ string) ([]view.DoctorResult, error) {
@@ -353,6 +269,20 @@ func (f *Fake) Cockpit(ctx context.Context, p workspace.Project) (view.Cockpit, 
 		return view.Cockpit{}, err
 	}
 	return f.Cockpits[p.ID], nil
+}
+
+func (f *Fake) Board(ctx context.Context, key string) (view.BoardView, error) {
+	if err := f.enter(ctx, "Board"); err != nil {
+		return view.BoardView{Key: key}, err
+	}
+	if err := f.BoardErrs[key]; err != nil {
+		return view.BoardView{Key: key}, err
+	}
+	b, ok := f.Boards[key]
+	if !ok {
+		b = view.BoardView{Key: key}
+	}
+	return b, nil
 }
 
 func (f *Fake) Daily(ctx context.Context) (view.Daily, error) {

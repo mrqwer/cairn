@@ -8,11 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/modules"
-	"github.com/mrqwer/cairn/v3/internal/ui/term"
-	"github.com/mrqwer/cairn/v3/internal/ui/tui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v4/internal/ui/term"
+	"github.com/mrqwer/cairn/v4/internal/ui/tui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/viewtest"
 )
 
 // The budgets of spec §9 on the reference data set, with 2× slack (the
@@ -37,10 +36,10 @@ func perfOnly(t *testing.T) {
 // Source, and the frame is drawn at 120×40.
 func firstFrame(t *testing.T, src view.Source, id view.ScreenID) time.Duration {
 	start := time.Now()
-	m := tui.New(src, tui.Options{Modules: modules.All(), Start: id, Color: true})
+	m := tui.New(src, tui.Options{Start: id, Color: true})
 	loads := m.Init().Loads
 	for _, req := range loads {
-		s, err := m.Fetch(context.Background(), req, func(view.Screen) {})
+		s, err := m.Fetch(context.Background(), req)
 		m.Loaded(req, s, err, time.Now())
 	}
 	b := term.NewBuffer(120, 40)

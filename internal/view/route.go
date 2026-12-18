@@ -4,10 +4,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/account"
-	"github.com/mrqwer/cairn/v3/internal/agents/usage"
-	"github.com/mrqwer/cairn/v3/internal/config"
-	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/agents/account"
+	"github.com/mrqwer/cairn/v4/internal/agents/usage"
+	"github.com/mrqwer/cairn/v4/internal/config"
+	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
 // RouteHint is the account routing suggests for a conversation whose own

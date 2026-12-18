@@ -1,8 +1,8 @@
  cairn › Settings · ● 1 waiting · ◐ 1 working · doctor needs attention                                            12:04 
- KEY                  VALUE    LAYER      FILE                                                                          
-▌knowledge.root       ~/notes  ● changed  /h/.config/cairn/cairn.toml  Where notes are written. Point it at an existin… 
- tasks.branch_prefix  task     ● default  embedded                                                                      
- tasks.worktree_root  ~/wt     ● default  embedded                     Where tasks that ask for a worktree get one.     
+ KEY                  VALUE  LAYER      FILE                                                                            
+▌tmux.socket          cairn  ● changed  /h/.config/cairn/cairn.toml                                                     
+ tasks.branch_prefix  task   ● default  embedded                                                                        
+ tasks.worktree_root  ~/wt   ● default  embedded                     Where tasks that ask for a worktree get one.       
                                                                                                                         
                                                                                                                         
                                                                                                                         

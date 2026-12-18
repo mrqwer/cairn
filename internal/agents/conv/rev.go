@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/rev"
+	"github.com/mrqwer/cairn/v4/internal/rev"
 )
 
 // editLock serialises the commands that change what a user sets on a

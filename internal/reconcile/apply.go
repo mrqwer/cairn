@@ -7,10 +7,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/events"
-	"github.com/mrqwer/cairn/v3/internal/tmux"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
-	"github.com/mrqwer/cairn/v3/internal/workspace/layout"
+	"github.com/mrqwer/cairn/v4/internal/events"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/workspace/layout"
 )
 
 // Driver is the part of tmux.Client the reconciler uses.

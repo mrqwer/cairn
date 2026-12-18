@@ -18,8 +18,8 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"golang.org/x/sys/unix"
 
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
 )
 
 // IncludeFile lists, one per line, the files a new worktree gets copied
@@ -539,17 +539,6 @@ func SetupCommand(data []byte) ([]string, error) {
 	}
 	return argv, nil
 }
-
-// Setup runs the setup command of repoFile (a repo's RepoFile) in the
-// file's directory. Like direnv (R8), the file is ignored until trusted:
-// the command is passed to approve, and runs only when approve says yes;
-// that approval is remembered for project under the file's content hash,
-// so any change of the file asks again. Without approval (approve nil or
-// false) it returns ErrSetupNotApproved and runs nothing. No file or no
-// setup key is nothing to do. A failed command is an error with the end
-// of its output.
-// SetupHash is the approval key of a repo file: the sha256 of its bytes.
-func SetupHash(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
 
 func Setup(ctx context.Context, run execx.Runner, trust TrustStore, project, repoFile string, approve func(cmd []string, hash string) bool) error {
 	data, err := os.ReadFile(repoFile)

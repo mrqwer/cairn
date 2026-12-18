@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/index"
+	"github.com/mrqwer/cairn/v4/internal/agents/index"
 )
 
 func history(t *testing.T, parser string) index.HistoryReader {

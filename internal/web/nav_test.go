@@ -48,7 +48,7 @@ func TestScreenJumpsUnique(t *testing.T) {
 	for _, m := range regexp.MustCompile(`\b([a-z]): \(\) =>`).FindAllStringSubmatch(builtin[1], -1) {
 		taken[m[1]] = "keys.js"
 	}
-	if len(taken) != 7 { // g c went to the Harness screen (spec §3.3); g i is Needs you
+	if len(taken) != 5 { // g, d, i, t, s; g c went to the Harness screen (spec §3.3); g i is Needs you
 		t.Fatalf("built-in jumps: %v", taken)
 	}
 	core := map[string]bool{"js/home.js": false, "js/conversations.js": false, "js/accounts.js": false, "js/history.js": false}

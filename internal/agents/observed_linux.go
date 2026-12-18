@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
 )
 
 // ProcDir is where ScanProcs reads processes (a test points it at a

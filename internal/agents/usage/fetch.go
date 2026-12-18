@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/keychain"
-	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/keychain"
+	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
 // Target is one account to ask: its tool's limit source and where the

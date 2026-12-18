@@ -22,9 +22,6 @@ func Open(c Conversation) bool { return slices.Contains(c.Tags, MarkOpen) }
 // Important reports the important marker.
 func Important(c Conversation) bool { return slices.Contains(c.Tags, MarkImportant) }
 
-// Marked reports either marker.
-func Marked(c Conversation) bool { return Open(c) || Important(c) }
-
 // MarkGlyph is the marker column of c: ◆ important, ◇ open, both when
 // both, "" when neither.
 func MarkGlyph(c Conversation) string {

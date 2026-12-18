@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
 var kindLabels = map[Kind]string{
@@ -15,7 +15,6 @@ var kindLabels = map[Kind]string{
 	MakeDir:     "folder",
 	EnableUnit:  "enable",
 	DisableUnit: "disable",
-	SetGSetting: "setting",
 	RunCommand:  "run",
 }
 
@@ -41,8 +40,6 @@ func styledTarget(a Action, home string) string {
 	switch a.Kind {
 	case EnableUnit, DisableUnit:
 		return a.Unit
-	case SetGSetting:
-		return a.Key + " = " + a.Value
 	case RunCommand:
 		return strings.Join(a.Cmd, " ")
 	}

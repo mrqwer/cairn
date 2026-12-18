@@ -12,12 +12,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/history"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/history"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 func newProjectCmd() *cobra.Command {
@@ -25,7 +25,7 @@ func newProjectCmd() *cobra.Command {
 	cmd.AddCommand(newProjectAddCmd(), newProjectLsCmd(), newProjectWhichCmd(), newProjectEditCmd(),
 		newProjectStatusCmd("archive", workspace.StatusArchived, "Archive a project (cairn stops managing it; tmux is not touched)"),
 		newProjectStatusCmd("unarchive", workspace.StatusActive, "Make an archived or paused project active again"),
-		newProjectRmCmd(), newProjectImportCmd(), newProjectRenameCmd(), newProjectWindowCmd(), newProjectDirCmd(),
+		newProjectRmCmd(), newProjectStopCmd(), newProjectImportCmd(), newProjectRenameCmd(), newProjectWindowCmd(), newProjectDirCmd(),
 		oldSpelling(newProjectStatusCmd("resume", workspace.StatusActive, "Make an archived or paused project active again"), "resume", "unarchive"))
 	return cmd
 }
@@ -395,13 +395,25 @@ func newProjectStatusCmd(use, status, short string) *cobra.Command {
 // refuseRunning stops archive --kill while a conversation of project id
 // runs.
 func refuseRunning(id string) error {
-	e, err := loadAgents()
+	running, err := runningConvs(id)
 	if err != nil {
 		return err
 	}
+	if len(running) > 0 {
+		return fmt.Errorf("project %s has running conversations (%s); closing its session stops them: re-run with --yes", id, strings.Join(running, ", "))
+	}
+	return nil
+}
+
+// runningConvs are the titles of project id's conversations that run.
+func runningConvs(id string) ([]string, error) {
+	e, err := loadAgents()
+	if err != nil {
+		return nil, err
+	}
 	cs, err := e.store.List(conv.Filter{Project: id})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var running []string
 	for _, c := range cs {
@@ -409,10 +421,7 @@ func refuseRunning(id string) error {
 			running = append(running, convTitle(c))
 		}
 	}
-	if len(running) > 0 {
-		return fmt.Errorf("project %s has running conversations (%s); closing its session stops them: re-run with --yes", id, strings.Join(running, ", "))
-	}
-	return nil
+	return running, nil
 }
 
 // killProjectSession closes the live tmux session of project id, if any.

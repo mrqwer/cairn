@@ -10,24 +10,24 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/agents/index"
-	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/capture"
-	"github.com/mrqwer/cairn/v3/internal/config"
-	"github.com/mrqwer/cairn/v3/internal/confighub"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/history"
-	"github.com/mrqwer/cairn/v3/internal/knowledge"
-	"github.com/mrqwer/cairn/v3/internal/reconcile"
-	"github.com/mrqwer/cairn/v3/internal/tmux"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/index"
+	"github.com/mrqwer/cairn/v4/internal/agents/task"
+	"github.com/mrqwer/cairn/v4/internal/capture"
+	"github.com/mrqwer/cairn/v4/internal/config"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/history"
+	"github.com/mrqwer/cairn/v4/internal/reconcile"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // Source is every read a screen makes. The real one (NewSource) is thin
 // over the loaders the CLI's --json uses; tests use fakes (viewtest).
 type Source interface {
+	// Board is a project's board (board.go) by its key.
+	Board(ctx context.Context, key string) (BoardView, error)
 	Workspace(ctx context.Context) (WorkspaceData, error)
 	// ProjectFile is the path and content of project id's config file.
 	ProjectFile(ctx context.Context, id string) (string, []byte, error)
@@ -68,20 +68,8 @@ type Source interface {
 	// ChangedFiles are the files task t changed (task finish --dry-run's
 	// changed_files), read with git that takes no optional lock.
 	ChangedFiles(ctx context.Context, t task.Task) ([]string, error)
-	Notes(ctx context.Context, f knowledge.Filter) ([]knowledge.Summary, []knowledge.Skip, error)
-	Staleness(ctx context.Context, f knowledge.Filter) (KnowledgeStatusJSON, error)
-	FindNotes(ctx context.Context, words string) (KnowledgeJSON, error)
-	Note(ctx context.Context, ref string) (knowledge.Note, error)
-	// NotesRoot is the knowledge root as configured (or the default).
-	NotesRoot(ctx context.Context) (string, error)
-	Hub(ctx context.Context, withDiff bool) (HubState, error)
-	HostPlan(ctx context.Context) (HostPlanJSON, error)
 	History(ctx context.Context, limit int) (HistoryJSON, error)
 	HistoryShow(ctx context.Context, id string) (HistoryShowJSON, error)
-	// Regrants are, per event of ids, the items whose approval undoing it
-	// gives back (events that give none, or are not recorded, are left
-	// out). One call reads the history once.
-	Regrants(ctx context.Context, ids []string) (map[string][]string, error)
 	// Doctor runs the probes of scope: only when asked (Params.Fetch).
 	Doctor(ctx context.Context, scope string) ([]DoctorResult, error)
 	Settings(ctx context.Context) ([]SettingJSON, error)
@@ -394,92 +382,6 @@ func (s realSource) config() (*config.Config, error) {
 	return cfg, err
 }
 
-func (s realSource) knowledge() (*Knowledge, error) {
-	cfg, err := s.config()
-	if err != nil {
-		return nil, err
-	}
-	return LoadKnowledge(s.e, cfg)
-}
-
-func (s realSource) Notes(ctx context.Context, f knowledge.Filter) ([]knowledge.Summary, []knowledge.Skip, error) {
-	k, err := s.knowledge()
-	if err != nil {
-		return nil, nil, err
-	}
-	hits, rep, err := k.Store.Search(ctx, knowledge.Query{Filter: f})
-	if err != nil {
-		return nil, nil, err
-	}
-	out := make([]knowledge.Summary, len(hits))
-	for i, h := range hits {
-		out[i] = h.Summary
-	}
-	return out, knowledge.RedactedSkips(rep.Skipped), nil
-}
-
-func (s realSource) Staleness(ctx context.Context, f knowledge.Filter) (KnowledgeStatusJSON, error) {
-	k, err := s.knowledge()
-	if err != nil {
-		return KnowledgeStatusJSON{}, err
-	}
-	sums, rep, err := k.Store.StatusReport(ctx, f)
-	if err != nil {
-		return KnowledgeStatusJSON{}, err
-	}
-	return KnowledgeStatusJSONOf(sums, rep.Skipped), nil
-}
-
-func (s realSource) FindNotes(ctx context.Context, words string) (KnowledgeJSON, error) {
-	k, err := s.knowledge()
-	if err != nil {
-		return KnowledgeJSON{}, err
-	}
-	hits, rep, err := k.Store.Search(ctx, knowledge.Query{Words: words})
-	if err != nil {
-		return KnowledgeJSON{}, err
-	}
-	return KnowledgeJSONOf(hits, rep.Skipped), nil
-}
-
-func (s realSource) NotesRoot(_ context.Context) (string, error) {
-	k, err := s.knowledge()
-	if err != nil {
-		return "", err
-	}
-	return k.Store.Root.Path, nil
-}
-
-// Note is the note with its body redacted, as knowledge show --json.
-func (s realSource) Note(ctx context.Context, ref string) (knowledge.Note, error) {
-	k, err := s.knowledge()
-	if err != nil {
-		return knowledge.Note{}, err
-	}
-	return k.Store.Get(ctx, ref)
-}
-
-// Hub is config status (user items), its diffs redacted as config diff
-// --json.
-func (s realSource) Hub(ctx context.Context, withDiff bool) (HubState, error) {
-	cfg, err := s.config()
-	if err != nil {
-		return HubState{}, err
-	}
-	h, err := LoadHub(s.e, cfg)
-	if err != nil {
-		return HubState{}, err
-	}
-	return HubStatusOf(ctx, h, "", withDiff)
-}
-
-func (s realSource) HostPlan(ctx context.Context) (HostPlanJSON, error) {
-	if s.e.HostPlan == nil {
-		return HostPlanJSON{}, errors.New("host plan is not available")
-	}
-	return s.e.HostPlan(ctx)
-}
-
 // history is the history store for reading (no lock, no undo roots).
 func (s realSource) history() history.Store {
 	return history.Store{Root: s.e.Root, Path: filepath.Join(s.e.Dirs.State, "history.jsonl")}
@@ -504,30 +406,6 @@ func (s realSource) HistoryShow(_ context.Context, id string) (HistoryShowJSON, 
 		return HistoryShowJSON{}, err
 	}
 	return HistoryShowOf(e, history.UndoneIDs(all)[e.ID], LatestUndoable(all) == e.ID), nil
-}
-
-func (s realSource) Regrants(_ context.Context, ids []string) (map[string][]string, error) {
-	out := map[string][]string{}
-	if len(ids) == 0 {
-		return out, nil
-	}
-	all, err := s.history().List(0)
-	if err != nil {
-		return nil, err
-	}
-	want := map[string]bool{}
-	for _, id := range ids {
-		want[id] = true
-	}
-	for _, e := range all {
-		if !want[e.ID] {
-			continue
-		}
-		if keys := confighub.RegrantedByUndo(e); len(keys) > 0 {
-			out[e.ID] = SafeAll(keys)
-		}
-	}
-	return out, nil
 }
 
 func (s realSource) Doctor(ctx context.Context, scope string) ([]DoctorResult, error) {

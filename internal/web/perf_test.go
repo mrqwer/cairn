@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/viewtest"
 )
 
 // The budgets of spec §9 on the reference data set, with 2× slack (the
@@ -91,8 +91,7 @@ func TestPerfPageServerTime(t *testing.T) {
 	fx := viewtest.NewFixture(t, viewtest.Reference)
 	l := start(t, Options{}, fx.Source())
 	pages := []string{"/workspaces", "/workspaces/project-07", "/tasks", "/tasks/" + fx.TaskIDs[0], "/tasks?tab=Conversations",
-		"/knowledge", "/knowledge/" + fx.NoteRefs[7] + ".md", "/knowledge?more=1", "/config", "/config/mcp.corpus", "/config/skill.s100",
-		"/host?fetch=1", "/history", "/history/000001", "/settings", "/workspaces?frag=main", "/tasks?frag=main"}
+		"/history", "/history/000001", "/settings", "/workspaces?frag=main", "/tasks?frag=main"}
 	for _, p := range pages {
 		if resp, body := l.get(t, p); resp.StatusCode != http.StatusOK {
 			t.Fatalf("%s: %d\n%s", p, resp.StatusCode, body)

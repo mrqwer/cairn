@@ -13,9 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/modules"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/run"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/run"
 )
 
 // Options are how the UI opens: on Start (empty: the home view), the Workspaces detail of Project, in colour or not, with
@@ -47,9 +46,9 @@ type Options struct {
 	// Edit opens path in the user's editor with the terminal handed over
 	// (N: the DevLog note); nil is the $VISUAL / $EDITOR of the process.
 	Edit func(path string, tty *os.File) error
-	// Modules are the optional modules: the palette leaves out the
-	// entries of those that are off. nil shows every module.
-	Modules modules.Set
+	// NoNotes leaves out the DevLog notes (no project names a note and
+	// there is no DevLog registry).
+	NoNotes bool
 	// Import, when set, runs once in the background from the start: the
 	// auto-import of transcripts not yet recorded (spec v3 §9.2). It calls
 	// progress after each batch it recorded; the strip shows it and home
@@ -59,14 +58,9 @@ type Options struct {
 
 // LoadReq is one screen load the event loop runs: view.Load of Screen
 // with Params (see Fetch).
-//
-// ListOnly is a poll's reload of Knowledge: the notes list without the
-// staleness check, which runs only on entry and r; Loaded keeps the check
-// pills of the last check.
 type LoadReq struct {
-	Screen   view.ScreenID
-	Params   view.Params
-	ListOnly bool
+	Screen view.ScreenID
+	Params view.Params
 }
 
 // Effect is what a key asks of the event loop: quit, run loads, or run an
@@ -124,9 +118,8 @@ type pane struct {
 	filter  string
 	detail  bool
 	dtop    int
-	tabs    []string  // the screen's tabs as last loaded
-	toml    bool      // a project detail shows its TOML, not its layout
-	staleAt time.Time // Knowledge: pills kept from the check at this time (zero: fresh)
+	tabs    []string // the screen's tabs as last loaded
+	toml    bool     // a project detail shows its TOML, not its layout
 }
 
 // inputMode is what keys go to: the screen, the filter line or help.
@@ -227,10 +220,9 @@ func allScreens() []view.ScreenID {
 }
 
 // fetchOnEntry reports the screens whose on-demand load runs on entry:
-// Doctor (the probes), Host (its plan and checks), spec §5.6, and the
-// home's extras (git, DevLog).
+// Doctor (the probes), spec §5.6, and the home's extras (git, DevLog).
 func fetchOnEntry(id view.ScreenID) bool {
-	return id == view.ScreenDoctor || id == view.ScreenHost || id == view.ScreenHome
+	return id == view.ScreenDoctor || id == view.ScreenHome
 }
 
 // onDemand reports whether r on screen id (tab) runs an on-demand load.
@@ -278,11 +270,7 @@ func (m *Model) Refresh(id view.ScreenID) Effect {
 	if !ok || p.pending || p.p.Fetch || (p.s == nil && p.since.IsZero()) {
 		return Effect{}
 	}
-	eff := m.reload(id)
-	if id == view.ScreenKnowledge && p.s != nil {
-		eff.Loads[0].ListOnly = true
-	}
-	return eff
+	return m.reload(id)
 }
 
 // reload asks for screen id with its current params.
@@ -353,16 +341,11 @@ func (m *Model) Loaded(req LoadReq, s view.Screen, err error, at time.Time) {
 		s = view.Screen{ID: req.Screen, Title: req.Screen.Title(),
 			Problems: []view.Problem{{Msg: msg, Crit: true}}}
 	}
-	if p.s != nil && failedLoad(s) && p.dataP.Tab == req.Params.Tab && p.dataP.Query == req.Params.Query {
+	if p.s != nil && failedLoad(s) && p.dataP.Tab == req.Params.Tab {
 		old := *p.s
 		old.Problems = s.Problems
 		p.s, p.asOf = &old, true
 		return
-	}
-	if req.ListOnly {
-		s = m.keepStale(p, s)
-	} else if req.Screen == view.ScreenKnowledge {
-		p.staleAt = time.Time{}
 	}
 	if s.Home != nil && req.Params.Fetch {
 		m.extrasAt = at
@@ -413,29 +396,4 @@ func failedLoad(s view.Screen) bool {
 		}
 	}
 	return false
-}
-
-// keepStale is s, a list-only Knowledge load, with the check pills, keys
-// and count of the last check (the previous data's rows, by note); the
-// pane remembers when that check ran.
-func (m *Model) keepStale(p *pane, s view.Screen) view.Screen {
-	if p.s == nil {
-		return s
-	}
-	if p.staleAt.IsZero() {
-		p.staleAt = p.at
-	}
-	prev := map[string]view.Row{}
-	for _, r := range p.s.Rows {
-		prev[r.ID] = r
-	}
-	rows := make([]view.Row, len(s.Rows))
-	for i, r := range s.Rows {
-		if old, ok := prev[r.ID]; ok {
-			r.Pills, r.Actions = old.Pills, old.Actions
-		}
-		rows[i] = r
-	}
-	s.Rows, s.StaleCount = rows, p.s.StaleCount
-	return s
 }

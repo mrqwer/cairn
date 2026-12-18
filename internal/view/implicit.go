@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/agents/index"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/index"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // Implicit projects (spec v3 §3.1): a conversation of no declared project
@@ -125,7 +125,7 @@ func implicitProjects(convs map[string][]HomeConv, roots map[string]string, home
 	}
 	names := implicitNames(keys, home, taken)
 	for _, root := range keys {
-		ps = append(ps, HomeProject{ID: ui.SafeLine(names[root]), Root: ui.SafeLine(root), Implicit: true, Convs: sortConvs(by[root])})
+		ps = append(ps, HomeProject{ID: ui.SafeLine(names[root]), Root: ui.SafeLine(root), rawRoot: root, Implicit: true, Convs: sortConvs(by[root])})
 	}
 	slices.SortFunc(ps, func(a, b HomeProject) int {
 		if c := newest(b).Compare(newest(a)); c != 0 {

@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/index"
-	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/agents/index"
+	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
 // KeyAllow is every tmux key name the phone's key row (and cairn agent

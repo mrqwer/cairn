@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/index"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/run"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/agents/index"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/run"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // Web actions (spec §6, §8.4). A page never sends an argv: it names an
@@ -42,6 +42,28 @@ type ActionSpec struct {
 	Params      []ParamSpec
 	NotUndoable func(preview []byte) bool
 	Refuse      func(preview []byte) string
+	// ConfirmParam is the parameter a not-undoable run has typed back
+	// ("" = task, the task slug); Force adds --force to such a run (a
+	// project stop whose preview names unsaved work or this server's own
+	// session).
+	ConfirmParam string
+	Force        bool
+}
+
+// confirmParam is the parameter spec's not-undoable run has typed.
+func (spec ActionSpec) confirmParam() string {
+	if spec.ConfirmParam == "" {
+		return "task"
+	}
+	return spec.ConfirmParam
+}
+
+// confirmLabel labels the field it is typed in.
+func (spec ActionSpec) confirmLabel() string {
+	if spec.confirmParam() == "project" {
+		return view.WebConfirmProject
+	}
+	return view.WebConfirmSlug
 }
 
 // Choices of the parameters that pick a flag: the flag without its "--".
@@ -59,8 +81,8 @@ func flagWords(flags []string) []string {
 }
 
 // Allowlist is every action cairn web runs: exactly those whose Web mode
-// is confirm (spec §5). There is no trust, adopt, prune, force, sudo or
-// restore. A new task's tool choices are the server's (Deps.Tools).
+// is confirm (spec §5). There is no trust, adopt, prune, sudo or restore,
+// and --force only on a project stop with the project id typed. A new task's tool choices are the server's (Deps.Tools).
 var Allowlist = map[string]ActionSpec{
 	"ws.up":    {ID: "ws.up"},
 	"ws.apply": {ID: "ws.apply", Params: []ParamSpec{{Name: "project", Kind: ParamProject}, revParam}},
@@ -73,11 +95,7 @@ var Allowlist = map[string]ActionSpec{
 		{Name: "mode", Kind: ParamChoice, Choices: finishChoices}}, NotUndoable: finishNotUndoable, Refuse: finishRefuse},
 	"agents.archive": {ID: "agents.archive", Params: []ParamSpec{{Name: "conv", Kind: ParamConv, Optional: true},
 		{Name: "convs", Kind: ParamConvs, Optional: true}, revParam}},
-	"knowledge.confirm": {ID: "knowledge.confirm", Params: []ParamSpec{{Name: "note", Kind: ParamNote}}},
-	"knowledge.archive": {ID: "knowledge.archive", Params: []ParamSpec{{Name: "note", Kind: ParamNote}}},
-	"config.apply":      {ID: "config.apply", Params: []ParamSpec{{Name: "item", Kind: ParamItem, Optional: true}}},
-	"config.untrust":    {ID: "config.untrust", Params: []ParamSpec{{Name: "item", Kind: ParamItem}}},
-	"history.undo":      {ID: "history.undo", Params: []ParamSpec{{Name: "event", Kind: ParamEvent}}},
+	"history.undo": {ID: "history.undo", Params: []ParamSpec{{Name: "event", Kind: ParamEvent}}},
 	// The home and triage actions (the terminal UI's keys).
 	view.ActionRename:    {ID: view.ActionRename, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}, {Name: "name", Kind: ParamTitle}, revParam}},
 	view.ActionMove:      {ID: view.ActionMove, Params: []ParamSpec{convsParam, {Name: "project", Kind: ParamProject, None: true}, revParam}},
@@ -98,9 +116,31 @@ var Allowlist = map[string]ActionSpec{
 	view.ActionNote:   {ID: view.ActionNote, Params: []ParamSpec{{Name: "project", Kind: ParamProject}}},
 	view.ActionClean:  {ID: view.ActionClean, Params: []ParamSpec{{Name: "project", Kind: ParamProject, None: true, Optional: true}}},
 	view.ActionDoctor: {ID: view.ActionDoctor},
+	// The project board (cairn todo).
+	view.ActionTodoAdd:    {ID: view.ActionTodoAdd, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, {Name: "title", Kind: ParamTitle}}},
+	view.ActionTodoEdit:   {ID: view.ActionTodoEdit, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, todoParam, {Name: "title", Kind: ParamTitle}}},
+	view.ActionTodoStart:  {ID: view.ActionTodoStart, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, todoParam}},
+	view.ActionTodoDone:   {ID: view.ActionTodoDone, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, todoParam}},
+	view.ActionTodoReopen: {ID: view.ActionTodoReopen, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, todoParam}},
+	view.ActionTodoRm:     {ID: view.ActionTodoRm, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, todoParam}},
+	// The control surface (spec v4): a conversation's restart and delete,
+	// a project's windows, session, name and archive.
+	view.ActionRestart: {ID: view.ActionRestart, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}}},
+	view.ActionRm:      {ID: view.ActionRm, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}, revParam}},
+	view.ActionPurge:   {ID: view.ActionPurge, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}}},
+	view.ActionStop: {ID: view.ActionStop, Params: []ParamSpec{{Name: "project", Kind: ParamProject}},
+		NotUndoable: view.StopRisky, ConfirmParam: "project", Force: true},
+	view.ActionWindowAdd:      {ID: view.ActionWindowAdd, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, {Name: "name", Kind: ParamSlug}}},
+	view.ActionWindowRm:       {ID: view.ActionWindowRm, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, {Name: "window", Kind: ParamSlug}}},
+	view.ActionWindowRename:   {ID: view.ActionWindowRename, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, {Name: "window", Kind: ParamSlug}, {Name: "name", Kind: ParamSlug}}},
+	view.ActionProjectRename:  {ID: view.ActionProjectRename, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, {Name: "name", Kind: ParamSlug}}},
+	view.ActionProjectArchive: {ID: view.ActionProjectArchive, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, revParam}},
 	view.ActionHooksInstall: {ID: view.ActionHooksInstall, Params: []ParamSpec{{Name: "tool", Kind: ParamChoice, Choices: []string{"claude", "codex"}},
 		{Name: "account", Kind: ParamSlug, Optional: true}}},
 }
+
+// todoParam is a board task's id (the command checks that it exists).
+var todoParam = ParamSpec{Name: "id", Kind: ParamSlug}
 
 // convsParam is the conversations a bulk action acts on.
 var convsParam = ParamSpec{Name: "convs", Kind: ParamConvs}
@@ -215,7 +255,7 @@ type previewed struct {
 	failed bool     // the preview did not exit 0 (out says why)
 	digest string   // sha256 hex of out
 	refuse string   // why it does not run from the web ("" = it runs)
-	undo   bool     // not undoable: the task slug must be typed
+	undo   bool     // not undoable: the task slug (or project id) must be typed
 }
 
 // preview builds action spec from p and runs its preview. The digest is
@@ -253,6 +293,9 @@ func (s *Server) preview(ctx context.Context, spec ActionSpec, p map[string]stri
 			pr.refuse = spec.Refuse(out)
 		}
 		pr.undo = spec.NotUndoable != nil && spec.NotUndoable(out)
+		if pr.undo && spec.Force && pr.refuse == "" {
+			pr.argv = append(slices.Clone(pr.argv), "--force")
+		}
 	}
 	sum := sha256.Sum256(pr.out)
 	pr.digest = hex.EncodeToString(sum[:])
@@ -320,7 +363,7 @@ func (s *Server) actionPage(w http.ResponseWriter, r *http.Request) {
 			pv.Hidden = append(pv.Hidden, hiddenField{k, p[k]})
 		}
 		if pr.undo {
-			pv.Confirm = view.WebConfirmSlug
+			pv.Confirm = spec.confirmLabel()
 		}
 	}
 	s.writeAction(w, r, http.StatusOK, pv)
@@ -409,7 +452,7 @@ func (s *Server) startAction(ctx context.Context, spec ActionSpec, post url.Valu
 		return nil, &actionErr{http.StatusConflict, line(pr.refuse)}
 	case pr.digest != digest[0]:
 		return nil, &actionErr{http.StatusConflict, view.WebPlanChanged}
-	case pr.undo && (len(confirm) != 1 || confirm[0] != p["task"]):
+	case pr.undo && (len(confirm) != 1 || confirm[0] != p[spec.confirmParam()]):
 		return nil, &actionErr{http.StatusBadRequest, view.WebConfirmWrong}
 	}
 	// Once: a second confirmation of the same preview (a replay, a double
@@ -524,12 +567,10 @@ func backOf(id string, p map[string]string) string {
 	switch {
 	case id == "ws.apply" || id == "ws.keep":
 		return screenPath(view.ScreenWorkspaces, p["project"], nil)
+	case strings.HasPrefix(id, "project."):
+		return screenPath(view.ScreenWorkspaces, p["project"], nil)
 	case strings.HasPrefix(id, "ws."):
 		return screenPath(view.ScreenWorkspaces, "", nil)
-	case strings.HasPrefix(id, "knowledge."):
-		return screenPath(view.ScreenKnowledge, p["note"], nil)
-	case strings.HasPrefix(id, "config."):
-		return screenPath(view.ScreenConfig, p["item"], nil)
 	case strings.HasPrefix(id, "history."):
 		return screenPath(view.ScreenHistory, p["event"], nil)
 	}
@@ -562,8 +603,7 @@ func previewOf(spec ActionSpec, pr previewed, p map[string]string) previewView {
 func pLine(s string) string { return index.Redact(ui.SafeLine(s)) }
 func pText(s string) string { return index.Redact(ui.SafeText(s)) }
 
-// previewSections renders a preview's JSON: plan ops, config diffs,
-// finish steps (not-undoable ones marked crit) and lists, an event's
+// previewSections renders a preview's JSON: plan ops, finish steps (not-undoable ones marked crit) and lists, an event's
 // diffs. Output that is not the JSON expected is shown as text.
 func previewSections(id string, out []byte, failed bool) []previewSection {
 	raw := []previewSection{{Code: pText(string(out))}}
@@ -598,30 +638,6 @@ func previewSections(id string, out []byte, failed bool) []previewSection {
 			out = append(out, previewSection{Items: []previewItem{{Text: pLine(le.File + ": " + le.Error)}}})
 		}
 		return out
-	case "config.apply":
-		var hj view.HubStatusJSON
-		if json.Unmarshal(out, &hj) != nil {
-			return raw
-		}
-		var secs []previewSection
-		for _, it := range hj.Items {
-			for _, r := range it.Renderings {
-				target := r.Path
-				if r.Key != "" {
-					target += "#" + r.Key
-				}
-				sec := previewSection{Title: pLine(it.ID + " · " + r.Tool + " · " + r.State), Items: []previewItem{{Text: pLine(target)}},
-					Code: pText(r.Diff)}
-				if r.Fix != "" {
-					sec.Items = append(sec.Items, previewItem{Text: pLine(view.FixPrefix + r.Fix)})
-				}
-				secs = append(secs, sec)
-			}
-		}
-		for _, sk := range hj.Skipped {
-			secs = append(secs, previewSection{Items: []previewItem{{Text: pLine(sk.Path + ": " + sk.Reason)}}})
-		}
-		return secs
 	case view.ActionFinish:
 		var fp view.FinishPreviewJSON
 		if json.Unmarshal(out, &fp) != nil {
@@ -712,6 +728,10 @@ func fieldLabel(name string) string {
 		return view.FieldCheckout
 	case "mode":
 		return view.FieldFinishMode
+	case "name":
+		return view.FieldName
+	case "window":
+		return view.FieldWindow
 	}
 	return name
 }
@@ -738,14 +758,6 @@ func runHref(a view.Action) string {
 			return ""
 		}
 		q.Set("task", a.Argv[2])
-	case "knowledge.confirm", "knowledge.archive":
-		q.Set("note", last())
-	case "config.apply":
-		if i := slices.Index(a.Argv, "--item"); i >= 0 && i+1 < len(a.Argv) {
-			q.Set("item", a.Argv[i+1])
-		}
-	case "config.untrust":
-		q.Set("item", last())
 	case "history.undo":
 		q.Set("event", last())
 	}

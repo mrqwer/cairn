@@ -1,8 +1,8 @@
 package tui
 
 import (
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/workspace/layout"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/workspace/layout"
 )
 
 // Pane boxes (spec §5.2): a window's split tree drawn with box-drawing

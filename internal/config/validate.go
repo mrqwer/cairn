@@ -8,8 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
-	"unicode"
 )
 
 // FieldError describes one invalid configuration value.
@@ -28,11 +26,6 @@ func ValidRemoteName(name string) bool {
 // branchPrefixRe matches task.ValidBranchPrefix.
 var branchPrefixRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*(/[A-Za-z0-9][A-Za-z0-9_-]*)*$`)
 
-const (
-	minHibernateAfter = time.Minute
-	maxHibernateAfter = 24 * time.Hour
-)
-
 func oneOf(key, val string, allowed ...string) *FieldError {
 	for _, a := range allowed {
 		if val == a {
@@ -44,8 +37,7 @@ func oneOf(key, val string, allowed ...string) *FieldError {
 
 // Validate checks value ranges and enumerations.
 func (c *Config) Validate() []FieldError {
-	errs := append(c.ValidateHost(), c.validateAgents()...)
-	errs = append(errs, c.validateConfighub()...)
+	errs := c.validateAgents()
 	if p := c.UI.Web.Port; p < 0 || p > 65535 {
 		errs = append(errs, FieldError{"ui.web.port", fmt.Sprintf("%d must be a port from 0 (any free port) to 65535", p)})
 	}
@@ -77,31 +69,11 @@ func loopback(host string) bool {
 	return host == "localhost" || ip != nil && ip.IsLoopback()
 }
 
-// toolNameRe is the spelling of a tool name in confighub.tools.
 // AccountNameRe is the pattern of an account name (main included).
 var AccountNameRe = regexp.MustCompile(`^[a-z0-9-]+$`)
 
+// toolNameRe is the spelling of a tool name (agents.account.<tool>).
 var toolNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-
-// validateConfighub checks the confighub keys.
-func (c *Config) validateConfighub() []FieldError {
-	var errs []FieldError
-	for _, t := range c.Confighub.Tools {
-		if !toolNameRe.MatchString(t) {
-			errs = append(errs, FieldError{"confighub.tools", fmt.Sprintf("%q must match [a-z0-9][a-z0-9_-]*", t)})
-		}
-	}
-	for _, r := range c.Confighub.FollowRoots {
-		p := r
-		if strings.HasPrefix(r, "~/") {
-			p = "/" + r[2:]
-		}
-		if msg := checkPath(p); msg != "" || p == "/" {
-			errs = append(errs, FieldError{"confighub.follow_roots", fmt.Sprintf("%q must be an absolute clean path or start with ~/", r)})
-		}
-	}
-	return errs
-}
 
 // validateAgents checks the tasks and agents keys.
 func (c *Config) validateAgents() []FieldError {
@@ -131,34 +103,6 @@ func (c *Config) validateAgents() []FieldError {
 	if !ValidRemoteName(c.Tasks.PRRemote) {
 		errs = append(errs, FieldError{"tasks.pr_remote", fmt.Sprintf("%q must be a git remote name ([A-Za-z0-9._-], not starting with - or .)", c.Tasks.PRRemote)})
 	}
-	for _, b := range c.Tasks.GateBanned {
-		if strings.TrimSpace(b) == "" {
-			errs = append(errs, FieldError{"tasks.gate_banned", "a phrase is empty or blank: it would match every record"})
-			break
-		}
-	}
-	if r := c.Knowledge.Root; r != "" {
-		p := r
-		if strings.HasPrefix(r, "~/") {
-			p = "/" + r[2:]
-		}
-		if msg := checkPath(p); msg != "" || p == "/" {
-			errs = append(errs, FieldError{"knowledge.root", fmt.Sprintf("%q must be an absolute clean path or start with ~/", r)})
-		}
-	}
-	if c.Knowledge.StaleLines < 1 {
-		errs = append(errs, FieldError{"knowledge.stale_lines", fmt.Sprintf("%d must be at least 1", c.Knowledge.StaleLines)})
-	}
-	for _, g := range c.Knowledge.Ignore {
-		switch {
-		case strings.TrimSpace(g) == "":
-			errs = append(errs, FieldError{"knowledge.ignore", "a pattern is empty or blank"})
-		case strings.HasPrefix(g, "!"):
-			errs = append(errs, FieldError{"knowledge.ignore", fmt.Sprintf("%q: negation (!) is not supported", g)})
-		case strings.HasPrefix(g, "/") || strings.HasPrefix(g, "~/"):
-			errs = append(errs, FieldError{"knowledge.ignore", fmt.Sprintf("%q: patterns are relative to the root, not absolute", g)})
-		}
-	}
 	if c.Agents.MaxRunning < 0 {
 		errs = append(errs, FieldError{"agents.max_running", fmt.Sprintf("%d is negative (0 is no limit)", c.Agents.MaxRunning)})
 	}
@@ -184,59 +128,8 @@ func (c *Config) validateAgents() []FieldError {
 	return errs
 }
 
-// ValidateHost checks every host key.
-func (c *Config) ValidateHost() []FieldError {
-	errs := c.ValidateRoot()
-	errs = append(errs, c.validateDiskUser()...)
-	errs = append(errs, c.validateBackup()...)
-	return append(errs, c.validateWIP()...)
-}
-
-// ValidateRoot checks the host keys the root side receives: sleep, GPU and
-// the root disk settings. Backup, WIP and the user-side disk keys never
-// reach root.
-func (c *Config) ValidateRoot() []FieldError {
-	errs := c.validateSleepGPU()
-	return append(errs, c.validateDiskRoot()...)
-}
-
-func (c *Config) validateSleepGPU() []FieldError {
-	var errs []FieldError
-	add := func(e *FieldError) {
-		if e != nil {
-			errs = append(errs, *e)
-		}
-	}
-	s := c.Host.Sleep
-	add(oneOf("host.sleep.lid", s.Lid, lidActions...))
-	add(oneOf("host.sleep.lid_ac", s.LidAC, lidActions...))
-	add(oneOf("host.sleep.critical_battery", s.CriticalBattery, enums["host.sleep.critical_battery"]...))
-	add(oneOf("host.sleep.idle_battery", s.IdleBattery, enums["host.sleep.idle_battery"]...))
-	if d := s.HibernateAfter.Duration; d < minHibernateAfter || d > maxHibernateAfter {
-		errs = append(errs, FieldError{"host.sleep.hibernate_after",
-			fmt.Sprintf("%s is outside 1min..24h", s.HibernateAfter.SystemdSpan())})
-	}
-	for _, p := range []struct{ key, val string }{
-		{"host.sleep.hibernation_swap.path", s.HibernationSwap.Path},
-		{"host.gpu.nvidia.temporary_file_path", c.Host.GPU.Nvidia.TemporaryFilePath},
-	} {
-		if p.val == "" {
-			continue
-		}
-		if msg := checkPath(p.val); msg != "" {
-			errs = append(errs, FieldError{p.key, fmt.Sprintf("%q %s", p.val, msg)})
-		}
-	}
-	// The NVIDIA path goes into a modprobe options line, where whitespace
-	// would split it into separate options.
-	if t := c.Host.GPU.Nvidia.TemporaryFilePath; checkPath(t) == "" && strings.ContainsFunc(t, unicode.IsSpace) {
-		errs = append(errs, FieldError{"host.gpu.nvidia.temporary_file_path", fmt.Sprintf("%q contains whitespace", t)})
-	}
-	return errs
-}
-
 // checkPath requires an absolute, already-clean path without ".." parts or
-// control characters; these values reach root-side file operations.
+// control characters.
 func checkPath(p string) string {
 	switch {
 	case !path.IsAbs(p):

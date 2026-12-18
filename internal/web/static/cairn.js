@@ -66,8 +66,7 @@
   }
 
   // Live refresh: <main> is swapped for the server's fragment of the same
-  // URL. Probes (fetch=1) and the no-script wait are never repeated; a
-  // swap no key asked for (live=1) runs no staleness check (spec §9).
+  // URL. Probes (fetch=1) and the no-script wait are never repeated.
   function fragURL(keepFetch, live) {
     var u = new URL(location.href);
     var m = main();
@@ -83,7 +82,7 @@
     return !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable);
   }
 
-  // A page of an on-demand load (doctor, host, usage: fetch=1) shows a
+  // A page of an on-demand load (doctor, usage: fetch=1) shows a
   // result that only an explicit run replaces, and an action's preview
   // (data-frozen) is what its confirmation runs: neither is refreshed.
   function onDemand() {

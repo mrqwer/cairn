@@ -9,9 +9,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/ui/tui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/run"
+	"github.com/mrqwer/cairn/v4/internal/ui/tui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/run"
 )
 
 // fakeUI swaps the terminal check and the TUI itself: term says whether
@@ -48,7 +48,8 @@ func TestRootNoArgsHelpWhenNotTTY(t *testing.T) {
 	if out != string(golden) {
 		t.Fatalf("cairn without a terminal is not the main help\n got:\n%s\nwant:\n%s", out, golden)
 	}
-	if n := strings.Count(out, "\n"); n > 24 {
+	// 25: init is listed only until cairn is set up (then 24).
+	if n := strings.Count(out, "\n"); n > 25 {
 		t.Errorf("main help is %d lines, more than one screen", n)
 	}
 	if len(*runs) != 0 {
@@ -99,7 +100,7 @@ func TestUIScreenFlagValidated(t *testing.T) {
 	if err == nil {
 		t.Fatal("unknown screen accepted")
 	}
-	for _, name := range []string{"workspaces", "tasks", "knowledge", "config", "host", "history", "doctor", "settings"} {
+	for _, name := range []string{"workspaces", "tasks", "history", "doctor", "settings"} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error does not list %s: %v", name, err)
 		}
@@ -107,10 +108,10 @@ func TestUIScreenFlagValidated(t *testing.T) {
 	if len(*runs) != 0 {
 		t.Fatal("TUI ran with a bad screen")
 	}
-	if _, _, err := runSplit(t, "ui", "--screen", "Knowledge"); err != nil {
+	if _, _, err := runSplit(t, "ui", "--screen", "History"); err != nil {
 		t.Fatal(err)
 	}
-	if got := (*runs)[0].Start; got != view.ScreenKnowledge {
+	if got := (*runs)[0].Start; got != view.ScreenHistory {
 		t.Fatalf("start %q", got)
 	}
 }

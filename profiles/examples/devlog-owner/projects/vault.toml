@@ -1,5 +1,4 @@
 # The notes vault itself: an editor, and agents that file raw notes (quick preset).
-# Its own hub context is in hub/projects/vault.toml.
 id = "vault"
 name = "vault"
 root = "~/notes"

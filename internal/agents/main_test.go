@@ -3,7 +3,7 @@ package agents_test
 import (
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/testenv"
+	"github.com/mrqwer/cairn/v4/internal/testenv"
 )
 
 // TestMain runs the tests in a short temporary directory without symlinks

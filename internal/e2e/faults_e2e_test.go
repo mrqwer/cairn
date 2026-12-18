@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/testenv"
+	"github.com/mrqwer/cairn/v4/internal/testenv"
 )
 
 // Fault injection (spec v3 WP27): cairn meets a broken environment — no
@@ -603,42 +603,26 @@ func TestFaultDamagedModulesBaseline(t *testing.T) {
 		}
 		return strings.Join(keep, " ")
 	}
-	modulesOn := func() int {
-		out, _ := e.run("doctor", "--all")
-		return len(regexp.MustCompile(`(?m)^ok +module `).FindAllString(out, -1))
-	}
-	// An upgraded (v2) home: its kept modules are on.
+	// An upgraded (v2) home.
 	writeFile(t, stamp, "{\"from\":\"v2\"}\n", 0o600)
-	want, wantIDs := modulesOn(), ids("")
-	if want == 0 {
-		t.Fatal("a v2 home shows no module: the fixture proves nothing")
-	}
+	wantIDs := ids("")
 	// Truncated: salvaged as v2, rewritten, its bytes kept, doctor says so.
 	writeFile(t, stamp, "{\"from\":\"v2\"", 0o600)
-	if got := modulesOn(); got != want {
-		t.Fatalf("truncated stamp: %d modules on, want %d", got, want)
-	}
 	if got := ids("workspace.baseline"); got != wantIDs {
 		t.Fatalf("check set changed:\n%s\nwant\n%s", got, wantIDs)
 	}
-	contains(t, e.works(2, "doctor", "--all"), "Modules baseline", "recovered as \"v2\"", "fix: check that cairn doctor --all lists the modules you use")
+	contains(t, e.works(2, "doctor", "--all"), "Upgrade stamp", "recovered as \"v2\"", "fix: check the tmux server cairn uses")
 	if b, _ := os.ReadFile(stamp); string(b) != "{\"from\":\"v2\"}\n" {
 		t.Fatalf("stamp not rewritten: %q", b)
 	}
 	// Garbage: nothing to salvage; the projects say v2.
 	writeFile(t, stamp, "{x", 0o600)
-	if got := modulesOn(); got != want {
-		t.Fatalf("garbage stamp: %d modules on, want %d", got, want)
-	}
-	// Unreadable (mode 000, a directory): left alone, modules kept, the
-	// directories row names it.
+	// Unreadable (mode 000, a directory): left alone; the directories row
+	// names it.
 	writeFile(t, stamp, "{\"from\":\"v2\"}\n", 0o600)
 	if os.Geteuid() != 0 {
 		if err := os.Chmod(stamp, 0); err != nil {
 			t.Fatal(err)
-		}
-		if got := modulesOn(); got != want {
-			t.Fatalf("chmod 000 stamp: %d modules on, want %d", got, want)
 		}
 		contains(t, e.works(2, "doctor"), stamp+" cannot be read and written by you", "chmod u+rw "+stamp)
 		_ = os.Chmod(stamp, 0o600)
@@ -649,9 +633,6 @@ func TestFaultDamagedModulesBaseline(t *testing.T) {
 	if err := os.Mkdir(stamp, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got := modulesOn(); got != want {
-		t.Fatalf("directory stamp: %d modules on, want %d", got, want)
-	}
 	if fi, err := os.Stat(stamp); err != nil || !fi.IsDir() {
 		t.Fatalf("a directory stamp was replaced: %v", err)
 	}
@@ -660,8 +641,7 @@ func TestFaultDamagedModulesBaseline(t *testing.T) {
 
 // TestFaultDamagedStampKeepsTheDefaultServer (WP27 with WP7's first-run
 // socket): on an upgraded home with projects, a truncated, unreadable or
-// directory stamp must not move its sessions to socket cairn nor turn its
-// modules off. "The default server" here is an isolated one: a private
+// directory stamp must not move its sessions to socket cairn. "The default server" here is an isolated one: a private
 // TMUX_TMPDIR and no $CAIRN_TMUX_SOCKET; it is only ever addressed by its
 // socket path.
 func TestFaultDamagedStampKeepsTheDefaultServer(t *testing.T) {
@@ -699,14 +679,7 @@ func TestFaultDamagedStampKeepsTheDefaultServer(t *testing.T) {
 				}
 				return keep
 			}
-			modulesOn := func() int {
-				out, _ := e.run("doctor", "--all")
-				return len(regexp.MustCompile(`(?m)^ok +module `).FindAllString(out, -1))
-			}
-			wantMods, wantIDs := modulesOn(), strings.Join(ids(), " ")
-			if wantMods == 0 {
-				t.Fatal("a v2 home shows no module: the fixture proves nothing")
-			}
+			wantIDs := strings.Join(ids(), " ")
 			switch damage {
 			case "truncated":
 				writeFile(t, stamp, "{\"from\":\"v2\"", 0o600)
@@ -732,9 +705,6 @@ func TestFaultDamagedStampKeepsTheDefaultServer(t *testing.T) {
 			}
 			if _, err := e.cmd("tmux", "-S", cairnSock, "list-sessions"); err == nil {
 				t.Fatal("a server runs on socket cairn")
-			}
-			if got := modulesOn(); got != wantMods {
-				t.Fatalf("%d modules on, want %d", got, wantMods)
 			}
 			if got := strings.Join(ids(), " "); got != wantIDs {
 				t.Fatalf("doctor check set changed:\n%s\nwant\n%s", got, wantIDs)

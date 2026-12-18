@@ -11,15 +11,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/config"
-	"github.com/mrqwer/cairn/v3/internal/doctor"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/tmux"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/task"
+	"github.com/mrqwer/cairn/v4/internal/config"
+	"github.com/mrqwer/cairn/v4/internal/doctor"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // Tmux is a fake tmux client: Snap, or Err. It counts its snapshots.
@@ -92,14 +92,12 @@ func NewHome(t *testing.T) *Home {
 		NewTmux:       func(string) (view.Tmux, error) { return h.Tmux, nil },
 		UsageRunner:   FailRunner{T: t},
 		UsageLookPath: notFound,
-		HubLookPath:   notFound,
 		GitRunner:     FailRunner{T: t},
 		Now:           func() time.Time { return time.Date(2026, 12, 9, 12, 4, 31, 0, time.UTC) },
 		Doctor: func(context.Context, string) ([]doctor.Result, error) {
 			t.Error("doctor probes ran")
 			return nil, errors.New("no probe may run here")
 		},
-		HostPlan: func(context.Context) (view.HostPlanJSON, error) { return view.HostPlanJSON{}, nil },
 		Settings: func() ([]view.SettingJSON, error) {
 			cfg, prov, err := config.Load(fsx.Root{Dir: "/"}, dirs, os.Getenv)
 			if err != nil {
@@ -154,10 +152,4 @@ func (h *Home) PutTask(tk task.Task) {
 		h.T.Fatal(err)
 	}
 	h.WriteFile(task.Path(h.Env.Dirs, tk.ID), string(b))
-}
-
-// AddNote writes a note at rel below the default knowledge root.
-func (h *Home) AddNote(rel, content string) {
-	h.T.Helper()
-	h.WriteFile(filepath.Join(h.Env.Dirs.Data, "knowledge", rel), content)
 }

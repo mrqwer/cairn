@@ -13,13 +13,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/host"
-	"github.com/mrqwer/cairn/v3/internal/inventory"
-	"github.com/mrqwer/cairn/v3/internal/plan"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/inventory"
+	"github.com/mrqwer/cairn/v4/internal/plan"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 func newTmuxCmd() *cobra.Command {
@@ -142,13 +141,13 @@ func serviceUnits(ctx context.Context, dirs xdg.Dirs) []workspace.UnitStatus {
 	if launchd() {
 		return workspace.QueryAgents(ctx, hostRunner, wsRoot, workspace.LaunchAgentsDir(dirs.Home), os.Getuid(), workspace.LaunchdTmux, workspace.LaunchdUp)
 	}
-	return workspace.QueryUnits(ctx, hostRunner, wsRoot, host.UserUnitDir(dirs))
+	return workspace.QueryUnits(ctx, hostRunner, wsRoot, workspace.UserUnitDir(dirs))
 }
 
 // serviceUninstallPlan removes what inv records; launch agents need no
 // systemd reload.
 func serviceUninstallPlan(inv *inventory.Inventory) plan.Plan {
-	p := host.UninstallPlan(nil, inv)
+	p := workspace.UninstallPlan(inv)
 	if launchd() {
 		p.Actions = slices.DeleteFunc(p.Actions, func(a plan.Action) bool { return a.Kind == plan.RunCommand && a.Cmd[0] == "systemctl" })
 	}
@@ -198,7 +197,7 @@ func loadSvcIn(sub string) (*svcState, error) {
 	if err != nil {
 		return nil, err
 	}
-	unitDir := host.UserUnitDir(dirs)
+	unitDir := workspace.UserUnitDir(dirs)
 	if launchd() {
 		unitDir = workspace.LaunchAgentsDir(dirs.Home)
 	}
@@ -232,7 +231,7 @@ func (s *svcState) applyPlan(cmd *cobra.Command, p plan.Plan, title string, yes,
 		return false, nil
 	}
 	if !yes {
-		ok, err := confirm(ctxOf(cmd), cmd.InOrStdin(), out)
+		ok, err := ask(ctxOf(cmd), cmd.InOrStdin(), out, "Apply these changes?")
 		if err != nil {
 			return false, err
 		}

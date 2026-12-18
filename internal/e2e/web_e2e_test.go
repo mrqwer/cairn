@@ -164,7 +164,7 @@ func TestWebReadOnlyFlow(t *testing.T) {
 	if resp, err := client.Get(base + "/workspaces"); err != nil || resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("no cookie: %v %v", resp, err)
 	}
-	for _, screen := range []string{"workspaces", "tasks", "knowledge", "config", "host", "history", "doctor", "settings"} {
+	for _, screen := range []string{"workspaces", "tasks", "history", "doctor", "settings"} {
 		resp, body := get("/" + screen)
 		if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`id="main"`)) {
 			t.Errorf("/%s: %d\n%s", screen, resp.StatusCode, body)

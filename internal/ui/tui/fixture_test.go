@@ -7,18 +7,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/confighub"
-	"github.com/mrqwer/cairn/v3/internal/knowledge"
-	"github.com/mrqwer/cairn/v3/internal/modules"
-	"github.com/mrqwer/cairn/v3/internal/reconcile"
-	"github.com/mrqwer/cairn/v3/internal/tmux"
-	"github.com/mrqwer/cairn/v3/internal/ui/term"
-	"github.com/mrqwer/cairn/v3/internal/ui/tui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/task"
+	"github.com/mrqwer/cairn/v4/internal/reconcile"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/ui/term"
+	"github.com/mrqwer/cairn/v4/internal/ui/tui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // t0 is the fixed clock of every test: the fake source's Now.
@@ -86,43 +83,11 @@ func tasksData() view.TasksData {
 	}
 }
 
-func note(ref, title, typ, proj string) knowledge.Summary {
-	tt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	return knowledge.Summary{Ref: ref, Title: title, Type: typ, Project: proj, Created: tt, Updated: tt}
-}
-
-func staleNote() knowledge.Summary {
-	s := note("api/pool.md", "Pool sizing", "decision", "api")
-	s.Stale, s.StaleWhy = true, "internal/db/pool.go changed"
-	s.Anchors = []knowledge.AnchorState{{Target: "api:internal/db/pool.go", Lines: []int{10, 42}, State: "changed", Why: "lines 12-20 edited"}}
-	return s
-}
-
-func hubData() view.HubState {
-	return view.HubState{Report: confighub.Report{Items: []confighub.ItemReport{
-		{ID: "mcp.srv", Kind: "mcp", Layer: "user", Source: "hub.toml:6", Renderings: []confighub.Rendering{
-			{Tool: "codex", Scope: "user", Path: "/h/.codex/config.toml", Key: "mcp_servers.srv", Ownership: "entry",
-				State: "untrusted", Executable: true, Diff: "--- a\n+++ b\n+ [mcp_servers.srv]\n", Fix: "cairn config trust mcp.srv"},
-			{Tool: "claude", Scope: "user", Path: "/h/.claude.json", Key: "mcpServers.srv", Ownership: "entry", State: "in-sync"}}},
-		{ID: "context.base", Kind: "context", Layer: "user", Source: "hub.toml:1", Renderings: []confighub.Rendering{
-			{Tool: "claude", Scope: "user", Path: "/h/.claude/CLAUDE.md", Ownership: "block", State: "in-sync"}}},
-	}}}
-}
-
-func hostPlan() view.HostPlanJSON {
-	return view.HostPlanJSON{
-		Sleep: []view.SettingJSON{{Key: "host.sleep.hibernate_after", Value: "15min"}, {Key: "host.sleep.lid", Value: "suspend-then-hibernate"}},
-		Root: []view.HostActionJSON{{Kind: "WriteFile", Path: "/etc/systemd/sleep.conf.d/10-cairn.conf",
-			Content: "# managed by cairn host\n[Sleep]\nHibernateDelaySec=15min\n", NeedsRoot: true, Pending: true}},
-		Blockers: []string{},
-	}
-}
-
 func doctorResults() []view.DoctorResult {
 	return []view.DoctorResult{
 		{ID: "workspace.tmux", Title: "tmux found", Status: "ok", Evidence: "tmux 3.5a"},
-		{ID: "sleep.swap.present", Title: "Swap file present", Status: "ok", Evidence: "16 GiB at /swapfile"},
-		{ID: "knowledge.root", Title: "Notes root readable", Status: "warn", Evidence: "2 notes skipped", Fix: "cairn doctor knowledge"},
+		{ID: "workspace.dirs", Title: "cairn directories", Status: "ok", Evidence: "all writable"},
+		{ID: "agents.config", Title: "Agent config readable", Status: "warn", Evidence: "2 files skipped", Fix: "cairn doctor agents"},
 		{ID: "misc.path", Title: "cairn on PATH", Status: "warn", Evidence: "not found", Fix: "add ~/go/bin to PATH"},
 	}
 }
@@ -130,7 +95,6 @@ func doctorResults() []view.DoctorResult {
 // dataFake has data for every screen.
 func dataFake() *viewtest.Fake {
 	tt := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
-	pool := staleNote()
 	return &viewtest.Fake{
 		WS:        workspaceData(),
 		Files:     map[string][]byte{"api": []byte("id = \"api\"\nroot = \"/src/api\"\n\n[[window]]\nkey = \"editor\"\n")},
@@ -138,13 +102,7 @@ func dataFake() *viewtest.Fake {
 		UsageData: view.UsageJSON{By: "project", Groups: []view.UsageGroup{{Key: "api", Conversations: 2, Tokens: 120400, CostUSD: 3.5}}},
 		Tails: map[string]view.TailJSON{"01C1": {ID: "01C1", Lines: []view.TailLine{{Role: "user", Text: "the login form loops"},
 			{Role: "assistant", Text: "Found it: the session cookie is not set on redirect."}}}},
-		Changed:   map[string][]string{"01T1": {"internal/auth/login.go", "internal/auth/login_test.go"}},
-		Root:      "/notes",
-		NoteList:  []knowledge.Summary{note("api/pool.md", "Pool sizing", "decision", "api"), note("web/deploy.md", "Deploy steps", "runbook", "web"), note("api/retry.md", "Retry budget", "how-to", "api")},
-		Stale:     view.KnowledgeStatusJSON{Notes: 3, Stale: 1, Items: []knowledge.Summary{pool}},
-		NoteByRef: map[string]knowledge.Note{"api/pool.md": {Summary: pool, Body: "Pool size is 2×CPU.\n\nMeasured under load in November.\n"}},
-		HubData:   hubData(),
-		Host:      hostPlan(),
+		Changed: map[string][]string{"01T1": {"internal/auth/login.go", "internal/auth/login_test.go"}},
 		Hist: view.HistoryJSON{Events: []view.HistoryEvent{
 			{ID: "000003", TS: tt, Kind: "config untrust", Summary: "config untrust mcp.srv", Latest: true},
 			{ID: "000002", TS: tt.Add(-time.Hour), Kind: "undo", Summary: "undo 000001"},
@@ -158,7 +116,7 @@ func dataFake() *viewtest.Fake {
 			Now: []string{"Сузить контекст до логина."}, Next: []string{"Добавить тест на редирект."}}},
 		DailyNote: view.Daily{Found: true, Done: 2, Total: 3},
 		SettingList: []view.SettingJSON{
-			{Key: "knowledge.root", Value: "~/notes", Layer: "user", File: "/h/.config/cairn/cairn.toml", Changed: true},
+			{Key: "tmux.socket", Value: "cairn", Layer: "user", File: "/h/.config/cairn/cairn.toml", Changed: true},
 			{Key: "tasks.branch_prefix", Value: "task", Layer: "defaults", File: "embedded"},
 			{Key: "tasks.worktree_root", Value: "~/wt", Layer: "defaults", File: "embedded"},
 		},
@@ -166,13 +124,13 @@ func dataFake() *viewtest.Fake {
 }
 
 func emptyFake() *viewtest.Fake {
-	return &viewtest.Fake{WS: view.WorkspaceData{WS: &view.Workspace{}}, Root: "/notes", Host: view.HostPlanJSON{Blockers: []string{}}}
+	return &viewtest.Fake{WS: view.WorkspaceData{WS: &view.Workspace{}}}
 }
 
 var errDenied = errors.New("open /h/.local/state/cairn: permission denied")
 
 func errorFake() *viewtest.Fake {
-	return &viewtest.Fake{WSErr: errDenied, TasksErr: errDenied, NotesErr: errDenied, HubErr: errDenied, HostErr: errDenied,
+	return &viewtest.Fake{WSErr: errDenied, TasksErr: errDenied,
 		HistErr: errDenied, DoctorErr: errDenied, SettingsErr: errDenied}
 }
 
@@ -182,10 +140,6 @@ func partialFake() *viewtest.Fake {
 	f := dataFake()
 	f.WS.SnapErr = view.ErrTmuxUnavailable
 	f.TasksData.SnapErr = view.ErrTmuxUnavailable
-	f.StaleErr = errors.New("git not found")
-	f.HubData.InventoryCorrupt = true
-	f.Host.Stale = true
-	f.RegrantErr = errors.New("history.jsonl: line 3 unreadable")
 	return f
 }
 
@@ -195,7 +149,7 @@ var partialExtra = view.Problem{Msg: "2 checks could not run", Fix: "cairn docto
 
 // newModel is a model over src at clock c, opening on id, in colour or not.
 func newModel(src view.Source, c *clock, id view.ScreenID, color bool) *tui.Model {
-	m := tui.New(src, tui.Options{Modules: modules.All(), Start: id, Color: color, Now: c.now})
+	m := tui.New(src, tui.Options{Start: id, Color: color, Now: c.now})
 	m.SetInputs(view.NowInputs{Agents: &view.AgentsStatus{Counts: map[string]int{"waiting": 1, "working": 1}},
 		Doctor: &view.DoctorVerdict{Word: view.VerdictAttention, At: t0}})
 	return m
@@ -211,7 +165,7 @@ func run(t *testing.T, m *tui.Model, c *clock, e tui.Effect) {
 			m.SetTail(req.Params.ID, tl, err)
 			continue
 		}
-		s, err := m.Fetch(context.Background(), req, func(p view.Screen) { m.Loaded(req, p, nil, c.now()) })
+		s, err := m.Fetch(context.Background(), req)
 		m.Loaded(req, s, err, c.now())
 	}
 }

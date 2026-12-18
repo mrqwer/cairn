@@ -467,7 +467,7 @@ func Finish(g Git, t Task, p FinishPlan, o FinishOptions) (res FinishResult, err
 	return res, nil
 }
 
-// FinishCommit is the commit a finished task's record is anchored at: for
+// FinishCommit is the commit a finished task landed at: for
 // ModeMerge the commit the base branch points at after the merge, for
 // ModePR the branch tip that was pushed; "" for the other modes.
 func FinishCommit(g Git, t Task, mode string) (string, error) {

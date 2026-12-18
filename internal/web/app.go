@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/usage"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/run"
+	"github.com/mrqwer/cairn/v4/internal/agents/usage"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/run"
 )
 
 // The app (spec ux-v2 §9 and the owner's extended scope): one page that
@@ -88,6 +88,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /ui/prompt", s.uiPrompt)
 	mux.HandleFunc("POST /ui/answer", s.uiAnswer)
 	mux.HandleFunc("POST /ui/send", s.uiSend)
+	mux.HandleFunc("POST /ui/note", s.uiNote)
 	mux.HandleFunc("POST /ui/keys", s.uiKeys)
 	mux.HandleFunc("POST /ui/seen", s.uiSeen)
 }
@@ -132,6 +133,7 @@ type uiProject struct {
 	Git     *uiGit     `json:"git,omitempty"`
 	Note    *uiNote    `json:"note,omitempty"`
 	Rev     string     `json:"rev"` // the project file's revision: an action passes it back as rev
+	Board   *uiBoard   `json:"board,omitempty"`
 }
 
 type uiConv struct {
@@ -267,6 +269,7 @@ func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
 			if n := hp.Note; n != nil {
 				up.Note = &uiNote{Name: line(n.Name), Path: line(n.Path), Now: lines(n.Now), Next: lines(n.Next)}
 			}
+			up.Board = boardOf(hp.Board)
 			st.Projects = append(st.Projects, up)
 		}
 		// The page has no implicit projects yet: their conversations
@@ -460,10 +463,10 @@ type uiPreviewDoc struct {
 
 // destructive are the actions the app asks about, naming the items:
 // they hide, remove or rewrite something (archive, clean, undo, apply,
-// finish, untrust).
-var destructive = map[string]bool{"agents.archive": true, view.ActionClean: true, "history.undo": true, "ws.apply": true,
-	"ws.up": true, view.ActionFinish: true, "config.untrust": true, "config.apply": true, "knowledge.archive": true,
-	view.ActionHooksInstall: true}
+// finish).
+var destructive = map[string]bool{view.ActionTodoRm: true, "agents.archive": true, view.ActionClean: true, "history.undo": true, "ws.apply": true,
+	"ws.up": true, view.ActionFinish: true, view.ActionHooksInstall: true, view.ActionRestart: true, view.ActionRm: true, view.ActionPurge: true, view.ActionStop: true,
+	view.ActionWindowRm: true, view.ActionProjectArchive: true}
 
 // uiGate is actionGate for the app: a JSON refusal.
 func (s *Server) uiGate(w http.ResponseWriter) bool {
@@ -519,7 +522,7 @@ func (s *Server) uiPreview(w http.ResponseWriter, r *http.Request) {
 		s.issue(previewKey(spec.ID, p, pr.digest))
 		doc.Digest = pr.digest
 		if pr.undo {
-			doc.ConfirmTyp = view.WebConfirmSlug
+			doc.ConfirmTyp = spec.confirmLabel()
 		}
 	} else {
 		doc.Command = ui.SafeText(pr.a.Command())

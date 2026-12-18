@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/config"
-	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/config"
+	"github.com/mrqwer/cairn/v4/internal/execx"
 )
 
 // Git runs git in Dir as "git -C <Dir> ...". Every ref, branch and path is
@@ -546,16 +546,4 @@ func (g Git) ChangedFiles(base, branch string) ([]string, error) {
 		}
 	}
 	return fs, nil
-}
-
-// CommitIDs lists the full ids of the commits on branch that are not on
-// base, oldest first.
-func (g Git) CommitIDs(base, branch string) ([]string, error) {
-	if err := CheckRef(base); err != nil {
-		return nil, err
-	}
-	if err := checkBranch(branch); err != nil {
-		return nil, err
-	}
-	return lines(g.run("log", "--reverse", "--format=%H", base+".."+branch, "--"))
 }

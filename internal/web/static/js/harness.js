@@ -73,9 +73,8 @@ function memoryPanel() {
 }
 export function harnessHead() {
   const inv = (H && H.inventory) || { rows: [], columns: [], drift: [] };
-  const mods = S.data && S.data.modules, hub = !mods || mods.includes('hub');
   return head('Harness', icon('sliders', 'lead'), 'Harness', [fact(inv.rows.length, 'items'), fact(inv.columns.length, 'columns'), inv.drift.length ? fact(inv.drift.length, 'drift', 'warn') : null, ...hookFacts()],
-    [hub ? btn('Config hub', 'link', '', () => { location.href = '/config'; }) : null, btn(proj ? 'Project: ' + proj : 'Project…', 'folder', '', pickProject), btn('Install hooks', 'bell', 'I', install, 'primary')]);
+    [btn(proj ? 'Project: ' + proj : 'Project…', 'folder', '', pickProject), btn('Install hooks', 'bell', 'I', install, 'primary')]);
 }
 function rows() {
   const ws = words();

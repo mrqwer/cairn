@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/history"
-	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/history"
+	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
 // HistoryPage is how many events one page of the History list shows.
@@ -25,18 +25,9 @@ func absTime(t time.Time) string {
 // asked about by the CLI on a terminal, so the TUI hands off and the web
 // refuses, as the CLI refuses without a terminal; so does one whose
 // regrants could not be checked (unchecked).
-func undoAction(id string, regrants []string, unchecked bool) Action {
-	a := Action{ID: "history.undo", Label: "Undo", Key: "", Argv: withArg([]string{"undo"}, id), Mode: ModeRun, Web: ModeConfirm,
+func undoAction(id string) Action {
+	return Action{ID: "history.undo", Label: "Undo", Key: "", Argv: withArg([]string{"undo"}, id), Mode: ModeRun, Web: ModeConfirm,
 		Preview: argThen([]string{"history", "show"}, id, "--json")}
-	switch {
-	case unchecked:
-		a.Mode = ModeHandoff
-		a.WebDisabled = undoRegrantsUnchecked(id)
-	case len(regrants) > 0:
-		a.Mode = ModeHandoff
-		a.WebDisabled = undoRegrants(id, regrants)
-	}
-	return a
 }
 
 func restoreAction(id string) Action {
@@ -50,12 +41,11 @@ func undoable(e HistoryEvent) bool {
 	return !e.Undone && e.Kind != history.KindUndo && e.Kind != history.KindRestore && !history.RecordOnly(e.Kind)
 }
 
-// eventActions are the keys of event e; regrants nil means they could not
-// be checked.
-func eventActions(e HistoryEvent, regrants map[string][]string) []Action {
+// eventActions are the keys of event e.
+func eventActions(e HistoryEvent) []Action {
 	var out []Action
 	if undoable(e) {
-		out = append(out, undoAction(e.ID, regrants[e.ID], regrants == nil))
+		out = append(out, undoAction(e.ID))
 	}
 	if history.RecordOnly(e.Kind) {
 		return out
@@ -75,33 +65,9 @@ func historyScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 	if len(evs) > limit {
 		evs, s.More = evs[:limit], true
 	}
-	var ids []string
-	for _, e := range evs {
-		if undoable(e) {
-			ids = append(ids, e.ID)
-		}
-	}
-	if p.ID != "" {
-		ids = append(ids, p.ID)
-	}
-	regrants := map[string][]string{}
-	if len(ids) > 0 {
-		regrants, err = src.Regrants(ctx, ids)
-		if cancelled(err) {
-			return Screen{}, err
-		}
-		if err != nil {
-			// Unchecked regrants (nil): every undo hands off to the CLI,
-			// which asks.
-			s.Problems = append(s.Problems, Problem{Msg: "cannot tell which undo gives approvals back: " + Safe(err.Error()), Fix: FixHistory})
-			regrants = nil
-		} else if regrants == nil {
-			regrants = map[string][]string{}
-		}
-	}
 	now := src.Now()
 	for _, e := range evs {
-		r := Row{ID: e.ID, Cells: []string{Ago(now, e.TS), Safe(e.Summary)}, Sub: Safe(e.Kind), Actions: eventActions(e, regrants)}
+		r := Row{ID: e.ID, Cells: []string{Ago(now, e.TS), Safe(e.Summary)}, Sub: Safe(e.Kind), Actions: eventActions(e)}
 		if e.Undone {
 			r.Pills = append(r.Pills, Pill{Label: WordUndone, State: State{WordUndone, ToneIdle}})
 		}
@@ -122,16 +88,16 @@ func historyScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 			s.Problems = append(s.Problems, Problem{Msg: Safe(err.Error()), Fix: FixHistory, Crit: true})
 			return s, nil
 		}
-		s.Detail = eventDetail(sh, regrants)
+		s.Detail = eventDetail(sh)
 	}
 	return s, nil
 }
 
 // eventDetail is history show of one event: its time (absolute), kind and
 // origin, and each file's redacted diff.
-func eventDetail(sh HistoryShowJSON, regrants map[string][]string) *Detail {
+func eventDetail(sh HistoryShowJSON) *Detail {
 	e := sh.HistoryEvent
-	det := &Detail{Title: Safe(e.Summary), Actions: eventActions(e, regrants),
+	det := &Detail{Title: Safe(e.Summary), Actions: eventActions(e),
 		Fields: []Field{{"Time", absTime(e.TS)}, {"Kind", Safe(e.Kind)}, {"Event", ui.SafeLine(e.ID)}}}
 	if e.Origin != "" {
 		det.Fields = append(det.Fields, Field{"Origin", Safe(e.Origin)})

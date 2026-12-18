@@ -3,8 +3,10 @@ import { S, TOOL_ICON, avatar, btn, card, empty, h, head, icon, loadAccounts, lo
 import { act, newTools } from './commands.js';
 import { openAction } from './palette.js';
 import { convRows } from './conversations.js';
-import { defaultAccount, projectAccounts } from './accounts.js';
+import { projectAccounts } from './accounts.js';
 import { historyBody } from './history.js';
+import { boardPanel } from './board.js';
+import { projectButtons } from './control.js';
 
 // summary is the project overview's cards: the DevLog note, git, windows.
 export function summary(p) {
@@ -40,18 +42,18 @@ export function projectHead() {
   const btns = [btn('Open', 'play', 'Enter', () => act('ws.open', { project: p.id }), 'primary')];
   const news = newTools().map(([k, tool]) => btn(tool, TOOL_ICON[tool] || 'bot', 'n ' + k, () => act('agents.new', { project: p.id, tool }), 'tool'));
   if (news.length) btns.push(h('div', { class: 'group', role: 'group', 'aria-label': 'new conversation' }, news));
+  btns.push(...projectButtons(p));
   if (p.note) btns.push(btn('Note', 'note', 'N', () => act('note.open', { project: p.id })));
+  // The default account is in More (the palette); Apply shows only when
+  // the config and tmux differ (spec v4: essentials first).
   btns.push(btn('Plan', 'plan', '', () => act('ws.plan', { project: p.id })));
-  if (S.accounts && S.accounts.accounts.length) btns.push(btn('Account', 'key', '', () => defaultAccount(p.id)));
-  const ap = btn(p.changes ? 'Apply ' + p.changes : 'Apply', 'apply', '', () => act('ws.apply', { project: p.id }), 'danger');
-  if (!p.changes) ap.disabled = true;
-  btns.push(ap);
+  if (p.changes) btns.push(btn('Apply ' + p.changes, 'apply', '', () => act('ws.apply', { project: p.id }), 'danger'));
   return head(p.id, avatar(p.id, p.state.tone, true), p.id, facts, btns, h('span', { class: 'pill ' + p.state.tone }, h('span', { class: 'dot ' + p.state.tone }), p.state.text), 'stack');
 }
 export function projectTabs() {
   const r = S.route;
   const p = projectOf(r.id);
-  const tabs = [['overview', 'Overview', null, 'home'], ['conversations', 'Conversations', p && p.convs.length, 'chat'], ['windows', 'Windows', p && p.total, 'win'], ['git', 'Git', null, 'branch'], ['note', 'Note', null, 'note'], ['history', 'History', null, 'history']];
+  const tabs = [['overview', 'Overview', null, 'home'], ['board', 'Board', p && p.board && p.board.open, 'check'], ['conversations', 'Conversations', p && p.convs.length, 'chat'], ['windows', 'Windows', p && p.total, 'win'], ['git', 'Git', null, 'branch'], ['note', 'Note', null, 'note'], ['history', 'History', null, 'history']];
   return tabs.map(([id, label, n, icon]) => ({ id, label, n, icon, hash: '#/project/' + encodeURIComponent(r.id) + '/' + id }));
 }
 export function projectCols() {
@@ -70,6 +72,7 @@ export function projectRows() {
 export function projectPanel() {
   const r = S.route;
   if (r.tab === 'history') return historyBody();
+  if (r.tab === 'board') return boardPanel(projectOf(r.id));
   if (r.tab === 'git') {
     const p = projectOf(r.id);
     return h('div', { class: 'cards' }, card('branch', 'git status', p && p.git ? [h('div', { class: 'stat' }, h('span', { class: 'mono strong' }, p.git.branch), h('span', { class: 'pill ' + (p.git.changed ? 'warn' : 'ok') }, p.git.changed ? p.git.changed + ' files changed' : 'clean')),
@@ -87,5 +90,5 @@ export default {
   preview: () => S.route.tab === 'overview' || S.route.tab === 'conversations',
   below: () => (S.route.tab === 'overview' ? summary(projectOf(S.route.id)) : null),
   sortable: () => S.route.tab !== 'windows',
-  panel: () => ['git', 'note', 'history'].includes(S.route.tab), panelBody: projectPanel,
+  panel: () => ['board', 'git', 'note', 'history'].includes(S.route.tab), panelBody: projectPanel,
 };

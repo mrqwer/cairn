@@ -10,10 +10,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/config"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/config"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // initEnv is a temp home for cairn init where stdin counts as a terminal
@@ -250,9 +250,9 @@ func TestInitPickRepos(t *testing.T) {
 // claude, which shows its diff and asks before it writes.
 func TestInitInstallsHooks(t *testing.T) {
 	dir := initEnv(t, "")
-	old := hubStdinTTY
-	t.Cleanup(func() { hubStdinTTY = old })
-	hubStdinTTY = func(*cobra.Command) bool { return true }
+	old := stdinTTY
+	t.Cleanup(func() { stdinTTY = old })
+	stdinTTY = func(*cobra.Command) bool { return true }
 	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -277,24 +277,18 @@ func TestInitTOMLShape(t *testing.T) {
 		if !strings.Contains(body, "[notify]\n") || !strings.Contains(body, `url = "`+url+`"`) {
 			t.Fatalf("notify (%q):\n%s", url, body)
 		}
-		for _, m := range config.ModuleNames {
-			if !regexp.MustCompile(`(?m)^# ` + m + ` +=`).MatchString(body) {
-				t.Errorf("module %s not listed:\n%s", m, body)
-			}
-		}
-		if !strings.Contains(body, modulesGuide) || strings.Contains(strings.ToLower(body), "devlog") {
-			t.Fatalf("guide link / owner words:\n%s", body)
+		if strings.Contains(body, "modules") || strings.Contains(strings.ToLower(body), "devlog") {
+			t.Fatalf("removed modules / owner words:\n%s", body)
 		}
 	}
 }
 
 // TestDefaultSurfaceAfterInit is spec v3 acceptance #3 on a fresh home
 // after cairn init --yes: cairn.toml ≤ 30 lines, the main help ≤ 12
-// entries, no module on, and no help that a newcomer meets names host,
-// DevLog, nvim or servers (the TUI palette and the web rail have their
-// own tests: TestPaletteHidesModulesThatAreOff, TestJSScreensNav).
+// entries, and no help that a newcomer meets names a removed module (host,
+// knowledge, config hub, nvim) or DevLog.
 func TestDefaultSurfaceAfterInit(t *testing.T) {
-	dir := realModules(t)
+	dir := hostTestEnv(t)
 	oldRule := outsideTmuxSocket
 	t.Cleanup(func() { outsideTmuxSocket = oldRule })
 	outsideTmuxSocket = func() string { return "" }
@@ -302,12 +296,7 @@ func TestDefaultSurfaceAfterInit(t *testing.T) {
 	if n := strings.Count(userConfig(t, dir), "\n"); n > 30 {
 		t.Fatalf("cairn.toml: %d lines", n)
 	}
-	for _, m := range config.ModuleNames {
-		if moduleSet().On(m) {
-			t.Errorf("module %s on after init", m)
-		}
-	}
-	bad := regexp.MustCompile(`(?i)\b(host|devlog|nvim|neovim|servers)\b`)
+	bad := regexp.MustCompile(`(?i)\b(host|devlog|nvim|neovim|servers|knowledge|confighub|wip|modules?)\b`)
 	main, _ := runDoctor(t, "--help")
 	entries := 0
 	for _, l := range strings.Split(main, "\n") {

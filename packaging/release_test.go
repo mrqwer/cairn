@@ -62,7 +62,7 @@ func TestFormula(t *testing.T) {
 func TestReleaseNamesAgree(t *testing.T) {
 	gr := read(t, filepath.Join("..", ".goreleaser.yaml"))
 	for _, w := range []string{"version: 2", `name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"`, "formats: [tar.gz]",
-		"goos: [linux, darwin]", "goarch: [amd64, arm64]", "-X github.com/mrqwer/cairn/v3/internal/cli.Version={{ .Version }}",
+		"goos: [linux, darwin]", "goarch: [amd64, arm64]", "-X github.com/mrqwer/cairn/v4/internal/cli.Version={{ .Version }}",
 		"name_template: checksums.txt", "algorithm: sha256", "sboms:", "cmd: cosign", "artifacts: checksum", "draft: true", "project_name: cairn",
 		"main: ./cmd/cairn", "CGO_ENABLED=0", "- LICENSE"} {
 		if !strings.Contains(gr, w) {
@@ -231,7 +231,7 @@ func TestAURPackage(t *testing.T) {
 
 // releaseMajor is the major version the releases are tagged with (spec v3:
 // v3.0.0 first). Bump it together with the module path.
-const releaseMajor = 3
+const releaseMajor = 4
 
 // TestModulePathMatchesMajor: Go accepts a vN tag (N ≥ 2) only for a
 // module path ending in /vN, so go install …@latest installs the release

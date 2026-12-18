@@ -9,12 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/modules"
-	"github.com/mrqwer/cairn/v3/internal/ui/term"
-	"github.com/mrqwer/cairn/v3/internal/ui/tui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/ui/term"
+	"github.com/mrqwer/cairn/v4/internal/ui/tui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/viewtest"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -68,7 +67,7 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 		c := &clock{t: t0}
 		m := newModel(src, c, g.screen, g.color)
 		for _, req := range m.Init().Loads {
-			s, err := m.Fetch(t.Context(), req, nil)
+			s, err := m.Fetch(t.Context(), req)
 			s.Problems = append(s.Problems, partialExtra)
 			m.Loaded(req, s, err, c.now())
 		}
@@ -76,7 +75,7 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 	}
 	if g.state == "pick" { // cairn ui --pick: the first frame, filtering
 		c := &clock{t: t0}
-		m := tui.New(src, tui.Options{Modules: modules.All(), Start: g.screen, Color: g.color, Now: c.now, Pick: true})
+		m := tui.New(src, tui.Options{Start: g.screen, Color: g.color, Now: c.now, Pick: true})
 		run(t, m, c, m.Init())
 		return m
 	}

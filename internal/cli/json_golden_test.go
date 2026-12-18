@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -18,19 +17,14 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/agents/usage"
-	"github.com/mrqwer/cairn/v3/internal/config"
-	"github.com/mrqwer/cairn/v3/internal/confighub"
-	"github.com/mrqwer/cairn/v3/internal/detect"
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/plan"
-	"github.com/mrqwer/cairn/v3/internal/tmux"
-	"github.com/mrqwer/cairn/v3/internal/trash"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/task"
+	"github.com/mrqwer/cairn/v4/internal/agents/usage"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/trash"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // The JSON golden corpus (U0 gate): every --json output of the CLI, captured
@@ -57,7 +51,6 @@ var jsonT0 = time.Date(2026, 11, 2, 9, 30, 0, 0, time.UTC)
 type jsonFix struct {
 	dir  string // HOME and the root of every fixture path
 	fd   *fakeDriver
-	kb   string // knowledge root
 	demo string // project demo's root
 }
 
@@ -69,35 +62,16 @@ const (
 	jsonConvImported = "01JW00000000000000000000I1"
 )
 
-// Note ids of the fixture.
-const (
-	jsonNoteDecision = "01JDQ8ABCDEFGHJKMNPQRSTV01"
-	jsonNoteUnknown  = "01JDQ8ABCDEFGHJKMNPQRSTV02"
-)
-
-const jsonHub = `version = 1
-
-[context.base]
-tools = ["claude"]
-
-[mcp.srv]
-command = "srv-mcp"
-args = ["stdio"]
-env = { SRV_TOKEN = { env = "SRV_TOKEN" } }
-tools = ["codex"]
-`
-
 // jsonFixture builds the reference home: a live session demo (one dead
 // pane, one extra pane) beside an unmanaged session scratch; projects demo
 // (active), old (archived) and broken.toml (a load error); conversations
 // waiting, working with risk and archived; tasks fix-login (open, worktree)
-// and docs (review); a knowledge root with three notes, one with an
-// unknown anchor; a hub with context.base and an untrusted mcp.srv; a faked
+// and docs (review); a claude CLAUDE.md and a codex MCP server; a faked
 // ccusage.
 func jsonFixture(t *testing.T) *jsonFix {
 	t.Helper()
 	dir, fd := wsTestEnv(t)
-	f := &jsonFix{dir: dir, fd: fd, kb: filepath.Join(dir, "data/cairn/knowledge"), demo: filepath.Join(dir, "src/demo")}
+	f := &jsonFix{dir: dir, fd: fd, demo: filepath.Join(dir, "src/demo")}
 	for _, k := range []string{"CAIRN_ORIGIN", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "EDITOR", "VISUAL", "NO_COLOR"} {
 		t.Setenv(k, "")
 		_ = os.Unsetenv(k)
@@ -111,15 +85,13 @@ func jsonFixture(t *testing.T) *jsonFix {
 	t.Cleanup(func() { time.Local = oldLocal })
 
 	// Seams: no real tool, tmux server, systemctl or ccusage is reached.
-	oldExe, oldHubLook, oldUsageLook, oldUsageRun := exePath, hubLookPath, usageLookPath, usageRunner
+	oldExe, oldUsageLook, oldUsageRun := exePath, usageLookPath, usageRunner
 	oldClient, oldRunner, oldInteractive := newTmuxClient, hostRunner, interactive
 	t.Cleanup(func() {
-		exePath, hubLookPath, usageLookPath, usageRunner = oldExe, oldHubLook, oldUsageLook, oldUsageRun
+		exePath, usageLookPath, usageRunner = oldExe, oldUsageLook, oldUsageRun
 		newTmuxClient, hostRunner, interactive = oldClient, oldRunner, oldInteractive
 	})
 	exePath = func() (string, error) { return testSelf, nil }
-	t.Cleanup(confighub.SetCairnPathForTest(func() (string, error) { return testSelf, nil }))
-	hubLookPath = func(string) (string, error) { return "", exec.ErrNotFound }
 	usageLookPath = func(string) (string, error) { return "/usr/bin/ccusage", nil }
 	usageRunner = &execx.FakeRunner{Responses: map[string]execx.Response{
 		"/usr/bin/ccusage session --id " + nativeUUID(1) + " --json --offline": {
@@ -202,23 +174,9 @@ func jsonFixture(t *testing.T) *jsonFix {
 		writeFile(t, task.Path(testDirs(t), tk.ID), string(b))
 	}
 
-	// Knowledge: a managed decision, a foreign note, and a managed note
-	// whose anchor cannot be checked (demo is not a git repository).
-	kbPut(t, f.kb, "demo/pool.md", "---\ncairn: 1\nid: "+jsonNoteDecision+"\ntitle: Pool size\ntype: decision\nproject: demo\n"+
-		"tags: [db]\ncreated: 2026-11-01T09:00:00Z\nupdated: 2026-11-01T09:00:00Z\n---\nKeep the login pool at eight.\n")
-	kbPut(t, f.kb, "foreign.md", "# Foreign note\nlogin needle text\n")
-	if err := os.Chtimes(filepath.Join(f.kb, "foreign.md"), jsonT0, jsonT0); err != nil {
-		t.Fatal(err)
-	}
-	kbPut(t, f.kb, "demo/anchored.md", "---\ncairn: 1\nid: "+jsonNoteUnknown+"\ntitle: Anchored\ntype: fact\nproject: demo\n"+
-		"anchors:\n  - demo:main.go at="+strings.Repeat("c", 40)+" obj="+strings.Repeat("d", 40)+"\n"+
-		"created: 2026-11-01T10:00:00Z\nupdated: 2026-11-01T10:00:00Z\n---\nmain.go starts the login server.\n")
-
-	// Config hub.
-	hubPut(t, filepath.Join(hubDir(dir), "hub.toml"), jsonHub)
-	hubPut(t, filepath.Join(hubDir(dir), "context", "base.md"), "Base\n")
-	hubPut(t, filepath.Join(dir, ".claude", "CLAUDE.md"), "mine\n")
-	hubPut(t, filepath.Join(dir, ".codex", "config.toml"), "[mcp_servers.fs]\ncommand = \"fs-mcp\"\n")
+	// Tool config the agent-config views read.
+	writeFile(t, filepath.Join(dir, ".claude", "CLAUDE.md"), "mine\n")
+	writeFile(t, filepath.Join(dir, ".codex", "config.toml"), "[mcp_servers.fs]\ncommand = \"fs-mcp\"\n")
 	return f
 }
 
@@ -236,9 +194,6 @@ type jsonCase struct {
 var volatile = map[string][]string{
 	// The id of a record import would create is new on every run.
 	"agent_import": {"/created/*/id"},
-	// The approval hash covers the rendering's target path, which is under
-	// the fixture's temp root: it differs on every run.
-	"config_trust_ls": {"/*/hash"},
 	// History events are stamped with the time they were recorded.
 	"history":      {"/events/*/ts"},
 	"history_show": {"/ts"},
@@ -256,15 +211,6 @@ var volatile = map[string][]string{
 }
 
 func jsonCases() []jsonCase {
-	trusted := func(t *testing.T, f *jsonFix) {
-		t.Helper()
-		trustViaCLI(t, "mcp.srv")
-	}
-	applied := func(t *testing.T, f *jsonFix) {
-		t.Helper()
-		trusted(t, f)
-		mustRun(t, "", "config", "apply", "--yes")
-	}
 	return []jsonCase{
 		// Reads.
 		{name: "status", args: []string{"status", "--json"}},
@@ -290,6 +236,7 @@ func jsonCases() []jsonCase {
 		{name: "agent_deny", args: []string{"agent", "deny", jsonConvWaiting, "--json"}, setup: permissionPrompt},
 		{name: "agent_ls_archived", args: []string{"agent", "ls", "--archived", "--json"}},
 		{name: "agent_find", args: []string{"agent", "find", "login", "--archived", "--json"}},
+		{name: "find", args: []string{"find", "login", "--archived", "--json"}},
 		{name: "agent_import", args: []string{"agent", "import", "--dry-run", "--json"}},
 		{name: "agent_doctor", args: []string{"agent", "doctor", "--json"}},
 		{name: "doctor_secrets", args: []string{"doctor", "secrets", "--json"}, setup: func(t *testing.T, f *jsonFix) {
@@ -311,41 +258,18 @@ func jsonCases() []jsonCase {
 		{name: "agent_profile_ls", args: []string{"agent", "profile", "ls", "--json"}},
 		{name: "agent_usage_by_project", args: []string{"agent", "usage", "--by", "project", "--json"}},
 		{name: "task_ls", args: []string{"task", "ls", "--json"}},
-		{name: "note_find", args: []string{"note", "find", "login", "--json"}},
-		{name: "note_ls", args: []string{"note", "ls", "--json"}},
-		{name: "note_show", args: []string{"note", "show", "demo/pool", "--json"}},
-		{name: "note_status", args: []string{"note", "status", "--json"}},
-		{name: "config_show", args: []string{"config", "show", "--json"}},
-		{name: "config_status", args: []string{"config", "status", "--json"}},
-		{name: "config_diff", args: []string{"config", "diff", "--json"}},
-		{name: "config_apply_dry_run", args: []string{"config", "apply", "--dry-run", "--json"}},
-		{name: "config_trust_ls", args: []string{"config", "trust", "ls", "--json"}, setup: trusted},
-		{name: "config_adopt_scan", args: []string{"config", "adopt", "--json"}},
-		{name: "config_drift", args: []string{"config", "drift", "--json"}, setup: func(t *testing.T, f *jsonFix) {
+		{name: "todo_ls", args: []string{"todo", "ls", "demo", "--all", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
-			// Codex's user AGENTS.md is off by default: enable it so
-			// context.base is shared by two tools, then change one by hand.
-			desc := readFile(t, filepath.Join("..", "confighub", "targets", "codex.toml"))
-			hubPut(t, filepath.Join(hubDir(f.dir), "targets", "codex.toml"), strings.Replace(desc,
-				"context_max_bytes = 32768\nenabled = false", "context_max_bytes = 32768\nenabled = true", 1))
-			hubPut(t, filepath.Join(hubDir(f.dir), "hub.toml"), strings.Replace(jsonHub,
-				"[context.base]\ntools = [\"claude\"]", "[context.base]\ntools = [\"claude\", \"codex\"]", 1))
-			applied(t, f)
-			md := filepath.Join(f.dir, ".claude", "CLAUDE.md")
-			hubPut(t, md, strings.Replace(readFile(t, md), "Base", "Base by hand", 1))
+			old := boardNow
+			boardNow = func() time.Time { return time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC) }
+			t.Cleanup(func() { boardNow = old })
+			mustRun(t, "", "todo", "add", "-p", "demo", "write the docs")
+			mustRun(t, "", "todo", "add", "-p", "demo", "fix login", "--conv", jsonConvWorking)
+			mustRun(t, "", "todo", "start", "demo/1")
+			mustRun(t, "", "todo", "add", "-p", "demo", "ship it")
+			mustRun(t, "", "todo", "done", "demo/3")
 		}},
-		{name: "config_doctor", args: []string{"config", "doctor", "--json"}},
 		{name: "doctor_workspace", args: []string{"doctor", "workspace", "--json"}},
-		{name: "doctor_knowledge", args: []string{"doctor", "knowledge", "--json"}},
-		{name: "doctor_confighub", args: []string{"doctor", "confighub", "--json"}},
-		{name: "doctor_nvim", args: []string{"doctor", "nvim", "--json"}, setup: func(t *testing.T, f *jsonFix) {
-			t.Helper()
-			// nvim 0.13.0 is installed; the plugin is not (an optional skip).
-			oldLook, oldVer := nvimLookPath, nvimVersion
-			t.Cleanup(func() { nvimLookPath, nvimVersion = oldLook, oldVer })
-			nvimLookPath = func(name string) (string, error) { return "/usr/bin/" + name, nil }
-			nvimVersion = func(context.Context, string) (string, error) { return "NVIM v0.13.0\n", nil }
-		}},
 		{name: "history", args: []string{"history", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
 			// An undo made from the terminal UI: the archive of old is
@@ -355,10 +279,6 @@ func jsonCases() []jsonCase {
 			_ = os.Unsetenv("CAIRN_ORIGIN")
 		}},
 		{name: "history_show", args: []string{"history", "show", "000003", "--json"}},
-		{name: "host_plan", args: []string{"host", "plan", "--json"}, setup: jsonHostStubs},
-		{name: "host_disk-clean", args: []string{"host", "disk-clean", "--json"}, setup: jsonDiskStubs},
-		{name: "host_backup_run", args: []string{"host", "backup", "run", "--json"}},
-		{name: "wip_ls", args: []string{"wip", "ls", "--all", "--json"}},
 		{name: "account_ls", args: []string{"account", "ls", "--json"}},
 		{name: "account_usage", args: []string{"account", "usage", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
@@ -407,7 +327,6 @@ func jsonCases() []jsonCase {
 		{name: "agent_set", args: []string{"agent", "set", "fix login", "--profile", "", "--json"}},
 		{name: "system_trash_restore", args: []string{"system", "trash", "restore", "2026-12-01/090000-x-1", "--json"}, setup: jsonTrashItem},
 		{name: "system_trash_empty", args: []string{"system", "trash", "empty", "--yes", "--json"}, setup: jsonTrashItem},
-		{name: "config_trust_preview", args: []string{"config", "trust", "mcp.srv", "--preview", "--json"}},
 		{name: "task_finish_dry_run_merge", args: []string{"task", "finish", "fix-login", "--merge", "--dry-run", "--json"}, setup: jsonGitTask},
 		{name: "config_explain_all", args: []string{"config", "explain", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
@@ -422,30 +341,6 @@ func jsonCases() []jsonCase {
 			writeFile(t, filepath.Join(f.dir, "config/cairn/cairn.toml"), "# mine\n[agents]\n")
 		}},
 		// Writes, each in its own fixture.
-		{name: "config_apply_yes", args: []string{"config", "apply", "--yes", "--json"}},
-		{name: "config_rm", args: []string{"config", "rm", "context.base", "--yes", "--json"}, setup: applied},
-		{name: "config_release", args: []string{"config", "release", "context.base", "--yes", "--json"}, setup: func(t *testing.T, f *jsonFix) {
-			t.Helper()
-			// A second context item shares CLAUDE.md with context.base, so
-			// the release warns. Release never writes or skips a file: its
-			// written and skipped are always empty (apply_yes covers them).
-			hubPut(t, filepath.Join(hubDir(f.dir), "hub.toml"), jsonHub+"\n[context.extra]\ntools = [\"claude\"]\n")
-			hubPut(t, filepath.Join(hubDir(f.dir), "context", "extra.md"), "Extra\n")
-			applied(t, f)
-		}},
-		{name: "config_untrust", args: []string{"config", "untrust", "mcp.srv", "--json"}, setup: trusted},
-		{name: "config_trust", args: []string{"config", "trust", "mcp.srv", "--json"}, stdin: "y\n", tty: true, setup: func(t *testing.T, f *jsonFix) {
-			t.Helper()
-			// mcp.srv renders for agy too; codex's rendering is approved
-			// first, so the run approves agy's and lists codex's as already.
-			hubPut(t, filepath.Join(hubDir(f.dir), "hub.toml"), strings.Replace(jsonHub,
-				"tools = [\"codex\"]", "tools = [\"agy\", \"codex\"]", 1))
-			setTTY(t, true)
-			if out, err := runHost(t, "y\n", "config", "trust", "mcp.srv", "--tool", "codex"); err != nil {
-				t.Fatalf("%v\n%s", err, out)
-			}
-		}},
-		{name: "config_adopt_items_yes", args: []string{"config", "adopt", "--item", "codex:mcp.fs", "--yes", "--json"}},
 		{name: "project_window_add", args: []string{"project", "window", "add", "demo", "logs", "--cmd", "tail -f x.log", "--json"}},
 		{name: "project_window_rm", args: []string{"project", "window", "rm", "demo", "logs", "--json"}, setup: func(t *testing.T, f *jsonFix) {
 			t.Helper()
@@ -459,20 +354,6 @@ func jsonCases() []jsonCase {
 		{name: "project_dir_add", args: []string{"project", "dir", "add", "demo", "~/docs", "--json"}},
 		{name: "project_dir_rm", args: []string{"project", "dir", "rm", "demo", "~/docs", "--json"}},
 		{name: "project_rename", args: []string{"project", "rename", "old", "older", "--json"}},
-		{name: "note_add", args: []string{"note", "add", "Retry budget", "--project", "demo", "--type", "decision",
-			"--text-file", "-", "--json"}, stdin: "Three retries, then fail.\n"},
-		{name: "note_edit", args: []string{"note", "edit", "foreign", "--json"}, setup: func(t *testing.T, f *jsonFix) {
-			t.Helper()
-			fakeEditor(t, func(p string) error { return os.WriteFile(p, []byte("# Foreign note\nedited\n"), 0o644) })
-		}},
-		{name: "note_rm_yes", args: []string{"note", "rm", "foreign", "--yes", "--json"}},
-		{name: "note_adopt_yes", args: []string{"note", "adopt", "foreign", "--yes", "--json"}},
-		{name: "note_confirm", args: []string{"note", "confirm", "demo/anchored", "--json"}},
-		{name: "note_archive", args: []string{"note", "archive", "demo/pool", "--json"}},
-		{name: "note_unarchive", args: []string{"note", "unarchive", "demo/pool", "--json"}, setup: func(t *testing.T, f *jsonFix) {
-			t.Helper()
-			mustRun(t, "", "note", "archive", "demo/pool")
-		}},
 		// Last: the codex session it writes would be imported by the
 		// agents cases above.
 		{name: "agent_quota", args: []string{"agent", "quota", "--json"}, setup: func(t *testing.T, f *jsonFix) {
@@ -530,42 +411,6 @@ func jsonGitTask(t *testing.T, f *jsonFix) {
 		}
 		writeFile(t, task.Path(testDirs(t), tk.ID), string(b))
 	}
-}
-
-// jsonDiskStubs gives disk-clean a working docker through a fake runner,
-// so its dry run plans the container rules and runs only docker info.
-func jsonDiskStubs(t *testing.T, _ *jsonFix) {
-	t.Helper()
-	fakeContainerTools(t, &execx.FakeRunner{Responses: map[string]execx.Response{"docker info": {}}}, "docker")
-}
-
-// jsonHostStubs pins the host seams for host plan: a detected GNOME
-// desktop, one user unit, one root drop-in, an empty system root and the
-// binary below the fixture, and no ownership check.
-func jsonHostStubs(t *testing.T, f *jsonFix) {
-	t.Helper()
-	oldDesired, oldCheck, oldDetect, oldBuilder, oldRoot := hostDesired, checkSelf, detectSystem, plan.RootBuilder, sysRoot
-	t.Cleanup(func() {
-		hostDesired, checkSelf, detectSystem, plan.RootBuilder, sysRoot = oldDesired, oldCheck, oldDetect, oldBuilder, oldRoot
-	})
-	sysRoot = fsx.Root{Dir: filepath.Join(f.dir, "sysroot")}
-	if err := os.MkdirAll(sysRoot.Dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	detectSystem = func(context.Context) (detect.System, error) { return detect.System{Desktop: "gnome"}, nil }
-	target := filepath.Join(f.dir, "config/systemd/user/cairn-test.service")
-	hostDesired = func(context.Context, *config.Config, detect.System, string) ([]plan.Action, error) {
-		return []plan.Action{{Kind: plan.WriteFile, Path: target, Content: []byte("[Unit]\nDescription=test\n"), Reason: "test unit"}}, nil
-	}
-	plan.RootBuilder = func(string, config.Host, detect.System, string) ([]plan.Action, error) {
-		return []plan.Action{{Kind: plan.WriteFile, Path: "/etc/systemd/sleep.conf.d/50-cairn.conf", Content: []byte("cairn test\n"), NeedsRoot: true}}, nil
-	}
-	checkSelf = func(fsx.Root, string) error { return nil }
-	// host resolves its own binary: a real file below the fixture (the
-	// fixture's exePath is restored by jsonFixture).
-	self := filepath.Join(f.dir, "bin", "cairn")
-	writeFile(t, self, "")
-	exePath = func() (string, error) { return self, nil }
 }
 
 func TestJSONGolden(t *testing.T) {

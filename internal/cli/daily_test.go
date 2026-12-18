@@ -2,12 +2,11 @@ package cli
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 func TestSyncPlansAndApplies(t *testing.T) {
@@ -90,15 +89,12 @@ func TestLsShowsProjectsAndLatestConversations(t *testing.T) {
 	}
 }
 
-func TestFindGroupsConversationsAndNotes(t *testing.T) {
+func TestFindSearchesConversations(t *testing.T) {
 	dir, _, _ := agentsTestEnv(t)
 	writeClaudeTranscript(t, dir, nativeUUID(1), dir, findT0, "fix the login pool", "ok")
 	mustRun(t, "", "agent", "import")
-	kbPut(t, filepath.Join(dir, "data/cairn/knowledge"), "a.md", "# Pool note\nlogin pool size\n")
-	out := mustRun(t, "", "find", "login", "pool")
-	c, n := strings.Index(out, "Conversations"), strings.Index(out, "Notes")
-	if c < 0 || n < c || !strings.Contains(out[c:n], "fix the login pool") || !strings.Contains(out[n:], "a.md") {
-		t.Fatalf("find:\n%s", out)
+	if got, want := mustRun(t, "", "find", "login", "pool"), mustRun(t, "", "agent", "find", "login", "pool"); got != want || !strings.Contains(got, "fix the login pool") {
+		t.Fatalf("find:\n%s\nagent find:\n%s", got, want)
 	}
 }
 

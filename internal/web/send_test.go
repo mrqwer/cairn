@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/approval"
+	"github.com/mrqwer/cairn/v4/internal/agents/approval"
 )
 
 // TestUISendRunsFixedArgv: POST /ui/send runs exactly

@@ -60,8 +60,8 @@ at most every 30 s), and the strip says so while it runs (`importing 64/214 conv
 180 · codex 34)`); rows fill in as each batch lands. It reads the tools' files only and writes
 conversation records only, like `cairn agent import`. It leaves alone a transcript in a directory
 where a launch is still being identified, and does not reread a transcript that failed until it
-changes. The DevLog parts (the daily in the strip, the note in a preview) show only with the notes
-module on. The top strip counts waiting and working agents, config drift, the doctor's verdict
+changes. The DevLog parts (the daily in the strip, the note in a preview) show only when a project names a
+`note` or the DevLog registry exists. The top strip counts waiting and working agents, the doctor's verdict
 and today's MUST items (`today 2/3 MUST`, or `no daily → /day`). The preview (on the right from
 160 columns, else right under the list) shows the
 note's `Сейчас` / `Следующий шаг`, git status and the last conversation; on a conversation, the
@@ -78,20 +78,23 @@ something (the change bus, see `cairn system poke`), and otherwise records every
 | `n u` / `n c` / `n i` | new claude / codex / agy conversation in the project |
 | `n a` | new conversation on an account: ←/→ tool, the account preselected by routing (`cairn agent new <tool> --project=<p> --now --account=<a>`) |
 | `N` | open the project's DevLog note in `$EDITOR` |
-| `r` · `a` · `d` | rename · switch account · archive (asks y/N; `cairn undo` brings it back); `a` starts with the `↷` account when routing suggests one |
-| `e` | edit the project config (on Knowledge: the note) |
-| `:` or `Ctrl-P` | palette: every action as "verb object" with its `cairn` command on the right |
-| `g d` `h` `t` `k` `c` `s` `o` `w` | jump to Doctor, History, Tasks, Knowledge, agent Config, Settings, hOst, Workspaces |
+| `T` / `E` | board: add a task to the project / edit its notes in `$EDITOR` ([board](board.md)) |
+| `r` · `a` · `d` | rename · switch account · archive (asks y/N; `cairn undo` brings it back); `a` starts with the `↷` account when routing suggests one. On a project row `r` renames the project (`cairn project rename`) and `d` archives it (`cairn project archive`, asks y/N) |
+| `X` · `D` | on a conversation: restart its tool in its pane (`cairn agent restart`, the same conversation resumes; one that does not run is opened) · delete its record (`cairn agent rm`, undoable; the palette also has *delete with transcript*, `--purge`, which moves the transcript to cairn's trash). Both ask y/N |
+| `w` · `W` · `s` | on a project: new window (asks its name; `cairn project window add`) · close a window (pick it, then y/N; `cairn project window rm`) · stop its tmux session (reads `cairn project stop --plan`, then y/N; Shift+Y and `--force` when a pane runs a program or it is the session you are in; not undoable: `Enter`/`cairn open` starts it again). *Rename window* is in the palette |
+| `e` | edit the project config |
+| `:` or `Ctrl-P` | palette: every action as "verb object" with its `cairn` command on the right. The essentials come first (go there, new conversation, rename, restart, windows, session, archive, delete), then the screens |
+| `g d` `h` `t` `s` `w` | jump to Doctor, History, Tasks, Settings, Workspaces |
 | `g a` (`:triage`) | triage every conversation: `Space` selects (`x` clears), `m` move, `r` rename, `*` important, `o` open, `d` archive, `u` unarchive; `Enter` in its filter keeps the filter (see the [agents guide](agents.md#triage)) |
 | `Tab` `Shift-Tab` | next / previous tab (Tasks: Tasks, Conversations, Usage; a project's windows) |
 | `J` `K` | scroll the preview or detail (a conversation's preview starts at its end and scrolls up from there) |
 | `Ctrl-/` | toggle the preview (on by default from 120 columns) |
-| `Ctrl-L` | refresh now; also what runs usage, staleness and the doctor probes |
-| `L` | command log: the last 200 commands with output and exit word (else a one-line toast) |
+| `Ctrl-L` / `L` | refresh now (also what runs usage, staleness and the doctor probes) / command log: the last 200 commands with output and exit word (else a one-line toast) |
 | `?` | help; type to search it |
 | `q` `Esc` | back; on home, close. `Ctrl-C` quits (asks while a command runs) |
 
-The same keys mean the same thing on every screen; actions without a key are in the palette.
+The same keys mean the same thing on every screen; actions without a key are in the palette. The
+footer lists the everyday keys only; `?` and the palette list the control keys (`X D w W s`) too.
 An action runs one of four ways: **run** in the background (output in the log), **handoff** (the UI
 gives the terminal to the command, e.g. an editor or a `sudo` prompt, and comes back), **exec**
 (`open` replaces the UI, so the popup closes), or **show** (the command is printed for you to run).
@@ -119,8 +122,7 @@ the browser on a one-time launch code (`/?c=…`, single use, valid 60 seconds),
 sits in the browser launcher's command line or in your history. `cairn web --url` prints the URL
 with the token (`/?t=…`). Either one sets a cookie and redirects to a clean URL. Open
 `cairn web --url`'s URL again if the browser loses it. Scripts can send `Authorization: Bearer <token>` to
-`/api/v1/{status, plan, tasks, conversations, usage, knowledge, config/status, config/diff,
-history, doctor, host/plan, settings}`: the same JSON as the CLI's `--json`.
+`/api/v1/{status, plan, tasks, conversations, usage, history, doctor, settings}`: the same JSON as the CLI's `--json`.
 
 An action in the browser first shows a preview: the command and what it would do (the plan, the
 diff, the finish steps), produced by the command's own dry run. Confirming runs exactly what you
@@ -130,9 +132,8 @@ live and has a Cancel button (same as `Ctrl-C`). One job runs at a time.
 
 What the web never does; it shows the command to run in a terminal instead:
 
-- approve trust (`cairn config trust`), and an undo that would give an approval back;
 - a finish whose preview reports lost work or a blocker;
-- anything with `--force`, `sudo` (host apply) or `--prune`;
+- anything with `--force`, `sudo` or `--prune`;
 - edits, adopt, restore and review (they need an editor or a terminal); open, resume, the note and an account login go to your tmux instead (see the [web guide](web.md)).
 
 `--read-only` refuses every action (403). `--listen` on a non-loopback address needs

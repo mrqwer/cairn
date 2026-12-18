@@ -18,7 +18,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/index"
+	"github.com/mrqwer/cairn/v4/internal/agents/index"
 )
 
 // Hit is one secret in a transcript as the cache keeps it: the line

@@ -3,8 +3,8 @@ package view
 import (
 	"net/url"
 
-	"github.com/mrqwer/cairn/v3/internal/config"
-	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/config"
+	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
 // SettingJSON is one configuration key in config explain --json: its

@@ -16,12 +16,13 @@ var KeyMap = []KeyHelp{
 	{"l → / h ←", "expand / collapse"},
 	{"Ctrl-/", "toggle the preview"},
 	{"n u c i a", "new conversation: claude / codex / agy / on an account"},
-	{"N", "open the project's DevLog note in $EDITOR"},
-	{"r", "rename the conversation"},
+	{"N T E", "DevLog note ($EDITOR) · board: add a task · edit its notes"},
+	{"r", "rename the conversation, or the project"},
 	{"a", "switch the conversation's account"},
-	{"d", "archive (asks y/N; cairn undo brings it back)"},
-	{"y / !", "approve a permission prompt once / deny it (Y confirms)"},
-	{"R", "reply one line to a conversation (cairn agent send)"},
+	{"d", "archive the conversation or project (asks y/N; undoable)"},
+	{"X D", "restart the conversation in its pane / delete it (ask y/N)"},
+	{"w W s", "project: new window / close a window / stop its session (y/N)"},
+	{"y / ! R", "approve a prompt once / deny it (Y confirms) / reply one line"},
 	{"Space", "triage: select a conversation (the keys below act on all selected)"},
 	{"x", "triage: clear the selection (also Esc when no filter is set)"},
 	{"/ … Enter", "triage: keep the filter and go back to the list (Space selects)"},
@@ -30,28 +31,32 @@ var KeyMap = []KeyHelp{
 	{"u", "triage: unarchive"},
 	{"e", "edit the project config"},
 	{": Ctrl-P", "command palette: every action and its command"},
-	{"g d h t k c s o w", "jump: doctor history tasks knowledge config settings host workspaces"},
+	{"g d h t s w", "jump: doctor history tasks settings workspaces"},
 	{"g a", "jump: triage (every conversation)"},
 	{"g i", "jump: Needs you on home"},
 	{"Tab Shift-Tab", "next / previous tab of a screen"},
 	{"J K", "scroll the preview or detail"},
-	{"Ctrl-L", "refresh now"},
-	{"L", "command log"},
+	{"Ctrl-L / L", "refresh now / command log"},
 	{"?", "help (type to search)"},
 	{"q Esc", "back; on home, close"},
 }
 
 // MapKeys are the printable keys the map binds outside the filter (/
 // starts the filter; other letters do nothing there).
-const MapKeys = "jkgGlhnNradeLJKq?:/mou*xy!R"
+const MapKeys = "jkgGlhnNradeLJKq?:/mou*xy!RXDswWTE"
 
 // ActionKeys are, per key, the actions that may carry it: the verb the
 // key means on every view.
 var ActionKeys = map[string][]string{
-	"e": {"ws.edit", "knowledge.edit"},
-	"d": {ActionArchive, "knowledge.archive"},
+	"e": {"ws.edit"},
+	"d": {ActionArchive, ActionProjectArchive},
 	"a": {ActionSwitch},
-	"r": {ActionRename},
+	"r": {ActionRename, ActionProjectRename},
+	"X": {ActionRestart},
+	"D": {ActionRm},
+	"s": {ActionStop},
+	"w": {ActionWindowAdd},
+	"W": {ActionWindowRm},
 	"m": {ActionMove},
 	"*": {ActionImportant},
 	"o": {ActionOpen},
@@ -96,9 +101,8 @@ var Jumps = []struct {
 	Key    rune
 	Screen ScreenID
 }{
-	{'d', ScreenDoctor}, {'h', ScreenHistory}, {'t', ScreenTasks}, {'k', ScreenKnowledge},
-	{'c', ScreenConfig}, {'s', ScreenSettings}, {'o', ScreenHost}, {'w', ScreenWorkspaces},
-	{'a', ScreenTriage},
+	{'d', ScreenDoctor}, {'h', ScreenHistory}, {'t', ScreenTasks}, {'s', ScreenSettings},
+	{'w', ScreenWorkspaces}, {'a', ScreenTriage},
 }
 
 // JumpTo is the screen g key opens.
@@ -179,17 +183,19 @@ func NewConvAction(project, tool string) Action {
 }
 
 // ProjectActions are the actions of project id (its file at revision
-// rev) on the home view: go there (Enter), edit its config (e), plan,
-// apply.
+// rev) on the home view: go there (Enter), its windows and session
+// (ControlProjectActions), edit its config (e), plan, apply.
 func ProjectActions(id, rev string, changes int, known bool) []Action {
-	return []Action{openAction(id), editAction(id), planAction(id), withRev(applyAction(id, changes, known), rev)}
+	as := append([]Action{openAction(id)}, ControlProjectActions(id)...)
+	return append(as, editAction(id), planAction(id), withRev(applyAction(id, changes, known), rev))
 }
 
 // ConvActions are the actions of a home conversation: resume (Enter, it
-// jumps to a live pane), rename (r), switch account (a, when its tool
-// has accounts), archive (d).
+// jumps to a live pane), rename (r), restart (X), switch account (a, when
+// its tool has accounts), archive (d), delete (D), delete with the
+// transcript (palette).
 func ConvActions(c HomeConv) []Action {
-	as := []Action{resumeAction(c.ID), withRev(RenameAction(c.ID), c.Rev)}
+	as := []Action{resumeAction(c.ID), withRev(RenameAction(c.ID), c.Rev), RestartAction(c)}
 	if c.Accounts {
 		sw := withRev(switchAction(c.ID), c.Rev)
 		if c.Route != nil {
@@ -197,7 +203,7 @@ func ConvActions(c HomeConv) []Action {
 		}
 		as = append(as, sw)
 	}
-	return append(as, withRev(archiveAction(c.ID), c.Rev))
+	return append(as, withRev(archiveAction(c.ID), c.Rev), withRev(RmAction(c.ID), c.Rev), PurgeAction(c.ID))
 }
 
 // Confirms reports an action that asks y/N before it runs from a key or
@@ -270,19 +276,14 @@ func PaletteLabel(a Action, object string) string {
 type PaletteAction struct {
 	Action
 	Object string
-	Module string
 }
 
 // GlobalActions are the palette's actions that need no selection: add a
-// project, bring every project up, start a task, apply the agent config
-// and the host settings, adopt agent config made by hand.
+// project, bring every project up, start a task.
 func GlobalActions() []PaletteAction {
 	return []PaletteAction{
-		{AddProjectAction(), "", ""},
-		{upAction(), "", ""},
-		{newTaskAction(), "", ""},
-		{configApplyAction(""), "agent config", "hub"},
-		{configAdoptAction(), "agent config", "hub"},
-		{hostApplyAction(), "host settings", "host"},
+		{AddProjectAction(), ""},
+		{upAction(), ""},
+		{newTaskAction(), ""},
 	}
 }

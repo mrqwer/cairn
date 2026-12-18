@@ -2,16 +2,14 @@ package web
 
 import (
 	"bufio"
-	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view"
 )
 
 // startJob previews and confirms ws.up (whose run the fake does as its
@@ -169,103 +167,5 @@ func TestJobEventsOnSSE(t *testing.T) {
 		case <-deadline:
 			t.Fatal("no job event")
 		}
-	}
-}
-
-// hubFixture is a temp home with a hub whose hook for claude runs code: it
-// is untrusted, so config apply --yes skips it and exits 4.
-func hubFixture(t *testing.T, home string) {
-	t.Helper()
-	hub := filepath.Join(home, "config", "cairn", "hub")
-	for _, d := range []string{hub, filepath.Join(home, ".claude")} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	const toml = "version = 1\n[hook.claude.notify]\nevent = \"Notification\"\ncommand = [\"notify-send\", \"claude needs you\"]\n\n" +
-		"[setting.claude]\nmodel = \"opus\"\n"
-	if err := os.WriteFile(filepath.Join(hub, "hub.toml"), []byte(toml), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// TestConfigApplyYesPartlyDone: the real CLI behind the web: --yes never
-// approves an executable item, so the job ends "partly done" and its
-// output names the trust command.
-func TestConfigApplyYesPartlyDone(t *testing.T) {
-	f := newChildCLI(t, "cli", nil)
-	home := f.dir
-	hubFixture(t, home)
-	l := startActions(t, Options{}, dataFake(), f)
-	form, body := l.preview(t, "config.apply", "")
-	if !strings.Contains(body, "notify-send") {
-		t.Fatalf("preview lacks the hook:\n%s", body)
-	}
-	body = l.waitJob(t, l.confirm(t, "config.apply", form))
-	if !strings.Contains(body, ">partly done<") || !strings.Contains(body, "cairn config trust") {
-		t.Fatalf("job:\n%s", body)
-	}
-	settings, _ := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
-	if strings.Contains(string(settings), "notify-send") || !strings.Contains(string(settings), "opus") {
-		t.Fatalf("settings.json:\n%s", settings)
-	}
-	if _, err := os.Stat(filepath.Join(home, "state", "cairn", "confighub", "trust.json")); err == nil {
-		t.Fatal("trust.json written from the web")
-	}
-	// History records the web as the origin.
-	hist, _ := os.ReadFile(filepath.Join(home, "state", "cairn", "history.jsonl"))
-	if !strings.Contains(string(hist), `"origin":"web"`) {
-		t.Fatalf("history:\n%s", hist)
-	}
-}
-
-// TestConcurrentWebAndCLIApplyLocks (Review Focus 3): a CLI writer holds
-// the confighub lock (in another process) while the web applies: the
-// CLI's lock decides, and the web job fails with the CLI's busy sentence.
-func TestConcurrentWebAndCLIApplyLocks(t *testing.T) {
-	f := newChildCLI(t, "cli", []string{"WEB_CLI_LOCKWAIT=300ms"})
-	home := f.dir
-	hubFixture(t, home)
-	l := startActions(t, Options{}, dataFake(), f)
-	form, _ := l.preview(t, "config.apply", "")
-
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	holder := exec.Command(self)
-	holder.Env = append(childEnv(t, home), "CAIRN_WEB_CHILD=flock",
-		"WEB_FAKE_LOCK="+filepath.Join(home, "state", "cairn", "confighub", "lock"))
-	stdin, err := holder.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := holder.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := holder.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = stdin.Close(); _ = holder.Wait() })
-	if l, _ := bufio.NewReader(out).ReadString('\n'); l != "locked\n" {
-		t.Fatalf("holder: %q", l)
-	}
-	go func() { _, _ = io.Copy(io.Discard, out) }()
-
-	body := l.waitJob(t, l.confirm(t, "config.apply", form))
-	if !strings.Contains(body, ">failed<") || !strings.Contains(body, esc("busy: another cairn config command is writing; try again")) {
-		t.Fatalf("job:\n%s", body)
-	}
-	if b, _ := os.ReadFile(filepath.Join(home, ".claude", "settings.json")); strings.Contains(string(b), "opus") {
-		t.Fatal("written while the lock was held")
-	}
-	// The lock released, the same apply goes through.
-	_ = stdin.Close()
-	_ = holder.Wait()
-	form, _ = l.preview(t, "config.apply", "")
-	body = l.waitJob(t, l.confirm(t, "config.apply", form))
-	if !strings.Contains(body, ">partly done<") {
-		t.Fatalf("after release:\n%s", body)
 	}
 }

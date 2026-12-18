@@ -20,9 +20,9 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // Task statuses.
@@ -74,8 +74,8 @@ type Task struct {
 	// conversation names its own.
 	Profile string `toml:"profile,omitempty"`
 	// FinishCommit is set by task finish: the commit the base branch points
-	// at after --merge, the pushed branch tip for --pr. It is the baseline
-	// of the record's anchors; tasks finished before it existed have none.
+	// at after --merge, the pushed branch tip for --pr; tasks finished
+	// before it existed have none.
 	FinishCommit string `toml:"finish_commit,omitempty"`
 }
 

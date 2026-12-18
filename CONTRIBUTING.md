@@ -42,8 +42,7 @@ With your own config but a separate tmux server: `cairn --socket try …`.
 | `internal/ui/tui`, `internal/web` | the terminal UI and the web dashboard (`static/js/<screen>.js` per screen) |
 | `internal/agents` | conversations, accounts, approvals, tasks; `adapter/builtin/*.toml` describe claude, codex and agy |
 | `internal/workspace`, `internal/reconcile`, `internal/tmux` | declared projects and how tmux is made to match |
-| `internal/confighub` | the config hub (one source, rendered into each tool's files) |
-| `internal/host`, `internal/knowledge`, `internal/nvim` | optional modules |
+| `internal/harness` | what each AI tool is set up with (read-only inventory, hook install) |
 | `profiles/examples` | example configurations, loaded and planned by `go test ./profiles/` |
 | `docs/guide` | the user guide; `docs/specs` the designs; `docs/principles.md` the rules |
 

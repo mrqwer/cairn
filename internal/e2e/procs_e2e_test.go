@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/proc"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/proc"
 )
 
 // Process helpers for the e2e tests: /proc on Linux, ps (internal/proc)

@@ -6,7 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // renumber gives the leaves of n their traversal positions (1-based), as

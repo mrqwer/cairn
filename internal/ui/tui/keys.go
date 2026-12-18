@@ -5,10 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/modules"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/ui/term"
-	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/ui/term"
+	"github.com/mrqwer/cairn/v4/internal/view"
 )
 
 // Key handles one key press with the shared key map (spec ux-v2 §4) and
@@ -133,7 +132,11 @@ func (m *Model) runeKey(r rune) Effect {
 		m.logOn = !m.logOn
 	case 'N':
 		return m.openNote()
-	case 'e', 'r', 'a', 'd':
+	case 'T':
+		return m.boardAdd()
+	case 'E':
+		return m.boardNotes()
+	case 'e', 'r', 'a', 'd', 'X', 'D', 's', 'w', 'W':
 		return m.action(string(r))
 	case 'y', '!', 'R':
 		if m.id() == view.ScreenHome {
@@ -222,28 +225,18 @@ func bringsClient(a view.Action) bool {
 	return a.ID == view.ActionNewConv || a.ID == view.ActionResume
 }
 
-// prefixHint is the footer while g or n waits for its second key; the
-// jumps of modules that are off are left out (spec v3 §13 #3).
-func prefixHint(r rune, mods modules.Set) string {
+// prefixHint is the footer while g or n waits for its second key.
+func prefixHint(r rune) string {
 	if r != 'g' {
 		return view.PrefixN
 	}
-	h := view.PrefixG
-	for m, jump := range map[string]string{modules.Knowledge: " · k knowledge", modules.Host: " · o host"} {
-		if !mods.On(m) {
-			h = strings.Replace(h, jump, "", 1)
-		}
-	}
-	return h
+	return view.PrefixG
 }
 
 // startFilter opens the filter line with text typed so far.
 func (m *Model) startFilter(text string) {
 	p := m.pane()
 	m.mode = modeFilter
-	if m.id() == view.ScreenKnowledge && p.filter == "" {
-		p.filter = p.p.Query
-	}
 	p.filter += safeTitle(text)
 	p.sel, p.top = 0, 0
 	m.filterSel()
@@ -269,8 +262,7 @@ func (m *Model) projectDetail() bool {
 }
 
 // filterKey edits the filter as it is typed (fuzzy, live): Enter leaves
-// the line and goes there (on Knowledge it runs knowledge find), the
-// arrows move, Esc clears it and leaves filter mode (letters are keys
+// the line and goes there, the arrows move, Esc clears it and leaves filter mode (letters are keys
 // again; a second Esc closes).
 func (m *Model) filterKey(k term.Key) Effect {
 	p := m.pane()
@@ -278,24 +270,14 @@ func (m *Model) filterKey(k term.Key) Effect {
 	case term.KeyEsc:
 		m.mode = modeNormal
 		m.esc = true
-		if p.filter == "" && p.p.Query == "" {
+		if p.filter == "" {
 			return Effect{}
 		}
 		p.filter, p.sel, p.top = "", 0, 0
-		if m.id() == view.ScreenKnowledge && p.p.Query != "" {
-			p.p.Query = ""
-			return m.reload(m.id())
-		}
 	case term.KeyEnter:
 		m.mode = modeNormal
 		if m.triage() { // the filter stays: Space selects in it, a second Enter goes
 			return Effect{}
-		}
-		if m.id() == view.ScreenKnowledge {
-			text := strings.TrimSpace(p.filter)
-			p.filter = ""
-			p.p.Query, p.p.ID, p.detail, p.sel, p.top = text, "", false, 0, 0
-			return m.reload(m.id())
 		}
 		return m.enterKey()
 	case term.KeyDown, term.KeyCtrlN:
@@ -431,7 +413,7 @@ func (m *Model) escKey(bool) Effect {
 	if m.triage() && p.filter == "" && len(m.picked) > 0 {
 		return m.clearPicks()
 	}
-	if p.filter != "" || p.p.Query != "" {
+	if p.filter != "" {
 		eff := m.back(false)
 		m.esc = true
 		return eff
@@ -513,10 +495,10 @@ func (m *Model) pageBy(dir int) Effect {
 	return m.move(dir * max(m.listH-1, 1))
 }
 
-// detailScreens have a detail per row; Host shows its detail always.
+// hasRowDetail reports a screen (tab) with a detail per row.
 func hasRowDetail(id view.ScreenID, tab string) bool {
 	switch id {
-	case view.ScreenWorkspaces, view.ScreenKnowledge, view.ScreenConfig, view.ScreenHistory:
+	case view.ScreenWorkspaces, view.ScreenHistory:
 		return true
 	case view.ScreenTasks:
 		return tab == "" || tab == view.TabTasks
@@ -524,8 +506,7 @@ func hasRowDetail(id view.ScreenID, tab string) bool {
 	return false
 }
 
-// openDetail is Enter: the selected row's detail (loaded), Host's own
-// detail, or on Doctor the screen that fixes the check (else its fix
+// openDetail is Enter: the selected row's detail (loaded), or on Doctor the screen that fixes the check (else its fix
 // command is shown).
 func (m *Model) openDetail() Effect {
 	p := m.pane()
@@ -534,10 +515,6 @@ func (m *Model) openDetail() Effect {
 	}
 	id := m.id()
 	items := m.items(p)
-	if id == view.ScreenHost {
-		p.detail, p.dtop = p.s.Detail != nil, 0
-		return Effect{}
-	}
 	if p.sel >= len(items) || p.sel >= len(m.rows(p)) {
 		return Effect{} // nothing selected, or a panel row (no detail)
 	}
@@ -596,9 +573,6 @@ func (m *Model) back(quit bool) Effect {
 	case !quit && p.filter != "":
 		p.filter, p.sel, p.top = "", 0, 0
 		return Effect{}
-	case !quit && p.p.Query != "":
-		p.p.Query, p.sel, p.top = "", 0, 0
-		return m.reload(m.id())
 	case m.id() != view.ScreenHome:
 		return m.enter(view.ScreenHome)
 	}
@@ -700,9 +674,9 @@ func (m *Model) action(key string) Effect {
 		if _, ok := m.triageCur(); !ok {
 			m.footer = view.NoConversation
 		}
-	case "r", "a", "d", "m", "o", "*", "y", "!", "R":
+	case "r", "a", "d", "m", "o", "*", "y", "!", "R", "X", "D":
 		m.footer, m.warn = view.NoConversation, true
-	case "e":
+	case "e", "s", "w", "W":
 		m.footer, m.warn = view.NoProject, true
 	}
 	return Effect{}
@@ -737,13 +711,20 @@ func (m *Model) run(a view.Action) Effect {
 		m.footer, m.warn = view.ReadingAsk, false
 		return Effect{Prompt: &a, PromptSeq: m.promptSeq}
 	}
+	if a.ID == view.ActionStop && a.Preview != nil && m.job == nil {
+		// SetPrompt asks y/N once the plan says what the stop closes:
+		// unsaved work or this terminal's session needs Shift+Y and --force.
+		m.promptSeq++
+		m.footer, m.warn = view.ReadingStop, false
+		return Effect{Prompt: &a, PromptSeq: m.promptSeq}
+	}
 	if a.ID == view.ActionReply {
 		m.form = &form{title: view.FormReply, act: a, arg: true, fields: []field{{label: view.FieldReply, text: true}}}
 		m.mode = modeForm
 		c, _ := m.curConv()
 		return Effect{Seen: c.ID} // answering it reads it
 	}
-	if m.job == nil && view.Confirms(a) {
+	if m.job == nil && view.Confirms(a) && (!view.FormFirst(a.ID) || !needsForm(a)) {
 		m.confirm, m.confirmObj, m.mode, m.confirmAt = &a, m.confirmObject(a), modeConfirm, time.Time{}
 		return Effect{}
 	}

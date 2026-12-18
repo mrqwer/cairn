@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v4/internal/agents/testtool"
 )
 
 func run(t *testing.T, path string, wantExit int, args ...string) string {

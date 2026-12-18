@@ -9,9 +9,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/view"
 )
 
 // The daily verbs of spec ux-v2 §6 that combine older commands.
@@ -143,48 +143,6 @@ func printRecent(cmd *cobra.Command) error {
 	return nil
 }
 
-// newFindCmd is "cairn find": conversations, then notes, grouped.
-func newFindCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "find <words...>",
-		Short: "Search conversations and notes (every word must match)",
-		Example: "  cairn find login cookie\n" +
-			"  cairn agent find login --json   # conversations only\n" +
-			"  cairn note find login           # notes only",
-		Args: cobra.MinimumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(strings.Join(args, " ")) == "" {
-				return errors.New("empty query")
-			}
-			out := cmd.OutOrStdout()
-			st, styled := styleFor(out)
-			header := func(s string) {
-				if styled {
-					s = st.Bold(s)
-				}
-				_, _ = fmt.Fprintln(out, s)
-			}
-			header("Conversations")
-			convErr := delegate(cmd, newAgentsFindCmd(), nil, args)
-			if convErr != nil {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "conversations: %v\n", convErr)
-			}
-			_, _ = fmt.Fprintln(out)
-			header("Notes")
-			var fk knowledgeFlags
-			notes := &cobra.Command{Use: "notes", RunE: func(c *cobra.Command, args []string) error {
-				return runKnowledgeFind(c, strings.Join(args, " "), &fk)
-			}}
-			fk.add(notes)
-			noteErr := delegate(cmd, notes, nil, args)
-			if noteErr != nil {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "notes: %v\n", noteErr)
-			}
-			if convErr != nil && noteErr != nil {
-				return &ExitError{Code: 1}
-			}
-			return nil
-		},
-	}
-	return cmd
-}
+// newFindCmd is "cairn find": cairn agent find, the conversations whose
+// words match.
+func newFindCmd() *cobra.Command { return renamed(newAgentsFindCmd(), "find") }

@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"runtime/debug"
 	"slices"
@@ -9,9 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/modules"
-	"github.com/mrqwer/cairn/v3/internal/reconcile"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/reconcile"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // Agent panes run this executable (read on every plan, so test seams on
@@ -63,11 +63,11 @@ func NewRootCmd() *cobra.Command {
 		// main cancels the context on SIGINT/SIGTERM; a command that has
 		// not started yet does not start.
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Annotations[annGroup] != "" {
+				return nil // a group's help or unknown subcommand: nothing runs
+			}
 			// Before anything is written: the one-time upgrade stamp.
 			stampBaseline()
-			if err := linuxOnly(cmd); err != nil {
-				return err
-			}
 			running.Store(cmd)
 			noteDeprecated(cmd)
 			return ctxOf(cmd).Err()
@@ -99,22 +99,23 @@ func NewRootCmd() *cobra.Command {
 	agent, account := newAgentsCmd(), renamed(newAccountsCmd(), "account")
 	agent.GroupID, account.GroupID = "nouns", "nouns"
 	root.AddCommand(annotate(agent, annOrder, "0"), annotate(account, annOrder, "1"))
+	// The project board: tasks per project (its notes are cairn note,
+	// listed by cairn system --help).
+	todo := newTodoCmd()
+	todo.GroupID = "nouns"
+	root.AddCommand(annotate(todo, annOrder, "2"))
 	// Current, listed by cairn system --help.
 	for _, c := range []*cobra.Command{renamed(newAgentsNewCmd(), "new"), newLsCmd(), newFindCmd(), newSyncCmd(), newHistoryCmd(),
-		newProjectCmd(), newTaskCmd(), newConfigCmd(), newSettingsCmd(), annotate(newHostCmd(), annModule, modules.Host),
-		annotate(renamed(newKnowledgeCmd(), "note"), annModule, modules.Knowledge), annotate(newWipCmd(), annModule, modules.Host)} {
+		newProjectCmd(), newTaskCmd(), newNoteCmd(), newConfigCmd(), newSettingsCmd()} {
 		c.Hidden = true
 		root.AddCommand(c)
 	}
 	// Old spellings: hidden, still working, each noting the new one.
-	knowledge := oldSpelling(newKnowledgeCmd(), "knowledge", "note")
-	knowledge.Aliases = []string{"kb"}
-	root.AddCommand(oldSpelling(newAgentsCmd(), "agents", "agent"), oldSpelling(newAccountsCmd(), "accounts", "account"), knowledge,
+	root.AddCommand(oldSpelling(newAgentsCmd(), "agents", "agent"), oldSpelling(newAccountsCmd(), "accounts", "account"),
 		oldSpelling(newAdoptCmd(), "adopt", "project import"), annotate(oldSpelling(newCaptureCmd(), "capture", "project import --print"), annNow+" --write", "project import --keep"),
 		silent(oldSpelling(newWsUpCmd(), "up", "sync")), oldSpelling(newWsPlanCmd(), "plan", "sync --plan"),
 		oldSpelling(newWsApplyCmd(false), "apply", "sync"), oldSpelling(newVersionCmd(), "version", "--version"),
-		silent(oldSpelling(newEventCmd(), "event", "system event")), oldSpelling(newNvimCmd(), "nvim", "system nvim"),
-		oldSpelling(newTmuxCmd(), "tmux", "system tmux"))
+		silent(oldSpelling(newEventCmd(), "event", "system event")), oldSpelling(newTmuxCmd(), "tmux", "system tmux"))
 	// cairn init: listed while this home is not set up (spec v3 §3.5).
 	setup := annotate(newSetupCmd(), annOrder, "6")
 	setup.GroupID = "daily"
@@ -138,7 +139,32 @@ func NewRootCmd() *cobra.Command {
 	system.Hidden = true
 	root.AddCommand(system)
 	annotate(root, annFooter, "\nMore: cairn system --help · change a setting: cairn settings <key> <value>")
+	strictGroups(root)
 	return root
+}
+
+// annGroup marks a group command strictGroups gave a run of its own.
+const annGroup = "cairn.group"
+
+// strictGroups makes every group command under root (it has subcommands
+// and no run of its own) refuse an unknown subcommand: alone it shows its
+// help, as before; with any argument it is an error naming it (exit 1),
+// not the help with exit 0.
+func strictGroups(c *cobra.Command) {
+	for _, sub := range c.Commands() {
+		strictGroups(sub)
+	}
+	if !c.HasParent() || !c.HasSubCommands() || c.Run != nil || c.RunE != nil {
+		return
+	}
+	annotate(c, annGroup, "1")
+	c.Args = cobra.ArbitraryArgs
+	c.RunE = func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return cmd.Help()
+		}
+		return fmt.Errorf("unknown command %q for %q; see: %s --help", args[0], cmd.CommandPath(), cmd.CommandPath())
+	}
 }
 
 // annOrder places a command in the main help (lower first; unset last).
@@ -169,8 +195,8 @@ func newVersionCmd() *cobra.Command {
 	}
 }
 
-// newSystemCmd is "cairn system": the plumbing (hooks, editor and tmux
-// integration, first set-up, completion), and in its help every other
+// newSystemCmd is "cairn system": the plumbing (hooks, tmux integration,
+// completion), and in its help every other
 // command the main help leaves out.
 func newSystemCmd(root *cobra.Command) *cobra.Command {
 	cmd := &cobra.Command{Use: "system", Short: "Plumbing and every command the main help leaves out"}
@@ -192,21 +218,12 @@ func newSystemCmd(root *cobra.Command) *cobra.Command {
 			return root.GenPowerShellCompletionWithDesc(out)
 		},
 	}
-	cmd.AddCommand(silent(newEventCmd()), newPokeCmd(), annotate(newNvimCmd(), annModule, modules.Nvim), newTmuxCmd(), newInitCmd(), newTrashCmd(), newDemoCmd(), completion)
-	// The lists leave out the commands of modules that are off; they are
-	// worked out when the help shows, never on an ordinary run.
+	cmd.AddCommand(silent(newEventCmd()), newPokeCmd(), newTmuxCmd(), newTrashCmd(), newDemoCmd(), completion)
+	// The list is worked out when the help shows, never on an ordinary run.
 	help := cmd.HelpFunc()
 	cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
 		if c == cmd {
-			mods := moduleSet()
-			skip := []string{"help", "completion", "system"}
-			for _, s := range append(root.Commands(), cmd.Commands()...) {
-				if m, ok := s.Annotations[annModule]; ok && !mods.On(m) {
-					skip = append(skip, s.Name())
-					s.Hidden = true
-				}
-			}
-			annotate(cmd, annFooter, "\nMore commands (each has --help):\n"+moreList(root, skip...))
+			annotate(cmd, annFooter, "\nMore commands (each has --help):\n"+moreList(root, "help", "completion", "system"))
 		}
 		help(c, args)
 	})

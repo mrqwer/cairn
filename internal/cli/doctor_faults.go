@@ -8,20 +8,21 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/doctor"
-	"github.com/mrqwer/cairn/v3/internal/history"
-	"github.com/mrqwer/cairn/v3/internal/modules"
-	"github.com/mrqwer/cairn/v3/internal/reconcile"
-	"github.com/mrqwer/cairn/v3/internal/tmux"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/config"
+	"github.com/mrqwer/cairn/v4/internal/doctor"
+	"github.com/mrqwer/cairn/v4/internal/history"
+	"github.com/mrqwer/cairn/v4/internal/reconcile"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // Doctor checks for the failures cairn's own error lines point at (spec v3
@@ -126,7 +127,7 @@ func storageChecks(dirs xdg.Dirs) []doctor.Check {
 func cairnFiles(dirs xdg.Dirs) []string {
 	return []string{filepath.Join(dirs.Config, "cairn.toml"), filepath.Join(dirs.State, "history.jsonl"),
 		filepath.Join(dirs.State, "history.damaged.jsonl"), filepath.Join(dirs.State, "agents", "conversations.jsonl"),
-		filepath.Join(dirs.State, modules.BaselineFile)}
+		filepath.Join(dirs.State, BaselineFile)}
 }
 
 // existing is d, else its nearest ancestor that exists.
@@ -193,12 +194,14 @@ func recordsChecks(dirs xdg.Dirs, now time.Time) []doctor.Check {
 var badValueRe = regexp.MustCompile(`^config: ([a-z0-9_.]+) \(set by user layer`)
 
 // configChecks is one "cairn config" check when cairn.toml (or a layer
-// over it) cannot be read: the host checks stop on it, but without the
-// host module nothing else would say so.
+// over it) cannot be read, else the note on removed settings (if any).
 func configChecks() []doctor.Check {
-	_, _, err := loadConfig()
+	cfg, _, err := loadConfig()
+	if err == nil {
+		return removedChecks(cfg)
+	}
 	var pe *fs.PathError
-	if err == nil || errors.As(err, &pe) { // a file that cannot be read: the cairn directories row
+	if errors.As(err, &pe) { // a file that cannot be read: the cairn directories row
 		return nil
 	}
 	fix := "correct the file at the line named (cairn settings shows and changes values once it reads); until then commands that read it fail or use the defaults"
@@ -210,7 +213,41 @@ func configChecks() []doctor.Check {
 	return []doctor.Check{check{"workspace.cairnconfig", "cairn config", func(context.Context) doctor.Result { return r }}}
 }
 
-// baselineChecks is one "Modules baseline" check when a damaged
+// IDRemoved is the doctor check naming the config keys of modules removed
+// in v4 that a config file still sets.
+const IDRemoved = "workspace.removed"
+
+// removedChecks is one "Removed settings" note when a config layer still
+// sets keys of the modules removed in v4 (the host module, the knowledge
+// notes, the config hub, the module switches): they are ignored. The
+// files those modules left are named too; nothing of them is deleted.
+func removedChecks(cfg *config.Config) []doctor.Check {
+	if len(cfg.Removed) == 0 {
+		return nil
+	}
+	ev := "removed in v4, ignored: " + strings.Join(cfg.Removed, ", ")
+	if dirs, err := xdg.Resolve(os.Getenv); err == nil {
+		var left []string
+		for _, d := range []string{filepath.Join(dirs.Config, "hub"), filepath.Join(dirs.Data, "knowledge"), filepath.Join(dirs.State, "records"),
+			filepath.Join(dirs.State, "host"), filepath.Join(dirs.State, "confighub"), filepath.Join(dirs.Data, "nvim")} {
+			if wsRoot.Exists(d) {
+				left = append(left, d)
+			}
+		}
+		if len(left) > 0 {
+			ev += "; their files are left as they were: " + strings.Join(left, ", ")
+		}
+	}
+	fix := "edit the file by hand and delete these keys (cairn settings does not know them, so it cannot unset them); they no longer do anything"
+	if dirs, err := xdg.Resolve(os.Getenv); err == nil {
+		fix = "edit " + filepath.Join(dirs.Config, "cairn.toml") + " (or the profile that sets them) by hand and delete these keys; " +
+			"cairn settings does not know them, so it cannot unset them, and they no longer do anything"
+	}
+	r := doctor.Result{Status: doctor.Warn, Evidence: ev, Fix: fix}
+	return []doctor.Check{check{IDRemoved, "Removed settings", func(context.Context) doctor.Result { return r }}}
+}
+
+// baselineChecks is one "Upgrade stamp" check when a damaged
 // modules-baseline.json was recovered (its bytes kept aside). An
 // unreadable stamp is the cairn directories row's (cairnFiles).
 func baselineChecks(dirs xdg.Dirs) []doctor.Check {
@@ -219,9 +256,9 @@ func baselineChecks(dirs xdg.Dirs) []doctor.Check {
 		return nil
 	}
 	r := doctor.Result{Status: doctor.Warn,
-		Evidence: fmt.Sprintf("the modules baseline was damaged and recovered as %q; the damaged bytes are kept in %s", baseline(dirs), strings.Join(kept, ", ")),
-		Fix:      "check that cairn doctor --all lists the modules you use (change one: cairn settings modules.<name> true|false), then rm " + strings.Join(kept, " ")}
-	return []doctor.Check{check{"workspace.baseline", "Modules baseline", func(context.Context) doctor.Result { return r }}}
+		Evidence: fmt.Sprintf("the upgrade stamp was damaged and recovered as %q; the damaged bytes are kept in %s", baseline(dirs), strings.Join(kept, ", ")),
+		Fix:      "check the tmux server cairn uses (cairn settings tmux.socket), then rm " + strings.Join(kept, " ")}
+	return []doctor.Check{check{"workspace.baseline", "Upgrade stamp", func(context.Context) doctor.Result { return r }}}
 }
 
 // deadPaneChecks is one "Dead panes" check when panes are dead that cairn
@@ -282,3 +319,77 @@ func historyChecks(dirs xdg.Dirs) []doctor.Check {
 	r := doctor.Result{Status: doctor.Warn, Evidence: strings.Join(ev, "; "), Fix: fix}
 	return []doctor.Check{check{"workspace.history", "History", func(context.Context) doctor.Result { return r }}}
 }
+
+// hostLeftoverRoot is the filesystem root the host leftovers are looked
+// for under ("/"; tests point it at a temp dir). Printed paths are
+// always the real ones.
+var hostLeftoverRoot = "/"
+
+// hostLeftoverUnits are the user units cairn host apply (v3) installed.
+var hostLeftoverUnits = []string{"cairn-wip.*", "cairn-disk-clean.*", "cairn-host-notify.*", "cairn-host-boot-check.service"}
+
+// hostLeftoverRootFiles are the root files of cairn host apply (v3) that
+// still run cairn: the sleep hooks. Its state dir is checked as well.
+var hostLeftoverRootFiles = []string{
+	"/etc/systemd/system/systemd-hibernate.service.d/50-cairn.conf",
+	"/etc/systemd/system/systemd-suspend-then-hibernate.service.d/50-cairn.conf",
+}
+
+const hostLeftoverState = "/var/lib/cairn/host"
+
+// hostLeftoverChecks is one "Host module leftovers" row (Linux only) when
+// what cairn host apply of v3 installed is still there: its user units,
+// its state dir, its sleep hooks. v4 has no host module to remove them,
+// so the row prints the commands, whatever cairn.toml still says.
+func hostLeftoverChecks(goos string) []doctor.Check {
+	if goos != "linux" {
+		return nil
+	}
+	var units, unitFiles, rootRm []string
+	if dirs, err := xdg.Resolve(os.Getenv); err == nil {
+		dir := filepath.Join(filepath.Dir(dirs.Config), "systemd", "user")
+		for _, pat := range hostLeftoverUnits {
+			ms, _ := filepath.Glob(filepath.Join(dir, pat))
+			for _, m := range ms {
+				units = append(units, filepath.Base(m))
+				unitFiles = append(unitFiles, m)
+			}
+		}
+	}
+	under := func(p string) string { return filepath.Join(hostLeftoverRoot, p) }
+	var rmDir string
+	if _, err := os.Stat(under(hostLeftoverState)); err == nil {
+		rmDir = hostLeftoverState
+	}
+	for _, f := range hostLeftoverRootFiles {
+		if _, err := os.Lstat(under(f)); err == nil {
+			rootRm = append(rootRm, f)
+		}
+	}
+	if len(units) == 0 && rmDir == "" && len(rootRm) == 0 {
+		return nil
+	}
+	slices.Sort(units)
+	slices.Sort(unitFiles)
+	var left, cmds []string
+	if len(units) > 0 {
+		left = append(left, "user units "+strings.Join(units, ", "))
+		cmds = append(cmds, "systemctl --user disable --now "+strings.Join(units, " "),
+			"rm "+strings.Join(unitFiles, " "), "systemctl --user daemon-reload")
+	}
+	if rmDir != "" {
+		left = append(left, rmDir)
+		cmds = append(cmds, "sudo rm -r "+rmDir)
+	}
+	if len(rootRm) > 0 {
+		left = append(left, strings.Join(rootRm, ", "))
+		cmds = append(cmds, "sudo rm "+strings.Join(rootRm, " "), "sudo systemctl daemon-reload")
+	}
+	r := doctor.Result{Status: doctor.Warn,
+		Evidence: "cairn host apply (v3) left: " + strings.Join(left, "; ") + "; v4 has no host module, so nothing removes or runs them",
+		Fix:      strings.Join(cmds, " && ")}
+	return []doctor.Check{check{IDHostLeftovers, "Host module leftovers", func(context.Context) doctor.Result { return r }}}
+}
+
+// IDHostLeftovers is the doctor check of what cairn host apply left.
+const IDHostLeftovers = "workspace.hostleft"

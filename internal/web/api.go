@@ -7,10 +7,9 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/reconcile"
-	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/reconcile"
+	"github.com/mrqwer/cairn/v4/internal/view"
 )
 
 // The read API of spec §8.4: GET /api/v1/{name} writes exactly the bytes
@@ -50,12 +49,8 @@ var apis = map[string]apiEndpoint{
 	"tasks":         {build: (*Server).apiTasks},                                          // cairn task ls --json
 	"conversations": {params: []string{"archived"}, build: (*Server).apiConvs},            // cairn agents ls [--archived] --json
 	"usage":         {params: []string{"by"}, fetch: true, build: (*Server).apiUsage},     // cairn agents usage --by B --json
-	"knowledge":     {params: []string{"q"}, build: (*Server).apiKnowledge},               // cairn knowledge ls|find W --json
-	"config/status": {build: (*Server).apiConfigStatus},                                   // cairn config status --json
-	"config/diff":   {build: (*Server).apiConfigDiff},                                     // cairn config diff --json
 	"history":       {params: []string{"limit"}, build: (*Server).apiHistory},             // cairn history [-n N] --json
 	"doctor":        {params: []string{"scope"}, fetch: true, build: (*Server).apiDoctor}, // cairn doctor [S] --json
-	"host/plan":     {fetch: true, build: (*Server).apiHostPlan},                          // cairn host plan --json
 	"settings":      {build: (*Server).apiSettings},                                       // cairn config explain --json
 }
 
@@ -222,34 +217,6 @@ func (s *Server) apiUsage(ctx context.Context, q url.Values) (any, *apiError) {
 	return u, nil
 }
 
-func (s *Server) apiKnowledge(ctx context.Context, q url.Values) (any, *apiError) {
-	words := q.Get("q")
-	if words != "" && strings.TrimSpace(words) == "" {
-		return nil, badParam("q", "empty query")
-	}
-	kj, err := s.d.Source.FindNotes(ctx, words)
-	if err != nil {
-		return nil, fail(err, view.FixKnowledge)
-	}
-	return kj, nil
-}
-
-func (s *Server) apiConfigStatus(ctx context.Context, _ url.Values) (any, *apiError) {
-	h, err := s.d.Source.Hub(ctx, false)
-	if err != nil {
-		return nil, fail(err, view.FixConfig)
-	}
-	return h.JSON, nil
-}
-
-func (s *Server) apiConfigDiff(ctx context.Context, _ url.Values) (any, *apiError) {
-	h, err := s.d.Source.Hub(ctx, true)
-	if err != nil {
-		return nil, fail(err, view.FixConfig)
-	}
-	return h.JSON, nil
-}
-
 // historyLimit is how many events cairn history lists by default.
 const historyLimit = 20
 
@@ -269,12 +236,12 @@ func (s *Server) apiHistory(ctx context.Context, q url.Values) (any, *apiError) 
 }
 
 // doctorScopes are the scopes of cairn doctor ("" = every check).
-var doctorScopes = []string{"", "host", "workspace", "agents", "knowledge", "confighub", "nvim"}
+var doctorScopes = []string{"", "workspace", "agents"}
 
 func (s *Server) apiDoctor(ctx context.Context, q url.Values) (any, *apiError) {
 	scope := q.Get("scope")
 	if !contains(doctorScopes, scope) {
-		return nil, badParam("scope", "want host, workspace, agents, knowledge, confighub or nvim")
+		return nil, badParam("scope", "want workspace or agents")
 	}
 	rs, err := s.d.Source.Doctor(ctx, scope)
 	if err != nil {
@@ -284,14 +251,6 @@ func (s *Server) apiDoctor(ctx context.Context, q url.Values) (any, *apiError) {
 		rs = []view.DoctorResult{}
 	}
 	return rs, nil
-}
-
-func (s *Server) apiHostPlan(ctx context.Context, _ url.Values) (any, *apiError) {
-	hp, err := s.d.Source.HostPlan(ctx)
-	if err != nil {
-		return nil, fail(err, view.FixHost)
-	}
-	return hp, nil
 }
 
 func (s *Server) apiSettings(ctx context.Context, _ url.Values) (any, *apiError) {

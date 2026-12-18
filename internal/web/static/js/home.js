@@ -5,6 +5,7 @@ import { LIST, PREVIEW, curRow, renderMain, setCur, toggleOpen } from './table.j
 import { OVER, closeOverlay, dialog, openAction, overlay, palette } from './palette.js';
 import { act, copyBtn, renderDock, toast, toggleDock } from './commands.js';
 import { go, viewKey } from './router.js';
+import { boardChip } from './board.js';
 export function homeRows() {
   const d = S.data;
   const ws = words();
@@ -240,7 +241,7 @@ export function homeHead() {
   const busy = live.filter((c) => c.state === 'working').length, wait = live.filter((c) => c.state === 'waiting').length;
   return head(null, icon('home', 'lead'), 'Home', [fact(d.projects.length, d.projects.length === 1 ? 'project' : 'projects'), fact(live.length, 'conversations'),
     wait ? fact(wait, 'waiting', 'warn') : null, busy ? fact(busy, 'working', 'info') : null],
-  [btn('Sync', 'sync', '', () => act('ws.up', {}), 'danger'), btn('Doctor', 'pulse', 'g d', () => act('doctor', {}))]);
+  [btn('Doctor', 'pulse', 'g d', () => act('doctor', {})), btn('Sync', 'sync', '', () => act('ws.up', {}), 'ghost')]); // Sync: rarely needed, last
 }
 export function homeCells(r) {
   const c = r.conv;
@@ -249,7 +250,7 @@ export function homeCells(r) {
     const hc = homeCols();
     const cs = p.convs.map(convOf).filter((x) => x && !x.archived).slice(0, hc.chips);
     const cells = [h('td', { class: 'g' }, chev(S.open.has(r.key))),
-      h('td', { class: 'pname' }, h('div', { class: 'pn' }, avatar(p.id, p.state.tone), h('span', { class: 'strong lab' }, p.id))),
+      h('td', { class: 'pname' }, h('div', { class: 'pn' }, avatar(p.id, p.state.tone), h('span', { class: 'strong lab' }, p.id), boardChip(p))),
       h('td', { class: 'ctr' }, h('span', { class: 'wins-n' + (p.live < p.total ? ' warn' : '') }, p.live + '/' + p.total)),
       h('td', {}, cs.length ? h('div', { class: 'cvs' }, cs.map(chip)) : h('span', { class: 'faint' }, 'no conversations'))];
     if (hc.f.git) cells.push(h('td', { class: 'mono' }, p.git ? h('span', { class: 'gitb' }, icon('branch', 'sm'), h('span', { class: 'lab' }, p.git.branch), p.git.changed ? tip(h('span', { class: 'warn' }, '*'), p.git.changed + ' changed') : '') : h('span', { class: 'faint' }, '—')));
