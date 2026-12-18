@@ -244,6 +244,10 @@ keeps the same list:
 - **Removed settings**: `cairn.toml` or a profile still sets keys of parts removed in v4 (`[host]`,
   `[knowledge]`, `[confighub]`, `[modules]`, `tasks.gate_banned`). They are ignored; one note lists
   them and the data directories those parts left, which cairn never touches.
+- **Host module leftovers** (Linux): the user units, `/var/lib/cairn/host` or the sleep hooks that
+  v3's `cairn host apply` installed are still there, whatever `cairn.toml` says. It prints the
+  `systemctl --user disable --now`, `rm` and `sudo rm` commands that remove them
+  ([upgrade-v4.md](upgrade-v4.md)).
 - **History**: unreadable `history.jsonl` lines, or their copies kept in `history.damaged.jsonl`
   (delete that file once checked; the `damaged` events left behind show nothing).
 - **Conversation records**: unreadable record lines, or conversations with times in the future.
@@ -354,8 +358,8 @@ It never touches a home that is set up: when `cairn.toml` exists (a file, a link
 one), the projects directory has a project file, the config directory cannot be read, cairn was used
 on this home before (its upgrade stamp says `v2`, or would: history, accounts; a damaged stamp kept
 aside) or cairn's user units are installed, it says so, exits 1 and changes nothing; change settings with `cairn settings <key> <value>` then. The main help
-lists `init` only while it would run. The old `cairn init --host` still writes the detected host
-values (now `cairn system init --host`).
+lists `init` only while it would run. (`cairn init --host` went with the host module in v4:
+[upgrade-v4.md](upgrade-v4.md).)
 
 ## `cairn note`
 

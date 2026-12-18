@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -313,3 +314,77 @@ func historyChecks(dirs xdg.Dirs) []doctor.Check {
 	r := doctor.Result{Status: doctor.Warn, Evidence: strings.Join(ev, "; "), Fix: fix}
 	return []doctor.Check{check{"workspace.history", "History", func(context.Context) doctor.Result { return r }}}
 }
+
+// hostLeftoverRoot is the filesystem root the host leftovers are looked
+// for under ("/"; tests point it at a temp dir). Printed paths are
+// always the real ones.
+var hostLeftoverRoot = "/"
+
+// hostLeftoverUnits are the user units cairn host apply (v3) installed.
+var hostLeftoverUnits = []string{"cairn-wip.*", "cairn-disk-clean.*", "cairn-host-notify.*", "cairn-host-boot-check.service"}
+
+// hostLeftoverRootFiles are the root files of cairn host apply (v3) that
+// still run cairn: the sleep hooks. Its state dir is checked as well.
+var hostLeftoverRootFiles = []string{
+	"/etc/systemd/system/systemd-hibernate.service.d/50-cairn.conf",
+	"/etc/systemd/system/systemd-suspend-then-hibernate.service.d/50-cairn.conf",
+}
+
+const hostLeftoverState = "/var/lib/cairn/host"
+
+// hostLeftoverChecks is one "Host module leftovers" row (Linux only) when
+// what cairn host apply of v3 installed is still there: its user units,
+// its state dir, its sleep hooks. v4 has no host module to remove them,
+// so the row prints the commands, whatever cairn.toml still says.
+func hostLeftoverChecks(goos string) []doctor.Check {
+	if goos != "linux" {
+		return nil
+	}
+	var units, unitFiles, rootRm []string
+	if dirs, err := xdg.Resolve(os.Getenv); err == nil {
+		dir := filepath.Join(filepath.Dir(dirs.Config), "systemd", "user")
+		for _, pat := range hostLeftoverUnits {
+			ms, _ := filepath.Glob(filepath.Join(dir, pat))
+			for _, m := range ms {
+				units = append(units, filepath.Base(m))
+				unitFiles = append(unitFiles, m)
+			}
+		}
+	}
+	under := func(p string) string { return filepath.Join(hostLeftoverRoot, p) }
+	var rmDir string
+	if _, err := os.Stat(under(hostLeftoverState)); err == nil {
+		rmDir = hostLeftoverState
+	}
+	for _, f := range hostLeftoverRootFiles {
+		if _, err := os.Lstat(under(f)); err == nil {
+			rootRm = append(rootRm, f)
+		}
+	}
+	if len(units) == 0 && rmDir == "" && len(rootRm) == 0 {
+		return nil
+	}
+	slices.Sort(units)
+	slices.Sort(unitFiles)
+	var left, cmds []string
+	if len(units) > 0 {
+		left = append(left, "user units "+strings.Join(units, ", "))
+		cmds = append(cmds, "systemctl --user disable --now "+strings.Join(units, " "),
+			"rm "+strings.Join(unitFiles, " "), "systemctl --user daemon-reload")
+	}
+	if rmDir != "" {
+		left = append(left, rmDir)
+		cmds = append(cmds, "sudo rm -r "+rmDir)
+	}
+	if len(rootRm) > 0 {
+		left = append(left, strings.Join(rootRm, ", "))
+		cmds = append(cmds, "sudo rm "+strings.Join(rootRm, " "), "sudo systemctl daemon-reload")
+	}
+	r := doctor.Result{Status: doctor.Warn,
+		Evidence: "cairn host apply (v3) left: " + strings.Join(left, "; ") + "; v4 has no host module, so nothing removes or runs them",
+		Fix:      strings.Join(cmds, " && ")}
+	return []doctor.Check{check{IDHostLeftovers, "Host module leftovers", func(context.Context) doctor.Result { return r }}}
+}
+
+// IDHostLeftovers is the doctor check of what cairn host apply left.
+const IDHostLeftovers = "workspace.hostleft"

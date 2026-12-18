@@ -15,7 +15,8 @@ else; project windows need tmux 3.2 or newer; desktop notifications use `notify-
 `osascript`/`terminal-notifier` (macOS) when present.
 
 On a Mac, every step from Homebrew to the phone: [macos.md](macos.md). What each feature does:
-[features.md](features.md).
+[features.md](features.md). Upgrading from v3 (what v4 removed, and what to do if you used
+`cairn host apply`): [upgrade-v4.md](upgrade-v4.md).
 
 `install.sh` is a POSIX sh script. It downloads `cairn_<os>_<arch>.tar.gz` and `checksums.txt` from
 the release, refuses to install when the archive's sha256 does not match (or `checksums.txt` lacks
