@@ -49,7 +49,6 @@ func (s Style) Dim(t string) string    { return s.paint("2", t) }
 func (s Style) Green(t string) string  { return s.paint("32", t) }
 func (s Style) Yellow(t string) string { return s.paint("33", t) }
 func (s Style) Red(t string) string    { return s.paint("31", t) }
-func (s Style) Blue(t string) string   { return s.paint("34", t) }
 func (s Style) Cyan(t string) string   { return s.paint("36", t) }
 
 // Pad right-pads t with spaces to n display columns (see Width).

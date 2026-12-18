@@ -1079,36 +1079,6 @@ func entropy(s string) float64 {
 	return h
 }
 
-// SecretName reports whether name is an assignment, flag or header name
-// that holds a credential (GITHUB_TOKEN, API_KEY, Authorization, db_pass),
-// by the same rules Redact applies to keys. A name that only contains such a
-// word (KEYBOARD, author) is not one.
-func SecretName(name string) bool { return classify(name) >= keyMedium }
-
-// RedactArgv is argv with every argument redacted (Redact) and the
-// argument after a secret flag ("--password", "x" as two elements)
-// masked whole, as Redact masks "--password x". nil stays nil.
-func RedactArgv(argv []string) []string {
-	if argv == nil {
-		return nil
-	}
-	out := make([]string, len(argv))
-	for i, a := range argv {
-		out[i] = Redact(a)
-		if i > 0 && a != "" && secretFlag(argv[i-1]) {
-			out[i] = Mask
-		}
-	}
-	return out
-}
-
-// secretFlag reports whether a is a flag whose value Redact masks: it
-// would mask a credential after it.
-func secretFlag(a string) bool {
-	return strings.HasPrefix(a, "-") && !strings.ContainsAny(a, " \t\n=") &&
-		strings.HasSuffix(Redact(a+" Zx9Qw7Er5"), " "+Mask)
-}
-
 // LineRedactor redacts a text that arrives one line at a time (a command's
 // output) as Redact redacts it whole: every line gets Redact's rules, and a
 // list, object or YAML block under a secret key that a line leaves open is

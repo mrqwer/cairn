@@ -437,17 +437,6 @@ func (env Env) secureDir(dir string, create bool) error {
 	})
 }
 
-// TrustedDir verifies dir and every directory above it, walking from "/"
-// with Lstat: each must exist, be a real directory (no symlink), be owned by
-// root per ownerOf (nil means the real owner) and not be group/world
-// writable. Root-side commands use it before reading or writing cairn's
-// system state (apply-root reaches its directories the same way).
-func TrustedDir(root fsx.Root, dir string, ownerOf func(fs.FileInfo) (uint32, bool)) error {
-	return walkTrusted(root, dir, ownerOf, func(cur string) (bool, error) {
-		return false, fmt.Errorf("%s does not exist", cur)
-	})
-}
-
 // walkTrusted checks each component from "/" to dir with trustedNode and
 // requires a directory. missing decides what happens when a component does
 // not exist: continue (it was created), stop quietly, or fail.

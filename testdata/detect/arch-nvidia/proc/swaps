@@ -1,4 +1,0 @@
-Filename				Type		Size		Used		Priority
-/dev/zram0 partition 8033276 5534856 100
-/swap/runtime.swap file 8388604 0 20
-/swap/hibernate.swap file 8388604 0 -1

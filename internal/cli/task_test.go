@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -280,7 +282,8 @@ func setupHash(t *testing.T, repo string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return task.SetupHash(b)[:12]
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])[:12]
 }
 
 func TestNewSetupApproval(t *testing.T) {

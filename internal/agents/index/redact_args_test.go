@@ -57,19 +57,6 @@ func TestRedactKeepsErrorChains(t *testing.T) {
 	}
 }
 
-// RedactArgv masks each argument as Redact does and an argument that is
-// the value of the secret flag before it, whatever it holds.
-func TestRedactArgv(t *testing.T) {
-	got := index.RedactArgv([]string{"psql", "--password", "two words", "--keyboard", "us", "-u", "me", "--token", "", "ghp_" + strings.Repeat("Ab1", 8)})
-	want := []string{"psql", "--password", index.Mask, "--keyboard", "us", "-u", "me", "--token", "", index.Mask}
-	if strings.Join(got, "|") != strings.Join(want, "|") {
-		t.Fatalf("got  %q\nwant %q", got, want)
-	}
-	if index.RedactArgv(nil) != nil {
-		t.Fatal("nil in, nil out")
-	}
-}
-
 // The literal pre-checks never skip a pattern that would match: a key
 // spelled with the runes (?i) folds to ASCII is still masked.
 func TestRedactFoldedKeyStillMasked(t *testing.T) {
