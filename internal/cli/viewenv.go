@@ -82,8 +82,16 @@ func notesShown() bool {
 	if err != nil {
 		return false
 	}
-	if ws, err := loadWorkspace(); err == nil && slices.ContainsFunc(ws.Projects, func(p workspace.Project) bool { return p.Note != "" }) {
-		return true
+	ws, err := loadWorkspace()
+	if err != nil {
+		return wsRoot.Exists(envFor(dirs).RegistryPath())
 	}
-	return wsRoot.Exists(envFor(dirs).RegistryPath())
+	return notesUsed(dirs, ws.Projects)
+}
+
+// notesUsed reports whether a project names a note or the DevLog
+// registry exists: only then do the notes parts show.
+func notesUsed(dirs xdg.Dirs, ps []workspace.Project) bool {
+	return slices.ContainsFunc(ps, func(p workspace.Project) bool { return p.Note != "" }) ||
+		wsRoot.Exists(envFor(dirs).RegistryPath())
 }

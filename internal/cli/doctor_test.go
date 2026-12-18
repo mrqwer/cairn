@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -229,5 +230,22 @@ func TestDoctorWorkspaceSnapshotErrorIsAResult(t *testing.T) {
 	}
 	if strings.Contains(out, "Workspace in sync") {
 		t.Fatalf("drift must not run on a failed snapshot:\n%s", out)
+	}
+}
+
+// TestDoctorRegistryOnlyWithNotes: the DevLog registry row shows only when
+// notes are in use (a registry file or a project naming a note).
+func TestDoctorRegistryOnlyWithNotes(t *testing.T) {
+	dir, _ := wsTestEnv(t)
+	addProject(t, "demo", dir)
+	stubWorkspaceEnv(t, &roRunner{version: "3.4"})
+	out, _ := runDoctor(t, "doctor", "workspace", "--all", "--socket", "cairn-test-doc")
+	if strings.Contains(out, "DevLog") {
+		t.Fatalf("registry row without notes:\n%s", out)
+	}
+	writeFile(t, filepath.Join(dir, "DevLog", "99_System", "system", "project_registry.json"), `{"projects":[]}`)
+	out, _ = runDoctor(t, "doctor", "workspace", "--all", "--socket", "cairn-test-doc")
+	if !strings.Contains(out, "DevLog registry") {
+		t.Fatalf("no registry row with a registry:\n%s", out)
 	}
 }

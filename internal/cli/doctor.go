@@ -75,7 +75,9 @@ var workspaceChecks = func(ctx context.Context, socket string) ([]doctor.Check, 
 		units := serviceUnits(ctx, ws.Dirs)
 		checks = append(checks, wsdoctor.ServiceCheck(units))
 	}
-	checks = append(checks, registryCheck(envFor(ws.Dirs), ws.Projects))
+	if notesUsed(ws.Dirs, ws.Projects) {
+		checks = append(checks, registryCheck(envFor(ws.Dirs), ws.Projects))
+	}
 	// The hooks check shows once cairn set hooks or a poke failed to adopt.
 	var have map[string]string
 	if version != "" && snapErr == nil {
