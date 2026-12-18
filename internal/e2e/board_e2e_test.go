@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,9 +24,9 @@ func TestBoardCLIAndBrowser(t *testing.T) {
 	before, hadDefault := defaultSessions()
 	e := newEnv(t)
 	e.cairn("project", "add", "demo", "--root", e.root, "--template", "shell")
-	e.cairn("todo", "add", "demo", "write the docs")
-	e.cairn("todo", "add", "demo", "<b>fix</b> login")
-	e.cairn("todo", "add", "demo", "drop me")
+	e.cairn("todo", "add", "-p", "demo", "write the docs")
+	e.cairn("todo", "add", "-p", "demo", "<b>fix</b> login")
+	e.cairn("todo", "add", "-p", "demo", "drop me")
 	e.cairn("todo", "start", "demo/1")
 	e.cairn("todo", "rm", "demo/3")
 	e.cairn("undo")
@@ -111,6 +112,29 @@ func TestBoardCLIAndBrowser(t *testing.T) {
 	if out := e.cairn("note", "demo", "--print"); out != "# demo\n- pool size 8\n" {
 		t.Errorf("notes on disk: %q", out)
 	}
+	// Russian notes past the old 64 KiB form cap (~39 KiB of UTF-8, ~117
+	// KiB URL-encoded) save from the phone.
+	c.eval(`[...document.querySelectorAll('.board .card button')].find((b) => b.textContent.trim() === 'Edit').click(); "ok"`)
+	c.waitEval("the notes editor again", `!!document.querySelector('textarea.notesed')`)
+	ru := strings.Repeat("Заметка про пул\n", 1400)
+	c.eval(`(() => { const ta = document.querySelector('textarea.notesed'); ta.value = 'Заметка про пул\n'.repeat(1400); ta.dispatchEvent(new Event('input'));
+		[...ta.closest('.card').querySelectorAll('button')].find((b) => b.textContent.trim() === 'Save').click(); return "ok" })()`)
+	c.waitEval("the Russian notes saved", `!document.querySelector('textarea.notesed') && document.querySelector('pre.notes').textContent.length === `+strconv.Itoa(len([]rune(ru))))
+	if out := e.cairn("note", "demo", "--print"); out != ru {
+		t.Errorf("Russian notes on disk: %d bytes", len(out))
+	}
+	// Notes changed elsewhere while the editor is open: Save overwrites
+	// nothing, says so and keeps the draft.
+	c.eval(`[...document.querySelectorAll('.board .card button')].find((b) => b.textContent.trim() === 'Edit').click(); "ok"`)
+	c.waitEval("the notes editor a third time", `!!document.querySelector('textarea.notesed')`)
+	e.cairn("note", "demo", "--append", "from the terminal")
+	c.eval(`(() => { const ta = document.querySelector('textarea.notesed'); ta.value = 'my draft'; ta.dispatchEvent(new Event('input'));
+		[...ta.closest('.card').querySelectorAll('button')].find((b) => b.textContent.trim() === 'Save').click(); return "ok" })()`)
+	c.waitEval("the stale warning", `!!document.querySelector('.board [role=alert]') && document.querySelector('textarea.notesed').value === 'my draft'`)
+	if out := e.cairn("note", "demo", "--print"); out != ru+"from the terminal\n" {
+		t.Errorf("a stale save wrote: %d bytes", len(out))
+	}
+	c.eval(`[...document.querySelectorAll('.board .card button')].find((b) => b.textContent.trim() === 'Cancel').click(); "ok"`)
 	if out := e.cairn("todo", "ls", "demo", "--all"); !strings.Contains(out, "done   write the docs") || !strings.Contains(out, "todo   -ship it") {
 		t.Errorf("todo ls after the page:\n%s", out)
 	}

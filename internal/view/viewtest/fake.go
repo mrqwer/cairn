@@ -24,6 +24,7 @@ type Fake struct {
 
 	WS          view.WorkspaceData
 	Boards      map[string]view.BoardView // Board per key (none: an empty board)
+	BoardErrs   map[string]error          // Board's error per key
 	WSErr       error
 	Files       map[string][]byte // project id → config file
 	TasksData   view.TasksData
@@ -272,6 +273,9 @@ func (f *Fake) Cockpit(ctx context.Context, p workspace.Project) (view.Cockpit, 
 
 func (f *Fake) Board(ctx context.Context, key string) (view.BoardView, error) {
 	if err := f.enter(ctx, "Board"); err != nil {
+		return view.BoardView{Key: key}, err
+	}
+	if err := f.BoardErrs[key]; err != nil {
 		return view.BoardView{Key: key}, err
 	}
 	b, ok := f.Boards[key]

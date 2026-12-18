@@ -30,7 +30,8 @@ type uiBoard struct {
 	Doing    []uiTask `json:"doing"`
 	Next     []uiTask `json:"next"`
 	Done     []uiTask `json:"done"`
-	Notes    string   `json:"notes"`
+	Notes    string   `json:"notes"` // as written: the page sets it as text, never markup
+	NotesRev string   `json:"notesRev"`
 	NotesCut bool     `json:"notesCut"`
 }
 
@@ -52,24 +53,31 @@ func boardOf(b *view.BoardView) *uiBoard {
 		return nil
 	}
 	return &uiBoard{Open: b.Open, Todo: b.Todo, All: b.All, Doing: uiTasks(b.Doing), Next: uiTasks(b.Next), Done: uiTasks(b.Done),
-		Notes: b.Notes, NotesCut: b.NotesCut}
+		Notes: b.NotesRaw, NotesRev: b.NotesRev, NotesCut: b.NotesCut}
 }
 
 // noteSpec is POST /ui/note's parameter besides the text.
 var noteSpec = ActionSpec{ID: view.ActionNoteEdit, Params: []ParamSpec{{Name: "project", Kind: ParamProject}}}
 
-// uiNote answers POST /ui/note (project, text): it saves a project's
-// notes by running cairn note <project> --stdin as a job with the text as
-// its stdin; the argv is fixed and the text never reaches it. The page
-// shows that command on its Save button. A write: read-only, Origin,
+// uiNote answers POST /ui/note (project, base, text): it saves a
+// project's notes by running cairn note <project> --stdin --base <base>
+// as a job with the text as its stdin; the argv is fixed and the text
+// never reaches it. base is the notes revision the page edited: notes
+// changed since are not overwritten (the job exits 3 and the page keeps
+// the draft). The page shows that command on its Save button. A write: read-only, Origin,
 // Sec-Fetch-Site and the CSRF field are checked by the middleware.
 func (s *Server) uiNote(w http.ResponseWriter, r *http.Request) {
 	if !s.uiGate(w) {
 		return
 	}
 	form := formOf(r)
-	texts := form["text"]
+	texts, bases := form["text"], form["base"]
 	delete(form, "text")
+	delete(form, "base")
+	if len(bases) != 1 || !board.ValidRev(bases[0]) {
+		jsonError(w, http.StatusBadRequest, view.WebBadParam("base", "want the notes revision the page shows"), "")
+		return
+	}
 	if len(texts) != 1 {
 		jsonError(w, http.StatusBadRequest, view.WebBadParam("text", "want one text"), "")
 		return
@@ -88,7 +96,7 @@ func (s *Server) uiNote(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, line(err.Error()), "")
 		return
 	}
-	job, err := s.d.Runner.StartInput(s.jobCtx, []string{"note", p["project"], "--stdin"}, []byte(text))
+	job, err := s.d.Runner.StartInput(s.jobCtx, []string{"note", p["project"], "--stdin", "--base", bases[0]}, []byte(text))
 	switch {
 	case errors.Is(err, run.ErrBusy), errors.Is(err, run.ErrBinaryChanged):
 		jsonError(w, http.StatusConflict, line(err.Error()), "")

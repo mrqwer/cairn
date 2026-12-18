@@ -64,7 +64,14 @@ func (m *Model) boardPalette(hp view.HomeProject, add func(a view.Action, object
 func (m *Model) boardLines(hp view.HomeProject, w int) []line {
 	b := hp.Board
 	if b == nil {
-		return nil
+		if hp.BoardErr == "" {
+			return nil
+		}
+		key := hp.ID
+		if hp.Implicit {
+			key = view.BoardKey(hp)
+		}
+		return []line{{{"board:  ", m.th.muted}, {"cannot be read · cairn todo ls " + clean(key) + " says why", m.th.warn}}}
 	}
 	label := func(k string) seg { return seg{k + "  ", m.th.muted} }
 	pad := func(k string) seg { return seg{strings.Repeat(" ", ui.Width(k)+2), term.Style{}} }
@@ -83,11 +90,10 @@ func (m *Model) boardLines(hp view.HomeProject, w int) []line {
 		}
 	}
 	if b.All == 0 && b.Notes == "" {
-		key := hp.ID
-		if hp.Implicit {
-			key = b.Key
+		if hp.Implicit { // T and E act on declared projects; here the CLI does, in the repository
+			return []line{{label("board:"), {"no tasks yet · in " + clean(hp.Root) + ": cairn todo add <title>", m.th.muted}}}
 		}
-		return []line{{label("board:"), {"no tasks yet · T adds one · cairn todo add " + clean(key) + " <title>", m.th.muted}}}
+		return []line{{label("board:"), {"no tasks yet · T adds one · cairn todo add -p " + clean(hp.ID) + " <title>", m.th.muted}}}
 	}
 	group("doing:", b.Doing, nil)
 	group("next:", b.Next, nil)

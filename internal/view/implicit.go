@@ -125,7 +125,7 @@ func implicitProjects(convs map[string][]HomeConv, roots map[string]string, home
 	}
 	names := implicitNames(keys, home, taken)
 	for _, root := range keys {
-		ps = append(ps, HomeProject{ID: ui.SafeLine(names[root]), Root: ui.SafeLine(root), Implicit: true, Convs: sortConvs(by[root])})
+		ps = append(ps, HomeProject{ID: ui.SafeLine(names[root]), Root: ui.SafeLine(root), rawRoot: root, Implicit: true, Convs: sortConvs(by[root])})
 	}
 	slices.SortFunc(ps, func(a, b HomeProject) int {
 		if c := newest(b).Compare(newest(a)); c != 0 {

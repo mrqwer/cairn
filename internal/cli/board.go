@@ -29,13 +29,19 @@ import (
 var boardNow = time.Now
 
 // boardStore is the boards of d, every change recorded in the config
-// history (cairn undo reverts it).
+// history (cairn undo reverts it), a big one as its changed lines only
+// (board.Compact: the history keeps whole files and never rotates).
 func boardStore(d xdg.Dirs) board.Store {
 	return board.Store{Root: wsRoot, Dir: board.Dir(d.State), Record: func(kind, summary string, c history.FileChange) error {
-		_, err := historyStore(d).Append(kind, summary, []history.FileChange{c})
+		cc, ops := board.Compact(c)
+		_, err := historyStore(d).AppendOps(kind, summary, []history.FileChange{cc}, ops)
 		return err
 	}}
 }
+
+// exitNotesChanged is cairn note's exit code when --base no longer names
+// the notes (the web keeps the draft and says so).
+const exitNotesChanged = 3
 
 // boardUndoWait bounds how long undo and restore wait for a board writer.
 const boardUndoWait = 30 * time.Second
@@ -65,6 +71,48 @@ func boardHistory(h *history.Store, d xdg.Dirs) {
 		}
 		return func() { unlock(); release() }, nil
 	}
+	// A compacted board change is undone by rebuilding its whole file from
+	// the file as it is; restore has no whole file to write.
+	h.UndoHooks["board."] = boardUndo
+	h.RestoreChecks["board."] = func(e history.Event) error {
+		if board.IsCompact(e.Ops) {
+			return fmt.Errorf("event %s recorded only the changed lines of the board file; cairn undo %s reverts it, restore cannot", e.ID, e.ID)
+		}
+		return nil
+	}
+}
+
+// boardUndo plans the undo of a board event: each file back to its
+// before side when it is at its after side (a compacted change rebuilt
+// by board.Expand), left alone when it is at its before side already,
+// a conflict otherwise.
+func boardUndo(e history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
+	var plan history.UndoPlan
+	for _, c := range e.Files {
+		now, exists, err := cur(c.Path)
+		if err != nil {
+			return plan, err
+		}
+		before, after := c.Before, c.After
+		if board.IsCompact(e.Ops) {
+			if !exists {
+				plan.Conflicts = append(plan.Conflicts, c.Path)
+				continue
+			}
+			if before, after, err = board.Expand(c, e.Ops, now); err != nil {
+				plan.Conflicts = append(plan.Conflicts, c.Path)
+				continue
+			}
+		}
+		switch {
+		case exists == c.AfterExists && bytes.Equal(now, after):
+			plan.Files = append(plan.Files, history.FileChange{Path: c.Path, Before: now, BeforeExists: exists, After: before, AfterExists: c.BeforeExists})
+		case exists == c.BeforeExists && bytes.Equal(now, before):
+		default:
+			plan.Conflicts = append(plan.Conflicts, c.Path)
+		}
+	}
+	return plan, nil
 }
 
 // boardRef is one project's board: its key, the name printed (the
@@ -176,10 +224,8 @@ func taskOf(arg string) (boardRef, string, error) {
 	}
 	s := boardStore(dirs)
 	if ref, err := boardOf(""); err == nil {
-		if f, err := s.Load(ref.Key); err == nil {
-			if _, err := f.Find(id); err == nil {
-				return ref, id, nil
-			}
+		if f, err := s.Load(ref.Key); err == nil && f.Has(id) {
+			return ref, id, nil
 		}
 	}
 	keys, err := boardKeys(dirs)
@@ -192,7 +238,7 @@ func taskOf(arg string) (boardRef, string, error) {
 		if err != nil {
 			continue
 		}
-		if _, err := f.Find(id); err == nil {
+		if f.Has(id) {
 			hits = append(hits, ref)
 		}
 	}
@@ -222,21 +268,42 @@ func newTodoCmd() *cobra.Command {
 	return cmd
 }
 
+// todoAddArgs splits cairn todo add's arguments (dash: the index of "--"
+// in them, -1 without one) into the project and the title: the project
+// is -p, or the one word before "--"; every other word is the title.
+func todoAddArgs(args []string, dash int, project string) (string, string, error) {
+	words := args
+	if dash >= 0 {
+		switch {
+		case dash > 1 || (dash == 1 && project != ""):
+			return "", "", errors.New(`before "--" give at most the project (or use -p); the title goes after it`)
+		case dash == 1:
+			project = args[0]
+		}
+		words = args[dash:]
+	}
+	if len(words) == 0 {
+		return "", "", errors.New("give the task's title")
+	}
+	return project, strings.Join(words, " "), nil
+}
+
 func newTodoAddCmd() *cobra.Command {
-	var conv string
+	var conv, projectFlag string
 	cmd := &cobra.Command{
-		Use:   "add [project] <title>",
-		Short: "Add a task",
-		Args:  cobra.MinimumNArgs(1),
+		Use:   "add [-p project] <title…>  |  add <project> -- <title…>",
+		Short: "Add a task (to the project of the current directory, or -p)",
+		Example: `  cairn todo add write the docs        # the project of this directory
+  cairn todo add -p api fix login      # another project
+  cairn todo add api -- -v is ignored  # a title starting with "-"`,
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if conv != "" && !convIDRE.MatchString(conv) {
 				return fmt.Errorf("--conv %q is not a conversation id", ui.SafeLine(conv))
 			}
-			project, words := "", args
-			if len(args) > 1 {
-				if ref, err := boardOf(args[0]); err == nil {
-					project, words = ref.Key, args[1:]
-				}
+			project, title, err := todoAddArgs(args, cmd.ArgsLenAtDash(), projectFlag)
+			if err != nil {
+				return err
 			}
 			ref, err := boardOf(project)
 			if err != nil {
@@ -246,7 +313,6 @@ func newTodoAddCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			title := strings.Join(words, " ")
 			var t board.Task
 			_, err = ref.update(dirs, func(f *board.File) (string, error) {
 				var err error
@@ -261,6 +327,7 @@ func newTodoAddCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&conv, "conv", "", "the conversation the task belongs to")
+	cmd.Flags().StringVarP(&projectFlag, "project", "p", "", "the project (default: the one of the current directory)")
 	return cmd
 }
 
@@ -485,7 +552,7 @@ func editNotes(path string, old []byte) ([]byte, error) {
 
 func newNoteCmd() *cobra.Command {
 	var print, stdin bool
-	var appendText string
+	var appendText, base string
 	cmd := &cobra.Command{
 		Use:   "note [project]",
 		Short: "A project's notes (Markdown): edit in $EDITOR, --print, --append, --stdin",
@@ -499,6 +566,9 @@ func newNoteCmd() *cobra.Command {
 			}
 			if n > 1 {
 				return errors.New("--print, --append and --stdin exclude each other")
+			}
+			if cmd.Flags().Changed("base") && (!stdin || !board.ValidRev(base)) {
+				return errors.New("--base goes with --stdin and is a notes revision (16 hex digits, as the web page has it)")
 			}
 			ref, err := boardOf(optionalArg(args))
 			if err != nil {
@@ -543,7 +613,19 @@ func newNoteCmd() *cobra.Command {
 					return err
 				}
 				b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
-				return saveNotes(cmd, s, ref, "note "+ref.Key, func([]byte) ([]byte, error) { return b, nil })
+				stale := false
+				err = saveNotes(cmd, s, ref, "note "+ref.Key, func(cur []byte) ([]byte, error) {
+					if base != "" && board.Rev(cur) != base {
+						stale = true
+						return nil, errNotesStale
+					}
+					return b, nil
+				})
+				if stale {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "the notes of %s changed since revision %s (another cairn wrote them); nothing was saved: reload them and edit again\n", name, base)
+					return &ExitError{Code: exitNotesChanged}
+				}
+				return err
 			}
 			if noTerminal() {
 				// A cairn web job: the editor runs in a new window of the
@@ -579,8 +661,12 @@ func newNoteCmd() *cobra.Command {
 	f.BoolVar(&print, "print", false, "print the notes")
 	f.StringVar(&appendText, "append", "", "add a line of text at the end")
 	f.BoolVar(&stdin, "stdin", false, "replace the notes with standard input")
+	f.StringVar(&base, "base", "", "with --stdin: save only if the notes are still at this revision (exit 3 if not)")
 	return cmd
 }
+
+// errNotesStale: --base no longer names the notes.
+var errNotesStale = errors.New("the notes changed")
 
 // saveNotes writes ref's notes and says what changed.
 func saveNotes(cmd *cobra.Command, s board.Store, ref boardRef, summary string, fn func([]byte) ([]byte, error)) error {
