@@ -190,7 +190,11 @@ func webPhoneOn(cmd *cobra.Command, yes bool) error {
 	if watchRunning(dirs.State) {
 		_, _ = fmt.Fprintln(out, "cairn agent watch: running (phone notifications work)")
 	} else {
-		_, _ = fmt.Fprintln(out, "cairn agent watch: not running; start it for phone notifications: cairn agent watch install")
+		hint := "cairn agent watch install"
+		if goos == "darwin" {
+			hint = "run cairn agent watch in a tmux window (no launchd unit for it yet)"
+		}
+		_, _ = fmt.Fprintln(out, "cairn agent watch: not running; start it for phone notifications: "+hint)
 	}
 	if w := lidWarning(); w != "" {
 		_, _ = fmt.Fprintln(out, w)
