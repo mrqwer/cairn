@@ -29,6 +29,14 @@ export const HINT = {
   'accounts.default': 'аккаунт по умолчанию · default account',
   'accounts.ls': 'список аккаунтов · list the accounts',
   'ws.edit': 'открывает конфиг проекта в $EDITOR (окно tmux) · edit the project config in $EDITOR, in a tmux window',
+  'agents.restart': 'перезапускает инструмент в его окне · restart the tool in its pane',
+  'agents.rm': 'удаляет запись разговора (cairn undo вернёт) · delete the record (undoable)',
+  'project.stop': 'закрывает tmux-сессию проекта · close the project\'s tmux session',
+  'project.window.add': 'новое окно проекта · new window',
+  'project.window.rm': 'закрывает окно проекта · close a window',
+  'project.window.rename': 'переименовывает окно · rename a window',
+  'project.rename': 'переименовывает проект · rename the project',
+  'project.archive': 'архивирует проект · archive the project',
 };
 // hintOf is the one-line hint of a command line ("cairn <verb> …"): its
 // verbs, singular or plural noun (CLI v2 renames them), map to an action.
@@ -40,6 +48,8 @@ export function hintOf(cmd) {
   let id;
   if (w.includes('note') && w[0] === 'open') id = 'note.open';
   else if (w[0] === 'project' && w[1] === 'edit') id = 'ws.edit';
+  else if (w[0] === 'project' && w[1] === 'window') id = 'project.window.' + w[2];
+  else if (w[0] === 'project') id = 'project.' + w[1];
   else if (noun === 'agents' && w[1] === 'mark') id = w.includes('important') || w.includes('-important') ? 'agents.mark.important' : 'agents.mark.open';
   else if (noun) id = noun + '.' + ({ open: 'resume', rename: 'name', jump: 'resume' }[w[1]] || w[1]);
   else if (w[0] === 'sync') id = w.includes('plan') ? 'ws.plan' : w.length > 1 ? 'ws.apply' : 'ws.up';

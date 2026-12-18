@@ -463,7 +463,8 @@ type uiPreviewDoc struct {
 // finish, untrust).
 var destructive = map[string]bool{"agents.archive": true, view.ActionClean: true, "history.undo": true, "ws.apply": true,
 	"ws.up": true, view.ActionFinish: true, "config.untrust": true, "config.apply": true, "knowledge.archive": true,
-	view.ActionHooksInstall: true}
+	view.ActionHooksInstall: true, view.ActionRestart: true, view.ActionRm: true, view.ActionPurge: true, view.ActionStop: true,
+	view.ActionWindowRm: true, view.ActionProjectArchive: true}
 
 // uiGate is actionGate for the app: a JSON refusal.
 func (s *Server) uiGate(w http.ResponseWriter) bool {

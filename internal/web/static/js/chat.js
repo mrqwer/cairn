@@ -3,7 +3,8 @@
 // Every text is a text node; a fenced ``` block is the only markup read.
 import { CSRF, READONLY, S, convOf, empty, getJSON, h, icon, iconBtn, jobsSoon, replace, statePill, toolMark } from './core.js';
 import { chatRoute } from './nav.js';
-import { act, moveTo, rename, whenDone } from './commands.js';
+import { act, moveTo, whenDone } from './commands.js';
+import { convButtons } from './control.js';
 import { switchAccount } from './accounts.js';
 import { answer } from './home.js';
 import { closeOverlay, dialog, overlay } from './palette.js';
@@ -253,17 +254,15 @@ function drawHead() {
   if (c.el.dataset.tab !== tab) { c.el.dataset.tab = tab; if (tab === 'screen') screen(); else requestAnimationFrame(() => bottom()); }
   c.tabs.querySelectorAll('a').forEach((a) => a.toggleAttribute('aria-current', a.dataset.t === tab));
 }
-// sheet: the conversation's actions, as a sheet on a phone.
+// sheet: the conversation's actions, as a sheet on a phone: the
+// essentials first, the rest under More (control.js).
 function sheet(v) {
   const it = (ic, label, fn, cls) => h('button', { class: 'btn ' + (cls || ''), type: 'button', disabled: READONLY, onclick: () => { closeOverlay(); fn(); } }, icon(ic), label);
-  overlay(dialog(v.label, 'chat', [h('div', { class: 'acts' },
-    v.archived ? null : it('play', 'Resume in its window', () => act('agents.resume', { conv: v.id }, [v])),
+  overlay(dialog(v.label, 'chat', convButtons(v, it, [
     v.accounts ? it('key', 'Continue on account…', () => switchAccount(v)) : null,
-    it('pencil', 'Rename', () => rename(v)),
     it('star', v.important ? 'Unmark important' : 'Mark important', () => act('agents.mark.important', { convs: v.id }, [v])),
     it('flag', v.open ? 'Mark done' : 'Mark open', () => act('agents.mark.open', { convs: v.id }, [v])),
-    it('move', 'Move to project…', () => moveTo([v])),
-    v.archived ? it('unarchive', 'Unarchive', () => act('agents.unarchive', { convs: v.id }, [v])) : it('archive', 'Archive', () => act('agents.archive', { convs: v.id }, [v]), 'danger'))], null, 'answer sheet'));
+    it('move', 'Move to project…', () => moveTo([v]))]), null, 'answer sheet'));
 }
 
 // The keyboard: the page fits the visual viewport, so the composer stays
