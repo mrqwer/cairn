@@ -3,7 +3,7 @@
 // The DOM is built with createElement and text nodes only: no markup is
 // ever parsed from data.
 import * as SCREENS from './screens.js';
-import { onRoute, renderRail } from './router.js';
+import { onRoute, renderRail, restoreLast } from './router.js';
 import { filterKey } from './keys.js';
 import { renderMain } from './table.js';
 import { help, palette } from './palette.js';
@@ -252,7 +252,7 @@ export async function loadState() {
     // The route's link part (?sel=&do=) needs the conversations: it runs
     // once, after the first state actually applied (an older request
     // dropped above does not count).
-    if (!booted) { booted = true; onRoute(); }
+    if (!booted) { booted = true; if (!restoreLast()) onRoute(); }
   } catch (e) {
     S.dropOpt.push(...drop);
     if (n === stateSeq) toast('crit', 'cannot load: ' + e.message);

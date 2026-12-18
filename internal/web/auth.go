@@ -85,6 +85,10 @@ func (s *Server) checkToken(next http.Handler) http.Handler {
 			s.pair(w, r)
 			return
 		}
+		if r.Method == http.MethodGet && pwaPublic(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		q, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {
 			unauthorized(w)

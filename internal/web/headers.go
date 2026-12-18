@@ -4,7 +4,7 @@ import "net/http"
 
 // csp is the Content-Security-Policy of every response (spec §8.3): no
 // inline script or style, nothing from another origin, no framing.
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; " +
 	"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 // securityHeaders are set on every response before anything else runs, so

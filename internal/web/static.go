@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -40,6 +41,9 @@ var staticTypes = map[string]string{
 	".css": "text/css; charset=utf-8",
 	".js":  "text/javascript; charset=utf-8",
 	".svg": "image/svg+xml",
+	".png": "image/png",
+	// The installable app's manifest (served at /manifest.webmanifest).
+	".webmanifest": "application/manifest+json",
 }
 
 func init() {
@@ -86,6 +90,13 @@ func init() {
 			var err error
 			if b, err = linkModule(n, b); err != nil {
 				panic(err)
+			}
+		}
+		if n == "manifest.webmanifest" {
+			// The icons are named plainly in the file; the manifest points
+			// at their served (content-hashed) paths.
+			for _, ic := range []string{"icon-192.png", "icon-512.png"} {
+				b = bytes.ReplaceAll(b, []byte(`"`+ic+`"`), []byte(`"`+staticPaths[ic]+`"`))
 			}
 		}
 		staticByHash[strings.TrimPrefix(staticPaths[n], "/static/")] = staticFile{body: b, ctype: staticTypes[path.Ext(n)]}
@@ -160,4 +171,27 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", f.ctype)
 	h.Set("Cache-Control", staticCache)
 	_, _ = w.Write(f.body)
+}
+
+// pwaPublic reports whether GET p is a file the browser fetches to install
+// the app, at times without the cookie: the worker, the manifest and the
+// icons. None holds a secret; the Host check still applies.
+func pwaPublic(p string) bool {
+	return p == "/sw.js" || p == "/manifest.webmanifest" || strings.HasPrefix(p, "/static/icon-")
+}
+
+// pwaFile serves an installable-app file at its plain path: /sw.js (the
+// worker, with the whole origin as its scope) and /manifest.webmanifest.
+// Both are revalidated every time, so an update reaches the phone.
+func (s *Server) pwaFile(name string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		f := staticByHash[strings.TrimPrefix(staticPaths[name], "/static/")]
+		h := w.Header()
+		h.Set("Content-Type", f.ctype)
+		h.Set("Cache-Control", "no-cache")
+		if name == "sw.js" {
+			h.Set("Service-Worker-Allowed", "/")
+		}
+		_, _ = w.Write(f.body)
+	}
 }

@@ -2,12 +2,12 @@
 // the rail, and what a route change does.
 import * as SCREENS from './screens.js';
 import { navOf } from './nav.js';
-import { RAIL, S, avatar, convOf, count, fades, h, icon, ids, render, replace, tip } from './core.js';
+import { RAIL, S, store, avatar, convOf, count, fades, h, icon, ids, render, replace, tip } from './core.js';
 import { renderMain, setCur } from './table.js';
 import { act, targets } from './commands.js';
 
-export function parseRoute() {
-  const [path, query] = (location.hash.slice(1) || '/').split('?');
+export function parseRoute(hash = location.hash) {
+  const [path, query] = (hash.slice(1) || '/').split('?');
   const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
   const qs = new URLSearchParams(query || '');
   let r = { view: 'home' };
@@ -62,9 +62,24 @@ export function cycleTab(n) {
   const i = ts.findIndex((t) => t.id === S.route.tab);
   go(ts[(i + n + ts.length) % ts.length].hash);
 }
+// restoreLast opens the screen the app was last on, on a bare start (no
+// hash, or "#/"). A route that no longer exists (a conversation or project
+// gone) is forgotten and the home stays. It reports whether it moved.
+export function restoreLast() {
+  if (location.hash && location.hash !== '#/') return false;
+  let last = '';
+  try { last = store.getItem('cairn.last') || ''; } catch { return false; }
+  if (!last || last === '#/') return false;
+  const r = parseRoute(last), ps = S.data ? S.data.projects : [];
+  const ok = r.view !== 'home' && (r.view === 'chat' ? S.convs.has(r.id) : r.view === 'project' || (r.view === 'changes' && r.id) ? ps.some((p) => p.id === r.id) : true);
+  if (!ok) { store.removeItem('cairn.last'); return false; }
+  location.hash = last;
+  return true;
+}
 export function onRoute() {
   const prev = S.route;
   S.route = parseRoute();
+  try { store.setItem('cairn.last', location.hash || '#/'); } catch { /* storage off: nothing remembered */ }
   if (prev.view !== S.route.view) S.picked.clear();
   if (S.route.view === 'project') S.lastProject = S.route.id;
   S.mainKey = '';

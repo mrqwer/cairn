@@ -31,7 +31,11 @@ import (
 // the first /ui/state fills it.
 var appShell = template.Must(template.New("app").Parse(`<!DOCTYPE html>
 <html lang="en" data-theme="{{.Theme}}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f0f0f">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="{{.Touch}}">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="cairn-csrf" content="{{.CSRF}}">
 <meta name="cairn-readonly" content="{{.ReadOnly}}">
 <title>cairn</title>
@@ -45,8 +49,8 @@ var appShell = template.Must(template.New("app").Parse(`<!DOCTYPE html>
 `))
 
 type shellData struct {
-	Theme, CSRF, Icon, CSS, JS string
-	ReadOnly                   bool
+	Theme, CSRF, Icon, Touch, CSS, JS string
+	ReadOnly                          bool
 }
 
 // appRoot answers GET /: the app's shell.
@@ -56,7 +60,7 @@ func (s *Server) appRoot(w http.ResponseWriter, _ *http.Request) {
 		theme = "dark"
 	}
 	var buf bytes.Buffer
-	if err := appShell.Execute(&buf, shellData{Theme: theme, CSRF: s.csrf, Icon: StaticPath("cairn.svg"), CSS: StaticPath("app.css"),
+	if err := appShell.Execute(&buf, shellData{Theme: theme, CSRF: s.csrf, Icon: StaticPath("cairn.svg"), Touch: StaticPath("icon-192.png"), CSS: StaticPath("app.css"),
 		JS: StaticPath("app.js"), ReadOnly: s.o.ReadOnly}); err != nil {
 		s.errorPage(w, http.StatusInternalServerError, view.WebServerError)
 		return
