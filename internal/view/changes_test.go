@@ -183,6 +183,10 @@ func TestChangesWorktrees(t *testing.T) {
 		t.Errorf("root %+v", got.Trees[0])
 	}
 	w := got.Trees[1]
+	// git lists the worktree by its real path (/private/var on macOS).
+	if r, err := filepath.EvalSymlinks(wt); err == nil {
+		wt = r
+	}
 	if w.Dir != wt || w.Branch != "feat" || len(w.Files) != 1 || w.Files[0].Path != "keep.txt" || !strings.Contains(w.Files[0].Diff, "+changed") {
 		t.Errorf("worktree %+v", w)
 	}

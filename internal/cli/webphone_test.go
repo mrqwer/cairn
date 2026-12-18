@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -164,6 +165,9 @@ func TestWebPhoneOff(t *testing.T) {
 }
 
 func TestWebPhoneLidWarning(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the lid check reads logind, Linux only")
+	}
 	dir, _ := wsTestEnv(t)
 	phoneCfg(t, dir, "[ui.web]\nport = 7777\n")
 	fakeTailscale(t, "Running", "")
