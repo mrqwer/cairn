@@ -105,6 +105,8 @@ type HomeProject struct {
 	// Accounts is the project's [agents.account] (tool → account), which
 	// the n a form preselects from (Routes.NewAccount).
 	Accounts map[string]string
+	// Board is the project board (board.go); nil when it cannot be read.
+	Board *BoardView
 }
 
 // Home is the home view's data. Extras (git, the cockpit notes, the
@@ -353,6 +355,7 @@ func loadHome(ctx context.Context, src Source, fetch bool) (Screen, []HomeConv, 
 	}
 	h := BuildHome(wd, td)
 	h.sections(src.Now())
+	loadBoards(ctx, src, &h)
 	if fetch {
 		loadExtras(ctx, src, wd.WS, &h)
 		if err := ctx.Err(); err != nil {

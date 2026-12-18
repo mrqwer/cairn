@@ -162,6 +162,13 @@ func webAction(ctx context.Context, src Source, id string, p map[string]string) 
 		return webRun(AccountAction(id, p["tool"], p["account"], p["project"])), nil
 	case ActionHooksInstall:
 		return HooksInstallAction(p["tool"], p["account"]), nil
+	case ActionTodoAdd:
+		return webRun(TodoAddAction(p["project"]).WithTitle(p["title"])), nil
+	case ActionTodoEdit:
+		return webRun(TodoEditAction(p["project"], p["id"]).WithTitle(p["title"])), nil
+	case ActionTodoStart, ActionTodoDone, ActionTodoReopen, ActionTodoRm:
+		a, _ := TodoAction(id, p["project"], p["id"])
+		return webRun(a), nil
 	case "history.undo":
 		return undoAction(p["event"]), nil
 	}

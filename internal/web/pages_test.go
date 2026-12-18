@@ -354,7 +354,8 @@ func TestStaticBudget60KiB(t *testing.T) {
 	// 192). A web WP may add 8 KiB per new screen file, up to 256 KiB; the
 	// rest (56 KiB) is left for the screens still to come. The phone's
 	// conversation screen (chat.js and its CSS, +19.2 KB) took it to 224;
-	// the Changes screen (changes.js, its CSS, the bar item, +6.9 KB) to 231; remembering the last screen and the safe-area insets (+1.2 KB) to 233.
+	// the Changes screen (changes.js, its CSS, the bar item, +6.9 KB) to 231; remembering the last screen and the safe-area insets (+1.2 KB) to 233;
+	// the project board's tab (board.js and its CSS, +7.9 KB) to 241.
 	// Neither may parse markup from data.
 	total, app := 0, 0
 	for name, f := range staticByHash {
@@ -372,8 +373,8 @@ func TestStaticBudget60KiB(t *testing.T) {
 	}
 	// cairn.css, cairn.js, cairn.svg, app.css, the modules, sw.js, the manifest
 	// and the two icons.
-	if total > 60<<10 || app > 233<<10 || len(staticByHash) != 4+2+2+len(appModules(t)) {
-		t.Fatalf("static: %d files, %d bytes (budget 60 KiB), app %d bytes (budget 233 KiB)", len(staticByHash), total, app)
+	if total > 60<<10 || app > 241<<10 || len(staticByHash) != 4+2+2+len(appModules(t)) {
+		t.Fatalf("static: %d files, %d bytes (budget 60 KiB), app %d bytes (budget 241 KiB)", len(staticByHash), total, app)
 	}
 	js := string(mustStatic("cairn.js"))
 	if n := strings.Count(js, "\n"); n > 400 {

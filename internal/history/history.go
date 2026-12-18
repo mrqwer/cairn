@@ -171,6 +171,9 @@ type Store struct {
 	Path         string
 	AllowedRoots []string
 	Confined     []string
+	// Private are roots whose files Undo and Restore write with mode 0600
+	// (cairn's own private state, such as the project boards).
+	Private []string
 	// Lock, when set, is taken by Undo and Restore before anything else (the
 	// CLI passes the knowledge write lock with its bounded wait), so they
 	// never race a cairn writer; its error is returned as is.
@@ -750,7 +753,16 @@ func (s Store) put(p string, data []byte, exists bool) error {
 	if !exists {
 		return s.Root.Remove(p)
 	}
-	return s.Root.WriteAtomic(p, data, 0o644)
+	perm := fs.FileMode(0o644)
+	for _, r := range s.Private {
+		if _, ok := below(filepath.Clean(p), filepath.Clean(r)); ok {
+			perm = 0o600
+			if err := s.Root.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				return err
+			}
+		}
+	}
+	return s.Root.WriteAtomic(p, data, perm)
 }
 
 func at(cur []byte, exists bool, want []byte, wantExists bool) bool {

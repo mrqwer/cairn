@@ -38,6 +38,7 @@ type form struct {
 	msg     string
 	newTask bool
 	arg     bool // the text field is the command's last argument (rename)
+	titled  bool // the text field is a board task's title, after "--" (board.go)
 	// newConv is the n a form: a tool (fields[0]) and the account
 	// (fields[1]) a new conversation of project starts on; pick gives the
 	// account each tool preselects (routing, spec v3 §8.6).
@@ -203,6 +204,9 @@ func (f *form) argv() []string {
 		return a.Argv
 	}
 	if !f.newTask {
+		if f.titled {
+			return f.act.WithTitle(ui.SafeLine(f.fields[0].value)).Argv
+		}
 		if f.arg {
 			return f.act.WithArg(strings.TrimSpace(f.fields[0].value)).Argv
 		}
@@ -230,6 +234,9 @@ func (m *Model) submit() Effect {
 			m.footer, m.warn = view.AccountEmpty, true
 			if f.arg {
 				m.footer = view.NameEmpty
+			}
+			if f.titled {
+				m.footer = view.TitleEmpty
 			}
 			if f.act.ID == view.ActionReply {
 				m.footer = view.ReplyEmpty

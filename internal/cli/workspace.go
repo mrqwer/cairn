@@ -180,6 +180,7 @@ func historyStore(d xdg.Dirs) history.Store {
 	settingsHooks(&h, d)
 	hooksHistory(&h, d)
 	addTrashHooks(&h, d)
+	boardHistory(&h, d)
 	return h
 }
 

@@ -10,7 +10,7 @@
  l → / h ←      expand / collapse                                                                                       
  Ctrl-/         toggle the preview                                                                                      
  n u c i a      new conversation: claude / codex / agy / on an account                                                  
- N              open the project's DevLog note in $EDITOR                                                               
+ N T E          DevLog note ($EDITOR) · board: add a task · edit its notes                                              
  r              rename the conversation                                                                                 
  a              switch the conversation's account                                                                       
  d              archive (asks y/N; cairn undo brings it back)                                                           

@@ -65,12 +65,12 @@ func TestSystemHelpListsTheRest(t *testing.T) {
 	if !ok {
 		t.Fatalf("no other commands:\n%s", out)
 	}
-	for _, c := range []string{"find", "history", "ls", "new", "project", "sync", "task", "config"} {
+	for _, c := range []string{"find", "history", "ls", "new", "note", "project", "sync", "task", "config"} {
 		if !regexp.MustCompile(`(?m)^  ` + c + ` +\S`).MatchString(more) {
 			t.Errorf("system help lacks %s:\n%s", c, more)
 		}
 	}
-	for _, c := range []string{"agents", "accounts", "knowledge", "host", "wip", "note", "adopt", "capture", "up", "plan", "apply", "version", "help", "system"} {
+	for _, c := range []string{"agents", "accounts", "knowledge", "host", "wip", "adopt", "capture", "up", "plan", "apply", "version", "help", "system"} {
 		if regexp.MustCompile(`(?m)^  ` + c + ` `).MatchString(more) {
 			t.Errorf("system help lists old or listed %s:\n%s", c, more)
 		}

@@ -15,6 +15,7 @@ Daily:
 Nouns:
   agent       AI agent conversations: list, start, open, name, move, archive
   account     Accounts per AI tool: add, list, log in, set the default, remove
+  todo        Project board: tasks (add, ls, start, done…); notes: cairn note
 
 Flags:
   -h, --help            help for cairn

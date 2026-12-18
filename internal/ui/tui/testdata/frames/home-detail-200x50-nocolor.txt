@@ -5,9 +5,9 @@
     ◐ claude               web                  cache                                                             14m  │        M internal/auth/login.go                                                
  ▌▾ api  1/2   ● login 2m   ○ older 1h                                              main*           ↗ Api-Gateway      │       ?? notes.txt                                                             
       ▫ editor                                window    running                                                        │ drift:  2 changes to apply  cairn sync api --plan                              
-      ▫ logs                                  window    missing                                                        │ last conversation:  "login" 2m ago                                             
-      ● login                                 claude    waiting     2m                                                 │ root:  /src/api                                                                
-      ○ older                                 codex     stopped     1h                                                 │                                                                                
+      ▫ logs                                  window    missing                                                        │ board:  no tasks yet · T adds one · cairn todo add api <title>                 
+      ● login                                 claude    waiting     2m                                                 │ last conversation:  "login" 2m ago                                             
+      ○ older                                 codex     stopped     1h                                                 │ root:  /src/api                                                                
   ▸ web  1/1   ◐ cache 14m                                                          dev                                │                                                                                
                                                                                                                        │                                                                                
                                                                                                                        │                                                                                
