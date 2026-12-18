@@ -24,7 +24,8 @@ go install github.com/mrqwer/cairn/v3/cmd/cairn@latest
 
 On Arch Linux: `yay -S cairn-cli-bin` (AUR). One static binary for Linux and macOS, amd64 and arm64 (Linux
 is tested daily; macOS builds and passes CI; WSL2 should work but is untested). Reading needs nothing
-else; windows need tmux 3.2+. Details: [docs/guide/install.md](docs/guide/install.md).
+else; windows need tmux 3.2+. Details: [docs/guide/install.md](docs/guide/install.md); on a Mac, step by step:
+[docs/guide/macos.md](docs/guide/macos.md).
 
 ## 60 seconds
 
@@ -33,6 +34,8 @@ cairn          # your history is there, grouped by repo, "needs you" on top; Ent
 cairn web      # the same home in the browser, live; every button shows its cairn command first
 cairn init     # optional: pin repos, pick the tmux server, hooks, phone push (4 questions)
 ```
+
+Every feature, what it is for and its limits: [docs/guide/features.md](docs/guide/features.md).
 
 No data of your own yet, or just curious? `cairn system demo` opens a throw-away cairn with 150
 made-up conversations on a tmux server of its own, and removes it when you leave.
@@ -43,7 +46,7 @@ made-up conversations on a tmux server of its own, and removes it when you leave
 |---|---|---|
 | Accounts | move *this* conversation to the account with headroom, same pane (`a`); every account's 5h/week limits in one view | Agent View ignores accounts; switchers flip the global login |
 | History | hundreds of claude and codex conversations found on disk, titled, grouped by repo, searchable; Enter resumes in the right directory | Agent View: Claude background sessions only; squad and deck: only what they started |
-| Needs you | one list across tools and accounts, the pending command shown, `y` approves from the TUI, the browser, or a phone over an SSH tunnel | Claude-only, auto-yes or nothing, or no permission view |
+| Needs you | one list across tools and accounts, the pending command shown, `y` approves from the TUI, the browser, or a phone over Tailscale (`cairn web phone`) | Claude-only, auto-yes or nothing, or no permission view |
 | Crashes | declarative workspaces with agents inside; after a reboot `cairn sync` brings every window back; headless on a VPS | respawn by hand, tmux state lost, or a Mac app |
 | Trust | the web is the CLI: each action previews and runs the exact argv; plain files; no relay | no other web UI prints its commands |
 
@@ -51,8 +54,8 @@ Where the others are the better pick: Agent View is built into Claude Code, need
 reaches your phone through Remote Control; claude-squad (an agent per worktree) and agent-deck (many
 agents in tmux) do one job with less to learn; desktop apps such as Conductor give a graphical diff
 review on macOS. cairn needs tmux for windows, reads tool files whose format can change (an adapter per
-tool, checked by `cairn doctor`), and its browser actions are as wide as its CLI, so they stay on
-loopback: a phone needs an SSH tunnel.
+tool, checked by `cairn doctor`), and its browser actions are as wide as its CLI, so the web listens on
+loopback only: a phone reaches it through your tailnet (`tailscale serve`, never public) after pairing.
 
 ## The 10 keys you use daily
 
@@ -82,7 +85,7 @@ whole setup, every layer used once: see [profiles/examples/devlog-owner](profile
 ## Security
 
 - Phone over Tailscale: `cairn web phone` publishes the web on your tailnet and prints a pairing code ([phone guide](docs/guide/phone.md)).
-- The web listens on loopback only, with a per-launch token; a phone reaches it through an SSH tunnel to loopback (`ssh -L 7777:127.0.0.1:7777 host`, [guide](docs/guide/web.md#on-a-phone)).
+- The web listens on loopback only, with a per-launch token (or the service's kept one); a phone reaches it through `tailscale serve` on your tailnet and signs in with a one-time 6-digit code (`cairn web pair`: 5 minutes, 5 tries). An SSH tunnel to loopback still works ([guide](docs/guide/web.md#on-a-phone)).
 - Every action checks Host, Origin and a CSRF token, and runs only the argv its preview showed.
 - Transcripts are never changed or removed, except by `agent rm --purge` (typed confirm), which moves them to cairn's trash; `cairn undo` restores.
 - Login files are never copied or printed; plan usage is read with your consent and sent only to the tool's own endpoint.

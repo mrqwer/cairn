@@ -14,6 +14,9 @@ work but is untested). Reading your conversations needs nothing
 else; project windows need tmux 3.2 or newer; desktop notifications use `notify-send` (Linux) or
 `osascript`/`terminal-notifier` (macOS) when present.
 
+On a Mac, every step from Homebrew to the phone: [macos.md](macos.md). What each feature does:
+[features.md](features.md).
+
 `install.sh` is a POSIX sh script. It downloads `cairn_<os>_<arch>.tar.gz` and `checksums.txt` from
 the release, refuses to install when the archive's sha256 does not match (or `checksums.txt` lacks
 it, or there is no sha256 tool), checks the signature of `checksums.txt` with cosign first when
