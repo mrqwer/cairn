@@ -76,6 +76,7 @@ loopback only: a phone reaches it through your tailnet (`tailscale serve`, never
 
 - **Accounts**: `cairn account add claude work`, then `a` on any conversation; limits with `cairn account usage`. [Guide](docs/guide/agents.md#accounts)
 - **Tasks**: a conversation in its own git worktree and branch, reviewed and finished from cairn. [Guide](docs/guide/agents.md#tasks)
+- **Project board**: per project a task list and Markdown notes, "what did I do last here": `cairn todo add "…"`, `cairn note`; `T` / `E` in the UI, the Board tab on the web. [Guide](docs/guide/board.md)
 - **Declared projects**: tmux windows, directories and defaults in one TOML per project; `cairn sync` makes tmux match. [Guide](docs/guide/workspace.md)
 - **Modules**: servers, notes, a Linux laptop module, config hub, knowledge, editor plugin; off until you turn one on. [Guide](docs/guide/modules.md)
 

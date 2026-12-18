@@ -78,6 +78,7 @@ something (the change bus, see `cairn system poke`), and otherwise records every
 | `n u` / `n c` / `n i` | new claude / codex / agy conversation in the project |
 | `n a` | new conversation on an account: ←/→ tool, the account preselected by routing (`cairn agent new <tool> --project=<p> --now --account=<a>`) |
 | `N` | open the project's DevLog note in `$EDITOR` |
+| `T` / `E` | board: add a task to the project / edit its notes in `$EDITOR` ([board](board.md)) |
 | `r` · `a` · `d` | rename · switch account · archive (asks y/N; `cairn undo` brings it back); `a` starts with the `↷` account when routing suggests one |
 | `e` | edit the project config (on Knowledge: the note) |
 | `:` or `Ctrl-P` | palette: every action as "verb object" with its `cairn` command on the right |

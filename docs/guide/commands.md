@@ -493,6 +493,14 @@ aside) or cairn's user units are installed, it says so, exits 1 and changes noth
 lists `init` only while it would run. The old `cairn init --host` still writes the detected host
 values (now `cairn system init --host`).
 
+## `cairn note`
+
+A project's notes (the [project board](board.md)): one Markdown file, at most 256 KiB. `[project]`
+defaults to the project containing the current directory. Without a flag it opens in `$VISUAL` /
+`$EDITOR` (from a cairn web job: in a new window of your tmux client); `--print` prints them (escape
+sequences removed), `--append <text>` adds a line, `--stdin` replaces them. Every change is in
+`cairn history`; `cairn undo` reverts it.
+
 ## `cairn note confirm`
 
 Re-bases the stale anchors of a managed note (or only the --anchor ones) to the
@@ -731,6 +739,14 @@ Runs the viewer (--viewer, else tasks.diff_viewer; default "git diff") in the ta
 Arguments may contain {base} {branch} {range} {repo} {worktree}; each is replaced
 inside its argument. Without placeholders, git gets the range <base>...<branch> appended, and
 any other viewer (delta, less, ...) reads the diff on its input.
+
+## `cairn todo`
+
+A project's tasks (the [project board](board.md)): `add [project] <title> [--conv id]`,
+`ls [project] [--all] [--json]`, `start`, `done`, `reopen`, `rm <id>` and `edit <id> <title>`. A task
+is `<id>` (the current project's board first, then the one board that has it) or `<project>/<id>`.
+Titles are one line, at most 200 characters; one starting with `-` goes after `--`. Outside a project
+`ls` lists every board with open tasks. Every change is in `cairn history`; `cairn undo` reverts it.
 
 ## `cairn undo`
 

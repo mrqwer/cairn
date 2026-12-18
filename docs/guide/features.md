@@ -95,6 +95,27 @@ cairn task finish fix-login --merge           # or --pr (gh or glab), or --aband
 **Limits.** Merge, push and pull request cannot be undone and ask first. `--pr` needs
 `tasks.pr_tool = "gh"` or `"glab"`. Guide: [agents.md](agents.md#tasks).
 
+## Project board: tasks and notes
+
+**What.** Per project, a short task list (todo, doing, done, each with its dates and an optional
+conversation) and one Markdown notes file. The project's preview in the terminal UI and its Board tab
+in the browser show what is in progress, what is next, the last five done and the notes.
+
+**Why.** "Where was I on this project, what is left, where do things live" in one place, next to the
+project's conversations, without another tool.
+
+```
+cairn todo add "write the docs"      # the project of the current directory
+cairn todo start 3 && cairn todo done 3
+cairn todo ls --all                  # outside a project: every board
+cairn note --append "- pool size is 20"
+cairn note                           # the notes in $EDITOR
+```
+
+**Limits.** One-line titles up to 200 characters; notes up to 256 KiB (the browser edits up to 48 KiB).
+No due dates, assignees or sync between machines: the files are plain JSON and Markdown under cairn's
+state directory. Guide: [board.md](board.md).
+
 ## Declared projects and sync
 
 **What.** Optional: a project is one TOML file (`~/.config/cairn/projects/<id>.toml`) with its root,

@@ -5,6 +5,7 @@ import { openAction } from './palette.js';
 import { convRows } from './conversations.js';
 import { defaultAccount, projectAccounts } from './accounts.js';
 import { historyBody } from './history.js';
+import { boardPanel } from './board.js';
 
 // summary is the project overview's cards: the DevLog note, git, windows.
 export function summary(p) {
@@ -51,7 +52,7 @@ export function projectHead() {
 export function projectTabs() {
   const r = S.route;
   const p = projectOf(r.id);
-  const tabs = [['overview', 'Overview', null, 'home'], ['conversations', 'Conversations', p && p.convs.length, 'chat'], ['windows', 'Windows', p && p.total, 'win'], ['git', 'Git', null, 'branch'], ['note', 'Note', null, 'note'], ['history', 'History', null, 'history']];
+  const tabs = [['overview', 'Overview', null, 'home'], ['board', 'Board', p && p.board && p.board.open, 'check'], ['conversations', 'Conversations', p && p.convs.length, 'chat'], ['windows', 'Windows', p && p.total, 'win'], ['git', 'Git', null, 'branch'], ['note', 'Note', null, 'note'], ['history', 'History', null, 'history']];
   return tabs.map(([id, label, n, icon]) => ({ id, label, n, icon, hash: '#/project/' + encodeURIComponent(r.id) + '/' + id }));
 }
 export function projectCols() {
@@ -70,6 +71,7 @@ export function projectRows() {
 export function projectPanel() {
   const r = S.route;
   if (r.tab === 'history') return historyBody();
+  if (r.tab === 'board') return boardPanel(projectOf(r.id));
   if (r.tab === 'git') {
     const p = projectOf(r.id);
     return h('div', { class: 'cards' }, card('branch', 'git status', p && p.git ? [h('div', { class: 'stat' }, h('span', { class: 'mono strong' }, p.git.branch), h('span', { class: 'pill ' + (p.git.changed ? 'warn' : 'ok') }, p.git.changed ? p.git.changed + ' files changed' : 'clean')),
@@ -87,5 +89,5 @@ export default {
   preview: () => S.route.tab === 'overview' || S.route.tab === 'conversations',
   below: () => (S.route.tab === 'overview' ? summary(projectOf(S.route.id)) : null),
   sortable: () => S.route.tab !== 'windows',
-  panel: () => ['git', 'note', 'history'].includes(S.route.tab), panelBody: projectPanel,
+  panel: () => ['board', 'git', 'note', 'history'].includes(S.route.tab), panelBody: projectPanel,
 };
