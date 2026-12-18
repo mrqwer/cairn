@@ -37,8 +37,13 @@ func TestUINoteCyrillicBody(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(f.dir, "stdin")); string(b) != text {
 		t.Fatalf("stdin: %d bytes", len(b))
 	}
-	if resp, _ := l.post(t, "/ui/note", url.Values{"project": {"api"}, "base": {rev}, "text": {strings.Repeat("я", noteMaxBody/6+10)}}); resp.StatusCode != http.StatusRequestEntityTooLarge {
-		t.Errorf("over the note cap: %d", resp.StatusCode)
+	// The phone must read the 413, not a reset of its upload: repeated,
+	// since the reset was a race.
+	over := url.Values{"project": {"api"}, "base": {rev}, "text": {strings.Repeat("я", noteMaxBody/6+10)}}
+	for i := range 50 {
+		if resp, _ := l.post(t, "/ui/note", over); resp.StatusCode != http.StatusRequestEntityTooLarge {
+			t.Fatalf("over the note cap (try %d): %d", i, resp.StatusCode)
+		}
 	}
 	if resp, _ := l.post(t, "/ui/prompt", url.Values{"conv": {strings.Repeat("x", 70<<10)}}); resp.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Errorf("another route over 64 KiB: %d", resp.StatusCode)

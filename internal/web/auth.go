@@ -228,7 +228,7 @@ func (s *Server) checkWrite(next http.Handler) http.Handler {
 			var ne net.Error
 			switch {
 			case errors.As(err, &mbe):
-				refuse(w, view.WebTooLarge, http.StatusRequestEntityTooLarge)
+				tooLarge(w, r)
 			case errors.As(err, &ne) && ne.Timeout():
 				refuse(w, view.WebSlowBody, http.StatusRequestTimeout)
 			default:
