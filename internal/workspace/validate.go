@@ -42,12 +42,6 @@ func (p Project) Validate() []FieldError {
 	if !filepath.IsAbs(p.Root) {
 		add("root", "%q must be an absolute path (or start with ~/)", p.Root)
 	}
-	if p.Note != "" {
-		ctl("note", p.Note)
-		if !filepath.IsAbs(p.Note) {
-			add("note", "%q must be an absolute path (or start with ~/)", p.Note)
-		}
-	}
 	seenDir := map[string]bool{filepath.Clean(p.Root): true}
 	for i, d := range p.Dirs {
 		k := fmt.Sprintf("dirs[%d]", i)

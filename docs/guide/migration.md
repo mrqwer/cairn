@@ -165,7 +165,7 @@ while. Your old script stays on disk until you no longer want it.
 | Old (hand-made) | cairn | Line for `~/.tmux.conf` |
 |---|---|---|
 | Alt-p: fzf project switcher script | the picker: home in filter mode, type, `Enter` switches | `bind -n M-p display-popup -E -w 90% -h 85% -d "#{pane_current_path}" "cairn ui --pick --popup"` |
-| Alt-n: open the project's note | the project's `note` in `$EDITOR` (see [workspace.md](workspace.md#the-projects-devlog-note)) | `bind -n M-n run-shell "cairn open '#{session_name}' --note"` |
+| Alt-n: open the project's note | the project's board notes in `$EDITOR` (see [workspace.md](workspace.md#the-projects-notes)) | `bind -n M-n run-shell "cairn open '#{session_name}' --note"` |
 | Alt-u / Alt-c / Alt-i: a session per AI tool and project, a tab per conversation | a new conversation in a window of its own (`✻ <name>`) in this project's session; the tool starts at once and the client switches to it | `bind -n M-u run-shell -b -c "#{pane_current_path}" "cairn agent new claude --client '#{client_name}' >/dev/null"` (same with `codex` on M-c, `agy` on M-i: the tool is `agy` in cairn, not `antigravity`) |
 | Alt-f: cross-tool session picker script | Tasks screen, Conversations tab (`/` filters, `R` resumes); or `cairn agent find` | `bind -n M-f display-popup -E -w 90% -h 85% "cairn ui --screen tasks"` |
 | Alt-q: usage report script | `cairn account usage --popup`: plan limits of every account of every tool, from a cache (instant), `r` refreshes | `bind-key -n M-q display-popup -E -w 84 -h 80% "cairn account usage --popup"` |

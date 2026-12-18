@@ -162,7 +162,7 @@ func TestAppStartsOnHome(t *testing.T) {
 	f := dataFake()
 	f.AgentsData = view.AgentsStatus{Counts: map[string]int{conv.StateWaiting: 1}}
 	out, master, done := startApp(t, f, tui.Options{}, nil)
-	out.waitFor(t, "the home view", "login", "● 1 waiting", "Api-Gateway")
+	out.waitFor(t, "the home view", "login", "● 1 waiting", "main*")
 	_, _ = master.Write([]byte("q"))
 	waitDone(t, done)
 }

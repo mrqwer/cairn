@@ -79,7 +79,7 @@ func TestWebActionHomeAndTriage(t *testing.T) {
 		{"agents.new", map[string]string{"project": "api", "tool": "codex"}, []string{"agent", "new", "codex", "--project=api", "--now"}, nil},
 		{"ws.open", map[string]string{"project": "api"}, []string{"open", "api"}, nil},
 		{"ws.plan", map[string]string{"project": "api"}, []string{"sync", "api", "--plan"}, nil},
-		{"note.open", map[string]string{"project": "api"}, []string{"open", "api", "--note"}, nil},
+		{"note.open", map[string]string{"project": "api"}, []string{"note", "api"}, nil},
 		{"agents.clean", map[string]string{}, []string{"agent", "clean", "--yes"}, []string{"agent", "clean"}},
 		{"agents.clean", map[string]string{"project": "none"}, []string{"agent", "clean", "--project=none", "--yes"}, []string{"agent", "clean", "--project=none"}},
 		{"doctor", nil, []string{"doctor"}, nil},

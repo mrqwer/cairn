@@ -61,11 +61,6 @@ func (m *Model) openPalette() {
 	}
 	if hasProject {
 		m.boardPalette(hp, addAct)
-		if hp.Note != nil && m.notesOn() {
-			path := hp.Note.Path
-			es = append(es, palEntry{label: "open note · " + hp.Note.Name, key: "N", right: "$EDITOR " + path,
-				do: func() Effect { return m.openNote() }})
-		}
 	}
 	for _, g := range view.GlobalActions() {
 		addAct(g.Action, g.Object, "")

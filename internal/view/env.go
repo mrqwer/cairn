@@ -40,9 +40,6 @@ type Env struct {
 	// Settings is cairn config explain --json: every key of the merged
 	// configuration with the layer that set it.
 	Settings func() ([]SettingJSON, error)
-	// DevLog is the DevLog vault the home view reads (cockpit notes, the
-	// daily); "" is ~/DevLog. It is never written.
-	DevLog string
 }
 
 // Tmux is the part of a tmux client the read models use.

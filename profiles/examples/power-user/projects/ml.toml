@@ -4,7 +4,6 @@ id = "ml"
 name = "ml"
 root = "~/projects/ml"
 status = "paused"
-note = "~/notes/projects/ml.md"
 tags = ["python", "study"]
 
 [[windows]]

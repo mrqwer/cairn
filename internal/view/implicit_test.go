@@ -165,16 +165,3 @@ func TestHomePromoteTakesConversations(t *testing.T) {
 		t.Fatalf("side = %+v", side)
 	}
 }
-
-// TestStripLineNoNotes: with the notes module off the strip says nothing
-// of the DevLog daily.
-func TestStripLineNoNotes(t *testing.T) {
-	h := &view.Home{Extras: true}
-	if got := view.StripLine(h, view.NowInputs{NoNotes: true}, time.Time{}); len(got.Parts) != 0 {
-		t.Errorf("parts %q", got.String())
-	}
-	h.Daily = &view.Daily{Found: true, Done: 1, Total: 2}
-	if got := view.StripLine(h, view.NowInputs{NoNotes: true}, time.Time{}); len(got.Parts) != 0 {
-		t.Errorf("parts %q", got.String())
-	}
-}

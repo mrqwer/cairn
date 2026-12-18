@@ -60,7 +60,6 @@ const (
 	PrefixG           = "g: g top · d doctor · h history · t tasks · s settings · w workspaces · a triage · i needs you"
 	PrefixN           = "n: u claude · c codex · i agy · a on an account"
 	NoProject         = "select a project first"
-	NoNote            = "no DevLog note for this project (99_System/system/project_registry.json)"
 	NoConversation    = "select a conversation first"
 	NothingArchived   = "nothing archived here: u unarchives an archived conversation"
 	FooterSelect      = "select"

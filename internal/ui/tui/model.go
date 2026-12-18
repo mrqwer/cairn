@@ -9,7 +9,6 @@ package tui
 
 import (
 	"context"
-	"os"
 	"strings"
 	"time"
 
@@ -43,12 +42,6 @@ type Options struct {
 	// Pick opens home in filter mode (cairn ui --pick, cairn open): typed
 	// letters filter until Esc.
 	Pick bool
-	// Edit opens path in the user's editor with the terminal handed over
-	// (N: the DevLog note); nil is the $VISUAL / $EDITOR of the process.
-	Edit func(path string, tty *os.File) error
-	// NoNotes leaves out the DevLog notes (no project names a note and
-	// there is no DevLog registry).
-	NoNotes bool
 	// Import, when set, runs once in the background from the start: the
 	// auto-import of transcripts not yet recorded (spec v3 §9.2). It calls
 	// progress after each batch it recorded; the strip shows it and home
@@ -73,7 +66,6 @@ type LoadReq struct {
 // for the projects of the new-task form (SetProjects).
 type Effect struct {
 	Quit     bool
-	Edit     string // a file to open in the editor (the terminal handed over)
 	Loads    []LoadReq
 	Run      *view.Action
 	Cancel   bool
@@ -95,7 +87,7 @@ const loadingAfter = 150 * time.Millisecond
 // logSize bounds the command log (spec §9).
 const logSize = 200
 
-// extrasEvery is how often the home view rereads git and the DevLog while
+// extrasEvery is how often the home view rereads git while
 // it is shown (they are also read on entry and on Ctrl-L).
 const extrasEvery = 15 * time.Second
 
@@ -220,7 +212,7 @@ func allScreens() []view.ScreenID {
 }
 
 // fetchOnEntry reports the screens whose on-demand load runs on entry:
-// Doctor (the probes), spec §5.6, and the home's extras (git, DevLog).
+// Doctor (the probes), spec §5.6, and the home's extras (git).
 func fetchOnEntry(id view.ScreenID) bool {
 	return id == view.ScreenDoctor || id == view.ScreenHome
 }
@@ -282,7 +274,7 @@ func (m *Model) reload(id view.ScreenID) Effect {
 }
 
 // Poll is the event loop's once-a-second check: on the home view it
-// rereads git and the DevLog every extrasEvery and checks the previewed
+// rereads git every extrasEvery and checks the previewed
 // transcript every tailEvery, and it drops a toast that has been shown
 // long enough.
 func (m *Model) Poll() Effect {

@@ -8,7 +8,7 @@ Example profiles only: anonymised, for people to copy and adjust. Each one mirro
 | `examples/minimal/` | one project, one shell. Start here. |
 | `examples/solo-ai/` | one developer with AI agents: tasks in worktrees, PRs through `gh`, agent profiles |
 | `examples/tmux-heavy/` | many projects, claude + codex + agy, a per-machine layer, and `tmux.conf.example` mapping Alt-key popups to cairn |
-| `examples/devlog-owner/` | a power user with every layer: a notes vault with a note per project, two claude accounts, a laptop and a VPS profile. `cairn.toml` lists the layers |
+| `examples/power-user/` | a power user with every layer: a notes vault as a project, two claude accounts, a laptop and a VPS profile. `cairn.toml` lists the layers |
 
 Try one without touching your config, then install it without overwriting anything:
 

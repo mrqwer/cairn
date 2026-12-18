@@ -113,13 +113,6 @@ type uiGit struct {
 	Lines   []string `json:"lines"`
 }
 
-type uiNote struct {
-	Name string   `json:"name"`
-	Path string   `json:"path"`
-	Now  []string `json:"now"`
-	Next []string `json:"next"`
-}
-
 type uiProject struct {
 	ID      string     `json:"id"`
 	Root    string     `json:"root"`
@@ -131,7 +124,6 @@ type uiProject struct {
 	Windows []uiWindow `json:"windows"`
 	Convs   []string   `json:"convs"` // ids, most relevant first (the home's order)
 	Git     *uiGit     `json:"git,omitempty"`
-	Note    *uiNote    `json:"note,omitempty"`
 	Rev     string     `json:"rev"` // the project file's revision: an action passes it back as rev
 	Board   *uiBoard   `json:"board,omitempty"`
 }
@@ -252,7 +244,7 @@ func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
 			needs[c.ID] = c
 		}
 		s.mu.Lock()
-		in := view.NowInputs{Doctor: s.doctor, Import: s.importing, NoNotes: s.d.NoNotes}
+		in := view.NowInputs{Doctor: s.doctor, Import: s.importing}
 		s.mu.Unlock()
 		for _, p := range view.StripLine(h, in, s.d.Source.Now()).Parts {
 			st.Now = append(st.Now, uiTone{line(p.Text), tone(p.Tone)})
@@ -265,9 +257,6 @@ func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
 			}
 			if g := hp.Git; g != nil {
 				up.Git = &uiGit{Branch: line(g.Branch), Changed: g.Changed, Lines: lines(g.Lines)}
-			}
-			if n := hp.Note; n != nil {
-				up.Note = &uiNote{Name: line(n.Name), Path: line(n.Path), Now: lines(n.Now), Next: lines(n.Next)}
 			}
 			up.Board = boardOf(hp.Board)
 			st.Projects = append(st.Projects, up)

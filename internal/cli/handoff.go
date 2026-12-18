@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -53,9 +52,9 @@ func noTerminal() bool {
 	return os.Getenv("TMUX") == "" && !attachTTY()
 }
 
-// openNote is cairn open <project> --note: the project's DevLog note in
-// the editor, in a tmux popup inside tmux, here on a terminal, else in a
-// new window of the owner's tmux client; without one it prints the path.
+// openNote is cairn open <project> --note: the project's board notes in
+// the editor, as cairn note <project> edits them; inside tmux without a
+// terminal (a key binding's run-shell) cairn note runs in a tmux popup.
 func openNote(cmd *cobra.Command, id string) error {
 	ws, err := loadWorkspace()
 	if err != nil {
@@ -65,29 +64,18 @@ func openNote(cmd *cobra.Command, id string) error {
 	if err != nil {
 		return err
 	}
-	env, err := baseEnv()
-	if err != nil {
-		return err
+	if os.Getenv("TMUX") != "" && !attachTTY() {
+		self, err := selfPath()
+		if err != nil {
+			return err
+		}
+		return runEditor([]string{"tmux", "display-popup", "-E", "-w", "90%", "-h", "85%", shellLine([]string{self, "note", p.ID})})
 	}
-	path := env.NotePath(p)
-	if path == "" {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "no DevLog note for %s: set note = \"~/DevLog/25_Projects/<Name>.md\" in its project file "+
-			"(cairn project edit %s) or devlog_note in ~/DevLog/99_System/system/project_registry.json\n", id, id)
-		return &ExitError{Code: 1}
+	note, _, err := cmd.Root().Find([]string{"note"})
+	if err != nil || note.RunE == nil {
+		return errors.New("cairn note is missing from this build")
 	}
-	argv := append(editorArgv(), path)
-	switch {
-	case os.Getenv("TMUX") != "":
-		return runEditor([]string{"tmux", "display-popup", "-E", "-w", "90%", "-h", "85%", shellLine(argv)})
-	case attachTTY():
-		return runEditor(argv)
-	}
-	ok, err := handoffWindow(cmd, socketName(cmd), "note "+id, filepath.Dir(path), nil, argv)
-	if err != nil || ok {
-		return err
-	}
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "note: %s\nno tmux client is attached; open it with: %s\n", ui.SafeLine(path), ui.SafeLine(shellLine(argv)))
-	return err
+	return note.RunE(note, []string{p.ID})
 }
 
 // shellLine is argv as one POSIX shell line, each word single-quoted

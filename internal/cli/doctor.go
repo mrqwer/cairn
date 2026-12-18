@@ -76,9 +76,7 @@ var workspaceChecks = func(ctx context.Context, socket string) ([]doctor.Check, 
 		units := serviceUnits(ctx, ws.Dirs)
 		checks = append(checks, wsdoctor.ServiceCheck(units))
 	}
-	if notesUsed(ws.Dirs, ws.Projects) {
-		checks = append(checks, registryCheck(envFor(ws.Dirs), ws.Projects))
-	}
+	checks = append(checks, removedProjectKeysChecks(ws.Projects)...)
 	// The hooks check shows once cairn set hooks or a poke failed to adopt.
 	var have map[string]string
 	if version != "" && snapErr == nil {
@@ -100,32 +98,26 @@ func tmuxListSessions(socket string) []string {
 	return []string{"tmux", "-L", socket, "list-sessions"}
 }
 
-// IDRegistry is the doctor check comparing the DevLog project registry
-// with the cairn projects (spec ux-v2 §8).
-const IDRegistry = "workspace.registry"
+// IDRemovedProjectKeys is the doctor check naming the project keys
+// removed in v4 that a project file still sets.
+const IDRemovedProjectKeys = "workspace.removed_project_keys"
 
-// registryCheck warns when the DevLog registry and the cairn projects
-// disagree, naming each fix; it only reads the registry.
-func registryCheck(e view.Env, ps []workspace.Project) doctor.Check {
-	return check{IDRegistry, "DevLog registry", func(context.Context) doctor.Result {
-		reg, ok := e.ReadRegistry()
-		if !ok {
-			return doctor.Result{Status: doctor.OK, Evidence: "no DevLog registry at " + e.RegistryPath()}
+// removedProjectKeysChecks is one "Removed project keys" note when a
+// project file still sets keys removed in v4 (note: the board notes,
+// cairn note, replaced the per-project note file): they are ignored.
+func removedProjectKeysChecks(ps []workspace.Project) []doctor.Check {
+	var ev []string
+	for _, p := range ps {
+		if len(p.Removed) > 0 {
+			ev = append(ev, p.ID+": "+strings.Join(p.Removed, ", "))
 		}
-		ms, err := view.RegistryMismatches(reg, e.Dirs.Home, ps)
-		switch {
-		case err != nil:
-			return doctor.Result{Status: doctor.Warn, Evidence: err.Error(), Fix: "fix " + e.RegistryPath() + " (cairn never edits it)"}
-		case len(ms) > 0:
-			ev := ms
-			if len(ev) > 3 {
-				ev = append(ev[:3:3], fmt.Sprintf("+%d more", len(ms)-3))
-			}
-			return doctor.Result{Status: doctor.Warn, Evidence: strings.Join(ev, "; "),
-				Fix: "edit the cairn project (cairn project edit <id>) or the registry " + e.RegistryPath() + " (cairn never edits it)"}
-		}
-		return doctor.Result{Status: doctor.OK, Evidence: fmt.Sprintf("the DevLog registry agrees with the %d cairn projects", len(ps))}
-	}}
+	}
+	if len(ev) == 0 {
+		return nil
+	}
+	r := doctor.Result{Status: doctor.Warn, Evidence: "removed in v4, ignored: " + strings.Join(ev, "; "),
+		Fix: "delete these lines from the project files (cairn project edit <id>); the project notes are cairn note <id>"}
+	return []doctor.Check{check{IDRemovedProjectKeys, "Removed project keys", func(context.Context) doctor.Result { return r }}}
 }
 
 // check adapts a function to doctor.Check.

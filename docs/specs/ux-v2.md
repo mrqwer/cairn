@@ -1,14 +1,14 @@
 # Spec: cairn UX v2 — one home, legible conversations, few verbs
 
 Status: **owner delegated all decisions 2026-12-12** ("на своё усмотрение… уровень Google/Meta… минимум хаоса,
-максимум порядка, немного команд, учитывай DevLog") · Evidence: `.superpowers/research/owner-workflow.md`
+максимум порядка, немного команд, учитывай notes vault") · Evidence: `.superpowers/research/owner-workflow.md`
 (read it; section numbers below refer to it).
 
 ## 1. Intent
 
 cairn must feel like a senior engineer's internal tool (k9s, lazygit, gh dash, Sapling `sl`, Linear):
 one obvious entry point, keyboard-first, dense, consistent, calm, live. The owner works in tmux popups
-(Alt+letter, fzf with preview, Enter = go there, Esc closes), nvim, and DevLog as the single source of
+(Alt+letter, fzf with preview, Enter = go there, Esc closes), nvim, and notes vault as the single source of
 truth for plans and notes. Today cairn has 8 equal tabs, 122 CLI commands, 270 nameless conversations
 and a light-indigo web page. Anti-goal: anything that adds steps to the owner's loop or a second place
 to keep plans.
@@ -31,7 +31,7 @@ to keep plans.
 8. **Owner's palette** (§4.9 of research): bg as terminal, panel `#161616`, border `#353535`, text
    `#c5c7cb`, muted `#777d85`, accent `#7fa7bd`, ok `#8fc98a`, warn `#f6c177`, crit `#eb6f92`,
    selection `#303030` + bold `#e0e0e0`. Truecolor when supported, ANSI-16 fallback, `NO_COLOR` honoured.
-9. **DevLog is read, never written** by the UI (except explicit existing knowledge features).
+9. **notes vault is read, never written** by the UI (except explicit existing knowledge features).
 
 ## 3. Home (TUI; web mirrors it)
 
@@ -41,11 +41,11 @@ to keep plans.
    accounting  4/4  · fix-salary 3h                              dev    ↗ Accounting-Report
    binai       5/5  —                                            main   ↗ BinAI-ML
  ──────────────────────────────────────── preview (ctrl-/) ───────────────────────────
- Сейчас: … (from the project's DevLog cockpit note)   Следующий шаг: …
+ Сейчас: … (from the project's notes vault cockpit note)   Следующий шаг: …
  git: 3 files changed · last conversation: "довести до продакшна…" 2m ago
 ```
 - Top strip (1 line): waiting/working counts, drift count, doctor problems, today's MUST progress from
-  `~/DevLog/40_Journal/Dailies/<today>.md` (or `no daily → /day`), clock. Hidden parts when zero.
+  `~/notes/40_Journal/Dailies/<today>.md` (or `no daily → /day`), clock. Hidden parts when zero.
 - One row per project in config order: id, windows live/total (a conversation's own `agent-*` window
   counts as the conversation, not as a window), up to 2 most relevant conversations (waiting first, then
   working, then most recent; label + age, state glyph) in a fixed-width column, then git branch+dirty of
@@ -57,7 +57,7 @@ to keep plans.
 - `l`/`→` expands a project in place into windows + all its conversations (tree); `h`/`←` collapses.
 - Preview (toggle `ctrl-/`, default on when width ≥ 120): on the right from 160 columns (fzf style, list
   ~60%); below that directly under the last list row (no gap), taking the remaining height (a third when
-  the list is long). Project → DevLog cockpit note callouts
+  the list is long). Project → notes vault cockpit note callouts
   `Сейчас` / `Следующий шаг` (read-only parse of `> [!todo] Сейчас` and `> [!tip] Следующий шаг`), git
   short status, last conversation title; conversation → last 8 transcript lines (redacted, existing code),
   re-read with the records/tmux timers when the transcript's size or mtime changed.
@@ -75,7 +75,7 @@ to keep plans.
 | `l →` / `h ←` | expand / collapse |
 | `ctrl-/` | toggle preview |
 | `n` then `u`/`c`/`i` | new conversation (claude/codex/agy) in the selected project (mirrors M-u/M-c/M-i) |
-| `N` | open the project's DevLog note in `$EDITOR` (tmux popup/new window) |
+| `N` | open the project's notes vault note in `$EDITOR` (tmux popup/new window) |
 | `r` | rename conversation |
 | `a` | switch account of the selected conversation (prompt lists accounts) |
 | `d` | archive (undoable) — asks `y/N` |
@@ -106,7 +106,7 @@ action, same keys). `1–8` and `[ ]` tab switching are removed.
 
 Daily, top-level: `cairn` (home), `cairn open [project]` (no arg → picker = home filtered), `cairn new
 <tool>` (= agents new, project from cwd), `cairn ls` (projects table + per project last conversations;
-`--agents` conversations only), `cairn find <words>` (conversations + DevLog knowledge, grouped),
+`--agents` conversations only), `cairn find <words>` (conversations + notes vault knowledge, grouped),
 `cairn status`, `cairn sync` (= up + apply; `--plan` shows only), `cairn doctor` (problems only; `--all`),
 `cairn undo`, `cairn history`.
 Nouns (singular): `cairn agent …` (alias `agents`), `cairn project …`, `cairn task …`, `cairn config …`,
@@ -122,10 +122,10 @@ prose moves to docs. Main `cairn --help` lists Daily first, then Nouns, then "Mo
 `cairn status --tmux` prints `● 2 ◐ 1` in the palette colours (tmux `#[fg=…]` codes), empty when quiet,
 < 50 ms (records only). Documented line to add beside the owner's existing quota script (do not replace it).
 
-## 8. DevLog integration (read-only)
+## 8. notes vault integration (read-only)
 
-- Project config key `note = "~/DevLog/25_Projects/BinAI-ML.md"`; if absent, read `devlog_note` from
-  `~/DevLog/99_System/system/project_registry.json` matching by `tmux_session` or id.
+- Project config key `note = "~/notes/25_Projects/BinAI-ML.md"`; if absent, read `note` from
+  `~/notes/99_System/system/project_registry.json` matching by `tmux_session` or id.
 - `cairn doctor` warns when the registry and cairn configs disagree (session name, primary repo, missing
   project) — names the fix; never edits the registry.
 - `knowledge.root` default stays; add documented option to point at the vault; exclude

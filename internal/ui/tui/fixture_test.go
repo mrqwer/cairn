@@ -112,9 +112,6 @@ func dataFake() *viewtest.Fake {
 			Summary: "config untrust mcp.srv"}, Files: []view.HistoryFileJSON{{Path: "/h/.local/state/cairn/trust.json", Diff: "- mcp.srv\n"}}}},
 		DoctorRes: doctorResults(),
 		GitByDir:  map[string]view.GitInfo{"/src/api": {Branch: "main", Changed: 2, Lines: []string{" M internal/auth/login.go", "?? notes.txt"}}, "/src/web": {Branch: "dev"}},
-		Cockpits: map[string]view.Cockpit{"api": {Path: "/v/25_Projects/Api-Gateway.md", Name: "Api-Gateway",
-			Now: []string{"Сузить контекст до логина."}, Next: []string{"Добавить тест на редирект."}}},
-		DailyNote: view.Daily{Found: true, Done: 2, Total: 3},
 		SettingList: []view.SettingJSON{
 			{Key: "tmux.socket", Value: "cairn", Layer: "user", File: "/h/.config/cairn/cairn.toml", Changed: true},
 			{Key: "tasks.branch_prefix", Value: "task", Layer: "defaults", File: "embedded"},

@@ -76,15 +76,19 @@ type Project struct {
 	// a relative path is against Root): agents launched in the project
 	// may use them, and a directory inside one belongs to the project.
 	Dirs []string `toml:"dirs"`
-	// Note is the project's DevLog cockpit note ("~/" is home); empty:
-	// the DevLog registry's devlog_note for the project (spec ux-v2 §8).
-	Note    string        `toml:"note"`
-	Session string        `toml:"session"`
-	Status  string        `toml:"status"`
-	Tags    []string      `toml:"tags"`
-	Drift   string        `toml:"drift"`
-	Windows []Window      `toml:"windows"`
-	Agents  ProjectAgents `toml:"agents"`
+	// NoteRemoved holds the key note, removed in v4 (a per-project note
+	// file; the board notes replaced it, cairn note): a file that still
+	// sets it loads, Decode clears it and lists it in Removed.
+	NoteRemoved string        `toml:"note" json:"-"`
+	Session     string        `toml:"session"`
+	Status      string        `toml:"status"`
+	Tags        []string      `toml:"tags"`
+	Drift       string        `toml:"drift"`
+	Windows     []Window      `toml:"windows"`
+	Agents      ProjectAgents `toml:"agents"`
+	// Removed lists the keys removed in v4 the file still sets (ignored;
+	// cairn doctor names them); not in the file.
+	Removed []string `toml:"-" json:"-"`
 	// Rev is the revision of the file Load read it from (rev.Of of its
 	// content), which a UI passes back with --expect-rev; not in the file.
 	Rev string `toml:"-" json:"-"`
@@ -155,9 +159,6 @@ func (p *Project) ApplyDefaults(home string) {
 		p.Root = home
 	} else if strings.HasPrefix(p.Root, "~/") {
 		p.Root = filepath.Join(home, p.Root[2:])
-	}
-	if strings.HasPrefix(p.Note, "~/") {
-		p.Note = filepath.Join(home, p.Note[2:])
 	}
 	for i, d := range p.Dirs {
 		switch {

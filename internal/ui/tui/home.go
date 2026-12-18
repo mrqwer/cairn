@@ -86,10 +86,6 @@ func sectionItems(h *view.Home) []homeItem {
 	return out
 }
 
-// notesOn reports whether the DevLog notes show: off, home says nothing
-// of DevLog notes or dailies.
-func (m *Model) notesOn() bool { return !m.o.NoNotes }
-
 // nested reports whether row p is an implicit project shown inside the
 // other repos' group (declared projects exist).
 func nested(h *view.Home, p int) bool { return len(h.Projects) > 0 && p >= len(h.Projects) }
@@ -145,7 +141,7 @@ const (
 	rankIDPrefix = iota // the project id starts with the word
 	rankIDSub           // the id holds it
 	rankIDFuzzy         // the id holds its letters in order
-	rankNote            // the DevLog note's name or the git branch
+	rankBranch          // the git branch
 	rankLabel           // a conversation's label (rows matched only so list those conversations)
 	rankNone
 )
@@ -161,8 +157,8 @@ func wordRank(hp view.HomeProject, w string) int {
 	case fuzzy(id, w):
 		return rankIDFuzzy
 	}
-	if hp.Note != nil && fuzzy(hp.Note.Name, w) || hp.Git != nil && fuzzy(hp.Git.Branch, w) {
-		return rankNote
+	if hp.Git != nil && fuzzy(hp.Git.Branch, w) {
+		return rankBranch
 	}
 	return rankNone
 }
@@ -744,19 +740,13 @@ const (
 // drawHomeList draws the home lines in columns x0..x1-1, rows y..y1-1.
 func (m *Model) drawHomeList(b *term.Buffer, h *view.Home, items []homeItem, x0, x1, y, y1 int) {
 	p := m.pane()
-	idW, noteW := 0, 0
+	idW := 0
 	for _, it := range items {
 		if hp, ok := m.projOf(it); ok {
 			idW = max(idW, ui.Width(hp.ID))
-			if hp.Note != nil {
-				noteW = max(noteW, ui.Width(hp.Note.Name)+2)
-			}
 		}
 	}
-	idW, noteW = min(idW, 20), min(noteW, 24)
-	if x1-x0 < 90 { // an 80-column list keeps its room for the conversations
-		noteW = 0
-	}
+	idW = min(idW, 20)
 	n := y1 - y
 	m.listH = max(n, 1)
 	homeFix(p, items, 1)
@@ -768,7 +758,7 @@ func (m *Model) drawHomeList(b *term.Buffer, h *view.Home, items []homeItem, x0,
 	}
 	p.top = max(min(p.top, len(items)-n), 0)
 	for i := p.top; i < len(items) && y < y1; i++ {
-		l := m.homeLine(h, items[i], idW, noteW, x1-x0-2)
+		l := m.homeLine(h, items[i], idW, x1-x0-2)
 		m.drawRow(b, x0, x1, y, l, i == p.sel)
 		y++
 	}
@@ -783,7 +773,7 @@ func (m *Model) treeLine(mark seg, label, kind, state string, st term.Style, age
 }
 
 // homeLine is one home line laid out to w columns (after the gutter).
-func (m *Model) homeLine(h *view.Home, it homeItem, idW, noteW, w int) line {
+func (m *Model) homeLine(h *view.Home, it homeItem, idW, w int) line {
 	now := m.o.Now()
 	if it.sect != sectNone {
 		return m.sectLine(h, it, w)
@@ -836,13 +826,6 @@ func (m *Model) homeLine(h *view.Home, it homeItem, idW, noteW, w int) line {
 		right = append(right, seg{ui.Pad(ui.Truncate(br, 14), 14), m.th.muted})
 	} else {
 		right = append(right, seg{ui.Pad("", 14), term.Style{}})
-	}
-	if noteW > 0 {
-		nt := ""
-		if hp.Note != nil {
-			nt = "↗ " + clean(hp.Note.Name)
-		}
-		right = append(right, seg{"  " + ui.Pad(ui.Truncate(nt, noteW), noteW), m.tone(view.ToneInfo)})
 	}
 	convW := min(convCol, w-width(head)-width(right)-gap)
 	var mid line
@@ -1041,8 +1024,8 @@ func (m *Model) convBody(c view.HomeConv, w int) []line {
 	return out
 }
 
-// previewLines are the preview of it: a project's cockpit callouts, git
-// short status, drift and last conversation; a conversation's last
+// previewLines are the preview of it: a project's git
+// short status, drift, board and last conversation; a conversation's last
 // transcript lines; the unassigned group's count.
 func (m *Model) previewLines(it homeItem, w int) []line {
 	now := m.o.Now()
@@ -1084,24 +1067,6 @@ func (m *Model) previewLines(it homeItem, w int) []line {
 			out = append(out, line{k, {wl, m.th.muted}})
 		}
 		return out
-	}
-	callout := func(name string, ts []string) {
-		for i, t := range ts {
-			k := label(name + ":")
-			if i > 0 {
-				k.text = strings.Repeat(" ", ui.Width(k.text))
-			}
-			out = append(out, line{k, {clean(t), term.Style{}}})
-		}
-	}
-	if n := hp.Note; n != nil {
-		callout(view.CalloutNow, n.Now)
-		callout(view.CalloutNext, n.Next)
-		if len(n.Now) == 0 && len(n.Next) == 0 {
-			out = append(out, line{label("note:"), {"no Сейчас / Следующий шаг callouts", m.th.muted}})
-		}
-	} else if m.home().Extras && m.notesOn() {
-		out = append(out, line{label("note:"), {"none in the DevLog registry", m.th.muted}})
 	}
 	if g := hp.Git; g != nil {
 		st := "clean"

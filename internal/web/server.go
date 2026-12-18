@@ -67,9 +67,6 @@ type Deps struct {
 	// spec v3 §9.2), calling progress after each batch; MaybeImport runs
 	// it in the background at most every ImportEvery (nil: never).
 	Import func(ctx context.Context, progress func(view.ImportProgress)) error
-	// NoNotes: the notes (DevLog) module is off; the Now line leaves out
-	// the daily.
-	NoNotes bool
 }
 
 // ImportEvery is how often page loads may run Deps.Import.

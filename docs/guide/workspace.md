@@ -138,8 +138,7 @@ records one history event (`cairn undo` takes it back) and changes the live sess
 
 `<window>` is a window's key or name. `--cmd` is split on spaces; with shell syntax (`&&`, quotes, `$`)
 it is run by `sh -c`. `project rename` also moves the project's conversations (the session follows the
-id unless the file sets `session`); it is refused while the project has tasks. When the DevLog registry
-still names the old id it says so: the session switcher reads it.
+id unless the file sets `session`); it is refused while the project has tasks.
 
 For anything else, edit with `cairn project edit <id>`. Then `cairn sync --plan` to preview and `cairn sync` to apply.
 `sync` only adds and fixes managed windows and panes. Hand-made windows are reported, not touched.
@@ -171,22 +170,15 @@ dir does not stop loading; `cairn doctor workspace` warns about it. With dirs:
   is matched by the path in the config, except in `project which`, which resolves symlinks);
 - `cairn project ls` (and `--json`, `dirs`) and the project details in `cairn ui` / `cairn web` list them.
 
-## The project's DevLog note
+## The project's notes
 
-The home, `N` in `cairn ui`, the web's Note tab and `cairn open <project> --note` use the project's
-cockpit note. Name it in the project file:
+Each project has Markdown notes on its board: `cairn note <project>` edits them in `$VISUAL`/`$EDITOR`
+(`--print`, `--append <text>`, `--stdin`), `E` or `N` in `cairn ui`, the Board tab on the web
+([board guide](board.md)). `cairn open <project> --note` does the same; inside tmux without a terminal
+(a key binding's `run-shell`) it opens them in a tmux popup.
 
-```toml
-note = "~/DevLog/25_Projects/BinAI-ML.md"
-```
-
-Without `note`, cairn reads `devlog_note` from `~/DevLog/99_System/system/project_registry.json`
-for the entry whose `tmux_session` is the project's session (else whose `id` is the project's id).
-`cairn open <project> --note` opens it in `$VISUAL`/`$EDITOR`: in a tmux popup inside tmux, here on a
-terminal, and from `cairn web` (no terminal) in a new window of the tmux client you used last.
-`cairn doctor workspace` warns when the registry and cairn disagree (a registry project cairn does not
-have, another tmux session, another primary repository) and names the fix. cairn never edits the
-registry.
+The project key `note = "…"` (a separate note file per project) was removed in v4. A project file that
+still sets it loads; the key is ignored and `cairn doctor workspace` names it under "Removed project keys".
 
 ## Undo
 

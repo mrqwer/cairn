@@ -61,7 +61,7 @@ func (g goldenFrame) model(t *testing.T) *tui.Model {
 		return m
 	}
 	if g.state == "partial" && g.screen == view.ScreenHome {
-		src.DailyErr, src.GitErr = errDenied, errDenied
+		src.GitErr = errDenied
 	}
 	if g.state == "partial" && (g.screen == view.ScreenDoctor || g.screen == view.ScreenSettings) {
 		c := &clock{t: t0}

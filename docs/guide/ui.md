@@ -45,8 +45,7 @@ picker (`cairn ui --pick`, `M-p`), which stays a project switcher.
 Below them, one row per project: live/total windows (a conversation's own window counts as the
 conversation), its most relevant 1–2 conversations (`●` waiting,
 `◐` working, `·` idle, `○` stopped, with their age; `◆` important and `◇` open ones come right after the
-live ones), git branch (`*` = uncommitted changes) and the
-DevLog note. Conversations of no project file are grouped by the repository they ran in (the git
+live ones) and the git branch (`*` = uncommitted changes). Conversations of no project file are grouped by the repository they ran in (the git
 root of their working directory, else that directory): these *implicit* projects are rows marked
 `~` in the windows column, newest first. Once you have a project file they sit after your projects
 under one collapsed row, `~ other repos (n)` (`l` or `Enter` opens it and lists them indented; a
@@ -60,25 +59,22 @@ at most every 30 s), and the strip says so while it runs (`importing 64/214 conv
 180 · codex 34)`); rows fill in as each batch lands. It reads the tools' files only and writes
 conversation records only, like `cairn agent import`. It leaves alone a transcript in a directory
 where a launch is still being identified, and does not reread a transcript that failed until it
-changes. The DevLog parts (the daily in the strip, the note in a preview) show only when a project names a
-`note` or the DevLog registry exists. The top strip counts waiting and working agents, the doctor's verdict
-and today's MUST items (`today 2/3 MUST`, or `no daily → /day`). The preview (on the right from
-160 columns, else right under the list) shows the
-note's `Сейчас` / `Следующий шаг`, git status and the last conversation; on a conversation, the
+changes. The top strip counts waiting and working agents and the doctor's verdict. The preview (on
+the right from 160 columns, else right under the list) shows git status, the board (tasks and the first
+lines of the notes) and the last conversation; on a conversation, the
 end of its transcript. It refreshes by itself: at once when another `cairn` command changed
 something (the change bus, see `cairn system poke`), and otherwise records every second, tmux every
-2 s, git and the DevLog every 15 s.
+2 s, git every 15 s.
 
 | Key | Does |
 |---|---|
 | `Enter` | go there: switch to the project's session, resume the conversation (both close the popup) |
 | `j` `k` `↑` `↓`, `gg` `G`, `Ctrl-D` `Ctrl-U` | move; top / bottom; half a page |
 | `l` `→` / `h` `←` | expand a project into windows and conversations / collapse; open / close a detail |
-| `/` | filter (fuzzy; project id first, then note and branch, then conversation titles, which are listed under their row; `jobwatch djinni` is a project word and a conversation word; `Esc` clears it, letters are keys again; a second `Esc` closes) |
+| `/` | filter (fuzzy; project id first, then the git branch, then conversation titles, which are listed under their row; `jobwatch djinni` is a project word and a conversation word; `Esc` clears it, letters are keys again; a second `Esc` closes) |
 | `n u` / `n c` / `n i` | new claude / codex / agy conversation in the project |
 | `n a` | new conversation on an account: ←/→ tool, the account preselected by routing (`cairn agent new <tool> --project=<p> --now --account=<a>`) |
-| `N` | open the project's DevLog note in `$EDITOR` |
-| `T` / `E` | board: add a task to the project / edit its notes in `$EDITOR` ([board](board.md)) |
+| `T` / `E` (or `N`) | board: add a task to the project / edit its notes in `$EDITOR` (`cairn note`, [board](board.md)) |
 | `r` · `a` · `d` | rename · switch account · archive (asks y/N; `cairn undo` brings it back); `a` starts with the `↷` account when routing suggests one. On a project row `r` renames the project (`cairn project rename`) and `d` archives it (`cairn project archive`, asks y/N) |
 | `X` · `D` | on a conversation: restart its tool in its pane (`cairn agent restart`, the same conversation resumes; one that does not run is opened) · delete its record (`cairn agent rm`, undoable; the palette also has *delete with transcript*, `--purge`, which moves the transcript to cairn's trash). Both ask y/N |
 | `w` · `W` · `s` | on a project: new window (asks its name; `cairn project window add`) · close a window (pick it, then y/N; `cairn project window rm`) · stop its tmux session (reads `cairn project stop --plan`, then y/N; Shift+Y and `--force` when a pane runs a program or it is the session you are in; not undoable: `Enter`/`cairn open` starts it again). *Rename window* is in the palette |

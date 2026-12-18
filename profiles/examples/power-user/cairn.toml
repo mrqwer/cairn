@@ -1,10 +1,10 @@
-# devlog-owner: a power user's whole setup. A markdown notes vault with one note per
-# project, two claude accounts, a laptop and a VPS, and worktree tasks. Every layer
+# power-user: a power user's whole setup. A markdown notes vault as a project of its
+# own, two claude accounts, a laptop and a VPS, and worktree tasks. Every layer
 # cairn has is used once:
 #
 #   cairn.toml                  this file: applies on every machine
 #   profiles/<machine>.toml     one machine (laptop, vps); wins over this file
-#   projects/<id>.toml          a project: windows, its note, its account, its preset
+#   projects/<id>.toml          a project: windows, its account, its preset
 #   agents/profiles.toml        named presets (model, effort, permissions)
 #
 # Which value won and from which file: cairn config explain <key>.

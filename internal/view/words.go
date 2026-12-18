@@ -16,7 +16,6 @@ const (
 	TriageEmpty        = "No conversations here · Tab: the next filter · cairn agent import finds old ones"
 	TriageSubtitle     = "Every conversation: put it in a project, name it, mark it, archive it"
 	HomeEmpty          = "No projects yet · : add one (cairn project add <id> --root <dir>) · ? keys"
-	NoDaily            = "no daily → /day"
 	UnmanagedTitle     = "Not managed by cairn"
 	DriftTitle         = "Made by hand in a managed session"
 	PlanNothingToApply = "Nothing to apply. What was made by hand stays as it is until you keep it."

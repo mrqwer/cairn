@@ -226,7 +226,6 @@ func (m *Model) drawStrip(b *term.Buffer) {
 	// screen does not repeat its own verdict.
 	var parts []line
 	in := m.nowIn
-	in.NoNotes = !m.notesOn()
 	for _, pt := range view.StripLine(m.home(), in, m.o.Now()).Parts {
 		if pt.Screen == view.ScreenDoctor && m.id() == view.ScreenDoctor {
 			continue

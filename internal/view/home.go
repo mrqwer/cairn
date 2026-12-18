@@ -1,10 +1,7 @@
 package view
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -34,21 +31,6 @@ type GitInfo struct {
 
 // Dirty reports changed files.
 func (g GitInfo) Dirty() bool { return g.Changed > 0 }
-
-// Cockpit is a project's DevLog cockpit note, read only: its path, its
-// name (the file's base name) and the lines of its "Сейчас" and "Следующий
-// шаг" callouts.
-type Cockpit struct {
-	Path, Name string
-	Now, Next  []string
-}
-
-// Daily is today's DevLog daily note: whether it exists and how many of
-// the items under its MUST heading are done.
-type Daily struct {
-	Found       bool
-	Done, Total int
-}
 
 // HomeConv is one conversation of a home row: never its id on screen,
 // only its label (ConvLabel: name, title, purpose, tool) and age (its
@@ -100,7 +82,6 @@ type HomeProject struct {
 	Windows     []HomeWindow
 	Convs       []HomeConv // by relevance: waiting, working, then the most recent
 	Git         *GitInfo
-	Note        *Cockpit
 	Implicit    bool // a repository of conversations without a project file (implicit.go)
 	// Accounts is the project's [agents.account] (tool → account), which
 	// the n a form preselects from (Routes.NewAccount).
@@ -113,8 +94,7 @@ type HomeProject struct {
 	rawRoot string
 }
 
-// Home is the home view's data. Extras (git, the cockpit notes, the
-// daily) are loaded only when asked (Params.Fetch); a surface keeps the
+// Home is the home view's data. Extras (git) are loaded only when asked (Params.Fetch); a surface keeps the
 // last ones in between (KeepExtras).
 type Home struct {
 	Projects   []HomeProject
@@ -125,7 +105,6 @@ type Home struct {
 	// and those at work.
 	NeedsYou   []HomeConv
 	WorkingNow []HomeConv
-	Daily      *Daily
 	Waiting    int
 	Working    int
 	Drift      int
@@ -146,10 +125,10 @@ func (h Home) KeepExtras(old *Home) Home {
 	ps := slices.Clone(h.Projects)
 	for i, p := range ps {
 		if o, ok := prev[p.ID]; ok {
-			ps[i].Git, ps[i].Note = o.Git, o.Note
+			ps[i].Git = o.Git
 		}
 	}
-	h.Projects, h.Daily, h.Extras = ps, old.Daily, old.Extras
+	h.Projects, h.Extras = ps, old.Extras
 	return h
 }
 
@@ -305,7 +284,7 @@ func sortConvs(cs []HomeConv) []HomeConv {
 }
 
 // homeScreen loads the home view: the workspace and the tasks always, the
-// extras (git status, cockpit notes, today's daily) with p.Fetch.
+// extras (git status) with p.Fetch.
 func homeScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 	s, _, err := loadHome(ctx, src, p.Fetch)
 	return s, err
@@ -376,13 +355,9 @@ func loadHome(ctx context.Context, src Source, fetch bool) (Screen, []HomeConv, 
 // gitAtOnce bounds the git statuses one home load runs side by side.
 const gitAtOnce = 4
 
-// loadExtras reads git, the cockpit notes and the daily into h, the git
-// statuses side by side (gitAtOnce at a time). A failed read leaves its part out.
+// loadExtras reads git into h, the statuses side by side (gitAtOnce at a time). A failed read leaves its part out.
 func loadExtras(ctx context.Context, src Source, ws *Workspace, h *Home) {
 	h.Extras = true
-	if d, err := src.Daily(ctx); err == nil {
-		h.Daily = &d
-	}
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, gitAtOnce)
 	for i := range h.Projects {
@@ -390,9 +365,6 @@ func loadExtras(ctx context.Context, src Source, ws *Workspace, h *Home) {
 		p, ok := ws.Project(hp.ID)
 		if !ok {
 			continue
-		}
-		if c, err := src.Cockpit(ctx, p); err == nil && c.Path != "" {
-			hp.Note = &c
 		}
 		wg.Add(1)
 		go func() {
@@ -408,8 +380,7 @@ func loadExtras(ctx context.Context, src Source, ws *Workspace, h *Home) {
 }
 
 // StripLine is the top strip of every view: waiting and working
-// conversations, drift, the doctor verdict, today's MUST progress. Empty
-// parts are left out; with no daily it says how to make one.
+// conversations, drift, the doctor verdict. Empty parts are left out.
 func StripLine(h *Home, in NowInputs, now time.Time) Now {
 	var n Now
 	waiting, working, drift := 0, 0, -1
@@ -437,141 +408,7 @@ func StripLine(h *Home, in NowInputs, now time.Time) Now {
 	if d := in.Doctor; d != nil && d.Word != VerdictOK {
 		n.Parts = append(n.Parts, NowPart{Text: d.Text(), Screen: ScreenDoctor, Tone: VerdictTone(d.Word)})
 	}
-	if h != nil && h.Extras && !in.NoNotes {
-		switch d := h.Daily; {
-		case d == nil || !d.Found:
-			n.Parts = append(n.Parts, NowPart{Text: NoDaily, Tone: ToneIdle})
-		case d.Total > 0:
-			tone := ToneInfo
-			if d.Done == d.Total {
-				tone = ToneOK
-			}
-			n.Parts = append(n.Parts, NowPart{Text: "today " + itoa(d.Done) + "/" + itoa(d.Total) + " MUST", Tone: tone})
-		}
-	}
 	return n
-}
-
-// DevLogDir is the DevLog vault the home reads (never writes): e.DevLog,
-// else ~/DevLog.
-func (e Env) DevLogDir() string {
-	if e.DevLog != "" {
-		return e.DevLog
-	}
-	return filepath.Join(e.Dirs.Home, "DevLog")
-}
-
-// maxNote bounds a DevLog file the home reads.
-const maxNote = 1 << 20
-
-// registryPath is the DevLog project registry, relative to the vault.
-var registryPath = filepath.Join("99_System", "system", "project_registry.json")
-
-// RegistryNote is the cockpit note of project p in the DevLog registry
-// (JSON with projects[].{id, tmux_session, devlog_note}): matched by
-// tmux_session against p's session or id, else by id. "" when none.
-func RegistryNote(registry []byte, p workspace.Project) string {
-	var r struct {
-		Projects []struct {
-			ID      string `json:"id"`
-			Session string `json:"tmux_session"`
-			Note    string `json:"devlog_note"`
-		} `json:"projects"`
-	}
-	if json.Unmarshal(registry, &r) != nil {
-		return ""
-	}
-	sess := p.Session
-	if sess == "" {
-		sess = p.ID
-	}
-	for _, e := range r.Projects {
-		if e.Note != "" && e.Session != "" && (e.Session == sess || e.Session == p.ID) {
-			return e.Note
-		}
-	}
-	for _, e := range r.Projects {
-		if e.Note != "" && e.ID == p.ID {
-			return e.Note
-		}
-	}
-	return ""
-}
-
-// Callout titles of a cockpit note (spec ux-v2 §3).
-const (
-	CalloutNow  = "Сейчас"
-	CalloutNext = "Следующий шаг"
-)
-
-// ParseCockpit reads the "> [!todo] Сейчас" and "> [!tip] Следующий шаг"
-// callouts of a note: the quoted lines after each heading, without the
-// "> " (at most 4 each).
-func ParseCockpit(note []byte) (now, next []string) {
-	var cur *[]string
-	sc := bufio.NewScanner(bytes.NewReader(note))
-	sc.Buffer(make([]byte, 0, 64*1024), maxNote)
-	for sc.Scan() {
-		l := strings.TrimRight(sc.Text(), " \r")
-		if !strings.HasPrefix(l, ">") {
-			cur = nil
-			continue
-		}
-		body := strings.TrimSpace(strings.TrimPrefix(l, ">"))
-		if kind, title, ok := calloutHead(body); ok {
-			cur = nil
-			switch {
-			case kind == "todo" && title == CalloutNow:
-				cur = &now
-			case kind == "tip" && title == CalloutNext:
-				cur = &next
-			}
-			continue
-		}
-		if cur != nil && body != "" && len(*cur) < 4 {
-			*cur = append(*cur, ui.SafeLine(body))
-		}
-	}
-	return now, next
-}
-
-// calloutHead parses "[!kind]± Title".
-func calloutHead(s string) (kind, title string, ok bool) {
-	if !strings.HasPrefix(s, "[!") {
-		return "", "", false
-	}
-	k, rest, ok := strings.Cut(s[2:], "]")
-	if !ok {
-		return "", "", false
-	}
-	rest = strings.TrimLeft(rest, "+-")
-	return strings.ToLower(k), strings.TrimSpace(rest), true
-}
-
-// ParseDaily counts the "- [ ]" and "- [x]" items under the daily's MUST
-// heading (any heading level whose text starts with MUST), up to the next
-// heading.
-func ParseDaily(note []byte) Daily {
-	d := Daily{Found: true}
-	in := false
-	for _, l := range strings.Split(string(note), "\n") {
-		t := strings.TrimSpace(l)
-		if strings.HasPrefix(t, "#") {
-			in = strings.HasPrefix(strings.TrimSpace(strings.TrimLeft(t, "#")), "MUST")
-			continue
-		}
-		if !in {
-			continue
-		}
-		switch {
-		case strings.HasPrefix(t, "- [ ]"):
-			d.Total++
-		case strings.HasPrefix(t, "- [x]"), strings.HasPrefix(t, "- [X]"):
-			d.Total++
-			d.Done++
-		}
-	}
-	return d
 }
 
 // ParseGitStatus reads git status --porcelain=v1 --branch: the branch from
@@ -613,43 +450,4 @@ func (s realSource) GitStatus(ctx context.Context, dir string) (GitInfo, error) 
 		return GitInfo{}, err
 	}
 	return ParseGitStatus(out), nil
-}
-
-// NotePath is project p's DevLog note: its config key note, else the
-// registry's devlog_note for it ("~/" is home); "" when neither names one.
-func (e Env) NotePath(p workspace.Project) string {
-	path := p.Note
-	if path == "" {
-		reg, _, err := e.Root.ReadFileBeneath(e.DevLogDir(), registryPath, maxNote)
-		if err != nil {
-			return "" // no registry: no note
-		}
-		path = RegistryNote(reg, p)
-	}
-	if strings.HasPrefix(path, "~/") {
-		path = filepath.Join(e.Dirs.Home, path[2:])
-	}
-	return path
-}
-
-func (s realSource) Cockpit(_ context.Context, p workspace.Project) (Cockpit, error) {
-	path := s.e.NotePath(p)
-	if path == "" {
-		return Cockpit{}, nil
-	}
-	c := Cockpit{Path: path, Name: strings.TrimSuffix(filepath.Base(path), ".md")}
-	b, _, err := s.e.Root.ReadFileBeneath(filepath.Dir(path), filepath.Base(path), maxNote)
-	if err == nil {
-		c.Now, c.Next = ParseCockpit(b)
-	}
-	return c, nil
-}
-
-func (s realSource) Daily(_ context.Context) (Daily, error) {
-	rel := filepath.Join("40_Journal", "Dailies", s.Now().Format("2006-01-02")+".md")
-	b, _, err := s.e.Root.ReadFileBeneath(s.e.DevLogDir(), rel, maxNote)
-	if err != nil {
-		return Daily{}, nil
-	}
-	return ParseDaily(b), nil
 }

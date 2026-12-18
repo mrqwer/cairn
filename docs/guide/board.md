@@ -59,7 +59,7 @@ the last five done with their dates, and the first lines of the notes.
 | Key | Does |
 |---|---|
 | `T` | add a task to the selected (declared) project (asks the title) |
-| `E` | edit the project's notes in `$EDITOR` |
+| `E` or `N` | edit the project's notes in `$EDITOR` |
 | `:` | start, finish, reopen, rename or remove a task (each entry shows its command) |
 
 ## In the browser and on the phone
