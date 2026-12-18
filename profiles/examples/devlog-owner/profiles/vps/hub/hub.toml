@@ -1,5 +1,0 @@
-# Hub items of the VPS only: no desktop there, so the notify hook is dropped.
-version = 1
-
-[hook.claude.notify]
-disabled = true

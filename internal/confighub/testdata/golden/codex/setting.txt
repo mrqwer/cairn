@@ -1,2 +1,0 @@
-== user config.toml#model_reasoning_effort ==
-"high"

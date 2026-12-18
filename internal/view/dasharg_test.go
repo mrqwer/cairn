@@ -10,20 +10,16 @@ import (
 // the id is never read as a flag; a form's flag goes before the "--".
 func TestActionsEndFlagsBeforeDashArgs(t *testing.T) {
 	const id = "-x"
-	for _, a := range []Action{configDiffAction(id), configApplyAction(id), configTrustAction(id), configUntrustAction(id),
-		planAction(id), applyAction(id, 1, true), openAction(id), editAction(id), adoptAction(id), captureAction(id),
-		taskOpenAction(id), resumeAction(id), reviewAction(id), finishAction(id).WithFlag("--merge"), recordAction(id), archiveAction(id),
-		undoAction(id, nil, false), restoreAction(id), confirmNoteAction(id), editNoteAction(id), archiveNoteAction(id)} {
+	for _, a := range []Action{planAction(id), applyAction(id, 1, true), openAction(id), editAction(id), adoptAction(id), captureAction(id),
+		taskOpenAction(id), resumeAction(id), reviewAction(id), finishAction(id).WithFlag("--merge"), archiveAction(id),
+		undoAction(id), restoreAction(id)} {
 		for _, argv := range [][]string{a.Argv, a.Preview, a.WebArgv()} {
 			if argv == nil {
 				continue
 			}
 			i := slices.Index(argv, id)
 			if i < 0 {
-				continue // config apply --item -x: a flag's value
-			}
-			if i > 0 && argv[i-1] == "--item" {
-				continue // a flag's value: --item -x is read as one
+				continue
 			}
 			if i == 0 || argv[i-1] != "--" {
 				t.Errorf("%s: %q has %s without -- before it", a.ID, argv, id)

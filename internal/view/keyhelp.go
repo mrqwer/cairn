@@ -57,7 +57,7 @@ const (
 	PaletteTitle      = "Actions"
 	PaletteKeys       = "type to filter · ↑ ↓ move · Enter run · Esc close"
 	HelpKeys          = "type to search · Esc closes"
-	PrefixG           = "g: g top · d doctor · h history · t tasks · k knowledge · c config · s settings · o host · w workspaces · a triage · i needs you"
+	PrefixG           = "g: g top · d doctor · h history · t tasks · s settings · w workspaces · a triage · i needs you"
 	PrefixN           = "n: u claude · c codex · i agy · a on an account"
 	NoProject         = "select a project first"
 	NoNote            = "no DevLog note for this project (99_System/system/project_registry.json)"
@@ -104,12 +104,6 @@ func RefreshCommand(id ScreenID, tab string) string {
 			return FixUsage
 		}
 		return "cairn task ls"
-	case ScreenKnowledge:
-		return "cairn note ls"
-	case ScreenConfig:
-		return "cairn config status"
-	case ScreenHost:
-		return "cairn host plan"
 	case ScreenHistory:
 		return FixHistory
 	case ScreenDoctor:
@@ -118,15 +112,6 @@ func RefreshCommand(id ScreenID, tab string) string {
 		return FixSettings
 	case ScreenTriage:
 		return "cairn agent ls --all"
-	}
-	return ""
-}
-
-// SearchCommand is what / runs on screen id: knowledge find on Knowledge
-// (a read), "" elsewhere (an in-memory filter).
-func SearchCommand(id ScreenID) string {
-	if id == ScreenKnowledge {
-		return "cairn note find <words> --json"
 	}
 	return ""
 }

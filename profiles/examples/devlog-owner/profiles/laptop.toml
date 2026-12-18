@@ -1,18 +1,6 @@
-# The laptop: fewer agents at once, desktop notifications, and the host module
-# (low-disk warnings and WIP snapshots of every repository under ~/projects).
-[modules]
-host = true
-
+# The laptop: fewer agents at once and desktop notifications.
 [agents]
 max_running = 2
 
 [agents.notify]
 enabled = true
-
-[host.disk.watch]
-warn = "80%"
-roots = ["~"]
-
-[host.wip]
-enable = true
-roots = ["~/projects"]

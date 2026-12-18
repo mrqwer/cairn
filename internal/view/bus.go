@@ -16,7 +16,7 @@ var busScreens = map[string][]ScreenID{
 	events.ChangeConv:     {ScreenTasks, ScreenTriage, ScreenHome},
 	events.ChangeAccount:  {ScreenTasks, ScreenHome},
 	events.ChangeUsage:    {ScreenTasks, ScreenHome},
-	events.ChangeSettings: {ScreenSettings, ScreenConfig, ScreenHome},
+	events.ChangeSettings: {ScreenSettings, ScreenHome},
 	events.ChangeServer:   {ScreenHome},
 	events.ChangeHistory:  {ScreenHistory},
 }

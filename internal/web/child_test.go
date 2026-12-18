@@ -14,10 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/mrqwer/cairn/v3/internal/cli"
-	"github.com/mrqwer/cairn/v3/internal/confighub"
 	"github.com/mrqwer/cairn/v3/internal/testenv"
 	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
 )
@@ -31,18 +28,13 @@ import (
 //     (0 when absent); any other argv acts as the file run says (ok,
 //     token, wait-int, sleep, changed: the CLI's refusal, exit 3).
 //   - cli: the real cairn (internal/cli), as cmd/cairn runs it, in the
-//     temp home its environment names. WEB_CLI_LOCKWAIT shortens the
-//     confighub lock wait of config apply.
-//   - flock: holds the flock on $WEB_FAKE_LOCK, prints "locked" and keeps
-//     it until its stdin closes (a CLI writer in the middle of its work).
+//     temp home its environment names.
 func TestMain(m *testing.M) {
 	switch os.Getenv("CAIRN_WEB_CHILD") {
 	case "fake":
 		os.Exit(fakeCairn())
 	case "cli":
 		os.Exit(realCairn())
-	case "flock":
-		os.Exit(holdFlock())
 	}
 	testenv.Main(m)
 }
@@ -126,9 +118,6 @@ func fakeCairn() int {
 
 // realCairn is cmd/cairn's run: SIGINT and SIGTERM end the context.
 func realCairn() int {
-	if d, err := time.ParseDuration(os.Getenv("WEB_CLI_LOCKWAIT")); err == nil {
-		confighub.SetApplyLockWaitForTest(d)
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	cmd := cli.NewRootCmd()
@@ -142,22 +131,5 @@ func realCairn() int {
 		fmt.Fprintln(os.Stderr, "cairn:", err)
 		return 1
 	}
-	return 0
-}
-
-func holdFlock() int {
-	p := os.Getenv("WEB_FAKE_LOCK")
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return 2
-	}
-	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return 2
-	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil {
-		return 2
-	}
-	fmt.Println("locked")
-	_, _ = io.Copy(io.Discard, os.Stdin)
 	return 0
 }

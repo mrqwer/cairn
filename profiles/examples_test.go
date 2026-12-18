@@ -136,16 +136,8 @@ func TestExampleProfilesLoadAndPlan(t *testing.T) {
 					t.Fatalf("agents.max_running = %d from %+v, want 2 from the laptop profile layer", cfg.Agents.MaxRunning, o)
 				}
 			}
-			if ex == "devlog-owner" {
-				// Modules are set, not detected; the laptop layer turns host on.
-				if o := prov["modules.host"]; !cfg.Modules["host"] || o.Layer != "profile" {
-					t.Fatalf("modules.host = %v from %+v, want true from the laptop profile layer", cfg.Modules["host"], o)
-				}
-				for _, m := range []string{"notes", "hub", "knowledge"} {
-					if o := prov["modules."+m]; !cfg.Modules[m] || o.Layer != "user" {
-						t.Fatalf("modules.%s = %v from %+v, want true from cairn.toml", m, cfg.Modules[m], o)
-					}
-				}
+			if len(cfg.Removed) > 0 {
+				t.Fatalf("example sets keys removed in v4: %v", cfg.Removed)
 			}
 			if errs := cfg.Validate(); len(errs) > 0 {
 				t.Fatalf("config.Validate: %v", errs)
@@ -174,7 +166,7 @@ func TestExampleProfilesLoadAndPlan(t *testing.T) {
 				}
 			}
 
-			// The same files through the CLI a user runs (config + hub, agent profiles).
+			// The same files through the CLI a user runs (config, agent profiles).
 			if out := run(t, "config", "validate"); !strings.Contains(out, "configuration ok") {
 				t.Fatalf("config validate:\n%s", out)
 			}

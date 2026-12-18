@@ -140,27 +140,6 @@ func TestWatcherGroupsAndIntervals(t *testing.T) {
 	if got := w.Tick(ctx, view.ScreenTasks, false); !slices.Contains(got, view.ScreenTasks) {
 		t.Fatalf("record written: got %v, want Tasks", got)
 	}
-
-	// Agent config: hub files are checked every 2 s.
-	h.WriteFile(filepath.Join(h.Env.Dirs.Config, "hub", "hub.toml"), "version = 1\n")
-	*clk = clk.Add(time.Second)
-	got := w.Tick(ctx, view.ScreenTasks, false)
-	*clk = clk.Add(time.Second)
-	got = append(got, w.Tick(ctx, view.ScreenTasks, false)...)
-	if !slices.Contains(got, view.ScreenConfig) {
-		t.Fatalf("hub.toml written: got %v, want Agent config within 2 s", got)
-	}
-
-	// Knowledge: the root's directories every 5 s.
-	h.WriteFile(filepath.Join(h.Env.Dirs.Data, "knowledge", "decisions", "a.md"), "# A\n")
-	got = nil
-	for range 5 {
-		*clk = clk.Add(time.Second)
-		got = append(got, w.Tick(ctx, view.ScreenTasks, false)...)
-	}
-	if !slices.Contains(got, view.ScreenKnowledge) {
-		t.Fatalf("note directory added: got %v, want Knowledge within 5 s", got)
-	}
 }
 
 func TestWatcherNeverRunsDoctor(t *testing.T) {
@@ -196,36 +175,26 @@ func convWith(id, state string) conv.Conversation {
 func itoa(n int) string { return strconv.Itoa(n) }
 
 // The poll's ticker is not exact: a tick may come a little early or late.
-// The 1 s watches still run on every tick, the snapshot on every second
-// one and the knowledge root on every fifth.
+// The 1 s watches still run on every tick and the snapshot on every
+// second one.
 func TestWatcherIntervalsUnderJitter(t *testing.T) {
 	for _, step := range []time.Duration{999 * time.Millisecond, 1050 * time.Millisecond} {
 		t.Run(step.String(), func(t *testing.T) {
 			h, ct, w, clk := watchHome(t)
 			ctx := context.Background()
 			w.Tick(ctx, view.ScreenWorkspaces, false)
-			knowledgeAt := 0
 			for i := 1; i <= 10; i++ {
 				*clk = clk.Add(step)
 				p := activeProject("api")
 				p.Name = strings.Repeat("x", i) // a new size every tick
 				h.AddProject(p)
-				if i == 3 {
-					h.WriteFile(filepath.Join(h.Env.Dirs.Data, "knowledge", "d"+itoa(i), "a.md"), "# A\n")
-				}
 				got := w.Tick(ctx, view.ScreenWorkspaces, false)
 				if !slices.Contains(got, view.ScreenWorkspaces) {
 					t.Fatalf("tick %d: project change not seen (%v)", i, got)
 				}
-				if slices.Contains(got, view.ScreenKnowledge) && knowledgeAt == 0 {
-					knowledgeAt = i
-				}
 			}
 			if n := ct.count(); n != 6 {
 				t.Fatalf("snapshots in 11 ticks: %d, want 6 (every second tick)", n)
-			}
-			if knowledgeAt != 5 {
-				t.Fatalf("knowledge change seen at tick %d, want 5 (every fifth)", knowledgeAt)
 			}
 		})
 	}

@@ -55,8 +55,8 @@ func TestUIWebRSS(t *testing.T) {
 	e.tmux("send-keys", "-t", "ui", "TERM=xterm-256color "+binPath+" ui", "Enter")
 	e.waitPane("the TUI with the reference data", []string{"project-00"})
 	pid := e.uiPID()
-	e.tmux("send-keys", "-t", "ui", "g", "k") // Knowledge: 2 000 notes
-	e.waitPane("the Knowledge screen", []string{"Note about part"})
+	e.tmux("send-keys", "-t", "ui", "g", "t") // Tasks
+	e.waitPane("the Tasks screen", []string{"Task 1"})
 	time.Sleep(time.Second)
 	rss := vmRSS(t, pid)
 	t.Logf("PERF cairn ui RSS %d KiB (budget %d KiB)", rss, tuiRSSBudgetKiB)
@@ -113,7 +113,7 @@ func TestUIWebRSS(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Serve each screen once, then stay idle with no client.
-	for _, p := range []string{"/workspaces", "/tasks", "/knowledge", "/config", "/history", "/settings"} {
+	for _, p := range []string{"/workspaces", "/tasks", "/history", "/settings"} {
 		req, err := http.NewRequest(http.MethodGet, "http://"+u.Host+p, nil)
 		if err != nil {
 			t.Fatal(err)

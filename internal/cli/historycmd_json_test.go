@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -9,9 +8,6 @@ import (
 	"testing"
 
 	"github.com/mrqwer/cairn/v3/internal/config"
-	"github.com/mrqwer/cairn/v3/internal/detect"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/plan"
 	"github.com/mrqwer/cairn/v3/internal/view"
 )
 
@@ -74,70 +70,6 @@ func TestHistoryShowJSONNoSnapshots(t *testing.T) {
 		if strings.Contains(out, k) {
 			t.Fatalf("snapshot key %s in:\n%s", k, out)
 		}
-	}
-}
-
-func TestHostPlanJSON(t *testing.T) {
-	dir := hostTestEnv(t)
-	target := filepath.Join(dir, "config/systemd/user/cairn-test.service")
-	tok := "gh" + "p_" + strings.Repeat("Ab1", 12)
-	rootAct := plan.Action{Kind: plan.WriteFile, Path: "/etc/systemd/sleep.conf.d/50-cairn.conf", Content: []byte("cairn test\n"), NeedsRoot: true}
-	oldDesired, oldCheck, oldDetect, oldBuilder, oldRoot := hostDesired, checkSelf, detectSystem, plan.RootBuilder, sysRoot
-	t.Cleanup(func() {
-		hostDesired, checkSelf, detectSystem, plan.RootBuilder, sysRoot = oldDesired, oldCheck, oldDetect, oldBuilder, oldRoot
-	})
-	sysRoot = fsx.Root{Dir: t.TempDir()}
-	detectSystem = func(context.Context) (detect.System, error) { return detect.System{Desktop: "gnome"}, nil }
-	hostDesired = func(context.Context, *config.Config, detect.System, string) ([]plan.Action, error) {
-		return []plan.Action{{Kind: plan.WriteFile, Path: target, Content: []byte("[Unit]\nX=" + tok + "\n"), Reason: "test unit"}}, nil
-	}
-	plan.RootBuilder = func(string, config.Host, detect.System, string) ([]plan.Action, error) {
-		return []plan.Action{rootAct}, nil
-	}
-	checkSelf = func(fsx.Root, string) error { return nil }
-	writeFile(t, filepath.Join(dir, "config/cairn/cairn.toml"), "[host.sleep]\nlid = \"suspend\"\n")
-
-	out, stderr, err := runSplit(t, "host", "plan", "--json")
-	if err != nil {
-		t.Fatalf("%v\n%s", err, stderr)
-	}
-	if strings.Contains(out, tok) {
-		t.Fatalf("token in output:\n%s", out)
-	}
-	var hp view.HostPlanJSON
-	if err := json.Unmarshal([]byte(out), &hp); err != nil {
-		t.Fatal(err)
-	}
-	if len(hp.Actions) != 1 || hp.Actions[0].Path != target || hp.Actions[0].Kind != "WriteFile" || !hp.Actions[0].Pending ||
-		hp.Actions[0].Reason != "test unit" || hp.Actions[0].NeedsRoot || !strings.HasPrefix(hp.Actions[0].Content, "[Unit]\n") {
-		t.Fatalf("actions %+v", hp.Actions)
-	}
-	if len(hp.Root) != 1 || hp.Root[0].Path != rootAct.Path || !hp.Root[0].NeedsRoot || hp.Root[0].Content != "cairn test\n" {
-		t.Fatalf("root %+v", hp.Root)
-	}
-	if !hp.Stale || hp.Blockers == nil {
-		t.Fatalf("stale %v blockers %v", hp.Stale, hp.Blockers)
-	}
-	lid := false
-	for _, s := range hp.Sleep {
-		if !strings.HasPrefix(s.Key, "host.sleep.") {
-			t.Fatalf("sleep holds %s", s.Key)
-		}
-		if s.Key == "host.sleep.lid" {
-			lid = s.Value == "suspend" && s.Changed && s.Layer != "defaults"
-		}
-	}
-	if !lid {
-		t.Fatalf("sleep %+v", hp.Sleep)
-	}
-	// The view environment's HostPlan is the same.
-	e, err := baseEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := e.HostPlan(context.Background())
-	if err != nil || len(got.Actions) != 1 || len(got.Root) != 1 {
-		t.Fatalf("env host plan %+v %v", got, err)
 	}
 }
 

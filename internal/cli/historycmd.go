@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/v3/internal/agents/index"
-	"github.com/mrqwer/cairn/v3/internal/confighub"
 	"github.com/mrqwer/cairn/v3/internal/history"
 	"github.com/mrqwer/cairn/v3/internal/ui"
 	"github.com/mrqwer/cairn/v3/internal/view"
@@ -19,16 +17,11 @@ import (
 )
 
 func openHistory() (history.Store, error) {
-	return openHistoryCtx(context.Background())
-}
-
-// openHistoryCtx is openHistory whose lock waits end when ctx is done.
-func openHistoryCtx(ctx context.Context) (history.Store, error) {
 	dirs, err := xdg.Resolve(os.Getenv)
 	if err != nil {
 		return history.Store{}, err
 	}
-	return historyStoreCtx(ctx, dirs), nil
+	return historyStore(dirs), nil
 }
 
 // safeField is a one-line field of an event as printed: redacted, then
@@ -119,21 +112,11 @@ func newHistoryCmd() *cobra.Command {
 		Short: "Put the files of an event back to the state it produced",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			s, err := openHistoryCtx(ctxOf(cmd))
+			s, err := openHistory()
 			if err != nil {
 				return err
 			}
 			restoring, _ := s.Get(args[0])
-			// A restore event has no per-entry ops: on a structured tool file
-			// it is final. Say so before writing.
-			if strings.HasPrefix(s.OriginKind(restoring), "config.") {
-				if dirs, err := xdg.Resolve(os.Getenv); err == nil {
-					he, ds, _ := hubHistoryEnv(dirs)
-					if confighub.RestoreIsFinal(he, ds, restoring) {
-						_, _ = fmt.Fprintln(cmd.OutOrStdout(), "note: this restore writes structured tool files whole; restore events on structured targets cannot be undone; re-apply the hub or restore the earlier event to go back")
-					}
-				}
-			}
 			unlock, err := lockWriters(cmd)
 			if err != nil {
 				return err
@@ -196,7 +179,7 @@ func newUndoCmd() *cobra.Command {
 		Short: "Undo a config change (the latest one by default)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			s, err := openHistoryCtx(ctxOf(cmd))
+			s, err := openHistory()
 			if err != nil {
 				return err
 			}
@@ -219,23 +202,6 @@ func newUndoCmd() *cobra.Command {
 				}
 			}
 			undoing, _ := s.Get(id)
-			// Undoing an untrust (or a rm that revoked an approval) approves
-			// again: never silently, and never off a terminal (approval is a
-			// human act, spec 12).
-			regrant := confighub.RegrantedByUndo(undoing)
-			if len(regrant) > 0 {
-				list := strings.Join(view.SafeAll(regrant), ", ")
-				if !hubStdinTTY(cmd) {
-					return fmt.Errorf("undoing event %s gives approvals back (%s): that needs a terminal; nothing was undone", id, list)
-				}
-				ok, err := ask(ctxOf(cmd), cmd.InOrStdin(), out, "Undoing event "+id+" gives these approvals back: "+list+". Undo it?")
-				if err != nil {
-					return err
-				}
-				if !ok {
-					return fmt.Errorf("not undone: event %s", id)
-				}
-			}
 			unlock, err := lockWriters(cmd)
 			if err != nil {
 				return err
@@ -266,9 +232,6 @@ func newUndoCmd() *cobra.Command {
 				return err
 			}
 			_, _ = fmt.Fprintf(out, "%s\n%s\n", ui.SafeLine(e.Summary), nextStep(s.OriginKind(undoing)))
-			for _, k := range regrant {
-				_, _ = fmt.Fprintf(out, "approval given back: %s\n", view.Safe(k))
-			}
 			if undoing.Kind == "task.new" {
 				afterTaskUndo(cmd, undoing, force)
 			}
@@ -290,18 +253,13 @@ func newUndoCmd() *cobra.Command {
 	return cmd
 }
 
-// nextStep is the command that follows an undo or restore: the config hub's
-// events are re-applied with cairn config apply, every other kind with
-// cairn apply.
+// nextStep is the command that follows an undo or restore.
 func nextStep(kind string) string {
 	switch kind {
 	case kindProjectRename:
 		return "The live tmux session was renamed to match (when it runs)."
 	case kindWindowRename:
 		return "The live tmux window was renamed to match (when it runs)."
-	}
-	if strings.HasPrefix(kind, "config.") {
-		return "To apply the hub again: cairn config apply   (config only; tmux was not changed)"
 	}
 	if strings.HasPrefix(kind, "agents.hooks.") {
 		return "The tool's settings file is written; see: cairn agent hooks status"

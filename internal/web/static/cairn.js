@@ -66,8 +66,7 @@
   }
 
   // Live refresh: <main> is swapped for the server's fragment of the same
-  // URL. Probes (fetch=1) and the no-script wait are never repeated; a
-  // swap no key asked for (live=1) runs no staleness check (spec §9).
+  // URL. Probes (fetch=1) and the no-script wait are never repeated.
   function fragURL(keepFetch, live) {
     var u = new URL(location.href);
     var m = main();

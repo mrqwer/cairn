@@ -39,9 +39,9 @@ var secretParts = []string{"gh", "p_", "CairnCorpus", "Secret", "0123456789"}
 // index.Redact knows.
 func Secret() string { return strings.Join(secretParts, "") }
 
-// ArgSecret is a password the hub holds as a literal argv element after
-// "--password" (the hub's literal check does not know it): every surface
-// shows the flag and masks the value.
+// ArgSecret is a password held as a literal argv element after
+// "--password" (in a command's output, say): every surface shows the flag
+// and masks the value.
 const ArgSecret = "hunter2pass9"
 
 // Leaks are the texts no surface may show: a part of Secret no redacted

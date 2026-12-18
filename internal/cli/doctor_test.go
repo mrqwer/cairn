@@ -27,20 +27,10 @@ func runDoctor(t *testing.T, args ...string) (string, error) {
 	return buf.String(), err
 }
 
-func TestDoctorNoChecks(t *testing.T) {
-	old := hostChecks
-	t.Cleanup(func() { hostChecks = old })
-	hostChecks = func(context.Context) ([]doctor.Check, error) { return nil, nil }
-	out, err := runDoctor(t, "doctor", "host", "--all")
-	if err != nil || strings.TrimSpace(out) != "no checks registered" {
-		t.Fatalf("out=%q err=%v", out, err)
-	}
-}
-
 func TestDoctorCritExitAndJSON(t *testing.T) {
-	old := hostChecks
-	t.Cleanup(func() { hostChecks = old })
-	hostChecks = func(context.Context) ([]doctor.Check, error) {
+	old := agentsChecks
+	t.Cleanup(func() { agentsChecks = old })
+	agentsChecks = func(context.Context) ([]doctor.Check, error) {
 		return []doctor.Check{stubCheck{doctor.Result{ID: "x", Title: "X", Status: doctor.Crit, Evidence: "bad", Fix: "fix it"}}}, nil
 	}
 	oldWS := workspaceChecks
@@ -63,25 +53,25 @@ func TestDoctorCritExitAndJSON(t *testing.T) {
 // TestDoctorProblemsOnly: plain cairn doctor prints the problems and one
 // summary line; --all prints every check.
 func TestDoctorProblemsOnly(t *testing.T) {
-	old, oldWS := hostChecks, workspaceChecks
-	t.Cleanup(func() { hostChecks, workspaceChecks = old, oldWS })
+	old, oldWS := agentsChecks, workspaceChecks
+	t.Cleanup(func() { agentsChecks, workspaceChecks = old, oldWS })
 	workspaceChecks = func(context.Context, string) ([]doctor.Check, error) { return nil, nil }
-	hostChecks = func(context.Context) ([]doctor.Check, error) {
+	agentsChecks = func(context.Context) ([]doctor.Check, error) {
 		return []doctor.Check{stubCheck{doctor.Result{ID: "a", Title: "Fine", Status: doctor.OK, Evidence: "good"}},
 			stubCheck{doctor.Result{ID: "b", Title: "Gone", Status: doctor.Skip, Evidence: "n/a"}},
 			stubCheck{doctor.Result{ID: "c", Title: "Odd", Status: doctor.Warn, Evidence: "hm", Fix: "do x"}}}, nil
 	}
-	out, err := runDoctor(t, "doctor", "host")
+	out, err := runDoctor(t, "doctor", "agents")
 	if err != nil || out != "warn  Odd  hm\n      fix: do x\n1 ok, 1 skipped\n" {
 		t.Fatalf("problems only: %q %v", out, err)
 	}
-	if out, _ := runDoctor(t, "doctor", "host", "--all"); !strings.Contains(out, "Fine") || !strings.Contains(out, "Gone") {
+	if out, _ := runDoctor(t, "doctor", "agents", "--all"); !strings.Contains(out, "Fine") || !strings.Contains(out, "Gone") {
 		t.Fatalf("--all: %q", out)
 	}
-	hostChecks = func(context.Context) ([]doctor.Check, error) {
+	agentsChecks = func(context.Context) ([]doctor.Check, error) {
 		return []doctor.Check{stubCheck{doctor.Result{ID: "a", Title: "Fine", Status: doctor.OK}}}, nil
 	}
-	if out, err := runDoctor(t, "doctor", "host"); err != nil || out != "no problems · 1 ok, 0 skipped\n" {
+	if out, err := runDoctor(t, "doctor", "agents"); err != nil || out != "no problems · 1 ok, 0 skipped\n" {
 		t.Fatalf("quiet: %q %v", out, err)
 	}
 }
@@ -183,9 +173,9 @@ func TestDoctorWorkspaceMissingTmuxIsCrit(t *testing.T) {
 
 func TestDoctorWithoutArgRunsHostAndWorkspace(t *testing.T) {
 	wsTestEnv(t)
-	oldHost := hostChecks
-	t.Cleanup(func() { hostChecks = oldHost })
-	hostChecks = func(context.Context) ([]doctor.Check, error) {
+	oldHost := agentsChecks
+	t.Cleanup(func() { agentsChecks = oldHost })
+	agentsChecks = func(context.Context) ([]doctor.Check, error) {
 		return []doctor.Check{stubCheck{doctor.Result{ID: "h", Title: "HostCheck"}}}, nil
 	}
 	stubWorkspaceEnv(t, &roRunner{version: "3.4"})
@@ -193,7 +183,7 @@ func TestDoctorWithoutArgRunsHostAndWorkspace(t *testing.T) {
 	if !strings.Contains(out, `"id": "h"`) || !strings.Contains(out, `"id": "workspace.tmux"`) {
 		t.Fatalf("%s", out)
 	}
-	out, _ = runDoctor(t, "doctor", "host", "--all")
+	out, _ = runDoctor(t, "doctor", "agents", "--all")
 	if strings.Contains(out, "workspace") {
 		t.Fatalf("doctor host must not run workspace checks:\n%s", out)
 	}
@@ -201,9 +191,9 @@ func TestDoctorWithoutArgRunsHostAndWorkspace(t *testing.T) {
 
 func TestDoctorWorkspaceErrorsKeepHostResults(t *testing.T) {
 	wsTestEnv(t)
-	oldHost := hostChecks
-	t.Cleanup(func() { hostChecks = oldHost })
-	hostChecks = func(context.Context) ([]doctor.Check, error) {
+	oldHost := agentsChecks
+	t.Cleanup(func() { agentsChecks = oldHost })
+	agentsChecks = func(context.Context) ([]doctor.Check, error) {
 		return []doctor.Check{stubCheck{doctor.Result{ID: "h", Title: "HostCheck"}}}, nil
 	}
 	oldWS := workspaceChecks

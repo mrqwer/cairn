@@ -15,7 +15,7 @@ func TestBusScreens(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 	all := BusScreens(nil, false)
-	if slices.Contains(all, ScreenDoctor) || !slices.Contains(all, ScreenHome) || !slices.Contains(all, ScreenKnowledge) {
+	if slices.Contains(all, ScreenDoctor) || !slices.Contains(all, ScreenHome) || !slices.Contains(all, ScreenHistory) {
 		t.Fatalf("missed changes refetch %v", all)
 	}
 	for _, k := range events.ChangeKinds {

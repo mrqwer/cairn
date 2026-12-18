@@ -15,9 +15,9 @@ import (
 func TestSettingsSetGetUnsetUndo(t *testing.T) {
 	dir := hostTestEnv(t)
 	// A fresh home, stamped so by its first command.
-	old, oldStamp := moduleSet, stampBaseline
-	t.Cleanup(func() { moduleSet, stampBaseline = old, oldStamp })
-	moduleSet, stampBaseline = detectModules, writeBaseline
+	oldStamp := stampBaseline
+	t.Cleanup(func() { stampBaseline = oldStamp })
+	stampBaseline = writeBaseline
 	cfg := filepath.Join(dir, "config/cairn/cairn.toml")
 	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
 		t.Fatal(err)
@@ -31,8 +31,8 @@ func TestSettingsSetGetUnsetUndo(t *testing.T) {
 	}
 	mustRun(t, "", "settings", "ui.web.port", "8080")
 	mustRun(t, "", "settings", "agents.notify.enabled", "false")
-	mustRun(t, "", "settings", "modules.servers", "true")
-	want := "# my settings\n[ui.web]\nport = 8080 # fixed\n\n[agents.notify]\nenabled = false\n\n[modules]\nservers = true\n"
+	mustRun(t, "", "settings", "tmux.socket", "cairn")
+	want := "# my settings\n[ui.web]\nport = 8080 # fixed\n\n[agents.notify]\nenabled = false\n\n[tmux]\nsocket = 'cairn'\n"
 	if got := readFile(t, cfg); got != want {
 		t.Fatalf("cairn.toml:\n%s\nwant:\n%s", got, want)
 	}
@@ -46,7 +46,7 @@ func TestSettingsSetGetUnsetUndo(t *testing.T) {
 	}
 
 	list := mustRun(t, "", "settings")
-	for _, l := range []string{"ui.web.port = 8080", "# user", "agents.max_running = 4\n", "modules.servers = true"} {
+	for _, l := range []string{"ui.web.port = 8080", "# user", "agents.max_running = 4\n", "tmux.socket = cairn "} {
 		if !strings.Contains(list, l) {
 			t.Errorf("list lacks %q:\n%s", l, list)
 		}
@@ -58,15 +58,10 @@ func TestSettingsSetGetUnsetUndo(t *testing.T) {
 	if js.File != cfg || js.Rev != rev.Of([]byte(want)) || len(js.Settings) < 20 {
 		t.Fatalf("list --json: file %s rev %s, %d settings", js.File, js.Rev, len(js.Settings))
 	}
-	// A fresh home has the host module off: its keys are not listed, its
-	// switch is; get still answers.
 	for _, e := range js.Settings {
-		if strings.HasPrefix(e.Key, "host.") {
-			t.Errorf("listed %s of a module that is off", e.Key)
+		if strings.HasPrefix(e.Key, "host.") || strings.HasPrefix(e.Key, "modules.") || strings.HasPrefix(e.Key, "knowledge.") {
+			t.Errorf("listed %s of a removed module", e.Key)
 		}
-	}
-	if !strings.Contains(list, "modules.host = false\n") || mustRun(t, "", "settings", "host.wip.interval") != "5min\n" {
-		t.Errorf("module off: list\n%s", list)
 	}
 
 	mustRun(t, "", "settings", "ui.web.port", "--unset")
@@ -99,6 +94,7 @@ func TestSettingsRefusals(t *testing.T) {
 		{"ui.web.port", "70000"},
 		{"agents.notify.min_interval", "soon"}, // decode
 		{"host.disk.cache", "x"},
+		{"knowledge.root", "~/notes"},
 		{"agents.account.claude", "work"},
 		{"modules.nope", "true"},
 		{"ui.web.port", "1", "--unset"},
@@ -231,8 +227,6 @@ func TestSettingsPlainErrors(t *testing.T) {
 		"agents.max_running -3":         "a negative value goes after --: cairn settings <key> -- -3",
 		"agents.account.claude work":    "run: cairn account default claude work",
 		"agents.notify.min_interval 5x": `agents.notify.min_interval: "5x" is not a duration (e.g. 30s, 15min, 2h)`,
-		"host.wip.size_cap lots":        `host.wip.size_cap: "lots" is not a size`,
-		"host.disk.watch.warn 120%":     `host.disk.watch.warn: "120%" is not a percentage`,
 	} {
 		out, err := runHost(t, "", append([]string{"settings"}, strings.Fields(args)...)...)
 		if err == nil || !strings.Contains(err.Error(), want) {

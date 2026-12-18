@@ -4,8 +4,8 @@
 
 # Alt-p: pick a project and switch to it (was a fzf project switcher script).
 bind -n M-p display-popup -E -w 85% -h 85% "cairn ui --screen workspaces"
-# Alt-n: the notes of the current project (was an "open project note" script).
-bind -n M-n display-popup -E -w 85% -h 85% -d "#{pane_current_path}" "cairn ui --screen knowledge"
+# Alt-n: the current project's note in $EDITOR (was an "open project note" script).
+bind -n M-n run-shell -b "cairn open #{session_name} --note"
 # Alt-u / Alt-c / Alt-i: a new conversation in this project, in a window of its own (was one tmux session per tool).
 bind -n M-u run-shell -b -c "#{pane_current_path}" "cairn agent new claude --now"
 bind -n M-c run-shell -b -c "#{pane_current_path}" "cairn agent new codex --now"

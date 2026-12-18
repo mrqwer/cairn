@@ -1,7 +1,6 @@
 package view_test
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
@@ -11,26 +10,6 @@ import (
 	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
 	"github.com/mrqwer/cairn/v3/internal/workspace"
 )
-
-func TestHostApplyOnlyWithSomethingToApply(t *testing.T) {
-	s := load(t, &viewtest.Fake{HostErr: errors.New("no")}, view.ScreenHost, view.Params{Fetch: true})
-	if _, ok := actionByID(s.Actions, "host.apply"); ok || (s.Detail != nil && len(s.Detail.Actions) > 0) {
-		t.Fatalf("error frame offers apply: %+v", s.Actions)
-	}
-	s = load(t, &viewtest.Fake{Host: view.HostPlanJSON{Blockers: []string{}}}, view.ScreenHost, view.Params{Fetch: true})
-	if _, ok := actionByID(s.Actions, "host.apply"); ok || len(s.Detail.Actions) > 0 {
-		t.Fatalf("nothing to write, yet apply: %+v", s.Actions)
-	}
-	stale := view.HostPlanJSON{Stale: true}
-	s = load(t, &viewtest.Fake{Host: stale}, view.ScreenHost, view.Params{Fetch: true})
-	if _, ok := actionByID(s.Actions, "host.apply"); !ok {
-		t.Fatalf("stale settings, no apply: %+v", s.Actions)
-	}
-	s = load(t, &viewtest.Fake{Host: hostFixture()}, view.ScreenHost, view.Params{Fetch: true})
-	if _, ok := actionByID(s.Actions, "host.apply"); !ok {
-		t.Fatalf("pending files, no apply: %+v", s.Actions)
-	}
-}
 
 func TestDoctorNoVerdictWithoutChecks(t *testing.T) {
 	s := load(t, &viewtest.Fake{}, view.ScreenDoctor, view.Params{Fetch: true})

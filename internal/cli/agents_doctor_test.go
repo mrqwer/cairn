@@ -183,16 +183,15 @@ func TestDoctorAgentsScope(t *testing.T) {
 
 func TestDoctorScopesRunAgentsOnlyWhenAsked(t *testing.T) {
 	wsTestEnv(t)
-	oldHost, oldAgents := hostChecks, agentsChecks
-	t.Cleanup(func() { hostChecks, agentsChecks = oldHost, oldAgents })
-	hostChecks = func(context.Context) ([]doctor.Check, error) { return nil, nil }
+	oldAgents := agentsChecks
+	t.Cleanup(func() { agentsChecks = oldAgents })
 	calls := 0
 	agentsChecks = func(context.Context) ([]doctor.Check, error) {
 		calls++
 		return []doctor.Check{stubCheck{doctor.Result{ID: "agents.x.binary", Title: "AgentX"}}}, nil
 	}
 	stubWorkspaceEnv(t, &roRunner{version: "3.4"})
-	for _, scope := range []string{"host", "workspace"} {
+	for _, scope := range []string{"workspace"} {
 		if out, _ := runDoctor(t, "doctor", scope, "--all"); strings.Contains(out, "AgentX") || calls != 0 {
 			t.Fatalf("doctor %s ran agent probes:\n%s", scope, out)
 		}

@@ -1,0 +1,15 @@
+{
+  "hits": [
+    {
+      "id": "01JW00000000000000000000W1",
+      "name": "fix login",
+      "tool": "claude",
+      "project": "demo",
+      "state": "waiting",
+      "last_activity_at": "2026-11-02T09:30:00Z",
+      "snippet": "fix the login flow the session cookie expires early"
+    }
+  ],
+  "skipped": [],
+  "warnings": []
+}

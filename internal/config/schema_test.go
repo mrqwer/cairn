@@ -16,7 +16,7 @@ func TestSchemaCoversEveryKey(t *testing.T) {
 		if !slices.Contains(Groups, f.Group) {
 			t.Errorf("%s: group %q", f.Key, f.Group)
 		}
-		if f.Group != "Modules" && f.Doc == "" {
+		if f.Doc == "" {
 			t.Errorf("%s: no doc (the %s form shows one)", f.Key, f.Group)
 		}
 		if f.Editable != (f.Command != "") && f.Key != "agents.account.<tool>" {
@@ -28,31 +28,24 @@ func TestSchemaCoversEveryKey(t *testing.T) {
 			t.Errorf("known key %s has no field", k)
 		}
 	}
-	for _, m := range ModuleNames {
-		if f := byKey["modules."+m]; f.Type != "bool" || f.Module != m || !f.Editable {
-			t.Errorf("modules.%s: %+v", m, f)
-		}
-	}
 	want := map[string]Field{
 		"agents.max_running":         {Group: "Agents", Type: "int", Default: "4"},
 		"agents.route":               {Group: "Agents", Type: "string", Default: "suggest"},
 		"agents.auto_switch":         {Group: "Agents", Type: "bool", Default: "false"},
 		"agents.notify.min_interval": {Group: "Notifications", Type: "duration", Default: "30s"},
 		"ui.web.theme":               {Group: "Web", Type: "string", Default: "dark"},
-		"tasks.gate_banned":          {Group: "Agents", Type: "list", Default: ""},
-		"host.disk.watch.warn":       {Group: "Modules", Module: "host", Type: "percent", Default: "85%"},
-		"host.wip.size_cap":          {Group: "Modules", Module: "host", Type: "size", Default: "500M"},
-		"confighub.tools":            {Group: "Modules", Module: "hub", Type: "list"},
 		"profile":                    {Group: "General", Type: "string"},
 	}
 	for k, w := range want {
 		f := byKey[k]
-		if f.Group != w.Group || f.Module != w.Module || f.Type != w.Type || f.Default != w.Default || !f.Editable {
+		if f.Group != w.Group || f.Type != w.Type || f.Default != w.Default || !f.Editable {
 			t.Errorf("%s: %+v, want %+v", k, f, w)
 		}
 	}
-	if f := byKey["host.disk.cache"]; f.Type != "tables" || f.Editable {
-		t.Errorf("host.disk.cache: %+v", f)
+	for _, k := range []string{"host.disk.cache", "knowledge.root", "confighub.tools", "tasks.gate_banned"} {
+		if _, ok := byKey[k]; ok {
+			t.Errorf("removed key %s is still in the schema", k)
+		}
 	}
 	if f, ok := FieldOf("agents.account.claude"); !ok || f.Editable || f.Command != "cairn account default <tool> <account>" {
 		t.Errorf("agents.account.claude: %+v", f)
@@ -60,7 +53,7 @@ func TestSchemaCoversEveryKey(t *testing.T) {
 	if _, ok := FieldOf("modules.nope"); ok {
 		t.Error("modules.nope has a field")
 	}
-	if s[0].Group != "General" || s[len(s)-1].Group != "Modules" {
+	if s[0].Group != "General" || s[len(s)-1].Group != "Web" {
 		t.Errorf("order: %s first, %s last", s[0].Key, s[len(s)-1].Key)
 	}
 }
@@ -75,7 +68,6 @@ func TestLiteral(t *testing.T) {
 		{"agents.max_running", "two", "", true},
 		{"agents.notify.enabled", "false", "false", false},
 		{"agents.notify.enabled", "nah", "", true},
-		{"tasks.gate_banned", " a, b ,,", "['a', 'b']", false},
 		{"ui.web.theme", "auto", "'auto'", false},
 		{"ui.web.theme", "pink", "", true},
 		{"tasks.diff_viewer", `it's "q"`, `"it's \"q\""`, false},

@@ -25,7 +25,6 @@ import (
 	"github.com/mrqwer/cairn/v3/internal/execx"
 	"github.com/mrqwer/cairn/v3/internal/fsx"
 	"github.com/mrqwer/cairn/v3/internal/history"
-	"github.com/mrqwer/cairn/v3/internal/knowledge"
 	"github.com/mrqwer/cairn/v3/internal/ui"
 	"github.com/mrqwer/cairn/v3/internal/view"
 	"github.com/mrqwer/cairn/v3/internal/workspace"
@@ -107,8 +106,6 @@ func trustStore(d xdg.Dirs) task.TrustStore {
 type taskSettings struct {
 	isolation, prefix, worktreeRoot string
 	diffViewer, prTool, prRemote    string
-	// gateBanned extends the quality gate of finish records.
-	gateBanned []string
 }
 
 func loadTaskSettings(d xdg.Dirs) (taskSettings, error) {
@@ -118,7 +115,7 @@ func loadTaskSettings(d xdg.Dirs) (taskSettings, error) {
 	}
 	var probs []string
 	for _, fe := range cfg.Validate() {
-		if strings.HasPrefix(fe.Key, "tasks.") || strings.HasPrefix(fe.Key, "knowledge.") {
+		if strings.HasPrefix(fe.Key, "tasks.") {
 			probs = append(probs, fe.Error())
 		}
 	}
@@ -132,14 +129,8 @@ func loadTaskSettings(d xdg.Dirs) (taskSettings, error) {
 	case strings.HasPrefix(root, "~/"):
 		root = filepath.Join(d.Home, root[2:])
 	}
-	// Records go to the knowledge root: a root cairn refuses fails every
-	// task command that may write one, before anything else happens.
-	if _, err := knowledge.ResolveRoot(d, cfg.Knowledge.Root, isDirectory); err != nil {
-		return taskSettings{}, fmt.Errorf("invalid configuration: knowledge.root: %w", err)
-	}
 	return taskSettings{isolation: cfg.Tasks.DefaultIsolation, prefix: cfg.Tasks.BranchPrefix, worktreeRoot: root,
-		diffViewer: cfg.Tasks.DiffViewer, prTool: cfg.Tasks.PRTool, prRemote: cfg.Tasks.PRRemote,
-		gateBanned: cfg.Tasks.GateBanned}, nil
+		diffViewer: cfg.Tasks.DiffViewer, prTool: cfg.Tasks.PRTool, prRemote: cfg.Tasks.PRRemote}, nil
 }
 
 // agentQueue is the concurrency queue with agents.max_running from the
@@ -288,7 +279,7 @@ func newTaskCmd() *cobra.Command {
 		Use:   "task",
 		Short: "Tasks: a branch (and worktree) with its agent window",
 	}
-	cmd.AddCommand(newTaskNewCmd(), newTaskLsCmd(), newTaskOpenCmd(), newTaskReviewCmd(), newTaskFinishCmd(), newTaskRecoverCmd(), newTaskRecordCmd())
+	cmd.AddCommand(newTaskNewCmd(), newTaskLsCmd(), newTaskOpenCmd(), newTaskReviewCmd(), newTaskFinishCmd(), newTaskRecoverCmd())
 	return cmd
 }
 
@@ -997,9 +988,4 @@ func (e *agentsEnv) archiveTaskConvs(cs []conv.Conversation, out io.Writer) {
 	if n > 0 {
 		_, _ = fmt.Fprintf(out, "archived %d conversation(s) of the task (cairn agent open brings one back)\n", n)
 	}
-}
-
-func isDirectory(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && st.IsDir()
 }

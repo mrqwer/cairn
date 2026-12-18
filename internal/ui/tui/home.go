@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/modules"
 	"github.com/mrqwer/cairn/v3/internal/ui"
 	"github.com/mrqwer/cairn/v3/internal/ui/term"
 	"github.com/mrqwer/cairn/v3/internal/view"
@@ -87,9 +86,9 @@ func sectionItems(h *view.Home) []homeItem {
 	return out
 }
 
-// notesOn reports whether the notes (DevLog) module is on: off, home
-// says nothing of DevLog notes or dailies. nil Modules is every module.
-func (m *Model) notesOn() bool { return m.o.Modules == nil || m.o.Modules.On(modules.Notes) }
+// notesOn reports whether the DevLog notes show: off, home says nothing
+// of DevLog notes or dailies.
+func (m *Model) notesOn() bool { return !m.o.NoNotes }
 
 // nested reports whether row p is an implicit project shown inside the
 // other repos' group (declared projects exist).
@@ -567,7 +566,7 @@ func (m *Model) tailCheck() []LoadReq {
 		return nil
 	}
 	m.tailAt, m.tailBusy[c.ID] = m.o.Now(), true
-	return []LoadReq{{Screen: screenTail, Params: view.Params{ID: c.ID, More: 1, Query: m.tailStamp[c.ID]}}}
+	return []LoadReq{{Screen: screenTail, Params: view.Params{ID: c.ID, More: 1, Filter: m.tailStamp[c.ID]}}}
 }
 
 // TailWanted reports whether the preview still shows conversation id
@@ -583,7 +582,8 @@ func (m *Model) TailWanted(id string) bool {
 	return false
 }
 
-// screenTail is the pseudo screen of a conversation preview's load.
+// screenTail is the pseudo screen of a conversation preview's load (a
+// check carries the last stamp in Params.Filter).
 const screenTail view.ScreenID = "home:tail"
 
 // Conversation preview timing: a first read waits tailSettle for the
@@ -616,7 +616,7 @@ func (m *Model) FetchTail(ctx context.Context, req LoadReq) (t Tail, err error) 
 	if err != nil {
 		return Tail{}, err
 	}
-	if req.Params.More == 1 && stamp == req.Params.Query {
+	if req.Params.More == 1 && stamp == req.Params.Filter {
 		return Tail{Stamp: stamp, Same: true}, nil
 	}
 	tl, err := m.src.Transcript(ctx, req.Params.ID, tailLines)

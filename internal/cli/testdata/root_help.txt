@@ -9,7 +9,7 @@ Daily:
   web         Serve the dashboard on loopback; --url prints the running URL
   status      Show the live state of every active project and agent conversation
   undo        Undo a config change (the latest one by default)
-  doctor      What is wrong (core checks, modules on); --all: every check
+  doctor      What is wrong; --all: every check
   init        Set up cairn in four questions (Enter takes the default)
 
 Nouns:

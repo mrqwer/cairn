@@ -1,3 +1,0 @@
-== user hub.lua ==
--- managed by cairn: edit the hub, then cairn config apply
-vim.keymap.set('n', '<leader>x', ':x<CR>')

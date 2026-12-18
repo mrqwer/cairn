@@ -11,21 +11,16 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/v3/internal/agents/account"
 	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/config"
-	"github.com/mrqwer/cairn/v3/internal/confighub"
 	"github.com/mrqwer/cairn/v3/internal/execx"
 	"github.com/mrqwer/cairn/v3/internal/fsx"
 	"github.com/mrqwer/cairn/v3/internal/history"
-	"github.com/mrqwer/cairn/v3/internal/knowledge"
 	"github.com/mrqwer/cairn/v3/internal/tmux"
-	"github.com/mrqwer/cairn/v3/internal/ui"
 	"github.com/mrqwer/cairn/v3/internal/ui/term"
 	"github.com/mrqwer/cairn/v3/internal/view"
 	"github.com/mrqwer/cairn/v3/internal/workspace"
@@ -161,64 +156,17 @@ func projectFile(d xdg.Dirs, id string) string { return filepath.Join(projectsDi
 // checkID applies the project id slug rule before any path is built from id.
 func checkID(id string) error { return view.CheckID(id) }
 
-// historyLockWait bounds how long undo and restore wait for each writer
-// lock (a seam for tests).
-var historyLockWait = 30 * time.Second
-
-// configUndoHook replaces the config hub's per-entry undo of config.*
-// events (a seam for tests; nil uses confighub.UndoHook over the hub
-// environment as configured when the undo runs).
-var configUndoHook history.UndoHook
-
-// hubBasesFn computes the config-hub tool bases (a seam for tests).
-var hubBasesFn = hubHistoryBases
-
 // historyStore is the config history. Undo may write project files, the
-// curated overlays of agent conversations (names, tags, archive, removal)
-// and knowledge notes; for accounts.default events also cairn.toml; for config.* events only, also the AI tools' config
-// files below their bases and the hub layers' hub.toml (KindRoots, loaded
-// only by undo and restore), and then only paths a currently enabled
-// target produces (KindGuards); config.* events are undone per entry.
+// curated overlays of agent conversations (names, tags, archive, removal),
+// tasks and the accounts registry; for accounts.default events also
+// cairn.toml; for agent hooks events a tool's settings.json or config.toml.
 func historyStore(d xdg.Dirs) history.Store {
-	return historyStoreCtx(context.Background(), d)
-}
-
-// historyStoreCtx is historyStore whose lock waits end when ctx is done
-// (Ctrl-C during undo or restore).
-func historyStoreCtx(ctx context.Context, d xdg.Dirs) history.Store {
-	// Finish records are history events too: their directory is allowed
-	// as configured now (an unreadable configuration allows the defaults only).
-	configured := ""
-	if cfg, _, err := config.Load(wsRoot, d, os.Getenv); err == nil && len(cfg.Validate()) == 0 {
-		configured = cfg.Knowledge.Root
-	}
-	kroots := knowledge.HistoryRoots(d, configured)
-	roots := append([]string{projectsDir(d), agentStore(d).CuratedDir(), task.Dir(d), account.RegistryDir(d)}, kroots...)
-	// Knowledge roots and tool bases are confined: undo never follows a
-	// symlink below them and refuses when one is missing. Undo and restore
-	// take the confighub lock, then the knowledge lock (the fixed order; both
-	// with a bounded wait) and release them in reverse.
-	h := history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots, Confined: kroots,
+	roots := []string{projectsDir(d), agentStore(d).CuratedDir(), task.Dir(d), account.RegistryDir(d)}
+	h := history.Store{Root: wsRoot, Path: filepath.Join(d.State, "history.jsonl"), AllowedRoots: roots,
 		Origin: view.OriginFromEnv(os.Getenv), Notify: noteHistory(d),
-		KindRoots: map[string]history.RootsFunc{"config.": func() ([]string, error) { return hubBasesFn(d) },
-			// account default without --project writes cairn.toml.
-			"accounts.default": func() ([]string, error) { return configRoots(d), nil }},
-		Lock: func() (func(), error) {
-			releaseHub, err := confighub.WriterLockCtx(ctx, d, historyLockWait)()
-			if err != nil {
-				return nil, err
-			}
-			releaseKnowledge, err := knowledge.WriterLock(d, historyLockWait)()
-			if err != nil {
-				releaseHub()
-				return nil, err
-			}
-			return func() { releaseKnowledge(); releaseHub() }, nil
-		}}
-	h.KindGuards = map[string]history.GuardFunc{"config.": func() func(string) error {
-		e, ds, _ := hubHistoryEnv(d)
-		return func(p string) error { return confighub.CheckUndoPath(e, ds, p) }
-	}, "accounts.default": func() func(string) error {
+		// account default without --project writes cairn.toml.
+		KindRoots: map[string]history.RootsFunc{"accounts.default": func() ([]string, error) { return configRoots(d), nil }}}
+	h.KindGuards = map[string]history.GuardFunc{"accounts.default": func() func(string) error {
 		// Of the config directory only cairn.toml and the project files.
 		return func(p string) error {
 			if _, ok := strings.CutPrefix(p, projectsDir(d)+"/"); ok || isUserConfig(d, p) {
@@ -227,64 +175,12 @@ func historyStoreCtx(ctx context.Context, d xdg.Dirs) history.Store {
 			return fmt.Errorf("%s: an account default writes only cairn.toml and project files", p)
 		}
 	}}
+	h.UndoHooks = map[string]history.UndoHook{}
+	h.RestoreChecks = map[string]func(history.Event) error{}
 	settingsHooks(&h, d)
-	hook := configUndoHook
-	if hook == nil {
-		hook = func(ev history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
-			e, ds, _ := hubHistoryEnv(d)
-			return confighub.UndoHook(e, ds)(ev, cur)
-		}
-	}
-	h.UndoHooks = map[string]history.UndoHook{"config.": hook}
 	hooksHistory(&h, d)
-	h.RestoreChecks = map[string]func(history.Event) error{"config.": func(ev history.Event) error {
-		e, ds, _ := hubHistoryEnv(d)
-		return confighub.RestoreCheck(e, ds)(ev)
-	}}
 	addTrashHooks(&h, d)
 	return h
-}
-
-// hubHistoryBases is every existing writable config-hub tool base and hub
-// layer directory, as configured now. A descriptor or project that cannot
-// be loaded leaves out only what it cannot resolve, and is returned as the
-// hint of why.
-func hubHistoryBases(d xdg.Dirs) ([]string, error) {
-	e, ds, hint := hubHistoryEnv(d)
-	return confighub.UndoBases(e, ds), hint
-}
-
-// hubHistoryEnv is the config hub environment undo and restore check
-// paths against: profile, follow roots and projects as configured now, and
-// the descriptors; hint says what could not be loaded.
-func hubHistoryEnv(d xdg.Dirs) (confighub.Env, []confighub.Descriptor, error) {
-	var hints []string
-	e := confighub.Env{XDG: d, Getenv: os.Getenv, LookPath: hubLookPath, Now: time.Now}
-	if cfg, _, err := config.Load(wsRoot, d, os.Getenv); err == nil {
-		e.Profile, e.Tools, e.FollowRoots = cfg.Profile, cfg.Confighub.Tools, view.HubFollowRoots(cfg, d)
-	}
-	ps, lerrs, err := workspace.Load(wsRoot, d)
-	if err != nil {
-		hints = append(hints, "projects: "+err.Error())
-	}
-	for _, le := range lerrs {
-		hints = append(hints, le.Error())
-	}
-	for _, p := range ps {
-		e.Projects = append(e.Projects, confighub.Project{ID: p.ID, Root: p.Root})
-	}
-	e = e.WithMemo()
-	ds, dps := confighub.LoadDescriptors(e)
-	for _, p := range dps {
-		if !p.Warn {
-			hints = append(hints, p.String())
-		}
-	}
-	var hint error
-	if len(hints) > 0 {
-		hint = errors.New(ui.SafeLine(strings.Join(hints, "; ")))
-	}
-	return e, ds, hint
 }
 
 // prompting is true while ask waits for an answer; main does not announce

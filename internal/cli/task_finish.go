@@ -392,8 +392,6 @@ func finishTask(cmd *cobra.Command, e *agentsEnv, st taskSettings, t task.Task, 
 			return err
 		}
 	}
-	// What the draft record is made of is read while the branch exists.
-	info := collectRecordInfo(g, t, cs)
 	res, ferr := task.Finish(g, t, p, task.FinishOptions{Force: force && yes, Remote: st.prRemote, OpenPR: opener})
 	for _, d := range res.Done {
 		_, _ = fmt.Fprintf(out, "done: %s\n", d)
@@ -412,13 +410,11 @@ func finishTask(cmd *cobra.Command, e *agentsEnv, st taskSettings, t task.Task, 
 	}
 
 	e.archiveFinished(cmd, t, cs)
-	// The record's anchors are taken at this commit; it is stored with the
-	// status, in the same history event. Not knowing it never fails a finish
-	// (task record then falls back to the branch tip or the base HEAD).
+	// The commit the base points at after the finish is stored with the
+	// status, in the same history event; not knowing it never fails a
+	// finish.
 	if fc, err := task.FinishCommit(g, t, mode); err == nil {
 		t.FinishCommit = fc
-	} else {
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), finishCommitNote(err))
 	}
 	t.Status = task.StatusDone
 	if mode == task.ModeAbandon {
@@ -433,18 +429,7 @@ func finishTask(cmd *cobra.Command, e *agentsEnv, st taskSettings, t task.Task, 
 	}
 	removeFinishIntent(e.dirs, t.ID)
 	_, _ = fmt.Fprintf(out, "task %s is %s\n", t.Slug, t.Status)
-	if mode != task.ModeAbandon {
-		offerRecord(cmd, e, t, info)
-	}
 	return nil
-}
-
-// finishCommitNote says that the finish commit is unknown and what task
-// record falls back to (knowledge.RecordBaseline); git's message is
-// printed safely.
-func finishCommitNote(err error) string {
-	return "note: the finish commit is unknown (" + ui.SafeLine(err.Error()) +
-		"); task record will use the branch tip while the branch exists, else the base HEAD"
 }
 
 // printFinishPlan shows the steps before anything runs.

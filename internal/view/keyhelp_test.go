@@ -18,7 +18,4 @@ func TestRefreshCommandEveryScreen(t *testing.T) {
 	if got := view.RefreshCommand(view.ScreenTasks, view.TabConversations); got != "cairn agent ls" {
 		t.Errorf("conversations tab: %q", got)
 	}
-	if view.SearchCommand(view.ScreenKnowledge) == "" || view.SearchCommand(view.ScreenWorkspaces) != "" {
-		t.Error("search command")
-	}
 }

@@ -33,12 +33,6 @@ func TestWebActionArgv(t *testing.T) {
 		{"task.finish", map[string]string{"task": "fix-login", "mode": "merge"}, []string{"task", "finish", "fix-login", "--merge", "--yes"},
 			[]string{"task", "finish", "fix-login", "--merge", "--dry-run", "--json"}},
 		{"agents.archive", map[string]string{"conv": "01C1"}, []string{"agent", "archive", "01C1"}, nil},
-		{"knowledge.confirm", map[string]string{"note": "api/pool.md"}, []string{"note", "confirm", "api/pool.md"}, nil},
-		{"knowledge.archive", map[string]string{"note": "api/pool.md"}, []string{"note", "archive", "api/pool.md"}, nil},
-		{"config.apply", map[string]string{"item": "mcp.srv"}, []string{"config", "apply", "--item", "mcp.srv", "--yes"},
-			[]string{"config", "diff", "mcp.srv", "--json"}},
-		{"config.apply", map[string]string{}, []string{"config", "apply", "--yes"}, []string{"config", "diff", "--json"}},
-		{"config.untrust", map[string]string{"item": "mcp.srv"}, []string{"config", "untrust", "mcp.srv"}, nil},
 		{"history.undo", map[string]string{"event": "000003"}, []string{"undo", "000003"}, []string{"history", "show", "000003", "--json"}},
 	}
 	for _, c := range cases {
@@ -51,7 +45,7 @@ func TestWebActionArgv(t *testing.T) {
 			t.Errorf("%s: id %q web %q argv %q preview %q", c.id, a.ID, a.Web, a.WebArgv(), a.Preview)
 		}
 	}
-	for _, id := range []string{"config.trust", "config.adopt", "history.restore", "host.apply", "ws.prune", "", "ws.up "} {
+	for _, id := range []string{"config.trust", "config.apply", "knowledge.confirm", "history.restore", "host.apply", "ws.prune", "", "ws.up "} {
 		if _, err := view.WebAction(context.Background(), src, id, nil); !errors.Is(err, view.ErrNotWebAction) {
 			t.Errorf("%q: %v", id, err)
 		}
@@ -116,26 +110,5 @@ func TestWebActionHomeAndTriage(t *testing.T) {
 	}
 	if a, err := view.WebAction(context.Background(), src, "agents.unarchive", map[string]string{"convs": "01C1"}); err != nil || a.WebArgv() != nil {
 		t.Errorf("unarchive of a live conversation: %v %q", err, a.WebArgv())
-	}
-}
-
-// TestWebActionUndoRegrants: an undo that gives approvals back, or whose
-// regrants cannot be checked, is refused on the web (no argv) with the
-// terminal command, as on the History screen.
-func TestWebActionUndoRegrants(t *testing.T) {
-	src := &viewtest.Fake{Regrant: map[string][]string{"000003": {"mcp.srv"}}}
-	a, err := view.WebAction(context.Background(), src, "history.undo", map[string]string{"event": "000003"})
-	if err != nil || a.WebArgv() != nil || a.WebDisabled == "" {
-		t.Fatalf("regrant: %v %q %q", err, a.WebArgv(), a.WebDisabled)
-	}
-	src = &viewtest.Fake{RegrantErr: errors.New("unreadable")}
-	a, err = view.WebAction(context.Background(), src, "history.undo", map[string]string{"event": "000003"})
-	if err != nil || a.WebArgv() != nil || a.WebDisabled == "" {
-		t.Fatalf("unchecked: %v %q %q", err, a.WebArgv(), a.WebDisabled)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := view.WebAction(ctx, &viewtest.Fake{}, "history.undo", map[string]string{"event": "000003"}); err == nil {
-		t.Fatal("a cancelled load built an action")
 	}
 }

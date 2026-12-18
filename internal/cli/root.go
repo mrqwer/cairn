@@ -9,7 +9,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/modules"
 	"github.com/mrqwer/cairn/v3/internal/reconcile"
 	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
@@ -65,9 +64,6 @@ func NewRootCmd() *cobra.Command {
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			// Before anything is written: the one-time upgrade stamp.
 			stampBaseline()
-			if err := linuxOnly(cmd); err != nil {
-				return err
-			}
 			running.Store(cmd)
 			noteDeprecated(cmd)
 			return ctxOf(cmd).Err()
@@ -101,20 +97,16 @@ func NewRootCmd() *cobra.Command {
 	root.AddCommand(annotate(agent, annOrder, "0"), annotate(account, annOrder, "1"))
 	// Current, listed by cairn system --help.
 	for _, c := range []*cobra.Command{renamed(newAgentsNewCmd(), "new"), newLsCmd(), newFindCmd(), newSyncCmd(), newHistoryCmd(),
-		newProjectCmd(), newTaskCmd(), newConfigCmd(), newSettingsCmd(), annotate(newHostCmd(), annModule, modules.Host),
-		annotate(renamed(newKnowledgeCmd(), "note"), annModule, modules.Knowledge), annotate(newWipCmd(), annModule, modules.Host)} {
+		newProjectCmd(), newTaskCmd(), newConfigCmd(), newSettingsCmd()} {
 		c.Hidden = true
 		root.AddCommand(c)
 	}
 	// Old spellings: hidden, still working, each noting the new one.
-	knowledge := oldSpelling(newKnowledgeCmd(), "knowledge", "note")
-	knowledge.Aliases = []string{"kb"}
-	root.AddCommand(oldSpelling(newAgentsCmd(), "agents", "agent"), oldSpelling(newAccountsCmd(), "accounts", "account"), knowledge,
+	root.AddCommand(oldSpelling(newAgentsCmd(), "agents", "agent"), oldSpelling(newAccountsCmd(), "accounts", "account"),
 		oldSpelling(newAdoptCmd(), "adopt", "project import"), annotate(oldSpelling(newCaptureCmd(), "capture", "project import --print"), annNow+" --write", "project import --keep"),
 		silent(oldSpelling(newWsUpCmd(), "up", "sync")), oldSpelling(newWsPlanCmd(), "plan", "sync --plan"),
 		oldSpelling(newWsApplyCmd(false), "apply", "sync"), oldSpelling(newVersionCmd(), "version", "--version"),
-		silent(oldSpelling(newEventCmd(), "event", "system event")), oldSpelling(newNvimCmd(), "nvim", "system nvim"),
-		oldSpelling(newTmuxCmd(), "tmux", "system tmux"))
+		silent(oldSpelling(newEventCmd(), "event", "system event")), oldSpelling(newTmuxCmd(), "tmux", "system tmux"))
 	// cairn init: listed while this home is not set up (spec v3 §3.5).
 	setup := annotate(newSetupCmd(), annOrder, "6")
 	setup.GroupID = "daily"
@@ -169,8 +161,8 @@ func newVersionCmd() *cobra.Command {
 	}
 }
 
-// newSystemCmd is "cairn system": the plumbing (hooks, editor and tmux
-// integration, first set-up, completion), and in its help every other
+// newSystemCmd is "cairn system": the plumbing (hooks, tmux integration,
+// completion), and in its help every other
 // command the main help leaves out.
 func newSystemCmd(root *cobra.Command) *cobra.Command {
 	cmd := &cobra.Command{Use: "system", Short: "Plumbing and every command the main help leaves out"}
@@ -192,21 +184,12 @@ func newSystemCmd(root *cobra.Command) *cobra.Command {
 			return root.GenPowerShellCompletionWithDesc(out)
 		},
 	}
-	cmd.AddCommand(silent(newEventCmd()), newPokeCmd(), annotate(newNvimCmd(), annModule, modules.Nvim), newTmuxCmd(), newInitCmd(), newTrashCmd(), newDemoCmd(), completion)
-	// The lists leave out the commands of modules that are off; they are
-	// worked out when the help shows, never on an ordinary run.
+	cmd.AddCommand(silent(newEventCmd()), newPokeCmd(), newTmuxCmd(), newTrashCmd(), newDemoCmd(), completion)
+	// The list is worked out when the help shows, never on an ordinary run.
 	help := cmd.HelpFunc()
 	cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
 		if c == cmd {
-			mods := moduleSet()
-			skip := []string{"help", "completion", "system"}
-			for _, s := range append(root.Commands(), cmd.Commands()...) {
-				if m, ok := s.Annotations[annModule]; ok && !mods.On(m) {
-					skip = append(skip, s.Name())
-					s.Hidden = true
-				}
-			}
-			annotate(cmd, annFooter, "\nMore commands (each has --help):\n"+moreList(root, skip...))
+			annotate(cmd, annFooter, "\nMore commands (each has --help):\n"+moreList(root, "help", "completion", "system"))
 		}
 		help(c, args)
 	})

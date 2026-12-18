@@ -16,12 +16,3 @@ func styleFor(w io.Writer) (ui.Style, bool) {
 	}
 	return ui.Detect(f, os.Getenv)
 }
-
-// homeDir is the user's home directory, or "" when unknown.
-func homeDir() string {
-	h, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return h
-}

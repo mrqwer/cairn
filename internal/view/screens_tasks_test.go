@@ -94,7 +94,6 @@ func TestTaskActionsArgvAndModes(t *testing.T) {
 		{"agents.resume", "", "cairn agent open 01C1", view.ModeRun, view.ModeConfirm},
 		{"task.review", "", "cairn task review fix-login", view.ModeHandoff, view.ModeShow},
 		{"task.finish", "", "cairn task finish fix-login", view.ModeHandoff, view.ModeConfirm},
-		{"task.record", "", "cairn task record fix-login --edit", view.ModeHandoff, view.ModeShow},
 		{"agents.archive", "d", "cairn agent archive 01C1", view.ModeRun, view.ModeConfirm},
 	}
 	for _, w := range want {

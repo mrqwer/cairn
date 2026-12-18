@@ -26,7 +26,7 @@ export function filterKey(e) {
 // BUILTIN_JUMPS are the g keys that go to no screen of screens.js.
 export const BUILTIN_JUMPS = { g: () => move(-1e9), d: () => act('doctor', {}),
   i: () => { go('#/'); setTimeout(() => { const n = document.querySelector('.need[data-conv]'); if (n) n.focus(); else toast('info', 'nobody needs you'); }, 150); },
-  t: () => { location.href = '/tasks'; }, k: () => { location.href = '/knowledge'; }, s: () => { location.href = '/settings'; }, o: () => { location.href = '/host'; } };
+  t: () => { location.href = '/tasks'; }, s: () => { location.href = '/settings'; } };
 // jumps are the screens' g jumps (nav.js), checked against the built-in ones.
 export const jumps = () => navOf(SCREENS, S.data && S.data.modules, Object.keys(BUILTIN_JUMPS)).jumps;
 export function onKey(e) {

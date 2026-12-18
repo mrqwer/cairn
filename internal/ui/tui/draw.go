@@ -213,9 +213,6 @@ func (m *Model) drawStrip(b *term.Buffer) {
 		if p.s != nil && p.s.Header != nil {
 			l = append(l, seg{"  " + dot + clean(p.s.Header.Label), m.tone(p.s.Header.State.Tone)})
 		}
-		if p.s != nil && !p.staleAt.IsZero() && m.id() == view.ScreenKnowledge {
-			l = append(l, seg{"  " + view.StaleAsOf(p.staleAt), m.th.muted})
-		}
 		if p.asOf {
 			l = append(l, seg{"  " + view.AsOf(p.at), m.tone(view.ToneWarn)})
 		}
@@ -306,7 +303,7 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 		}
 		return
 	case m.prefix != 0:
-		put(b, 1, y, b.W-1, prefixHint(m.prefix, m.o.Modules), m.th.muted)
+		put(b, 1, y, b.W-1, prefixHint(m.prefix), m.th.muted)
 		return
 	case m.footer != "":
 		st := bold
@@ -358,8 +355,6 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 		}
 	}
 	switch {
-	case m.id() == view.ScreenKnowledge:
-		add("/", view.FooterSearch)
 	case home && !homeItems && m.pane().filter == "": // nothing to filter yet
 	default:
 		add("/", view.FooterFilter)
@@ -453,11 +448,8 @@ func (m *Model) drawList(b *term.Buffer, x0, x1, y0, y1 int) {
 			y++
 		}
 	}
-	switch {
-	case p.filter != "" && m.mode != modeFilter:
+	if p.filter != "" && m.mode != modeFilter {
 		head(line{{"/" + clean(p.filter), bold}})
-	case p.p.Query != "":
-		head(line{{"/" + clean(p.p.Query), bold}})
 	}
 	for _, pr := range m.screenProblems() {
 		for _, l := range m.problemLines(pr, x1-x) {

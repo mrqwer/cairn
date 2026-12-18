@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/confighub"
 	"github.com/mrqwer/cairn/v3/internal/ui"
 	"github.com/mrqwer/cairn/v3/internal/workspace"
 )
@@ -75,8 +74,6 @@ type NowInputs struct {
 	Agents    *AgentsStatus
 	Workspace *WorkspaceData
 	Tasks     *TasksData
-	Stale     *int
-	Hub       *HubState
 	Doctor    *DoctorVerdict
 	// Import is a background import's progress (nil: none running).
 	Import *ImportProgress
@@ -103,8 +100,7 @@ func VerdictTone(word string) Tone {
 }
 
 // NowLine is the Now line of in at now. The order is: waiting, working,
-// projects to apply, sessions lost, stale notes, config items needing
-// attention, the doctor verdict with its age. Empty parts are left out.
+// projects to apply, sessions lost, the doctor verdict with its age. Empty parts are left out.
 func NowLine(in NowInputs, now time.Time) Now {
 	var n Now
 	add := func(count int, one, many string, id ScreenID, tone Tone) {
@@ -128,12 +124,6 @@ func NowLine(in NowInputs, now time.Time) Now {
 		}
 		add(lost, "session lost", "sessions lost", ScreenTasks, ToneCrit)
 	}
-	if in.Stale != nil {
-		add(*in.Stale, "stale note", "stale notes", ScreenKnowledge, ToneWarn)
-	}
-	if h := in.Hub; h != nil {
-		add(hubAttention(*h), "config item needs attention", "config items need attention", ScreenConfig, ToneWarn)
-	}
 	if d := in.Doctor; d != nil {
 		n.Parts = append(n.Parts, NowPart{Text: "doctor: " + d.Word + " (" + Age(now.Sub(d.At)) + " ago)",
 			Screen: ScreenDoctor, Tone: VerdictTone(d.Word)})
@@ -147,21 +137,6 @@ func projectsToApply(w WorkspaceData) int {
 	for _, p := range w.WS.Projects {
 		if p.Status == workspace.StatusActive && changesOf(p.ID, w.Ops) > 0 {
 			n++
-		}
-	}
-	return n
-}
-
-// hubAttention counts the config items with a rendering that is neither in
-// sync, released nor unsupported by its tool.
-func hubAttention(h HubState) int {
-	n := 0
-	for _, it := range h.Report.Items {
-		for _, r := range it.Renderings {
-			if !HubSame(r.State) && r.State != confighub.StateUnsupported {
-				n++
-				break
-			}
 		}
 	}
 	return n

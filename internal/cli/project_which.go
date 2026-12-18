@@ -12,7 +12,6 @@ import (
 
 	"github.com/mrqwer/cairn/v3/internal/agents/task"
 	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/knowledge"
 	"github.com/mrqwer/cairn/v3/internal/ui"
 	"github.com/mrqwer/cairn/v3/internal/view"
 	"github.com/mrqwer/cairn/v3/internal/workspace"
@@ -78,8 +77,8 @@ func whichOf(path string) (whichJSON, error) {
 	for _, p := range ws.Projects {
 		active[p.ID] = p.Status == workspace.StatusActive
 	}
-	var ps []knowledge.Project
-	for _, p := range view.KnowledgeProjects(ws, wsRoot) {
+	var ps []view.DirProject
+	for _, p := range view.ProjectDirs(ws, wsRoot) {
 		if !active[p.ID] {
 			continue // spec §5.2: active projects only
 		}
@@ -92,7 +91,7 @@ func whichOf(path string) (whichJSON, error) {
 		}
 		ps = append(ps, p)
 	}
-	p, ok := knowledge.ProjectOfDir(ps, w.Path)
+	p, ok := view.ProjectOfDir(ps, w.Path)
 	if !ok {
 		return w, nil
 	}

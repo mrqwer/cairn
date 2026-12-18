@@ -89,7 +89,7 @@ func TestJSSwapKeepsFocusAndShowsNotFound(t *testing.T) {
 	}
 	// The fragment of an unknown id is such a 404.
 	l := start(t, Options{}, dataFake())
-	resp, body := l.get(t, "/knowledge/gone.md?frag=main")
+	resp, body := l.get(t, "/history/999999?frag=main")
 	if resp.StatusCode != http.StatusNotFound || !strings.Contains(body, `id="main"`) {
 		t.Fatalf("unknown id fragment: %d\n%s", resp.StatusCode, body)
 	}
@@ -113,9 +113,9 @@ func TestHelpListsWebKeysAndActionKeys(t *testing.T) {
 	if strings.Contains(help, "Tab") {
 		t.Errorf("help offers Tab, the browser's focus key:\n%s", help)
 	}
-	// The shared key map (view.KeyMap) keys a note's edit and archive.
-	_, body = l.get(t, "/knowledge/api%2Fpool.md")
-	for _, key := range []string{"e", "d"} {
+	// The shared key map (view.KeyMap) keys a conversation's archive.
+	_, body = l.get(t, "/tasks/01T1")
+	for _, key := range []string{"d"} {
 		if !strings.Contains(body, `<li data-action-key="`+key+`">`) {
 			t.Errorf("action %s has no key hook", key)
 		}
