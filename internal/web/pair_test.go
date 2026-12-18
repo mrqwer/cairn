@@ -149,3 +149,21 @@ func TestPairFailsClosedWhenCountCannotBeKept(t *testing.T) {
 		t.Errorf("right code after an unkept count: %d", resp.StatusCode)
 	}
 }
+
+// TestPairFileIgnoresRuntimeDir: the code is kept in the state dir, so a
+// CLI and a server whose runtime dirs differ (launchd gives its jobs
+// another $TMPDIR on macOS) still meet.
+func TestPairFileIgnoresRuntimeDir(t *testing.T) {
+	l := start(t, Options{}, nil)
+	cli := l.s.d.Dirs
+	cli.Runtime = t.TempDir()
+	if err := WritePair(cli, "123456", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(cli.State, "web", "pair.json"); PairFile(cli) != want {
+		t.Errorf("pair file %s, want %s", PairFile(cli), want)
+	}
+	if resp, body := postPair(t, l, "123456", nil); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+}

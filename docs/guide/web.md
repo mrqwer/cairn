@@ -214,8 +214,10 @@ answers and read marks included. Output passes the same redaction as the termina
 [UI guide](ui.md) for the rest.
 
 With `ui.web.origin` (one `https://` origin, set by `cairn web phone`) that origin is admitted for
-Host and Origin besides loopback, and the cookie is `Secure`; empty (the default) changes nothing.
-A phone signs in with `cairn web pair`'s code: 6 digits, one use, 5 minutes, 5 tries, `POST /pair`;
+Host and Origin besides loopback, and a login through it sets a `Secure` cookie (a loopback login
+keeps a plain one, so it still works in Safari); empty (the default) changes nothing.
+A phone signs in with `cairn web pair`'s code: 6 digits, one use, 5 minutes, 5 tries, `POST /pair`
+(the code's hash waits in `~/.local/state/cairn/web/pair.json`, mode 0600, beside the kept token);
 a code whose try count cannot be saved fails closed. Sending a prompt (`POST /ui/send`, at most
 32 KiB; the whole form is capped at 64 KiB and the browser percent-encodes each non-ASCII byte as
 three, so a prompt in Cyrillic or another non-ASCII script fits about 21 KiB, some 10 000

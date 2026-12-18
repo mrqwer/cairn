@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 const tsOrigin = "https://box.tail1.ts.net"
@@ -50,7 +51,13 @@ func TestOriginCookieSecure(t *testing.T) {
 		origin string
 		host   string
 		secure bool
-	}{{tsOrigin, "box.tail1.ts.net", true}, {"", "", false}} {
+	}{
+		{tsOrigin, "box.tail1.ts.net", true},
+		// A loopback login on a server with an origin is plain http: a
+		// Secure cookie would be dropped (Safari) and the login lost.
+		{tsOrigin, "", false},
+		{"", "", false},
+	} {
 		l := start(t, Options{Origin: c.origin}, nil)
 		resp, _ := l.do(t, http.MethodGet, "/?t="+l.s.token, c.host, nil, nil)
 		cs := resp.Cookies()
@@ -60,5 +67,22 @@ func TestOriginCookieSecure(t *testing.T) {
 		if !cs[0].HttpOnly || cs[0].SameSite != http.SameSiteStrictMode || cs[0].Secure != c.secure {
 			t.Errorf("origin %q: %+v", c.origin, cs[0])
 		}
+	}
+}
+
+// TestPairCookieSecureOnlyThroughOrigin: a pairing code spent on
+// loopback gets a plain cookie, through the origin a Secure one.
+func TestPairCookieSecureOnlyThroughOrigin(t *testing.T) {
+	l := start(t, Options{Origin: tsOrigin}, nil)
+	_ = WritePair(l.s.d.Dirs, "123456", time.Now())
+	resp, _ := postPair(t, l, "123456", nil)
+	if cs := resp.Cookies(); len(cs) != 1 || cs[0].Secure {
+		t.Errorf("loopback pair: %d %v", resp.StatusCode, cs)
+	}
+	_ = WritePair(l.s.d.Dirs, "654321", time.Now())
+	resp, _ = l.do(t, http.MethodPost, "/pair", "box.tail1.ts.net", map[string]string{"Origin": tsOrigin, "Sec-Fetch-Site": "same-origin",
+		"Content-Type": "application/x-www-form-urlencoded"}, strings.NewReader(url.Values{"code": {"654321"}}.Encode()))
+	if cs := resp.Cookies(); len(cs) != 1 || !cs[0].Secure {
+		t.Errorf("origin pair: %d %v", resp.StatusCode, cs)
 	}
 }

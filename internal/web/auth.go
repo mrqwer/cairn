@@ -99,7 +99,7 @@ func (s *Server) checkToken(next http.Handler) http.Handler {
 				unauthorized(w)
 				return
 			}
-			s.setCookie(w)
+			s.setCookie(w, r)
 			w.Header().Set("Location", "/")
 			w.WriteHeader(http.StatusSeeOther)
 			return
@@ -114,7 +114,7 @@ func (s *Server) checkToken(next http.Handler) http.Handler {
 			if enc := q.Encode(); enc != "" {
 				loc += "?" + enc
 			}
-			s.setCookie(w)
+			s.setCookie(w, r)
 			w.Header().Set("Location", loc)
 			w.WriteHeader(http.StatusSeeOther)
 			return
@@ -128,10 +128,21 @@ func (s *Server) checkToken(next http.Handler) http.Handler {
 }
 
 // setCookie sets the session cookie: the token, HttpOnly, SameSite=Strict,
-// and Secure when ui.web.origin is set (the browser reaches it over https).
-func (s *Server) setCookie(w http.ResponseWriter) {
+// and Secure when r came through ui.web.origin (the browser is on https);
+// a loopback login stays plain http, where a Secure cookie would be
+// dropped.
+func (s *Server) setCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: s.token, Path: "/", HttpOnly: true,
-		Secure: s.o.Origin != "", SameSite: http.SameSiteStrictMode})
+		Secure: s.viaOrigin(r), SameSite: http.SameSiteStrictMode})
+}
+
+// viaOrigin reports whether r's Host is ui.web.origin's host.
+func (s *Server) viaOrigin(r *http.Request) bool {
+	if s.o.Origin == "" {
+		return false
+	}
+	u, err := url.Parse(s.o.Origin)
+	return err == nil && r.Host == u.Host
 }
 
 // originOK reports whether r carries exactly one Origin header that is
@@ -142,11 +153,9 @@ func (s *Server) originOK(r *http.Request) bool {
 	if len(o) != 1 {
 		return false
 	}
-	if s.o.Origin != "" {
-		if u, err := url.Parse(s.o.Origin); err == nil && r.Host == u.Host {
-			// Reached through the https origin: only that origin writes.
-			return o[0] == s.o.Origin
-		}
+	if s.viaOrigin(r) {
+		// Reached through the https origin: only that origin writes.
+		return o[0] == s.o.Origin
 	}
 	return o[0] == "http://"+r.Host
 }

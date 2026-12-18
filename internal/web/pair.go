@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mrqwer/cairn/v3/internal/fsx"
@@ -29,15 +30,17 @@ const (
 	maxPairBody = 1 << 10
 )
 
-// pairFile is the content of <runtime>/web/pair.json.
+// pairFile is the content of <state>/web/pair.json.
 type pairFile struct {
 	SHA256  string    `json:"sha256"`
 	Expires time.Time `json:"expires"`
 	Tries   int       `json:"tries"`
 }
 
-// PairFile is <Runtime>/web/pair.json.
-func PairFile(d xdg.Dirs) string { return filepath.Join(d.Runtime, "web", "pair.json") }
+// PairFile is <State>/web/pair.json, beside the kept token: not in the
+// runtime dir, which on macOS follows $TMPDIR and differs between a
+// terminal and a launchd job, so the CLI and the service would not meet.
+func PairFile(d xdg.Dirs) string { return filepath.Join(d.State, "web", "pair.json") }
 
 func pairHash(code string) string {
 	h := sha256.Sum256([]byte(code))
@@ -60,8 +63,10 @@ func WritePair(d xdg.Dirs, code string, now time.Time) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if err := os.Chmod(d.Runtime, 0o700); err != nil {
+	if fi, err := os.Lstat(dir); err != nil {
 		return err
+	} else if st, ok := fi.Sys().(*syscall.Stat_t); !fi.IsDir() || !ok || int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("cairn web will not keep a pairing code in %s: it must be a directory of yours, not a link", dir)
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return err
@@ -146,7 +151,7 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w)
 		return
 	}
-	s.setCookie(w)
+	s.setCookie(w, r)
 	w.Header().Set("Location", "/")
 	w.WriteHeader(http.StatusSeeOther)
 }

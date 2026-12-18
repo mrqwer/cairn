@@ -191,13 +191,15 @@ public address (unsafe, and not reachable from outside the office network). The 
 5. **Origin:** `ui.web.origin` is one `https://` origin. Its host joins `checkHost`'s set and its
    origin the write check. Requests through Serve come from loopback and are writable by design:
    Serve is reachable only from the tailnet. `X-Forwarded-*` and Tailscale identity headers are
-   ignored (the cookie is the authority). Under an https origin the cookie gets `Secure`;
+   ignored (the cookie is the authority). A login whose Host is the https origin gets `Secure` (a
+   loopback login on the same server does not: Safari drops Secure cookies over http);
    `SameSite=Strict` and `HttpOnly` stay.
 6. **Pairing:** 6 digits, one live code at a time, 5 wrong tries in total void it (global, since
    behind Serve every request is loopback), 5 minutes. Reaching the page already needs tailnet
    membership, so a guess chance of 5 in 10^6 on top of that is accepted. A right code sets the
    same cookie the token sets. `cairn web pair` needs the running server: it writes the code's
-   SHA-256 and expiry to a 0600 file in the runtime dir; the server reads and deletes it on use.
+   SHA-256 and expiry to a 0600 file, `<state>/web/pair.json` (not the runtime dir: on macOS it
+   follows $TMPDIR, which differs for a launchd job); the server reads and deletes it on use.
 7. **Changes scope:** the project root, its extra directories (`project dir`) when they are git
    work trees, and `git worktree list` of the root. Diff against HEAD (staged and unstaged) plus
    untracked files. Git runs hardened: `GIT_OPTIONAL_LOCKS=0`, `--no-ext-diff`, `--no-textconv`,
