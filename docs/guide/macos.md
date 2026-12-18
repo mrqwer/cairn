@@ -43,33 +43,20 @@ Optional: `brew install terminal-notifier` (nicer desktop notifications; without
 
 ## 2. Install cairn
 
-The phone features are on `main` and come with the first release **after v3.0.0**. Until that
-release exists, install from source; after it, use Homebrew.
-
-**Now (before the next release): from source, with Go.** `go.mod` asks for Go 1.25 or newer.
+The phone features need **v3.1.0 or newer**. Homebrew (it also installs the shell completions):
 
 ```
-brew install go
-go install github.com/mrqwer/cairn/v3/cmd/cairn@main
-echo 'export PATH="$HOME/go/bin:$PATH"' >> ~/.zshrc && exec zsh   # once, if ~/go/bin is not on PATH
-cairn --version             # a go install names its commit
-cairn web phone --help      # exists: you have the phone features
+brew install mrqwer/tap/cairn      # already installed: brew update && brew upgrade cairn
+cairn --version                    # cairn 3.1.0 or newer
+cairn web phone --help             # exists: you have the phone features
 ```
 
-**After the next release: Homebrew** (it also installs the shell completions).
+Other ways: the install script (`curl -fsSL https://raw.githubusercontent.com/mrqwer/cairn/main/install.sh | sh`,
+into `~/.local/bin`, sha256-checked) or `go install github.com/mrqwer/cairn/v3/cmd/cairn@latest`
+(Go 1.25+). See [install.md](install.md).
 
-```
-brew install mrqwer/tap/cairn
-cairn --version
-cairn web phone --help      # "unknown command" means the release is still v3.0.0
-```
-
-The install script works on macOS too (`curl -fsSL https://raw.githubusercontent.com/mrqwer/cairn/main/install.sh | sh`,
-into `~/.local/bin`), but it installs the latest *release*, so it has the phone features only from the
-next one. See [install.md](install.md).
-
-Switching from the `go install` binary to Homebrew later: `rm ~/go/bin/cairn`, then run
-`cairn web service install` again (step 6), because the launch agent holds the binary's path.
+If you change the install method later, run `cairn web service install` again (step 6): the launch
+agent holds the binary's path.
 
 ## 3. First run
 
