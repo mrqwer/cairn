@@ -12,6 +12,7 @@ not. Your conversations, accounts, projects, tasks and settings carry over as th
 | Knowledge notes (Markdown notes anchored to code) | `cairn note confirm`, `cairn note mcp`, `cairn task record` | the project board: `cairn todo` and `cairn note` ([board.md](board.md)) |
 | Neovim plugin and the `nvim/` runtime | `cairn system nvim`, the Lua plugin | `cairn ui` in a tmux popup |
 | Module switches | `[modules]` in cairn.toml | nothing: what is left is always on |
+| A separate note file per project (the `note` project key, a notes-vault registry, today's MUST count in the strip) | `N` / `cairn open <p> --note` opened that file | the project's board notes: `cairn note <p>`; `N` and `--note` now open those |
 
 ## Old configs keep loading
 
@@ -20,6 +21,9 @@ loads: those sections are ignored, and `cairn doctor` shows one "Removed setting
 so you can delete them when convenient. Nothing in your own files is deleted by the upgrade; files
 the removed modules kept (their state and data directories) stay where they were, and the same
 doctor note names them.
+
+A project file that still sets `note = "…"` loads too: the key is ignored and `cairn doctor
+workspace` shows one "Removed project keys" note naming the projects.
 
 ## If you used `cairn host apply`
 

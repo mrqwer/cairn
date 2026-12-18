@@ -333,10 +333,10 @@ url = "sftp:backup@server:/srv/restic/laptop"
 name = "usb-disk"
 kind = "mirror"
 url = "path:/run/media/$USER/backup/laptop"
-roots = ["~/projects", "~/DevLog"]
+roots = ["~/projects", "~/notes"]
 
 [wip]
-roots = ["~/projects", "~/DevLog"]
+roots = ["~/projects", "~/notes"]
 interval = "5min"
 ```
 

@@ -66,8 +66,8 @@ strip says "reconnecting…" and the page tries again after 1, 2, 4 … 30 secon
 ## Keys (the terminal UI's)
 
 `j k` move, `Enter` go there (open the project, resume the conversation), `/` filter as you type,
-`l h` expand / collapse, `n u|c|i` new claude / codex / agy conversation, `N` the project's DevLog
-note, `r` rename, `a` continue on another account, `d` archive, `m` move to a project, `* o` mark
+`l h` expand / collapse, `n u|c|i` new claude / codex / agy conversation, `N` the project's notes
+(`cairn note`), `r` rename, `a` continue on another account, `d` archive, `m` move to a project, `* o` mark
 important / open, `u` unarchive, `Space` select (conversations), `x` clear, `:` or `Ctrl-P` the
 palette (every action with its command), `?` the keys, `g a|h|d|u|c` conversations / history /
 doctor / accounts / harness, `g i` Needs you, `L` the Commands panel, `Ctrl-/` the preview, `e` edit the project's config.
@@ -83,7 +83,7 @@ destructive ones in red, with the items named):
 | Where | Buttons, most used first | Runs |
 |---|---|---|
 | a conversation's ⋯ (chat header, phone sheet) | Open in its window · Rename · Restart · Archive · Delete; **More**: another account, mark important / open, move, delete with transcript | `cairn agent open`, `agent name`, `agent restart`, `agent archive`, `agent rm`, `agent switch`, `agent mark`, `agent move`, `agent rm --purge --yes` |
-| a project's header | Open · new claude / codex / agy · New window · Stop session · Note · Plan · Apply (only with changes) | `cairn open`, `agent new`, `project window add`, `project stop --yes` (preview: `--plan`), … |
+| a project's header | Open · new claude / codex / agy · New window · Stop session · Plan · Apply (only with changes) | `cairn open`, `agent new`, `project window add`, `project stop --yes` (preview: `--plan`), … |
 | the palette (`:`, More on a phone), on a project or a window row | rename window, close window, rename project, archive project | `project window rename`, `project window rm`, `project rename`, `project archive` |
 
 Restart stops the tool in its pane and resumes the same conversation there (a conversation that
@@ -101,7 +101,7 @@ command; clean shows its proposal (`cairn agent clean` without `--yes`) before i
 anything. Commands that need a terminal reach your tmux instead, since the service has none:
 
 - open a project or resume a conversation switches the tmux client you used last to it;
-- `N` (`cairn open <project> --note`) opens the note in a new window of that client;
+- `N` (`cairn note <project>`) opens the project's notes in a new window of that client;
 - `e` (`cairn project edit <project>`) opens the project's config in `$EDITOR` in a new window
   `edit <project>` of that client;
 - an account login opens in a new window `login <name>` of that client.
