@@ -188,8 +188,7 @@ CLAUDE.md / AGENTS.md from `~` to the project root with its lines and ≈ tokens
 flagged, and CLAUDE.md and AGENTS.md of one directory flagged when they differ in over 30% of lines.
 
 In the header, the state of cairn's hooks per tool and account (`cairn agent hooks status --json`;
-the detail in the tooltip), and **Config hub**, the classic hub page (also `config hub` in the
-palette).
+the detail in the tooltip).
 **Install hooks** (`I`) asks for the tool and account, shows the diff
 (`cairn agent hooks install --tool <t> [--account <a>] --plan`), and writes only after you confirm
 (`… --yes`); `cairn undo` reverts it. `Enter` on a row copies the command that opens its file

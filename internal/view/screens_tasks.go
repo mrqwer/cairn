@@ -116,10 +116,6 @@ func finishAction(slug string) Action {
 		Preview: argThen([]string{"task", "finish"}, slug, "--dry-run", "--json"), NotUndoable: true, Yes: true}
 }
 
-func recordAction(slug string) Action {
-	return Action{ID: "task.record", Label: "Write record", Key: "", Argv: argThen([]string{"task", "record"}, slug, "--edit"), Mode: ModeHandoff, Web: ModeShow}
-}
-
 func archiveAction(convID string) Action {
 	return Action{ID: "agents.archive", Label: "Archive conversation", Key: "d", Argv: withArg([]string{"agent", "archive"}, convID), Mode: ModeRun, Web: ModeConfirm}
 }
@@ -167,7 +163,7 @@ func taskActions(d TasksData, t task.Task, st State, cs []conv.Conversation) []A
 	if live {
 		out = append(out, reviewAction(t.Slug), finishAction(t.Slug))
 	}
-	return append(out, recordAction(t.Slug))
+	return out
 }
 
 // checkout is "path (branch)" of t's checkout.

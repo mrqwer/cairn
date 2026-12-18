@@ -30,7 +30,7 @@ var KeyMap = []KeyHelp{
 	{"u", "triage: unarchive"},
 	{"e", "edit the project config"},
 	{": Ctrl-P", "command palette: every action and its command"},
-	{"g d h t k c s o w", "jump: doctor history tasks knowledge config settings host workspaces"},
+	{"g d h t s w", "jump: doctor history tasks settings workspaces"},
 	{"g a", "jump: triage (every conversation)"},
 	{"g i", "jump: Needs you on home"},
 	{"Tab Shift-Tab", "next / previous tab of a screen"},
@@ -48,8 +48,8 @@ const MapKeys = "jkgGlhnNradeLJKq?:/mou*xy!R"
 // ActionKeys are, per key, the actions that may carry it: the verb the
 // key means on every view.
 var ActionKeys = map[string][]string{
-	"e": {"ws.edit", "knowledge.edit"},
-	"d": {ActionArchive, "knowledge.archive"},
+	"e": {"ws.edit"},
+	"d": {ActionArchive},
 	"a": {ActionSwitch},
 	"r": {ActionRename},
 	"m": {ActionMove},
@@ -96,9 +96,8 @@ var Jumps = []struct {
 	Key    rune
 	Screen ScreenID
 }{
-	{'d', ScreenDoctor}, {'h', ScreenHistory}, {'t', ScreenTasks}, {'k', ScreenKnowledge},
-	{'c', ScreenConfig}, {'s', ScreenSettings}, {'o', ScreenHost}, {'w', ScreenWorkspaces},
-	{'a', ScreenTriage},
+	{'d', ScreenDoctor}, {'h', ScreenHistory}, {'t', ScreenTasks}, {'s', ScreenSettings},
+	{'w', ScreenWorkspaces}, {'a', ScreenTriage},
 }
 
 // JumpTo is the screen g key opens.
@@ -270,19 +269,14 @@ func PaletteLabel(a Action, object string) string {
 type PaletteAction struct {
 	Action
 	Object string
-	Module string
 }
 
 // GlobalActions are the palette's actions that need no selection: add a
-// project, bring every project up, start a task, apply the agent config
-// and the host settings, adopt agent config made by hand.
+// project, bring every project up, start a task.
 func GlobalActions() []PaletteAction {
 	return []PaletteAction{
-		{AddProjectAction(), "", ""},
-		{upAction(), "", ""},
-		{newTaskAction(), "", ""},
-		{configApplyAction(""), "agent config", "hub"},
-		{configAdoptAction(), "agent config", "hub"},
-		{hostApplyAction(), "host settings", "host"},
+		{AddProjectAction(), ""},
+		{upAction(), ""},
+		{newTaskAction(), ""},
 	}
 }

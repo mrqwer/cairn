@@ -11,23 +11,17 @@ import (
 
 // Config is the fully merged configuration.
 type Config struct {
-	Profile   string    `toml:"profile"`
-	Tmux      Tmux      `toml:"tmux"`
-	Host      Host      `toml:"host"`
-	Tasks     Tasks     `toml:"tasks"`
-	Agents    Agents    `toml:"agents"`
-	Knowledge Knowledge `toml:"knowledge"`
-	Confighub Confighub `toml:"confighub"`
-	UI        UI        `toml:"ui"`
-	Sync      Sync      `toml:"sync"`
-	Notify    Push      `toml:"notify"`
-	// Modules turns an optional module on (true) or off (false); an unset
-	// one is on only when its own state exists (internal/modules).
-	Modules map[string]bool `toml:"modules"`
+	Profile string `toml:"profile"`
+	Tmux    Tmux   `toml:"tmux"`
+	Tasks   Tasks  `toml:"tasks"`
+	Agents  Agents `toml:"agents"`
+	UI      UI     `toml:"ui"`
+	Sync    Sync   `toml:"sync"`
+	Notify  Push   `toml:"notify"`
+	// Removed lists the keys of modules removed in v4 that a config file
+	// still sets: they are ignored, and cairn doctor names them.
+	Removed []string `toml:"-"`
 }
-
-// ModuleNames are the optional modules ([modules] keys).
-var ModuleNames = []string{"host", "notes", "hub", "knowledge", "servers", "nvim"}
 
 // Tmux picks the tmux server of commands run outside tmux (spec v3 §9.2,
 // set by cairn init). Inside tmux cairn uses the server it runs in.
@@ -68,30 +62,6 @@ type UIWeb struct {
 	Origin string `toml:"origin"`
 }
 
-// Confighub configures the config hub (cairn config).
-type Confighub struct {
-	// Tools limits which tools receive hub items; empty means every tool
-	// whose binary or config directory is found.
-	Tools []string `toml:"tools"`
-	// FollowRoots are directories (absolute or "~/") outside which a
-	// symlinked target file is never written through.
-	FollowRoots []string `toml:"follow_roots"`
-}
-
-// Knowledge configures where finish records are written for the
-// knowledge module.
-type Knowledge struct {
-	// Root is the directory of notes; empty is <Data>/knowledge (or the
-	// old <State>/records while that is all there is); "~/" is the home
-	// directory.
-	Root string `toml:"root"`
-	// Ignore are gitignore-style globs relative to the root that the walk
-	// skips.
-	Ignore []string `toml:"ignore"`
-	// StaleLines is the line distance after which an anchor counts as moved.
-	StaleLines int `toml:"stale_lines"`
-}
-
 // Tasks configures cairn task new, review and finish.
 type Tasks struct {
 	// DefaultIsolation is here, worktree or ask (asked on a terminal).
@@ -109,9 +79,6 @@ type Tasks struct {
 	PRTool string `toml:"pr_tool"`
 	// PRRemote is the remote finish --pr pushes to.
 	PRRemote string `toml:"pr_remote"`
-	// GateBanned adds filler phrases to those the finish record gate
-	// rejects (case-insensitive).
-	GateBanned []string `toml:"gate_banned"`
 }
 
 // Agents configures agent conversations.
@@ -156,176 +123,6 @@ type Push struct {
 	// Context sends one notification when a conversation's context use
 	// crosses 90 % (spec v3 §8.4), through the same channels.
 	Context bool `toml:"context"`
-}
-
-// Host holds settings for the host module.
-type Host struct {
-	Sleep  Sleep  `toml:"sleep"`
-	GPU    GPU    `toml:"gpu"`
-	Disk   Disk   `toml:"disk"`
-	Backup Backup `toml:"backup"`
-	WIP    WIP    `toml:"wip"`
-}
-
-// Disk configures disk hygiene: limits, cleanups and the space watch.
-type Disk struct {
-	Watch        DiskWatch    `toml:"watch"`
-	Journal      Journal      `toml:"journal"`
-	Coredump     Coredump     `toml:"coredump"`
-	PackageCache PackageCache `toml:"package_cache"`
-	Containers   Containers   `toml:"containers"`
-	Caches       []Cache      `toml:"cache"`
-	Tmp          []TmpDir     `toml:"tmp"`
-	Trash        Trash        `toml:"trash"`
-}
-
-// DiskWatch configures the free-space watch.
-type DiskWatch struct {
-	Warn     Percent  `toml:"warn"`
-	Critical Percent  `toml:"critical"`
-	Interval Duration `toml:"interval"`
-	Roots    []string `toml:"roots"`
-}
-
-// Journal caps the systemd journal.
-type Journal struct {
-	SystemMaxUse   Size `toml:"system_max_use"`
-	SystemKeepFree Size `toml:"system_keep_free"`
-}
-
-// Coredump caps systemd-coredump storage.
-type Coredump struct {
-	MaxUse Size `toml:"max_use"`
-}
-
-// PackageCache configures package cache trimming (pacman in v1).
-type PackageCache struct {
-	Manage bool `toml:"manage"`
-	Keep   int  `toml:"keep"`
-}
-
-// Containers configures container build cache and image pruning. Volumes are
-// never pruned.
-type Containers struct {
-	Manage            bool     `toml:"manage"`
-	BuildCacheAge     Duration `toml:"build_cache_age"`
-	PruneDangling     bool     `toml:"prune_dangling"`
-	PruneUnusedImages bool     `toml:"prune_unused_images"`
-	UnusedImageAge    Duration `toml:"unused_image_age"`
-}
-
-// Cache is a user cache directory trimmed to Max, oldest first.
-type Cache struct {
-	Name string `toml:"name"`
-	Path string `toml:"path"`
-	Max  Size   `toml:"max"`
-}
-
-// TmpDir is a directory whose entries older than Age are removed.
-type TmpDir struct {
-	Path string   `toml:"path"`
-	Age  Duration `toml:"age"`
-}
-
-// Trash configures emptying the user trash (opt-in).
-type Trash struct {
-	Empty bool     `toml:"empty"`
-	Age   Duration `toml:"age"`
-}
-
-// Backup configures backup targets and what they save.
-type Backup struct {
-	Roots      []string       `toml:"roots"`
-	Excludes   []string       `toml:"excludes"`
-	GitIgnore  bool           `toml:"git_ignore"`
-	LargeFile  Size           `toml:"large_file"`
-	MinBattery int            `toml:"min_battery"`
-	Keep       Keep           `toml:"keep"`
-	Targets    []BackupTarget `toml:"target"`
-}
-
-// Keep is the snapshot retention of restic targets.
-type Keep struct {
-	Hourly  int `toml:"hourly"`
-	Daily   int `toml:"daily"`
-	Weekly  int `toml:"weekly"`
-	Monthly int `toml:"monthly"`
-}
-
-// BackupTarget is one destination. Zero fields are filled by Normalized.
-type BackupTarget struct {
-	Name      string   `toml:"name"`
-	Kind      string   `toml:"kind"`
-	URL       string   `toml:"url"`
-	Roots     []string `toml:"roots"`
-	Interval  Duration `toml:"interval"`
-	MaxAge    Duration `toml:"max_age"`
-	Headless  bool     `toml:"headless"`
-	Delete    bool     `toml:"delete"`
-	GitIgnore *bool    `toml:"git_ignore"`
-}
-
-// Normalized returns t with the defaults for unset fields: kind snapshot,
-// interval 1h, max_age 72h, roots and git_ignore from b. The result shares
-// no mutable state with t.
-func (t BackupTarget) Normalized(b Backup) BackupTarget {
-	if t.Kind == "" {
-		t.Kind = "snapshot"
-	}
-	if t.Interval.Duration == 0 {
-		t.Interval = Duration{time.Hour}
-	}
-	if t.MaxAge.Duration == 0 {
-		t.MaxAge = Duration{72 * time.Hour}
-	}
-	if len(t.Roots) == 0 {
-		t.Roots = append([]string(nil), b.Roots...)
-	} else {
-		t.Roots = append([]string(nil), t.Roots...)
-	}
-	g := b.GitIgnore
-	if t.GitIgnore != nil {
-		g = *t.GitIgnore
-	}
-	t.GitIgnore = &g
-	return t
-}
-
-// WIP configures work-in-progress snapshots of repositories under Roots.
-type WIP struct {
-	Enable      bool     `toml:"enable"`
-	Roots       []string `toml:"roots"`
-	Interval    Duration `toml:"interval"`
-	MaxFileSize Size     `toml:"max_file_size"`
-	Expire      Duration `toml:"expire"`
-	SizeCap     Size     `toml:"size_cap"`
-	MaxRepos    int      `toml:"max_repos"`
-}
-
-// Sleep configures suspend and hibernate behaviour.
-type Sleep struct {
-	Lid             string   `toml:"lid"`
-	LidAC           string   `toml:"lid_ac"`
-	CriticalBattery string   `toml:"critical_battery"`
-	IdleBattery     string   `toml:"idle_battery"`
-	HibernateAfter  Duration `toml:"hibernate_after"`
-	HibernationSwap Swap     `toml:"hibernation_swap"`
-}
-
-// Swap locates the hibernation swap file.
-type Swap struct {
-	Path string `toml:"path"`
-}
-
-// GPU groups GPU vendor settings.
-type GPU struct {
-	Nvidia Nvidia `toml:"nvidia"`
-}
-
-// Nvidia configures NVIDIA suspend handling.
-type Nvidia struct {
-	Manage            bool   `toml:"manage"`
-	TemporaryFilePath string `toml:"temporary_file_path"`
 }
 
 // Duration is a time span written in config as a string such as "15min",

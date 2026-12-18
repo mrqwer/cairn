@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -515,10 +514,6 @@ func TestFinishResumesAfterInterruptedMerge(t *testing.T) {
 		!strings.Contains(string(ev.Files[0].After), "status = 'done'") {
 		t.Fatalf("%v %+v", err, ev)
 	}
-	out = mustRun(t, "Goal: a.\nChanged: a.txt, internal/x.go.\nVerify: go test ./...\n", "task", "record", "fix-login", "--text-file", "-")
-	if !strings.Contains(out, "(finish commit)") || !strings.Contains(out, "record saved") {
-		t.Fatalf("%s", out)
-	}
 }
 
 func TestFinishWithBranchDeletedByHandNeedsAbandon(t *testing.T) {
@@ -654,16 +649,6 @@ func TestPRToolTimeout(t *testing.T) {
 	}
 	if taskStatus(t) != task.StatusOpen {
 		t.Fatalf("status %s", taskStatus(t))
-	}
-}
-
-func TestFinishCommitNoteIsSafeAndAccurate(t *testing.T) {
-	n := finishCommitNote(errors.New("git rev-parse: bad \x1b[31mref\x1b]0;x\x07\nnext"))
-	if strings.ContainsAny(n, "\x1b\x07\n") {
-		t.Fatalf("unescaped: %q", n)
-	}
-	if !strings.Contains(n, "branch tip while the branch exists, else the base HEAD") {
-		t.Fatalf("%q", n)
 	}
 }
 

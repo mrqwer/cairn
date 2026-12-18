@@ -102,17 +102,6 @@ func (p Plan) Pending() []Action {
 	return out
 }
 
-// ModifiedPaths lists the targets changed by the user since cairn wrote them.
-func (p Plan) ModifiedPaths() []string {
-	var out []string
-	for _, a := range p.Actions {
-		if a.State == ModifiedByUser {
-			out = append(out, a.target())
-		}
-	}
-	return out
-}
-
 // Target is the inventory key of the object an action manages.
 func (a Action) Target() string { return a.target() }
 

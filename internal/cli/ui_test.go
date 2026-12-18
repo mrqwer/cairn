@@ -99,7 +99,7 @@ func TestUIScreenFlagValidated(t *testing.T) {
 	if err == nil {
 		t.Fatal("unknown screen accepted")
 	}
-	for _, name := range []string{"workspaces", "tasks", "knowledge", "config", "host", "history", "doctor", "settings"} {
+	for _, name := range []string{"workspaces", "tasks", "history", "doctor", "settings"} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error does not list %s: %v", name, err)
 		}
@@ -107,10 +107,10 @@ func TestUIScreenFlagValidated(t *testing.T) {
 	if len(*runs) != 0 {
 		t.Fatal("TUI ran with a bad screen")
 	}
-	if _, _, err := runSplit(t, "ui", "--screen", "Knowledge"); err != nil {
+	if _, _, err := runSplit(t, "ui", "--screen", "History"); err != nil {
 		t.Fatal(err)
 	}
-	if got := (*runs)[0].Start; got != view.ScreenKnowledge {
+	if got := (*runs)[0].Start; got != view.ScreenHistory {
 		t.Fatalf("start %q", got)
 	}
 }

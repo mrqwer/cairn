@@ -3,7 +3,6 @@ package tui
 import (
 	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/modules"
 	"github.com/mrqwer/cairn/v3/internal/ui"
 	"github.com/mrqwer/cairn/v3/internal/ui/term"
 	"github.com/mrqwer/cairn/v3/internal/view"
@@ -56,16 +55,14 @@ func (m *Model) openPalette() {
 				addAct(view.NewConvAction(hp.ID, t), hp.ID, "n "+string(nt.Key))
 			}
 		}
-		if hp.Note != nil && m.o.Modules.On(modules.Notes) {
+		if hp.Note != nil && m.notesOn() {
 			path := hp.Note.Path
 			es = append(es, palEntry{label: "open note · " + hp.Note.Name, key: "N", right: "$EDITOR " + path,
 				do: func() Effect { return m.openNote() }})
 		}
 	}
 	for _, g := range view.GlobalActions() {
-		if g.Module == "" || m.o.Modules.On(g.Module) {
-			addAct(g.Action, g.Object, "")
-		}
+		addAct(g.Action, g.Object, "")
 	}
 	if m.id() != view.ScreenHome {
 		es = append(es, palEntry{label: "go home", key: "q", do: func() Effect { return m.enter(view.ScreenHome) }})
@@ -75,9 +72,6 @@ func (m *Model) openPalette() {
 			do: func() Effect { return m.enter(view.ScreenTriage) }})
 	}
 	for _, id := range view.Screens {
-		if mod := id.Module(); mod != "" && !m.o.Modules.On(mod) {
-			continue
-		}
 		to := id
 		es = append(es, palEntry{label: "show " + strings.ToLower(id.Title()), key: view.JumpKey(id), right: view.RefreshCommand(id, ""),
 			do: func() Effect { return m.enter(to) }})

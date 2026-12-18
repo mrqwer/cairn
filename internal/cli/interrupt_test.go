@@ -102,10 +102,10 @@ func TestAskAnswers(t *testing.T) {
 func TestInterruptMessageOnlyForApplyingCommands(t *testing.T) {
 	root := NewRootCmd()
 	cases := map[string]bool{
-		"up": true, "apply": true, "adopt": true, "undo": true, "host apply": true, "history restore": true,
+		"up": true, "apply": true, "adopt": true, "undo": true, "history restore": true,
 		"capture": false, // without --write
 		"plan":    false, "status": false, "doctor": false, "project ls": false, "config validate": false,
-		"history": false, "history show": false, "host plan": false,
+		"history": false, "history show": false,
 		"agents new": true, "agents resume": true, "agents archive": true, "agents rm": true,
 		"agents ls": false, "agents pane": false,
 	}

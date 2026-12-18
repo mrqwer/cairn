@@ -2,7 +2,6 @@ package view
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/mrqwer/cairn/v3/internal/ui"
@@ -37,25 +36,7 @@ const (
 	ChangedFilesTitle  = "Changed files"
 	NoChangedFiles     = "No changed files."
 
-	KnowledgeSubtitle = "Plain Markdown notes written when work finishes. Each note points at the code it describes and is flagged when that code changes."
-	NothingMatches    = "Nothing matches."
-	StaleMark         = "check"
-	AnchoredTitle     = "Anchored to"
-	NoteTitle         = "Note"
-
-	ConfigSubtitle = "Agent settings written once in the hub and rendered into each AI tool's own files. Approvals happen in a terminal."
-	ConfigEmpty    = "No config items. Add one to the hub, or import what your tools have: cairn config adopt"
-	DiffTitle      = "Diff"
-
-	HostSubtitle       = "Optional. Makes a Linux laptop survive closing the lid and an empty battery: suspend first, hibernate later, refuse when hibernation cannot work."
-	SleepPolicyTitle   = "Sleep policy"
-	HostFilesTitle     = "Files cairn would write"
-	HostFilesNote      = "needs root, run in a terminal"
-	HostNoFiles        = "Nothing to write. The files are in place."
-	HostFilesNotLoaded = "The files depend on this machine; they are worked out when the checks run. See them: cairn host plan"
-	HostChecksNotRun   = "Checks have not run in this session. Run them: cairn doctor host"
-	HostStale          = "root's saved copy of your settings is out of date"
-	HostRefused        = "hibernation will be refused at sleep entry until: "
+	NothingMatches = "Nothing matches."
 
 	HistorySubtitle = "Every config change is recorded. Undo restores the file as it was. Undo changes config only; run apply afterwards."
 	HistoryEmpty    = "No config changes recorded yet."
@@ -77,6 +58,9 @@ const (
 	WordError    = "error"
 	MainCheckout = "main checkout"
 )
+
+// TabAll is the chip that shows everything (the Triage screen's first).
+const TabAll = "all"
 
 // Tab names of the Tasks screen.
 const (
@@ -114,10 +98,6 @@ const (
 	FixAgents    = "cairn doctor agents"
 	FixTmux      = "install tmux, then: cairn doctor workspace"
 	FixUsage     = "cairn agent usage --by project"
-	FixKnowledge = "cairn doctor knowledge"
-	FixConfig    = "cairn config doctor"
-	FixHost      = "cairn doctor host"
-	FixHostApply = "cairn host apply"
 	FixHistory   = "cairn history"
 	FixDoctor    = "cairn doctor"
 	FixSettings  = "cairn config explain"
@@ -130,10 +110,6 @@ const (
 
 // LoadingText is shown while screen id loads for more than 150 ms.
 func LoadingText(id ScreenID) string { return "Loading " + id.Title() + "…" }
-
-// StaleAsOf marks Knowledge's check pills kept from the staleness check
-// at t while a poll reloaded the list only.
-func StaleAsOf(t time.Time) string { return "checks as of " + t.Format("15:04:05") }
 
 // AsOf marks data kept after a failed refresh.
 func AsOf(t time.Time) string { return "as of " + t.Format("15:04:05") }
@@ -175,22 +151,6 @@ func tmuxProblem(err error) Problem {
 		return Problem{Msg: TmuxNotFound, Fix: FixTmux}
 	}
 	return Problem{Msg: "cannot read tmux: " + Safe(err.Error()), Fix: FixWorkspace}
-}
-
-// knowledgeEmpty is the Knowledge screen's empty sentence for root.
-func knowledgeEmpty(root string) string {
-	return "No notes in " + ui.SafeLine(root) + ". Finished tasks leave records here."
-}
-
-// undoRegrants is why the web refuses an undo that gives approvals back.
-func undoRegrants(id string, items []string) string {
-	return "Undoing this gives approvals back (" + strings.Join(items, ", ") + "); run cairn undo " + QuoteArgv([]string{id}) + " in a terminal"
-}
-
-// undoRegrantsUnchecked is why the web refuses an undo whose regrants could
-// not be read.
-func undoRegrantsUnchecked(id string) string {
-	return "Whether undoing this gives approvals back could not be checked; run cairn undo " + QuoteArgv([]string{id}) + " in a terminal"
 }
 
 // Sentences of cairn web (spec §8.3).
@@ -254,7 +214,6 @@ const (
 	WebTheme       = "Theme"
 	WebBack        = "← Back"
 	WebFilter      = "Filter"
-	WebSearch      = "Search notes and anchors"
 	WebMore        = "Show more"
 	WebWait        = "Wait for it"
 	WebServerError = "cairn web could not build this page"
@@ -263,7 +222,7 @@ const (
 	// document or passes a parameter it does not take.
 	WebAPINotFound = "No such API document"
 	WebAPIFix      = "GET /api/v1/ one of: status, plan?project=, tasks, conversations?archived=1, usage?by=, " +
-		"knowledge?q=, config/status, config/diff, history?limit=, doctor?scope=, host/plan, settings"
+		"history?limit=, doctor?scope=, settings"
 )
 
 // Wording of the web's actions (spec §6, §8.4): the preview page, its
@@ -313,8 +272,6 @@ const (
 	WebJobCancel = "Stop after this step"
 	// WebJobEmpty stands in for a job that printed nothing yet.
 	WebJobEmpty = "No output yet."
-	// WebTrustTitle heads the trust preview of an Agent config item.
-	WebTrustTitle = "Trust (approved on a terminal only)"
 	// WebLoss and the rest head the lists of a finish preview.
 	WebLoss, WebBlocked, WebUnmerged, WebUnpushed, WebChangedFiles = "Would lose", "Blocked", "Not merged", "Not pushed", "Changed files"
 )
@@ -325,9 +282,6 @@ func WebFinishRefused(slug, mode string) string {
 	return "This would lose work or is blocked; run cairn task finish " + QuoteArgv([]string{slug}) + " --" + mode + " in a terminal"
 }
 
-// WebTrustWhere says where a trust is approved.
-func WebTrustWhere(cmd string) string { return "Approve it on a terminal: " + cmd }
-
 // WebBadParam refuses a parameter of an action (400).
 func WebBadParam(name, why string) string { return "parameter " + name + ": " + why }
 
@@ -335,10 +289,10 @@ func WebBadParam(name, why string) string { return "parameter " + name + ": " + 
 func WebPageTitle(title string) string { return title + " · " + Brand }
 
 // WebFetchLabel is the link that runs screen id's on-demand load (tab: its
-// tab), or "" when it has none: the doctor and host probes and ccusage.
+// tab), or "" when it has none: the doctor probes and ccusage.
 func WebFetchLabel(id ScreenID, tab string) string {
 	switch {
-	case id == ScreenDoctor, id == ScreenHost:
+	case id == ScreenDoctor:
 		return "Run the checks"
 	case id == ScreenTasks && tab == TabUsage:
 		return "Load usage"

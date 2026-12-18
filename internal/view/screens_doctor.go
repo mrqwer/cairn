@@ -44,12 +44,6 @@ var doctorJumps = []struct {
 }{
 	{"workspace.", ScreenWorkspaces},
 	{"agents.", ScreenTasks},
-	{"knowledge.", ScreenKnowledge},
-	{"confighub.", ScreenConfig},
-	{"host.", ScreenHost},
-	{"sleep.", ScreenHost},
-	{"nvidia.", ScreenHost},
-	{"gpu.", ScreenHost},
 }
 
 // DoctorJump is the screen that has the action fixing check checkID;
@@ -97,4 +91,19 @@ func doctorScreen(ctx context.Context, src Source, p Params) (Screen, error) {
 			{"Evidence", Safe(sel.Evidence)}, {"Fix", Safe(sel.Fix)}}}
 	}
 	return s, nil
+}
+
+// checkRow is a doctor check as a row: title and status word, the evidence
+// and fix below.
+func checkRow(r DoctorResult) Row {
+	var sub []string
+	if r.Evidence != "" {
+		sub = append(sub, Safe(r.Evidence))
+	}
+	if r.Fix != "" {
+		sub = append(sub, "fix: "+Safe(r.Fix))
+	}
+	word := ui.SafeLine(r.Status)
+	return Row{ID: ui.SafeLine(r.ID), Cells: []string{Safe(r.Title), word}, State: State{word, DoctorTone(r.Status)},
+		Sub: strings.Join(sub, " · ")}
 }

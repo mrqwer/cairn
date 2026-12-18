@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
-	"github.com/mrqwer/cairn/v3/internal/host"
 	"github.com/mrqwer/cairn/v3/internal/workspace"
 	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
@@ -95,7 +94,7 @@ func webServiceRestart(dirs xdg.Dirs) []string {
 		}
 		return workspace.LaunchctlKickstart(os.Getuid(), workspace.LaunchdWeb)
 	}
-	if !wsRoot.Exists(filepath.Join(host.UserUnitDir(dirs), workspace.WebUnit)) {
+	if !wsRoot.Exists(filepath.Join(workspace.UserUnitDir(dirs), workspace.WebUnit)) {
 		return nil
 	}
 	return []string{"systemctl", "--user", "restart", workspace.WebUnit}

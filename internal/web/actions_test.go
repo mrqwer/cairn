@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/knowledge"
 	"github.com/mrqwer/cairn/v3/internal/view"
 	"github.com/mrqwer/cairn/v3/internal/view/run"
 )
@@ -204,8 +203,8 @@ func finishPreview(notUndoable, loss bool) string {
 // trust, adopt, prune, force, sudo or restore.
 func TestAllowlistIsTheConfirmActions(t *testing.T) {
 	want := []string{"accounts.add", "accounts.default", "accounts.login", "agents.archive", "agents.clean", "agents.mark.important", "agents.mark.open", "agents.move", "agents.name",
-		"agents.new", "agents.resume", "agents.send", "agents.switch", "agents.unarchive", "config.apply", "config.untrust", "doctor", "harness.install", "history.undo", "knowledge.archive",
-		"knowledge.confirm", "note.open", "task.finish", "task.new", "ws.apply", "ws.edit", "ws.keep", "ws.open", "ws.plan", "ws.up"}
+		"agents.new", "agents.resume", "agents.send", "agents.switch", "agents.unarchive", "doctor", "harness.install", "history.undo",
+		"note.open", "task.finish", "task.new", "ws.apply", "ws.edit", "ws.keep", "ws.open", "ws.plan", "ws.up"}
 	var got []string
 	for id, spec := range Allowlist {
 		got = append(got, id)
@@ -219,7 +218,7 @@ func TestAllowlistIsTheConfirmActions(t *testing.T) {
 	}
 	for _, id := range got {
 		for _, bad := range []string{"trust", "adopt", "prune", "force", "sudo", "restore"} {
-			if strings.Contains(id, bad) && id != "config.untrust" {
+			if strings.Contains(id, bad) {
 				t.Errorf("%s allowlisted", id)
 			}
 		}
@@ -228,7 +227,7 @@ func TestAllowlistIsTheConfirmActions(t *testing.T) {
 	// other: the screens of the data fixture offer them.
 	src := dataFake()
 	for _, id := range view.Screens {
-		for _, p := range []view.Params{{}, {ID: "api"}, {ID: "01T1"}, {ID: "api/pool.md"}, {ID: "mcp.srv"}, {ID: "000003"}} {
+		for _, p := range []view.Params{{}, {ID: "api"}, {ID: "01T1"}, {ID: "000003"}} {
 			sc, err := view.Load(t.Context(), src, id, p)
 			if err != nil {
 				continue
@@ -309,15 +308,12 @@ func TestIDLeadingDashOrSlash400(t *testing.T) {
 	f := newFakeCLI(t)
 	l := startActions(t, Options{}, dataFake(), f)
 	bad := map[string][]string{
-		"ws.apply":          {"-api", "--yes", "a/b", "../api", "/api", "api\n", "api\r", "a\x00", "api\x1b[0m", "", " api", "api\u202e", "nope"},
-		"agents.resume":     {"-01C1", "01C", "01C1/", "01C1\n", "login", "01c1", ""},
-		"task.finish":       {"-fix-login", "fix-login/x", "fix-login\n", "01T1", "fix"},
-		"knowledge.confirm": {"-x.md", "../x.md", "/etc/passwd", "api/pool.md\n", "api/none.md"},
-		"config.untrust":    {"-mcp.srv", "mcp/srv", "mcp.srv\n", "nokind.x", "mcp"},
-		"history.undo":      {"-000003", "00003", "0000033", "00000a", "000003\n", "../000003"},
+		"ws.apply":      {"-api", "--yes", "a/b", "../api", "/api", "api\n", "api\r", "a\x00", "api\x1b[0m", "", " api", "api\u202e", "nope"},
+		"agents.resume": {"-01C1", "01C", "01C1/", "01C1\n", "login", "01c1", ""},
+		"task.finish":   {"-fix-login", "fix-login/x", "fix-login\n", "01T1", "fix"},
+		"history.undo":  {"-000003", "00003", "0000033", "00000a", "000003\n", "../000003"},
 	}
-	key := map[string]string{"ws.apply": "project", "agents.resume": "conv", "task.finish": "task", "knowledge.confirm": "note",
-		"config.untrust": "item", "history.undo": "event"}
+	key := map[string]string{"ws.apply": "project", "agents.resume": "conv", "task.finish": "task", "history.undo": "event"}
 	for id, vals := range bad {
 		for _, v := range vals {
 			q := url.Values{key[id]: {v}}
@@ -686,75 +682,18 @@ func TestFinishWithLossRefusedOnWeb(t *testing.T) {
 	}
 }
 
-// TestUndoRegrantRefusedOnWeb: an undo that gives approvals back is
-// refused server-side (WebDisabled) with the terminal command.
-func TestUndoRegrantRefusedOnWeb(t *testing.T) {
+// TestUndoPreviewsAndRuns: the undo previews history show and runs.
+func TestUndoPreviewsAndRuns(t *testing.T) {
 	f := newFakeCLI(t)
-	src := dataFake()
-	src.Regrant = map[string][]string{"000003": {"mcp.srv"}}
-	l := startActions(t, Options{}, src, f)
-	resp, body := l.get(t, "/actions/history.undo?event=000003")
-	if resp.StatusCode != http.StatusOK || strings.Contains(body, `type="submit"`) || strings.Contains(body, `name="digest"`) ||
-		!strings.Contains(body, esc("cairn undo 000003")) || !strings.Contains(body, "in a terminal") {
-		t.Fatalf("regrant undo: %d\n%s", resp.StatusCode, body)
-	}
-	resp, rb := l.post(t, "/actions/history.undo", url.Values{"event": {"000003"}, "digest": {digestOf("{}\n")}})
-	if resp.StatusCode != http.StatusConflict || !strings.Contains(rb, "in a terminal") {
-		t.Fatalf("POST: %d\n%s", resp.StatusCode, rb)
-	}
-	if len(f.ran()) != 1 || f.ran()[0] != "" {
-		t.Fatalf("ran %q", f.ran())
-	}
-	// Without regrants the undo previews history show and runs.
-	f = newFakeCLI(t)
-	l = startActions(t, Options{}, dataFake(), f)
-	f.write(t, "preview", `{"id":"000003","ts":"2026-12-09T12:00:00Z","kind":"config untrust","summary":"config untrust mcp.srv","origin":"","undone":false,"latest":true,"files":[{"path":"/h/trust.json","diff":"- mcp.srv\n"}]}`+"\n")
+	l := startActions(t, Options{}, dataFake(), f)
+	f.write(t, "preview", `{"id":"000003","ts":"2026-12-09T12:00:00Z","kind":"settings set","summary":"settings set agents.max_running","origin":"","undone":false,"latest":true,"files":[{"path":"/h/cairn.toml","diff":"- max_running = 4\n"}]}`+"\n")
 	form, body := l.preview(t, "history.undo", "event=000003")
-	if !strings.Contains(body, "- mcp.srv") {
+	if !strings.Contains(body, "- max_running = 4") {
 		t.Fatalf("undo preview lacks the diff:\n%s", body)
 	}
 	l.waitJob(t, l.confirm(t, "history.undo", form))
 	if runs := f.runs(); !slices.Equal(runs, []string{"undo 000003"}) {
 		t.Fatalf("ran %q", runs)
-	}
-}
-
-// TestTrustNeverRunsFromWeb: trust is not an action of the web; the Agent
-// config detail shows what cairn config trust --preview shows and the
-// command that approves it on a terminal.
-func TestTrustNeverRunsFromWeb(t *testing.T) {
-	if _, ok := Allowlist["config.trust"]; ok {
-		t.Fatal("config.trust is allowlisted")
-	}
-	f := newFakeCLI(t)
-	f.write(t, "preview", `{"item":"mcp.srv","renderings":[{"tool":"codex","target":"/h/.codex/config.toml#mcp_servers.srv",`+
-		`"prompt":"mcp.srv for codex\n  command line (one argument per line):\n    \"srv-mcp\"\n","trusted":false,"hidden":true}],`+
-		`"unrendered":[],"command":"cairn config trust mcp.srv"}`+"\n")
-	l := startActions(t, Options{}, dataFake(), f)
-	for _, q := range []string{"/actions/config.trust?item=mcp.srv", "/actions/config.trust"} {
-		if resp, _ := l.get(t, q); resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("GET %s: %d", q, resp.StatusCode)
-		}
-	}
-	if resp, _ := l.post(t, "/actions/config.trust", url.Values{"item": {"mcp.srv"}, "digest": {digestOf("{}\n")}}); resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("POST: %d", resp.StatusCode)
-	}
-	resp, body := l.get(t, "/config/mcp.srv")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("detail: %d", resp.StatusCode)
-	}
-	for _, want := range []string{view.WebTrustTitle, esc(`    "srv-mcp"`), esc(view.TrustHiddenNote), esc(view.WebTrustWhere("cairn config trust mcp.srv"))} {
-		if !strings.Contains(body, want) {
-			t.Errorf("detail lacks %q", want)
-		}
-	}
-	if strings.Contains(body, `href="/actions/config.trust`) {
-		t.Error("the trust command links to a run")
-	}
-	for _, r := range f.ran() {
-		if r != "" && r != "config trust mcp.srv --preview --json" {
-			t.Errorf("ran %q", r)
-		}
 	}
 }
 
@@ -766,8 +705,6 @@ func TestActionBarLinksToPreview(t *testing.T) {
 	for page, want := range map[string][]string{
 		"/workspaces/api":          {`href="/actions/ws.apply?project=api"`, `href="/actions/ws.up"`},
 		"/tasks/01T1":              {`href="/actions/task.finish?task=fix-login"`, `href="/actions/task.new"`},
-		"/knowledge/api%2Fpool.md": {`href="/actions/knowledge.confirm?note=api%2Fpool.md"`},
-		"/config/mcp.srv":          {`href="/actions/config.apply?item=mcp.srv"`},
 		"/history/000003":          {`href="/actions/history.undo?event=000003"`},
 		"/tasks?tab=Conversations": {`href="/actions/agents.resume?conv=01C`},
 	} {
@@ -784,7 +721,7 @@ func TestActionBarLinksToPreview(t *testing.T) {
 	}
 	// Each link's query is the action's own parameters: it previews.
 	f.write(t, "preview", "{}\n")
-	for _, q := range []string{"ws.apply?project=api", "knowledge.confirm?note=api%2Fpool.md", "config.apply?item=mcp.srv"} {
+	for _, q := range []string{"ws.apply?project=api", "history.undo?event=000003"} {
 		if resp, body := l.get(t, "/actions/"+q); resp.StatusCode != http.StatusOK {
 			t.Errorf("%s: %d\n%s", q, resp.StatusCode, body)
 		}
@@ -869,23 +806,22 @@ func TestPreviewFailedRefuses(t *testing.T) {
 func TestPreviewRedacted(t *testing.T) {
 	f := newFakeCLI(t)
 	tok := "gh" + "p_" + strings.Repeat("Ab1", 12)
-	out := `{"items":[{"id":"mcp.srv","kind":"mcp","layer":"user","source":"hub.toml:6","renderings":[{"tool":"codex","scope":"user",` +
-		`"path":"/h/.codex/config.toml","key":"","ownership":"entry","state":"pending","executable":false,"trusted":true,` +
-		`"tracked_by_git":false,"diff":"+ token = \"` + tok + `\"\n+ \u001b]52;c;aGk=\u0007x\n","fix":""}]}],"skipped":[],"problems":[]}` + "\n"
+	out := `{"id":"000003","ts":"2026-12-09T12:00:00Z","kind":"settings set","summary":"","origin":"","undone":false,"latest":true,` +
+		`"files":[{"path":"/h/cairn.toml","diff":"+ token = \"` + tok + `\"\n+ \u001b]52;c;aGk=\u0007x\n"}]}` + "\n"
 	// A token split by a JSON-escaped ESC survives the redaction of the
 	// raw output; decoded and sanitised it would be whole again.
-	out = strings.Replace(out, `"fix":""`, `"fix":"gh\u001b[0mp_`+strings.Repeat("Ab1", 12)+`"`, 1)
+	out = strings.Replace(out, `"summary":""`, `"summary":"gh\u001b[0mp_`+strings.Repeat("Ab1", 12)+`"`, 1)
 	f.write(t, "preview", "\x1b[31m"+out)
 	l := startActions(t, Options{}, dataFake(), f)
-	form, body := l.preview(t, "config.apply", "item=mcp.srv")
+	form, body := l.preview(t, "history.undo", "event=000003")
 	if strings.Contains(body, tok) || strings.Contains(body, "Ab1Ab1Ab1") || strings.Contains(body, "\x1b") || strings.Contains(body, "\x07") {
 		t.Fatalf("preview leaks:\n%s", body)
 	}
 	if form.Get("digest") == digestOf("\x1b[31m"+out) || len(form.Get("digest")) != 64 {
 		t.Fatalf("digest over the raw output: %q", form.Get("digest"))
 	}
-	l.waitJob(t, l.confirm(t, "config.apply", form))
-	if runs := f.runs(); !slices.Equal(runs, []string{"config apply --item mcp.srv --yes"}) {
+	l.waitJob(t, l.confirm(t, "history.undo", form))
+	if runs := f.runs(); !slices.Equal(runs, []string{"undo 000003"}) {
 		t.Fatalf("ran %q", runs)
 	}
 }
@@ -912,14 +848,9 @@ func TestAllowlistDoesNotRunWithoutRunner(t *testing.T) {
 // mode).
 func TestRunHrefRoundTrip(t *testing.T) {
 	src := dataFake()
-	for _, n := range src.NoteList { // every listed note exists
-		if _, ok := src.NoteByRef[n.Ref]; !ok {
-			src.NoteByRef[n.Ref] = knowledge.Note{Summary: n}
-		}
-	}
 	seen := 0
 	for _, id := range view.Screens {
-		for _, p := range []view.Params{{}, {ID: "api"}, {ID: "01T1"}, {ID: "api/pool.md"}, {ID: "mcp.srv"}, {ID: "000003"}, {Tab: "Conversations"}} {
+		for _, p := range []view.Params{{}, {ID: "api"}, {ID: "01T1"}, {ID: "000003"}, {Tab: "Conversations"}} {
 			sc, err := view.Load(t.Context(), src, id, p)
 			if err != nil {
 				continue

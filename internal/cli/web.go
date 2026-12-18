@@ -19,7 +19,6 @@ import (
 
 	"github.com/mrqwer/cairn/v3/internal/config"
 	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/modules"
 	"github.com/mrqwer/cairn/v3/internal/view"
 	"github.com/mrqwer/cairn/v3/internal/view/run"
 	"github.com/mrqwer/cairn/v3/internal/web"
@@ -149,7 +148,7 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 	trigger := make(chan bool, 1)
 	s, err := web.New(o, web.Deps{Source: view.NewSource(e), Dirs: dirs, Now: time.Now, Watcher: view.NewWatcher(e, time.Now),
 		Runner: run.NewRunner(bin, "web", "web", e.Socket, os.Environ()), Stderr: errOut, Tools: uiTools(e),
-		NoNotes: !moduleSet().On(modules.Notes),
+		NoNotes: !notesShown(),
 		Import: func(ctx context.Context, progress func(view.ImportProgress)) error {
 			_, err := autoImport(ctx, progress)
 			return err
@@ -241,9 +240,6 @@ func sameFlags(cmd *cobra.Command, o web.Options, ri web.RuntimeInfo) error {
 
 // configWeb is ui.web.port, ui.web.theme and ui.web.origin, refused when invalid.
 func configWeb(dirs xdg.Dirs) (int, string, string, error) {
-	if err := config.CheckEnv(os.Environ()); err != nil {
-		return 0, "", "", err
-	}
 	cfg, _, err := config.Load(fsx.Root{Dir: "/"}, dirs, os.Getenv)
 	if err != nil {
 		return 0, "", "", err

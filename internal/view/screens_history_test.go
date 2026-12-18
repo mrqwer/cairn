@@ -1,7 +1,6 @@
 package view_test
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -80,33 +79,5 @@ func TestHistoryPillsUndoneLatest(t *testing.T) {
 	}
 	if len(d.Sections) != 1 || d.Sections[0].Title != "/h/trust.json" || !d.Sections[0].Code || strings.Join(d.Sections[0].Lines, "|") != "-a|+b" {
 		t.Fatalf("sections %+v", d.Sections)
-	}
-}
-
-func TestUndoRegrantHandoffAndWebDisabled(t *testing.T) {
-	f := &viewtest.Fake{Hist: histFixture(), Regrant: map[string][]string{"000003": {"mcp.srv", "hook.fmt"}},
-		Shown: map[string]view.HistoryShowJSON{"000003": {HistoryEvent: histFixture().Events[0]}}}
-	s := load(t, f, view.ScreenHistory, view.Params{ID: "000003"})
-	for _, as := range [][]view.Action{s.Rows[0].Actions, s.Detail.Actions} {
-		u, ok := actionByID(as, "history.undo")
-		if !ok || u.Mode != view.ModeHandoff || u.Web != view.ModeConfirm || u.Disabled != "" {
-			t.Fatalf("undo %+v", u)
-		}
-		if u.WebDisabled != "Undoing this gives approvals back (mcp.srv, hook.fmt); run cairn undo 000003 in a terminal" {
-			t.Fatalf("web disabled %q", u.WebDisabled)
-		}
-		if u.WebArgv() != nil {
-			t.Fatalf("web argv %v", u.WebArgv())
-		}
-	}
-	if f.Calls("Regrants") != 1 {
-		t.Fatalf("regrants calls %d: one batch per load", f.Calls("Regrants"))
-	}
-	// Regrants that cannot be read: hand off, and the web says so.
-	f.RegrantErr = errors.New("history: permission denied")
-	s = load(t, f, view.ScreenHistory, view.Params{})
-	u, _ := actionByID(s.Rows[0].Actions, "history.undo")
-	if u.Mode != view.ModeHandoff || u.WebDisabled != "Whether undoing this gives approvals back could not be checked; run cairn undo 000003 in a terminal" {
-		t.Fatalf("undo with unread regrants %+v", u)
 	}
 }

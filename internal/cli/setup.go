@@ -16,10 +16,9 @@ import (
 	"github.com/mrqwer/cairn/v3/internal/agents/conv"
 	"github.com/mrqwer/cairn/v3/internal/config"
 	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/host"
-	"github.com/mrqwer/cairn/v3/internal/modules"
 	"github.com/mrqwer/cairn/v3/internal/ui"
 	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
@@ -28,10 +27,6 @@ const kindInit = "settings.init"
 
 // initPinShown is how many repositories init offers to pin (spec v3 §9.3).
 const initPinShown = 8
-
-// modulesGuide is where the modules are explained (linked from the
-// cairn.toml init writes).
-const modulesGuide = "https://github.com/mrqwer/cairn/blob/main/docs/guide/modules.md"
 
 // initTTY reports whether cairn init may ask (stdin is a terminal; a seam).
 var initTTY = func(*cobra.Command) bool { return isTerminal(os.Stdin) }
@@ -46,10 +41,10 @@ func setUpAlready(dirs xdg.Dirs) string {
 	if _, err := os.Lstat(user); !errors.Is(err, fs.ErrNotExist) {
 		return user + " exists"
 	}
-	if baseline(dirs) == modules.BaselineV2 || len(damagedStamps(dirs)) > 0 {
+	if baseline(dirs) == BaselineV2 || len(damagedStamps(dirs)) > 0 {
 		return "cairn was used on this home before"
 	}
-	if units, _ := filepath.Glob(filepath.Join(host.UserUnitDir(dirs), "cairn-*")); len(units) > 0 {
+	if units, _ := filepath.Glob(filepath.Join(workspace.UserUnitDir(dirs), "cairn-*")); len(units) > 0 {
 		return "cairn's services are installed"
 	}
 	pdir := filepath.Join(dirs.Config, "projects")
@@ -87,18 +82,6 @@ func initTOML(a initAnswers) string {
 	}
 	b.WriteString("\n[notify]\n# Phone push: an ntfy topic URL or a webhook (labels only); empty sends none.\n")
 	b.WriteString("url = " + strconv.Quote(a.url) + "\n")
-	b.WriteString("\n# Optional modules, off until turned on. Guide:\n# " + modulesGuide + "\n")
-	b.WriteString("# [modules]\n")
-	for _, m := range []struct{ name, what string }{
-		{"servers", "machines: status and allowlisted actions over SSH"},
-		{"notes", "a markdown note per project, shown in its preview"},
-		{"host", "Linux laptop: sleep, hibernation, disk, backups"},
-		{"hub", "config hub: share skills and settings between tools"},
-		{"knowledge", "notes anchored to code, with an MCP server"},
-		{"nvim", "the editor plugin"},
-	} {
-		fmt.Fprintf(&b, "# %-9s = true  # %s\n", m.name, m.what)
-	}
 	return b.String()
 }
 
@@ -118,10 +101,9 @@ func subRun(cmd *cobra.Command, in io.Reader, args ...string) error {
 
 // newSetupCmd is the top-level cairn init (spec v3 §9.3): four questions,
 // Enter takes the default, --yes takes every default. It never touches a
-// home that is set up already (setUpAlready). The old "cairn init --host"
-// still runs cairn system init --host.
+// home that is set up already (setUpAlready).
 func newSetupCmd() *cobra.Command {
-	var yes, hostFlag bool
+	var yes bool
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Set up cairn in four questions (Enter takes the default)",
@@ -129,9 +111,6 @@ func newSetupCmd() *cobra.Command {
 			"  cairn init --yes   # every default, no questions",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if hostFlag {
-				return runHostInit(cmd)
-			}
 			dirs, err := xdg.Resolve(os.Getenv)
 			if err != nil {
 				return err
@@ -188,8 +167,6 @@ func newSetupCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "take every default without asking")
-	cmd.Flags().BoolVar(&hostFlag, "host", false, "write detected host values (now: cairn system init --host)")
-	_ = cmd.Flags().MarkHidden("host")
 	return cmd
 }
 

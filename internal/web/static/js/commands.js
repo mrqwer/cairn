@@ -36,7 +36,7 @@ export function hintOf(cmd) {
   let w = cmd.split(' ').slice(1);
   if (w[0] === '--socket') w = w.slice(2);
   w = w.map((x) => x.replace(/^--/, ''));
-  const noun = { agent: 'agents', agents: 'agents', account: 'accounts', accounts: 'accounts', knowledge: 'note' }[w[0]];
+  const noun = { agent: 'agents', agents: 'agents', account: 'accounts', accounts: 'accounts' }[w[0]];
   let id;
   if (w.includes('note') && w[0] === 'open') id = 'note.open';
   else if (w[0] === 'project' && w[1] === 'edit') id = 'ws.edit';

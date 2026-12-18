@@ -77,7 +77,7 @@ runtime files go to `$TMPDIR/cairn-<uid>`, since macOS has no `XDG_RUNTIME_DIR`.
 
 **Which tmux server.** On a fresh home outside tmux, cairn uses a server of its own: attach with
 `tmux -L cairn attach`. `cairn init` question 2 lets you choose your own server instead. Details:
-[modules.md](modules.md#tmux-server).
+[workspace.md](workspace.md#which-tmux-server).
 
 To see cairn with made-up data first: `cairn system demo` (leaving it removes everything).
 
@@ -234,7 +234,6 @@ cairn web phone --off                       # stop tailscale serve, unset ui.web
 cairn web service uninstall                 # remove the web launch agent and stop it
 cairn system tmux service uninstall         # if you installed it (the tmux server keeps running)
 cairn agent hooks uninstall --tool claude   # and --tool codex, if installed
-cairn system nvim uninstall                 # if you installed the Neovim plugin
 brew uninstall cairn                        # or: rm ~/go/bin/cairn, or rm ~/.local/bin/cairn
 ```
 

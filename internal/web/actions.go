@@ -73,11 +73,7 @@ var Allowlist = map[string]ActionSpec{
 		{Name: "mode", Kind: ParamChoice, Choices: finishChoices}}, NotUndoable: finishNotUndoable, Refuse: finishRefuse},
 	"agents.archive": {ID: "agents.archive", Params: []ParamSpec{{Name: "conv", Kind: ParamConv, Optional: true},
 		{Name: "convs", Kind: ParamConvs, Optional: true}, revParam}},
-	"knowledge.confirm": {ID: "knowledge.confirm", Params: []ParamSpec{{Name: "note", Kind: ParamNote}}},
-	"knowledge.archive": {ID: "knowledge.archive", Params: []ParamSpec{{Name: "note", Kind: ParamNote}}},
-	"config.apply":      {ID: "config.apply", Params: []ParamSpec{{Name: "item", Kind: ParamItem, Optional: true}}},
-	"config.untrust":    {ID: "config.untrust", Params: []ParamSpec{{Name: "item", Kind: ParamItem}}},
-	"history.undo":      {ID: "history.undo", Params: []ParamSpec{{Name: "event", Kind: ParamEvent}}},
+	"history.undo": {ID: "history.undo", Params: []ParamSpec{{Name: "event", Kind: ParamEvent}}},
 	// The home and triage actions (the terminal UI's keys).
 	view.ActionRename:    {ID: view.ActionRename, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}, {Name: "name", Kind: ParamTitle}, revParam}},
 	view.ActionMove:      {ID: view.ActionMove, Params: []ParamSpec{convsParam, {Name: "project", Kind: ParamProject, None: true}, revParam}},
@@ -526,10 +522,6 @@ func backOf(id string, p map[string]string) string {
 		return screenPath(view.ScreenWorkspaces, p["project"], nil)
 	case strings.HasPrefix(id, "ws."):
 		return screenPath(view.ScreenWorkspaces, "", nil)
-	case strings.HasPrefix(id, "knowledge."):
-		return screenPath(view.ScreenKnowledge, p["note"], nil)
-	case strings.HasPrefix(id, "config."):
-		return screenPath(view.ScreenConfig, p["item"], nil)
 	case strings.HasPrefix(id, "history."):
 		return screenPath(view.ScreenHistory, p["event"], nil)
 	}
@@ -562,8 +554,7 @@ func previewOf(spec ActionSpec, pr previewed, p map[string]string) previewView {
 func pLine(s string) string { return index.Redact(ui.SafeLine(s)) }
 func pText(s string) string { return index.Redact(ui.SafeText(s)) }
 
-// previewSections renders a preview's JSON: plan ops, config diffs,
-// finish steps (not-undoable ones marked crit) and lists, an event's
+// previewSections renders a preview's JSON: plan ops, finish steps (not-undoable ones marked crit) and lists, an event's
 // diffs. Output that is not the JSON expected is shown as text.
 func previewSections(id string, out []byte, failed bool) []previewSection {
 	raw := []previewSection{{Code: pText(string(out))}}
@@ -598,30 +589,6 @@ func previewSections(id string, out []byte, failed bool) []previewSection {
 			out = append(out, previewSection{Items: []previewItem{{Text: pLine(le.File + ": " + le.Error)}}})
 		}
 		return out
-	case "config.apply":
-		var hj view.HubStatusJSON
-		if json.Unmarshal(out, &hj) != nil {
-			return raw
-		}
-		var secs []previewSection
-		for _, it := range hj.Items {
-			for _, r := range it.Renderings {
-				target := r.Path
-				if r.Key != "" {
-					target += "#" + r.Key
-				}
-				sec := previewSection{Title: pLine(it.ID + " · " + r.Tool + " · " + r.State), Items: []previewItem{{Text: pLine(target)}},
-					Code: pText(r.Diff)}
-				if r.Fix != "" {
-					sec.Items = append(sec.Items, previewItem{Text: pLine(view.FixPrefix + r.Fix)})
-				}
-				secs = append(secs, sec)
-			}
-		}
-		for _, sk := range hj.Skipped {
-			secs = append(secs, previewSection{Items: []previewItem{{Text: pLine(sk.Path + ": " + sk.Reason)}}})
-		}
-		return secs
 	case view.ActionFinish:
 		var fp view.FinishPreviewJSON
 		if json.Unmarshal(out, &fp) != nil {
@@ -738,14 +705,6 @@ func runHref(a view.Action) string {
 			return ""
 		}
 		q.Set("task", a.Argv[2])
-	case "knowledge.confirm", "knowledge.archive":
-		q.Set("note", last())
-	case "config.apply":
-		if i := slices.Index(a.Argv, "--item"); i >= 0 && i+1 < len(a.Argv) {
-			q.Set("item", a.Argv[i+1])
-		}
-	case "config.untrust":
-		q.Set("item", last())
 	case "history.undo":
 		q.Set("event", last())
 	}

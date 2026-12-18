@@ -766,3 +766,9 @@ func TestFinishCommitMustBeACommitID(t *testing.T) {
 		t.Fatalf("empty finish_commit written: %v\n%s", err, b)
 	}
 }
+
+func recTask() Task {
+	return Task{ID: "01JABCDEFGHJKMNPQRSTVWXYZ0", Title: "Fix login", Slug: "fix-login", Project: "demo",
+		Status: StatusDone, Isolation: IsolationHere,
+		Repos: []Repo{{Repo: "/home/u/src/demo", Branch: "task/fix-login", Base: "main"}}}
+}

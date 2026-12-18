@@ -106,9 +106,8 @@ type Server struct {
 	mu    sync.Mutex
 	codes map[string]time.Time // unused launch codes → expiry
 	// What the Now line keeps from screens loaded through this server:
-	// the last doctor run's verdict and the knowledge root's stale count.
+	// the last doctor run's verdict.
 	doctor *view.DoctorVerdict
-	stale  *int
 	// importing is the background import's progress (nil: none runs);
 	// importAt when MaybeImport last started one, importRuns while it runs.
 	importing  *view.ImportProgress

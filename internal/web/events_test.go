@@ -561,12 +561,12 @@ func TestBrokerFocusReadsTmuxOnlyForWorkspacesOrTaskDetail(t *testing.T) {
 		return calls[len(calls)-1]
 	}
 	ctx := context.Background()
-	_, stopK := sh.b.SubscribeOn(ctx, view.ScreenKnowledge, false)
+	_, stopK := sh.b.SubscribeOn(ctx, view.ScreenHistory, false)
 	waitUntil(t, "the poller", func() bool { return sh.ticks.running(pollEvery) == 1 })
 	sh.second()
 	sh.second()
 	if c := last(); c.active == view.ScreenWorkspaces || c.detail {
-		t.Fatalf("Knowledge only: polled as %+v", c)
+		t.Fatalf("History only: polled as %+v", c)
 	}
 	_, stopW := sh.b.SubscribeOn(ctx, view.ScreenWorkspaces, false)
 	sh.second()
@@ -585,7 +585,7 @@ func TestBrokerFocusReadsTmuxOnlyForWorkspacesOrTaskDetail(t *testing.T) {
 	sh.second()
 	sh.second()
 	if c := last(); c.active == view.ScreenWorkspaces || c.detail {
-		t.Fatalf("back to Knowledge only: polled as %+v", c)
+		t.Fatalf("back to History only: polled as %+v", c)
 	}
 	stopK()
 	waitUntil(t, "the poller to stop", func() bool { return sh.ticks.running(pollEvery) == 0 })
@@ -634,46 +634,6 @@ func TestSubscribeEndsWithContext(t *testing.T) {
 		t.Fatal("subscription outlived its context")
 	}
 	waitUntil(t, "the poller to stop", func() bool { return sh.ticks.running(pollEvery) == 0 })
-}
-
-// TestLiveSwapSkipsStaleness: knowledge staleness runs on entry and r
-// only (spec §9). A swap an event or the fallback poll asks for (live=1)
-// loads the list without it and keeps the last check's pills; r's swap
-// (no live) checks again.
-func TestLiveSwapSkipsStaleness(t *testing.T) {
-	f := dataFake()
-	l := start(t, Options{}, f)
-	pill := `<span class="pill warn">` + esc(view.StaleMark) + `</span>`
-	if _, body := l.get(t, "/knowledge"); f.Calls("Staleness") != 1 || strings.Count(body, pill) != 1 {
-		t.Fatalf("entry: %d staleness loads, %d pills", f.Calls("Staleness"), strings.Count(body, pill))
-	}
-	for range 2 {
-		resp, body := l.get(t, "/knowledge?frag=main&live=1")
-		if resp.StatusCode != http.StatusOK || f.Calls("Staleness") != 1 {
-			t.Fatalf("live swap: %d, %d staleness loads", resp.StatusCode, f.Calls("Staleness"))
-		}
-		if strings.Count(body, pill) != 1 || !strings.Contains(body, esc("Retry budget")) {
-			t.Fatalf("live swap lost the kept pill or the list:\n%s", body)
-		}
-	}
-	// The Now line's stale count is the check's, not the live swap's zero.
-	if _, body := l.get(t, "/workspaces"); !strings.Contains(body, "1 stale") {
-		t.Errorf("Now line lost the stale count:\n%s", body)
-	}
-	if _, body := l.get(t, "/knowledge?frag=main"); f.Calls("Staleness") != 2 || strings.Count(body, pill) != 1 {
-		t.Fatalf("r: %d staleness loads, %d pills", f.Calls("Staleness"), strings.Count(body, pill))
-	}
-}
-
-// TestLiveSwapWithoutCheckHasNoPills: a live swap before any check shows
-// the list without pills and runs no check.
-func TestLiveSwapWithoutCheckHasNoPills(t *testing.T) {
-	f := dataFake()
-	l := start(t, Options{}, f)
-	resp, body := l.get(t, "/knowledge?frag=main&live=1")
-	if resp.StatusCode != http.StatusOK || f.Calls("Staleness") != 0 || strings.Contains(body, `>`+esc(view.StaleMark)+`<`) {
-		t.Fatalf("%d, %d staleness loads\n%s", resp.StatusCode, f.Calls("Staleness"), body)
-	}
 }
 
 // TestJSLiveRefresh runs testdata/live_refresh.js, a behaviour test of
@@ -730,7 +690,7 @@ func TestSSEBusChange(t *testing.T) {
 		}
 	})
 	got := st.next(t)
-	if !regexp.MustCompile(`^id: [1-9][0-9]*\nevent: changed\ndata: \["settings","config","home"\]\n\n$`).MatchString(got) {
+	if !regexp.MustCompile(`^id: [1-9][0-9]*\nevent: changed\ndata: \["settings","home"\]\n\n$`).MatchString(got) {
 		t.Fatalf("message %q", got)
 	}
 }

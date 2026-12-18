@@ -219,48 +219,13 @@ cairn agent open                  # jump to the conversation waiting longest
 transcript or a command. A topic URL is a secret. `watch install` is systemd only: on macOS run
 `cairn agent watch` in a tmux window. Guide: [agents.md](agents.md#notifications-and-jump).
 
-## Modules
+## VPS
 
-**What.** Optional parts, off until turned on or detected: `host` (sleep, disk, backups, WIP
-snapshots), `notes` (DevLog notes), `hub` (one config rendered into each tool), `knowledge`
-(notes anchored to code), `servers`, `nvim`.
-
-**Why.** The core stays small; you add a layer only when you want it.
-
-```
-cairn doctor --all                       # which modules are on, and why
-cairn settings modules.knowledge true
-```
-
-**Limits.** `host` is Linux only. Guides: [modules.md](modules.md), [config.md](config.md),
-[knowledge.md](knowledge.md).
-
-## Neovim
-
-**What.** A plugin: pick projects, tasks and conversations, start an agent from Neovim's directory,
-open the note anchored to the code you are reading, show the task and branch in the statusline.
-
-```
-cairn system nvim install        # writes the plugin to ~/.local/share/cairn/nvim, prints the line to add
-cairn doctor nvim
-```
-
-**Limits.** Neovim 0.10 or newer; no keymaps are set for you. Guide: [nvim.md](nvim.md).
-
-## VPS and host
-
-**What.** cairn runs the same on a server: read over `ssh host cairn`, keep agents in tmux there, and
-with the `host` module keep the disk from filling, back up chosen directories and snapshot uncommitted
-work.
+**What.** cairn runs the same on a server: read over `ssh host cairn` and keep agents in tmux there.
 
 ```
 ssh my-vps cairn                 # the TUI over ssh
-cairn host plan                  # what host apply would change
-cairn host apply                 # asks, then runs the root part through sudo once
 ```
-
-**Limits.** The host module is Linux and systemd only; every job prints its plan and acts only with
-`--run`. Guide: [host.md](host.md).
 
 ## Doctor, system and demo
 

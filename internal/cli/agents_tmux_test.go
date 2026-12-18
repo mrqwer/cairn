@@ -13,9 +13,7 @@ import (
 	"github.com/mrqwer/cairn/v3/internal/agents/account"
 	"github.com/mrqwer/cairn/v3/internal/agents/conv"
 	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
-	"github.com/mrqwer/cairn/v3/internal/confighub"
 	"github.com/mrqwer/cairn/v3/internal/keychain"
-	"github.com/mrqwer/cairn/v3/internal/modules"
 	"github.com/mrqwer/cairn/v3/internal/testenv"
 )
 
@@ -25,8 +23,6 @@ import (
 func TestMain(m *testing.M) {
 	maybeRunFakeNvim()
 	testtool.MaybeRun()
-	// The running-tool scan never sees the machine's real processes.
-	confighub.SetRunningToolsForTest(func([]string) ([]string, error) { return nil, nil })
 	// The OS switches are pinned to Linux, so every test means the same on
 	// a Mac (the macOS tests set them to darwin themselves), and no test
 	// reaches a real Keychain.
@@ -58,9 +54,7 @@ func TestMain(m *testing.M) {
 		"CAIRN_PROFILE", "CLAUDE_CONFIG_DIR", "CODEX_HOME"} {
 		_ = os.Unsetenv(k)
 	}
-	// Every module is on, as before modules existed, and no stamp is
-	// written; modules_test.go turns both on where it tests them.
-	moduleSet = modules.All
+	// No upgrade stamp is written; socket_test.go tests it.
 	stampBaseline = func() {}
 	// Outside tmux the commands use the default server (of the test's
 	// private tmux dir) as before; socket_test.go tests the rule.
@@ -78,13 +72,6 @@ func TestMain(m *testing.M) {
 	// No test sends a real desktop notification: notify-send is never
 	// found unless a test points it at a fake.
 	notifyLookPath = func(string) (string, error) { return "", exec.ErrNotFound }
-	// Hub doctor probes only find fake tools named by absolute path.
-	hubLookPath = func(name string) (string, error) {
-		if !filepath.IsAbs(name) {
-			return "", exec.ErrNotFound
-		}
-		return exec.LookPath(name)
-	}
 	cleanup := testenv.ShortTempDir()
 	realHome = hermeticHome()
 	code := m.Run()

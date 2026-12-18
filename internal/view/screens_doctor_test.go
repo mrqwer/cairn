@@ -58,16 +58,14 @@ func TestDoctorNotRunWithoutFetch(t *testing.T) {
 
 func TestDoctorJumpTable(t *testing.T) {
 	cases := map[string]view.ScreenID{
-		"workspace.tmux": view.ScreenWorkspaces, "agents.config": view.ScreenTasks, "knowledge.stale": view.ScreenKnowledge,
-		"confighub.hub": view.ScreenConfig, "host.policy.applied": view.ScreenHost, "sleep.swap.present": view.ScreenHost,
-		"nvidia.units": view.ScreenHost, "gpu.nvidia.units": view.ScreenHost,
+		"workspace.tmux": view.ScreenWorkspaces, "agents.config": view.ScreenTasks,
 	}
 	for id, want := range cases {
 		if got, ok := view.DoctorJump(id); !ok || got != want {
 			t.Errorf("%s: %s %v want %s", id, got, ok, want)
 		}
 	}
-	for _, id := range []string{"x", "workspace", "tasks.x", ""} {
+	for _, id := range []string{"x", "workspace", "tasks.x", "", "knowledge.stale", "host.policy.applied"} {
 		if got, ok := view.DoctorJump(id); ok {
 			t.Errorf("%s jumps to %s", id, got)
 		}

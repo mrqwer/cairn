@@ -102,7 +102,7 @@ func TestCorpusTUIFrames(t *testing.T) {
 
 	// The fixture reached the frames: its rows, the corpus as text, and
 	// the masks where the secret was.
-	for _, want := range []string{"project-01", "conversation 1", "Note about part 3", "mcp.corpus", "alert(1)", "[redacted]", "use token [redacted] please", `"--password",`} {
+	for _, want := range []string{"project-01", "conversation 1", "alert(1)", "[redacted]", "use token [redacted] please"} {
 		if !strings.Contains(seen.String(), want) {
 			t.Errorf("no frame shows %q", want)
 		}

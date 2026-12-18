@@ -10,7 +10,7 @@ import (
 )
 
 // ErrNotWebAction is WebAction's answer for an id the web never runs: an
-// action whose web mode is show (trust, adopt, restore, open, host apply,
+// action whose web mode is show (adopt, restore, open,
 // prune) or no action at all.
 var ErrNotWebAction = errors.New("not an action cairn web runs")
 
@@ -111,14 +111,6 @@ func webAction(ctx context.Context, src Source, id string, p map[string]string) 
 			}
 		}
 		return Action{ID: id, Label: "Archive", Disabled: NothingToArchive}, nil
-	case "knowledge.confirm":
-		return confirmNoteAction(p["note"]), nil
-	case "knowledge.archive":
-		return archiveNoteAction(p["note"]), nil
-	case "config.apply":
-		return configApplyAction(p["item"]), nil
-	case "config.untrust":
-		return configUntrustAction(p["item"]), nil
 	case ActionRename:
 		return webRun(RenameAction(p["conv"]).WithArg(p["name"])), nil
 	case ActionMove, ActionImportant, ActionOpen, ActionUnarchive:
@@ -171,12 +163,7 @@ func webAction(ctx context.Context, src Source, id string, p map[string]string) 
 	case ActionHooksInstall:
 		return HooksInstallAction(p["tool"], p["account"]), nil
 	case "history.undo":
-		ev := p["event"]
-		regrants, err := src.Regrants(ctx, []string{ev})
-		if cancelled(err) {
-			return Action{}, err
-		}
-		return undoAction(ev, regrants[ev], err != nil), nil
+		return undoAction(p["event"]), nil
 	}
 	return Action{}, ErrNotWebAction
 }

@@ -7,14 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/v3/internal/config"
 	"github.com/mrqwer/cairn/v3/internal/history"
-	"github.com/mrqwer/cairn/v3/internal/modules"
 	"github.com/mrqwer/cairn/v3/internal/rev"
 	"github.com/mrqwer/cairn/v3/internal/ui"
 	"github.com/mrqwer/cairn/v3/internal/view"
@@ -27,7 +25,6 @@ type settingJSON struct {
 	view.SettingJSON
 	Default string `json:"default"`
 	Group   string `json:"group"`
-	Module  string `json:"module,omitempty"`
 }
 
 // settingsJSON is cairn settings --json: the user's cairn.toml (the file
@@ -47,7 +44,7 @@ func newSettingsCmd() *cobra.Command {
 		Use:   "settings [<key> [<value>]]",
 		Short: "List, show or change settings in cairn.toml (comments kept; undoable)",
 		Example: `  cairn settings ui.web.port 8080
-  cairn settings modules.servers true
+  cairn settings agents.max_running 2
   cairn settings ui.web.port --unset`,
 		Args: cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -157,11 +154,10 @@ func wrapWords(s string, width int) []string {
 }
 
 // settingsState is what the settings commands read: the merged config with
-// provenance, the modules as resolved and the user's cairn.toml.
+// provenance and the user's cairn.toml.
 type settingsState struct {
 	cfg  *config.Config
 	prov config.Provenance
-	mods modules.Set
 	file string
 	rev  string
 }
@@ -180,40 +176,24 @@ func loadSettings() (settingsState, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return settingsState{}, err
 	}
-	return settingsState{cfg: cfg, prov: prov, mods: moduleSet(), file: file, rev: rev.Of(data)}, nil
+	return settingsState{cfg: cfg, prov: prov, file: file, rev: rev.Of(data)}, nil
 }
 
-// entry is key as set now. A module left unset shows how it resolves
-// (detected, kept from v2, else off by default).
+// entry is key as set now.
 func (s settingsState) entry(f config.Field, key string) settingJSON {
-	e := settingJSON{SettingJSON: view.Setting(s.cfg, s.prov, key), Default: f.Default, Group: f.Group, Module: f.Module}
-	name, isModule := strings.CutPrefix(key, "modules.")
-	tool, isAccount := strings.CutPrefix(key, "agents.account.")
-	switch {
-	case isModule:
-		if v, ok := s.cfg.Modules[name]; ok {
-			e.Value = strconv.FormatBool(v)
-		} else if st := s.mods[name]; st.On {
-			e.Value, e.Layer, e.File = "true", st.How, ""
-		} else {
-			e.Value, e.Layer, e.File = "false", "defaults", "embedded"
-		}
-	case isAccount:
+	e := settingJSON{SettingJSON: view.Setting(s.cfg, s.prov, key), Default: f.Default, Group: f.Group}
+	if tool, ok := strings.CutPrefix(key, "agents.account."); ok {
 		e.Value = view.Safe(s.cfg.Agents.Account[tool])
 	}
-	e.Changed = e.Layer != "defaults" && e.Layer != "detected" && e.Layer != "kept from v2"
+	e.Changed = e.Layer != "defaults"
 	return e
 }
 
 // all is every setting: the schema's fields, with agents.account.<tool>
-// as one row per tool set. The keys of a module that is off are left out
-// (its modules.<name> row stays); get and set still take them.
+// as one row per tool set.
 func (s settingsState) all() []settingJSON {
 	var out []settingJSON
 	for _, f := range config.Schema() {
-		if f.Module != "" && !strings.HasPrefix(f.Key, "modules.") && !s.mods.On(f.Module) {
-			continue
-		}
 		if f.Key != "agents.account.<tool>" {
 			out = append(out, s.entry(f, f.Key))
 			continue

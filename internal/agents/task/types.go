@@ -74,8 +74,8 @@ type Task struct {
 	// conversation names its own.
 	Profile string `toml:"profile,omitempty"`
 	// FinishCommit is set by task finish: the commit the base branch points
-	// at after --merge, the pushed branch tip for --pr. It is the baseline
-	// of the record's anchors; tasks finished before it existed have none.
+	// at after --merge, the pushed branch tip for --pr; tasks finished
+	// before it existed have none.
 	FinishCommit string `toml:"finish_commit,omitempty"`
 }
 

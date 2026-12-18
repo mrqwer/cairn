@@ -49,8 +49,6 @@ var (
 		"nvidia-suspend-then-hibernate.service",
 		"paccache.timer",
 	}
-	// extra paths may never point into these trees.
-	systemTrees = []string{"/etc", "/usr", "/boot", "/bin", "/sbin", "/lib", "/lib64", "/proc", "/sys", "/dev", "/run", "/root", "/efi"}
 
 	unitName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9@_.\-]*\.(service|timer|path|socket|target|mount)$`)
 	gsSchema  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.\-]*$`)
@@ -257,22 +255,6 @@ func CheckUserAction(a Action) error {
 		}
 	default:
 		return fmt.Errorf("%s: unknown action kind", a.Kind)
-	}
-	return nil
-}
-
-// checkExtra rejects config-derived root paths that could reach system trees.
-func checkExtra(extra []string) error {
-	for _, e := range extra {
-		c, ok := cleanAbs(e)
-		if !ok || c == "/" {
-			return fmt.Errorf("extra root path %q: must be an absolute path below /", e)
-		}
-		for _, t := range systemTrees {
-			if c == t || under(c, t) {
-				return fmt.Errorf("extra root path %q: inside system tree %s", e, t)
-			}
-		}
 	}
 	return nil
 }

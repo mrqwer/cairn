@@ -547,15 +547,3 @@ func (g Git) ChangedFiles(base, branch string) ([]string, error) {
 	}
 	return fs, nil
 }
-
-// CommitIDs lists the full ids of the commits on branch that are not on
-// base, oldest first.
-func (g Git) CommitIDs(base, branch string) ([]string, error) {
-	if err := CheckRef(base); err != nil {
-		return nil, err
-	}
-	if err := checkBranch(branch); err != nil {
-		return nil, err
-	}
-	return lines(g.run("log", "--reverse", "--format=%H", base+".."+branch, "--"))
-}

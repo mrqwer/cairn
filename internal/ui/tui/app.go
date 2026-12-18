@@ -22,17 +22,14 @@ const (
 	nowAgents nowKind = iota
 	nowWorkspace
 	nowTasks
-	nowHub
 	nowKinds
 )
 
-// loadMsg is a screen load's result (partial: the list before a slower
-// part, more follows; else the load is over).
+// loadMsg is a screen load's result.
 type loadMsg struct {
-	req     LoadReq
-	s       view.Screen
-	err     error
-	partial bool
+	req LoadReq
+	s   view.Screen
+	err error
 }
 
 // nowMsg is a Now-line input's result: set puts it into the inputs (nil
@@ -152,9 +149,8 @@ type app struct {
 // the start screen is chosen first from the agent records alone
 // (view.StartScreen), which reads no tmux. Before the first frame only the
 // start screen's load reads tmux: the Now inputs that read it (projects
-// to apply, sessions lost) and the poll's baseline start after it. The
-// Now line's stale count comes from Knowledge loads only (staleness runs
-// on entering Knowledge and on r, spec §9). A terminating signal ends Run
+// to apply, sessions lost) and the poll's baseline start after it. A
+// terminating signal ends Run
 // with a *SignalError; q, Ctrl-C and ctx ending with nil.
 //
 // With a Runner (m's Options) action keys run their command: a run-mode
@@ -188,7 +184,6 @@ func Run(ctx context.Context, t Terminal, m *Model, src view.Source, w *view.Wat
 			_ = imp(ctx, func(p view.ImportProgress) { a.send(importMsg{p: p}) })
 		}()
 	}
-	a.loadNow(nowHub)
 	first := time.NewTimer(loadingAfter)
 	defer first.Stop()
 	ticker := time.NewTicker(time.Second)
@@ -402,11 +397,8 @@ func (a *app) load(req LoadReq) {
 	}
 	a.inflight[req.Screen] = true
 	go func() {
-		// Fetch recovers a loader's panic into its error; partial runs on
-		// this goroutine and only hands the screen to the loop.
-		s, err := a.m.Fetch(a.ctx, req, func(s view.Screen) {
-			a.send(loadMsg{req: req, s: s, partial: true})
-		})
+		// Fetch recovers a loader's panic into its error.
+		s, err := a.m.Fetch(a.ctx, req)
 		a.send(loadMsg{req: req, s: s, err: err})
 	}()
 }
@@ -485,18 +477,9 @@ func (a *app) loaded(msg loadMsg) {
 	if id == a.start {
 		a.ready = true
 	}
-	if msg.partial {
-		return
-	}
 	a.inflight[id] = false
 	if id == view.ScreenDoctor && msg.req.Params.Fetch && msg.err == nil {
 		a.doctorRan(msg.s)
-	}
-	if id == view.ScreenKnowledge && !msg.req.ListOnly && msg.err == nil && msg.s.StaleCount != nil &&
-		msg.s.Tab == view.TabAll && msg.req.Params.Query == "" && msg.req.Params.ID == "" {
-		n := *msg.s.StaleCount // the whole root's count, from this load's check
-		a.in.Stale = &n
-		a.setNow()
 	}
 	if q := a.queued[id]; q != nil {
 		delete(a.queued, id)
@@ -557,10 +540,6 @@ func nowLoad(ctx context.Context, src view.Source, k nowKind) func(*view.NowInpu
 		if d, err := src.Tasks(ctx); err == nil {
 			return func(in *view.NowInputs) { in.Tasks = &d }
 		}
-	case nowHub:
-		if h, err := src.Hub(ctx, false); err == nil {
-			return func(in *view.NowInputs) { in.Hub = &h }
-		}
 	default:
 		panic(fmt.Sprintf("now input %d", k))
 	}
@@ -605,8 +584,6 @@ func (a *app) changed(ids []view.ScreenID) {
 			a.loadNow(nowTasks)
 		case view.ScreenWorkspaces:
 			a.loadNow(nowWorkspace)
-		case view.ScreenConfig:
-			a.loadNow(nowHub)
 		}
 	}
 	if home && a.m.id() == view.ScreenHome {

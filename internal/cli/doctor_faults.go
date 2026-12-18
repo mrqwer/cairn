@@ -14,9 +14,9 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v3/internal/config"
 	"github.com/mrqwer/cairn/v3/internal/doctor"
 	"github.com/mrqwer/cairn/v3/internal/history"
-	"github.com/mrqwer/cairn/v3/internal/modules"
 	"github.com/mrqwer/cairn/v3/internal/reconcile"
 	"github.com/mrqwer/cairn/v3/internal/tmux"
 	"github.com/mrqwer/cairn/v3/internal/view"
@@ -126,7 +126,7 @@ func storageChecks(dirs xdg.Dirs) []doctor.Check {
 func cairnFiles(dirs xdg.Dirs) []string {
 	return []string{filepath.Join(dirs.Config, "cairn.toml"), filepath.Join(dirs.State, "history.jsonl"),
 		filepath.Join(dirs.State, "history.damaged.jsonl"), filepath.Join(dirs.State, "agents", "conversations.jsonl"),
-		filepath.Join(dirs.State, modules.BaselineFile)}
+		filepath.Join(dirs.State, BaselineFile)}
 }
 
 // existing is d, else its nearest ancestor that exists.
@@ -193,12 +193,14 @@ func recordsChecks(dirs xdg.Dirs, now time.Time) []doctor.Check {
 var badValueRe = regexp.MustCompile(`^config: ([a-z0-9_.]+) \(set by user layer`)
 
 // configChecks is one "cairn config" check when cairn.toml (or a layer
-// over it) cannot be read: the host checks stop on it, but without the
-// host module nothing else would say so.
+// over it) cannot be read, else the note on removed settings (if any).
 func configChecks() []doctor.Check {
-	_, _, err := loadConfig()
+	cfg, _, err := loadConfig()
+	if err == nil {
+		return removedChecks(cfg)
+	}
 	var pe *fs.PathError
-	if err == nil || errors.As(err, &pe) { // a file that cannot be read: the cairn directories row
+	if errors.As(err, &pe) { // a file that cannot be read: the cairn directories row
 		return nil
 	}
 	fix := "correct the file at the line named (cairn settings shows and changes values once it reads); until then commands that read it fail or use the defaults"
@@ -210,7 +212,36 @@ func configChecks() []doctor.Check {
 	return []doctor.Check{check{"workspace.cairnconfig", "cairn config", func(context.Context) doctor.Result { return r }}}
 }
 
-// baselineChecks is one "Modules baseline" check when a damaged
+// IDRemoved is the doctor check naming the config keys of modules removed
+// in v4 that a config file still sets.
+const IDRemoved = "workspace.removed"
+
+// removedChecks is one "Removed settings" note when a config layer still
+// sets keys of the modules removed in v4 (the host module, the knowledge
+// notes, the config hub, the module switches): they are ignored. The
+// files those modules left are named too; nothing of them is deleted.
+func removedChecks(cfg *config.Config) []doctor.Check {
+	if len(cfg.Removed) == 0 {
+		return nil
+	}
+	ev := "removed in v4, ignored: " + strings.Join(cfg.Removed, ", ")
+	if dirs, err := xdg.Resolve(os.Getenv); err == nil {
+		var left []string
+		for _, d := range []string{filepath.Join(dirs.Config, "hub"), filepath.Join(dirs.Data, "knowledge"), filepath.Join(dirs.State, "records"),
+			filepath.Join(dirs.State, "host"), filepath.Join(dirs.State, "confighub"), filepath.Join(dirs.Data, "nvim")} {
+			if wsRoot.Exists(d) {
+				left = append(left, d)
+			}
+		}
+		if len(left) > 0 {
+			ev += "; their files are left as they were: " + strings.Join(left, ", ")
+		}
+	}
+	r := doctor.Result{Status: doctor.Warn, Evidence: ev, Fix: "delete these keys from your cairn.toml (or profile); they no longer do anything"}
+	return []doctor.Check{check{IDRemoved, "Removed settings", func(context.Context) doctor.Result { return r }}}
+}
+
+// baselineChecks is one "Upgrade stamp" check when a damaged
 // modules-baseline.json was recovered (its bytes kept aside). An
 // unreadable stamp is the cairn directories row's (cairnFiles).
 func baselineChecks(dirs xdg.Dirs) []doctor.Check {
@@ -219,9 +250,9 @@ func baselineChecks(dirs xdg.Dirs) []doctor.Check {
 		return nil
 	}
 	r := doctor.Result{Status: doctor.Warn,
-		Evidence: fmt.Sprintf("the modules baseline was damaged and recovered as %q; the damaged bytes are kept in %s", baseline(dirs), strings.Join(kept, ", ")),
-		Fix:      "check that cairn doctor --all lists the modules you use (change one: cairn settings modules.<name> true|false), then rm " + strings.Join(kept, " ")}
-	return []doctor.Check{check{"workspace.baseline", "Modules baseline", func(context.Context) doctor.Result { return r }}}
+		Evidence: fmt.Sprintf("the upgrade stamp was damaged and recovered as %q; the damaged bytes are kept in %s", baseline(dirs), strings.Join(kept, ", ")),
+		Fix:      "check the tmux server cairn uses (cairn settings tmux.socket), then rm " + strings.Join(kept, " ")}
+	return []doctor.Check{check{"workspace.baseline", "Upgrade stamp", func(context.Context) doctor.Result { return r }}}
 }
 
 // deadPaneChecks is one "Dead panes" check when panes are dead that cairn

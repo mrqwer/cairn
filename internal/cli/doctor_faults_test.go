@@ -11,9 +11,8 @@ import (
 	"github.com/mrqwer/cairn/v3/internal/doctor"
 	"github.com/mrqwer/cairn/v3/internal/fsx"
 	"github.com/mrqwer/cairn/v3/internal/history"
-	"github.com/mrqwer/cairn/v3/internal/host"
-	"github.com/mrqwer/cairn/v3/internal/modules"
 	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v3/internal/workspace"
 	"github.com/mrqwer/cairn/v3/internal/xdg"
 )
 
@@ -160,7 +159,7 @@ func TestDamagedBaselineRecovers(t *testing.T) {
 			p := filepath.Join(dirs.State, "modules-baseline.json")
 			switch {
 			case c.evidence == "unit":
-				writeTestFile(t, filepath.Join(host.UserUnitDir(dirs), "cairn-up.service"), "[Unit]\n")
+				writeTestFile(t, filepath.Join(workspace.UserUnitDir(dirs), "cairn-up.service"), "[Unit]\n")
 			case strings.HasPrefix(c.evidence, "config:"):
 				writeTestFile(t, filepath.Join(dirs.Config, strings.TrimPrefix(c.evidence, "config:")), "")
 			case c.evidence != "":
@@ -182,7 +181,7 @@ func TestDamagedBaselineRecovers(t *testing.T) {
 				t.Fatalf("kept bytes %q", b)
 			}
 			r := runOnly(t, baselineChecks(dirs))
-			if r.Status != doctor.Warn || !strings.Contains(r.Evidence, kept[0]) || !strings.Contains(r.Fix, "cairn settings modules.") {
+			if r.Status != doctor.Warn || !strings.Contains(r.Evidence, kept[0]) || !strings.Contains(r.Fix, "cairn settings tmux.socket") {
 				t.Fatalf("doctor: %+v", r)
 			}
 			// A second damage keeps both copies.
@@ -342,18 +341,46 @@ func TestDamagedFreshStampSocket(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			dirs := baselineHome(t)
-			oldSet, oldSys := moduleSet, sysRoot
-			t.Cleanup(func() { moduleSet, sysRoot = oldSet, oldSys })
-			moduleSet, sysRoot = detectModules, fsx.Root{Dir: t.TempDir()} // no system host state
+			oldSys := sysRoot
+			t.Cleanup(func() { sysRoot = oldSys })
+			sysRoot = fsx.Root{Dir: t.TempDir()} // no system host state
 			if c.earlier {
 				writeTestFile(t, filepath.Join(dirs.State, damagedStampPrefix+"20260101T000000Z"), "{y")
 			}
 			p := filepath.Join(dirs.State, "modules-baseline.json")
 			writeTestFile(t, p, c.stamp)
 			writeBaseline()
-			if st := readStamp(dirs); st.From != modules.BaselineFresh || st.Socket != c.want {
+			if st := readStamp(dirs); st.From != BaselineFresh || st.Socket != c.want {
 				t.Fatalf("stamp %+v, want socket %q", st, c.want)
 			}
 		})
+	}
+}
+
+// TestDoctorNotesRemovedSettings: a cairn.toml that still sets the
+// sections of the modules removed in v4 loads, every command works, and
+// cairn doctor prints one note naming the ignored keys; the files those
+// modules left are named and left as they were.
+func TestDoctorNotesRemovedSettings(t *testing.T) {
+	dir := hostTestEnv(t)
+	writeTestFile(t, filepath.Join(dir, "config/cairn/cairn.toml"), "[agents]\nmax_running = 2\n\n[modules]\nhost = true\nknowledge = true\n\n"+
+		"[host.sleep]\nlid = \"suspend\"\n\n[knowledge]\nroot = \"~/notes\"\n\n[confighub]\ntools = [\"claude\"]\n\n[tasks]\ngate_banned = [\"x\"]\n")
+	kept := filepath.Join(dir, "data/cairn/knowledge/a.md")
+	writeTestFile(t, kept, "# A\n")
+	if got := mustRun(t, "", "settings", "agents.max_running"); got != "2\n" {
+		t.Fatalf("settings: %q", got)
+	}
+	out, _ := runDoctor(t, "doctor", "workspace")
+	want := "removed in v4, ignored: confighub.tools, host.sleep.lid, knowledge.root, modules.host, modules.knowledge, tasks.gate_banned"
+	if strings.Count(out, "removed in v4") != 1 || !strings.Contains(out, want) || !strings.Contains(out, filepath.Join(dir, "data/cairn/knowledge")) {
+		t.Fatalf("doctor:\n%s", out)
+	}
+	if b, err := os.ReadFile(kept); err != nil || string(b) != "# A\n" {
+		t.Fatalf("knowledge data touched: %q %v", b, err)
+	}
+	// Without removed keys there is no note.
+	writeTestFile(t, filepath.Join(dir, "config/cairn/cairn.toml"), "[agents]\nmax_running = 2\n")
+	if out, _ := runDoctor(t, "doctor", "workspace", "--all"); strings.Contains(out, "removed in v4") {
+		t.Fatalf("note without removed keys:\n%s", out)
 	}
 }

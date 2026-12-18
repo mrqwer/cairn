@@ -85,12 +85,6 @@ func parityHome(t *testing.T) (*viewtest.Home, view.Env) {
 	h.PutTask(task.Task{ID: "01JT0000000000000000000FIX", Title: "Fix login", Slug: "fix-login", Project: "api",
 		Isolation: task.IsolationHere, Status: task.StatusOpen, CreatedAt: t0,
 		Repos: []task.Repo{{Repo: root, Base: "main", BaseCommit: strings.Repeat("a", 40), Branch: "task/fix-login"}}})
-	h.AddNote("api/pool.md", "---\ncairn: 1\nid: 01JDQ8ABCDEFGHJKMNPQRSTV01\ntitle: Pool size\ntype: decision\nproject: api\n"+
-		"created: 2026-11-01T09:00:00Z\nupdated: 2026-11-01T09:00:00Z\n---\nKeep the login pool at eight.\n")
-	h.AddNote("foreign.md", "# Foreign note\nlogin needle text\n")
-	h.WriteFile(filepath.Join(h.Env.Dirs.Config, "hub", "hub.toml"),
-		"version = 1\n\n[context.base]\ntools = [\"claude\"]\n\n[mcp.srv]\ncommand = \"srv-mcp\"\ntools = [\"codex\"]\n")
-	h.WriteFile(filepath.Join(h.Env.Dirs.Config, "hub", "context", "base.md"), "Base\n")
 
 	e := h.Env
 	e.Socket = socket
@@ -100,7 +94,7 @@ func parityHome(t *testing.T) (*viewtest.Home, view.Env) {
 		}
 		return tmux.NewClient(s), nil
 	}
-	e.HubLookPath, e.UsageLookPath, e.Now = exec.LookPath, exec.LookPath, time.Now
+	e.UsageLookPath, e.Now = exec.LookPath, time.Now
 	return h, e
 }
 
@@ -137,10 +131,6 @@ func TestAPIMatchesCLIJSON(t *testing.T) {
 		{"conversations?archived=1", []string{"agents", "ls", "--archived", "--json"}},
 		{"usage", []string{"agents", "usage", "--json"}},
 		{"usage?by=task", []string{"agents", "usage", "--by", "task", "--json"}},
-		{"knowledge", []string{"knowledge", "ls", "--json"}},
-		{"knowledge?q=login", []string{"knowledge", "find", "login", "--json"}},
-		{"config/status", []string{"config", "status", "--json"}},
-		{"config/diff", []string{"config", "diff", "--json"}},
 		{"history", []string{"history", "--json"}},
 		{"history?limit=0", []string{"history", "-n", "0", "--json"}},
 		{"settings", []string{"config", "explain", "--json"}},

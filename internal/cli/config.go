@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 
@@ -14,9 +15,6 @@ import (
 )
 
 func loadConfig() (*config.Config, config.Provenance, error) {
-	if err := config.CheckEnv(os.Environ()); err != nil {
-		return nil, nil, err
-	}
 	dirs, err := xdg.Resolve(os.Getenv)
 	if err != nil {
 		return nil, nil, err
@@ -39,11 +37,7 @@ func newConfigCmd() *cobra.Command {
 			for _, e := range errs {
 				cmd.PrintErrf("%s: %s\n", e.Key, e.Msg)
 			}
-			hubOK, err := validateHub(cmd)
-			if err != nil {
-				return err
-			}
-			if len(errs) > 0 || !hubOK {
+			if len(errs) > 0 {
 				return errors.New("configuration is invalid")
 			}
 			cmd.Println("configuration ok")
@@ -51,9 +45,6 @@ func newConfigCmd() *cobra.Command {
 		},
 	})
 	cmd.AddCommand(newConfigExplainCmd(), newConfigLsCmd(), newConfigMemoryCmd())
-	cmd.AddCommand(newConfigInitCmd(), newConfigShowCmd(), newConfigStatusCmd(), newConfigDoctorCmd(),
-		newConfigDiffCmd(), newConfigApplyCmd(), newConfigRmCmd(), newConfigReleaseCmd(), newConfigExecCmd(),
-		newConfigTrustCmd(), newConfigUntrustCmd(), newConfigAdoptCmd(), newConfigDriftCmd())
 	return cmd
 }
 
@@ -65,12 +56,6 @@ func newConfigExplainCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			key := optionalArg(args)
-			if strings.HasPrefix(key, "hub.") {
-				if asJSON {
-					return errors.New("--json does not apply to hub.* keys; run cairn config explain " + view.Safe(key))
-				}
-				return explainHub(cmd, key)
-			}
 			cfg, prov, err := loadConfig()
 			if err != nil {
 				return err
@@ -108,4 +93,19 @@ func newConfigExplainCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the settings as JSON")
 	return cmd
+}
+
+func loadValidConfig() (*config.Config, error) {
+	cfg, _, err := loadConfig()
+	if err != nil {
+		return nil, err
+	}
+	if errs := cfg.Validate(); len(errs) > 0 {
+		all := make([]error, len(errs))
+		for i, e := range errs {
+			all[i] = e
+		}
+		return nil, fmt.Errorf("configuration is invalid: %w", errors.Join(all...))
+	}
+	return cfg, nil
 }

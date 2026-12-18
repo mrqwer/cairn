@@ -11,7 +11,6 @@ import (
 
 	"github.com/mrqwer/cairn/v3/internal/agents/conv"
 	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/knowledge"
 	"github.com/mrqwer/cairn/v3/internal/tmux"
 	"github.com/mrqwer/cairn/v3/internal/view"
 	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
@@ -31,7 +30,6 @@ func TestSourceReadsStartNoProcess(t *testing.T) {
 	h.PutTask(task.Task{ID: "01T1", Title: "Fix", Slug: "fix", Project: "demo", Isolation: task.IsolationHere, Status: task.StatusOpen,
 		CreatedAt: at, Repos: []task.Repo{{Repo: h.Dir, Base: "main", BaseCommit: strings.Repeat("a", 40), Branch: "task/fix"}}})
 	h.PutConv(conv.Conversation{ID: "01C1", Tool: "claude", Name: "c", Project: "demo", Task: "01T1", State: conv.StateWorking, LastActivityAt: at})
-	h.AddNote("first.md", "# First note\nneedle\n")
 	src := h.Source()
 	ctx := context.Background()
 
@@ -55,32 +53,11 @@ func TestSourceReadsStartNoProcess(t *testing.T) {
 	if tail, err := src.Transcript(ctx, "01C1", 20); err != nil || tail.Note == "" {
 		t.Fatalf("transcript %+v %v", tail, err)
 	}
-	if sums, _, err := src.Notes(ctx, knowledge.Filter{}); err != nil || len(sums) != 1 {
-		t.Fatalf("notes %+v %v", sums, err)
-	}
-	if st, err := src.Staleness(ctx, knowledge.Filter{}); err != nil || st.Notes != 1 {
-		t.Fatalf("staleness %+v %v", st, err)
-	}
-	if kj, err := src.FindNotes(ctx, "needle"); err != nil || len(kj.Hits) != 1 {
-		t.Fatalf("find %+v %v", kj, err)
-	}
-	if n, err := src.Note(ctx, "first.md"); err != nil || !strings.Contains(n.Body, "needle") {
-		t.Fatalf("note %+v %v", n, err)
-	}
-	if _, err := src.Hub(ctx, true); err != nil {
-		t.Fatalf("hub %v", err)
-	}
-	if _, err := src.HostPlan(ctx); err != nil {
-		t.Fatalf("host plan %v", err)
-	}
 	if hj, err := src.History(ctx, 200); err != nil || hj.Events == nil {
 		t.Fatalf("history %+v %v", hj, err)
 	}
 	if _, err := src.HistoryShow(ctx, "000001"); err == nil {
 		t.Fatal("history show of no event")
-	}
-	if m, err := src.Regrants(ctx, []string{"000001"}); err != nil || len(m) != 0 {
-		t.Fatalf("regrants of no event: %v %v", m, err)
 	}
 	if ss, err := src.Settings(ctx); err != nil || len(ss) == 0 {
 		t.Fatalf("settings %d %v", len(ss), err)
@@ -89,18 +66,14 @@ func TestSourceReadsStartNoProcess(t *testing.T) {
 		t.Fatalf("now %v", src.Now())
 	}
 
-	if root, err := src.NotesRoot(ctx); err != nil || root != h.Env.Dirs.Data+"/knowledge" {
-		t.Fatalf("notes root %q %v", root, err)
-	}
-
 	// And through the screens.
-	for _, id := range []view.ScreenID{view.ScreenWorkspaces, view.ScreenTasks, view.ScreenKnowledge, view.ScreenSettings} {
+	for _, id := range []view.ScreenID{view.ScreenWorkspaces, view.ScreenTasks, view.ScreenSettings} {
 		s, err := view.Load(ctx, src, id, view.Params{})
 		if err != nil || len(s.Rows) == 0 {
 			t.Fatalf("%s: %+v %v", id, s, err)
 		}
 	}
-	for _, id := range []view.ScreenID{view.ScreenConfig, view.ScreenHost, view.ScreenHistory, view.ScreenDoctor} {
+	for _, id := range []view.ScreenID{view.ScreenHistory, view.ScreenDoctor} {
 		s, err := view.Load(ctx, src, id, view.Params{})
 		if err != nil {
 			t.Fatalf("%s: %v", id, err)
@@ -110,9 +83,6 @@ func TestSourceReadsStartNoProcess(t *testing.T) {
 				t.Fatalf("%s: %+v", id, pr)
 			}
 		}
-	}
-	if s, err := view.Load(ctx, src, view.ScreenKnowledge, view.Params{ID: "first.md"}); err != nil || s.Detail == nil {
-		t.Fatalf("note detail %+v %v", s, err)
 	}
 }
 

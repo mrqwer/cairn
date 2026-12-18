@@ -6,10 +6,9 @@ Example profiles only: anonymised, for people to copy and adjust. Each one mirro
 | Example | For |
 |---|---|
 | `examples/minimal/` | one project, one shell. Start here. |
-| `examples/solo-ai/` | one developer with AI agents: tasks in worktrees, PRs through `gh`, agent profiles, a small config hub |
+| `examples/solo-ai/` | one developer with AI agents: tasks in worktrees, PRs through `gh`, agent profiles |
 | `examples/tmux-heavy/` | many projects, claude + codex + agy, a per-machine layer, and `tmux.conf.example` mapping Alt-key popups to cairn |
-| `examples/devlog-owner/` | a power user with every layer: a notes vault with a note per project, modules set explicitly, two claude accounts, a laptop and a VPS profile, hub items per machine and per project. `cairn.toml` lists the layers |
-| `examples/arch-nvidia-laptop/` | host sleep settings for an Arch laptop with an NVIDIA GPU, swap file, systemd-boot, GNOME |
+| `examples/devlog-owner/` | a power user with every layer: a notes vault with a note per project, two claude accounts, a laptop and a VPS profile. `cairn.toml` lists the layers |
 
 Try one without touching your config, then install it without overwriting anything:
 

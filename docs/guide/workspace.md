@@ -1,6 +1,6 @@
 # Workspace guide
 
-Project windows need tmux 3.2 or newer (reading works without it, see [modules.md](modules.md)).
+Project windows need tmux 3.2 or newer (reading works without it).
 Check with `cairn doctor workspace`.
 
 ## Quickstart (1 minute)
@@ -20,10 +20,10 @@ Inside tmux, cairn uses the server you are in. Outside tmux, reading needs no tm
 a new home cairn never adds sessions to your default tmux server: `cairn sync`, `cairn open`,
 `cairn agent new` and the rest use a server of their own, socket `cairn`. `sync` and `up` print how
 to get there: `tmux -L cairn attach`. The choice is made once and recorded in
-`$XDG_STATE_HOME/cairn/modules-baseline.json` (`"socket"`), so turning on a module later does not
+`$XDG_STATE_HOME/cairn/modules-baseline.json` (`"socket"`), so later changes do not
 move your sessions. `--socket NAME` or `CAIRN_TMUX_SOCKET=NAME` picks a server
 explicitly, inside tmux or not. A home that used cairn before v3 (its sessions and
-`cairn-up.service` are on the default server), or one with the host module on (its
+`cairn-up.service` are on the default server), or one that used the host module of v3 (its
 `cairn-tmux.service` starts the default server), keeps using the default server outside tmux.
 So does any home that shows earlier use when the choice is made: projects, history, accounts,
 conversation records, installed cairn units, a damaged stamp kept aside
@@ -166,11 +166,10 @@ dir does not stop loading; `cairn doctor workspace` warns about it. With dirs:
   tool with the adapter's `add_dir` (`--add-dir <dir>` for claude, codex and agy); a missing one is left
   out with a note;
 - a directory inside a dir belongs to the project: `agent import`, `agent open --cwd`, `project which`,
-  `task new` and the knowledge scope. When roots and dirs of several projects nest, the deepest wins, and at
+  and `task new`. When roots and dirs of several projects nest, the deepest wins, and at
   equal depth a project's root beats another project's dir. Paths are compared as written (a symlinked dir
   is matched by the path in the config, except in `project which`, which resolves symlinks);
-- `cairn project ls` (and `--json`, `dirs`) and the project details in `cairn ui` / `cairn web` list them;
-- the WIP snapshots look for repositories in them as in project roots.
+- `cairn project ls` (and `--json`, `dirs`) and the project details in `cairn ui` / `cairn web` list them.
 
 ## The project's DevLog note
 
@@ -186,8 +185,8 @@ for the entry whose `tmux_session` is the project's session (else whose `id` is 
 `cairn open <project> --note` opens it in `$VISUAL`/`$EDITOR`: in a tmux popup inside tmux, here on a
 terminal, and from `cairn web` (no terminal) in a new window of the tmux client you used last.
 `cairn doctor workspace` warns when the registry and cairn disagree (a registry project cairn does not
-have, another tmux session, another primary repository) and names the fix; a plain `cairn doctor` does
-so while the `notes` module is on ([modules.md](modules.md)). cairn never edits the registry.
+have, another tmux session, another primary repository) and names the fix. cairn never edits the
+registry.
 
 ## Undo
 
