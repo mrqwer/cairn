@@ -1,0 +1,66 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"slices"
+	"testing"
+
+	"github.com/mrqwer/cairn/v3/internal/view"
+)
+
+// The control surface on the web: each action previews the exact cairn
+// command it runs (the session stop also its --plan output), the
+// destructive ones are marked so the page asks, and a run with the
+// digest runs exactly that argv.
+func TestAppControlActions(t *testing.T) {
+	f := newFakeCLI(t)
+	f.write(t, "run", "ok")
+	l := startActions(t, Options{}, dataFake(), f)
+	cases := []struct {
+		id, q, cmd string
+		destroys   bool
+	}{
+		{view.ActionRestart, "conv=01C1", "cairn agent restart 01C1", true},
+		{view.ActionRm, "conv=01C1", "cairn agent rm 01C1", true},
+		{view.ActionPurge, "conv=01C1", "cairn agent rm 01C1 --purge --yes", true},
+		{view.ActionStop, "project=api", "cairn project stop api --yes", true},
+		{view.ActionWindowAdd, "project=api&name=logs", "cairn project window add api logs", false},
+		{view.ActionWindowRm, "project=api&window=logs", "cairn project window rm api logs", true},
+		{view.ActionWindowRename, "project=api&window=logs&name=journal", "cairn project window rename api logs journal", false},
+		{view.ActionProjectRename, "project=api&name=backend", "cairn project rename api backend", false},
+		{view.ActionProjectArchive, "project=api", "cairn project archive api", true},
+	}
+	var want []string
+	for _, c := range cases {
+		doc := appPreview(t, l, c.id, c.q)
+		if doc.Command != c.cmd || doc.Digest == "" || doc.Refuse != "" || doc.Destroys != c.destroys {
+			t.Fatalf("%s: %+v", c.id, doc)
+		}
+		if c.id == view.ActionStop && doc.PreviewCmd != "cairn project stop api --plan" {
+			t.Fatalf("stop preview: %+v", doc)
+		}
+		form, _ := url.ParseQuery(c.q)
+		form.Set("digest", doc.Digest)
+		resp, body := l.post(t, "/ui/action/"+c.id, form)
+		var job uiJob
+		if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &job) != nil || job.Command != c.cmd {
+			t.Fatalf("%s run: %d %s", c.id, resp.StatusCode, body)
+		}
+		waitAppJob(t, l, job.ID)
+		want = append(want, c.cmd[len("cairn "):])
+	}
+	runs := f.runs()
+	for _, w := range want {
+		if !slices.Contains(runs, w) {
+			t.Errorf("never ran %q (ran %q)", w, runs)
+		}
+	}
+	// A window name that could be read as a flag or a path is refused.
+	for _, q := range []string{"project=api&name=-x", "project=api&name=a/b", "project=nope&name=x"} {
+		if resp, _ := l.get(t, "/ui/action/"+view.ActionWindowAdd+"?"+q); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %d", q, resp.StatusCode)
+		}
+	}
+}

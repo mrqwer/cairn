@@ -204,7 +204,9 @@ func finishPreview(notUndoable, loss bool) string {
 func TestAllowlistIsTheConfirmActions(t *testing.T) {
 	want := []string{"accounts.add", "accounts.default", "accounts.login", "agents.archive", "agents.clean", "agents.mark.important", "agents.mark.open", "agents.move", "agents.name",
 		"agents.new", "agents.resume", "agents.send", "agents.switch", "agents.unarchive", "doctor", "harness.install", "history.undo",
-		"note.open", "task.finish", "task.new", "todo.add", "todo.done", "todo.edit", "todo.reopen", "todo.rm", "todo.start", "ws.apply", "ws.edit", "ws.keep", "ws.open", "ws.plan", "ws.up"}
+		"note.open", "project.archive", "project.rename", "project.stop", "project.window.add", "project.window.rename", "project.window.rm", "task.finish", "task.new", "todo.add", "todo.done", "todo.edit", "todo.reopen", "todo.rm", "todo.start", "ws.apply", "ws.edit", "ws.keep", "ws.open", "ws.plan", "ws.up"}
+	want = append(want, "agents.purge", "agents.restart", "agents.rm")
+	sort.Strings(want)
 	var got []string
 	for id, spec := range Allowlist {
 		got = append(got, id)

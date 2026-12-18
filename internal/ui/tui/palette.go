@@ -41,20 +41,25 @@ func (m *Model) openPalette() {
 	}
 	object := m.selObject()
 	acts := m.actions()
+	// The essentials first (spec v4 "Control surface"): go there, a new
+	// conversation, then the selection's other actions (rename, restart,
+	// windows, session, archive, delete), then the rest.
 	goAct, hasGo := view.GoAction(acts)
-	for _, a := range acts {
-		key := ""
-		if hasGo && a.ID == goAct.ID {
-			key = "Enter"
-		}
-		addAct(a, object, key)
+	if hasGo {
+		addAct(goAct, object, "Enter")
 	}
-	if hp, ok := m.selProject(); ok {
+	hp, hasProject := m.selProject()
+	if hasProject {
 		for _, nt := range view.NewTools {
 			if t := view.NewTool(nt.Key, m.o.Tools); t != "" {
 				addAct(view.NewConvAction(hp.ID, t), hp.ID, "n "+string(nt.Key))
 			}
 		}
+	}
+	for _, a := range acts {
+		addAct(a, object, "")
+	}
+	if hasProject {
 		m.boardPalette(hp, addAct)
 		if hp.Note != nil && m.notesOn() {
 			path := hp.Note.Path

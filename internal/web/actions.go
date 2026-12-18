@@ -101,6 +101,17 @@ var Allowlist = map[string]ActionSpec{
 	view.ActionTodoDone:   {ID: view.ActionTodoDone, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, todoParam}},
 	view.ActionTodoReopen: {ID: view.ActionTodoReopen, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, todoParam}},
 	view.ActionTodoRm:     {ID: view.ActionTodoRm, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, todoParam}},
+	// The control surface (spec v4): a conversation's restart and delete,
+	// a project's windows, session, name and archive.
+	view.ActionRestart:        {ID: view.ActionRestart, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}}},
+	view.ActionRm:             {ID: view.ActionRm, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}, revParam}},
+	view.ActionPurge:          {ID: view.ActionPurge, Params: []ParamSpec{{Name: "conv", Kind: ParamConv}}},
+	view.ActionStop:           {ID: view.ActionStop, Params: []ParamSpec{{Name: "project", Kind: ParamProject}}},
+	view.ActionWindowAdd:      {ID: view.ActionWindowAdd, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, {Name: "name", Kind: ParamSlug}}},
+	view.ActionWindowRm:       {ID: view.ActionWindowRm, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, {Name: "window", Kind: ParamSlug}}},
+	view.ActionWindowRename:   {ID: view.ActionWindowRename, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, {Name: "window", Kind: ParamSlug}, {Name: "name", Kind: ParamSlug}}},
+	view.ActionProjectRename:  {ID: view.ActionProjectRename, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, {Name: "name", Kind: ParamSlug}}},
+	view.ActionProjectArchive: {ID: view.ActionProjectArchive, Params: []ParamSpec{{Name: "project", Kind: ParamProject}, revParam}},
 	view.ActionHooksInstall: {ID: view.ActionHooksInstall, Params: []ParamSpec{{Name: "tool", Kind: ParamChoice, Choices: []string{"claude", "codex"}},
 		{Name: "account", Kind: ParamSlug, Optional: true}}},
 }
@@ -530,6 +541,8 @@ func backOf(id string, p map[string]string) string {
 	switch {
 	case id == "ws.apply" || id == "ws.keep":
 		return screenPath(view.ScreenWorkspaces, p["project"], nil)
+	case strings.HasPrefix(id, "project."):
+		return screenPath(view.ScreenWorkspaces, p["project"], nil)
 	case strings.HasPrefix(id, "ws."):
 		return screenPath(view.ScreenWorkspaces, "", nil)
 	case strings.HasPrefix(id, "history."):
@@ -689,6 +702,10 @@ func fieldLabel(name string) string {
 		return view.FieldCheckout
 	case "mode":
 		return view.FieldFinishMode
+	case "name":
+		return view.FieldName
+	case "window":
+		return view.FieldWindow
 	}
 	return name
 }

@@ -241,7 +241,7 @@ export function homeHead() {
   const busy = live.filter((c) => c.state === 'working').length, wait = live.filter((c) => c.state === 'waiting').length;
   return head(null, icon('home', 'lead'), 'Home', [fact(d.projects.length, d.projects.length === 1 ? 'project' : 'projects'), fact(live.length, 'conversations'),
     wait ? fact(wait, 'waiting', 'warn') : null, busy ? fact(busy, 'working', 'info') : null],
-  [btn('Sync', 'sync', '', () => act('ws.up', {}), 'danger'), btn('Doctor', 'pulse', 'g d', () => act('doctor', {}))]);
+  [btn('Doctor', 'pulse', 'g d', () => act('doctor', {})), btn('Sync', 'sync', '', () => act('ws.up', {}), 'ghost')]); // Sync: rarely needed, last
 }
 export function homeCells(r) {
   const c = r.conv;

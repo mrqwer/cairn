@@ -124,6 +124,11 @@ func (m *Model) runAction(a view.Action) Effect {
 			m.openMove(a)
 			return Effect{}
 		}
+	case view.ActionWindowAdd, view.ActionWindowRm, view.ActionWindowRename, view.ActionProjectRename:
+		if needsForm(a) {
+			m.openControlForm(a)
+			return Effect{}
+		}
 	case view.ActionAddProject:
 		m.form = &form{title: a.Label, act: a, arg: true, fields: []field{{label: view.FieldProjectID, text: true}}}
 		m.mode = modeForm

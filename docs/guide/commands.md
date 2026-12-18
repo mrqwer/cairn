@@ -159,6 +159,15 @@ terminal); cairn undo puts both back. --transcript is the old spelling of --purg
 --purge, always asks) then deletes the conversation in the tool: not undoable. Details:
 [agents.md](agents.md#removing-a-conversation-and-the-trash).
 
+## `cairn agent restart`
+
+`cairn agent restart <id|name>` stops the conversation's tool in its pane and resumes the same
+conversation there at once, on the same account (the pane takes the request within a second; one
+tool runs at a time). A conversation that does not run is opened in its pane instead, without
+moving your tmux client (`cairn agent open <id> --no-switch`). Refused: a running conversation whose
+tool id is not known yet (a relaunch would start a new conversation), and one running outside a
+cairn pane (exit the tool, then `cairn agent open`). The terminal UI's `X` and the web's Restart run it.
+
 ## `cairn agent set`
 
 Sets the conversation's own --profile and --model ('' clears either). One history event (cairn
@@ -386,6 +395,16 @@ absolute ones cleaned. Adding one that is there, or removing one that is not, ch
 Sets `status = "archived"`: cairn stops managing the project; its tmux session is left as it is.
 With `--kill` the session is closed too, refused while one of the project's conversations runs
 unless `--yes`. `project unarchive` makes it active again; `project rm` removes an archived one.
+
+## `cairn project stop`
+
+`cairn project stop <p>` closes the project's tmux session: its windows and the tools running in
+them. Only the session cairn manages for the project (its marker names the project) is ever
+closed; a session of the same name made by hand is left alone. It asks y/N, naming the session,
+its windows and the conversations it stops; off a terminal it needs `--yes`. `--plan` only says what
+would be closed. Not undoable: `cairn open <p>` starts the session again and its conversations
+resume in their panes. The project file is not changed (`cairn project archive` also stops managing
+it). The terminal UI's `s` and the web's Stop session run it.
 
 ## `cairn settings`
 

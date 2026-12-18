@@ -465,7 +465,8 @@ type uiPreviewDoc struct {
 // they hide, remove or rewrite something (archive, clean, undo, apply,
 // finish).
 var destructive = map[string]bool{view.ActionTodoRm: true, "agents.archive": true, view.ActionClean: true, "history.undo": true, "ws.apply": true,
-	"ws.up": true, view.ActionFinish: true, view.ActionHooksInstall: true}
+	"ws.up": true, view.ActionFinish: true, view.ActionHooksInstall: true, view.ActionRestart: true, view.ActionRm: true, view.ActionPurge: true, view.ActionStop: true,
+	view.ActionWindowRm: true, view.ActionProjectArchive: true}
 
 // uiGate is actionGate for the app: a JSON refusal.
 func (s *Server) uiGate(w http.ResponseWriter) bool {

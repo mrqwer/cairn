@@ -7,6 +7,7 @@ import { PREVIEW, curRow, move, renderMain, scr, setCur, toggleOpen, togglePick 
 import { OVER, closeOverlay, help, palette } from './palette.js';
 import { act, curProject, moveTo, newTools, rename, targets, toast, toggleDock } from './commands.js';
 import { switchAccount } from './accounts.js';
+import { CONTROL_KEYS, controlKey } from './control.js';
 // enter is Enter on the current row: the screen's enter(r) first (true
 // when it took the row), else the table's conversation and window rows.
 export function enter() {
@@ -82,6 +83,7 @@ export function onKey(e) {
     q: back, Escape: () => { if (S.picked.size) { S.picked.clear(); renderMain(); } else if (S.filter) { FILTER.value = ''; S.filter = ''; renderMain(); } else back(); },
     Tab: () => cycleTab(e.shiftKey ? -1 : 1),
   };
+  for (const c of CONTROL_KEYS) handlers[c] = () => controlKey(c, ts, curProject(), r);
   const fn = handlers[k];
   if (fn) { e.preventDefault(); fn(); }
 }

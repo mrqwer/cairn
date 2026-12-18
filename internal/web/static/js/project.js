@@ -3,9 +3,10 @@ import { S, TOOL_ICON, avatar, btn, card, empty, h, head, icon, loadAccounts, lo
 import { act, newTools } from './commands.js';
 import { openAction } from './palette.js';
 import { convRows } from './conversations.js';
-import { defaultAccount, projectAccounts } from './accounts.js';
+import { projectAccounts } from './accounts.js';
 import { historyBody } from './history.js';
 import { boardPanel } from './board.js';
+import { projectButtons } from './control.js';
 
 // summary is the project overview's cards: the DevLog note, git, windows.
 export function summary(p) {
@@ -41,12 +42,12 @@ export function projectHead() {
   const btns = [btn('Open', 'play', 'Enter', () => act('ws.open', { project: p.id }), 'primary')];
   const news = newTools().map(([k, tool]) => btn(tool, TOOL_ICON[tool] || 'bot', 'n ' + k, () => act('agents.new', { project: p.id, tool }), 'tool'));
   if (news.length) btns.push(h('div', { class: 'group', role: 'group', 'aria-label': 'new conversation' }, news));
+  btns.push(...projectButtons(p));
   if (p.note) btns.push(btn('Note', 'note', 'N', () => act('note.open', { project: p.id })));
+  // The default account is in More (the palette); Apply shows only when
+  // the config and tmux differ (spec v4: essentials first).
   btns.push(btn('Plan', 'plan', '', () => act('ws.plan', { project: p.id })));
-  if (S.accounts && S.accounts.accounts.length) btns.push(btn('Account', 'key', '', () => defaultAccount(p.id)));
-  const ap = btn(p.changes ? 'Apply ' + p.changes : 'Apply', 'apply', '', () => act('ws.apply', { project: p.id }), 'danger');
-  if (!p.changes) ap.disabled = true;
-  btns.push(ap);
+  if (p.changes) btns.push(btn('Apply ' + p.changes, 'apply', '', () => act('ws.apply', { project: p.id }), 'danger'));
   return head(p.id, avatar(p.id, p.state.tone, true), p.id, facts, btns, h('span', { class: 'pill ' + p.state.tone }, h('span', { class: 'dot ' + p.state.tone }), p.state.text), 'stack');
 }
 export function projectTabs() {

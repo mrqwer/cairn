@@ -350,7 +350,7 @@ func (m *Model) drawFooter(b *term.Buffer, y int) {
 		}
 	}
 	for _, a := range acts {
-		if a.Key != "" && a.Disabled == "" && !m.triage() {
+		if a.Key != "" && a.Disabled == "" && !m.triage() && !view.ControlAction(a.ID) {
 			add(clean(a.Key), strings.ToLower(clean(a.Label)))
 		}
 	}

@@ -7,6 +7,7 @@ import { jumps } from './keys.js';
 import { goEntries } from './nav.js';
 import { act, convObject, copyBtn, curProject, hintOf, moveTo, newTools, rename, targets, toggleDock, undoLast } from './commands.js';
 import { addAccount, defaultAccount, switchAccount } from './accounts.js';
+import { convActions, projectActions } from './control.js';
 
 // actionsFor are the actions of the current row (or selection) and the
 // global ones, as the palette and the context menu list them.
@@ -20,39 +21,43 @@ export function actionsFor() {
     const live = ts.filter((c) => !c.archived), arch = ts.filter((c) => c.archived);
     if (ts.length === 1 && !ts[0].archived) add('Enter', 'resume · ' + convObject(ts), () => act('agents.resume', { conv: ts[0].id }, ts), '', 'cairn agent resume');
     if (ts.length === 1) add('r', 'rename · ' + convObject(ts), () => rename(ts[0]), '', 'cairn agent name');
+    convActions(add, ts, 'restart');
+    if (live.length) add('d', 'archive · ' + convObject(live), () => act('agents.archive', { convs: ids(live) }, live), 'danger', 'cairn agent archive');
+    if (arch.length) add('u', 'unarchive · ' + convObject(arch), () => act('agents.unarchive', { convs: ids(arch) }, arch), '', 'cairn agent unarchive');
+    convActions(add, ts, 'delete');
     if (ts.length === 1 && ts[0].accounts) add('a', 'continue on account… · ' + convObject(ts), () => switchAccount(ts[0]), '', 'cairn agent switch');
     add('m', 'move to project · ' + convObject(ts), () => moveTo(ts), '', 'cairn agent move');
     const allImp = ts.every((c) => c.important), allOpen = ts.every((c) => c.open);
     add('*', (allImp ? 'unmark important · ' : 'mark important · ') + convObject(ts), () => act('agents.mark.important', { convs: ids(ts) }, ts), '', 'cairn agent mark');
     add('o', (allOpen ? 'mark done · ' : 'mark open · ') + convObject(ts), () => act('agents.mark.open', { convs: ids(ts) }, ts), '', 'cairn agent mark');
-    if (live.length) add('d', 'archive · ' + convObject(live), () => act('agents.archive', { convs: ids(live) }, live), 'danger', 'cairn agent archive');
-    if (arch.length) add('u', 'unarchive · ' + convObject(arch), () => act('agents.unarchive', { convs: ids(arch) }, arch), '', 'cairn agent unarchive');
   }
   if (scr().actions) scr().actions(r, add, pid);
   if (pid) {
     for (const [k, tool] of newTools()) add('n ' + k, 'new ' + tool + ' conversation · ' + pid, () => act('agents.new', { project: pid, tool }), '', 'cairn agent new ' + tool);
+    projectActions(add, pid, r);
     add('N', 'open note · ' + pid, () => act('note.open', { project: pid }), '', 'cairn open ' + pid + ' --note');
     add('e', 'edit project config · ' + pid, () => act('ws.edit', { project: pid }), '', 'cairn project edit ' + pid);
     add('', 'plan · ' + pid, () => act('ws.plan', { project: pid }), '', 'cairn sync ' + pid + ' --plan', 'plan');
     add('', 'apply · ' + pid, () => act('ws.apply', { project: pid }), 'danger', 'cairn sync ' + pid, 'apply');
     add('', 'clean empty conversations · ' + pid, () => act('agents.clean', { project: pid }), 'danger', 'cairn agent clean --project=' + pid, 'clean');
   }
-  add('', 'clean empty conversations · everywhere', () => act('agents.clean', {}), 'danger', 'cairn agent clean', 'clean');
-  add('', 'sync every project (start what is missing)', () => act('ws.up', {}), 'danger', 'cairn sync', 'sync');
   add('', 'undo the last change', undoLast, 'danger', 'cairn undo', 'undo');
-  add('g d', 'doctor', () => act('doctor', {}), '', 'cairn doctor');
+  add('', 'sync every project (start what is missing)', () => act('ws.up', {}), 'danger', 'cairn sync', 'sync');
   for (const j of goEntries(jumps())) add(j.key, j.label, () => go(j.hash), '', '', j.icon);
-  add('', 'add account', addAccount, '', 'cairn account add', 'user');
-  if (pid) add('', 'default account · ' + pid, () => defaultAccount(pid), '', 'cairn account default', 'key');
-  add('', DENSE() ? 'comfortable rows' : 'compact rows', toggleDensity, '', '', DENSE() ? 'rows' : 'rowsTight');
+  add('g d', 'doctor', () => act('doctor', {}), '', 'cairn doctor');
   add('L', 'toggle the Commands panel', toggleDock, '', '', 'term');
   add('?', 'help', help);
+  // Rarely needed (spec v4): last.
+  add('', 'add account', addAccount, '', 'cairn account add', 'user');
+  if (pid) add('', 'default account · ' + pid, () => defaultAccount(pid), '', 'cairn account default', 'key');
+  add('', 'clean empty conversations · everywhere', () => act('agents.clean', {}), 'danger', 'cairn agent clean', 'clean');
+  add('', DENSE() ? 'comfortable rows' : 'compact rows', toggleDensity, '', '', DENSE() ? 'rows' : 'rowsTight');
   return out;
 }
 // openAction adds "open project" (Enter) for pid: home and project screens.
 export const openAction = (add, pid) => add('Enter', 'open project · ' + pid, () => act('ws.open', { project: pid }), '', 'cairn open ' + pid);
 // ICON_OF is the icon of an action by its key.
-export const ICON_OF = { Enter: 'play', r: 'pencil', a: 'key', m: 'move', '*': 'star', o: 'flag', d: 'archive', u: 'unarchive', 'n u': 'claude', 'n c': 'codex', 'n i': 'agy',
+export const ICON_OF = { Enter: 'play', r: 'pencil', X: 'sync', D: 'x', w: 'win', W: 'x', s: 'stop', a: 'key', m: 'move', '*': 'star', o: 'flag', d: 'archive', u: 'unarchive', 'n u': 'claude', 'n c': 'codex', 'n i': 'agy',
   N: 'note', e: 'sliders', 'g d': 'pulse', '?': 'help', L: 'term' };
 // form asks for fields (a choice or a text with a pattern), then done(values).
 export function form(title, fields, done, ic) {

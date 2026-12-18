@@ -559,6 +559,14 @@ Stop = "idle"
 	// ⋯ opens the conversation's actions as a sheet.
 	c.eval(`document.querySelector('.chathead [aria-label="Actions"]').click(); "ok"`)
 	c.waitEval("the actions sheet", `[...document.querySelectorAll('.modal.sheet .acts .btn')].map((b) => b.textContent).join('|').includes('Rename')`)
+	// The essentials first (open, rename, restart, archive, delete); the
+	// rest under More, folded.
+	if got := c.eval(`[...document.querySelectorAll('.modal.sheet .mb > .acts .btn')].map((b) => b.textContent).join('|')`); got != "Open in its window|Rename|Restart|Archive|Delete" {
+		t.Errorf("sheet essentials: %s", got)
+	}
+	if got := c.eval(`(() => { const d = document.querySelector('.modal.sheet details.more'); return !!d && !d.open && d.textContent.includes('Move to project') })()`); got != "true" {
+		t.Errorf("sheet More: %s", got)
+	}
 	shot("chat-sheet-390x844")
 	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
 	c.waitEval("the sheet to close", `!document.querySelector('.modal')`)
@@ -623,6 +631,10 @@ Stop = "idle"
 	writeShotFile(t, filepath.Join(e.root, "NOTES.md"), "# notes\n\n- review the diff on the phone\n")
 	c.eval(`location.hash = '#/project/demo'; "ok"`)
 	c.waitEval("the project", `location.hash === '#/project/demo' && document.querySelector('.mbar a[href="#/changes/demo"]') !== null`)
+	// The project's window and session buttons, on a phone too.
+	if got := c.eval(`(() => { const t = [...document.querySelectorAll('button')].map((b) => b.textContent); return t.some((x) => x.startsWith('New window')) && t.some((x) => x.startsWith('Stop session')) && document.documentElement.scrollWidth <= innerWidth })()`); got != "true" {
+		t.Errorf("the project's New window and Stop session buttons, no sideways scroll")
+	}
 	c.eval(`document.querySelector('.mbar a[href="#/changes/demo"]').click(); "ok"`)
 	c.waitEval("the changed files", `location.hash === '#/changes/demo' && [...document.querySelectorAll('.chg .cf')].map((r) => r.textContent).join('|').includes('main.go')`)
 	if got := c.eval(`(() => { const rs = [...document.querySelectorAll('.chg .cf')]; return rs.length === 2 && rs.every((r) => r.getBoundingClientRect().height >= 44) && document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.mbar .mi').length === 4 })()`); got != "true" {

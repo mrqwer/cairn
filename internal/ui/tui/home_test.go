@@ -216,10 +216,14 @@ func TestHomeVerbKeys(t *testing.T) {
 		t.Fatalf("N without a note: %+v", e)
 	}
 	contains(t, frame(m, 120, 40), view.NoNote)
-	// r, d and a need a conversation.
+	// a needs a conversation; on a project r renames the project (a
+	// form asks the new id).
 	keys(t, m, c, typed("k")...)
-	keys(t, m, c, typed("r")...)
+	keys(t, m, c, typed("a")...)
 	contains(t, frame(m, 120, 40), view.NoConversation)
+	keys(t, m, c, typed("r")...)
+	contains(t, frame(m, 120, 40), "Rename project", "cairn project rename api")
+	keys(t, m, c, key(term.KeyEsc))
 
 	// On a conversation: d asks y/N, r asks for the name, a for the account.
 	keys(t, m, c, typed("ljjj")...)

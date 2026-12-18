@@ -29,7 +29,7 @@ func TestAgentHelpShowsOnlyDailyVerbs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"archive", "clean", "ls", "mark", "move", "name", "new", "open"}
+	want := []string{"archive", "clean", "ls", "mark", "move", "name", "new", "open", "restart"}
 	if got := listed(out); !slices.Equal(got, want) {
 		t.Fatalf("agent help lists %v, want %v\n%s", got, want, out)
 	}

@@ -70,7 +70,29 @@ strip says "reconnecting…" and the page tries again after 1, 2, 4 … 30 secon
 note, `r` rename, `a` continue on another account, `d` archive, `m` move to a project, `* o` mark
 important / open, `u` unarchive, `Space` select (conversations), `x` clear, `:` or `Ctrl-P` the
 palette (every action with its command), `?` the keys, `g a|h|d|u|c` conversations / history /
-doctor / accounts / harness, `g i` Needs you, `L` the Commands panel, `Ctrl-/` the preview, `e` edit the project's config. Right-click a row for its actions.
+doctor / accounts / harness, `g i` Needs you, `L` the Commands panel, `Ctrl-/` the preview, `e` edit the project's config.
+The control keys: `X` restart the conversation in its pane, `D` delete it, `w` new window, `W` close a
+window (on a window row: that one), `s` stop the project's tmux session. Right-click a row for its
+actions, the essentials first.
+
+## Controlling windows, sessions and conversations
+
+Every control action is one button, and each shows the exact `cairn` command before it runs (the
+destructive ones in red, with the items named):
+
+| Where | Buttons, most used first | Runs |
+|---|---|---|
+| a conversation's ⋯ (chat header, phone sheet) | Open in its window · Rename · Restart · Archive · Delete; **More**: another account, mark important / open, move, delete with transcript | `cairn agent open`, `agent name`, `agent restart`, `agent archive`, `agent rm`, `agent switch`, `agent mark`, `agent move`, `agent rm --purge --yes` |
+| a project's header | Open · new claude / codex / agy · New window · Stop session · Note · Plan · Apply (only with changes) | `cairn open`, `agent new`, `project window add`, `project stop --yes` (preview: `--plan`), … |
+| the palette (`:`, More on a phone), on a project or a window row | rename window, close window, rename project, archive project | `project window rename`, `project window rm`, `project rename`, `project archive` |
+
+Restart stops the tool in its pane and resumes the same conversation there (a conversation that
+does not run is opened instead). Delete removes the record and is undoable (`cairn undo`); *delete
+with transcript* also moves the transcript to cairn's trash (undoable too). Stop session closes the
+project's tmux session, only one cairn manages, with the tools in it; it is not undoable, and
+**Open** starts it again with its conversations. Rarely needed actions come last in the palette
+(add account, default account, clean everywhere, density, the classic config page); the default
+account moved off the project header into the palette.
 
 ## Actions from the browser
 
@@ -129,7 +151,8 @@ and new ones arrive live. The composer at the bottom pastes a prompt, several li
 conversation's pane (`cairn agent send --stdin`), also while the agent works; Enter is a new line,
 Ctrl/Cmd-Enter sends. It is refused, with the reason, when the conversation has no live pane (Send
 becomes **Resume**) or shows a permission prompt (answer it first). ⋯ holds the conversation's
-actions: resume, another account, rename, mark, move, archive.
+actions: open, rename, restart, archive, delete; **More** (folded) holds another account, mark,
+move and delete with transcript.
 
 The chat's **Screen** tab shows the last 60 lines of the live pane (`GET /ui/screen`, refreshed
 about once a second) with a row of keys: 1-9, Enter, Escape, Up, Down, Tab, Shift-Tab and Ctrl-C
