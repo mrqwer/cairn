@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/mrqwer/cairn/v3/internal/agents"
+	"github.com/mrqwer/cairn/v4/internal/agents"
 )
 
 var (

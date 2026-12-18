@@ -15,8 +15,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // RuntimeInfo is the runtime file of a running cairn web: how a second

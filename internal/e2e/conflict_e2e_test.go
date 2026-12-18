@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
 )
 
 // TestConcurrentActionsConflict (spec §5, acceptance #7): two cairn

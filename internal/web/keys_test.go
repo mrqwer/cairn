@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view"
 )
 
 // keyRowRE is one row of cairn.js's key table: the help label of the

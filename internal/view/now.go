@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // NowPart is one part of the Now line: its text, the screen it leads to

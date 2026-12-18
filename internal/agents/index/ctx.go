@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
 )
 
 // Context health (spec v3 §8.4): what a transcript says about the use of

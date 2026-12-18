@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/rev"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/rev"
 )
 
 // wantChanged fails unless err is a ChangedError naming what.

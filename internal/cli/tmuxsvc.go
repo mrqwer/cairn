@@ -13,12 +13,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/inventory"
-	"github.com/mrqwer/cairn/v3/internal/plan"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/inventory"
+	"github.com/mrqwer/cairn/v4/internal/plan"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 func newTmuxCmd() *cobra.Command {

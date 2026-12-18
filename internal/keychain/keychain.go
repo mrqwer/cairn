@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/execx"
 )
 
 // ErrNotFound is a service the Keychain holds no item for.

@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/run"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/run"
 )
 
 // Options are how the UI opens: on Start (empty: the home view), the Workspaces detail of Project, in colour or not, with

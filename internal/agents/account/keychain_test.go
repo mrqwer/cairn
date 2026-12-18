@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
-	"github.com/mrqwer/cairn/v3/internal/keychain"
+	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v4/internal/keychain"
 )
 
 // TestLoggedInKeychain: on macOS a claude account without its login file

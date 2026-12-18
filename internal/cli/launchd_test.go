@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/doctor"
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/doctor"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // launchdEnv is svcEnv as on macOS: services are launch agents in

@@ -3,7 +3,7 @@ package view
 import (
 	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
 )
 
 // The control surface (spec v4 "Control surface"): every action on a

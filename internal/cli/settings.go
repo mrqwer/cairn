@@ -11,12 +11,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/config"
-	"github.com/mrqwer/cairn/v3/internal/history"
-	"github.com/mrqwer/cairn/v3/internal/rev"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/config"
+	"github.com/mrqwer/cairn/v4/internal/history"
+	"github.com/mrqwer/cairn/v4/internal/rev"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // settingJSON is one setting in cairn settings --json: config explain's

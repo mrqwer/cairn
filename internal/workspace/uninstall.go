@@ -6,9 +6,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/inventory"
-	"github.com/mrqwer/cairn/v3/internal/plan"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/inventory"
+	"github.com/mrqwer/cairn/v4/internal/plan"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // UserUnitDir is the directory of the user's systemd units.

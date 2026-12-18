@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/agents/task"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // Fake is a view.Source returning its fields. Each method's error field,

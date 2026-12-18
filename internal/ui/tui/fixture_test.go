@@ -7,15 +7,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/reconcile"
-	"github.com/mrqwer/cairn/v3/internal/tmux"
-	"github.com/mrqwer/cairn/v3/internal/ui/term"
-	"github.com/mrqwer/cairn/v3/internal/ui/tui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/task"
+	"github.com/mrqwer/cairn/v4/internal/reconcile"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/ui/term"
+	"github.com/mrqwer/cairn/v4/internal/ui/tui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // t0 is the fixed clock of every test: the fake source's Now.

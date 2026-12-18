@@ -10,11 +10,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/agents/task"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
 )
 
 // whichRunner runs git for project which (a seam for tests).

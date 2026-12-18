@@ -18,8 +18,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/mrqwer/cairn/v3/internal/jsonedit"
-	"github.com/mrqwer/cairn/v3/internal/tomledit"
+	"github.com/mrqwer/cairn/v4/internal/jsonedit"
+	"github.com/mrqwer/cairn/v4/internal/tomledit"
 )
 
 // legacyMarker marked cairn's claude hook groups before the command

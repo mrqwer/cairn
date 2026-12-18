@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
 )
 
 // TestAdoptCaptureDashSessionAfterDoubleDash: a session name that starts

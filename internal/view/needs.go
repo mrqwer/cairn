@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
 // The two sections above home's project rows (spec v3 §3.2, §3.3): Needs

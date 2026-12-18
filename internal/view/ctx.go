@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents"
-	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/agents/index"
+	"github.com/mrqwer/cairn/v4/internal/agents"
+	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/index"
 )
 
 // Context health (spec v3 §8.4) and observed state (§4.1) as every

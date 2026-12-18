@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/plan"
+	"github.com/mrqwer/cairn/v4/internal/plan"
 )
 
 func TestCheckSelfPath(t *testing.T) {

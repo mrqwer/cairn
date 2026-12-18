@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/history"
-	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/history"
+	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
 // HistoryPage is how many events one page of the History list shows.

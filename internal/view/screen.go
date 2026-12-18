@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/ui"
-	"github.com/mrqwer/cairn/v3/internal/workspace/layout"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/workspace/layout"
 )
 
 // Tone is the colour class of a state: the prototype's pill classes.

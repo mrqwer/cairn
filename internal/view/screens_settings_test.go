@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view/viewtest"
 )
 
 func TestSettingsLayerTagAndHint(t *testing.T) {

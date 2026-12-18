@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/web"
+	"github.com/mrqwer/cairn/v4/internal/web"
 )
 
 func TestWebPairCmd(t *testing.T) {

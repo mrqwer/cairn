@@ -8,9 +8,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/plan"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/plan"
 )
 
 // Seams for tests.

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/task"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
 )
 
 // taskTestEnv is agentsTestEnv plus a git repository (one commit on main)

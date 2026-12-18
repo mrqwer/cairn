@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/ui/term"
-	"github.com/mrqwer/cairn/v3/internal/ui/tui"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	vrun "github.com/mrqwer/cairn/v3/internal/view/run"
-	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v4/internal/ui/term"
+	"github.com/mrqwer/cairn/v4/internal/ui/tui"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	vrun "github.com/mrqwer/cairn/v4/internal/view/run"
+	"github.com/mrqwer/cairn/v4/internal/view/viewtest"
 )
 
 // recorder is the order in which the fake terminal and runner were used.

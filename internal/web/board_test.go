@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/board"
-	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/board"
+	"github.com/mrqwer/cairn/v4/internal/view"
 )
 
 // TestUINoteRunsFixedArgv: POST /ui/note runs exactly

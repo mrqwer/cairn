@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/index"
+	"github.com/mrqwer/cairn/v4/internal/agents/index"
 )
 
 // Fake secrets are built from pieces so no whole token sits in the source

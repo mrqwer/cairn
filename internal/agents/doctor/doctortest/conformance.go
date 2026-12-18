@@ -13,14 +13,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/agents"
-	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
-	"github.com/mrqwer/cairn/v3/internal/agents/doctor"
-	"github.com/mrqwer/cairn/v3/internal/agents/hooks"
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/agents"
+	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/doctor"
+	"github.com/mrqwer/cairn/v4/internal/agents/hooks"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // Values the conformance suite renders: a name with spaces and quotes must

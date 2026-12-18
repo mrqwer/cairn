@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/board"
+	"github.com/mrqwer/cairn/v4/internal/board"
 )
 
 // TestNoteStdinBase: --base saves only over the notes it names; a

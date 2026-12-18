@@ -15,16 +15,16 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/account"
-	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/history"
-	"github.com/mrqwer/cairn/v3/internal/tmux"
-	"github.com/mrqwer/cairn/v3/internal/ui/term"
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/workspace"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/agents/account"
+	"github.com/mrqwer/cairn/v4/internal/agents/task"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/history"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/ui/term"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/workspace"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // wsDriver is the part of tmux.Client the workspace commands use.

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/config"
-	"github.com/mrqwer/cairn/v3/internal/rev"
+	"github.com/mrqwer/cairn/v4/internal/config"
+	"github.com/mrqwer/cairn/v4/internal/rev"
 )
 
 func TestSettingsSetGetUnsetUndo(t *testing.T) {

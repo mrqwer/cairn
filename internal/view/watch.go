@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/task"
-	"github.com/mrqwer/cairn/v3/internal/tmux"
+	"github.com/mrqwer/cairn/v4/internal/agents/task"
+	"github.com/mrqwer/cairn/v4/internal/tmux"
 )
 
 // Watch intervals (spec §9).

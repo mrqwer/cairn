@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
 )
 
 // TestAgentKeysAllowlist: an allowed key reaches the pane; anything else

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/view"
 )
 
 // startJob previews and confirms ws.up (whose run the fake does as its

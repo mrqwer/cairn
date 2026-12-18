@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/mrqwer/cairn/v3/internal/events"
+	"github.com/mrqwer/cairn/v4/internal/events"
 )
 
 // busScreens maps a change kind on the bus (spec v3 §5) to the screens

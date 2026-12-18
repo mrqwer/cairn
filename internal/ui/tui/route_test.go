@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/usage"
-	"github.com/mrqwer/cairn/v3/internal/ui/term"
-	"github.com/mrqwer/cairn/v3/internal/ui/tui"
-	"github.com/mrqwer/cairn/v3/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/agents/usage"
+	"github.com/mrqwer/cairn/v4/internal/ui/term"
+	"github.com/mrqwer/cairn/v4/internal/ui/tui"
+	"github.com/mrqwer/cairn/v4/internal/view"
 )
 
 // routeModel is the home of dataFake with claude's main account at 95 %

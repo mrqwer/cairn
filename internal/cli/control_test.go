@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
 )
 
 // A restart of a running conversation stops its tool in the pane and

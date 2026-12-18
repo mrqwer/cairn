@@ -1,6 +1,6 @@
 package layout
 
-import "github.com/mrqwer/cairn/v3/internal/workspace"
+import "github.com/mrqwer/cairn/v4/internal/workspace"
 
 // firstLeaf is the in-order-first leaf of n.
 func firstLeaf(n *Node) int {

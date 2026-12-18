@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/keychain"
+	"github.com/mrqwer/cairn/v4/internal/keychain"
 )
 
 // ClaudeURL is the endpoint Claude Code's /usage asks.

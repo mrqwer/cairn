@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/config"
-	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/config"
+	"github.com/mrqwer/cairn/v4/internal/execx"
 )
 
 // Git runs git in Dir as "git -C <Dir> ...". Every ref, branch and path is

@@ -52,7 +52,7 @@ cairn web phone --help             # exists: you have the phone features
 ```
 
 Other ways: the install script (`curl -fsSL https://raw.githubusercontent.com/mrqwer/cairn/main/install.sh | sh`,
-into `~/.local/bin`, sha256-checked) or `go install github.com/mrqwer/cairn/v3/cmd/cairn@latest`
+into `~/.local/bin`, sha256-checked) or `go install github.com/mrqwer/cairn/v4/cmd/cairn@latest`
 (Go 1.25+). See [install.md](install.md).
 
 If you change the install method later, run `cairn web service install` again (step 6): the launch

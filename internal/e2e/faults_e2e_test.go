@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/testenv"
+	"github.com/mrqwer/cairn/v4/internal/testenv"
 )
 
 // Fault injection (spec v3 WP27): cairn meets a broken environment — no

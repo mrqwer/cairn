@@ -16,10 +16,10 @@ import (
 func TestViewImportsNoSurface(t *testing.T) {
 	banned := []string{
 		"github.com/spf13/cobra",
-		"github.com/mrqwer/cairn/v3/internal/cli",
-		"github.com/mrqwer/cairn/v3/internal/ui/tui",
-		"github.com/mrqwer/cairn/v3/internal/ui/term",
-		"github.com/mrqwer/cairn/v3/internal/web",
+		"github.com/mrqwer/cairn/v4/internal/cli",
+		"github.com/mrqwer/cairn/v4/internal/ui/tui",
+		"github.com/mrqwer/cairn/v4/internal/ui/term",
+		"github.com/mrqwer/cairn/v4/internal/web",
 	}
 	n := 0
 	err := filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {

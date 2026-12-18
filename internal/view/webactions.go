@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
 // ErrNotWebAction is WebAction's answer for an id the web never runs: an

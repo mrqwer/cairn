@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/cli"
-	"github.com/mrqwer/cairn/v3/internal/testenv"
-	"github.com/mrqwer/cairn/v3/internal/view/viewtest"
+	"github.com/mrqwer/cairn/v4/internal/cli"
+	"github.com/mrqwer/cairn/v4/internal/testenv"
+	"github.com/mrqwer/cairn/v4/internal/view/viewtest"
 )
 
 // The cairn that web action tests run is this test binary re-run with

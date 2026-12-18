@@ -15,8 +15,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // The pairing code: six digits made by `cairn web pair`, good for five

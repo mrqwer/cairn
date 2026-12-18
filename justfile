@@ -1,5 +1,5 @@
 build:
-    go build -trimpath -ldflags "-X github.com/mrqwer/cairn/v3/internal/cli.Version=$(git describe --always --dirty)" -o bin/cairn ./cmd/cairn
+    go build -trimpath -ldflags "-X github.com/mrqwer/cairn/v4/internal/cli.Version=$(git describe --always --dirty)" -o bin/cairn ./cmd/cairn
 
 test:
     go test ./...

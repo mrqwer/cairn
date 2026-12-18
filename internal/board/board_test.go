@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/history"
+	"github.com/mrqwer/cairn/v4/internal/history"
 )
 
 var t0 = time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)

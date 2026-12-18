@@ -4,8 +4,8 @@ import (
 	"context"
 	"sync"
 
-	"github.com/mrqwer/cairn/v3/internal/board"
-	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/board"
+	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
 // The project board in the views (docs/guide/board.md): a project's

@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/mrqwer/cairn/v3/internal/history"
+	"github.com/mrqwer/cairn/v4/internal/history"
 )
 
 // The history has no rotation and keeps whole files before and after

@@ -3,8 +3,8 @@ package view
 import (
 	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/index"
-	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/agents/index"
+	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
 // Safe is a one-line string fit for the terminal and free of secrets.

@@ -19,7 +19,7 @@ on your laptop or a VPS, in a terminal UI and in a browser, with nothing to conf
 ```
 curl -fsSL https://raw.githubusercontent.com/mrqwer/cairn/main/install.sh | sh   # sha256-checked, ~/.local/bin, no sudo
 brew install mrqwer/tap/cairn
-go install github.com/mrqwer/cairn/v3/cmd/cairn@latest
+go install github.com/mrqwer/cairn/v4/cmd/cairn@latest
 ```
 
 On Arch Linux: `yay -S cairn-cli-bin` (AUR). One static binary for Linux and macOS, amd64 and arm64 (Linux

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v4/internal/agents/testtool"
 )
 
 // TestAgentsForkJumpWatch drives the built binary: a conversation runs once

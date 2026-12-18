@@ -3,7 +3,7 @@ package workspace
 import (
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/plan"
+	"github.com/mrqwer/cairn/v4/internal/plan"
 )
 
 func TestWebServiceGolden(t *testing.T) {

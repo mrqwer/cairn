@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/fsx"
-	"github.com/mrqwer/cairn/v3/internal/inventory"
-	"github.com/mrqwer/cairn/v3/internal/plan"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
+	"github.com/mrqwer/cairn/v4/internal/inventory"
+	"github.com/mrqwer/cairn/v4/internal/plan"
 )
 
 const unitFile = "/config/systemd/user/cairn-web.service"

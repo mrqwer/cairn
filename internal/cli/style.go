@@ -4,7 +4,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/mrqwer/cairn/v3/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
 // styleFor returns the terminal style when w is the process's stdout or

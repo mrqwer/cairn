@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
 )
 
 // writeCodexRollout writes a synthetic Codex rollout under the test HOME

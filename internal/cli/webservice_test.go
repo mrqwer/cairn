@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/execx"
-	"github.com/mrqwer/cairn/v3/internal/web"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/web"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // TestWebServiceInstallStatusUninstall: the unit goes to the user unit

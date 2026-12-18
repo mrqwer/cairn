@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // Local is the activity on one account (key tool/account).

@@ -66,7 +66,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
 
-	"github.com/mrqwer/cairn/v3/internal/jsonedit"
+	"github.com/mrqwer/cairn/v4/internal/jsonedit"
 )
 
 var (

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/history"
+	"github.com/mrqwer/cairn/v4/internal/history"
 )
 
 // TestRev: the notes revision is stable, short hex, and differs per text.

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v4/internal/agents/testtool"
 )
 
 // TestUIResumeOutsideTmux: spec v3 §3.3, §13 #2. Outside tmux, Enter on a

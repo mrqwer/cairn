@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/events"
+	"github.com/mrqwer/cairn/v4/internal/events"
 )
 
 // TestTmuxHooksPokeAndKeep: cairn sync sets the hooks at index 77 on the

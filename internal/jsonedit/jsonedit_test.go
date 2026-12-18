@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/jsonedit"
+	"github.com/mrqwer/cairn/v4/internal/jsonedit"
 )
 
 func fixture(t *testing.T, name string) string {

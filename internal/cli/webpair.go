@@ -8,8 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mrqwer/cairn/v3/internal/web"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/web"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // newWebPairCmd is cairn web pair: a one-time code that signs a phone in.

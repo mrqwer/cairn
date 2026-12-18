@@ -4,9 +4,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/conv"
+	"github.com/mrqwer/cairn/v4/internal/agents/conv"
 )
 
 // Event is one line of <State>/agents/events/<id>.jsonl, posted by a tool

@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/testtool"
-	"github.com/mrqwer/cairn/v3/internal/testenv"
+	"github.com/mrqwer/cairn/v4/internal/agents/testtool"
+	"github.com/mrqwer/cairn/v4/internal/testenv"
 )
 
 var (
@@ -62,7 +62,7 @@ func run(m *testing.M) int {
 		return 1
 	}
 	binPath = filepath.Join(dir, "cairn")
-	build := exec.Command("go", "build", "-o", binPath, "github.com/mrqwer/cairn/v3/cmd/cairn")
+	build := exec.Command("go", "build", "-o", binPath, "github.com/mrqwer/cairn/v4/cmd/cairn")
 	if out, err := build.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "build: %v\n%s", err, out)
 		return 1

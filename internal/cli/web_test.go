@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/view"
-	"github.com/mrqwer/cairn/v3/internal/web"
-	"github.com/mrqwer/cairn/v3/internal/xdg"
+	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/web"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // No test of this package ever finds a real xdg-open: tests that need the

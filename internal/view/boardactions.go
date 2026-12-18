@@ -1,6 +1,6 @@
 package view
 
-import "github.com/mrqwer/cairn/v3/internal/board"
+import "github.com/mrqwer/cairn/v4/internal/board"
 
 // The board's actions (docs/guide/board.md): every surface runs the same
 // cairn todo and cairn note commands. A task is named "<project>/<id>".

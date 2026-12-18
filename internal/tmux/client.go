@@ -9,7 +9,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/mrqwer/cairn/v3/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/execx"
 )
 
 // Client runs "tmux [-L Socket] ..." through R. An empty Socket means the

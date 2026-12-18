@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
 )
 
 // Guard binds every answer to one conversation's pane to exactly one

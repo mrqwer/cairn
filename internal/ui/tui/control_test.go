@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mrqwer/cairn/v3/internal/ui/term"
+	"github.com/mrqwer/cairn/v4/internal/ui/term"
 )
 
 // The control surface: one key per action on the selected row; the
