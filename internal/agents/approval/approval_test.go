@@ -833,3 +833,28 @@ func TestInputReadyClaudeV2(t *testing.T) {
 		t.Errorf("menu: %v", err)
 	}
 }
+
+// TestInputReadyRefusesMenusAndPickers: a numbered menu drawn with a
+// no-break space after the cursor, and an unnumbered picker (the cursor
+// on its middle row, like a session list), are not the input line.
+func TestInputReadyRefusesMenusAndPickers(t *testing.T) {
+	ap := builtin(t, "claude")
+	rule := strings.Repeat("─", 60)
+	for name, screen := range map[string]string{
+		"nbsp menu":         "Do you want to proceed?\n❯\u00a01. Yes\n  2. No\n\nEsc to cancel\n",
+		"nbsp menu2":        " Do you want to proceed?\n ❯\u00a01.\u00a0Yes\n   2.\u00a0No\n",
+		"picker":            "Resume a session\n\n  Add dark mode · 1d ago\n❯ Fix login bug · 2h ago\n  Write sample notes · 3h ago\n",
+		"picker nbsp":       "Resume a session\n\n  Add dark mode · 1d ago\n❯\u00a0Fix login bug · 2h ago\n  Write sample notes · 3h ago\n",
+		"picker under rule": rule + "\n  Add dark mode · 1d ago\n❯ Fix login bug · 2h ago\n  Write sample notes · 3h ago\n" + rule + "\n",
+		"plain menu":        "Do you want to proceed?\n❯ 1. Yes\n  2. No\n",
+	} {
+		if err := approval.InputReady(ap, screen); !errors.Is(err, approval.ErrChanged) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, f := range []string{"claude_input.txt", "claude_input_v2.txt", "claude_input_v2_draft.txt"} {
+		if err := approval.InputReady(ap, fixture(t, f)); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+}

@@ -69,17 +69,23 @@ type Prompt struct {
 func Normalize(capture string) string {
 	lines := strings.Split(strings.ReplaceAll(capture, "\r", ""), "\n")
 	for i, l := range lines {
-		l = strings.TrimSpace(l)
-		l = strings.TrimSpace(strings.TrimRight(strings.TrimLeft(l, "│┃"), "│┃"))
-		if strings.Trim(l, "─━═╭╮╰╯┌┐└┘╔╗╚╝ ") == "" {
-			l = ""
-		}
-		lines[i] = l
+		lines[i] = normLine(l)
 	}
 	for len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// normLine is one line as Normalize reads it: trimmed, box sides
+// dropped, a rule or box edge empty.
+func normLine(l string) string {
+	l = strings.TrimSpace(l)
+	l = strings.TrimSpace(strings.TrimRight(strings.TrimLeft(l, "│┃"), "│┃"))
+	if strings.Trim(l, "─━═╭╮╰╯┌┐└┘╔╗╚╝ ") == "" {
+		return ""
+	}
+	return l
 }
 
 // Token is the fingerprint of a prompt block bound to call (the pending
@@ -91,7 +97,8 @@ func Token(block, call string) string {
 }
 
 // optionRe is a numbered option line, optionally with a cursor mark.
-var optionRe = regexp.MustCompile(`^(?:[❯›>▶]\s*)?([0-9]+)[.)]\s+(.*)$`)
+// A no-break space counts as a space (claude draws one after its cursor).
+var optionRe = regexp.MustCompile(`^(?:[❯›>▶][\s\x{00A0}]*)?([0-9]+)[.)][\s\x{00A0}]+(.*)$`)
 
 // questionLike is a line that reads as a prompt question; none may sit
 // inside a command span.
@@ -391,7 +398,7 @@ func Deny(ctx context.Context, g Guard, ap adapter.Approval, pane Pane, load fun
 
 // menuLine is a selected option of any numbered menu: text typed into a
 // menu could choose an option, so a reply is never typed while one shows.
-var menuLine = regexp.MustCompile(`(?m)^[❯›>▶]\s*[0-9]+[.)]\s`)
+var menuLine = regexp.MustCompile(`(?m)^[❯›>▶][\s\x{00A0}]*[0-9]+[.)][\s\x{00A0}]`)
 
 // tail is the last n non-empty lines of a normalized capture.
 func tail(s string, n int) string {
@@ -425,7 +432,36 @@ func InputReady(ap adapter.Approval, capture string) error {
 	if !re.MatchString(t) {
 		return fmt.Errorf("%w (the tool is not waiting for input)", ErrChanged)
 	}
+	if ap.InputRule && !betweenRules(re, capture) {
+		return fmt.Errorf("%w (the tool is not waiting for input: no prompt box)", ErrChanged)
+	}
 	return nil
+}
+
+// betweenRules reports whether the last line of capture that re matches
+// (as Normalize reads it) has a rule (─) as the nearest non-empty line
+// above and below it: the tool's prompt box. A picker's cursor row has
+// other rows around it instead.
+func betweenRules(re *regexp.Regexp, capture string) bool {
+	raw := strings.Split(strings.ReplaceAll(capture, "\r", ""), "\n")
+	isRule := func(l string) bool {
+		l = strings.TrimSpace(l)
+		return strings.ContainsAny(l, "─━═") && strings.Trim(l, "─━═╭╮╰╯┌┐└┘╔╗╚╝│┃ ") == ""
+	}
+	near := func(i, step int) bool {
+		for i += step; i >= 0 && i < len(raw); i += step {
+			if strings.TrimSpace(raw[i]) != "" {
+				return isRule(raw[i])
+			}
+		}
+		return false
+	}
+	for i := len(raw) - 1; i >= 0; i-- {
+		if l := normLine(raw[i]); l != "" && re.MatchString(l) {
+			return near(i, -1) && near(i, 1)
+		}
+	}
+	return false
 }
 
 // MaxLine bounds one reply, in bytes.

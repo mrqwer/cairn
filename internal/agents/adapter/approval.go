@@ -40,7 +40,7 @@ func (a Adapter) validateApproval() []FieldError {
 	var errs []FieldError
 	add := func(f, m string) { errs = append(errs, FieldError{"approval." + f, m}) }
 	if !a.HasApproval() {
-		if ap.QuestionRegex != "" || len(ap.FooterRegex) > 0 || ap.Approve || len(ap.ApproveKeys) > 0 || ap.ApproveOption != "" || len(ap.DenyKeys) > 0 || ap.InputPrompt != "" {
+		if ap.QuestionRegex != "" || len(ap.FooterRegex) > 0 || ap.Approve || len(ap.ApproveKeys) > 0 || ap.ApproveOption != "" || len(ap.DenyKeys) > 0 || ap.InputPrompt != "" || ap.InputRule {
 			add("prompt_regex", "required when [approval] is set")
 		}
 		return errs
@@ -61,6 +61,8 @@ func (a Adapter) validateApproval() []FieldError {
 	}
 	if ap.InputPrompt != "" {
 		compile("input_prompt", ap.InputPrompt)
+	} else if ap.InputRule {
+		add("input_rule", "needs input_prompt")
 	}
 	k := ap.ApproveKeys
 	digit := len(k) > 0 && len(k[0]) == 1 && k[0][0] >= '1' && k[0][0] <= '9'
