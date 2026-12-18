@@ -47,6 +47,17 @@ type Source interface {
 	// Usage runs ccusage (up to 30 s): only when asked (Params.Fetch).
 	Usage(ctx context.Context, by string) (UsageJSON, error)
 	Transcript(ctx context.Context, convID string, n int) (TailJSON, error)
+	// Chat is one page of up to n items of conversation convID's whole
+	// history (tool calls included) before byte offset `before` (0: the
+	// end), oldest first; Prev is the offset of the older page.
+	Chat(ctx context.Context, convID string, before int64, n int) (ChatJSON, error)
+	// Screen is the last lines of conversation convID's live pane
+	// (redacted); Live false when it has none.
+	Screen(ctx context.Context, convID string) (ScreenJSON, error)
+	// Changes are the files project projectID's work trees changed
+	// against HEAD with their diffs (read-only, hardened git; capped,
+	// safe and redacted).
+	Changes(ctx context.Context, projectID string) (ChangesJSON, error)
 	// TranscriptStamp is the size and modification time of conversation
 	// convID's transcript as one string ("" without one): a preview
 	// rereads the transcript only when it changed.
@@ -151,7 +162,8 @@ func CheckID(id string) error {
 const maxProjectFile = 1 << 20
 
 // NewSource is the real Source over e. Reads never start a tool: only
-// Usage (ccusage), Doctor (the probes) and ChangedFiles (read-only git) do,
+// Usage (ccusage), Doctor (the probes), ChangedFiles and Changes
+// (read-only git) do,
 // and only when called.
 func NewSource(e Env) Source { return realSource{e: e} }
 
@@ -312,6 +324,14 @@ func (s realSource) Transcript(_ context.Context, convID string, n int) (TailJSO
 		return TailJSON{}, err
 	}
 	return TranscriptTail(s.e, a, c, n)
+}
+
+func (s realSource) Chat(_ context.Context, convID string, before int64, n int) (ChatJSON, error) {
+	c, a, err := s.convAdapter(convID)
+	if err != nil {
+		return ChatJSON{}, err
+	}
+	return ConvChat(s.e, a, c, before, n)
 }
 
 func (s realSource) MarkSeen(_ context.Context, convID string) error {

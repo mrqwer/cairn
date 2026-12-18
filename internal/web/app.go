@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,7 +31,11 @@ import (
 // the first /ui/state fills it.
 var appShell = template.Must(template.New("app").Parse(`<!DOCTYPE html>
 <html lang="en" data-theme="{{.Theme}}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f0f0f">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="{{.Touch}}">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="cairn-csrf" content="{{.CSRF}}">
 <meta name="cairn-readonly" content="{{.ReadOnly}}">
 <title>cairn</title>
@@ -43,8 +49,8 @@ var appShell = template.Must(template.New("app").Parse(`<!DOCTYPE html>
 `))
 
 type shellData struct {
-	Theme, CSRF, Icon, CSS, JS string
-	ReadOnly                   bool
+	Theme, CSRF, Icon, Touch, CSS, JS string
+	ReadOnly                          bool
 }
 
 // appRoot answers GET /: the app's shell.
@@ -54,7 +60,7 @@ func (s *Server) appRoot(w http.ResponseWriter, _ *http.Request) {
 		theme = "dark"
 	}
 	var buf bytes.Buffer
-	if err := appShell.Execute(&buf, shellData{Theme: theme, CSRF: s.csrf, Icon: StaticPath("cairn.svg"), CSS: StaticPath("app.css"),
+	if err := appShell.Execute(&buf, shellData{Theme: theme, CSRF: s.csrf, Icon: StaticPath("cairn.svg"), Touch: StaticPath("icon-192.png"), CSS: StaticPath("app.css"),
 		JS: StaticPath("app.js"), ReadOnly: s.o.ReadOnly}); err != nil {
 		s.errorPage(w, http.StatusInternalServerError, view.WebServerError)
 		return
@@ -68,6 +74,9 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", s.appRoot)
 	mux.HandleFunc("GET /ui/state", s.uiState)
 	mux.HandleFunc("GET /ui/tail", s.uiTail)
+	mux.HandleFunc("GET /ui/chat", s.uiChat)
+	mux.HandleFunc("GET /ui/screen", s.uiScreen)
+	mux.HandleFunc("GET /ui/changes", s.uiChanges)
 	mux.HandleFunc("GET /ui/jobs", s.uiJobs)
 	mux.HandleFunc("GET /ui/history", s.uiHistory)
 	mux.HandleFunc("GET /ui/accounts", s.uiAccounts)
@@ -78,6 +87,8 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /ui/jobs/{n}/cancel", s.uiCancel)
 	mux.HandleFunc("POST /ui/prompt", s.uiPrompt)
 	mux.HandleFunc("POST /ui/answer", s.uiAnswer)
+	mux.HandleFunc("POST /ui/send", s.uiSend)
+	mux.HandleFunc("POST /ui/keys", s.uiKeys)
 	mux.HandleFunc("POST /ui/seen", s.uiSeen)
 }
 
@@ -316,6 +327,74 @@ func (s *Server) uiTail(w http.ResponseWriter, r *http.Request) {
 		t.Lines = []view.TailLine{}
 	}
 	writeJSON(w, http.StatusOK, t)
+}
+
+// uiChat answers GET /ui/chat?conv=<id>&before=<int>&n=<1..200>: one page
+// of the conversation's whole history, oldest first (redacted).
+func (s *Server) uiChat(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	id := q.Get("conv")
+	if id == "" || strings.ContainsAny(id, "/\\") || strings.HasPrefix(id, "-") || len(id) > 64 {
+		jsonError(w, http.StatusBadRequest, "parameter conv: want a conversation id", view.WebAPIFix)
+		return
+	}
+	n := view.DefaultChatMsgs
+	if v := q.Get("n"); v != "" {
+		x, err := strconv.Atoi(v)
+		if err != nil || x < 1 || x > view.MaxChatMsgs {
+			jsonError(w, http.StatusBadRequest, fmt.Sprintf("parameter n: want 1..%d", view.MaxChatMsgs), view.WebAPIFix)
+			return
+		}
+		n = x
+	}
+	var before int64
+	if v := q.Get("before"); v != "" {
+		x, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || x < 0 {
+			jsonError(w, http.StatusBadRequest, "parameter before: want an offset from a previous page", view.WebAPIFix)
+			return
+		}
+		before = x
+	}
+	c, err := s.d.Source.Chat(r.Context(), id, before, n)
+	if r.Context().Err() != nil {
+		return
+	}
+	if err != nil {
+		jsonError(w, http.StatusNotFound, view.Safe(err.Error()), view.FixAgents)
+		return
+	}
+	if c.Msgs == nil {
+		c.Msgs = []view.ChatMsg{}
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+// uiChanges answers GET /ui/changes?project=<id>: the files the project's
+// work trees changed and their diffs (read-only git, capped, redacted).
+func (s *Server) uiChanges(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("project")
+	if err := view.CheckID(id); err != nil {
+		jsonError(w, http.StatusBadRequest, "parameter project: want a project id", view.WebAPIFix)
+		return
+	}
+	c, err := s.d.Source.Changes(r.Context(), id)
+	if r.Context().Err() != nil {
+		return
+	}
+	if err != nil {
+		jsonError(w, http.StatusNotFound, view.Safe(err.Error()), view.WebAPIFix)
+		return
+	}
+	if c.Trees == nil {
+		c.Trees = []view.ChangedTree{}
+	}
+	for i := range c.Trees {
+		if c.Trees[i].Files == nil {
+			c.Trees[i].Files = []view.ChangedFile{}
+		}
+	}
+	writeJSON(w, http.StatusOK, c)
 }
 
 // uiJob is one command the app ran: its argv as a shell line, whether it

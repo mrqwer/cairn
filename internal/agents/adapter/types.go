@@ -155,6 +155,10 @@ type Approval struct {
 	// InputPrompt matches the pane's last lines when the tool waits for
 	// a typed reply (cairn agent send).
 	InputPrompt string `toml:"input_prompt"`
+	// InputRule: the input line sits in a box, with a rule (─) as the
+	// nearest line above and below it; a line input_prompt matches
+	// without them (a picker's cursor row) is not the input line.
+	InputRule bool `toml:"input_rule"`
 }
 
 // HasApproval reports whether the adapter declares an [approval] table.

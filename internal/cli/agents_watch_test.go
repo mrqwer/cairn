@@ -184,6 +184,34 @@ func TestWatchPushesToNotifyURL(t *testing.T) {
 	}
 }
 
+// TestWatchNoticeURL: with ui.web.origin set the push carries the link
+// that opens the conversation in the web app (the Click header); without
+// it, none.
+func TestWatchNoticeURL(t *testing.T) {
+	for _, c := range []struct{ origin, want string }{
+		{"https://box.tail1.ts.net", "https://box.tail1.ts.net/#/c/A1"},
+		{"", ""},
+	} {
+		dir := hostTestEnv(t)
+		fakeNotifySend(t)
+		var clicks []string
+		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { clicks = append(clicks, r.Header.Get("Click")) }))
+		cfg := "[agents.notify]\nenabled = false\n\n[notify]\nurl = \"" + srv.URL + "/topic\"\n"
+		if c.origin != "" {
+			cfg += "\n[ui.web]\norigin = \"" + c.origin + "\"\n"
+		}
+		writeUserConfig(t, dir, cfg)
+		putLive(t, testStore(dir), watchConv("A1", conv.StateWorking), true)
+		mustRun(t, "", "agent", "watch", "--once")
+		setState(t, dir, "A1", conv.StateWaiting)
+		out := mustRun(t, "", "agent", "watch", "--once")
+		srv.Close()
+		if len(clicks) != 1 || clicks[0] != c.want {
+			t.Errorf("origin %q: Click %q, want %q\n%s", c.origin, clicks, c.want, out)
+		}
+	}
+}
+
 func TestWatchSingleInstance(t *testing.T) {
 	dir := hostTestEnv(t)
 	fakeNotifySend(t)

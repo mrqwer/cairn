@@ -156,6 +156,12 @@ func LaunchctlBootstrap(uid int, plistPath string) []string {
 	return []string{"launchctl", "bootstrap", LaunchctlDomain(uid), plistPath}
 }
 
+// LaunchctlKickstart restarts the loaded agent label (kills the running
+// job and starts it again).
+func LaunchctlKickstart(uid int, label string) []string {
+	return []string{"launchctl", "kickstart", "-k", LaunchctlDomain(uid) + "/" + label}
+}
+
 // LaunchctlBootout unloads the agent label (and stops its job).
 func LaunchctlBootout(uid int, label string) []string {
 	return []string{"launchctl", "bootout", LaunchctlDomain(uid) + "/" + label}

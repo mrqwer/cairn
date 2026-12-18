@@ -3,7 +3,7 @@
 // The DOM is built with createElement and text nodes only: no markup is
 // ever parsed from data.
 import * as SCREENS from './screens.js';
-import { onRoute, renderRail } from './router.js';
+import { onRoute, renderRail, restoreLast } from './router.js';
 import { filterKey } from './keys.js';
 import { renderMain } from './table.js';
 import { help, palette } from './palette.js';
@@ -62,6 +62,9 @@ export const ICONS = {
   check: 'M5 12.5l4.5 4.5L19 7.5',
   x: 'M6.5 6.5l11 11M17.5 6.5l-11 11',
   chevR: 'M9.5 5.5 16 12l-6.5 6.5',
+  back: 'M15 5.5 8.5 12l6.5 6.5',
+  dots: 'M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0zM10.5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0zM16 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0z',
+  send: 'M4.5 11.5 20 4l-5.5 16-3-6.5zM11.5 13.5 20 4',
   chevD: 'M5.5 9.5 12 16l6.5-6.5',
   chevU: 'M5.5 14.5 12 8l6.5 6.5',
   alert: 'M10.3 4.3 2.8 17.5A2 2 0 0 0 4.5 20.5h15a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0zM12 9.5v4M12 17h.01',
@@ -249,7 +252,7 @@ export async function loadState() {
     // The route's link part (?sel=&do=) needs the conversations: it runs
     // once, after the first state actually applied (an older request
     // dropped above does not count).
-    if (!booted) { booted = true; onRoute(); }
+    if (!booted) { booted = true; if (!restoreLast()) onRoute(); }
   } catch (e) {
     S.dropOpt.push(...drop);
     if (n === stateSeq) toast('crit', 'cannot load: ' + e.message);

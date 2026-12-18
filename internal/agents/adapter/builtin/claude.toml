@@ -101,8 +101,11 @@ approve = true
 approve_keys = ["1"]
 approve_option = '^Yes$'
 deny_keys = ["Escape"]
-# The input line of the prompt box: ">" alone or followed by text.
-input_prompt = '(?m)^>(?: [^\n]*)?$'
+# The input line of the prompt box: ">" (older versions) or "❯" alone or
+# followed by a space or a no-break space and the draft.
+input_prompt = '(?m)^[>❯](?:[ \x{00A0}][^\n]*)?$'
+# ... between the prompt box's rules: a picker's "❯" row is not it.
+input_rule = true
 
 # Several logged-in accounts (cairn accounts): an account is a directory
 # passed in CLAUDE_CONFIG_DIR holding the private entries and a link to every

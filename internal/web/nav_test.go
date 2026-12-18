@@ -74,3 +74,55 @@ func TestScreenJumpsUnique(t *testing.T) {
 		}
 	}
 }
+
+// TestScreensRouteChat: #/c/<id> resolves to the chat screen (view chat,
+// tab chat; /screen its Screen tab), through nav.js's chatRoute, which
+// chat.js names as its route and screens.js exports as the view "chat".
+func TestScreensRouteChat(t *testing.T) {
+	if !strings.Contains(string(mustStatic("js/screens.js")), "export { default as chat } from './chat.js';") {
+		t.Fatal("screens.js does not export chat")
+	}
+	if !strings.Contains(string(mustStatic("js/chat.js")), "  route: chatRoute,") {
+		t.Fatal("chat.js does not route by chatRoute")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	js := filepath.Join(t.TempDir(), "nav.mjs")
+	if err := os.WriteFile(js, mustStatic("js/nav.js"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, filepath.Join("testdata", "screens_route.mjs"), js)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("chatRoute: %v\n%s", err, out)
+	}
+}
+
+// TestLastHashNoQuery: the screen kept in localStorage for the next start
+// is the hash path only (testdata/last_hash.mjs over nav.js with node);
+// router.js stores and restores it through lastHash.
+func TestLastHashNoQuery(t *testing.T) {
+	router := string(mustStatic("js/router.js"))
+	if !strings.Contains(router, "store.setItem('cairn.last', lastHash(location.hash))") || !strings.Contains(router, "lastHash(store.getItem('cairn.last')") {
+		t.Error("router.js does not store and restore the screen through lastHash")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	js := filepath.Join(t.TempDir(), "nav.mjs")
+	if err := os.WriteFile(js, mustStatic("js/nav.js"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, filepath.Join("testdata", "last_hash.mjs"), js)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("lastHash: %v\n%s", err, out)
+	}
+}

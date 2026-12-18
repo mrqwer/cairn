@@ -43,6 +43,9 @@ type Config struct {
 	// Context is notify.context: one notification when a conversation's
 	// context use crosses CtxPct (DecideCtx).
 	Context bool
+	// Origin is ui.web.origin: with it each notice links to its
+	// conversation in the web app (Notice.URL); "" leaves them without.
+	Origin string
 }
 
 // Entry is what the ledger knows of one conversation.
@@ -70,6 +73,18 @@ type Ledger struct {
 // Notice is one notification to send.
 type Notice struct {
 	ID, Name, Project, State, Reason string
+	// URL opens the conversation in the web app ("" none); a push carries
+	// it as the Click header.
+	URL string
+}
+
+// OpenURL is the link that opens conversation id in the web app at
+// origin, or "" when there is no origin.
+func OpenURL(origin, id string) string {
+	if origin == "" {
+		return ""
+	}
+	return strings.TrimRight(origin, "/") + "/#/c/" + url.PathEscape(id)
 }
 
 // States are the states that notify.
@@ -133,7 +148,7 @@ func Decide(l *Ledger, convs []conv.Conversation, state func(conv.Conversation) 
 		if s == conv.StateWaiting {
 			reason = c.WaitingReason
 		}
-		out = append(out, Notice{ID: c.ID, Name: c.Name, Project: c.Project, State: s, Reason: reason})
+		out = append(out, Notice{ID: c.ID, Name: c.Name, Project: c.Project, State: s, Reason: reason, URL: OpenURL(cfg.Origin, c.ID)})
 	}
 	for id := range l.Seen {
 		if !live[id] {
@@ -179,7 +194,7 @@ func DecideCtx(l *Ledger, convs []conv.Conversation, pct map[string]int, cfg Con
 			continue
 		}
 		l.Sent = append(l.Sent, now)
-		out = append(out, Notice{ID: c.ID, Name: c.Name, Project: c.Project, State: StateContext,
+		out = append(out, Notice{ID: c.ID, Name: c.Name, Project: c.Project, State: StateContext, URL: OpenURL(cfg.Origin, c.ID),
 			Reason: fmt.Sprintf("context %d%% used: compact it, or cairn agent fork %s", p, c.ID)})
 	}
 	return out, suppressed
@@ -348,6 +363,9 @@ func Push(ctx context.Context, client *http.Client, target string, n Notice) err
 	}
 	req.Header.Set("Content-Type", "text/plain; charset=utf-8")
 	req.Header.Set("Title", mime.QEncoding.Encode("utf-8", title)) // RFC 2047, as ntfy reads it
+	if n.URL != "" {
+		req.Header.Set("Click", n.URL) // ntfy opens it when the notification is tapped
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		var ue *url.Error

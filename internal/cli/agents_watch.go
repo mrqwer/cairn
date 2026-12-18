@@ -193,7 +193,7 @@ func (w *watcher) config() notify.Config {
 		}
 	}
 	n := c.Agents.Notify
-	good := notify.Config{Enabled: n.Enabled, MinInterval: n.MinInterval.Duration, MaxPerMinute: n.MaxPerMinute, URL: c.Notify.URL, Context: c.Notify.Context}
+	good := notify.Config{Enabled: n.Enabled, MinInterval: n.MinInterval.Duration, MaxPerMinute: n.MaxPerMinute, URL: c.Notify.URL, Context: c.Notify.Context, Origin: c.UI.Web.Origin}
 	w.good = &good
 	return good
 }

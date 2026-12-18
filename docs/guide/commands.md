@@ -136,10 +136,19 @@ that cannot be undone. Details: guide/agents.md, Approvals.
 
 ## `cairn agent send`
 
-`cairn agent send <id> -- <text>` types one line and Enter into a conversation that is idle
-or waiting for input, only when its pane shows the tool's input line and no permission
-prompt or menu; otherwise exit 3, nothing typed. History records the reply's length, not
-its text.
+`cairn agent send <id> -- <text>` types one line and Enter into a conversation that is idle,
+waiting for input or working (claude and codex queue what is typed during a turn), only when
+its pane shows the tool's input line and no permission prompt or menu; otherwise exit 3,
+nothing typed. `cairn agent send <id> --stdin` reads a multi-line text (at most 32 KiB; newlines
+and tabs, no other control characters) from stdin and pastes it as one bracketed paste, then
+Enter, under the same checks. History records the text's length, not its text.
+
+## `cairn agent keys`
+
+`cairn agent keys <id> <key>` presses one key in a conversation's live pane: 1-9, Enter, Escape,
+Up, Down, Tab, BTab or C-c. Any other key is refused before tmux runs. It does not check the
+screen: the key goes to whatever the pane shows. It only takes the same lock as approve and send,
+so it never lands in the middle of one of them.
 
 ## `cairn agent rm`
 
@@ -740,6 +749,11 @@ without one (approval is never given by a script), and prints each approval it g
 Serves the dashboard on 127.0.0.1 until Ctrl-C and prints its URL with a per-launch token.
 A second cairn web prints the running server's URL instead. --listen beyond loopback needs
 --insecure-remote and is always read-only: there is no TLS.
+
+`cairn web pair` prints a one-time pairing code (6 digits, 5 minutes, 5 tries) that signs a phone in.
+`cairn web phone [--yes] [--off]` runs `tailscale serve` to the web port (`ui.web.port`, else the
+installed service's 7878), sets `ui.web.origin`, restarts the installed web service so it reads it,
+keeps the login token and prints the address and a code; `--off` undoes it. See [phone.md](phone.md).
 
 ## `cairn task review`
 

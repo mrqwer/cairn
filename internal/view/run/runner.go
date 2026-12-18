@@ -164,6 +164,12 @@ func (r *Runner) busyErr() error {
 // job as Cancel does. The returned Job is a snapshot; follow the job with
 // Subscribe and Job.
 func (r *Runner) Start(ctx context.Context, argv []string) (*Job, error) {
+	return r.StartInput(ctx, argv, nil)
+}
+
+// StartInput is Start with stdin as the child's input in place of
+// /dev/null (nil: /dev/null), e.g. the text of agent send --stdin.
+func (r *Runner) StartInput(ctx context.Context, argv []string, stdin []byte) (*Job, error) {
 	if err := r.bin.Check(r.surface); err != nil {
 		return nil, err
 	}
@@ -183,6 +189,9 @@ func (r *Runner) Start(ctx context.Context, argv []string) (*Job, error) {
 	}
 	cmd := r.cmd(argv, r.env(true))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = devnull, pw, pw
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	err = cmd.Start()
 	_ = pw.Close()

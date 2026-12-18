@@ -156,7 +156,7 @@ func switchOnLimit(cmd *cobra.Command, e *agentsEnv, ref string) error {
 	sub.SetErr(cmd.ErrOrStderr())
 	sub.SilenceUsage, sub.SilenceErrors = true, true
 	runErr := sub.ExecuteContext(ctx)
-	n := notify.Notice{ID: c.ID, Name: c.Name, Project: c.Project, Reason: c.Tool + "@" + accountOf(c) + " hit its limit"}
+	n := notify.Notice{ID: c.ID, Name: c.Name, Project: c.Project, Reason: c.Tool + "@" + accountOf(c) + " hit its limit", URL: notify.OpenURL(cfg.UI.Web.Origin, c.ID)}
 	after, ok, _ := e.store.Get(c.ID)
 	switch {
 	case runErr != nil:

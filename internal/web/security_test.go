@@ -33,7 +33,7 @@ import (
 
 // wantHeaders are the headers every response carries (spec §8.3).
 var wantHeaders = map[string]string{
-	"Content-Security-Policy":      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+	"Content-Security-Policy":      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 	"X-Content-Type-Options":       "nosniff",
 	"Referrer-Policy":              "same-origin",
 	"Cross-Origin-Opener-Policy":   "same-origin",
@@ -270,10 +270,10 @@ func TestNoTokenIs401Everywhere(t *testing.T) {
 			}
 		}
 	}
-	// The page says where the token is, and nothing else: no link, no
-	// script, no form, no token.
+	// The page says where the token is and offers the pairing-code form,
+	// nothing else: no link, no script, no token.
 	if !strings.Contains(unauthorizedPage, view.WebOpenURL) || strings.Contains(unauthorizedPage, "<script") ||
-		strings.Contains(unauthorizedPage, "<a ") || strings.Contains(unauthorizedPage, "<form") || strings.Contains(unauthorizedPage, l.s.token) {
+		strings.Contains(unauthorizedPage, "<a ") || strings.Contains(unauthorizedPage, l.s.token) {
 		t.Fatalf("401 page: %s", unauthorizedPage)
 	}
 	// Credentials that are not the token.

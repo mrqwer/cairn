@@ -26,6 +26,8 @@ render();
 loadState();
 loadJobs();
 connect();
+// Installable: the worker only shows a note when the laptop is unreachable.
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 setInterval(() => {
   TOP.querySelector('.clock').textContent = new Date().toTimeString().slice(0, 5);
   if (S.data) renderMain();

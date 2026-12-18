@@ -31,6 +31,10 @@ func (p screenPane) Line(_ context.Context, text string) error {
 	*p.keys = append(*p.keys, "line:"+text)
 	return nil
 }
+func (p screenPane) Paste(_ context.Context, text string) error {
+	*p.keys = append(*p.keys, "paste:"+text)
+	return nil
+}
 
 // usePane makes every live pane show the approval fixture screen file and
 // returns the keys sent to it.

@@ -23,8 +23,12 @@ const csrfField = "csrf"
 
 // unauthorizedPage is the whole answer to a request without the token: it
 // says where the token is and nothing else.
-const unauthorizedPage = "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>cairn web</title></head>" +
-	"<body><p>" + view.WebOpenURL + "</p></body></html>\n"
+const unauthorizedPage = "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">" +
+	"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>cairn web</title></head>" +
+	"<body><p>" + view.WebOpenURL + "</p>" +
+	"<form method=\"post\" action=\"/pair\"><p><label>Pairing code (cairn web pair) " +
+	"<input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" pattern=\"[0-9 ]*\" maxlength=\"7\" autofocus></label> " +
+	"<button>Sign in</button></p></form></body></html>\n"
 
 // CSRF is the form token of a launch: hex HMAC-SHA256(token, "csrf").
 func CSRF(token string) string {
@@ -77,6 +81,14 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 // has no fix (__Host- needs Secure); spec §10 lists it.
 func (s *Server) checkToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/pair" {
+			s.pair(w, r)
+			return
+		}
+		if r.Method == http.MethodGet && pwaPublic(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		q, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {
 			unauthorized(w)
@@ -87,7 +99,7 @@ func (s *Server) checkToken(next http.Handler) http.Handler {
 				unauthorized(w)
 				return
 			}
-			s.setCookie(w)
+			s.setCookie(w, r)
 			w.Header().Set("Location", "/")
 			w.WriteHeader(http.StatusSeeOther)
 			return
@@ -102,7 +114,7 @@ func (s *Server) checkToken(next http.Handler) http.Handler {
 			if enc := q.Encode(); enc != "" {
 				loc += "?" + enc
 			}
-			s.setCookie(w)
+			s.setCookie(w, r)
 			w.Header().Set("Location", loc)
 			w.WriteHeader(http.StatusSeeOther)
 			return
@@ -115,9 +127,37 @@ func (s *Server) checkToken(next http.Handler) http.Handler {
 	})
 }
 
-// setCookie sets the session cookie: the token, HttpOnly, SameSite=Strict.
-func (s *Server) setCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: s.token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+// setCookie sets the session cookie: the token, HttpOnly, SameSite=Strict,
+// and Secure when r came through ui.web.origin (the browser is on https);
+// a loopback login stays plain http, where a Secure cookie would be
+// dropped.
+func (s *Server) setCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: s.token, Path: "/", HttpOnly: true,
+		Secure: s.viaOrigin(r), SameSite: http.SameSiteStrictMode})
+}
+
+// viaOrigin reports whether r's Host is ui.web.origin's host.
+func (s *Server) viaOrigin(r *http.Request) bool {
+	if s.o.Origin == "" {
+		return false
+	}
+	u, err := url.Parse(s.o.Origin)
+	return err == nil && r.Host == u.Host
+}
+
+// originOK reports whether r carries exactly one Origin header that is
+// this server's own: ui.web.origin when Host is that origin's host,
+// else http://<Host>. X-Forwarded-* and Tailscale headers are never read.
+func (s *Server) originOK(r *http.Request) bool {
+	o := r.Header.Values("Origin")
+	if len(o) != 1 {
+		return false
+	}
+	if s.viaOrigin(r) {
+		// Reached through the https origin: only that origin writes.
+		return o[0] == s.o.Origin
+	}
+	return o[0] == "http://"+r.Host
 }
 
 // authorized reports whether r carries the token: an Authorization header,
@@ -171,7 +211,7 @@ func (s *Server) checkWrite(next http.Handler) http.Handler {
 			refuse(w, view.WebReadOnly, http.StatusForbidden)
 			return
 		}
-		if o := r.Header.Values("Origin"); len(o) != 1 || o[0] != "http://"+r.Host {
+		if !s.originOK(r) {
 			forbidden(w)
 			return
 		}

@@ -81,6 +81,7 @@ whole setup, every layer used once: see [profiles/examples/devlog-owner](profile
 
 ## Security
 
+- Phone over Tailscale: `cairn web phone` publishes the web on your tailnet and prints a pairing code ([phone guide](docs/guide/phone.md)).
 - The web listens on loopback only, with a per-launch token; a phone reaches it through an SSH tunnel to loopback (`ssh -L 7777:127.0.0.1:7777 host`, [guide](docs/guide/web.md#on-a-phone)).
 - Every action checks Host, Origin and a CSRF token, and runs only the argv its preview showed.
 - Transcripts are never changed or removed, except by `agent rm --purge` (typed confirm), which moves them to cairn's trash; `cairn undo` restores.

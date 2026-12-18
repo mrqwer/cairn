@@ -428,3 +428,43 @@ func TestLedgerTake(t *testing.T) {
 		t.Fatal("no cap refused")
 	}
 }
+
+// TestPushClickHeader: a notice with a URL pushes it as the Click header
+// (ntfy opens it when the notification is tapped); one without sends none.
+func TestPushClickHeader(t *testing.T) {
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Header.Clone() }))
+	defer srv.Close()
+	n := Notice{ID: "01J9", Name: "x", State: conv.StateWaiting, URL: "https://box.tail1.ts.net/#/c/01J9"}
+	if err := Push(t.Context(), srv.Client(), srv.URL, n); err != nil {
+		t.Fatal(err)
+	}
+	if c := got.Get("Click"); c != n.URL {
+		t.Fatalf("Click = %q", c)
+	}
+	n.URL = ""
+	if err := Push(t.Context(), srv.Client(), srv.URL, n); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["Click"]; ok {
+		t.Fatalf("Click sent without a URL: %v", got)
+	}
+}
+
+// TestDecideNoticeURL: with an origin the notices carry the link that
+// opens the conversation in the web app; without, none.
+func TestDecideNoticeURL(t *testing.T) {
+	for _, c := range []struct{ origin, want string }{
+		{"https://box.tail1.ts.net", "https://box.tail1.ts.net/#/c/a"},
+		{"https://box.tail1.ts.net/", "https://box.tail1.ts.net/#/c/a"},
+		{"", ""},
+	} {
+		cfg := on
+		cfg.Origin = c.origin
+		l := seeded(rec("a", conv.StateIdle))
+		out, _ := Decide(l, []conv.Conversation{rec("a", conv.StateWaiting)}, recorded, cfg, t0.Add(time.Minute))
+		if len(out) != 1 || out[0].URL != c.want {
+			t.Errorf("origin %q: %+v, want URL %q", c.origin, out, c.want)
+		}
+	}
+}

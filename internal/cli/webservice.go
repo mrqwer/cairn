@@ -22,7 +22,7 @@ func newWebServiceCmd() *cobra.Command {
 
 // webServicePort is ui.web.port, else workspace.DefaultWebPort.
 func webServicePort(dirs xdg.Dirs) (int, error) {
-	port, _, err := configWeb(dirs)
+	port, _, _, err := configWeb(dirs)
 	if err != nil {
 		return 0, err
 	}

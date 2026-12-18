@@ -82,7 +82,7 @@ func newWebCmd() *cobra.Command {
 	f.BoolVar(&o.InsecureRemote, "insecure-remote", false, "allow --listen beyond loopback: read-only, no TLS")
 	f.BoolVar(&urlOut, "url", false, "print the running server's URL and exit")
 	f.BoolVar(&keepToken, "keep-token", false, "keep the token across restarts (in <state>/web/token): the service's open pages stay signed in")
-	cmd.AddCommand(newWebServiceCmd())
+	cmd.AddCommand(newWebServiceCmd(), newWebPairCmd(), newWebPhoneCmd())
 	return cmd
 }
 
@@ -128,7 +128,7 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 		_, _ = fmt.Fprintln(errOut, view.WebNotRunning)
 		return &ExitError{Code: 1}
 	}
-	port, theme, err := configWeb(dirs)
+	port, theme, origin, err := configWeb(dirs)
 	if err != nil {
 		return err
 	}
@@ -136,6 +136,7 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 		o.Port = port
 	}
 	o.Theme = theme
+	o.Origin = origin
 	e, err := viewEnv(cmd)
 	if err != nil {
 		return err
@@ -238,21 +239,21 @@ func sameFlags(cmd *cobra.Command, o web.Options, ri web.RuntimeInfo) error {
 	return nil
 }
 
-// configWeb is ui.web.port and ui.web.theme, refused when invalid.
-func configWeb(dirs xdg.Dirs) (int, string, error) {
+// configWeb is ui.web.port, ui.web.theme and ui.web.origin, refused when invalid.
+func configWeb(dirs xdg.Dirs) (int, string, string, error) {
 	if err := config.CheckEnv(os.Environ()); err != nil {
-		return 0, "", err
+		return 0, "", "", err
 	}
 	cfg, _, err := config.Load(fsx.Root{Dir: "/"}, dirs, os.Getenv)
 	if err != nil {
-		return 0, "", err
+		return 0, "", "", err
 	}
 	for _, fe := range cfg.Validate() {
-		if fe.Key == "ui.web.port" || fe.Key == "ui.web.theme" {
-			return 0, "", fe
+		if fe.Key == "ui.web.port" || fe.Key == "ui.web.theme" || fe.Key == "ui.web.origin" {
+			return 0, "", "", fe
 		}
 	}
-	return cfg.UI.Web.Port, cfg.UI.Web.Theme, nil
+	return cfg.UI.Web.Port, cfg.UI.Web.Theme, cfg.UI.Web.Origin, nil
 }
 
 // keptToken is the token kept in <state>/web/token, made once: a

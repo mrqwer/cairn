@@ -251,6 +251,7 @@ type pane struct {
 	n      int
 	sent   [][]string
 	lines  []string
+	pastes []string
 	shown  []string // screen of each capture
 	onKeys func()
 }
@@ -277,6 +278,13 @@ func (p *pane) Line(_ context.Context, text string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lines = append(p.lines, text)
+	return nil
+}
+
+func (p *pane) Paste(_ context.Context, text string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pastes = append(p.pastes, text)
 	return nil
 }
 
@@ -758,5 +766,100 @@ func TestSend(t *testing.T) {
 		if err := approval.Send(context.Background(), g, ap, ok, bad); err == nil {
 			t.Errorf("sent %q", bad)
 		}
+	}
+}
+
+func TestCheckText(t *testing.T) {
+	for _, bad := range []string{"", "  \n\t ", strings.Repeat("x", approval.MaxText+1), "a\x1b[31mb", "a\rb", "a\x00b", "\xff\xfe", "a\u0085b"} {
+		if err := approval.CheckText(bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	for _, good := range []string{"one line", "line one\n\tline \"two\"; ünï\n", strings.Repeat("x", approval.MaxText)} {
+		if err := approval.CheckText(good); err != nil {
+			t.Errorf("%q: %v", good, err)
+		}
+	}
+}
+
+// TestSendText: a multi-line text is pasted verbatim when the input
+// prompt shows; a permission prompt, a menu or no input prompt refuses
+// and pastes nothing.
+func TestSendText(t *testing.T) {
+	ap := builtin(t, "claude")
+	g := approval.Guard{Dir: t.TempDir(), ID: "c1"}
+	text := "line one\n\tline \"two\"; ünï\n"
+	ok := &pane{screen: func(int) string { return fixture(t, "claude_input.txt") }}
+	if err := approval.SendText(context.Background(), g, ap, ok, text); err != nil {
+		t.Fatal(err)
+	}
+	if len(ok.pastes) != 1 || ok.pastes[0] != text || len(ok.lines) != 0 || len(ok.sent) != 0 {
+		t.Fatalf("pastes %q lines %v keys %v", ok.pastes, ok.lines, ok.sent)
+	}
+	for name, screen := range map[string]string{
+		"permission prompt": fixture(t, "claude_bash_plain.txt"),
+		"edit prompt":       fixture(t, "claude_edit.txt"),
+		"menu":              "Would you like to proceed?\n❯ 1. Yes, and auto-accept edits\n  2. No, keep planning\n",
+		"no input prompt":   "● Working…\n",
+	} {
+		p := &pane{screen: func(int) string { return screen }}
+		if err := approval.SendText(context.Background(), g, ap, p, "a\nb"); !errors.Is(err, approval.ErrChanged) || len(p.pastes) != 0 {
+			t.Errorf("%s: err %v pastes %v", name, err, p.pastes)
+		}
+	}
+	for _, bad := range []string{"", " \n ", "a\x1bb", strings.Repeat("x", approval.MaxText+1)} {
+		p := &pane{screen: func(int) string { return fixture(t, "claude_input.txt") }}
+		if err := approval.SendText(context.Background(), g, ap, p, bad); err == nil || len(p.pastes) != 0 {
+			t.Errorf("sent %q", bad)
+		}
+	}
+}
+
+// TestInputReadyClaudeV2: the current claude prompt box draws "❯" and a
+// no-break space between two rules, with a mode footer below; empty or
+// with a draft, it is ready for input. A numbered menu still refuses.
+func TestInputReadyClaudeV2(t *testing.T) {
+	ap := builtin(t, "claude")
+	for _, f := range []string{"claude_input.txt", "claude_input_v2.txt", "claude_input_v2_draft.txt"} {
+		if err := approval.InputReady(ap, fixture(t, f)); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+	menu := strings.Replace(fixture(t, "claude_input_v2.txt"), "❯\u00a0\n", "Do you want to proceed?\n❯ 1. Yes\n  2. No\n", 1)
+	if !strings.Contains(menu, "1. Yes") {
+		t.Fatal("fixture changed: no input line to replace")
+	}
+	if err := approval.InputReady(ap, menu); !errors.Is(err, approval.ErrChanged) {
+		t.Errorf("menu: %v", err)
+	}
+}
+
+// TestInputReadyRefusesMenusAndPickers: a numbered menu drawn with a
+// no-break space after the cursor, and an unnumbered picker (the cursor
+// on its middle row, like a session list), are not the input line.
+func TestInputReadyRefusesMenusAndPickers(t *testing.T) {
+	ap := builtin(t, "claude")
+	rule := strings.Repeat("─", 60)
+	for name, screen := range map[string]string{
+		"nbsp menu":         "Do you want to proceed?\n❯\u00a01. Yes\n  2. No\n\nEsc to cancel\n",
+		"nbsp menu2":        " Do you want to proceed?\n ❯\u00a01.\u00a0Yes\n   2.\u00a0No\n",
+		"picker":            "Resume a session\n\n  Add dark mode · 1d ago\n❯ Fix login bug · 2h ago\n  Write sample notes · 3h ago\n",
+		"picker nbsp":       "Resume a session\n\n  Add dark mode · 1d ago\n❯\u00a0Fix login bug · 2h ago\n  Write sample notes · 3h ago\n",
+		"picker under rule": rule + "\n  Add dark mode · 1d ago\n❯ Fix login bug · 2h ago\n  Write sample notes · 3h ago\n" + rule + "\n",
+		"plain menu":        "Do you want to proceed?\n❯ 1. Yes\n  2. No\n",
+	} {
+		if err := approval.InputReady(ap, screen); !errors.Is(err, approval.ErrChanged) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, f := range []string{"claude_input.txt", "claude_input_v2.txt", "claude_input_v2_draft.txt"} {
+		if err := approval.InputReady(ap, fixture(t, f)); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+	// claude writes the session name into the top rule of the box.
+	labelled := "done\n\n" + rule + " sample_name ─\n❯\u00a0\n" + rule + "\n  ⏵⏵ auto mode on (shift+tab to cycle)\n"
+	if err := approval.InputReady(ap, labelled); err != nil {
+		t.Errorf("labelled rule: %v", err)
 	}
 }

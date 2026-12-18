@@ -63,6 +63,12 @@ func fakeCairn() int {
 	appendFile("ran", strings.Join(args, " ")+"\n")
 	appendFile("origin", os.Getenv("CAIRN_ORIGIN")+"\n")
 	for _, a := range args {
+		if a == "--stdin" {
+			b, _ := io.ReadAll(os.Stdin)
+			appendFile("stdin", string(b))
+		}
+	}
+	for _, a := range args {
 		if a == "--json" {
 			b, err := os.ReadFile(fakeFile("preview"))
 			if err != nil {

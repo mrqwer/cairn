@@ -379,3 +379,277 @@ func screenRail(t *testing.T) string {
 	}
 	return strings.Join(append(names, "Doctor", "Classic pages"), ",")
 }
+
+// chattyScript is a fake tool for the chat: it writes a claude transcript
+// where the history locator finds it, shows claude's input box and
+// waits; the terminal echoes whatever is pasted into its pane.
+const chattyScript = `#!/bin/sh
+d=CHATTY_DIR
+mkdir -p "$HOME/chat"
+for a; do id=$a; done
+cp "$d/t.jsonl" "$HOME/chat/$id.jsonl"
+cat "$d/input.txt"
+: > "$d/shown"
+sleep 600
+`
+
+// TestBrowserChatSend: on a phone-sized page, #/c/<id> shows the
+// conversation's history as bubbles; two lines typed in the composer and
+// sent reach the conversation's pane. With CAIRN_WEB_SHOTS set it saves
+// the chat at 390×844 and 1280×800 there.
+func TestBrowserChatSend(t *testing.T) {
+	if _, err := exec.LookPath("chromium"); err != nil {
+		t.Skip("chromium not installed")
+	}
+	before, hadDefault := defaultSessions()
+	e := newEnv(t)
+	d := t.TempDir()
+	for name, src := range map[string]string{"input.txt": filepath.Join("..", "agents", "approval", "testdata", "claude_input.txt"),
+		"t.jsonl": filepath.Join("..", "agents", "index", "testdata", "history", "claude.jsonl")} {
+		b, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tool := filepath.Join(d, "chatty")
+	if err := os.WriteFile(tool, []byte(strings.Replace(chattyScript, `d=CHATTY_DIR`, `d='`+d+`'`, 1)), 0o755); err != nil { //nolint:gosec // test executable
+		t.Fatal(err)
+	}
+	claude, err := os.ReadFile(filepath.Join("..", "agents", "adapter", "builtin", "claude.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvalTable := string(claude[strings.Index(string(claude), "[approval]"):])
+	approvalTable = approvalTable[:strings.Index(approvalTable, "\n# Several")]
+	writeShotFile(t, filepath.Join(e.home, "config/cairn/tools/chatty.toml"), `name = "chatty"
+binary = "chatty"
+
+[capabilities]
+preassign_id = true
+resume_by_id = true
+hooks = "settings-file"
+
+[commands]
+start = ["`+tool+`", "{id}"]
+resume = ["`+tool+`", "{native_id}"]
+
+[history]
+locator = "~/chat/{native_id}.jsonl"
+parser = "claude-jsonl@1"
+
+[hooks]
+flag = "--settings"
+format = "claude-settings@1"
+
+[hooks.events]
+PreToolUse = "tool"
+Notification = "waiting"
+Stop = "idle"
+
+`+approvalTable+"\n")
+	e.cairn("project", "add", "demo", "--root", e.root)
+	e.cairn("up")
+	e.cairn("agents", "new", "chatty", "--project", "demo", "--name", "phone", "--now")
+	waitFor(t, "the input box", func() bool { _, err := os.Stat(filepath.Join(d, "shown")); return err == nil })
+	var id string
+	for _, l := range strings.Split(e.cairn("agents", "ls", "--ids"), "\n") {
+		if f := strings.Fields(l); len(f) > 2 && f[1] == "phone" {
+			id = f[0]
+		}
+	}
+	if id == "" {
+		t.Fatal("no conversation phone")
+	}
+	if out, err := e.cmd("sh", "-c", `printf '{}' | "$0" event --conversation "$1" --kind idle --stdin-json`, binPath, id); err != nil {
+		t.Fatalf("event: %v %s", err, out)
+	}
+
+	srv := exec.Command(binPath, "web", "--no-open", "--port", "0")
+	srv.Env, srv.Dir = e.environ(), e.home
+	stdout, err := srv.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- srv.Wait() }()
+	t.Cleanup(func() {
+		_ = srv.Process.Signal(os.Interrupt)
+		select {
+		case <-exited:
+		case <-time.After(5 * time.Second):
+		}
+	})
+	line, _ := bufio.NewReader(stdout).ReadString('\n')
+	printed := tokenURL(t, e.environ(), e.home, strings.TrimSpace(line))
+
+	c := dialCDP(t, startChromium(t))
+	c.call("Page.enable", nil)
+	size := func(w, h int, mobile bool) {
+		c.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": w, "height": h, "deviceScaleFactor": 1, "mobile": mobile})
+	}
+	shots := os.Getenv("CAIRN_WEB_SHOTS")
+	// shot audits the layout (testdata/layout_audit.js) and saves the page.
+	shot := func(name string) {
+		time.Sleep(400 * time.Millisecond)
+		var found []string
+		if err := json.Unmarshal([]byte(c.eval(layoutAudit)), &found); err != nil {
+			t.Fatalf("%s: the layout audit: %v", name, err)
+		}
+		for _, f := range found {
+			t.Errorf("%s: %s", name, f)
+		}
+		if shots == "" {
+			return
+		}
+		var r struct {
+			Data string `json:"data"`
+		}
+		_ = json.Unmarshal(c.call("Page.captureScreenshot", map[string]any{"format": "png"}), &r)
+		b, err := base64.StdEncoding.DecodeString(r.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeShotFile(t, filepath.Join(shots, name+".png"), string(b))
+	}
+	size(390, 844, true)
+	c.call("Page.navigate", map[string]any{"url": printed})
+	c.waitEval("the app", `!location.search.includes("t=") && document.readyState === "complete" && !!document.querySelector('.mbar')`)
+	// A conversation row on a phone opens its chat.
+	c.eval(`location.hash = '#/conversations/all'; "ok"`)
+	c.waitEval("the conversation row", `document.querySelectorAll("tbody tr.row").length > 0`)
+	// A phone row: the label in view, no sideways scroll, a 44 px target.
+	if got := c.eval(`(() => { const w = document.querySelector('.listwrap'), r = document.querySelector('tbody tr.row'), l = r.querySelector('.lab').getBoundingClientRect();
+		return w.scrollWidth <= w.clientWidth && document.documentElement.scrollWidth <= innerWidth && r.getBoundingClientRect().height >= 44 && l.width > 0 && l.right <= innerWidth })()`); got != "true" {
+		t.Errorf("the conversations list at 390 px scrolls sideways or hides the label")
+	}
+	shot("conversations-390x844")
+	c.eval(`document.querySelector("tbody tr.row td.strong").click(); "ok"`)
+	c.waitEval("the chat", `location.hash === '#/c/' + `+jsString(id)+` && document.querySelectorAll('.chat .msg').length >= 2`)
+	if got := c.eval(`[...document.querySelectorAll('.chat .msg.user')].map((m) => m.textContent).join('|')`); !strings.Contains(got, "Run the tests please") {
+		t.Errorf("user bubbles: %q", got)
+	}
+	if got := c.eval(`[...document.querySelectorAll('.chat details.tool summary')].map((m) => m.textContent).join('|')`); !strings.Contains(got, "Bash") {
+		t.Errorf("tool rows: %q", got)
+	}
+	if got := c.eval(`(() => { const b = document.querySelector('.composer .send').getBoundingClientRect(); return b.height >= 44 && b.width >= 44 })()`); got != "true" {
+		t.Errorf("Send is smaller than 44 px")
+	}
+	c.eval(`document.querySelector('.chat details.tool').open = true; "ok"`)
+	if got := c.eval(`document.querySelector('.chat details.tool pre.out').textContent`); !strings.Contains(got, "demo/pkg") {
+		t.Errorf("the tool row's result: %q", got)
+	}
+	if got := c.eval(`document.querySelector('.chat details.tool pre.in').textContent`); !strings.HasPrefix(got, "go test ./...\n") || strings.Contains(got, "{") {
+		t.Errorf("the tool row's input: %q", got)
+	}
+	shot("chat-390x844")
+	// An on-screen keyboard (the visual viewport 480 px high): the
+	// composer sits right above it, the bottom bar steps aside.
+	c.eval(`document.documentElement.style.setProperty('--vvh', '480px'); document.body.classList.add('kb'); "ok"`)
+	if got := c.eval(`(() => { const b = document.querySelector('.composer').getBoundingClientRect(); return b.bottom <= 480 && b.bottom > 440 && getComputedStyle(document.querySelector('.mbar')).display === 'none' })()`); got != "true" {
+		t.Errorf("the composer with a keyboard open: %s", c.eval(`JSON.stringify(document.querySelector('.composer').getBoundingClientRect())`))
+	}
+	shot("chat-keyboard-390x844")
+	c.eval(`document.documentElement.style.removeProperty('--vvh'); document.body.classList.remove('kb'); "ok"`)
+	// ⋯ opens the conversation's actions as a sheet.
+	c.eval(`document.querySelector('.chathead [aria-label="Actions"]').click(); "ok"`)
+	c.waitEval("the actions sheet", `[...document.querySelectorAll('.modal.sheet .acts .btn')].map((b) => b.textContent).join('|').includes('Rename')`)
+	shot("chat-sheet-390x844")
+	c.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); "ok"`)
+	c.waitEval("the sheet to close", `!document.querySelector('.modal')`)
+	c.eval(`(() => { const ta = document.querySelector('.composer textarea'); ta.value = 'first line\nsecond line'; ta.dispatchEvent(new Event('input')); document.querySelector('.composer .send').click(); return 'ok' })()`)
+	c.waitEval("the optimistic bubble", `[...document.querySelectorAll('.chat .msg.user')].some((m) => m.textContent.includes('second line')) && document.querySelector('.composer textarea').value === ''`)
+	var pane string
+	waitFor(t, "both lines in the pane", func() bool {
+		for _, p := range strings.Fields(e.tmux("list-panes", "-a", "-F", "#{pane_id}")) {
+			out := e.tmux("capture-pane", "-p", "-J", "-t", p)
+			if strings.Contains(out, "first line") && strings.Contains(out, "second line") {
+				pane = p
+				return true
+			}
+		}
+		return false
+	})
+	// The transcript records the prompt: it shows once, the sent bubble gone.
+	ents, err := os.ReadDir(filepath.Join(e.home, "chat"))
+	if err != nil || len(ents) != 1 {
+		t.Fatalf("transcript: %v %v", ents, err)
+	}
+	rec, _ := json.Marshal(map[string]any{"type": "user", "timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+		"message": map[string]any{"role": "user", "content": "first line\nsecond line"}})
+	f, err := os.OpenFile(filepath.Join(e.home, "chat", ents[0].Name()), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.Write(append(rec, '\n'))
+	if cerr := f.Close(); err != nil || cerr != nil {
+		t.Fatal(err, cerr)
+	}
+	if out, err := e.cmd("sh", "-c", `printf '{}' | "$0" event --conversation "$1" --kind idle --stdin-json`, binPath, id); err != nil {
+		t.Fatalf("event: %v %s", err, out)
+	}
+	c.waitEval("the prompt once, from the transcript", `(() => { const us = [...document.querySelectorAll('.chat .msg.user')].filter((m) => m.textContent.includes('second line')); return us.length === 1 && !us[0].classList.contains('sending') && !document.querySelector('.chat .msg.user.sending') })() && document.querySelectorAll('.chat .msg.user').length === 2`)
+	// The Screen tab shows the pane's text; a key button presses the key in
+	// the pane (the terminal echoes it); the keys are 44 px targets.
+	c.eval(`document.querySelector('.ctabs a[data-t="screen"]').click(); "ok"`)
+	c.waitEval("the pane's text", `location.hash.endsWith('/screen') && document.querySelector('.scrtext').textContent.includes('first line')`)
+	if got := c.eval(`(() => { const bs = [...document.querySelectorAll('.krow .btn')]; return bs.length === 16 && bs.every((b) => { const r = b.getBoundingClientRect(); return r.height >= 44 && r.width >= 44 && !b.disabled }) && document.documentElement.scrollWidth <= innerWidth })()`); got != "true" {
+		t.Errorf("the key row: 16 enabled 44 px buttons, no sideways page scroll")
+	}
+	shot("screen-390x844")
+	c.eval(`document.querySelector('.krow [data-k="7"]').click(); "ok"`)
+	c.waitEval("the key in the pane text", `/first line[\s\S]*7/.test(document.querySelector('.scrtext').textContent)`)
+	c.eval(`document.querySelector('.ctabs a[data-t="chat"]').click(); "ok"`)
+	c.waitEval("the chat tab", `!!document.querySelector('.chat[data-tab="chat"] .composer') && getComputedStyle(document.querySelector('.chat .composer')).display !== 'none' && getComputedStyle(document.querySelector('.chat .scr')).display === 'none'`)
+	// Changes: the project's root is a git work tree with a modified and
+	// an untracked file. The bar's Changes opens its list, a file its
+	// diff (wrapped, no sideways scroll), and Reply on a line opens this
+	// chat, the only live one of the project, with the line quoted.
+	gitc := func(args ...string) {
+		if out, err := e.cmd("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-C", e.root}, args...)...); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	writeShotFile(t, filepath.Join(e.root, "main.go"), "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hi\")\n}\n")
+	gitc("init", "-q", "-b", "main")
+	gitc("add", "main.go")
+	gitc("commit", "-q", "-m", "init")
+	writeShotFile(t, filepath.Join(e.root, "main.go"), "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hello from the phone, a line long enough that it has to wrap on a narrow screen\")\n\tfmt.Println(\"bye\")\n}\n")
+	writeShotFile(t, filepath.Join(e.root, "NOTES.md"), "# notes\n\n- review the diff on the phone\n")
+	c.eval(`location.hash = '#/project/demo'; "ok"`)
+	c.waitEval("the project", `location.hash === '#/project/demo' && document.querySelector('.mbar a[href="#/changes/demo"]') !== null`)
+	c.eval(`document.querySelector('.mbar a[href="#/changes/demo"]').click(); "ok"`)
+	c.waitEval("the changed files", `location.hash === '#/changes/demo' && [...document.querySelectorAll('.chg .cf')].map((r) => r.textContent).join('|').includes('main.go')`)
+	if got := c.eval(`(() => { const rs = [...document.querySelectorAll('.chg .cf')]; return rs.length === 2 && rs.every((r) => r.getBoundingClientRect().height >= 44) && document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.mbar .mi').length === 4 })()`); got != "true" {
+		t.Errorf("the changes list: two 44 px rows, four bar items, no sideways scroll")
+	}
+	shot("changes-390x844")
+	c.eval(`[...document.querySelectorAll('.chg .cf')].find((r) => r.textContent.includes('main.go')).click(); "ok"`)
+	c.waitEval("the diff", `!!document.querySelector('.dls .dl.add')`)
+	if got := c.eval(`(() => { const d = document.querySelector('.dls'); return d.scrollWidth <= d.clientWidth && document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.dl.add')].some((l) => l.getBoundingClientRect().height > 30) })()`); got != "true" {
+		t.Errorf("the diff does not wrap at 390 px")
+	}
+	c.eval(`document.querySelector('.dl.add').click(); "ok"`)
+	c.waitEval("Reply", `(document.querySelector('.creply .btn') || {}).textContent === 'Reply about main.go:6'`)
+	shot("changes-diff-390x844")
+	c.eval(`document.querySelector('.creply .btn').click(); "ok"`)
+	c.waitEval("the quoted line in the composer", `location.hash === '#/c/' + `+jsString(id)+` && document.querySelector('.composer textarea').value.startsWith('main.go:6\n> +\tfmt.Println("hello from the phone')`)
+	c.eval(`document.querySelector('.composer textarea').value = ''; "ok"`)
+	// Its pane gone, a send is refused: the text comes back, the reason
+	// shows and Send becomes Resume.
+	e.tmux("kill-pane", "-t", pane)
+	c.eval(`(() => { const ta = document.querySelector('.composer textarea'); ta.value = 'third'; document.querySelector('.composer .send').click(); return 'ok' })()`)
+	c.waitEval("the refusal", `document.querySelector('.composer .send').textContent.includes('Resume') && document.querySelector('.composer textarea').value === 'third' && document.querySelector('.composer .cnote').textContent.length > 0`)
+	size(1280, 800, false)
+	c.waitEval("the desktop chat", `getComputedStyle(document.querySelector('.mbar')).display === 'none' && !!document.querySelector('.chat .composer')`)
+	shot("chat-1280x800")
+	// The desktop conversations list keeps its preview pane, with a way to the chat.
+	c.eval(`location.hash = '#/conversations/all'; "ok"`)
+	c.waitEval("the preview's Open chat", `!!document.querySelector('.preview a.openchat')`)
+	assertDefaultUntouched(t, before, hadDefault)
+}

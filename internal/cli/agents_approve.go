@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -43,6 +44,9 @@ func (p tmuxPane) Keys(ctx context.Context, keys ...string) error {
 	return p.c.SendKeys(ctx, p.id, keys...)
 }
 func (p tmuxPane) Line(ctx context.Context, text string) error { return p.c.SendLine(ctx, p.id, text) }
+func (p tmuxPane) Paste(ctx context.Context, text string) error {
+	return p.c.PasteText(ctx, p.id, text)
+}
 
 // approvalPane opens the pane paneID of the tmux server socket (a seam
 // for tests).
@@ -306,18 +310,43 @@ func (t answerTarget) show(cmd *cobra.Command, asJSON bool) error {
 	return nil
 }
 
-// newAgentsSendCmd is "agent send": type one reply line into a
-// conversation waiting for input.
+// newAgentsSendCmd is "agent send": type one reply line, or paste a
+// multi-line text read from stdin (--stdin), into a conversation's pane.
 func newAgentsSendCmd() *cobra.Command {
+	var stdin bool
 	cmd := &cobra.Command{
-		Use:     "send <id|name> -- <text>",
-		Short:   "Type one line and Enter into a conversation waiting for input",
-		Example: "  cairn agent send 01J9 -- 'yes, use the second approach'",
-		Args:    cobra.MinimumNArgs(2),
+		Use:   "send <id|name> (-- <text> | --stdin)",
+		Short: "Type a reply and Enter into a conversation's pane (idle, waiting for input, or working)",
+		Example: "  cairn agent send 01J9 -- 'yes, use the second approach'\n" +
+			"  cairn agent send 01J9 --stdin < prompt.md",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if stdin {
+				return cobra.ExactArgs(1)(cmd, args)
+			}
+			return cobra.MinimumNArgs(2)(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			text := strings.Join(args[1:], " ")
-			if err := approval.CheckLine(text); err != nil {
-				return err
+			var text string
+			if stdin {
+				b, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), approval.MaxText+1))
+				if err != nil {
+					return err
+				}
+				// Refuse before the CRLF replace: a longer input must not
+				// shrink under the limit and be sent cut short.
+				if len(b) > approval.MaxText {
+					return fmt.Errorf("the text is longer than %d bytes", approval.MaxText)
+				}
+				// A browser sends a textarea's line ends as CRLF.
+				text = strings.ReplaceAll(string(b), "\r\n", "\n")
+				if err := approval.CheckText(text); err != nil {
+					return err
+				}
+			} else {
+				text = strings.Join(args[1:], " ")
+				if err := approval.CheckLine(text); err != nil {
+					return err
+				}
 			}
 			t, err := target(cmd, args[0])
 			if errors.Is(err, approval.ErrChanged) {
@@ -327,10 +356,20 @@ func newAgentsSendCmd() *cobra.Command {
 				return err
 			}
 			c := t.c
-			if c.State != conv.StateIdle && (c.State != conv.StateWaiting || c.WaitingFor == conv.WaitingPermission) {
-				return refuse(cmd, fmt.Errorf("%w (%s is not waiting for input)", approval.ErrChanged, convTitle(c)))
+			// claude and codex queue what is typed during a turn, so a
+			// working conversation takes a send too; the pane check
+			// (InputReady) refuses whenever a prompt or menu shows.
+			switch {
+			case c.State == conv.StateWaiting && c.WaitingFor == conv.WaitingPermission:
+				return refuse(cmd, fmt.Errorf("%w (%s waits on a permission prompt: answer it first)", approval.ErrChanged, convTitle(c)))
+			case c.State != conv.StateIdle && c.State != conv.StateWorking && c.State != conv.StateWaiting:
+				return refuse(cmd, fmt.Errorf("%w (%s is not running)", approval.ErrChanged, convTitle(c)))
 			}
-			err = approval.Send(ctxOf(cmd), t.guard(), t.a.Approval, t.pane, text)
+			if stdin {
+				err = approval.SendText(ctxOf(cmd), t.guard(), t.a.Approval, t.pane, text)
+			} else {
+				err = approval.Send(ctxOf(cmd), t.guard(), t.a.Approval, t.pane, text)
+			}
 			if errors.Is(err, approval.ErrChanged) {
 				return refuse(cmd, err)
 			}
@@ -346,5 +385,6 @@ func newAgentsSendCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&stdin, "stdin", false, "read a multi-line text (at most 32 KiB) from stdin and paste it")
 	return cmd
 }

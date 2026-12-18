@@ -75,7 +75,9 @@ footer_regex = ['Press enter to confirm or esc to cancel']
 approve_keys = ["1"]
 approve_option = '^Yes, proceed(?: \(y\))?$'
 deny_keys = ["Escape"]
-input_prompt = '(?m)^[▌›](?: [^\n]*)?$'
+# The input line: "▌" or "›" alone or followed by a space or a no-break
+# space (the no-break form is not yet seen in a live codex capture).
+input_prompt = '(?m)^[▌›](?:[ \x{00A0}][^\n]*)?$'
 
 # Several logged-in accounts (cairn accounts): an account is a directory
 # passed in CODEX_HOME holding the private entries and a link to every other

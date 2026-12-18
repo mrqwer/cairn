@@ -12,6 +12,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +38,10 @@ type Options struct {
 	// Theme is ui.web.theme: "dark" (the default) or "auto" (light when
 	// the browser prefers it).
 	Theme string
+	// Origin is ui.web.origin: the one https origin (tailscale serve) that
+	// may reach this server besides loopback; its host is admitted and its
+	// writes accepted. Empty: loopback only. Assumed validated.
+	Origin string
 	// Token, when set, is the token instead of a new one (the service
 	// keeps one across restarts, so an open page stays signed in).
 	Token string
@@ -94,6 +99,9 @@ type Server struct {
 	hosts       map[string]bool // allowed Host values
 	slots       chan struct{}   // the concurrency cap
 	bodyTimeout time.Duration   // how long a request body may take to arrive
+
+	pairMu   sync.Mutex // serializes reads and rewrites of the pair file
+	pairVoid string     // hash of a code voided whose file could not be removed
 
 	mu    sync.Mutex
 	codes map[string]time.Time // unused launch codes → expiry
@@ -283,6 +291,9 @@ func (s *Server) bound(port int) {
 	if s.remote {
 		s.hosts[net.JoinHostPort(s.bind, p)] = true
 	}
+	if u, err := url.Parse(s.o.Origin); err == nil && s.o.Origin != "" {
+		s.hosts[u.Host] = true
+	}
 }
 
 // URL is the address printed to the terminal, with the token:
@@ -404,6 +415,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /events", s.serveEvents)
 	mux.HandleFunc("GET /static/{name}", s.static)
 	mux.HandleFunc(staticJSPattern, s.static)
+	mux.HandleFunc("GET /sw.js", s.pwaFile("sw.js"))
+	mux.HandleFunc("GET /manifest.webmanifest", s.pwaFile("manifest.webmanifest"))
 	mux.HandleFunc("GET /actions/{id}", s.actionPage)
 	mux.HandleFunc("POST /actions/{id}", s.actionRun)
 	mux.HandleFunc("GET /jobs/{n}", s.jobPage)

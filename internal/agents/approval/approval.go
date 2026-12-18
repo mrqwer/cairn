@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/mrqwer/cairn/v3/internal/agents/adapter"
 	"github.com/mrqwer/cairn/v3/internal/agents/index"
@@ -68,17 +69,23 @@ type Prompt struct {
 func Normalize(capture string) string {
 	lines := strings.Split(strings.ReplaceAll(capture, "\r", ""), "\n")
 	for i, l := range lines {
-		l = strings.TrimSpace(l)
-		l = strings.TrimSpace(strings.TrimRight(strings.TrimLeft(l, "│┃"), "│┃"))
-		if strings.Trim(l, "─━═╭╮╰╯┌┐└┘╔╗╚╝ ") == "" {
-			l = ""
-		}
-		lines[i] = l
+		lines[i] = normLine(l)
 	}
 	for len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// normLine is one line as Normalize reads it: trimmed, box sides
+// dropped, a rule or box edge empty.
+func normLine(l string) string {
+	l = strings.TrimSpace(l)
+	l = strings.TrimSpace(strings.TrimRight(strings.TrimLeft(l, "│┃"), "│┃"))
+	if strings.Trim(l, "─━═╭╮╰╯┌┐└┘╔╗╚╝ ") == "" {
+		return ""
+	}
+	return l
 }
 
 // Token is the fingerprint of a prompt block bound to call (the pending
@@ -90,7 +97,8 @@ func Token(block, call string) string {
 }
 
 // optionRe is a numbered option line, optionally with a cursor mark.
-var optionRe = regexp.MustCompile(`^(?:[❯›>▶]\s*)?([0-9]+)[.)]\s+(.*)$`)
+// A no-break space counts as a space (claude draws one after its cursor).
+var optionRe = regexp.MustCompile(`^(?:[❯›>▶][\s\x{00A0}]*)?([0-9]+)[.)][\s\x{00A0}]+(.*)$`)
 
 // questionLike is a line that reads as a prompt question; none may sit
 // inside a command span.
@@ -360,6 +368,10 @@ type Pane interface {
 	Keys(ctx context.Context, keys ...string) error
 	// Line types text literally and then Enter, in one tmux command.
 	Line(ctx context.Context, text string) error
+	// Paste pastes text (bracketed when the program asked for it, so a
+	// newline inside does not submit), waits a short settle and then
+	// presses Enter; the caller holds the guard lock throughout.
+	Paste(ctx context.Context, text string) error
 }
 
 // ErrApproveOff: the adapter does not turn approve on.
@@ -386,7 +398,7 @@ func Deny(ctx context.Context, g Guard, ap adapter.Approval, pane Pane, load fun
 
 // menuLine is a selected option of any numbered menu: text typed into a
 // menu could choose an option, so a reply is never typed while one shows.
-var menuLine = regexp.MustCompile(`(?m)^[❯›>▶]\s*[0-9]+[.)]\s`)
+var menuLine = regexp.MustCompile(`(?m)^[❯›>▶][\s\x{00A0}]*[0-9]+[.)][\s\x{00A0}]`)
 
 // tail is the last n non-empty lines of a normalized capture.
 func tail(s string, n int) string {
@@ -420,7 +432,39 @@ func InputReady(ap adapter.Approval, capture string) error {
 	if !re.MatchString(t) {
 		return fmt.Errorf("%w (the tool is not waiting for input)", ErrChanged)
 	}
+	if ap.InputRule && !betweenRules(re, capture) {
+		return fmt.Errorf("%w (the tool is not waiting for input: no prompt box)", ErrChanged)
+	}
 	return nil
+}
+
+// betweenRules reports whether the last line of capture that re matches
+// (as Normalize reads it) has a rule (─) as the nearest non-empty line
+// above and below it: the tool's prompt box. A picker's cursor row has
+// other rows around it instead.
+func betweenRules(re *regexp.Regexp, capture string) bool {
+	raw := strings.Split(strings.ReplaceAll(capture, "\r", ""), "\n")
+	isRule := func(l string) bool {
+		// The rule may carry a label (claude writes the session name into
+		// the top rule: "──── name ─"), so a rule is a line that starts
+		// with a run of rule characters.
+		l = strings.TrimLeft(strings.TrimSpace(l), "╭╰┌└╔╚│┃ ")
+		return strings.HasPrefix(l, "───") || strings.HasPrefix(l, "━━━") || strings.HasPrefix(l, "═══")
+	}
+	near := func(i, step int) bool {
+		for i += step; i >= 0 && i < len(raw); i += step {
+			if strings.TrimSpace(raw[i]) != "" {
+				return isRule(raw[i])
+			}
+		}
+		return false
+	}
+	for i := len(raw) - 1; i >= 0; i-- {
+		if l := normLine(raw[i]); l != "" && re.MatchString(l) {
+			return near(i, -1) && near(i, 1)
+		}
+	}
+	return false
 }
 
 // MaxLine bounds one reply, in bytes.
@@ -461,4 +505,49 @@ func Send(ctx context.Context, g Guard, ap adapter.Approval, pane Pane, text str
 		return err
 	}
 	return pane.Line(ctx, text)
+}
+
+// MaxText bounds one multi-line text (agent send --stdin), in bytes.
+const MaxText = 32 << 10
+
+// CheckText refuses a text that is empty or blank, over MaxText, not
+// UTF-8, or holds a control character other than newline and tab (an
+// escape could drive the terminal, a carriage return submit early).
+func CheckText(text string) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("nothing to send")
+	}
+	if len(text) > MaxText {
+		return fmt.Errorf("the text is longer than %d bytes", MaxText)
+	}
+	if !utf8.ValidString(text) {
+		return errors.New("the text is not UTF-8")
+	}
+	for _, r := range text {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return errors.New("the text holds a control character (only newlines and tabs may be sent)")
+		}
+	}
+	return nil
+}
+
+// SendText pastes text and Enter when the pane passes InputReady, under
+// g's lock: the same checks as Send, for a multi-line text.
+func SendText(ctx context.Context, g Guard, ap adapter.Approval, pane Pane, text string) error {
+	if err := CheckText(text); err != nil {
+		return err
+	}
+	release, err := g.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	s, err := pane.Capture(ctx)
+	if err != nil {
+		return err
+	}
+	if err := InputReady(ap, s); err != nil {
+		return err
+	}
+	return pane.Paste(ctx, text)
 }

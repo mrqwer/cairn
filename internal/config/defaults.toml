@@ -138,6 +138,7 @@ follow_roots = []
 [ui.web]
 port = 0
 theme = "dark"
+origin = ""
 
 [sync]
 # cairn sync sets tmux hooks (index 77) so hand renames show at once.
