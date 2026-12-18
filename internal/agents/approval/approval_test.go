@@ -814,3 +814,22 @@ func TestSendText(t *testing.T) {
 		}
 	}
 }
+
+// TestInputReadyClaudeV2: the current claude prompt box draws "❯" and a
+// no-break space between two rules, with a mode footer below; empty or
+// with a draft, it is ready for input. A numbered menu still refuses.
+func TestInputReadyClaudeV2(t *testing.T) {
+	ap := builtin(t, "claude")
+	for _, f := range []string{"claude_input.txt", "claude_input_v2.txt", "claude_input_v2_draft.txt"} {
+		if err := approval.InputReady(ap, fixture(t, f)); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+	menu := strings.Replace(fixture(t, "claude_input_v2.txt"), "❯\u00a0\n", "Do you want to proceed?\n❯ 1. Yes\n  2. No\n", 1)
+	if !strings.Contains(menu, "1. Yes") {
+		t.Fatal("fixture changed: no input line to replace")
+	}
+	if err := approval.InputReady(ap, menu); !errors.Is(err, approval.ErrChanged) {
+		t.Errorf("menu: %v", err)
+	}
+}
