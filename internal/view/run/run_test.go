@@ -82,9 +82,18 @@ func fake(mode string) int {
 		signal.Ignore(syscall.SIGTERM)
 		self, _ := os.Executable()
 		gc := exec.Command(self)
-		gc.Env = append(os.Environ(), "RUN_FAKE=sleep")
+		gc.Env = append(os.Environ(), "RUN_FAKE=sleep-ready")
 		if err := gc.Start(); err != nil {
 			return 2
+		}
+		// The grandchild inherits SIGTERM ignored until its Go runtime
+		// installs its own handler: a SIGTERM sent before that is lost.
+		// Name its pid only once it says it is ready.
+		ready := filepath.Join(os.Getenv("RUN_FAKE_DIR"), "gc.ready")
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if _, err := os.Stat(ready); err == nil {
+				break
+			}
 		}
 		fakeRecord("gc.pid", strconv.Itoa(gc.Process.Pid))
 		fakeRecord("child.pid", strconv.Itoa(os.Getpid()))
@@ -121,6 +130,10 @@ func fake(mode string) int {
 		fmt.Println("left one behind")
 		return 0
 	case mode == "sleep":
+		time.Sleep(20 * time.Second)
+		return 0
+	case mode == "sleep-ready":
+		fakeRecord("gc.ready", "1")
 		time.Sleep(20 * time.Second)
 		return 0
 	case mode == "prompt":
