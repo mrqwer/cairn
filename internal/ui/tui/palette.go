@@ -42,29 +42,39 @@ func (m *Model) openPalette() {
 	}
 	object := m.selObject()
 	acts := m.actions()
+	// The essentials first (spec v4 "Control surface"): go there, a new
+	// conversation, then the selection's other actions (rename, restart,
+	// windows, session, archive, delete), then the rest.
 	goAct, hasGo := view.GoAction(acts)
-	for _, a := range acts {
-		key := ""
-		if hasGo && a.ID == goAct.ID {
-			key = "Enter"
-		}
-		addAct(a, object, key)
+	if hasGo {
+		addAct(goAct, object, "Enter")
 	}
-	if hp, ok := m.selProject(); ok {
+	hp, hasProject := m.selProject()
+	if hasProject {
 		for _, nt := range view.NewTools {
 			if t := view.NewTool(nt.Key, m.o.Tools); t != "" {
 				addAct(view.NewConvAction(hp.ID, t), hp.ID, "n "+string(nt.Key))
 			}
 		}
+	}
+	for _, a := range acts {
+		addAct(a, object, "")
+	}
+	if hasProject {
 		if hp.Note != nil && m.o.Modules.On(modules.Notes) {
 			path := hp.Note.Path
 			es = append(es, palEntry{label: "open note · " + hp.Note.Name, key: "N", right: "$EDITOR " + path,
 				do: func() Effect { return m.openNote() }})
 		}
 	}
+	// Rarely needed (spec v4): the module actions and screens come last.
+	var later []view.PaletteAction
 	for _, g := range view.GlobalActions() {
-		if g.Module == "" || m.o.Modules.On(g.Module) {
+		switch {
+		case g.Module == "":
 			addAct(g.Action, g.Object, "")
+		case m.o.Modules.On(g.Module):
+			later = append(later, g)
 		}
 	}
 	if m.id() != view.ScreenHome {
@@ -74,13 +84,20 @@ func (m *Model) openPalette() {
 		es = append(es, palEntry{label: "show triage", key: view.JumpKey(view.ScreenTriage), right: view.RefreshCommand(view.ScreenTriage, ""),
 			do: func() Effect { return m.enter(view.ScreenTriage) }})
 	}
+	var laterScreens []palEntry
 	for _, id := range view.Screens {
-		if mod := id.Module(); mod != "" && !m.o.Modules.On(mod) {
+		mod := id.Module()
+		if mod != "" && !m.o.Modules.On(mod) {
 			continue
 		}
 		to := id
-		es = append(es, palEntry{label: "show " + strings.ToLower(id.Title()), key: view.JumpKey(id), right: view.RefreshCommand(id, ""),
-			do: func() Effect { return m.enter(to) }})
+		e := palEntry{label: "show " + strings.ToLower(id.Title()), key: view.JumpKey(id), right: view.RefreshCommand(id, ""),
+			do: func() Effect { return m.enter(to) }}
+		if mod != "" {
+			laterScreens = append(laterScreens, e)
+			continue
+		}
+		es = append(es, e)
 	}
 	es = append(es,
 		palEntry{label: "toggle preview", key: "Ctrl-/", do: func() Effect { m.togglePreview(); return m.withTail(Effect{}) }},
@@ -88,6 +105,10 @@ func (m *Model) openPalette() {
 		palEntry{label: "show command log", key: "L", do: func() Effect { m.logOn = !m.logOn; return Effect{} }},
 		palEntry{label: "help", key: "?", do: func() Effect { m.mode = modeHelp; return Effect{} }},
 	)
+	for _, g := range later {
+		addAct(g.Action, g.Object, "")
+	}
+	es = append(es, laterScreens...)
 	m.pal, m.psel, m.input, m.mode = es, 0, "", modePalette
 }
 

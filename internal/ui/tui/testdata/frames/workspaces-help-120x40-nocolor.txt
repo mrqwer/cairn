@@ -11,11 +11,12 @@
  Ctrl-/             toggle the preview                                                                                  
  n u c i a          new conversation: claude / codex / agy / on an account                                              
  N                  open the project's DevLog note in $EDITOR                                                           
- r                  rename the conversation                                                                             
+ r                  rename the conversation, or the project                                                             
  a                  switch the conversation's account                                                                   
- d                  archive (asks y/N; cairn undo brings it back)                                                       
- y / !              approve a permission prompt once / deny it (Y confirms)                                             
- R                  reply one line to a conversation (cairn agent send)                                                 
+ d                  archive the conversation or project (asks y/N; undoable)                                            
+ X D                restart the conversation in its pane / delete it (ask y/N)                                          
+ w W s              project: new window / close a window / stop its session (y/N)                                       
+ y / ! R            approve a prompt once / deny it (Y confirms) / reply one line                                       
  Space              triage: select a conversation (the keys below act on all selected)                                  
  x                  triage: clear the selection (also Esc when no filter is set)                                        
  / … Enter          triage: keep the filter and go back to the list (Space selects)                                     
@@ -29,8 +30,7 @@
  g i                jump: Needs you on home                                                                             
  Tab Shift-Tab      next / previous tab of a screen                                                                     
  J K                scroll the preview or detail                                                                        
- Ctrl-L             refresh now                                                                                         
- L                  command log                                                                                         
+ Ctrl-L / L         refresh now / command log                                                                           
  ?                  help (type to search)                                                                               
  q Esc              back; on home, close                                                                                
                                                                                                                         

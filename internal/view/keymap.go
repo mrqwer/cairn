@@ -17,11 +17,12 @@ var KeyMap = []KeyHelp{
 	{"Ctrl-/", "toggle the preview"},
 	{"n u c i a", "new conversation: claude / codex / agy / on an account"},
 	{"N", "open the project's DevLog note in $EDITOR"},
-	{"r", "rename the conversation"},
+	{"r", "rename the conversation, or the project"},
 	{"a", "switch the conversation's account"},
-	{"d", "archive (asks y/N; cairn undo brings it back)"},
-	{"y / !", "approve a permission prompt once / deny it (Y confirms)"},
-	{"R", "reply one line to a conversation (cairn agent send)"},
+	{"d", "archive the conversation or project (asks y/N; undoable)"},
+	{"X D", "restart the conversation in its pane / delete it (ask y/N)"},
+	{"w W s", "project: new window / close a window / stop its session (y/N)"},
+	{"y / ! R", "approve a prompt once / deny it (Y confirms) / reply one line"},
 	{"Space", "triage: select a conversation (the keys below act on all selected)"},
 	{"x", "triage: clear the selection (also Esc when no filter is set)"},
 	{"/ … Enter", "triage: keep the filter and go back to the list (Space selects)"},
@@ -35,23 +36,27 @@ var KeyMap = []KeyHelp{
 	{"g i", "jump: Needs you on home"},
 	{"Tab Shift-Tab", "next / previous tab of a screen"},
 	{"J K", "scroll the preview or detail"},
-	{"Ctrl-L", "refresh now"},
-	{"L", "command log"},
+	{"Ctrl-L / L", "refresh now / command log"},
 	{"?", "help (type to search)"},
 	{"q Esc", "back; on home, close"},
 }
 
 // MapKeys are the printable keys the map binds outside the filter (/
 // starts the filter; other letters do nothing there).
-const MapKeys = "jkgGlhnNradeLJKq?:/mou*xy!R"
+const MapKeys = "jkgGlhnNradeLJKq?:/mou*xy!RXDswW"
 
 // ActionKeys are, per key, the actions that may carry it: the verb the
 // key means on every view.
 var ActionKeys = map[string][]string{
 	"e": {"ws.edit", "knowledge.edit"},
-	"d": {ActionArchive, "knowledge.archive"},
+	"d": {ActionArchive, "knowledge.archive", ActionProjectArchive},
 	"a": {ActionSwitch},
-	"r": {ActionRename},
+	"r": {ActionRename, ActionProjectRename},
+	"X": {ActionRestart},
+	"D": {ActionRm},
+	"s": {ActionStop},
+	"w": {ActionWindowAdd},
+	"W": {ActionWindowRm},
 	"m": {ActionMove},
 	"*": {ActionImportant},
 	"o": {ActionOpen},
@@ -179,17 +184,19 @@ func NewConvAction(project, tool string) Action {
 }
 
 // ProjectActions are the actions of project id (its file at revision
-// rev) on the home view: go there (Enter), edit its config (e), plan,
-// apply.
+// rev) on the home view: go there (Enter), its windows and session
+// (ControlProjectActions), edit its config (e), plan, apply.
 func ProjectActions(id, rev string, changes int, known bool) []Action {
-	return []Action{openAction(id), editAction(id), planAction(id), withRev(applyAction(id, changes, known), rev)}
+	as := append([]Action{openAction(id)}, ControlProjectActions(id)...)
+	return append(as, editAction(id), planAction(id), withRev(applyAction(id, changes, known), rev))
 }
 
 // ConvActions are the actions of a home conversation: resume (Enter, it
-// jumps to a live pane), rename (r), switch account (a, when its tool
-// has accounts), archive (d).
+// jumps to a live pane), rename (r), restart (X), switch account (a, when
+// its tool has accounts), archive (d), delete (D), delete with the
+// transcript (palette).
 func ConvActions(c HomeConv) []Action {
-	as := []Action{resumeAction(c.ID), withRev(RenameAction(c.ID), c.Rev)}
+	as := []Action{resumeAction(c.ID), withRev(RenameAction(c.ID), c.Rev), RestartAction(c.ID)}
 	if c.Accounts {
 		sw := withRev(switchAction(c.ID), c.Rev)
 		if c.Route != nil {
@@ -197,7 +204,7 @@ func ConvActions(c HomeConv) []Action {
 		}
 		as = append(as, sw)
 	}
-	return append(as, withRev(archiveAction(c.ID), c.Rev))
+	return append(as, withRev(archiveAction(c.ID), c.Rev), withRev(RmAction(c.ID), c.Rev), PurgeAction(c.ID))
 }
 
 // Confirms reports an action that asks y/N before it runs from a key or

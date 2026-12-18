@@ -133,7 +133,7 @@ func (m *Model) runeKey(r rune) Effect {
 		m.logOn = !m.logOn
 	case 'N':
 		return m.openNote()
-	case 'e', 'r', 'a', 'd':
+	case 'e', 'r', 'a', 'd', 'X', 'D', 's', 'w', 'W':
 		return m.action(string(r))
 	case 'y', '!', 'R':
 		if m.id() == view.ScreenHome {
@@ -700,9 +700,9 @@ func (m *Model) action(key string) Effect {
 		if _, ok := m.triageCur(); !ok {
 			m.footer = view.NoConversation
 		}
-	case "r", "a", "d", "m", "o", "*", "y", "!", "R":
+	case "r", "a", "d", "m", "o", "*", "y", "!", "R", "X", "D":
 		m.footer, m.warn = view.NoConversation, true
-	case "e":
+	case "e", "s", "w", "W":
 		m.footer, m.warn = view.NoProject, true
 	}
 	return Effect{}
@@ -743,7 +743,7 @@ func (m *Model) run(a view.Action) Effect {
 		c, _ := m.curConv()
 		return Effect{Seen: c.ID} // answering it reads it
 	}
-	if m.job == nil && view.Confirms(a) {
+	if m.job == nil && view.Confirms(a) && (!view.FormFirst(a.ID) || !needsForm(a)) {
 		m.confirm, m.confirmObj, m.mode, m.confirmAt = &a, m.confirmObject(a), modeConfirm, time.Time{}
 		return Effect{}
 	}

@@ -150,6 +150,24 @@ func webAction(ctx context.Context, src Source, id string, p map[string]string) 
 			}
 		}
 		return Action{ID: id, Label: "Reply", Disabled: ReplyOff}, nil
+	case ActionRestart:
+		return RestartAction(p["conv"]), nil
+	case ActionRm:
+		return RmAction(p["conv"]), nil
+	case ActionPurge:
+		return PurgeAction(p["conv"]), nil
+	case ActionStop:
+		return StopAction(p["project"]), nil
+	case ActionWindowAdd:
+		return webRun(WindowAddAction(p["project"]).WithArg(p["name"])), nil
+	case ActionWindowRm:
+		return WindowRmAction(p["project"]).WithArg(p["window"]), nil
+	case ActionWindowRename:
+		return webRun(WindowRenameAction(p["project"]).WithArg(p["window"]).WithArg(p["name"])), nil
+	case ActionProjectRename:
+		return webRun(ProjectRenameAction(p["project"]).WithArg(p["name"])), nil
+	case ActionProjectArchive:
+		return ProjectArchiveAction(p["project"]), nil
 	case ActionNewConv:
 		return webRun(NewConvAction(p["project"], p["tool"])), nil
 	case "ws.open":

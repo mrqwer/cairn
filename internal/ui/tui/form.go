@@ -3,6 +3,7 @@ package tui
 import (
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/mrqwer/cairn/v3/internal/ui"
@@ -38,6 +39,10 @@ type form struct {
 	msg     string
 	newTask bool
 	arg     bool // the text field is the command's last argument (rename)
+	// pos: every field, in order, is an argument of the command (the
+	// window to close or rename, its new name); it asks y/N after the
+	// form when the action confirms.
+	pos bool
 	// newConv is the n a form: a tool (fields[0]) and the account
 	// (fields[1]) a new conversation of project starts on; pick gives the
 	// account each tool preselects (routing, spec v3 §8.6).
@@ -111,6 +116,44 @@ func (m *Model) openNewOnAccount(hp view.HomeProject) Effect {
 func (m *Model) openRename(a view.Action) {
 	m.form = &form{title: view.FormRename, act: a, arg: true, fields: []field{{label: view.FieldName, text: true}}}
 	m.mode = modeForm
+}
+
+// controlArgs is how many words a control action has before its form
+// adds the window and the name.
+var controlArgs = map[string]int{view.ActionWindowAdd: 4, view.ActionWindowRm: 4, view.ActionWindowRename: 4, view.ActionProjectRename: 3}
+
+// needsForm reports a control action whose form has not added its
+// arguments yet.
+func needsForm(a view.Action) bool {
+	n, ok := controlArgs[a.ID]
+	return ok && len(a.Argv) <= n
+}
+
+// openControlForm opens the form of a window or project action of the
+// selected project: the window (picked among its windows) and the name.
+func (m *Model) openControlForm(a view.Action) {
+	var windows []string
+	if hp, ok := m.selProject(); ok {
+		for _, w := range hp.Windows {
+			windows = append(windows, w.Key)
+		}
+	}
+	f := &form{title: a.Label, act: a, pos: true}
+	switch a.ID {
+	case view.ActionWindowAdd:
+		f.fields = []field{{label: view.FieldName, text: true}}
+	case view.ActionProjectRename:
+		f.fields = []field{{label: view.FieldNewID, text: true}}
+	case view.ActionWindowRm:
+		f.fields = []field{{label: view.FieldWindow, choices: windows}}
+	case view.ActionWindowRename:
+		f.fields = []field{{label: view.FieldWindow, choices: windows}, {label: view.FieldNewName, text: true}}
+	}
+	if !f.fields[0].text && len(windows) == 0 {
+		m.footer, m.warn = view.NoWindows, true
+		return
+	}
+	m.form, m.mode = f, modeForm
 }
 
 // SetProjects hands the new-task form its project choices (the active
@@ -202,6 +245,17 @@ func (f *form) argv() []string {
 		}
 		return a.Argv
 	}
+	if f.pos {
+		a := f.act
+		for _, fl := range f.fields {
+			v := fl.choice()
+			if fl.text {
+				v = strings.TrimSpace(fl.value)
+			}
+			a = a.WithArg(v)
+		}
+		return a.Argv
+	}
 	if !f.newTask {
 		if f.arg {
 			return f.act.WithArg(strings.TrimSpace(f.fields[0].value)).Argv
@@ -224,6 +278,32 @@ func (m *Model) submit() Effect {
 		a.Argv = f.argv()
 		m.closeForm()
 		return m.goThere(a)
+	}
+	if f.pos {
+		for _, fl := range f.fields {
+			if fl.text && strings.TrimSpace(fl.value) == "" {
+				m.footer, m.warn = view.NameEmpty, true
+				return Effect{}
+			}
+			if !fl.text && fl.choice() == "" {
+				m.footer, m.warn = view.NoWindows, true
+				return Effect{}
+			}
+		}
+		if f.act.ID == view.ActionProjectRename {
+			if err := view.CheckID(strings.TrimSpace(f.fields[0].value)); err != nil {
+				m.footer, m.warn = view.Safe(err.Error()), true
+				return Effect{}
+			}
+		}
+		a := f.act
+		a.Argv = f.argv()
+		m.closeForm()
+		if m.job == nil && view.Confirms(a) {
+			m.confirm, m.confirmObj, m.mode, m.confirmAt = &a, m.confirmObject(a), modeConfirm, time.Time{}
+			return Effect{}
+		}
+		return m.dispatch(a)
 	}
 	if !f.newTask {
 		if f.fields[0].text && strings.TrimSpace(f.fields[0].value) == "" {
