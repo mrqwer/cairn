@@ -1,5 +1,6 @@
-// Package plan turns desired host actions into a resolved plan, renders it and
-// applies it, recording every managed object in the inventory.
+// Package plan turns desired user-level actions (cairn's own user units
+// and files) into a resolved plan, renders it and applies it, recording
+// every managed object in the inventory.
 package plan
 
 import (
@@ -22,7 +23,6 @@ const (
 	MakeDir     Kind = "MakeDir"
 	EnableUnit  Kind = "EnableUnit"
 	DisableUnit Kind = "DisableUnit"
-	SetGSetting Kind = "SetGSetting"
 	RunCommand  Kind = "RunCommand"
 )
 
@@ -37,22 +37,6 @@ const (
 	Foreign        State = "foreign" // exists, not in inventory
 )
 
-// Plan modes. Repair mode widens the root allowlist (see AllowedRootPath);
-// uninstall mode narrows it to removing what the inventory records.
-const (
-	ModeApply     = "apply"
-	ModeRepair    = "repair"
-	ModeUninstall = "uninstall"
-)
-
-// System-side locations owned by cairn host.
-const (
-	SysStateDir      = "/var/lib/cairn/host"
-	SysInventoryPath = SysStateDir + "/managed.json"
-	HostConfigPath   = SysStateDir + "/config.json"
-	BackupDir        = SysStateDir + "/backup"
-)
-
 const (
 	defaultFileMode fs.FileMode = 0o644
 	defaultDirMode  fs.FileMode = 0o755
@@ -60,35 +44,24 @@ const (
 )
 
 // Action is one desired change. Which fields matter depends on Kind:
-// files use Path/Content/Mode, units Unit/UserUnit, settings
-// Schema/Key/Value, commands Cmd.
+// files use Path/Content/Mode, units Unit/UserUnit, commands Cmd.
 type Action struct {
-	Kind      Kind            `json:"kind"`
-	Path      string          `json:"path,omitempty"`
-	Content   []byte          `json:"content,omitempty"`
-	Mode      fs.FileMode     `json:"mode,omitempty"`
-	Unit      string          `json:"unit,omitempty"`
-	UserUnit  bool            `json:"user_unit,omitempty"`
-	Schema    string          `json:"schema,omitempty"`
-	Key       string          `json:"key,omitempty"`
-	Value     string          `json:"value,omitempty"`
-	Cmd       []string        `json:"cmd,omitempty"`
-	NeedsRoot bool            `json:"needs_root,omitempty"`
-	Class     inventory.Class `json:"class,omitempty"`
-	Policy    string          `json:"policy,omitempty"`
-	Reason    string          `json:"reason,omitempty"`
-	// Upstream is the vendor file a masking WriteFile shadows; Apply records
-	// its path and content hash in the inventory.
-	Upstream string `json:"upstream,omitempty"`
-	State    State  `json:"state,omitempty"`
+	Kind     Kind            `json:"kind"`
+	Path     string          `json:"path,omitempty"`
+	Content  []byte          `json:"content,omitempty"`
+	Mode     fs.FileMode     `json:"mode,omitempty"`
+	Unit     string          `json:"unit,omitempty"`
+	UserUnit bool            `json:"user_unit,omitempty"`
+	Cmd      []string        `json:"cmd,omitempty"`
+	Class    inventory.Class `json:"class,omitempty"`
+	Policy   string          `json:"policy,omitempty"`
+	Reason   string          `json:"reason,omitempty"`
+	State    State           `json:"state,omitempty"`
 }
 
-// Plan is an ordered list of resolved actions. Notes are report-only
-// findings shown with the plan; they are never executed.
+// Plan is an ordered list of resolved actions.
 type Plan struct {
-	Mode    string
 	Actions []Action
-	Notes   []string
 }
 
 // Pending returns the actions apply would execute.
@@ -113,8 +86,6 @@ func (a Action) target() string {
 			return "user-unit:" + a.Unit
 		}
 		return "unit:" + a.Unit
-	case SetGSetting:
-		return "gsettings:" + a.Schema + " " + a.Key
 	case RunCommand:
 		return strings.Join(a.Cmd, " ")
 	default:
@@ -142,24 +113,22 @@ func samePerm(fi fs.FileInfo, m, def fs.FileMode) bool {
 }
 
 // Resolve sets each action's State by comparing it with disk and inv. A
-// RunCommand is pending only when another action on the same side (user or
-// root) is pending, so an up-to-date system yields no pending actions.
+// RunCommand is pending only when another action is pending, so an
+// up-to-date system yields no pending actions.
 func Resolve(desired []Action, root fsx.Root, inv *inventory.Inventory) Plan {
-	p := Plan{Mode: ModeApply}
-	pendingSide := map[bool]bool{}
+	var p Plan
+	pending := false
 	for _, a := range desired {
 		if a.Kind != RunCommand {
 			a.State = resolveOne(a, root, inv)
-			if a.State != Unchanged {
-				pendingSide[a.NeedsRoot] = true
-			}
+			pending = pending || a.State != Unchanged
 		}
 		p.Actions = append(p.Actions, a)
 	}
 	for i := range p.Actions {
 		if a := &p.Actions[i]; a.Kind == RunCommand {
 			a.State = Unchanged
-			if pendingSide[a.NeedsRoot] {
+			if pending {
 				a.State = Update
 			}
 		}
@@ -198,9 +167,6 @@ func resolveOne(a Action, root fsx.Root, inv *inventory.Inventory) State {
 	case RemoveFile:
 		data, err := root.ReadFile(a.Path)
 		if errors.Is(err, fs.ErrNotExist) {
-			if managed && e.Class == inventory.Repaired {
-				return Unchanged // removed by an earlier repair
-			}
 			if managed {
 				return Update // drop the stale record, restore a backup if any
 			}
@@ -209,8 +175,8 @@ func resolveOne(a Action, root fsx.Root, inv *inventory.Inventory) State {
 		if err != nil {
 			return Update
 		}
-		if !managed || e.Class == inventory.Repaired {
-			return Foreign // a removed conflict came back: back it up again
+		if !managed {
+			return Foreign
 		}
 		if fsx.SHA256(data) != e.SHA256 {
 			return ModifiedByUser
@@ -241,15 +207,6 @@ func resolveOne(a Action, root fsx.Root, inv *inventory.Inventory) State {
 			return Update
 		}
 		return Unchanged
-	case SetGSetting:
-		switch {
-		case !managed:
-			return Create
-		case e.SHA256 == fsx.SHA256([]byte(a.Value)):
-			return Unchanged
-		default:
-			return Update
-		}
 	}
 	return Update
 }
