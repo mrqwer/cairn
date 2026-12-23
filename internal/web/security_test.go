@@ -113,6 +113,10 @@ func startWith(t *testing.T, o Options, src view.Source, set func(*Server)) *liv
 	go func() { _ = hs.Serve(ln) }()
 	t.Cleanup(func() {
 		_ = hs.Close()
+		// hs.Close does not wait for handlers: an event stream's poller or
+		// bus reader may still write below the runtime dir. Close the
+		// broker as Serve does; it waits for them.
+		s.events.Close()
 		// As Serve does on its way out, and then wait: a job's child or
 		// the import still running would write into the test's
 		// directories while they are removed.
