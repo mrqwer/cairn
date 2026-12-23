@@ -62,6 +62,36 @@ func TestRenderPreservesSpacesAndQuotes(t *testing.T) {
 	}
 }
 
+func TestRenderEscapedBraces(t *testing.T) {
+	a := okAdapter()
+	a.Commands["start"] = []string{"x", `--json={{"a":1}}`, "{{id}}", "{{{name}}}", "{{profile_args...}}", "{profile_args...}"}
+	a.ProfileFlags = map[string][]string{"model": {"--model={{mode}}:{value}"}}
+	a.AddDir = []string{"--dir={{root}}:{dir}"}
+	if errs := a.Validate(); len(errs) != 0 {
+		t.Fatalf("Validate: %v", errs)
+	}
+
+	args, unsupported := a.ProfileArgs(map[string]string{"model": "{{literal}}"})
+	if len(unsupported) != 0 {
+		t.Fatalf("unsupported: %v", unsupported)
+	}
+	args = append(args, a.DirArgs([]string{"/work"})...)
+	got, err := a.Render("start", adapter.Vars{Name: "sample", ProfileArgs: args})
+	want := []string{"x", `--json={"a":1}`, "{id}", "{sample}", "{profile_args...}", "--model={mode}:{{literal}}", "--dir={root}:/work"}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("Render: got %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestEscapedDirDoesNotMeetPlaceholderRequirement(t *testing.T) {
+	a := okAdapter()
+	a.AddDir = []string{"--dir={{dir}}"}
+	errs := a.Validate()
+	if len(errs) != 1 || errs[0].Error() != "add_dir: must contain {dir}" {
+		t.Fatalf("Validate: %v", errs)
+	}
+}
+
 func TestProfileArgsReportsUnsupported(t *testing.T) {
 	a := loadBuiltins(t)["agy"]
 	args, unsupported := a.ProfileArgs(map[string]string{"model": "m", "effort": "high", "zzz": "1"})
