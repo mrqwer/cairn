@@ -42,6 +42,7 @@ type session struct {
 	rs      runner.Session
 	mcpFile string
 	started time.Time
+	pumped  chan struct{} // closed when pump has finished (log final, mcpFile gone)
 
 	mu      sync.Mutex
 	log     []entry
@@ -146,13 +147,39 @@ func (m *sessions) pump(s *session) {
 	if s.mcpFile != "" {
 		_ = os.Remove(s.mcpFile)
 	}
+	close(s.pumped)
+	m.pruneEnded()
+}
+
+// maxEnded is how many ended conversations stay listed (their log readable,
+// resumable from the list) before the oldest are forgotten.
+var maxEnded = 16
+
+// pruneEnded forgets the oldest ended sessions beyond maxEnded.
+func (m *sessions) pruneEnded() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var ended []*session
+	for _, s := range m.m {
+		if !s.info().Running {
+			ended = append(ended, s)
+		}
+	}
+	if len(ended) <= maxEnded {
+		return
+	}
+	slices.SortFunc(ended, func(a, b *session) int { return a.started.Compare(b.started) })
+	for _, s := range ended[:len(ended)-maxEnded] {
+		delete(m.m, s.Key)
+	}
 }
 
 // sessions holds the conversations of this desk run.
 type sessions struct {
-	srv *Server
-	mu  sync.Mutex
-	m   map[string]*session
+	srv      *Server
+	mu       sync.Mutex
+	m        map[string]*session
+	starting int // starts past the limit check, not yet in m
 }
 
 func (m *sessions) get(key string) (*session, bool) {
@@ -185,7 +212,9 @@ func (m *sessions) remember(s *session, id, title string) {
 	}
 }
 
-const maxRunning = 32
+var maxRunning = 32 // a var for tests
+
+var errTooMany = errors.New("too many conversations")
 
 // start launches tool in project p (resuming resume when set).
 func (m *sessions) start(p Project, tool, resume, model string) (*session, error) {
@@ -195,22 +224,34 @@ func (m *sessions) start(p Project, tool, resume, model string) (*session, error
 	if len(resume) > 200 || len(model) > 100 {
 		return nil, errors.New("resume id or model too long")
 	}
+	// Check and reserve under one lock so concurrent starts cannot pass
+	// the limit together.
 	m.mu.Lock()
-	running := 0
+	running := m.starting
 	for _, s := range m.m {
 		if s.info().Running {
 			running++
 		}
 	}
-	m.mu.Unlock()
 	if running >= maxRunning {
-		return nil, fmt.Errorf("at most %d conversations at once; stop one first", maxRunning)
+		m.mu.Unlock()
+		return nil, fmt.Errorf("%w: at most %d conversations run at once; stop one first", errTooMany, maxRunning)
 	}
+	m.starting++
+	m.mu.Unlock()
+	added := false
+	defer func() {
+		if !added {
+			m.mu.Lock()
+			m.starting--
+			m.mu.Unlock()
+		}
+	}()
 	o := m.srv.o
 	key := "s" + randHex(8)
 	sp := runner.Spec{Tool: tool, Dir: p.Path, Resume: resume, Model: model, Env: o.ChildEnv}
 	s := &session{Key: key, Project: p.ID, Tool: tool, started: m.srv.now(), wake: make(chan struct{}),
-		pending: map[string]bool{}, id: resume}
+		pending: map[string]bool{}, id: resume, pumped: make(chan struct{})}
 	switch tool {
 	case "claude":
 		sp.Binary = o.Claude
@@ -247,6 +288,8 @@ func (m *sessions) start(p Project, tool, resume, model string) (*session, error
 	}
 	m.mu.Lock()
 	m.m[key] = s
+	m.starting--
+	added = true
 	m.mu.Unlock()
 	go m.pump(s)
 	if s.id != "" {
@@ -314,9 +357,11 @@ func (m *sessions) approve(s *session, id string, allow bool) error {
 	return nil
 }
 
-// stop ends the session's process and forgets it.
+// stop ends the session's process and forgets it. It returns once pump
+// has drained the events and removed the MCP config.
 func (m *sessions) stop(s *session) error {
 	err := s.rs.Stop()
+	<-s.pumped
 	m.mu.Lock()
 	delete(m.m, s.Key)
 	m.mu.Unlock()

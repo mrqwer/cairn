@@ -603,3 +603,61 @@ func TestShutdownWithBlockedChild(t *testing.T) {
 		t.Errorf("shutdown took %v", d)
 	}
 }
+
+// TestSessionLimits: concurrent starts never pass the running limit (the
+// rest get 429 with a clear error), and ended sessions are pruned to the
+// newest maxEnded.
+func TestSessionLimits(t *testing.T) {
+	oldR, oldE := maxRunning, maxEnded
+	maxRunning, maxEnded = 3, 2
+	t.Cleanup(func() { maxRunning, maxEnded = oldR, oldE })
+
+	ts := newServer(t)
+	ts.fake("claude")
+	p := ts.addProject()
+	codes := make(chan int, 10)
+	bodies := make(chan string, 10)
+	for range 10 {
+		go func() {
+			b, _ := json.Marshal(map[string]string{"tool": "claude"})
+			req, _ := http.NewRequest("POST", ts.base+"/api/projects/"+p.ID+"/sessions", bytes.NewReader(b))
+			req.AddCookie(ts.cookie())
+			req.Header.Set("Origin", ts.base)
+			req.Header.Set("X-Cairn-Csrf", ts.csrf)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := ts.client.Do(req)
+			if err != nil {
+				codes <- 0
+				bodies <- err.Error()
+				return
+			}
+			rb, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			codes <- resp.StatusCode
+			bodies <- string(rb)
+		}()
+	}
+	n := map[int]int{}
+	for range 10 {
+		c, b := <-codes, <-bodies
+		n[c]++
+		if c == 429 && !strings.Contains(b, "at most 3 conversations") {
+			t.Errorf("429 body = %s", b)
+		}
+	}
+	if n[201] != 3 || n[429] != 7 {
+		t.Fatalf("starts = %v, want 3×201 and 7×429", n)
+	}
+	ts.sess.stopAll()
+
+	ts.fake("exit")
+	for range 5 {
+		var si sessionInfo
+		ts.must(201, "POST", "/api/projects/"+p.ID+"/sessions", map[string]string{"tool": "claude"}, &si)
+		ss, _ := ts.sess.get(si.Key)
+		<-ss.pumped
+	}
+	if got := len(ts.sess.list("")); got != 2 {
+		t.Errorf("sessions kept after 5 ended = %d, want 2", got)
+	}
+}

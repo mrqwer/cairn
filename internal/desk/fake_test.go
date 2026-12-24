@@ -28,6 +28,8 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeClaude())
 	case "codex":
 		os.Exit(fakeCodex())
+	case "exit": // ends on its own at once
+		os.Exit(0)
 	case "deaf": // a hung agent: never reads stdin
 		time.Sleep(time.Minute)
 		os.Exit(0)
