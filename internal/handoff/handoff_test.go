@@ -232,7 +232,7 @@ func TestDecisionPoint(t *testing.T) {
 	}
 	// either side's person decides
 	applyErr(t, &h, Message{By: person("qa1"), Op: "decide", Point: 1}, ErrInvalid)
-	evs = apply(t, &h, Message{By: person("qa1"), Op: "decide", Point: 1, Text: "soft"})
+	evs = apply(t, &h, Message{By: person("qa1"), Op: "decide", Point: 1, Text: "soft", Rev: 1})
 	if h.Points[0].Status != "resolved" || h.Points[0].Resolution != "soft" || h.State != StateFinalCall {
 		t.Fatalf("after decide: %+v %s", h.Points[0], h.State)
 	}
@@ -369,6 +369,12 @@ func TestRevise(t *testing.T) {
 	if h.Points[1].Rev != 3 {
 		t.Fatalf("point rev: %d", h.Points[1].Rev)
 	}
+	// A decision is made on the spec the person read, like an accept.
+	apply(t, &h, Message{By: person("qa1"), Op: "open", PKind: "question", Class: "decision", Text: "scope?"})
+	if _, err := h.Apply(Message{By: person("be1"), Op: "decide", Point: 3, Text: "small", Rev: 2}, roles, t0); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "spec changed, re-read rev 3") {
+		t.Fatalf("decide on an old rev: %v", err)
+	}
+	apply(t, &h, Message{By: person("be1"), Op: "decide", Point: 3, Text: "small", Rev: 3})
 }
 
 func TestRoleReceiver(t *testing.T) {
@@ -457,7 +463,7 @@ func TestAcceptanceScenario(t *testing.T) {
 		t.Fatalf("spec2: %+v %+v", spec2.Points, evs)
 	}
 	applyErr(t, &spec2, Message{By: agent("fe1"), Op: "decide", Point: 1, Text: "full only"}, ErrForbidden)
-	evs = apply(t, &spec2, Message{By: person("fe1"), Op: "decide", Point: 1, Text: "full only"})
+	evs = apply(t, &spec2, Message{By: person("fe1"), Op: "decide", Point: 1, Text: "full only", Rev: 1})
 	if spec2.State != StateFinalCall || !reflect.DeepEqual(kinds(evs), []string{"final-call"}) {
 		t.Fatalf("spec2: %s %+v", spec2.State, evs)
 	}
@@ -536,7 +542,7 @@ func TestCallAndAgenda(t *testing.T) {
 	if a := h.Agenda(); len(a) != 2 || a[0].ID != 1 || a[1].Options[0] != "yes" {
 		t.Fatalf("agenda %+v", a)
 	}
-	apply(t, &h, Message{By: person("qa1"), Op: "decide", Point: 1, Text: "agreed on the call"})
+	apply(t, &h, Message{By: person("qa1"), Op: "decide", Point: 1, Text: "agreed on the call", Rev: 1})
 	if a := h.Agenda(); len(a) != 1 || a[0].ID != 2 {
 		t.Fatalf("agenda after decide %+v", a)
 	}

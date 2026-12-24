@@ -318,6 +318,18 @@ func newReplyCmd(env Env) *cobra.Command {
 				return err
 			}
 			m.Evidence = parseEvidence(evidence)
+			if m.Op == "decide" {
+				// A decision is on the spec revision read now (the hub refuses an old one).
+				c, _, err := env.Client(false)
+				if err != nil {
+					return err
+				}
+				v, err := c.Get(cmd.Context(), trimID(args[0]))
+				if err != nil {
+					return err
+				}
+				m.Rev = v.Revs[len(v.Revs)-1].N
+			}
 			return post(cmd, env, args[0], m)
 		},
 	}

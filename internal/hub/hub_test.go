@@ -285,7 +285,7 @@ func TestAgentTokenForbidden(t *testing.T) {
 	if err != nil || !v.Msgs[len(v.Msgs)-1].By.Agent {
 		t.Fatalf("forged author: %+v %v", v.Msgs, err)
 	}
-	if _, err := be.Post(ctx, v.ID, handoff.Message{Op: "decide", Point: 1, Text: "a"}); err != nil {
+	if _, err := be.Post(ctx, v.ID, handoff.Message{Op: "decide", Point: 1, Text: "a", Rev: 1}); err != nil {
 		t.Fatalf("person decide: %v", err)
 	}
 	// A member not on either side cannot post.
@@ -571,7 +571,7 @@ func TestRestartAndResume(t *testing.T) {
 	if _, err := qaAgent.Me(ctx); err != nil {
 		t.Fatalf("agent token after restart: %v", err)
 	}
-	if _, err := be.Post(ctx, v.ID, handoff.Message{Op: "decide", Point: 1, Text: "round"}); err != nil {
+	if _, err := be.Post(ctx, v.ID, handoff.Message{Op: "decide", Point: 1, Text: "round", Rev: 1}); err != nil {
 		t.Fatal(err)
 	}
 	// The decision closes the last point: final call to both.

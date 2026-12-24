@@ -234,7 +234,8 @@ cairn handoff accept 1      # kim
 
 An accept names the revision it accepts: the inbox sends the one on screen; `accept --rev N` the one
 you read; plain `accept` the current one (and prints it). If the spec changed after the revision you
-read, the hub refuses with "spec changed, re-read": read it again, then accept.
+read, the hub refuses with "spec changed, re-read": read it again, then accept. A decision is pinned
+the same way: `decide` sends the revision on screen (the CLI: the current one).
 
 `#1` is completed: both sides agree on what the bug is. The fix itself is tracked in Jira as usual.
 

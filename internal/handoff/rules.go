@@ -142,8 +142,9 @@ func (h *Handoff) Apply(m Message, roles map[string]string, now time.Time) ([]Ev
 		}
 	}
 	rev := h.Revs[len(h.Revs)-1].N
-	if m.Op == "accept" && m.Rev != rev {
-		// An accept is of the spec the person read: a newer revision must be read first.
+	if (m.Op == "accept" || m.Op == "decide") && m.Rev != rev {
+		// An accept or a decision is on the spec the person read: a newer revision must be
+		// read first.
 		return nil, fmt.Errorf("%w: spec changed, re-read rev %d", ErrConflict, rev)
 	}
 	waiting, wasStopped := h.WaitingOn(roles), h.State == StateInputRequired

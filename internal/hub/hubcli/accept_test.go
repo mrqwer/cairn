@@ -28,7 +28,7 @@ func TestAcceptSendsRevision(t *testing.T) {
 		var m handoff.Message
 		_ = json.NewDecoder(r.Body).Decode(&m)
 		got = append(got, m)
-		if m.Op == "accept" && m.Rev != 2 {
+		if (m.Op == "accept" || m.Op == "decide") && m.Rev != 2 {
 			w.WriteHeader(http.StatusConflict)
 			_, _ = w.Write([]byte(`{"error":"conflict: spec changed, re-read rev 2"}`))
 			return
@@ -49,7 +49,8 @@ func TestAcceptSendsRevision(t *testing.T) {
 		t.Fatalf("stale accept: %v", err)
 	}
 	p.must("handoff", "decide", "5", "1", "2")
-	if len(got) != 3 || got[0].Rev != 2 || got[1].Rev != 1 || got[2].Rev != 2 || got[2].Text != "y" {
+	p.must("handoff", "reply", "5", "--op", "decide", "--point", "1", "--text", "x")
+	if len(got) != 4 || got[0].Rev != 2 || got[1].Rev != 1 || got[2].Rev != 2 || got[2].Text != "y" || got[3].Rev != 2 {
 		t.Fatalf("posted %+v", got)
 	}
 }
