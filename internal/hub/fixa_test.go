@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -216,5 +217,105 @@ func TestJoinBucketsBounded(t *testing.T) {
 	now = now.Add(2 * time.Minute)
 	if !s.allowJoin("new") || len(s.joinTries) != 1 {
 		t.Fatalf("expired buckets kept: %d", len(s.joinTries))
+	}
+}
+
+// Event streams are capped per member and in total.
+func TestStreamCaps(t *testing.T) {
+	oldM, oldT := maxMemberStreams, maxStreams
+	maxMemberStreams, maxStreams = 3, 4
+	t.Cleanup(func() { maxMemberStreams, maxStreams = oldM, oldT })
+	h := newTestHub(t)
+	qa, _ := h.member("quinn", "qa")
+	be, beAgent := h.member("bob", "backend")
+	open := func(tok string) int {
+		st, _ := h.rawStream(tok)
+		return st
+	}
+	var first *http.Response
+	for i := range 3 {
+		st, resp := h.rawStream(qa.Token)
+		if st != 200 {
+			t.Fatalf("stream %d: %d", i, st)
+		}
+		if i == 0 {
+			first = resp
+		}
+	}
+	if st := open(qa.Token); st != http.StatusTooManyRequests {
+		t.Fatalf("4th stream of one member: %d", st)
+	}
+	if st := open(be.Token); st != 200 {
+		t.Fatalf("other member: %d", st)
+	}
+	if st := open(beAgent.Token); st != http.StatusTooManyRequests {
+		t.Fatalf("over the total: %d", st)
+	}
+	_ = first.Body.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for open(qa.Token) != 200 {
+		if time.Now().After(deadline) {
+			t.Fatal("a closed stream's slot was not freed")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// rawStream opens /v1/events and returns the status; a 200 body stays open until the test ends.
+func (h *testHub) rawStream(token string) (int, *http.Response) {
+	h.t.Helper()
+	req, _ := http.NewRequest("GET", h.ts.URL+"/v1/events", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if resp.StatusCode != 200 {
+		_ = resp.Body.Close()
+	} else {
+		h.t.Cleanup(func() { _ = resp.Body.Close() })
+	}
+	return resp.StatusCode, resp
+}
+
+// The server's read timeout guards request reading but never ends an event stream.
+func TestReadTimeoutSparesStreams(t *testing.T) {
+	old := readTimeout
+	readTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { readTimeout = old })
+	dir := t.TempDir()
+	codeA, _ := Invite(dir, "ann", "backend", time.Now())
+	codeF, _ := Invite(dir, "fay", "frontend", time.Now())
+	c, cancel := context.WithCancel(ctx)
+	t.Cleanup(cancel)
+	var logBuf syncBuf
+	go func() { _ = Serve(c, Config{Listen: "127.0.0.1:0", Data: dir, InsecureHTTP: true, Log: &logBuf}) }()
+	var url string
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if _, after, ok := strings.Cut(logBuf.String(), "serving "); ok {
+			url, _, _ = strings.Cut(after, ",")
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("not serving")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	join := func(code string) *client.Client {
+		cl := &client.Client{URL: url}
+		_, _, pt, _, err := cl.Join(ctx, code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &client.Client{URL: url, Token: pt}
+	}
+	ann, fay := join(codeA), join(codeF)
+	st := openSSE(t, url, fay.Token, "")
+	time.Sleep(3 * readTimeout)
+	if _, err := ann.Create(ctx, client.NewHandoff{To: "fay", Title: "t", Kind: "spec", Spec: goodSpec}); err != nil {
+		t.Fatal(err)
+	}
+	if e := st.next(t); e.Kind != "new" {
+		t.Fatalf("event %+v", e)
 	}
 }

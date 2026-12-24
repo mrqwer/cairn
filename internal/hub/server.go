@@ -24,6 +24,9 @@ import (
 	"github.com/mrqwer/cairn/v4/internal/hub/client"
 )
 
+// readTimeout bounds reading one request, body included.
+var readTimeout = 30 * time.Second
+
 // Config is how `hub serve` runs.
 type Config struct {
 	Listen, Data, Cert, Key string
@@ -91,7 +94,9 @@ func Serve(ctx context.Context, c Config) error {
 		s.close()
 		return err
 	}
-	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+	// No WriteTimeout: event streams stay open. ReadTimeout bounds reading a request (a join
+	// body trickled forever); the stream handler lifts it for its own connection.
+	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: readTimeout, IdleTimeout: 2 * time.Minute,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}, ErrorLog: s.log}
 	errc := make(chan error, 1)
 	scheme := "http"
@@ -132,7 +137,7 @@ type server struct {
 	events    []client.Event // the last keepEvents
 	lastEvent int64
 	logged    int // lines in events.jsonl
-	subs      map[chan struct{}]struct{}
+	subs      map[chan struct{}]string // event stream wake-ups → member
 
 	joinMu    sync.Mutex
 	joinTries map[string][]time.Time
@@ -170,7 +175,7 @@ func newServer(data string, now func() time.Time, lg *log.Logger) (_ *server, er
 		return nil, err
 	}
 	s := &server{data: data, now: now, log: lg, handoffs: hs, nextID: next, events: evs, logged: len(evs),
-		subs: map[chan struct{}]struct{}{}, joinTries: map[string][]time.Time{}, done: make(chan struct{}), unlock: unlock}
+		subs: map[chan struct{}]string{}, joinTries: map[string][]time.Time{}, done: make(chan struct{}), unlock: unlock}
 	if len(evs) > 0 {
 		s.lastEvent = evs[len(evs)-1].ID
 	}

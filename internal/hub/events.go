@@ -12,6 +12,9 @@ import (
 	"github.com/mrqwer/cairn/v4/internal/hub/client"
 )
 
+// Event stream caps: per member (person and agent tokens together) and for the hub.
+var maxMemberStreams, maxStreams = 8, 256
+
 // Heartbeat is how often an idle event stream gets a comment line (keeps proxies from
 // closing it).
 var Heartbeat = 25 * time.Second
@@ -96,13 +99,25 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request, c call) {
 	}
 	wake := make(chan struct{}, 1)
 	s.mu.Lock()
-	s.subs[wake] = struct{}{}
+	mine := 0
+	for _, m := range s.subs {
+		if m == c.Member {
+			mine++
+		}
+	}
+	if mine >= maxMemberStreams || len(s.subs) >= maxStreams {
+		s.mu.Unlock()
+		writeErr(w, http.StatusTooManyRequests, fmt.Sprintf("too many event streams (%d for %s, %d on the hub); close other cairn windows", mine, c.Member, len(s.subs)))
+		return
+	}
+	s.subs[wake] = c.Member
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		delete(s.subs, wake)
 		s.mu.Unlock()
 	}()
+	_ = http.NewResponseController(w).SetReadDeadline(time.Time{}) // the server's ReadTimeout is for requests, not streams
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-cache")
