@@ -3,6 +3,8 @@ package hubcli
 import (
 	"errors"
 	"fmt"
+	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -57,7 +59,108 @@ func newDraftsCmd(env Env) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON (with the full spec or reply)")
+	cmd.AddCommand(newShowDraftCmd(env))
 	return cmd
+}
+
+func newShowDraftCmd(env Env) *cobra.Command {
+	return &cobra.Command{
+		Use:   "show ID",
+		Short: "Print every field a draft will send: read it before send-draft",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			s, err := env.drafts()
+			if err != nil {
+				return err
+			}
+			d, err := s.Get(args[0])
+			if errors.Is(err, drafts.ErrNotFound) {
+				return fmt.Errorf("no draft %s (%s handoff drafts lists them)", sl(args[0]), env.prog())
+			}
+			if err != nil {
+				return err
+			}
+			printDraft(cmd.OutOrStdout(), d)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "\n%s handoff send-draft %s sends exactly this; drop-draft %s deletes it\n", env.prog(), d.ID, d.ID)
+			return err
+		},
+	}
+}
+
+// printDraft prints every field the hub will receive (empty ones as "-"), so nothing an agent
+// put in the file goes out unseen.
+func printDraft(w io.Writer, d drafts.Draft) {
+	p := func(format string, a ...any) { _, _ = fmt.Fprintf(w, format, a...) }
+	f := func(name, v string) {
+		if v == "" {
+			v = "-"
+		}
+		p("%-16s %s\n", name+":", sl(v))
+	}
+	block := func(name, v string) {
+		if v == "" {
+			p("--- %s: none ---\n", name)
+			return
+		}
+		p("--- %s ---\n%s\n", name, strings.TrimRight(safe(v, false), "\n"))
+	}
+	p("draft %s by %s's agent, %s", d.ID, sl(d.Author), d.Created.Local().Format("2006-01-02 15:04"))
+	if d.Sending {
+		p("  (being sent)")
+	}
+	p("\n")
+	if d.Note != "" {
+		f("agent note", d.Note)
+	}
+	if n := d.New; n != nil {
+		p("new handoff\n")
+		f("to", n.To)
+		f("kind", string(n.Kind))
+		f("title", n.Title)
+		f("mode", string(n.Mode))
+		f("direct", strconv.FormatBool(n.Direct))
+		f("verify_by", n.VerifyBy)
+		f("parent", n.Parent)
+		f("ref", n.Ref)
+		due := ""
+		if n.Due != nil {
+			due = n.Due.Local().Format("2006-01-02 15:04")
+		}
+		f("due", due)
+		turns := ""
+		if n.MaxAgentTurns > 0 {
+			turns = strconv.Itoa(n.MaxAgentTurns)
+		}
+		f("max_agent_turns", turns)
+		block("spec", n.Spec)
+		block("contract", n.Contract)
+		return
+	}
+	m := d.Msg
+	p("message to handoff #%s\n", sl(d.HandoffID))
+	f("op", m.Op)
+	pt := ""
+	if m.Point > 0 {
+		pt = strconv.Itoa(m.Point)
+	}
+	f("point", pt)
+	f("class", m.Class)
+	f("point kind", m.PKind)
+	for i, o := range m.Options {
+		f(fmt.Sprintf("option %d", i+1), o)
+	}
+	for _, e := range m.Evidence {
+		f("evidence", strings.TrimSpace(e.Ref+" "+e.Note))
+	}
+	if m.Op == "revise" {
+		block("new spec (empty: unchanged)", m.Text)
+		block("new contract (empty: unchanged)", m.Contract)
+		return
+	}
+	block("text", m.Text)
+	if m.Contract != "" {
+		block("contract", m.Contract)
+	}
 }
 
 // draftLine is one draft in a line: a new handoff (kind, recipient, title) or a reply.
@@ -91,23 +194,22 @@ func newSendDraftCmd(env Env) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			d, err := s.Get(args[0])
-			if errors.Is(err, drafts.ErrNotFound) {
-				return fmt.Errorf("no draft %s (%s handoff drafts lists them)", sl(args[0]), env.prog())
-			}
+			c, t, err := env.Client(false)
 			if err != nil {
 				return err
 			}
-			c, _, err := env.Client(false)
-			if err != nil {
-				return err
-			}
-			v, err := s.Send(cmd.Context(), c, d)
-			if err != nil {
+			id := args[0]
+			v, err := s.Send(cmd.Context(), c, id, drafts.SendOptions{Member: t.Member, Mode: env.Mode("")})
+			switch {
+			case errors.Is(err, drafts.ErrNotFound):
+				return fmt.Errorf("no draft %s (%s handoff drafts lists them)", sl(id), env.prog())
+			case errors.Is(err, drafts.ErrSending):
+				return fmt.Errorf("draft %s is already being sent (or was just sent): %s handoff ls shows it", sl(id), env.prog())
+			case err != nil:
 				return fmt.Errorf("not sent, the draft is kept: %w", err)
 			}
 			out := cmd.OutOrStdout()
-			_, _ = fmt.Fprintf(out, "sent %s: #%s %s (%s)\n", d.ID, v.ID, sl(v.Title), v.State)
+			_, _ = fmt.Fprintf(out, "sent %s: #%s %s (%s)\n", id, v.ID, sl(v.Title), v.State)
 			for _, w := range v.Warnings {
 				_, _ = fmt.Fprintf(out, "warning: %s\n", sl(w))
 			}

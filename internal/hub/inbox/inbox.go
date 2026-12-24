@@ -191,20 +191,27 @@ func New(o Options) *Inbox {
 		ds, err := s.List()
 		reply(w, ds, err)
 	})
-	x.mux.HandleFunc("POST /drafts/{id}/send", x.person(func(w http.ResponseWriter, r *http.Request, c *client.Client) {
+	x.mux.HandleFunc("POST /drafts/{id}/send", func(w http.ResponseWriter, r *http.Request) {
+		// Optional body {"hash": ...}: the draft as the person read it (Draft.Hash from the list).
+		var in struct {
+			Hash string `json:"hash"`
+		}
+		if r.ContentLength != 0 && !decode(w, r, &in) {
+			return
+		}
+		c, tok, err := x.o.Env.Client(false)
+		if err != nil {
+			writeErr(w, http.StatusConflict, err.Error())
+			return
+		}
 		s, err := x.drafts()
 		if err != nil {
 			fail(w, err)
 			return
 		}
-		d, err := s.Get(r.PathValue("id"))
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		v, err := s.Send(r.Context(), c, d)
+		v, err := s.Send(r.Context(), c, r.PathValue("id"), drafts.SendOptions{Member: tok.Member, Mode: x.o.Env.Mode(""), Hash: in.Hash})
 		reply(w, v, err)
-	}))
+	})
 	x.mux.HandleFunc("DELETE /drafts/{id}", func(w http.ResponseWriter, r *http.Request) {
 		s, err := x.drafts()
 		if err == nil {
@@ -338,6 +345,10 @@ func fail(w http.ResponseWriter, err error) {
 		writeErr(w, ae.Status, ae.Msg)
 	case errors.Is(err, drafts.ErrNotFound):
 		writeErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, drafts.ErrSending), errors.Is(err, drafts.ErrChanged):
+		writeErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, drafts.ErrRefused):
+		writeErr(w, http.StatusForbidden, err.Error())
 	default:
 		writeErr(w, http.StatusBadGateway, err.Error())
 	}

@@ -195,7 +195,7 @@ func TestReplyReviewModeDrafts(t *testing.T) {
 	}
 	st := drafts.ForState(be.State)
 	ds, _ := st.List()
-	if len(ds) != 1 || ds[0].HandoffID != v.ID || ds[0].Msg.Op != "open" || len(ds[0].Msg.Options) != 2 {
+	if len(ds) != 1 || ds[0].Author != "be1" || ds[0].HandoffID != v.ID || ds[0].Msg.Op != "open" || len(ds[0].Msg.Options) != 2 {
 		t.Fatalf("drafts: %+v", ds)
 	}
 	// A reply the hub would refuse is refused now, not at send time.
@@ -205,7 +205,7 @@ func TestReplyReviewModeDrafts(t *testing.T) {
 		t.Fatalf("refused reply drafted: %+v", ds)
 	}
 	// The owner sends the draft as a person.
-	nv, err := st.Send(ctx, be.Person, ds[0])
+	nv, err := st.Send(ctx, be.Person, ds[0].ID, drafts.SendOptions{Member: be.Name})
 	if err != nil || len(nv.Points) != 1 || nv.Points[0].By.Agent || nv.Points[0].Status != "needs-person" {
 		t.Fatalf("send: %+v %v", nv.Points, err)
 	}

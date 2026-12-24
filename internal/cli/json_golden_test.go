@@ -212,7 +212,7 @@ var volatile = map[string][]string{
 	"hub_members":    {"/*/joined"},
 	"handoff_ls":     {"/*/created", "/*/updated", "/*/state_since", "/*/revs/*/at", "/*/msgs/*/at", "/*/waiting_for_seconds"},
 	"handoff_show":   {"/created", "/updated", "/state_since", "/revs/*/at", "/msgs/*/at", "/waiting_for_seconds"},
-	"handoff_drafts": {"/*/id", "/*/created"},
+	"handoff_drafts": {"/*/id", "/*/created", "/*/hash"},
 }
 
 func jsonCases() []jsonCase {

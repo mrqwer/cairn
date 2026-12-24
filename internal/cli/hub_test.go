@@ -81,7 +81,7 @@ func jsonHubDraft(t *testing.T, f *jsonFix) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := drafts.ForState(dirs.State).Save(drafts.Draft{New: &client.NewHandoff{To: "frontend", Title: "Show the rounded total",
+	if _, err := drafts.ForState(dirs.State).Save(drafts.Draft{Author: "quinn", New: &client.NewHandoff{To: "frontend", Title: "Show the rounded total",
 		Kind: "spec", Spec: "# Context\nCart\n", Ref: "SHOP-42"}, Note: "check the rounding rule"}); err != nil {
 		t.Fatal(err)
 	}

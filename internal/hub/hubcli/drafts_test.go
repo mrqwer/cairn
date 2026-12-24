@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrqwer/cairn/v4/internal/handoff"
 	"github.com/mrqwer/cairn/v4/internal/hub/client"
@@ -19,12 +20,12 @@ func TestDraftCommands(t *testing.T) {
 		t.Fatalf("empty: %q", out)
 	}
 	s := drafts.ForState(qa.state)
-	d1, err := s.Save(drafts.Draft{New: &client.NewHandoff{To: "backend", Title: "Cart total\x1b[31m off", Kind: handoff.KindBug, Spec: spec, Ref: "SHOP-42"},
+	d1, err := s.Save(drafts.Draft{Author: "quinn", New: &client.NewHandoff{To: "backend", Title: "Cart total\x1b[31m off", Kind: handoff.KindBug, Spec: spec, Ref: "SHOP-42"},
 		Note: "check the repro"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	d2, err := s.Save(drafts.Draft{New: &client.NewHandoff{To: "backend", Title: "Second", Spec: spec}})
+	d2, err := s.Save(drafts.Draft{Author: "quinn", New: &client.NewHandoff{To: "backend", Title: "Second", Spec: spec}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +49,7 @@ func TestDraftCommands(t *testing.T) {
 	if hs := be.must("handoff", "ls", "--inbox"); !strings.Contains(hs, "#1  submitted  bug  quinn → backend") {
 		t.Fatalf("sent draft not in the inbox:\n%s", hs)
 	}
-	if _, err := qa.run("", "handoff", "send-draft", d1.ID); err == nil || !strings.Contains(err.Error(), "no draft "+d1.ID) {
+	if _, err := qa.run("", "handoff", "send-draft", d1.ID); err == nil || !strings.Contains(err.Error(), "already being sent (or was just sent)") {
 		t.Fatalf("second send: %v", err)
 	}
 	if out := qa.must("handoff", "drop-draft", d2.ID); out != "dropped "+d2.ID+"\n" {
@@ -62,7 +63,7 @@ func TestDraftCommands(t *testing.T) {
 	}
 
 	// A draft the hub refuses stays (here: sent with no hub token).
-	d3, err := s.Save(drafts.Draft{New: &client.NewHandoff{To: "nobody", Title: "x", Spec: spec}})
+	d3, err := s.Save(drafts.Draft{Author: "quinn", New: &client.NewHandoff{To: "nobody", Title: "x", Spec: spec}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,5 +93,42 @@ func TestSendDefaultMode(t *testing.T) {
 		if err != nil || v.Mode != want {
 			t.Fatalf("#%s mode %q (%v), want %q", id, v.Mode, err, want)
 		}
+	}
+}
+
+// drafts show prints every field the hub would receive, also those the list leaves out.
+func TestShowDraft(t *testing.T) {
+	tm := newTeam(t)
+	qa := tm.join("quinn", "qa")
+	s := drafts.ForState(qa.state)
+	due := time.Date(2027, 1, 5, 0, 0, 0, 0, time.Local)
+	d, err := s.Save(drafts.Draft{Author: "quinn", Note: "check it", New: &client.NewHandoff{To: "backend", Title: "T", Kind: handoff.KindBug,
+		Spec: "the spec", Contract: "GET /cart", Ref: "SHOP-1", Parent: "4", VerifyBy: "qa", Direct: true, Mode: handoff.ModeFactsAuto,
+		MaxAgentTurns: 99, Due: &due}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := qa.must("handoff", "drafts", "show", d.ID)
+	for _, want := range []string{"by quinn's agent", "to:              backend", "kind:            bug", "mode:            facts-auto",
+		"direct:          true", "verify_by:       qa", "parent:          4", "ref:             SHOP-1", "due:             2027-01-05",
+		"max_agent_turns: 99", "--- spec ---\nthe spec", "--- contract ---\nGET /cart", "agent note:      check it"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("show lacks %q:\n%s", want, out)
+		}
+	}
+	r, err := s.Save(drafts.Draft{Author: "quinn", HandoffID: "7", Msg: &handoff.Message{Op: "revise", Text: "new spec\x1b[2J", Contract: "new contract",
+		Evidence: []handoff.Evidence{{Ref: "a.go:1", Note: "n"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out = qa.must("handoff", "drafts", "show", r.ID)
+	for _, want := range []string{"message to handoff #7", "op:              revise", "evidence:        a.go:1 n",
+		"--- new spec (empty: unchanged) ---\nnew spec?[2J", "--- new contract (empty: unchanged) ---\nnew contract"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("show lacks %q:\n%s", want, out)
+		}
+	}
+	if _, err := qa.run("", "handoff", "drafts", "show", "d-nope"); err == nil || !strings.Contains(err.Error(), "no draft d-nope") {
+		t.Fatalf("unknown: %v", err)
 	}
 }

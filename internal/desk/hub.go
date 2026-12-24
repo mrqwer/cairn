@@ -16,7 +16,6 @@ import (
 
 	"github.com/mrqwer/cairn/v4/internal/handoff"
 	"github.com/mrqwer/cairn/v4/internal/hub/client"
-	"github.com/mrqwer/cairn/v4/internal/hub/drafts"
 	"github.com/mrqwer/cairn/v4/internal/hub/hubcli"
 	"github.com/mrqwer/cairn/v4/internal/hub/notifypolicy"
 )
@@ -24,8 +23,14 @@ import (
 // HubEnv is cairn-desk's side of the shared hub commands and tools: the
 // tokens and drafts live under its own state dir (<state>/hub), never
 // cairn's. hub.url is not a separate setting here: the token file holds it.
+// hub.mode is the Settings panel's: a new handoff (or a draft) that names no
+// mode gets it.
 func HubEnv(state string) hubcli.Env {
-	return hubcli.Env{Prog: "cairn-desk", StateDir: func() (string, error) { return state, nil }}
+	return hubcli.Env{Prog: "cairn-desk", StateDir: func() (string, error) { return state, nil },
+		DefaultMode: func() string {
+			s, _ := loadSettings(state) // a broken file gives the defaults
+			return s.Hub.Mode
+		}}
 }
 
 // Settings are the person's hub preferences, in <state>/settings.json.
@@ -218,33 +223,8 @@ func hubURL(raw string) (string, error) {
 	return strings.TrimRight(raw, "/"), nil
 }
 
-// hubHandler is the inbox under /api/hub/ (prefix stripped), plus the
-// default mode: a draft that names no mode gets the person's setting when
-// sent. Draft sends are serialised here so a double click cannot revive a
-// draft the first click already sent.
-func (s *Server) hubHandler() http.Handler {
-	in := http.StripPrefix("/api/hub", s.inbox)
-	var mu sync.Mutex
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rest, ok := strings.CutPrefix(r.URL.Path, "/api/hub/drafts/")
-		id, send := strings.CutSuffix(rest, "/send")
-		if !ok || !send || r.Method != http.MethodPost {
-			in.ServeHTTP(w, r)
-			return
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		st := drafts.ForState(s.o.State)
-		if d, err := st.Get(id); err == nil && d.New != nil && d.New.Mode == "" {
-			d.New.Mode = handoff.Mode(s.settings.get().Hub.Mode)
-			if _, err := st.Save(d); err != nil {
-				fail(w, http.StatusInternalServerError, err)
-				return
-			}
-		}
-		in.ServeHTTP(w, r)
-	})
-}
+// hubHandler is the inbox under /api/hub/ (prefix stripped).
+func (s *Server) hubHandler() http.Handler { return http.StripPrefix("/api/hub", s.inbox) }
 
 // reviewPrompt is the first prompt of a "Start review" conversation. It
 // carries only the id: the agent reads the handoff through handoff_show,

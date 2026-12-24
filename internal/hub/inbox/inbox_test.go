@@ -132,8 +132,8 @@ func TestHandlerRoundTrip(t *testing.T) {
 
 	// Drafts: list, send (as the person), delete.
 	st2 := drafts.ForState(be.State)
-	d1, _ := st2.Save(drafts.Draft{HandoffID: bug.ID, Msg: &handoff.Message{Op: "note", Text: "agent: repro in cart_test.go:12"}, Note: "review mode"})
-	d2, _ := st2.Save(drafts.Draft{New: &client.NewHandoff{To: "qa", Title: "please verify", Kind: handoff.KindVerify, Spec: "check"}})
+	d1, _ := st2.Save(drafts.Draft{Author: "be1", HandoffID: bug.ID, Msg: &handoff.Message{Op: "note", Text: "agent: repro in cart_test.go:12"}, Note: "review mode"})
+	d2, _ := st2.Save(drafts.Draft{Author: "be1", New: &client.NewHandoff{To: "qa", Title: "please verify", Kind: handoff.KindVerify, Spec: "check"}})
 	var ds []drafts.Draft
 	if c := do(t, "GET", api+"/drafts", nil, &ds); c != 200 || len(ds) != 2 {
 		t.Fatalf("drafts %d %+v", c, ds)
@@ -144,7 +144,7 @@ func TestHandlerRoundTrip(t *testing.T) {
 	if c := do(t, "POST", api+"/drafts/"+d1.ID+"/send", nil, &v); c != 200 || len(v.Msgs) != 2 || v.Msgs[1].By.Agent || v.Msgs[1].Text != "agent: repro in cart_test.go:12" {
 		t.Fatalf("send %d %+v", c, v.Msgs)
 	}
-	if c := do(t, "POST", api+"/drafts/"+d1.ID+"/send", nil, &e); c != 404 {
+	if c := do(t, "POST", api+"/drafts/"+d1.ID+"/send", nil, &e); c != 409 {
 		t.Fatalf("send twice %d", c)
 	}
 	if c := do(t, "POST", api+"/drafts/..%2Fx/send", nil, &e); c != 404 {
@@ -497,5 +497,37 @@ func TestHandlerDefaultMode(t *testing.T) {
 		if code := do(t, "POST", api+"/handoffs", nh, &v); code != 201 && code != 200 || v.Mode != want {
 			t.Fatalf("mode %q: %d %q", body, code, v.Mode)
 		}
+	}
+}
+
+// Send is bound to the draft the person read (its hash), and a draft file holding a person's
+// op or another member's draft is refused (403), never posted.
+func TestDraftSendChecks(t *testing.T) {
+	h := hubtest.New(t)
+	qa := h.Join("qa1", "qa")
+	be := h.Join("be1", "backend")
+	api := serve(t, New(Options{Env: be.Env}))
+	bug, err := qa.Person.Create(ctx, client.NewHandoff{To: "backend", Title: "x", Kind: handoff.KindBug, Spec: hubtest.Spec, Direct: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := drafts.ForState(be.State)
+	d, _ := st.Save(drafts.Draft{Author: "be1", HandoffID: bug.ID, Msg: &handoff.Message{Op: "note", Text: "ok"}})
+	var e errBody
+	if c := do(t, "POST", api+"/drafts/"+d.ID+"/send", map[string]string{"hash": "0000"}, &e); c != 409 || !strings.Contains(e.Error, "re-read") {
+		t.Fatalf("stale hash %d %+v", c, e)
+	}
+	p := filepath.Join(be.State, "hub", "drafts", d.ID+".json")
+	b, _ := os.ReadFile(p)
+	_ = os.WriteFile(p, bytes.Replace(b, []byte(`"note"`), []byte(`"accept"`), 1), 0o600)
+	if c := do(t, "POST", api+"/drafts/"+d.ID+"/send", nil, &e); c != 403 {
+		t.Fatalf("accept draft %d %+v", c, e)
+	}
+	_ = os.WriteFile(p, b, 0o600)
+	var ds []drafts.Draft
+	do(t, "GET", api+"/drafts", nil, &ds)
+	var v client.View
+	if c := do(t, "POST", api+"/drafts/"+d.ID+"/send", map[string]string{"hash": ds[0].Hash}, &v); c != 200 || v.State != handoff.StateFinalCall {
+		t.Fatalf("send %d %+v", c, v.State)
 	}
 }

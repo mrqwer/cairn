@@ -145,7 +145,7 @@ func (t tools) draft(_ context.Context, raw json.RawMessage) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	d, err := s.Save(drafts.Draft{New: &nh, Note: a.Note})
+	d, err := s.Save(drafts.Draft{Author: tok.Member, New: &nh, Note: a.Note})
 	if err != nil {
 		return "", err
 	}
@@ -298,7 +298,6 @@ type replyArgs struct {
 	Options                             []string
 }
 
-var agentOps = map[string]bool{"open": true, "answer": true, "resolve": true, "note": true, "revise": true}
 
 func (t tools) reply(ctx context.Context, raw json.RawMessage) (string, error) {
 	var a replyArgs
@@ -306,7 +305,7 @@ func (t tools) reply(ctx context.Context, raw json.RawMessage) (string, error) {
 		return "", err
 	}
 	a.ID = strings.TrimPrefix(a.ID, "#")
-	if !agentOps[a.Op] {
+	if !drafts.AgentOps[a.Op] {
 		return "", fmt.Errorf("op %q: an agent can open, answer, resolve, note or revise; accept, decide, reject, cancel, reopen and call are your owner's (ask them)", a.Op)
 	}
 	for _, e := range a.Evidence {
@@ -355,7 +354,7 @@ func (t tools) reply(ctx context.Context, raw json.RawMessage) (string, error) {
 	if a.Op == "revise" {
 		why = "a spec revision is always the owner's to send"
 	}
-	d, err := s.Save(drafts.Draft{HandoffID: v.ID, Msg: &m, Note: why})
+	d, err := s.Save(drafts.Draft{Author: tok.Member, HandoffID: v.ID, Msg: &m, Note: why})
 	if err != nil {
 		return "", err
 	}
