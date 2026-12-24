@@ -32,13 +32,16 @@ func TestFormula(t *testing.T) {
 	rb := string(out)
 	for _, l := range strings.Split(read(t, sums), "\n") {
 		f := strings.Fields(l)
-		if len(f) != 2 {
+		if len(f) != 2 || !strings.HasPrefix(f[1], "cairn_") {
 			continue
 		}
 		u := `url "https://github.com/mrqwer/cairn/releases/download/v3.0.0/` + f[1] + `"` + "\n      sha256 \"" + f[0] + `"`
 		if !strings.Contains(rb, u) {
 			t.Errorf("formula lacks %s:\n%s", u, rb)
 		}
+	}
+	if strings.Contains(rb, "cairn-desk") {
+		t.Errorf("the formula names a cairn-desk archive:\n%s", rb)
 	}
 	for _, w := range []string{"class Cairn < Formula", `version "3.0.0"`, `bin.install "cairn"`, `generate_completions_from_executable(bin/"cairn", "system", "completion")`} {
 		if !strings.Contains(rb, w) {
@@ -58,7 +61,8 @@ func TestFormula(t *testing.T) {
 // TestReleaseNamesAgree: goreleaser's archive name, install.sh and the
 // formula agree on cairn_<os>_<arch>.tar.gz, the version lands where
 // --version reads it, and only linux and darwin on amd64 and arm64 are
-// built (spec v3 §9.1).
+// built (spec v3 §9.1). cairn-desk is a second build and archive set
+// (linux, darwin, windows; zip on windows) that leaves cairn's alone.
 func TestReleaseNamesAgree(t *testing.T) {
 	gr := read(t, filepath.Join("..", ".goreleaser.yaml"))
 	for _, w := range []string{"version: 2", `name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"`, "formats: [tar.gz]",
@@ -69,6 +73,16 @@ func TestReleaseNamesAgree(t *testing.T) {
 			t.Errorf(".goreleaser.yaml lacks %q", w)
 		}
 	}
+	for _, w := range []string{"main: ./cmd/cairn-desk", "binary: cairn-desk", "goos: [linux, darwin, windows]",
+		"-X main.version={{ .Version }}", "ids: [cairn]", "ids: [cairn-desk]", `name_template: "cairn-desk_{{ .Os }}_{{ .Arch }}"`,
+		"format_overrides:\n      - goos: windows\n        formats: [zip]", "- docs/guide/desk.md", "- docs/guide/hub.md"} {
+		if !strings.Contains(gr, w) {
+			t.Errorf(".goreleaser.yaml lacks %q", w)
+		}
+	}
+	if !strings.Contains(read(t, filepath.Join("..", "cmd", "cairn-desk", "main.go")), "\nvar version = ") {
+		t.Error("cmd/cairn-desk has no main.version for the ldflags")
+	}
 	if strings.Contains(gr, "\t") {
 		t.Error(".goreleaser.yaml has a tab")
 	}
@@ -78,7 +92,7 @@ func TestReleaseNamesAgree(t *testing.T) {
 	if !strings.Contains(read(t, filepath.Join("homebrew", "formula.sh")), `"cairn_$1.tar.gz"`) {
 		t.Error("formula.sh names the archive differently")
 	}
-	for _, f := range []string{"LICENSE", "README.md", "docs/guide"} {
+	for _, f := range []string{"LICENSE", "README.md", "docs/guide", "docs/guide/desk.md", "docs/guide/hub.md"} {
 		if _, err := os.Stat(filepath.Join("..", f)); err != nil {
 			t.Errorf("archived file %s: %v", f, err)
 		}

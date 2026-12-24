@@ -1,11 +1,14 @@
 # Release build (spec v3 §9.1), run by .github/workflows/release.yml on a
-# v* tag: linux and darwin, amd64 and arm64 archives, checksums.txt signed
+# v* tag: cairn for linux and darwin, cairn-desk for linux, darwin and
+# windows (a zip there), amd64 and arm64 archives, checksums.txt signed
 # keyless with cosign, an SBOM per archive and a changelog. The release is
 # a draft: it goes public when the owner publishes it, and publishing runs
 # the Homebrew tap update (packaging/homebrew/formula.sh).
 #
-# Archive names carry no version (cairn_<os>_<arch>.tar.gz), so install.sh
-# downloads the latest release without asking the GitHub API.
+# Archive names carry no version (cairn_<os>_<arch>.tar.gz,
+# cairn-desk_<os>_<arch>.tar.gz|zip), so install.sh downloads the latest
+# release without asking the GitHub API. Homebrew, AUR and install.sh ship
+# cairn only; cairn-desk is a download (docs/guide/desk.md).
 version: 2
 project_name: cairn
 
@@ -25,15 +28,39 @@ builds:
     ldflags:
       - -s -w -X github.com/mrqwer/cairn/v4/internal/cli.Version={{ .Version }}
     mod_timestamp: "{{ .CommitTimestamp }}"
+  - id: cairn-desk
+    main: ./cmd/cairn-desk
+    binary: cairn-desk
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
   - id: cairn
+    ids: [cairn]
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
     files:
       - LICENSE
       - README.md
       - docs/guide/*.md
+  - id: cairn-desk
+    ids: [cairn-desk]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "cairn-desk_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - docs/guide/desk.md
+      - docs/guide/hub.md
 
 checksum:
   name_template: checksums.txt
