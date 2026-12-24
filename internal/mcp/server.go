@@ -23,9 +23,13 @@ const (
 	codeInvalidParams  = -32602
 )
 
+// errCancelled marks a call the client gave up on: it gets no response.
+var errCancelled = errors.New("mcp: cancelled by client")
+
 // Tool is one tool offered to the client. Schema is the JSON Schema of the
 // arguments object; empty means any object. Call may block (for example on a
-// human approval) and must return when ctx is canceled. Calls run concurrently.
+// human approval) and must return when ctx is canceled. Calls run concurrently; notifications/cancelled
+// cancels a call's ctx and drops its response.
 type Tool struct {
 	Name, Description string
 	Schema            json.RawMessage
@@ -65,6 +69,8 @@ type server struct {
 	list   []toolInfo
 	calls  sync.WaitGroup
 	cancel context.CancelFunc
+
+	inflight sync.Map // request id (raw JSON) -> context.CancelCauseFunc
 
 	mu   sync.Mutex // guards w and werr
 	w    io.Writer
@@ -184,7 +190,18 @@ func (s *server) handle(ctx context.Context, line []byte) {
 		return
 	}
 	if req.ID == nil {
-		return // notification: never answered, nothing to do for any we know
+		// Notifications are never answered; cancelled is the only one we act on.
+		if req.Method == "notifications/cancelled" {
+			var p struct {
+				RequestID json.RawMessage `json:"requestId"`
+			}
+			if json.Unmarshal(req.Params, &p) == nil {
+				if cancel, ok := s.inflight.LoadAndDelete(string(p.RequestID)); ok {
+					cancel.(context.CancelCauseFunc)(errCancelled)
+				}
+			}
+		}
+		return
 	}
 	if c := req.ID[0]; c != '"' && c != '-' && (c < '0' || c > '9') {
 		s.fail(nil, codeInvalidRequest, "id must be a string or a number")
@@ -237,10 +254,17 @@ func (s *server) handle(ctx context.Context, line []byte) {
 			badParams("arguments must be an object")
 			return
 		}
+		callCtx, cancel := context.WithCancelCause(ctx)
+		s.inflight.Store(string(id), cancel)
 		s.calls.Add(1)
 		go func() {
 			defer s.calls.Done()
-			text, err := t.Call(ctx, p.Arguments)
+			defer cancel(nil)
+			text, err := t.Call(callCtx, p.Arguments)
+			s.inflight.Delete(string(id))
+			if context.Cause(callCtx) == errCancelled {
+				return
+			}
 			if err != nil {
 				text = err.Error()
 			}

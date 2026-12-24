@@ -193,6 +193,54 @@ func TestBlockingToolAndShutdown(t *testing.T) {
 	}
 }
 
+func TestCancelledNotification(t *testing.T) {
+	started := make(chan struct{}, 2)
+	returned := make(chan error, 2)
+	block := blocker(started)
+	inner := block.Call
+	block.Call = func(ctx context.Context, args json.RawMessage) (string, error) {
+		text, err := inner(ctx, args)
+		returned <- err
+		return text, err
+	}
+	in, recv, done := session(t, context.Background(), block, echo())
+	send(t, in, blockCall)
+	<-started
+	send(t, in, strings.Replace(blockCall, `"id":1`, `"id":"1"`, 1)) // a different id
+	<-started
+
+	// Unknown ids and malformed params are ignored.
+	send(t, in, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`)
+	send(t, in, `{"jsonrpc":"2.0","method":"notifications/cancelled"}`)
+	send(t, in, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1,"reason":"timeout"}}`)
+	select {
+	case err := <-returned:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("tool got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("call not canceled")
+	}
+	send(t, in, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo"}}`)
+	if l := recv(); !strings.Contains(l, `"id":2`) {
+		t.Fatalf("got %s", l)
+	}
+	select {
+	case err := <-returned:
+		t.Fatalf("other call canceled too: %v", err)
+	default:
+	}
+
+	// Shutdown still answers the call that was not canceled, and only that one.
+	_ = in.Close()
+	if l := recv(); !strings.Contains(l, `"id":"1"`) {
+		t.Fatalf("got %s", l)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 type failWriter struct{}
 
 func (failWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
