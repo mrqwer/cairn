@@ -44,8 +44,30 @@ where the hub keeps everything; run one hub per directory.
 cairn hub serve --data /srv/cairn-hub --listen :8740 --cert hub.crt --key hub.key
 ```
 
-Members join `https://hub.work.example:8740`. Their machines must trust the certificate: use one from
-your company CA or a public CA. A self-signed certificate must be added to each machine's trust store.
+Members join `https://hub.work.example:8740`. Their machines must trust the certificate: one from your
+company CA or a public CA works when the machines already trust that CA. Otherwise each member passes
+the CA file to `hub join --ca` (below).
+
+**Self-signed, on a LAN without a CA.** Make a certificate whose names include every name and address
+members use to reach the hub (OpenSSL 1.1.1 or newer):
+
+```
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 825 \
+  -keyout hub.key -out hub.crt -subj "/CN=cairn hub" \
+  -addext "subjectAltName=DNS:hub.work.lan,DNS:localhost,IP:10.0.0.5"
+cairn hub serve --data /srv/cairn-hub --listen :8740 --cert hub.crt --key hub.key
+```
+
+Send `hub.crt` (never `hub.key`) to each member with their join code. They join with it:
+
+```
+cairn hub join https://10.0.0.5:8740 ABCDE-FGHIJ --ca hub.crt
+```
+
+cairn keeps the path of that file with the tokens and trusts it for every later hub call (command
+line, cairn web, the agent tools), on top of the system's CAs. Keep the file where it is. A company CA
+works the same way: `--ca company-root.pem`. Without `--ca`, joining an untrusted hub fails with
+"the hub's certificate is not trusted here … join with it: hub join URL CODE --ca ca.pem".
 
 ### Behind nginx or a corporate proxy
 
@@ -168,8 +190,17 @@ cairn handoff send --to backend --kind bug --ref SHOP-42 \
 
 ### 2. Backend's agent takes a first pass
 
-bek is notified, opens a session and says: *"review handoff #1"*. The agent reads it, checks the code
-and opens a `fact` point with evidence. By hand, the same step is:
+bek is notified. `#1` went to the role `backend`, so first a person of that role takes it: the
+inbox's **Take it** button, cairn-desk's **Start review** (it takes the handoff, then opens a session
+with a first-pass prompt), or:
+
+```
+cairn handoff take 1
+```
+
+Until a person takes a role handoff, agents cannot post on it. Then bek opens a session and says:
+*"review handoff #1"*. The agent reads it, checks the code and opens a `fact` point with evidence. By
+hand, the same step is:
 
 ```
 cairn handoff reply 1 --op open --point-kind question --class fact \
@@ -193,17 +224,22 @@ cairn handoff reply 1 --op resolve --point 1 --text "Round once, at the end." \
 
 ### 3. Final call
 
-No points are open, so the hub posts the final call to both people. Both accept:
+No points are open, so the hub posts the final call to both people. Both read the spec and accept it:
 
 ```
-cairn handoff accept 1      # bek
+cairn handoff show 1        # prints "spec (revision 1 of 1 …)"
+cairn handoff accept 1      # bek: "accepted revision 1"
 cairn handoff accept 1      # kim
 ```
 
+An accept names the revision it accepts: the inbox sends the one on screen; `accept --rev N` the one
+you read; plain `accept` the current one (and prints it). If the spec changed after the revision you
+read, the hub refuses with "spec changed, re-read": read it again, then accept.
+
 `#1` is completed: both sides agree on what the bug is. The fix itself is tracked in Jira as usual.
 
-A handoff with nothing to ask still needs one message to reach the final call. The receiver posts
-`cairn handoff reply ID --op note --text "Clear to me."`, or the sender sends it with `--direct`.
+A handoff with nothing to ask reaches the final call when the receiver accepts it right away
+(`cairn handoff accept ID`), or when the sender sends it with `--direct`. A note does not.
 
 ### 4. Backend hands a spec to frontend
 
@@ -223,8 +259,13 @@ fay reads it and accepts with a condition:
 ```
 cairn handoff show 2
 cairn handoff accept 2 --if "GET /cart returns total_cents too"
-cairn handoff contract 2 > contracts/total.yaml
+cairn handoff contract 2 --save     # → contracts/2-show-the-total-computed-by-the-server.yaml
 ```
+
+`--save` writes into the project's `handoff.contract_dir` (default `contracts/`, relative to the
+root of the cairn project you are in; `cairn settings handoff.contract_dir api/contracts` changes it),
+or into a folder you give: `--save api/`. The extension follows the content (`.yaml`, `.json`,
+`.txt`). `cairn handoff contract 2 > FILE` still prints it.
 
 The sender of a `--direct` handoff has already accepted, so `#2` is completed. If fay has a question
 instead, she opens a point; the handoff then becomes a normal discussion and both people accept again.
@@ -252,11 +293,13 @@ cairn handoff send --to MEMBER|ROLE --title T --spec FILE|- [--kind spec|bug|ver
                    [--ref R] [--parent ID] [--verify-by R] [--direct] [--mode M]
                    [--max-agent-turns N] [--due YYYY-MM-DD]
 cairn handoff reply ID --op open|answer|resolve|revise|note|decide|reopen|call
-cairn handoff accept ID [--if TEXT]
+cairn handoff take ID                      # take a handoff sent to your role
+cairn handoff accept ID [--if TEXT] [--rev N]
 cairn handoff decide ID POINT TEXT|OPTION_NUMBER
 cairn handoff reject ID [--text WHY]       # the receiver
 cairn handoff cancel ID [--text WHY]       # the sender
-cairn handoff contract ID [--rev N]
+cairn handoff contract ID [--rev N] [--save [DIR]]
+cairn handoff drafts [--json]  |  drafts show ID  |  send-draft ID  |  drop-draft ID
 ```
 
 `ID` can be written `12` or `#12`.
@@ -302,9 +345,10 @@ change it):
 |---|---|
 | `facts-auto` (default) | exchange and resolve `fact` points; everything else waits for people |
 | `review` | write drafts; you send each one |
-| `manual` | only draft; the hub refuses agent messages |
+| `manual` | only draft |
 
-A spec revision an agent writes is always a draft, in every mode.
+In `review` and `manual` the hub itself refuses agent messages, and an agent's spec revision is always
+a draft, in every mode: an agent that calls the hub directly gets the same answer as its tools.
 
 **Final call.** With no open points, the hub asks both people to accept the spec revision, contract
 and resolved points. A new objection cancels the final call and reopens the discussion; earlier accepts
@@ -319,8 +363,10 @@ cairn handoff reply 4 --op call --point 1
 `cairn handoff show 4` then prints a short **agenda** of those points and their options, ready to paste
 into a meeting invite. After the meeting, a person records the result with `decide`.
 
-**What only people can do:** send, accept, decide, reject, cancel, reopen and call. The hub refuses
-these from an agent.
+**What only people can do:** send, take, accept, decide, reject, cancel, reopen and call. The hub
+refuses these from an agent. In the inbox, a settled point shows **Reopen** while the handoff is in
+the final call or waits for input; a new spec revision is posted from the command line
+(`reply --op revise`) or sent from an agent's draft.
 
 ## Notifications
 
@@ -330,8 +376,8 @@ call and a closed handoff.
 cairn decides when to show them while `cairn web` (or its service, `cairn web service install`) runs;
 cairn-desk does the same <!-- verify -->:
 
-- **At once** only when you are blocking someone: a point needs you, a final call, or a new handoff due
-  within a day.
+- **At once** only when you are blocking someone: a point needs you, a final call (a `--direct`
+  handoff is one from the start), or a new handoff due within a day.
 - **Everything else** goes into a digest, by default at 09:00 and 14:00, and into the inbox badge.
 - **Quiet hours**, by default 19:00-09:00, hold even the immediate ones until they end.
 
@@ -343,13 +389,18 @@ cairn settings hub.quiet "19:00-09:00"       # "" = no quiet hours
 Notifications take the same path as agent notifications: a desktop notification when
 `agents.notify.enabled` is on, a phone push to `notify.url` when it is set ([phone.md](phone.md)), both
 within `agents.notify.max_per_minute`. A push names the handoff (id, title), never the spec; tapping it
-opens the Hub screen when `ui.web.origin` is set. Unread counts live in the running `cairn web`: events
-that arrive while it is stopped are in the inbox list, but are not notified.
+opens the Hub screen when `ui.web.origin` is set. The badge starts at the handoffs waiting on you when
+`cairn web` (or cairn-desk) starts, then counts what arrives. Events that came while it was stopped
+show as one "while you were away" notification (outside quiet hours); the last event seen is kept in
+`hub/inbox-state.json` under the state directory. The screen says *connected* only while the hub
+answered within the last minute; a member removed from the hub sees "removed from hub — join again".
+After `hub join` to another hub, the running app follows the new one within half a minute.
 
 In cairn web, the **Hub** screen (rail, `g b`, and the phone's bottom bar) shows the inbox: the list,
 each handoff with its points, buttons to accept, decide or reject, a form for a new handoff, and the
 drafts your agents left, to send or delete. The rail and the bar show the unread count, and handoffs
-waiting on you (a point that needs you, a final call) are also in **Needs you** on the home page. The
+waiting on you (a point that needs you, a final call, a handoff to your role nobody took) are also in
+**Needs you** on the home page. The
 command line always shows the current state: `cairn hub status`,
 `cairn handoff ls --inbox`. Every handoff shows who it is waiting on and for how long. The inbox is
 sorted by due date, then by waiting time.
@@ -383,9 +434,20 @@ saves a draft, and you send it (or use the Hub screen's Drafts tab):
 
 ```
 cairn handoff drafts            # what your agents drafted (--json: the full text)
+cairn handoff drafts show ID    # every field it will send: to, kind, mode, direct, verify_by, parent,
+                                # due, ref, max_agent_turns, spec, contract (or the reply's fields)
 cairn handoff send-draft ID     # send it as you, then delete it
 cairn handoff drop-draft ID     # delete it unsent
 ```
+
+The Drafts tab shows the same fields. A draft holds only what an agent may write: a new handoff, or a
+reply with `open`, `answer`, `resolve`, `revise` or `note`. Sending checks the file again (a draft
+holding `accept`, `decide`, `cancel` or another member's name is refused), and the Drafts tab sends
+only the version you saw: a file changed after you opened the tab is refused with "re-read". A second
+click on Send, or a send from another window at the same time, gets "already being sent".
+
+A handoff sent to a role needs a person to take it before agents post on it (Take it, Start review or
+`handoff take`). An agent's reply on such a handoff in `facts-auto` mode tells it to ask you.
 
 In `facts-auto` mode, replies on `fact` points go out by themselves. The hub never starts an agent: the
 receiver starts theirs ("review handoff #12").
@@ -393,11 +455,22 @@ receiver starts theirs ("review handoff #12").
 ## Security
 
 - **Two tokens per member.** Joining gives a person token (command line and UI) and an agent token
-  (agent tools). The hub rejects person-only actions made with the agent token. This stops mistakes and
-  misbehaving agents. It does not stop a member who misuses their own person token: the hub is for a
-  team that trusts its members.
-- **Tokens** are random 256-bit values. The hub stores only their SHA-256. Your copy is in
-  `hub/token.json` under cairn's state directory (`~/.local/state/cairn/`), mode 0600.
+  (agent tools). The hub rejects person-only actions made with the agent token, and in `review` and
+  `manual` handoffs every agent message. It does not stop a member who misuses their own person token:
+  the hub is for a team that trusts its members.
+- **Where the tokens are.** The agent token is in `hub/token.json` under the state directory
+  (`~/.local/state/cairn/`), mode 0600: the agent tools (`cairn mcp`) read it. The person token goes to
+  the OS keychain when there is one: the Secret Service through `secret-tool` on Linux (GNOME Keyring,
+  KWallet; needs a desktop session), the macOS Keychain. An older `token.json` that still holds it is
+  moved on the next person command. With no keychain (Windows for now, a server without a desktop
+  session) the person token stays in `token.json`; `cairn hub status` says where it is.
+- **What the split does and does not do.** It stops mistakes, and agents that only use their tools:
+  an agent's tools never see the person token, and a draft cannot carry a person's action. It does
+  not stop an agent that has an unrestricted shell as your OS user: such an agent can read the same
+  keychain (`secret-tool lookup …` needs no extra prompt on an unlocked desktop) or the file, and act as
+  you. Run agents with their sandbox or permission prompts on (claude's permission mode, codex's
+  sandbox and approvals), and read what they want to run.
+- **Tokens** are random 256-bit values. The hub stores only their SHA-256.
 - **TLS** is required unless you pass `--insecure-http`.
 - **Join** codes work once, for 24 hours. The hub allows 5 attempts per minute per address. With
   `--behind-proxy` the address is the last entry of `X-Forwarded-For`, so let your proxy set it; without

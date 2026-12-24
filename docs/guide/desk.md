@@ -80,20 +80,26 @@ cairn-desk hub join https://hub.work.example:8740 ABCDE-FGHIJ
 (`hub serve`, `hub invite`, `handoff ls`, `handoff send`, …). They keep the tokens and drafts in
 cairn-desk's own state directory, so cairn and cairn-desk on one machine join separately. To switch to
 another hub, run `cairn-desk hub join` again; the page's form only joins when nothing is joined yet.
+A running cairn-desk notices the new join within half a minute and follows the new hub (its counts
+start over). A hub with a self-signed or company certificate needs `cairn-desk hub join URL CODE --ca
+ca.pem` from a terminal ([hub.md](hub.md#tls-with-your-own-certificate)); the page's form uses the
+system's CAs only.
 
 **Agent tools.** After the join, every new claude and codex conversation gets the four handoff tools
 (`handoff_draft`, `handoff_inbox`, `handoff_show`, `handoff_reply`) from `cairn-desk mcp`. Conversations
 started before the join do not have them; start a new one. The agent's drafts appear under **Drafts** in
 the Hub tab; you send them.
 
-**Agent first pass.** Under the inbox, **Start review** takes a handoff number, a project and a tool. It
-opens a new conversation in that project with a first prompt already typed: read the handoff with
+**Agent first pass.** Under the inbox, **Start review** takes a handoff number, a project and a tool.
+When the handoff went to your role and nobody took it yet, it takes it for you first (agents cannot
+post on a role handoff nobody took). It opens a new conversation in that project with a first prompt already typed: read the handoff with
 `handoff_show`, check it against the code, raise `fact` points with evidence and `decision` points with
 options, and end with a 3-line summary. Nothing runs until you press **Send**; you can edit the prompt
 first. The hub never starts an agent.
 
 **Notifications.** The Hub tab shows an unread count on every page, and the browser tab title counts it
-too. System notifications (`notify-send` on Linux, `osascript` on macOS, PowerShell on Windows) follow
+too; it starts at the handoffs waiting on you. The tab says *connected* only while the hub answered
+within the last minute. System notifications (`notify-send` on Linux, `osascript` on macOS, PowerShell on Windows) follow
 the hub's [notification rules](hub.md#notifications): at once only when you block someone, the rest
 at the digest times, nothing during quiet hours.
 
@@ -142,6 +148,10 @@ Both can run on one machine. Each joins a hub on its own.
 
 The page listens on 127.0.0.1 only. It needs the token cookie, checks the Host and Origin of every
 request and requires a CSRF header for every change. It never writes claude's or codex's config files.
-The Hub tab, its join form and the settings sit behind the same checks. The hub tokens are in
-`hub/token.json` in the state directory (mode 0600 on Linux and macOS); the agent gets only the agent
-token, which the hub refuses for send, accept, decide and close.
+The Hub tab, its join form and the settings sit behind the same checks. The agent token is in
+`hub/token.json` in the state directory (mode 0600 on Linux and macOS); the person token is in the OS
+keychain where there is one (Linux Secret Service, macOS Keychain), else in that file too: on Windows
+for now (`cairn-desk hub status` says where). The agent gets only the agent token, which the hub
+refuses for send, accept, decide and close. An agent with an unrestricted shell as your user can still
+read your person token; keep the agents' permission prompts or sandbox on
+([hub.md](hub.md#security)).
