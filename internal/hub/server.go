@@ -136,7 +136,7 @@ type server struct {
 	nextID    int
 	events    []client.Event // the last keepEvents
 	lastEvent int64
-	logged    int // lines in events.jsonl
+	logged    int                      // lines in events.jsonl
 	subs      map[chan struct{}]string // event stream wake-ups → member
 
 	joinMu    sync.Mutex
