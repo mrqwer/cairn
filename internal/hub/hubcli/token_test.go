@@ -89,3 +89,61 @@ func TestJoinWithCA(t *testing.T) {
 		t.Fatalf("bad CA: %v", err)
 	}
 }
+
+// No desktop session (SSH, cron): the keychain is out of reach. The error names the fix, and
+// `hub token --store file` (run where the keychain is reachable) keeps the token in the file,
+// where a later desktop command leaves it; --store keychain moves it back.
+func TestHubTokenStore(t *testing.T) {
+	ks := &keychain.MapSecrets{}
+	restore := keychain.SetSecretsForTest(ks)
+	defer func() { restore() }()
+	tm := newTeam(t)
+	p := tm.join("quinn", "qa")
+	p.must("handoff", "ls")
+
+	// Over SSH: no keychain, and a new process (no cache).
+	keychain.SetSecretsForTest(nil)
+	forget(p.state)
+	_, err := p.run("", "handoff", "ls")
+	if err == nil || !strings.Contains(err.Error(), "cairn hub token --store file") || !strings.Contains(err.Error(), "DBUS_SESSION_BUS_ADDRESS") {
+		t.Fatalf("no keychain: %v", err)
+	}
+	if _, err := p.run("", "hub", "token", "--store", "file"); err == nil || !strings.Contains(err.Error(), "not reachable") {
+		t.Fatalf("token --store file without keychain: %v", err)
+	}
+
+	// Back on the desktop: move it to the file.
+	keychain.SetSecretsForTest(ks)
+	if out := p.must("hub", "token", "--store", "file"); !strings.Contains(out, TokenPath(p.state)) {
+		t.Fatalf("store file: %s", out)
+	}
+	if len(ks.M) != 0 {
+		t.Fatalf("keychain item left: %v", ks.M)
+	}
+	b, _ := os.ReadFile(TokenPath(p.state))
+	if fi, _ := os.Stat(TokenPath(p.state)); !strings.Contains(string(b), "person_token") || !strings.Contains(string(b), `"person_in": "file"`) || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("token file %v:\n%s", fi.Mode(), b)
+	}
+	forget(p.state)
+	p.must("handoff", "ls") // a desktop command does not move it back
+	if b2, _ := os.ReadFile(TokenPath(p.state)); string(b2) != string(b) || len(ks.M) != 0 {
+		t.Fatalf("moved back:\n%s", b2)
+	}
+	if out := p.must("hub", "status"); !strings.Contains(out, "hub token --store file") {
+		t.Fatalf("status:\n%s", out)
+	}
+	keychain.SetSecretsForTest(nil)
+	forget(p.state)
+	p.must("handoff", "ls") // over SSH now
+
+	keychain.SetSecretsForTest(ks)
+	p.must("hub", "token", "--store", "keychain")
+	if b, _ := os.ReadFile(TokenPath(p.state)); strings.Contains(string(b), "person_token") || !strings.Contains(string(b), `"person_in": "keychain"`) || len(ks.M) != 1 {
+		t.Fatalf("back to keychain:\n%s\n%v", b, ks.M)
+	}
+	forget(p.state)
+	p.must("handoff", "ls")
+	if _, err := p.run("", "hub", "token", "--store", "disk"); err == nil {
+		t.Fatal("bad --store accepted")
+	}
+}

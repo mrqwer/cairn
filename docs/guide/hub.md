@@ -302,9 +302,12 @@ cairn handoff contract ID [--rev N] [--save [DIR]]
 cairn handoff drafts [--json]  |  drafts show ID  |  send-draft ID  |  drop-draft ID
 cairn handoff work ID [-p PROJECT] [--tool claude|codex]   # a completed handoff you received
 cairn handoff skill [--install DIR [--force]]
+cairn hub token --store file|keychain     # where the person token is kept (see Security)
 ```
 
-`ID` can be written `12` or `#12`.
+Write `ID` as a plain number: `cairn handoff show 12`. The commands also take `#12`, but a shell
+reads an unquoted `#` as the start of a comment, so `show #12` reaches cairn as `show`; quote it
+(`'#12'`) if you paste one.
 
 ## Discussion rules
 
@@ -500,6 +503,14 @@ Hub screen with that prompt typed in; you read it and send it.
   KWallet; needs a desktop session), the macOS Keychain. An older `token.json` that still holds it is
   moved on the next person command. With no keychain (Windows for now, a server without a desktop
   session) the person token stays in `token.json`; `cairn hub status` says where it is.
+- **Over SSH or headless.** The Secret Service needs your desktop session's bus: over SSH, from cron or
+  from a tmux server started outside the desktop, the keychain is out of reach and person commands
+  fail with a message that names the fix. Either reach the desktop keychain (`export
+  DBUS_SESSION_BUS_ADDRESS=…` from the desktop session while it is unlocked), or keep the token in the
+  file: run `cairn hub token --store file` once in the desktop session (cairn-desk: `cairn-desk hub
+  token --store file`). The token then stays in `token.json` (0600), and a later desktop command does
+  not move it back; `cairn hub token --store keychain` does. In the file, any program running as you,
+  agents with a shell included, can read it.
 - **What the split does and does not do.** It stops mistakes, and agents that only use their tools:
   an agent's tools never see the person token, and a draft cannot carry a person's action. It does
   not stop an agent that has an unrestricted shell as your OS user: such an agent can read the same

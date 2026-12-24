@@ -99,7 +99,7 @@ func cacheKey(state string, t Token) string {
 }
 
 // PersonStore says where the person token is kept: the keychain's name, or the token file and
-// why (no keychain on this machine).
+// why (no keychain on this machine, or hub token --store file).
 func PersonStore(state string) string {
 	t, err := LoadToken(state)
 	if err == nil && t.PersonIn == "keychain" {
@@ -108,6 +108,9 @@ func PersonStore(state string) string {
 		}
 		return "the OS keychain"
 	}
+	if err == nil && t.PersonIn == "file" {
+		return TokenPath(state) + " (kept there by hub token --store file)"
+	}
 	_, why := keychain.OSSecrets()
 	if why == "" {
 		why = "it moves to the OS keychain at the next person command"
@@ -115,17 +118,28 @@ func PersonStore(state string) string {
 	return TokenPath(state) + " (" + why + ")"
 }
 
+// forget drops the cached person tokens of a state dir (after the token moved).
+func forget(state string) {
+	personCache.Range(func(k, _ any) bool {
+		if strings.HasPrefix(k.(string), state+"|") {
+			personCache.Delete(k)
+		}
+		return true
+	})
+}
+
 // personToken returns t's person token: from the keychain, or from the file (moving it to the
-// keychain when one is there: the first use after an older join).
-func personToken(state string, t Token) (string, error) {
+// keychain when one is there: the first use after an older join; not when hub token --store
+// file pinned it there).
+func personToken(prog, state string, t Token) (string, error) {
 	key := cacheKey(state, t)
 	if v, ok := personCache.Load(key); ok {
 		return v.(string), nil
 	}
-	ks, _ := keychain.OSSecrets()
+	ks, why := keychain.OSSecrets()
 	ctx := context.Background()
 	if t.PersonIn != "keychain" {
-		if ks != nil && t.Person != "" {
+		if ks != nil && t.Person != "" && t.PersonIn != "file" {
 			if err := ks.Set(ctx, keychainService, keychainAccount(state), "cairn hub person token ("+t.Member+")", t.Person); err == nil {
 				moved := t
 				moved.Person, moved.PersonIn = "", "keychain"
@@ -138,7 +152,9 @@ func personToken(state string, t Token) (string, error) {
 		return t.Person, nil
 	}
 	if ks == nil {
-		return "", fmt.Errorf("the person token is in the OS keychain, which is not reachable now; run hub join again to keep it in %s", TokenPath(state))
+		return "", fmt.Errorf("the person token is in the OS keychain, which is not reachable here (%s). "+
+			"Over SSH, reach your desktop's keychain (export DBUS_SESSION_BUS_ADDRESS from the desktop session, or run under dbus-run-session with the keyring unlocked), "+
+			"or keep the token in %s: run `%s hub token --store file` once in the desktop session", why, TokenPath(state), prog)
 	}
 	p, err := ks.Get(ctx, keychainService, keychainAccount(state))
 	if err != nil {
@@ -146,6 +162,65 @@ func personToken(state string, t Token) (string, error) {
 	}
 	personCache.Store(key, p)
 	return p, nil
+}
+
+// StorePerson moves the person token of the joined state dir to "file" (token.json, 0600:
+// for SSH and headless use; agents with a shell can read it) or "keychain"; it returns where
+// the token is now.
+func StorePerson(state, to string) (string, error) {
+	if to != "file" && to != "keychain" {
+		return "", fmt.Errorf("--store is file or keychain, not %q", to)
+	}
+	t, err := LoadToken(state)
+	if err != nil {
+		return "", err
+	}
+	ks, why := keychain.OSSecrets()
+	ctx := context.Background()
+	acct := keychainAccount(state)
+	defer forget(state)
+	if to == "file" {
+		if t.PersonIn == "keychain" {
+			if ks == nil {
+				return "", fmt.Errorf("the OS keychain is not reachable here (%s); run this in the desktop session", why)
+			}
+			p, err := ks.Get(ctx, keychainService, acct)
+			if err != nil {
+				return "", fmt.Errorf("reading the person token from %s: %w", ks.Name(), err)
+			}
+			t.Person = p
+		}
+		if t.Person == "" {
+			return "", fmt.Errorf("no person token in %s; run hub join again", TokenPath(state))
+		}
+		t.PersonIn = "file"
+		if err := writeToken(state, t); err != nil {
+			return "", err
+		}
+		if ks != nil {
+			if err := ks.Delete(ctx, keychainService, acct); err != nil && !errors.Is(err, keychain.ErrNotFound) {
+				return TokenPath(state), fmt.Errorf("token kept in %s, but the keychain item was not removed: %w", TokenPath(state), err)
+			}
+		}
+		return TokenPath(state), nil
+	}
+	if ks == nil {
+		return "", fmt.Errorf("no OS keychain here (%s)", why)
+	}
+	if t.PersonIn == "keychain" {
+		return ks.Name(), nil
+	}
+	if t.Person == "" {
+		return "", fmt.Errorf("no person token in %s; run hub join again", TokenPath(state))
+	}
+	if err := ks.Set(ctx, keychainService, acct, "cairn hub person token ("+t.Member+")", t.Person); err != nil {
+		return "", err
+	}
+	t.Person, t.PersonIn = "", "keychain"
+	if err := writeToken(state, t); err != nil {
+		return "", err
+	}
+	return ks.Name(), nil
 }
 
 // TokenPath is the token file under a state directory.
@@ -232,7 +307,7 @@ func (e Env) Client(agent bool) (*client.Client, Token, error) {
 	}
 	tok := t.Agent
 	if !agent {
-		if tok, err = personToken(state, t); err != nil {
+		if tok, err = personToken(e.prog(), state, t); err != nil {
 			return nil, t, err
 		}
 		t.Person = tok
