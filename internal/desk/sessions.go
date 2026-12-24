@@ -206,8 +206,8 @@ func (m *sessions) pump(s *session) {
 	if s.mcpFile != "" {
 		_ = os.Remove(s.mcpFile)
 	}
-	close(s.pumped)
 	m.pruneEnded()
+	close(s.pumped)
 }
 
 // maxEnded is how many ended conversations stay listed (their log readable,
