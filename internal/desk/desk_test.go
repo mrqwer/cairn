@@ -571,3 +571,35 @@ func TestMCPApproveArgumentShapes(t *testing.T) {
 		t.Errorf("large input must not be echoed: %.80s", out)
 	}
 }
+
+// TestShutdownWithBlockedChild: a child that stops reading stdin while a
+// large prompt is being sent must not hold up the desk's exit.
+func TestShutdownWithBlockedChild(t *testing.T) {
+	exe, _ := os.Executable()
+	s, err := New(Options{State: t.TempDir(), Claude: exe, Codex: exe, MCPCommand: []string{exe, "mcp"},
+		Log: io.Discard, ChildEnv: []string{"DESK_FAKE=deaf"}, Toast: func(string, string) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { _ = s.Serve(ctx); close(done) }()
+	ts := &tserver{Server: s, t: t, base: s.baseURL(), client: &http.Client{Timeout: 20 * time.Second}}
+	p := ts.addProject()
+	var si sessionInfo
+	ts.must(201, "POST", "/api/projects/"+p.ID+"/sessions", map[string]string{"tool": "claude"}, &si)
+	ss, _ := s.sess.get(si.Key)
+	go func() { _ = s.sess.send(context.Background(), ss, strings.Repeat("x", maxPrompt)) }()
+	time.Sleep(300 * time.Millisecond) // the write is blocked now
+	start := time.Now()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("desk shutdown hung behind a blocked child")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("shutdown took %v", d)
+	}
+}
