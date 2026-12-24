@@ -300,6 +300,8 @@ cairn handoff reject ID [--text WHY]       # the receiver
 cairn handoff cancel ID [--text WHY]       # the sender
 cairn handoff contract ID [--rev N] [--save [DIR]]
 cairn handoff drafts [--json]  |  drafts show ID  |  send-draft ID  |  drop-draft ID
+cairn handoff work ID [-p PROJECT] [--tool claude|codex]   # a completed handoff you received
+cairn handoff skill [--install DIR [--force]]
 ```
 
 `ID` can be written `12` or `#12`.
@@ -451,6 +453,40 @@ A handoff sent to a role needs a person to take it before agents post on it (Tak
 
 In `facts-auto` mode, replies on `fact` points go out by themselves. The hub never starts an agent: the
 receiver starts theirs ("review handoff #12").
+
+### In your agent
+
+Three MCP prompts come with the tools. In Claude Code they are slash commands (arguments in
+order, separated by spaces); other clients that support MCP prompts list them too:
+
+```
+/mcp__cairn__review-handoff 12          # first pass: facts with path:line, decisions with 2-3 options
+/mcp__cairn__draft-spec frontend spec SHOP-42   # this conversation → a handoff draft you send
+/mcp__cairn__verify-fix 14              # QA: PASS/FAIL per acceptance criterion and "yes, if"
+```
+
+cairn-desk sessions get the same commands from `cairn-desk mcp`. The rules agents follow are also
+an Agent Skill, `cairn-handoff`. cairn never installs it by itself:
+
+```
+cairn handoff skill                     # print SKILL.md
+cairn handoff skill --install .         # .claude/skills/cairn-handoff/SKILL.md and
+                                        # .agents/skills/cairn-handoff/SKILL.md in this project
+```
+
+A different SKILL.md already there is kept unless you add `--force`.
+
+When a handoff you received is completed, start the work in one step:
+
+```
+cairn handoff work 12 [-p api] [--tool codex]
+```
+
+It adds the task "SHOP-42 Rounded total" to the project's board (once) and prints the agent's first
+prompt: the final spec revision, the contract, the decisions, the "yes, if" conditions and the
+acceptance criteria, plus the `cairn agent new` command to paste it into. In cairn-desk, **Start
+work** on the completed handoff adds the task and opens a conversation in the project chosen on the
+Hub screen with that prompt typed in; you read it and send it.
 
 ## Security
 
