@@ -149,6 +149,7 @@ func fakeCodex(scenario string) int {
 			_ = json.Unmarshal(m["params"], &p)
 			thread = p.ThreadID
 			fakeRecord("thread", "resume "+thread)
+			fakeRecord("resume-params", string(m["params"]))
 			out(map[string]any{"id": id, "result": map[string]any{"thread": map[string]any{"id": thread}}})
 		case "turn/start":
 			var p struct {

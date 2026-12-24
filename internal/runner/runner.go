@@ -39,9 +39,12 @@ type Session interface {
 // Spec says what to start. Tool is "claude" or "codex"; Binary overrides the
 // executable (default: the tool name on PATH). MCPConfig is a claude-style
 // MCP config file ({"mcpServers":{...}}); codex gets its servers as -c flags.
+// ApprovalPolicy is codex's approvalPolicy for the thread ("on-request",
+// "untrusted", ...; empty: the user's codex config decides); claude ignores it.
 type Spec struct {
 	Tool, Dir, Resume, Model, Binary string
 	MCPConfig                        string
+	ApprovalPolicy                   string
 	Env                              []string
 }
 

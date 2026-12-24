@@ -354,3 +354,18 @@ func TestCodexMCPArgsRejectsBadName(t *testing.T) {
 		t.Error("server name with TOML syntax accepted")
 	}
 }
+
+func TestCodexApprovalPolicyPassed(t *testing.T) {
+	_, dir := startFake(t, "codex", "ok", func(sp *Spec) { sp.ApprovalPolicy = "on-request" })
+	if th := readFile(t, filepath.Join(dir, "thread")); !strings.Contains(th, `"approvalPolicy":"on-request"`) {
+		t.Errorf("thread/start params = %s", th)
+	}
+	_, dir = startFake(t, "codex", "ok", func(sp *Spec) { sp.Resume = "thr_old"; sp.ApprovalPolicy = "on-request" })
+	if p := readFile(t, filepath.Join(dir, "resume-params")); !strings.Contains(p, `"approvalPolicy":"on-request"`) {
+		t.Errorf("thread/resume params = %s", p)
+	}
+	_, dir = startFake(t, "codex", "ok", nil)
+	if th := readFile(t, filepath.Join(dir, "thread")); strings.Contains(th, "approvalPolicy") {
+		t.Errorf("no policy set, but thread/start params = %s", th)
+	}
+}
