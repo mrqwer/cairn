@@ -278,6 +278,9 @@ cairn hub join https://hub.work.example ABCDE-FGHIJ       # each member
 cairn handoff ls --inbox
 ```
 
+Once joined, cairn web has a Hub screen (inbox, decisions, drafts), and the claude and codex sessions
+cairn starts get the handoff tools (`cairn mcp`).
+
 **Limits.** Text only, never code. The hub cannot run anything on a member's machine. It does not talk
 to your tracker. Guide: [hub.md](hub.md).
 

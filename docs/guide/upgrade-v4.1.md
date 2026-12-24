@@ -9,9 +9,10 @@ without a hub works as v4.0 did. Upgrade the same way you installed.
   deciding. `cairn hub` and `cairn handoff`. Guide: [hub.md](hub.md).
 - **cairn-desk**: claude and codex in a local web page on Windows, macOS and Linux, without tmux. A
   separate binary. Guide: [desk.md](desk.md).
-- **Agent tools for handoffs** (MCP), added to claude and codex sessions only after you join a hub
-  <!-- verify -->.
-- A new setting, `hub.url`, written by `cairn hub join`.
+- **Agent tools for handoffs** (MCP), added to the claude and codex sessions cairn starts, only after
+  you join a hub. Your own tool configs are not changed.
+- A **Hub** screen in cairn web, and handoffs waiting on you in Needs you.
+- New settings: `hub.url` (written by `cairn hub join`), `hub.digest`, `hub.quiet` and `hub.mode`.
 
 ## A new file: history.jsonl.lock
 
