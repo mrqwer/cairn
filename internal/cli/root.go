@@ -105,8 +105,8 @@ func NewRootCmd() *cobra.Command {
 	todo.GroupID = "nouns"
 	root.AddCommand(annotate(todo, annOrder, "2"))
 	// Current, listed by cairn system --help.
-	for _, c := range []*cobra.Command{renamed(newAgentsNewCmd(), "new"), newLsCmd(), newFindCmd(), newSyncCmd(), newHistoryCmd(),
-		newProjectCmd(), newTaskCmd(), newNoteCmd(), newConfigCmd(), newSettingsCmd()} {
+	for _, c := range append([]*cobra.Command{renamed(newAgentsNewCmd(), "new"), newLsCmd(), newFindCmd(), newSyncCmd(), newHistoryCmd(),
+		newProjectCmd(), newTaskCmd(), newNoteCmd(), newConfigCmd(), newSettingsCmd()}, newHubCmds()...) {
 		c.Hidden = true
 		root.AddCommand(c)
 	}

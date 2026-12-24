@@ -62,6 +62,7 @@ var docs = map[string]string{
 	"ui.web.port":                  "loopback port of cairn web (0 = any free port)",
 	"ui.web.theme":                 "dark, or auto (light when the browser prefers it)",
 	"ui.web.origin":                "https origin that fronts cairn web (tailscale serve), e.g. https://laptop.tail1234.ts.net; empty: loopback only",
+	"hub.url":                      "team hub joined with cairn hub join (https URL); empty: none",
 	"tmux.socket":                  "tmux server outside tmux: cairn (its own), default (yours), or empty (cairn decides)",
 	"sync.tmux_hooks":              "cairn sync sets tmux hooks (index 77) so hand changes show at once",
 	"sync.adopt_tmux_renames":      "write a hand rename of a managed session or window into its project (off: drift)",

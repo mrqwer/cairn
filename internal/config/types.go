@@ -18,6 +18,7 @@ type Config struct {
 	UI      UI     `toml:"ui"`
 	Sync    Sync   `toml:"sync"`
 	Notify  Push   `toml:"notify"`
+	Hub     Hub    `toml:"hub"`
 	// Removed lists the keys of modules removed in v4 that a config file
 	// still sets: they are ignored, and cairn doctor names them.
 	Removed []string `toml:"-"`
@@ -43,6 +44,12 @@ type Sync struct {
 	// AdoptTmuxRenames writes a hand rename of a managed session or window
 	// into the project config at once; off, it shows as drift.
 	AdoptTmuxRenames bool `toml:"adopt_tmux_renames"`
+}
+
+// Hub is the team hub this home joined (cairn hub join sets it).
+type Hub struct {
+	// URL is the hub's https URL; empty: no hub (cairn behaves as without one).
+	URL string `toml:"url"`
 }
 
 // UI configures the terminal UI and the web dashboard.

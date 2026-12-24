@@ -47,6 +47,8 @@ func (c *Config) Value(key string) (string, bool) {
 		return c.Tmux.Socket, true
 	case "notify.url":
 		return c.Notify.URL, true
+	case "hub.url":
+		return c.Hub.URL, true
 	case "notify.context":
 		return strconv.FormatBool(c.Notify.Context), true
 	case "ui.web.port":

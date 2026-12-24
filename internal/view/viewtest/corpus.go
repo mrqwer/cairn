@@ -50,8 +50,10 @@ const ArgSecret = "hunter2pass9"
 func Leaks() []string { return []string{secretParts[2] + secretParts[3], ArgSecret} }
 
 // jsonTextKeys are the members whose strings may hold \n and \t: diffs,
-// file contents, prompts and bodies.
-var jsonTextKeys = map[string]bool{"diff": true, "content": true, "body": true, "text": true, "prompt": true}
+// file contents, prompts and bodies (and a hub handoff's spec, contract, resolutions,
+// evidence notes and "yes, if" conditions).
+var jsonTextKeys = map[string]bool{"diff": true, "content": true, "body": true, "text": true, "prompt": true,
+	"spec": true, "contract": true, "resolution": true, "note": true, "conditions": true}
 
 // UnsafeRune is a rune no surface may show: a C0 or C1 control, DEL or a
 // bidi control.
