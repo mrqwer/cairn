@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -396,18 +397,59 @@ func (s Store) keepDamagedLines(b []byte) error {
 	return kf.Close()
 }
 
-// lock opens the history file (creating it 0600), takes the exclusive flock
-// and returns the next event id; the returned func releases it. A file
-// another process replaced meanwhile (a repair) is opened again, and
-// unreadable lines are moved aside before the caller writes. If moving them
-// fails the caller still writes (the record is never lost) and the next
-// write tries again; cairn doctor's History row names the lines left.
+// lock takes the exclusive flock on the lock file next to the history
+// (<Path>.lock), opens the history file (creating it 0600) and returns the
+// next event id; the returned func releases both. Unreadable lines are moved
+// aside before the caller writes. If moving them fails the caller still
+// writes (the record is never lost) and the next write tries again; cairn
+// doctor's History row names the lines left.
+//
+// The separate lock file lets a repair replace the history file while the
+// lock is held, which Windows refuses for a file that is open. On Unix the
+// history file itself is flocked too, as cairn before v4.1 did, so an older
+// cairn still running excludes this one and the reverse.
 func (s Store) lock() (*os.File, func(), string, error) {
 	if err := s.Root.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
 		return nil, nil, "", err
 	}
+	lf, err := fsx.OpenNoFollow(s.Root.Path(s.Path+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if err := fsx.Flock(lf, fsx.LockEx); err != nil {
+		_ = lf.Close()
+		return nil, nil, "", fmt.Errorf("lock history: %w", err)
+	}
+	release := func() { _ = fsx.Flock(lf, fsx.LockUn); _ = lf.Close() }
+	f, unlock, next, err := s.lockData()
+	if err != nil {
+		release()
+		return nil, nil, "", err
+	}
+	return f, func() { unlock(); release() }, next, nil
+}
+
+// lockData opens the history file for appending under the lock file's
+// flock and repairs it first (see lock).
+func (s Store) lockData() (*os.File, func(), string, error) {
+	open := func() (*os.File, error) {
+		return os.OpenFile(s.Root.Path(s.Path), os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
+	}
+	if runtime.GOOS == "windows" {
+		// No older cairn ever locked the history file here: repair with
+		// the file closed, then open it.
+		next, _, _, err := s.prepareLocked()
+		if err != nil {
+			return nil, nil, "", err
+		}
+		f, err := open()
+		if err != nil {
+			return nil, nil, "", err
+		}
+		return f, func() { _ = f.Close() }, next, nil
+	}
 	for range 10 {
-		f, err := os.OpenFile(s.Root.Path(s.Path), os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
+		f, err := open()
 		if err != nil {
 			return nil, nil, "", err
 		}
