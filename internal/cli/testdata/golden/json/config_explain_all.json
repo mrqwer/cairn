@@ -42,6 +42,13 @@
     "changed": false
   },
   {
+    "key": "hub.url",
+    "value": "",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
     "key": "notify.context",
     "value": "false",
     "layer": "defaults",

@@ -26,6 +26,10 @@ url = ""
 # One notification when a conversation's context use crosses 90 %.
 context = false
 
+[hub]
+# The team hub joined with cairn hub join; empty: none.
+url = ""
+
 [ui.web]
 port = 0
 theme = "dark"

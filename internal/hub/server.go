@@ -171,3 +171,16 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/events", s.authed(s.handleEvents))
 	return mux
 }
+
+// NewHandler is the hub's HTTP API on the data dir without a listener (tests, embedding).
+// close ends its event streams.
+func NewHandler(data string, logw io.Writer) (h http.Handler, close func(), err error) {
+	if logw == nil {
+		logw = io.Discard
+	}
+	s, err := newServer(data, time.Now, log.New(logw, "hub: ", log.LstdFlags))
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.handler(), s.close, nil
+}

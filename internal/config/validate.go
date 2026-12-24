@@ -51,6 +51,11 @@ func (c *Config) Validate() []FieldError {
 			errs = append(errs, FieldError{"notify.url", "must be https:// (plain http:// only to localhost)"})
 		}
 	}
+	if u := c.Hub.URL; u != "" {
+		if pu, err := url.Parse(u); err != nil || (pu.Scheme != "https" && pu.Scheme != "http") || pu.Host == "" || pu.RawQuery != "" || pu.User != nil {
+			errs = append(errs, FieldError{"hub.url", fmt.Sprintf("%q must be an http(s) URL such as https://hub.example.com:8740", u)})
+		}
+	}
 	if t := c.UI.Web.Theme; t != "" && t != "dark" && t != "auto" {
 		errs = append(errs, FieldError{"ui.web.theme", fmt.Sprintf("%q must be dark or auto", t)})
 	}
