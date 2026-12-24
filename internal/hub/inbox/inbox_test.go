@@ -8,7 +8,10 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -369,5 +372,108 @@ func TestStaticAssets(t *testing.T) {
 	}
 	if !bytes.HasPrefix(bytes.TrimSpace(css), []byte("/*")) || !bytes.Contains(css, []byte(".ci{")) {
 		t.Error("inbox.css not scoped under .ci")
+	}
+}
+
+// run starts x.Run and returns its stop.
+func run(t *testing.T, x *Inbox) func() {
+	t.Helper()
+	rctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		if err := x.Run(rctx); err != context.Canceled {
+			t.Errorf("Run: %v", err)
+		}
+		close(done)
+	}()
+	waitFor(t, "connected", func() bool { x.mu.Lock(); defer x.mu.Unlock(); return x.connected })
+	return func() { cancel(); <-done }
+}
+
+func TestRestartCatchesUpOnce(t *testing.T) {
+	h := hubtest.New(t)
+	qa := h.Join("qa1", "qa")
+	be := h.Join("be1", "backend")
+	stateFile := filepath.Join(t.TempDir(), "sub", "inbox.json")
+	ck := &clock{now: time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)}
+	ts := &toasts{}
+	opts := Options{Env: be.Env, Toast: ts.add, Now: ck.Now, StateFile: stateFile}
+	create := func(title string, due *time.Time) {
+		t.Helper()
+		if _, err := qa.Person.Create(ctx, client.NewHandoff{To: "be1", Title: title, Kind: handoff.KindBug, Spec: hubtest.Spec, Due: due}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// First run: one live event, stored.
+	x1 := New(opts)
+	stop := run(t, x1)
+	create("first", nil)
+	waitFor(t, "first event", func() bool { n, _ := x1.Unread(); return n == 1 })
+	stop()
+	if fi, err := os.Stat(stateFile); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+		t.Fatalf("state file: %v %v", fi, err)
+	}
+
+	// While down: two events, one of them urgent.
+	soon := ck.Now().Add(time.Hour)
+	create("second", &soon)
+	create("third", nil)
+
+	x2 := New(opts)
+	stop = run(t, x2)
+	waitFor(t, "catch-up toast", func() bool { return len(ts.list()) == 1 })
+	got := ts.list()[0]
+	if !strings.Contains(got, "2 update(s) while you were away") || !strings.Contains(got, "second") || !strings.Contains(got, "third") || strings.Contains(got, "first") {
+		t.Fatalf("catch-up toast %q", got)
+	}
+	if n, u := x2.Unread(); n != 2 || u != 1 {
+		t.Fatalf("unread %d urgent %d", n, u)
+	}
+	// Live events after the catch-up are normal again.
+	due := ck.Now().Add(2 * time.Hour)
+	create("live", &due)
+	waitFor(t, "live toast", func() bool { return len(ts.list()) == 2 })
+	if got := ts.list()[1]; !strings.Contains(got, "due soon") || !strings.Contains(got, "live") {
+		t.Fatalf("live toast %q", got)
+	}
+	stop()
+
+	// Third run: nothing missed, nothing toasted again.
+	x3 := New(opts)
+	stop = run(t, x3)
+	time.Sleep(3 * CatchUpQuiet)
+	stop()
+	if n, _ := x3.Unread(); n != 0 || len(ts.list()) != 2 {
+		t.Fatalf("caught up twice: unread %d toasts %v", n, ts.list())
+	}
+}
+
+func TestCatchUpRespectsQuietHours(t *testing.T) {
+	h := hubtest.New(t)
+	qa := h.Join("qa1", "qa")
+	be := h.Join("be1", "backend")
+	stateFile := filepath.Join(t.TempDir(), "inbox.json")
+	ck := &clock{now: time.Date(2026, 12, 24, 22, 0, 0, 0, time.UTC)}
+	ts := &toasts{}
+	opts := Options{Env: be.Env, Toast: ts.add, Now: ck.Now, StateFile: stateFile}
+	x1 := New(opts)
+	stop := run(t, x1)
+	_, _ = qa.Person.Create(ctx, client.NewHandoff{To: "be1", Title: "a", Kind: handoff.KindBug, Spec: hubtest.Spec})
+	waitFor(t, "event", func() bool { n, _ := x1.Unread(); return n == 1 })
+	stop()
+	_, _ = qa.Person.Create(ctx, client.NewHandoff{To: "be1", Title: "missed at night", Kind: handoff.KindBug, Spec: hubtest.Spec})
+
+	x2 := New(opts)
+	stop = run(t, x2)
+	defer stop()
+	waitFor(t, "missed counted", func() bool { n, _ := x2.Unread(); return n == 1 })
+	time.Sleep(3 * CatchUpQuiet)
+	if len(ts.list()) != 0 {
+		t.Fatalf("toast in quiet hours: %v", ts.list())
+	}
+	x2.tick(time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC))
+	if got := ts.list(); len(got) != 1 || !strings.Contains(got[0], "while you were away") || !strings.Contains(got[0], "missed at night") {
+		t.Fatalf("after quiet: %v", got)
 	}
 }

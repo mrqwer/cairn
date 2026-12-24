@@ -20,6 +20,8 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +56,10 @@ type Options struct {
 	// Notify returns the person's settings (hub.digest, hub.quiet), read on every decision so a
 	// settings change applies at once; nil = notifypolicy.Default().
 	Notify func() notifypolicy.Config
+	// StateFile keeps the last event id and digest time (JSON, 0600) so events missed while
+	// the app was down are caught up on start, as one "while you were away" toast.
+	// "" = memory only: a fresh start follows events from now.
+	StateFile string
 }
 
 // Inbox is the HTTP handler and the event follower.
@@ -69,7 +75,61 @@ type Inbox struct {
 	urgent     int
 	pending    []client.Event // for the next digest
 	held       []client.Event // urgent, but it was quiet hours
+	away       []client.Event // missed while disconnected: one combined toast
 	nextDigest time.Time
+	lastDigest time.Time
+}
+
+// saved is the StateFile content.
+type saved struct {
+	LastID     string    `json:"last_id,omitempty"`
+	LastDigest time.Time `json:"last_digest,omitempty"`
+}
+
+// CatchUpQuiet is how long after the last replayed event the "while you were away" toast waits.
+var CatchUpQuiet = 500 * time.Millisecond
+
+func (x *Inbox) load() {
+	if x.o.StateFile == "" {
+		return
+	}
+	b, err := os.ReadFile(x.o.StateFile)
+	if err != nil {
+		return
+	}
+	var sv saved
+	if json.Unmarshal(b, &sv) == nil {
+		x.lastID, x.lastDigest = sv.LastID, sv.LastDigest
+	}
+}
+
+// save writes the StateFile atomically. Holds x.mu. Failures only cost a catch-up.
+func (x *Inbox) save() {
+	if x.o.StateFile == "" {
+		return
+	}
+	b, _ := json.Marshal(saved{LastID: x.lastID, LastDigest: x.lastDigest})
+	dir := filepath.Dir(x.o.StateFile)
+	if os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, ".inbox-state.tmp*")
+	if err != nil {
+		return
+	}
+	_, err = tmp.Write(b)
+	if err == nil {
+		err = tmp.Chmod(0o600)
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), x.o.StateFile)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
 }
 
 // New returns the inbox. Serve it with ServeHTTP (mounted, see the package doc) and run Run
@@ -82,6 +142,7 @@ func New(o Options) *Inbox {
 		o.Notify = notifypolicy.Default
 	}
 	x := &Inbox{o: o, mux: http.NewServeMux()}
+	x.load()
 	x.mux.HandleFunc("GET /status", x.handleStatus)
 	x.mux.HandleFunc("POST /seen", x.handleSeen)
 	x.mux.HandleFunc("GET /me", x.person(func(w http.ResponseWriter, r *http.Request, c *client.Client) {
@@ -334,13 +395,35 @@ func (x *Inbox) follow(ctx context.Context) (got bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	// Events older than this connection were missed while the app was down or disconnected
+	// (the hub replays them after the last id). Compared with the hub's event time; clock skew
+	// between the hub and this machine only shifts which events count as missed.
+	connectedAt := time.Now()
 	x.mu.Lock()
 	x.connected, x.lastErr = true, ""
 	x.mu.Unlock()
-	for ev := range ch {
-		got = true
-		x.handle(ctx, c, tok.Member, ev)
+	var flush <-chan time.Time
+loop:
+	for {
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				break loop
+			}
+			got = true
+			missed := ev.At.Before(connectedAt)
+			x.handle(ctx, c, tok.Member, ev, missed)
+			if missed {
+				flush = time.After(CatchUpQuiet)
+			} else {
+				x.flushAway(x.o.Now())
+			}
+		case <-flush:
+			flush = nil
+			x.flushAway(x.o.Now())
+		}
 	}
+	x.flushAway(x.o.Now())
 	if ctx.Err() != nil {
 		return got, ctx.Err()
 	}
@@ -348,7 +431,8 @@ func (x *Inbox) follow(ctx context.Context) (got bool, err error) {
 }
 
 // handle counts one event and notifies by the policy.
-func (x *Inbox) handle(ctx context.Context, c *client.Client, me string, ev client.Event) {
+// A missed event only counts and joins the combined "while you were away" toast.
+func (x *Inbox) handle(ctx context.Context, c *client.Client, me string, ev client.Event, missed bool) {
 	gctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	v, err := c.Get(gctx, ev.Handoff)
 	cancel()
@@ -367,6 +451,7 @@ func (x *Inbox) handle(ctx context.Context, c *client.Client, me string, ev clie
 	}
 	x.mu.Lock()
 	x.lastID = fmt.Sprint(ev.ID)
+	x.save()
 	if imm || dig {
 		x.unread++
 	}
@@ -374,6 +459,11 @@ func (x *Inbox) handle(ctx context.Context, c *client.Client, me string, ev clie
 		x.urgent++
 	}
 	switch {
+	case missed:
+		if imm || dig {
+			x.away = append(x.away, ev)
+		}
+		imm = false
 	case imm:
 	case urgent:
 		x.held = append(x.held, ev)
@@ -383,6 +473,21 @@ func (x *Inbox) handle(ctx context.Context, c *client.Client, me string, ev clie
 	x.mu.Unlock()
 	if imm {
 		x.toast(headline(ev), line(ev))
+	}
+}
+
+// flushAway shows the one combined toast for missed events, unless it is quiet hours (then a
+// later tick shows it).
+func (x *Inbox) flushAway(now time.Time) {
+	if notifypolicy.InQuiet(now, x.o.Notify()) {
+		return
+	}
+	x.mu.Lock()
+	away := x.away
+	x.away = nil
+	x.mu.Unlock()
+	if len(away) > 0 {
+		x.toast(fmt.Sprintf("cairn hub: %d update(s) while you were away", len(away)), lines(away))
 	}
 }
 
@@ -396,14 +501,21 @@ func (x *Inbox) tick(now time.Time) {
 		held, x.held = x.held, nil
 	}
 	if x.nextDigest.IsZero() {
-		x.nextDigest = notifypolicy.NextDigest(now, cfg)
+		from := now
+		if !x.lastDigest.IsZero() && x.lastDigest.Before(now) {
+			from = x.lastDigest // a digest time passed while the app was down: due now
+		}
+		x.nextDigest = notifypolicy.NextDigest(from, cfg)
 	} else if !now.Before(x.nextDigest) {
 		if !quiet {
 			digest, x.pending = x.pending, nil
 		}
 		x.nextDigest = notifypolicy.NextDigest(now, cfg)
+		x.lastDigest = now
+		x.save()
 	}
 	x.mu.Unlock()
+	x.flushAway(now)
 	if len(held) > 0 {
 		x.toast(fmt.Sprintf("cairn hub: %d waiting for you", len(held)), lines(held))
 	}
