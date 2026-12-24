@@ -12,14 +12,21 @@ use `cairn`.
 You need claude and/or codex installed and logged in. cairn-desk runs the `claude` and `codex` it
 finds on your `PATH`.
 
-Download the `cairn-desk` archive for your system (amd64 or arm64; a zip on Windows) from the
-[releases page](https://github.com/mrqwer/cairn/releases) <!-- verify -->, or build it with Go:
+Download the archive for your system from the
+[releases page](https://github.com/mrqwer/cairn/releases): `cairn-desk_windows_amd64.zip`
+(or `_arm64`), `cairn-desk_darwin_arm64.tar.gz` (or `_amd64`), `cairn-desk_linux_amd64.tar.gz` (or
+`_arm64`). Each holds the binary, this guide and the [hub guide](hub.md). Check it against the
+release's `checksums.txt` (`sha256sum -c checksums.txt --ignore-missing`; on Windows
+`certutil -hashfile cairn-desk_windows_amd64.zip SHA256`). Homebrew, the AUR package and
+`install.sh` install `cairn` only. Or build it with Go:
 
 ```
 go install github.com/mrqwer/cairn/v4/cmd/cairn-desk@latest
 ```
 
-It is one static binary. Put it anywhere on your `PATH`.
+It is one static binary. Put it anywhere on your `PATH`. The release binaries are not signed by
+Apple or Microsoft: on macOS clear the download quarantine once (`xattr -d com.apple.quarantine
+cairn-desk`); on Windows SmartScreen may ask you to confirm the first run.
 
 ## First run
 
