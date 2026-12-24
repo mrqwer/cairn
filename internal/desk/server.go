@@ -2,7 +2,6 @@ package desk
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -54,7 +53,7 @@ type Server struct {
 	ln     net.Listener
 	port   int
 	token  string // the browser's secret (cookie)
-	csrf   string // header every write carries
+	csrf   string // header every write carries (random per run, server-side)
 	secret string // the MCP approve channel's bearer
 	hosts  map[string]bool
 
@@ -119,7 +118,8 @@ func New(o Options) (*Server, error) {
 	s := &Server{o: o, ln: ln, port: port, token: randHex(32), secret: randHex(32), store: st,
 		logger: log.New(o.Log, "", log.LstdFlags), codes: map[string]time.Time{},
 		hosts: map[string]bool{"127.0.0.1:" + strconv.Itoa(port): true, "localhost:" + strconv.Itoa(port): true}}
-	s.csrf = csrfOf(s.token)
+	// Random on its own: knowing the cookie must not give the CSRF value.
+	s.csrf = randHex(32)
 	s.board, s.boardErr = newBoard(o.State)
 	s.sess = &sessions{srv: s, m: map[string]*session{}}
 	s.hist = &history{home: o.Home}
@@ -135,12 +135,6 @@ func New(o Options) (*Server, error) {
 			}
 		}})
 	return s, nil
-}
-
-func csrfOf(token string) string {
-	m := hmac.New(sha256.New, []byte(token))
-	m.Write([]byte("csrf"))
-	return hex.EncodeToString(m.Sum(nil))
 }
 
 func (s *Server) now() time.Time          { return s.o.Now() }

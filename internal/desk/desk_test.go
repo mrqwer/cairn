@@ -4,6 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -11,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -192,7 +196,8 @@ func TestSecurityAuth(t *testing.T) {
 		t.Fatalf("token login: %d %q", r.StatusCode, r.Header.Get("Location"))
 	}
 	ck := r.Cookies()
-	if len(ck) != 1 || ck[0].Value != ts.token || !ck[0].HttpOnly || ck[0].SameSite != http.SameSiteStrictMode {
+	if len(ck) != 1 || ck[0].Value != ts.token || !ck[0].HttpOnly || ck[0].SameSite != http.SameSiteStrictMode ||
+		ck[0].Name != "cairn_desk_"+strconv.Itoa(ts.Port()) || ck[0].Path != "/" {
 		t.Errorf("cookie = %+v", ck)
 	}
 	u, _ := url.Parse(ts.LaunchURL())
@@ -237,7 +242,7 @@ func TestSecurityWrites(t *testing.T) {
 		"foreign origin":    func(r *http.Request) { r.Header.Set("Origin", "http://evil.example") },
 		"two origins":       func(r *http.Request) { r.Header.Add("Origin", ts.base) },
 		"no csrf":           func(r *http.Request) { r.Header.Del("X-Cairn-Csrf") },
-		"wrong csrf":        func(r *http.Request) { r.Header.Set("X-Cairn-Csrf", csrfOf("other")) },
+		"wrong csrf":        func(r *http.Request) { r.Header.Set("X-Cairn-Csrf", randHex(32)) },
 		"token as csrf":     func(r *http.Request) { r.Header.Set("X-Cairn-Csrf", ts.token) },
 		"cross-site fetch":  func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") },
 		"form content type": func(r *http.Request) { r.Header.Set("Content-Type", "application/x-www-form-urlencoded") },
@@ -659,5 +664,33 @@ func TestSessionLimits(t *testing.T) {
 	}
 	if got := len(ts.sess.list("")); got != 2 {
 		t.Errorf("sessions kept after 5 ended = %d, want 2", got)
+	}
+}
+
+// TestCSRFTokenIsIndependent: the CSRF value is its own random per-run
+// secret, not something computable from the cookie token.
+func TestCSRFTokenIsIndependent(t *testing.T) {
+	ts := newServer(t)
+	m := hmac.New(sha256.New, []byte(ts.token))
+	m.Write([]byte("csrf"))
+	derived := hex.EncodeToString(m.Sum(nil))
+	if ts.csrf == derived || len(ts.csrf) != 64 || ts.csrf == ts.token {
+		t.Fatalf("csrf %q is derived from the token", ts.csrf)
+	}
+	if other := newServer(t); other.csrf == ts.csrf {
+		t.Fatal("csrf repeats across runs")
+	}
+	req, _ := http.NewRequest("POST", ts.base+"/api/projects", strings.NewReader(`{"path":"/"}`))
+	req.AddCookie(ts.cookie())
+	req.Header.Set("Origin", ts.base)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Cairn-Csrf", derived)
+	resp, err := ts.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("write with HMAC(token) as CSRF = %d, want 403", resp.StatusCode)
 	}
 }
