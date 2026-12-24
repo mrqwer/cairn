@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"golang.org/x/sys/unix"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
 )
 
 // Journal records a task creation in progress as <Dir>/<id>.toml, flocked
@@ -44,7 +44,7 @@ func (j Journal) Begin(t Task) (end func(), err error) {
 		_ = os.Remove(tmp)
 		return nil, err
 	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	if err := fsx.Flock(f, fsx.LockEx|fsx.LockNB); err != nil {
 		return fail(err)
 	}
 	if _, err := f.Write(data); err != nil {
@@ -64,7 +64,7 @@ func (j Journal) Begin(t Task) (end func(), err error) {
 		}
 		done = true
 		_ = os.Remove(path)
-		_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+		_ = fsx.Flock(f, fsx.LockUn)
 		_ = f.Close()
 	}, nil
 }
@@ -87,12 +87,12 @@ func (j Journal) Pending() ([]Task, error) {
 		if err != nil {
 			return out, err
 		}
-		if err := unix.Flock(int(f.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
+		if err := fsx.Flock(f, fsx.LockSh|fsx.LockNB); err != nil {
 			_ = f.Close()
 			continue // its process is still at work
 		}
 		data, rerr := os.ReadFile(m)
-		_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+		_ = fsx.Flock(f, fsx.LockUn)
 		_ = f.Close()
 		if rerr != nil {
 			continue
@@ -137,13 +137,13 @@ func (j Journal) Recover(committed func(Task) bool, compensate func(Task) []stri
 		if err != nil {
 			return out, err
 		}
-		if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		if err := fsx.Flock(f, fsx.LockEx|fsx.LockNB); err != nil {
 			_ = f.Close()
 			continue // its process is still at work
 		}
 		// Another Recover may have handled it between Glob and the lock.
 		if _, err := os.Stat(m); err != nil {
-			_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+			_ = fsx.Flock(f, fsx.LockUn)
 			_ = f.Close()
 			continue
 		}
@@ -151,7 +151,7 @@ func (j Journal) Recover(committed func(Task) bool, compensate func(Task) []stri
 		if !keep {
 			_ = os.Remove(m)
 		}
-		_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+		_ = fsx.Flock(f, fsx.LockUn)
 		_ = f.Close()
 		out = append(out, r)
 	}

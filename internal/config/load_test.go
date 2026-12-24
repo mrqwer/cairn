@@ -122,7 +122,7 @@ func TestUnknownKeyIsError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	for _, want := range []string{"/home/u/.config/cairn/cairn.toml", "ui.web.themee"} {
+	for _, want := range []string{filepath.FromSlash("/home/u/.config/cairn/cairn.toml"), "ui.web.themee"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q lacks %q", err, want)
 		}

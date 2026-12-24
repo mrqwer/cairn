@@ -12,10 +12,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/v4/internal/agents"
 	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
@@ -298,8 +297,8 @@ func writeSkipCache(path string, m map[string]string) error {
 // readHead parses the head of the transcript at path (a regular file, not
 // a symlink) with p.
 func readHead(p Parser, path string) (Transcript, os.FileInfo, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-	if errors.Is(err, unix.ELOOP) {
+	f, err := fsx.OpenNoFollow(path, os.O_RDONLY|fsx.ONonblock, 0)
+	if errors.Is(err, syscall.ELOOP) {
 		return Transcript{}, nil, errors.New("not a regular file (symlink)")
 	}
 	if err != nil {

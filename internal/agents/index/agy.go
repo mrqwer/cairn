@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
 )
 
 const agyHistory1 = "agy-history@1"
@@ -299,7 +299,7 @@ const agyMaxSide = 64 << 20
 
 // openRegular opens path read-only if it is a regular file (not a link).
 func openRegular(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	f, err := fsx.OpenNoFollow(path, os.O_RDONLY|fsx.ONonblock, 0)
 	if err != nil {
 		return nil, err
 	}

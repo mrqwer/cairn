@@ -18,8 +18,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
 	"github.com/mrqwer/cairn/v4/internal/agents/conv"
 	"github.com/mrqwer/cairn/v4/internal/execx"
@@ -333,7 +331,7 @@ func expandHome(p, home string) string {
 // (never blocking on a FIFO) is empty (never nil).
 func readStateFile(p string) map[string]string {
 	m := map[string]string{}
-	f, err := os.OpenFile(p, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	f, err := fsx.OpenNoFollow(p, os.O_RDONLY|fsx.ONonblock, 0)
 	if err != nil {
 		return m
 	}
@@ -415,7 +413,7 @@ func idFromPath(a adapter.Adapter, p string) string {
 			break
 		}
 	}
-	pParts := strings.Split(p, "/")
+	pParts := strings.Split(filepath.ToSlash(p), "/")
 	if k < 0 || k >= len(pParts) {
 		return ""
 	}

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -87,7 +88,7 @@ func TestAppendList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("mode = %v", st.Mode().Perm())
 	}
 	raw := read(t, root, s.Path)
@@ -332,7 +333,7 @@ func TestExistingHistoryModeNotChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, _ := os.Stat(root.Path(s.Path))
-	if st.Mode().Perm() != 0o640 {
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o640 {
 		t.Fatalf("mode changed: %v", st.Mode().Perm())
 	}
 }
@@ -1448,7 +1449,7 @@ func TestUndoWritesPrivateRootsOwnerOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := os.Stat(root.Path(p))
-	if err != nil || st.Mode().Perm() != 0o600 || read(t, root, p) != "old\n" {
+	if err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 || read(t, root, p) != "old\n" {
 		t.Fatalf("after undo: %v %v", st.Mode().Perm(), err)
 	}
 }

@@ -16,8 +16,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/mrqwer/cairn/v4/internal/fsx"
 )
 
@@ -84,12 +82,12 @@ func bump(runtime string, cs []Change) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	lf, err := os.OpenFile(filepath.Join(dir, lockFile), os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	lf, err := fsx.OpenNoFollow(filepath.Join(dir, lockFile), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return 0, err
 	}
 	defer lf.Close() //nolint:errcheck // the lock only
-	if err := unix.Flock(int(lf.Fd()), unix.LOCK_EX); err != nil {
+	if err := fsx.Flock(lf, fsx.LockEx); err != nil {
 		return 0, fmt.Errorf("bus: lock: %w", err)
 	}
 	lines, err := ringLines(dir)
@@ -171,7 +169,7 @@ func busDir(runtime string) (string, error) {
 	if !st.IsDir() {
 		return "", fmt.Errorf("bus: %s is not a directory", dir)
 	}
-	if sys, ok := st.Sys().(*unix.Stat_t); ok && int(sys.Uid) != os.Geteuid() {
+	if fsx.OwnedByOther(st) {
 		return "", fmt.Errorf("bus: %s belongs to another user", dir)
 	}
 	return dir, nil
