@@ -25,7 +25,9 @@ import (
 
 var (
 	binPath string
-	sockDir string
+	// deskPath is cmd/cairn-desk, built next to cairn (team_e2e_test.go).
+	deskPath string
+	sockDir  string
 	// fakeBin is first on the PATH of every cairn run here: its systemctl
 	// fails, so cairn up never reads the real user manager.
 	fakeBin string
@@ -65,6 +67,11 @@ func run(m *testing.M) int {
 	build := exec.Command("go", "build", "-o", binPath, "github.com/mrqwer/cairn/v4/cmd/cairn")
 	if out, err := build.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "build: %v\n%s", err, out)
+		return 1
+	}
+	deskPath = filepath.Join(dir, "cairn-desk")
+	if out, err := exec.Command("go", "build", "-o", deskPath, "github.com/mrqwer/cairn/v4/cmd/cairn-desk").CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "build cairn-desk: %v\n%s", err, out)
 		return 1
 	}
 	defer func() {
