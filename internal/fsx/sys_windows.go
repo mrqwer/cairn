@@ -5,6 +5,7 @@ package fsx
 import (
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"syscall"
 
@@ -79,5 +80,8 @@ func (r Root) Path(p string) string {
 	if (r.Dir == "" || r.Dir == "/" || r.Dir == `\`) && filepath.IsAbs(p) {
 		return filepath.Clean(p)
 	}
-	return filepath.Join(r.Dir, filepath.Clean(`\`+p[len(filepath.VolumeName(p)):]))
+	// Clean with slash semantics after dropping the volume: filepath.Clean
+	// would read a leading `\/` or `//` as a UNC volume and keep its "..".
+	rest := path.Clean("/" + filepath.ToSlash(p[len(filepath.VolumeName(p)):]))
+	return filepath.Join(r.Dir, filepath.FromSlash(rest))
 }

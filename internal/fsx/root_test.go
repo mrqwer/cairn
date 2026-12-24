@@ -56,6 +56,14 @@ func TestPathStaysInsideRoot(t *testing.T) {
 	if got := (fsx.Root{Dir: "/"}).Path("/etc/x"); got != filepath.FromSlash("/etc/x") {
 		t.Fatalf("got %s", got)
 	}
+	dir := t.TempDir()
+	for _, p := range []string{"/../../etc/x", `\..\..\x`, `\/..\/..\x`, "//host/share/../x", `\\host\share\..\x`,
+		`\\?\C:\..\x`, `C:..\x`, `C:\..\..\x`, "/..", ".."} {
+		got := (fsx.Root{Dir: dir}).Path(p)
+		if got != dir && !strings.HasPrefix(got, dir+string(filepath.Separator)) {
+			t.Errorf("Path(%q) = %q, outside %q", p, got, dir)
+		}
+	}
 }
 
 func TestHeader(t *testing.T) {

@@ -512,7 +512,7 @@ func TestLockLive(t *testing.T) {
 		t.Fatal("released lock must not be live")
 	}
 	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
-	if err != nil {
+	if err != nil || runtime.GOOS == "windows" {
 		t.Skip("no boot_id")
 	}
 	thisBoot := strings.TrimSpace(string(boot))
