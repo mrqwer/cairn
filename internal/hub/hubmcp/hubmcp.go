@@ -298,7 +298,6 @@ type replyArgs struct {
 	Options                             []string
 }
 
-
 func (t tools) reply(ctx context.Context, raw json.RawMessage) (string, error) {
 	var a replyArgs
 	if err := decodeArgs(raw, &a); err != nil {

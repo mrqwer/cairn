@@ -2,6 +2,7 @@ package hubcli
 
 import (
 	"fmt"
+	"path/filepath"
 	"text/tabwriter"
 	"time"
 
@@ -95,11 +96,13 @@ func newRemoveCmd() *cobra.Command {
 }
 
 func newJoinCmd(env Env) *cobra.Command {
-	return &cobra.Command{
-		Use:     "join URL CODE",
-		Short:   "Join a hub with the code from hub invite; stores this member's tokens",
-		Example: `  hub join https://hub.example.com:8740 ABCDE-FGHIJ`,
-		Args:    cobra.ExactArgs(2),
+	var ca string
+	cmd := &cobra.Command{
+		Use:   "join URL CODE",
+		Short: "Join a hub with the code from hub invite; stores this member's tokens",
+		Example: `  hub join https://hub.example.com:8740 ABCDE-FGHIJ
+  hub join https://10.0.0.5:8740 ABCDE-FGHIJ --ca hub-ca.pem   # a self-signed or company CA`,
+		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			u, plain, err := checkURL(args[0])
 			if err != nil {
@@ -112,12 +115,21 @@ func newJoinCmd(env Env) *cobra.Command {
 			if plain {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s is plain http: your token travels in clear (fine on a trusted LAN only)\n", u)
 			}
-			c := &client.Client{URL: u}
+			if ca != "" {
+				if ca, err = filepath.Abs(ca); err != nil {
+					return err
+				}
+			}
+			hc, err := httpClient(ca)
+			if err != nil {
+				return err
+			}
+			c := &client.Client{URL: u, HTTP: hc}
 			member, role, person, agent, err := c.Join(cmd.Context(), args[1])
 			if err != nil {
 				return err
 			}
-			if err := SaveToken(state, Token{URL: u, Member: member, Role: role, Person: person, Agent: agent, Joined: time.Now().UTC()}); err != nil {
+			if err := SaveToken(state, Token{URL: u, Member: member, Role: role, Person: person, Agent: agent, CA: ca, Joined: time.Now().UTC()}); err != nil {
 				return err
 			}
 			if env.SetURL != nil {
@@ -125,10 +137,12 @@ func newJoinCmd(env Env) *cobra.Command {
 					return fmt.Errorf("joined, but hub.url was not saved: %w", err)
 				}
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "joined %s as %s (%s); tokens in %s\n", u, sl(member), sl(role), TokenPath(state))
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "joined %s as %s (%s); agent token in %s, person token in %s\n", u, sl(member), sl(role), TokenPath(state), PersonStore(state))
 			return err
 		},
 	}
+	cmd.Flags().StringVar(&ca, "ca", "", "PEM file of the CA that signed the hub's certificate (self-signed or company CA); kept for later calls")
+	return cmd
 }
 
 func newMembersCmd(env Env) *cobra.Command {
@@ -172,6 +186,12 @@ func newStatusCmd(env Env) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			_, _ = fmt.Fprintf(out, "hub     %s\nmember  %s (%s)\n", t.URL, sl(t.Member), sl(t.Role))
+			if state, err := env.StateDir(); err == nil {
+				_, _ = fmt.Fprintf(out, "person token  %s\n", PersonStore(state))
+			}
+			if t.CA != "" {
+				_, _ = fmt.Fprintf(out, "trusts CA     %s\n", t.CA)
+			}
 			me, err := c.Me(cmd.Context())
 			if err != nil {
 				_, _ = fmt.Fprintf(out, "status  unreachable: %v\n", err)

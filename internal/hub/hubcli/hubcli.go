@@ -4,21 +4,29 @@
 package hubcli
 
 import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/v4/internal/handoff"
 	"github.com/mrqwer/cairn/v4/internal/hub/client"
+	"github.com/mrqwer/cairn/v4/internal/keychain"
 )
 
 // Env is what the commands need from the program that registers them.
@@ -53,14 +61,88 @@ func NewCmds(env Env) []*cobra.Command {
 	return []*cobra.Command{NewHubCmd(env), NewHandoffCmd(env)}
 }
 
-// Token is what `hub join` stores: the hub, who joined and their two tokens.
+// Token is what `hub join` stores: the hub, who joined and their two tokens. The agent token
+// stays in the file, for the MCP server the agents start. The person token goes to the OS
+// keychain when there is one (PersonIn "keychain", Person "" in the file); else it stays in
+// the file too. CA is a PEM file of the hub's certificate authority (hub join --ca).
 type Token struct {
-	URL    string    `json:"url"`
-	Member string    `json:"member"`
-	Role   string    `json:"role"`
-	Person string    `json:"person_token"`
-	Agent  string    `json:"agent_token"`
-	Joined time.Time `json:"joined"`
+	URL      string    `json:"url"`
+	Member   string    `json:"member"`
+	Role     string    `json:"role"`
+	Person   string    `json:"person_token,omitempty"`
+	PersonIn string    `json:"person_in,omitempty"`
+	Agent    string    `json:"agent_token"`
+	CA       string    `json:"ca,omitempty"`
+	Joined   time.Time `json:"joined"`
+}
+
+// keychainService is the keychain item's service; the account names the state dir, so
+// cairn and cairn-desk (and test homes) keep separate items.
+const keychainService = "cairn-hub"
+
+func keychainAccount(state string) string {
+	if abs, err := filepath.Abs(state); err == nil {
+		state = abs
+	}
+	sum := sha256.Sum256([]byte(state))
+	return "person-" + hex.EncodeToString(sum[:8])
+}
+
+// personCache keeps person tokens read from the keychain (one lookup per process and join).
+var personCache sync.Map // state|url|member|joined -> string
+
+func cacheKey(state string, t Token) string {
+	return state + "|" + t.URL + "|" + t.Member + "|" + t.Joined.String()
+}
+
+// PersonStore says where the person token is kept: the keychain's name, or the token file and
+// why (no keychain on this machine).
+func PersonStore(state string) string {
+	t, err := LoadToken(state)
+	if err == nil && t.PersonIn == "keychain" {
+		if ks, _ := keychain.OSSecrets(); ks != nil {
+			return ks.Name()
+		}
+		return "the OS keychain"
+	}
+	_, why := keychain.OSSecrets()
+	if why == "" {
+		why = "it moves to the OS keychain at the next person command"
+	}
+	return TokenPath(state) + " (" + why + ")"
+}
+
+// personToken returns t's person token: from the keychain, or from the file (moving it to the
+// keychain when one is there: the first use after an older join).
+func personToken(state string, t Token) (string, error) {
+	key := cacheKey(state, t)
+	if v, ok := personCache.Load(key); ok {
+		return v.(string), nil
+	}
+	ks, _ := keychain.OSSecrets()
+	ctx := context.Background()
+	if t.PersonIn != "keychain" {
+		if ks != nil && t.Person != "" {
+			if err := ks.Set(ctx, keychainService, keychainAccount(state), "cairn hub person token ("+t.Member+")", t.Person); err == nil {
+				moved := t
+				moved.Person, moved.PersonIn = "", "keychain"
+				if err := writeToken(state, moved); err != nil {
+					return "", err
+				}
+			}
+		}
+		personCache.Store(key, t.Person)
+		return t.Person, nil
+	}
+	if ks == nil {
+		return "", fmt.Errorf("the person token is in the OS keychain, which is not reachable now; run hub join again to keep it in %s", TokenPath(state))
+	}
+	p, err := ks.Get(ctx, keychainService, keychainAccount(state))
+	if err != nil {
+		return "", fmt.Errorf("reading the person token from %s: %w; run hub join again", ks.Name(), err)
+	}
+	personCache.Store(key, p)
+	return p, nil
 }
 
 // TokenPath is the token file under a state directory.
@@ -79,8 +161,20 @@ func LoadToken(state string) (Token, error) {
 	return t, nil
 }
 
-// SaveToken writes the token file 0600 in a 0700 directory, atomically.
+// SaveToken stores t: the person token in the OS keychain when there is one, the rest (and
+// otherwise the person token too) in the token file, 0600 in a 0700 directory, atomically.
 func SaveToken(state string, t Token) error {
+	if ks, _ := keychain.OSSecrets(); ks != nil && t.Person != "" {
+		if err := ks.Set(context.Background(), keychainService, keychainAccount(state), "cairn hub person token ("+t.Member+")", t.Person); err == nil {
+			t.Person, t.PersonIn = "", "keychain"
+		}
+	} else if t.Person != "" {
+		t.PersonIn = ""
+	}
+	return writeToken(state, t)
+}
+
+func writeToken(state string, t Token) error {
 	p := TokenPath(state)
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
@@ -133,11 +227,18 @@ func (e Env) Client(agent bool) (*client.Client, Token, error) {
 			return nil, t, fmt.Errorf("hub.url is %s but the token is for %s; run %s hub join again", set, t.URL, e.prog())
 		}
 	}
-	tok := t.Person
-	if agent {
-		tok = t.Agent
+	tok := t.Agent
+	if !agent {
+		if tok, err = personToken(state, t); err != nil {
+			return nil, t, err
+		}
+		t.Person = tok
 	}
-	return &client.Client{URL: u, Token: tok}, t, nil
+	hc, err := httpClient(t.CA)
+	if err != nil {
+		return nil, t, err
+	}
+	return &client.Client{URL: u, Token: tok, HTTP: hc}, t, nil
 }
 
 func (e Env) prog() string {
@@ -196,4 +297,26 @@ func printJSON(cmd *cobra.Command, v any) error {
 	enc := json.NewEncoder(cmd.OutOrStdout())
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
+}
+
+// httpClient is nil (the default client) without a CA file, else a client that also trusts
+// the CA in that PEM file (hub join --ca: a self-signed or company CA).
+func httpClient(caFile string) (*http.Client, error) {
+	if caFile == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("hub CA file (hub join --ca): %w", err)
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	if !pool.AppendCertsFromPEM(b) {
+		return nil, fmt.Errorf("hub CA file %s holds no PEM certificate", caFile)
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	return &http.Client{Timeout: 30 * time.Second, Transport: tr}, nil
 }

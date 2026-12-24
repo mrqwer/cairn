@@ -74,7 +74,7 @@ func TestStoreRefusesBadInput(t *testing.T) {
 		{New: &client.NewHandoff{}, Msg: &handoff.Message{}},
 		{New: &client.NewHandoff{}, HandoffID: "1"},
 		{Msg: &handoff.Message{}},
-		{HandoffID: "1", Msg: &handoff.Message{Op: "note"}},                 // no author
+		{HandoffID: "1", Msg: &handoff.Message{Op: "note"}},                  // no author
 		{Author: "ann", HandoffID: "1", Msg: &handoff.Message{Op: "accept"}}, // a person's op
 		{Author: "ann", HandoffID: "1", Msg: &handoff.Message{Op: "note", By: handoff.Actor{Member: "bob"}}},
 	} {
