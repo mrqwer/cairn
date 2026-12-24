@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/mrqwer/cairn/v4/internal/hub/inbox"
 )
 
 // Options configure a desk server.
@@ -35,10 +37,6 @@ type Options struct {
 	// MCPCommand is how claude starts our MCP server (default: this
 	// executable with "mcp").
 	MCPCommand []string
-	// Hub serves /api/hub/ (the hub inbox, added by the hub step); nil
-	// makes the Hub tab a placeholder. It runs behind the same token and
-	// CSRF checks as every other route.
-	Hub http.Handler
 	// Toast shows an OS notification (default Toast); for the hub inbox.
 	Toast func(title, body string) error
 	// Home is where the tools' default logins keep their transcripts
@@ -66,6 +64,9 @@ type Server struct {
 	sess     *sessions
 	hist     *history
 	logger   *log.Logger
+	settings *settingsStore
+	inbox    *inbox.Inbox
+	rejoin   chan struct{} // restarts the hub follower after a join
 
 	cmu   sync.Mutex
 	codes map[string]time.Time // single-use launch codes → expiry
@@ -122,6 +123,17 @@ func New(o Options) (*Server, error) {
 	s.board, s.boardErr = newBoard(o.State)
 	s.sess = &sessions{srv: s, m: map[string]*session{}}
 	s.hist = &history{home: o.Home}
+	var serr error
+	if s.settings, serr = openSettings(o.State); serr != nil {
+		s.logf("cairn-desk: settings: %v (using defaults until saved)", serr)
+	}
+	s.rejoin = make(chan struct{}, 1)
+	s.inbox = inbox.New(inbox.Options{Env: HubEnv(o.State), Now: o.Now, Notify: s.settings.notify,
+		Toast: func(title, text string) {
+			if err := o.Toast(title, text); err != nil {
+				s.logf("cairn-desk: notification: %v", err)
+			}
+		}})
 	return s, nil
 }
 
@@ -187,6 +199,28 @@ func (s *Server) Serve(ctx context.Context) error {
 		ErrorLog: s.logger}
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(s.ln) }()
+	// The hub follower lives as long as the desk (badge counts, toasts);
+	// a join from the page restarts it at once instead of after its
+	// not-joined backoff (up to a minute of missed notifications).
+	ictx, stopInbox := context.WithCancel(ctx)
+	var iwg sync.WaitGroup
+	iwg.Go(func() {
+		for {
+			rctx, cancel := context.WithCancel(ictx)
+			done := make(chan struct{})
+			go func() { _ = s.inbox.Run(rctx); close(done) }()
+			select {
+			case <-ictx.Done():
+			case <-s.rejoin:
+			}
+			cancel()
+			<-done
+			if ictx.Err() != nil {
+				return
+			}
+		}
+	})
+	defer func() { stopInbox(); iwg.Wait() }()
 	var err error
 	select {
 	case <-ctx.Done():

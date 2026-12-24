@@ -5,7 +5,9 @@
   const csrf = document.querySelector('meta[name="csrf"]').content;
   const view = document.getElementById('view');
   let es = null; // the open chat's EventSource
-  let pending = 0;
+  let pending = 0; // approvals waiting in the open chat
+  let unread = 0; // hub inbox updates not seen yet
+  let inboxUI = null; // the mounted hub inbox
 
   function h(tag, attrs, ...kids) {
     const el = document.createElement(tag);
@@ -50,7 +52,21 @@
   }
 
   function setTitle() {
-    document.title = (pending > 0 ? '(' + pending + ') ' : '') + 'cairn-desk';
+    const n = pending + unread;
+    document.title = (n > 0 ? '(' + n + ') ' : '') + 'cairn-desk';
+    const c = document.getElementById('hubcount');
+    c.textContent = String(unread);
+    c.hidden = unread === 0;
+  }
+
+  function setUnread(n) {
+    unread = n || 0;
+    setTitle();
+  }
+
+  // The badge counts on every tab, not only while the inbox is open.
+  async function pollHub() {
+    try { setUnread((await api('GET', '/api/hub/status')).unread); } catch (_) { /* shown in the Hub tab */ }
   }
 
   function tab(name) {
@@ -162,7 +178,8 @@
     const log = h('div', { class: 'log', role: 'log' });
     const status = h('span', { class: 'pill ok' }, 'running');
     const sid = h('span', { class: 'muted small mono' }, info.id || '');
-    const prompt = h('textarea', { rows: 2, placeholder: 'Message (Ctrl+Enter to send)', 'aria-label': 'Message' });
+    const prompt = h('textarea', { rows: info.draft ? 8 : 2, placeholder: 'Message (Ctrl+Enter to send)', 'aria-label': 'Message' });
+    if (info.draft) prompt.value = info.draft; // Start review: read, edit, then send
     const sendBtn = h('button', { class: 'btn primary' }, 'Send');
     const stopBtn = h('button', { class: 'btn danger', type: 'button' }, 'Stop');
     const cards = new Map(); // approval id -> card
@@ -299,17 +316,77 @@
       h('div', { class: 'card' }, h('h2', {}, 'Notes'), notes, h('div', { class: 'row' }, saveNotes)));
   }
 
-  // ---- Hub (placeholder until the hub inbox lands) ----
-  async function hub() {
+  // ---- Hub ----
+  async function hub(open) {
     tab('hub');
-    let st = { connected: false };
-    try { st = await api('GET', '/api/hub/status'); } catch (_) { /* placeholder */ }
-    view.replaceChildren(h('h1', {}, 'Hub'), h('div', { class: 'card', id: 'hub' },
-      h('p', { class: 'empty' }, st.connected ? 'Connected.' : 'Not connected to a team hub yet. The hub inbox (handoffs, threads, contracts) appears here.')));
+    const st = await api('GET', '/api/hub/status');
+    if (!st.joined) { hubJoin(st); return; }
+    const box = h('div', { class: 'card', id: 'hub' });
+    view.replaceChildren(h('h1', {}, 'Hub'), box, await reviewCard(open));
+    inboxUI = window.cairnInbox.mount(box, '/api/hub', { headers: { 'X-Cairn-Csrf': csrf }, onUnread: setUnread });
+    if (/^\d+$/.test(open || '')) inboxUI.open(open);
+  }
+
+  function hubJoin(st) {
+    const url = h('input', { type: 'text', class: 'mono', required: true, placeholder: 'https://hub.work.example:8740', 'aria-label': 'Hub URL' });
+    const code = h('input', { type: 'text', class: 'mono', required: true, placeholder: 'ABCDE-FGHIJ', 'aria-label': 'Join code', autocomplete: 'off' });
+    const form = h('form', { onsubmit: guard(async () => {
+      const r = await api('POST', '/api/hub/join', { url: url.value, code: code.value });
+      say('Joined as ' + r.member + (r.role ? ' (' + r.role + ')' : '') + (r.warning ? ' — ' + r.warning : ''));
+      route();
+    }) },
+    h('label', { class: 'field' }, h('span', { class: 'small muted' }, 'Hub URL'), url),
+    h('label', { class: 'field' }, h('span', { class: 'small muted' }, 'Join code (from whoever runs `hub invite`)'), code),
+    h('button', { class: 'btn primary' }, 'Join'));
+    view.replaceChildren(h('h1', {}, 'Hub'), h('div', { class: 'card' },
+      h('h2', {}, 'Join a team hub'),
+      h('p', { class: 'muted small' }, 'Handoffs between you and your teammates: specs, bugs, verify requests. Your agents only draft; you send, accept and decide.'),
+      form));
+  }
+
+  // Agent first pass: the person starts their own agent on a handoff.
+  async function reviewCard(open) {
+    const [ps, hs] = await Promise.all([api('GET', '/api/projects'), api('GET', '/api/hub/handoffs?filter=inbox').catch(() => [])]);
+    if (!ps.length) return h('div', { class: 'card' }, h('p', { class: 'empty' }, 'Add a project to have your agent review handoffs in it.'));
+    const list = h('datalist', { id: 'desk-handoffs' }, (hs || []).map((v) => h('option', { value: v.id }, '#' + v.id + ' ' + v.title)));
+    const id = h('input', { type: 'text', class: 'mono', required: true, list: 'desk-handoffs', placeholder: 'id', 'aria-label': 'Handoff id', size: 6, value: /^\d+$/.test(open || '') ? open : null });
+    const proj = h('select', { 'aria-label': 'Project' }, ps.map((p) => h('option', { value: p.id }, p.name)));
+    const tool = h('select', { 'aria-label': 'Tool' }, h('option', { value: 'claude' }, 'claude'), h('option', { value: 'codex' }, 'codex'));
+    const form = h('form', { class: 'row', onsubmit: guard(async () => {
+      const s = await api('POST', '/api/projects/' + proj.value + '/review', { tool: tool.value, handoff: id.value });
+      location.hash = '#/c/' + s.key;
+    }) }, id, list, proj, tool, h('button', { class: 'btn' }, 'Start review'));
+    return h('div', { class: 'card' }, h('h2', {}, 'Agent first pass'),
+      h('p', { class: 'muted small' }, 'Opens a conversation in the project with a prompt asking your agent to check the handoff against your code with the handoff tools. You read the prompt and send it.'),
+      form);
+  }
+
+  // ---- Settings ----
+  async function settings() {
+    tab('settings');
+    const s = await api('GET', '/api/settings');
+    const digest = h('input', { type: 'text', class: 'mono', value: s.hub.digest, placeholder: '09:00,14:00', 'aria-label': 'Digest times' });
+    const quiet = h('input', { type: 'text', class: 'mono', value: s.hub.quiet, placeholder: '19:00-09:00', 'aria-label': 'Quiet hours' });
+    const mode = h('select', { 'aria-label': 'Default mode' },
+      [['facts-auto', 'facts-auto: agents settle facts'], ['review', 'review: I send every agent reply'], ['manual', 'manual: agents only draft']]
+        .map(([v, l]) => h('option', { value: v, selected: v === s.hub.mode }, l)));
+    const form = h('form', { onsubmit: guard(async () => {
+      await api('PUT', '/api/settings', { hub: { digest: digest.value, quiet: quiet.value, mode: mode.value } });
+      say('Settings saved');
+    }) },
+    h('label', { class: 'field' }, h('span', { class: 'small muted' }, 'Digest times (HH:MM, comma-separated; empty = no digest)'), digest),
+    h('label', { class: 'field' }, h('span', { class: 'small muted' }, 'Quiet hours (HH:MM-HH:MM; empty = none)'), quiet),
+    h('label', { class: 'field' }, h('span', { class: 'small muted' }, 'Mode for handoffs your agent drafted'), mode),
+    h('button', { class: 'btn primary' }, 'Save'));
+    view.replaceChildren(h('h1', {}, 'Settings'), h('div', { class: 'card' },
+      h('h2', {}, 'Hub'),
+      h('p', { class: 'muted small' }, 'At once only when you block someone: a point needs you, a final call, a new handoff due within a day. The rest comes in the digest. Quiet hours hold even those.'),
+      form));
   }
 
   async function route() {
     if (es && !location.hash.startsWith('#/c/')) { es.close(); es = null; }
+    if (inboxUI) { inboxUI.unmount(); inboxUI = null; }
     if (!location.hash.startsWith('#/c/')) { pending = 0; setTitle(); }
     const parts = (location.hash.replace(/^#\/?/, '') || '').split('/');
     try {
@@ -317,7 +394,8 @@
         case 'p': await project(decodeURIComponent(parts[1] || '')); break;
         case 'c': await chat(decodeURIComponent(parts[1] || '')); break;
         case 'b': await boardView(decodeURIComponent(parts[1] || '')); break;
-        case 'hub': await hub(); break;
+        case 'hub': await hub(decodeURIComponent(parts[1] || '')); break;
+        case 'settings': await settings(); break;
         default: await projects();
       }
     } catch (e) {
@@ -326,4 +404,6 @@
   }
   window.addEventListener('hashchange', route);
   route();
+  pollHub();
+  setInterval(pollHub, 20000);
 })();

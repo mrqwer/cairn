@@ -16,7 +16,7 @@ import (
 // fake agent. Nothing real is ever started.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
-		if err := RunMCP(context.Background(), os.Stdin, os.Stdout, os.Stderr, os.Getenv); err != nil {
+		if err := runTestMCP(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -160,6 +160,10 @@ func callApprove(path string) (string, error) {
 }
 
 func fakeCodex() int {
+	if f := os.Getenv("DESK_CODEX_ARGS"); f != "" {
+		b, _ := json.Marshal(os.Args[1:])
+		_ = os.WriteFile(f, b, 0o600)
+	}
 	in := bufio.NewScanner(os.Stdin)
 	for in.Scan() {
 		var m struct {
@@ -193,4 +197,22 @@ func fakeCodex() int {
 		}
 	}
 	return 0
+}
+
+// runTestMCP is `cairn-desk mcp [--state DIR] [--no-approve]` as the test
+// binary (the same flags main parses).
+func runTestMCP() error {
+	state, approve := "", true
+	for i := 2; i < len(os.Args); i++ {
+		switch os.Args[i] {
+		case "--state":
+			if i+1 < len(os.Args) {
+				state = os.Args[i+1]
+				i++
+			}
+		case "--no-approve":
+			approve = false
+		}
+	}
+	return RunMCP(context.Background(), os.Stdin, os.Stdout, os.Stderr, os.Getenv, state, approve)
 }

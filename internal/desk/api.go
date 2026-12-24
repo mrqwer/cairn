@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mrqwer/cairn/v4/internal/hub/inbox"
 )
 
 //go:embed static
@@ -43,13 +45,14 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/projects/{id}/board/tasks/{tid}", s.removeTask)
 	mux.HandleFunc("PUT /api/projects/{id}/board/notes", s.setNotes)
 
-	if s.o.Hub != nil {
-		mux.Handle("/api/hub/", s.o.Hub)
-	} else {
-		mux.HandleFunc("GET /api/hub/status", func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, http.StatusOK, map[string]any{"connected": false})
-		})
-	}
+	mux.HandleFunc("POST /api/projects/{id}/review", s.startReview)
+	mux.HandleFunc("GET /api/settings", s.getSettings)
+	mux.HandleFunc("PUT /api/settings", s.putSettings)
+	// The hub inbox (internal/hub/inbox) behind the same cookie, Host,
+	// Origin and CSRF checks as everything else (Handler runs them first).
+	mux.Handle("GET /static/hub/", http.StripPrefix("/static/hub/", http.FileServerFS(inbox.Static())))
+	mux.HandleFunc("POST /api/hub/join", s.hubJoin)
+	mux.Handle("/api/hub/", s.hubHandler())
 	return mux
 }
 
