@@ -27,7 +27,7 @@ func NewHandoffCmd(env Env) *cobra.Command {
 	cmd.AddCommand(newLsCmd(env), newShowCmd(env), newSendCmd(env), newReplyCmd(env),
 		newAcceptCmd(env), newCloseCmd(env, "reject", "Reject a handoff sent to you"),
 		newCloseCmd(env, "cancel", "Cancel a handoff you sent"), newTakeCmd(env), newDecideCmd(env), newContractCmd(env),
-		newDraftsCmd(env), newSendDraftCmd(env), newDropDraftCmd(env))
+		newDraftsCmd(env), newSendDraftCmd(env), newDropDraftCmd(env), newSkillCmd(env))
 	return cmd
 }
 
