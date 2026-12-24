@@ -16,8 +16,9 @@ export async function pollHub() {
     const st = await getJSON(API + '/status');
     HUB.joined = !!st.joined;
     HUB.unread = st.unread || 0;
-    const vs = st.joined ? await getJSON(API + '/handoffs?filter=inbox') : [];
-    HUB.waiting = (vs || []).filter((v) => (v.state === 'input-required' || v.state === 'final-call') && v.waiting_on === st.member);
+    // filter=waiting: what waits on me, by the inbox's rule (notifypolicy.WaitsOn): the hub
+    // names me or my role nobody took yet, or a decision of mine while agents work.
+    HUB.waiting = st.joined ? (await getJSON(API + '/handoffs?filter=waiting')) || [] : [];
   } catch { return; /* no hub here: no badge */ }
   if (sig !== JSON.stringify([HUB.unread, HUB.waiting.map((v) => v.id + v.state)])) render();
 }
@@ -28,7 +29,7 @@ export function hubCard(v, go) {
   const open = () => go('#/hub/' + encodeURIComponent(v.id));
   return h('div', { class: 'need warn', tabindex: '0', onclick: open },
     h('div', { class: 'nt' }, icon('send'), h('span', { class: 'nl' }, '#' + v.id + ' ' + clean(v.title))),
-    h('div', { class: 'nf' }, h('span', { class: 'tat' }, v.state === 'final-call' ? 'final call: your accept' : 'a point needs you'),
+    h('div', { class: 'nf' }, h('span', { class: 'tat' }, v.state === 'final-call' ? 'final call: your accept' : v.state === 'submitted' ? 'new: take it' : 'a point needs you'),
       h('span', { class: 'proj' }, clean(v.kind + (v.ref ? ' · ' + v.ref : '') + ' · from ' + v.from))));
 }
 function body() {

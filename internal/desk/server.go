@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mrqwer/cairn/v4/internal/hub/drafts"
 	"github.com/mrqwer/cairn/v4/internal/hub/inbox"
 )
 
@@ -129,6 +130,7 @@ func New(o Options) (*Server, error) {
 	}
 	s.rejoin = make(chan struct{}, 1)
 	s.inbox = inbox.New(inbox.Options{Env: HubEnv(o.State), Now: o.Now, Notify: s.settings.notify,
+		Drafts: drafts.ForState(o.State), StateFile: filepath.Join(o.State, "hub", "inbox-state.json"),
 		Toast: func(title, text string) {
 			if err := o.Toast(title, text); err != nil {
 				s.logf("cairn-desk: notification: %v", err)

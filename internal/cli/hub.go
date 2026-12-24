@@ -14,6 +14,7 @@ import (
 
 	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
 	"github.com/mrqwer/cairn/v4/internal/agents/notify"
+	"github.com/mrqwer/cairn/v4/internal/hub/drafts"
 	"github.com/mrqwer/cairn/v4/internal/hub/hubcli"
 	"github.com/mrqwer/cairn/v4/internal/hub/hubmcp"
 	"github.com/mrqwer/cairn/v4/internal/hub/inbox"
@@ -41,6 +42,21 @@ func hubEnv() hubcli.Env {
 		},
 		SetURL: func(cmd *cobra.Command, url string) error {
 			return writeSetting(cmd, "hub.url", url, false, nil, false)
+		},
+		ContractDir: func() (string, error) {
+			ws, err := loadWorkspace()
+			if err != nil {
+				return "", err
+			}
+			p, err := projectFor(ws, "")
+			if err != nil {
+				return "", fmt.Errorf("%w (or give the folder: cairn handoff contract ID --save DIR)", err)
+			}
+			cfg, _, err := loadConfig()
+			if err != nil {
+				return "", err
+			}
+			return filepath.Join(p.Root, filepath.FromSlash(cfg.Handoff.ContractDir)), nil
 		},
 		DefaultMode: func() string {
 			cfg, _, err := loadConfig()
@@ -102,7 +118,9 @@ func hubMCPArgs(a adapter.Adapter, dirs xdg.Dirs, self string) ([]string, error)
 // under the same per-minute cap. Digest and quiet hours are read from the settings each time.
 func hubInbox(ctx context.Context, dirs xdg.Dirs, errOut io.Writer) *inbox.Inbox {
 	return inbox.New(inbox.Options{
-		Env: hubEnv(),
+		Env:       hubEnv(),
+		Drafts:    drafts.ForState(dirs.State),
+		StateFile: filepath.Join(dirs.State, "hub", "inbox-state.json"),
 		Notify: func() notifypolicy.Config {
 			cfg, _, err := loadConfig()
 			if err != nil {

@@ -55,6 +55,8 @@ func (c *Config) Value(key string) (string, bool) {
 		return c.Hub.Quiet, true
 	case "hub.mode":
 		return c.Hub.Mode, true
+	case "handoff.contract_dir":
+		return c.Handoff.ContractDir, true
 	case "notify.context":
 		return strconv.FormatBool(c.Notify.Context), true
 	case "ui.web.port":

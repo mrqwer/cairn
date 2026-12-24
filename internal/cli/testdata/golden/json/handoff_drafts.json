@@ -1,6 +1,7 @@
 [
   {
     "id": "<VOLATILE>",
+    "author": "quinn",
     "new": {
       "to": "frontend",
       "title": "Show the rounded total",
@@ -9,6 +10,7 @@
       "ref": "SHOP-42"
     },
     "created": "<VOLATILE>",
-    "note": "check the rounding rule"
+    "note": "check the rounding rule",
+    "hash": "<VOLATILE>"
   }
 ]

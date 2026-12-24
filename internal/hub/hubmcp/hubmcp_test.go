@@ -126,6 +126,13 @@ func TestReplyFactsAutoPostsWithAgentToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev := []map[string]string{{"ref": "internal/cart/handler.go:42", "note": "returns 500 when the cart is empty"}}
+	// Nobody of the role took it yet: the agent is told its owner takes it first.
+	_, err = call(t, be.Env, "handoff_reply", map[string]any{"id": v.ID, "op": "open", "kind": "question", "class": "fact",
+		"text": "Empty cart: 200 with [] or 404?", "evidence": ev})
+	wantErr(t, err, "take it first")
+	if _, err := be.Person.Post(ctx, v.ID, handoff.Message{Op: "claim"}); err != nil {
+		t.Fatal(err)
+	}
 	out := must(t, be.Env, "handoff_reply", map[string]any{"id": v.ID, "op": "open", "kind": "question", "class": "fact",
 		"text": "Empty cart: 200 with [] or 404?", "evidence": ev})
 	if !strings.Contains(out, "Posted") || !strings.Contains(out, "1 open point") {
@@ -195,7 +202,7 @@ func TestReplyReviewModeDrafts(t *testing.T) {
 	}
 	st := drafts.ForState(be.State)
 	ds, _ := st.List()
-	if len(ds) != 1 || ds[0].HandoffID != v.ID || ds[0].Msg.Op != "open" || len(ds[0].Msg.Options) != 2 {
+	if len(ds) != 1 || ds[0].Author != "be1" || ds[0].HandoffID != v.ID || ds[0].Msg.Op != "open" || len(ds[0].Msg.Options) != 2 {
 		t.Fatalf("drafts: %+v", ds)
 	}
 	// A reply the hub would refuse is refused now, not at send time.
@@ -205,7 +212,7 @@ func TestReplyReviewModeDrafts(t *testing.T) {
 		t.Fatalf("refused reply drafted: %+v", ds)
 	}
 	// The owner sends the draft as a person.
-	nv, err := st.Send(ctx, be.Person, ds[0])
+	nv, err := st.Send(ctx, be.Person, ds[0].ID, drafts.SendOptions{Member: be.Name})
 	if err != nil || len(nv.Points) != 1 || nv.Points[0].By.Agent || nv.Points[0].Status != "needs-person" {
 		t.Fatalf("send: %+v %v", nv.Points, err)
 	}

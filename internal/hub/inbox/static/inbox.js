@@ -92,7 +92,11 @@
       const txt = await r.text();
       let out = null;
       try { out = txt ? JSON.parse(txt) : null; } catch (_) { out = null; }
-      if (!r.ok) throw new Error((out && out.error) || txt || r.statusText);
+      if (!r.ok) {
+        const err = new Error((out && out.error) || txt || r.statusText);
+        err.status = r.status;
+        throw err;
+      }
       return out;
     }
 
@@ -213,9 +217,24 @@
       return out;
     }
 
+    // post sends one message. An accept or decision carries the revision the person read
+    // (msg.rev); when the spec changed since, the hub answers 409 and the page shows the new one.
     async function post(id, msg) {
-      await act(() => api('POST', '/handoffs/' + encodeURIComponent(id) + '/messages', msg), () => render());
+      try {
+        await api('POST', '/handoffs/' + encodeURIComponent(id) + '/messages', msg);
+      } catch (e) {
+        if (e.status === 409 && msg.rev) {
+          await render();
+          flash('Spec changed — re-read it (now shown) before you ' + msg.op + '. ' + e.message, true);
+        } else {
+          flash(e.message, true);
+        }
+        return;
+      }
+      await render();
     }
+
+    function lastRev(v) { const r = v.revs || []; return r.length ? r[r.length - 1].n : 0; }
 
     function inputRow(placeholder, label, onsend) {
       const inp = h('input', { type: 'text', class: 'ci-grow', placeholder, 'aria-label': placeholder });
@@ -235,14 +254,20 @@
         (p.evidence || []).length ? h('ul', { class: 'ci-ev small' }, p.evidence.map((e) =>
           h('li', null, h('code', null, e.ref || ''), e.note ? ' — ' + e.note : ''))) : null,
         p.resolution ? h('div', { class: 'ci-res small' }, 'Resolved: ', p.resolution) : null);
+      if (canAct && p.status === 'resolved' && ['final-call', 'input-required'].includes(v.state)) {
+        // Before accepting, a person may take a settled point back up (a spec revision stays
+        // with the command line or an agent's draft).
+        card.append(h('div', { class: 'ci-actions' }, h('button', { class: 'ci-btn', type: 'button', title: 'Open this point again: the final call waits until it is settled',
+          onclick: () => post(v.id, { op: 'reopen', point: p.id }) }, 'Reopen')));
+      }
       if (!canAct || p.status === 'resolved') return card;
       if (p.status === 'needs-person') {
         if ((p.options || []).length) {
           card.append(h('div', { class: 'ci-options' }, p.options.map((o, i) =>
             h('button', { class: 'ci-btn ci-opt', type: 'button', title: 'Decide: ' + clean(o),
-              onclick: () => post(v.id, { op: 'decide', point: p.id, text: o }) }, (i + 1) + '. ' + o))));
+              onclick: () => post(v.id, { op: 'decide', point: p.id, text: o, rev: lastRev(v) }) }, (i + 1) + '. ' + o))));
         }
-        card.append(inputRow('Your decision…', 'Decide', (t) => post(v.id, { op: 'decide', point: p.id, text: t })));
+        card.append(inputRow('Your decision…', 'Decide', (t) => post(v.id, { op: 'decide', point: p.id, text: t, rev: lastRev(v) })));
       } else {
         card.append(inputRow('Answer…', 'Answer', (t) => post(v.id, { op: 'answer', point: p.id, text: t })));
       }
@@ -290,10 +315,15 @@
 
       if (!terminal && my) {
         const acts = h('div', { class: 'ci-actions ci-decide' });
+        if (!v.receiver && my === 'receiver' && v.to === st.role) {
+          // A role handoff nobody took: taking it makes it mine; then my agent may work on it.
+          acts.append(h('button', { class: 'ci-btn ci-primary', type: 'button', title: 'Take this ' + v.to + ' handoff: it becomes yours, and your agent may work on it',
+            onclick: () => post(v.id, { op: 'claim' }) }, 'Take it'));
+        }
         if (v.state === 'final-call' && !(v.accepted || {})[st.me]) {
-          acts.append(h('button', { class: 'ci-btn ci-primary', type: 'button', onclick: () => post(v.id, { op: 'accept' }) }, 'Accept'));
+          acts.append(h('button', { class: 'ci-btn ci-primary', type: 'button', title: 'Accept revision ' + rev.n + ' of the spec (shown below)', onclick: () => post(v.id, { op: 'accept', rev: rev.n }) }, 'Accept rev ' + rev.n));
           const cond = h('input', { type: 'text', class: 'ci-grow', placeholder: 'Yes, if… (conditions QA will check)', 'aria-label': 'Conditions' });
-          acts.append(h('form', { class: 'ci-inline ci-grow', onsubmit: (e) => { e.preventDefault(); if (cond.value.trim()) post(v.id, { op: 'accept', text: cond.value.trim() }); } },
+          acts.append(h('form', { class: 'ci-inline ci-grow', onsubmit: (e) => { e.preventDefault(); if (cond.value.trim()) post(v.id, { op: 'accept', text: cond.value.trim(), rev: rev.n }); } },
             cond, h('button', { class: 'ci-btn', type: 'submit' }, 'Accept, if')));
         } else if (v.state === 'final-call') {
           acts.append(h('span', { class: 'ci-muted' }, 'You accepted; waiting for the other side.'));
@@ -356,29 +386,45 @@
         body.replaceChildren(h('p', { class: 'ci-muted' }, 'No drafts. Your agents leave drafts here (handoff_draft, replies in review mode); you send them.'));
         return;
       }
+      // Every field the hub will receive is shown (empty ones as "-"): the person sends exactly
+      // what they read; the send carries the draft's hash, so a file changed since is refused.
+      const field = (name, val) => h('div', { class: 'ci-df small' }, h('span', { class: 'ci-muted' }, name + ': '),
+        val === undefined || val === null || val === '' || val === false ? '-' : String(val));
       body.replaceChildren(h('ul', { class: 'ci-list' }, ds.map((d) => {
         let what;
         if (d.new) {
           const n = d.new;
-          what = [h('div', null, h('b', null, 'New ' + (n.kind || 'spec') + ' → ' + n.to + ': '), n.title, n.ref ? ' (' + n.ref + ')' : '', n.direct ? ' · direct' : ''),
-            h('details', null, h('summary', { class: 'small' }, 'Spec'), specBlock(n.spec),
-              n.contract ? h('pre', { class: 'ci-contract' }, n.contract) : null)];
+          what = [h('div', null, h('b', null, 'New handoff: '), n.title),
+            field('to', n.to), field('kind', n.kind), field('mode', n.mode || ((st.status && st.status.mode) || 'facts-auto') + ' (your default)'),
+            field('direct', n.direct ? 'yes: the receiver only accepts' : 'no'), field('verify by', n.verify_by), field('parent', n.parent ? '#' + n.parent : ''),
+            field('ref', n.ref), field('due', day(n.due)), field('max agent turns', n.max_agent_turns),
+            h('h4', null, 'Spec'), specBlock(n.spec),
+            h('h4', null, 'Contract'), n.contract ? h('pre', { class: 'ci-contract' }, n.contract) : h('p', { class: 'ci-muted small' }, 'none')];
         } else {
           const m = d.msg;
-          what = [h('div', null, h('b', null, 'Reply to #' + d.handoff_id + ': '), m.op + (m.point ? ' P' + m.point : '') + (m.p_kind ? ' ' + m.p_kind + '/' + m.class : '')),
-            m.text ? h('div', { class: 'ci-pre ci-clip' }, m.text) : null,
-            (m.evidence || []).length ? h('ul', { class: 'ci-ev small' }, m.evidence.map((e) => h('li', null, h('code', null, e.ref), e.note ? ' — ' + e.note : ''))) : null,
-            (m.options || []).length ? h('ol', { class: 'small' }, m.options.map((o) => h('li', null, o))) : null];
+          const revise = m.op === 'revise';
+          what = [h('div', null, h('b', null, 'Reply to #' + d.handoff_id + ': '), m.op),
+            field('point', m.point ? 'P' + m.point : ''), field('class', m.class), field('point kind', m.p_kind),
+            revise ? h('h4', null, 'New spec') : null,
+            revise ? (m.text ? specBlock(m.text) : h('p', { class: 'ci-muted small' }, 'unchanged')) : (m.text ? null : field('text', '')),
+            !revise && m.text ? h('div', { class: 'ci-pre' }, m.text) : null,
+            (m.evidence || []).length ? h('ul', { class: 'ci-ev small' }, m.evidence.map((e) => h('li', null, h('code', null, e.ref), e.note ? ' — ' + e.note : ''))) : field('evidence', ''),
+            (m.options || []).length ? h('ol', { class: 'small' }, m.options.map((o) => h('li', null, o))) : field('options', ''),
+            revise || m.contract ? h('h4', null, revise ? 'New contract' : 'Contract') : null,
+            m.contract ? h('pre', { class: 'ci-contract' }, m.contract) : (revise ? h('p', { class: 'ci-muted small' }, 'unchanged') : null)];
         }
+        const send = h('button', { class: 'ci-btn ci-primary', type: 'button', disabled: d.sending ? true : null, onclick: () => {
+          send.disabled = true; // one click, one send (the server refuses a second one too)
+          act(() => api('POST', '/drafts/' + encodeURIComponent(d.id) + '/send', { hash: d.hash }),
+            async (v) => { await loadStatus(); st.tab = 'mine'; st.view = v.id; render(); }).then(() => { send.disabled = false; });
+        } }, d.sending ? 'Sending…' : 'Send');
         return h('li', { class: 'ci-card' }, ...what,
           d.note ? h('div', { class: 'ci-muted small' }, 'Agent note: ', d.note) : null,
-          h('div', { class: 'ci-actions' },
-            h('button', { class: 'ci-btn ci-primary', type: 'button', onclick: () => act(() => api('POST', '/drafts/' + encodeURIComponent(d.id) + '/send'),
-              async (v) => { await loadStatus(); st.tab = 'mine'; st.view = v.id; render(); }) }, 'Send'),
+          h('div', { class: 'ci-actions' }, send,
             h('button', { class: 'ci-btn ci-danger', type: 'button', onclick: () => {
               if (window.confirm('Delete this draft?')) act(() => api('DELETE', '/drafts/' + encodeURIComponent(d.id)), async () => { await loadStatus(); render(); });
             } }, 'Delete'),
-            h('span', { class: 'ci-muted small' }, day(d.created))));
+            h('span', { class: 'ci-muted small' }, (d.author ? d.author + '\'s agent · ' : '') + day(d.created))));
       })));
     }
 

@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,6 +79,34 @@ type APIError struct {
 
 func (e *APIError) Error() string { return fmt.Sprintf("hub: %s (HTTP %d)", e.Msg, e.Status) }
 
+// TrustError: the hub's TLS certificate is not trusted on this machine (self-signed, or a
+// company CA the system does not know). Its message says how to trust it.
+type TrustError struct {
+	URL string
+	Err error
+}
+
+func (e *TrustError) Error() string {
+	return fmt.Sprintf("the hub's certificate is not trusted here (%v). It is self-signed or from a company CA: "+
+		"get its CA certificate (a PEM file) from whoever runs the hub and join with it: hub join %s CODE --ca ca.pem", e.Err, e.URL)
+}
+
+// Unwrap is not given on purpose: callers that print "check the network" for a url.Error
+// would hide the fix above.
+
+// trust turns a certificate verification failure into a TrustError.
+func trust(u string, err error) error {
+	var cve *tls.CertificateVerificationError
+	var uae x509.UnknownAuthorityError
+	switch {
+	case errors.As(err, &cve):
+		return &TrustError{URL: strings.TrimRight(u, "/"), Err: cve.Err}
+	case errors.As(err, &uae):
+		return &TrustError{URL: strings.TrimRight(u, "/"), Err: uae}
+	}
+	return err
+}
+
 // Client calls one hub with one token (person or agent).
 type Client struct {
 	URL, Token string
@@ -111,7 +141,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	}
 	resp, err := c.http().Do(req)
 	if err != nil {
-		return err
+		return trust(c.URL, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
@@ -249,7 +279,7 @@ func (c *Client) openEvents(ctx context.Context, lastID string) (*http.Response,
 	hc.Timeout = 0 // a stream: ended by ctx, not a deadline
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, trust(c.URL, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer func() { _ = resp.Body.Close() }()

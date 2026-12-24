@@ -145,7 +145,7 @@ func (t tools) draft(_ context.Context, raw json.RawMessage) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	d, err := s.Save(drafts.Draft{New: &nh, Note: a.Note})
+	d, err := s.Save(drafts.Draft{Author: tok.Member, New: &nh, Note: a.Note})
 	if err != nil {
 		return "", err
 	}
@@ -298,15 +298,13 @@ type replyArgs struct {
 	Options                             []string
 }
 
-var agentOps = map[string]bool{"open": true, "answer": true, "resolve": true, "note": true, "revise": true}
-
 func (t tools) reply(ctx context.Context, raw json.RawMessage) (string, error) {
 	var a replyArgs
 	if err := decodeArgs(raw, &a); err != nil {
 		return "", err
 	}
 	a.ID = strings.TrimPrefix(a.ID, "#")
-	if !agentOps[a.Op] {
+	if !drafts.AgentOps[a.Op] {
 		return "", fmt.Errorf("op %q: an agent can open, answer, resolve, note or revise; accept, decide, reject, cancel, reopen and call are your owner's (ask them)", a.Op)
 	}
 	for _, e := range a.Evidence {
@@ -328,6 +326,11 @@ func (t tools) reply(ctx context.Context, raw json.RawMessage) (string, error) {
 		return "", fmt.Errorf("handoff %s is %s", v.ID, v.State)
 	}
 	if v.Mode == handoff.ModeFactsAuto && a.Op != "revise" {
+		if v.Receiver == "" && v.From != tok.Member && v.To == tok.Role {
+			// The hub lets agents post on a role handoff only after a person of the role took
+			// it (a draft is fine: the owner's send takes it).
+			return "", fmt.Errorf("nobody of role %s took handoff %s yet: ask your owner to take it first (Take it in the hub inbox, or Start review in cairn-desk), then reply", tok.Role, v.ID)
+		}
 		nv, err := c.Post(ctx, v.ID, m)
 		if err != nil {
 			return "", err
@@ -355,7 +358,7 @@ func (t tools) reply(ctx context.Context, raw json.RawMessage) (string, error) {
 	if a.Op == "revise" {
 		why = "a spec revision is always the owner's to send"
 	}
-	d, err := s.Save(drafts.Draft{HandoffID: v.ID, Msg: &m, Note: why})
+	d, err := s.Save(drafts.Draft{Author: tok.Member, HandoffID: v.ID, Msg: &m, Note: why})
 	if err != nil {
 		return "", err
 	}

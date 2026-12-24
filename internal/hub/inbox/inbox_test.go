@@ -4,20 +4,24 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/mrqwer/cairn/v4/internal/handoff"
+	"github.com/mrqwer/cairn/v4/internal/hub"
 	"github.com/mrqwer/cairn/v4/internal/hub/client"
 	"github.com/mrqwer/cairn/v4/internal/hub/drafts"
 	"github.com/mrqwer/cairn/v4/internal/hub/hubcli"
@@ -132,8 +136,8 @@ func TestHandlerRoundTrip(t *testing.T) {
 
 	// Drafts: list, send (as the person), delete.
 	st2 := drafts.ForState(be.State)
-	d1, _ := st2.Save(drafts.Draft{HandoffID: bug.ID, Msg: &handoff.Message{Op: "note", Text: "agent: repro in cart_test.go:12"}, Note: "review mode"})
-	d2, _ := st2.Save(drafts.Draft{New: &client.NewHandoff{To: "qa", Title: "please verify", Kind: handoff.KindVerify, Spec: "check"}})
+	d1, _ := st2.Save(drafts.Draft{Author: "be1", HandoffID: bug.ID, Msg: &handoff.Message{Op: "note", Text: "agent: repro in cart_test.go:12"}, Note: "review mode"})
+	d2, _ := st2.Save(drafts.Draft{Author: "be1", New: &client.NewHandoff{To: "qa", Title: "please verify", Kind: handoff.KindVerify, Spec: "check"}})
 	var ds []drafts.Draft
 	if c := do(t, "GET", api+"/drafts", nil, &ds); c != 200 || len(ds) != 2 {
 		t.Fatalf("drafts %d %+v", c, ds)
@@ -144,7 +148,7 @@ func TestHandlerRoundTrip(t *testing.T) {
 	if c := do(t, "POST", api+"/drafts/"+d1.ID+"/send", nil, &v); c != 200 || len(v.Msgs) != 2 || v.Msgs[1].By.Agent || v.Msgs[1].Text != "agent: repro in cart_test.go:12" {
 		t.Fatalf("send %d %+v", c, v.Msgs)
 	}
-	if c := do(t, "POST", api+"/drafts/"+d1.ID+"/send", nil, &e); c != 404 {
+	if c := do(t, "POST", api+"/drafts/"+d1.ID+"/send", nil, &e); c != 409 {
 		t.Fatalf("send twice %d", c)
 	}
 	if c := do(t, "POST", api+"/drafts/..%2Fx/send", nil, &e); c != 404 {
@@ -360,7 +364,9 @@ func TestStaticAssets(t *testing.T) {
 			t.Errorf("inbox.js uses %s", bad)
 		}
 	}
-	for _, want := range []string{"window.cairnInbox", "mount", "createTextNode"} {
+	// accept and decide carry the revision on screen; a person can reopen a settled point.
+	for _, want := range []string{"window.cairnInbox", "mount", "createTextNode", "op: 'accept', rev: rev.n", "op: 'decide', point: p.id, text: o, rev: lastRev(v)",
+		"op: 'reopen', point: p.id", "Spec changed — re-read", "op: 'claim'"} {
 		if !bytes.Contains(js, []byte(want)) {
 			t.Errorf("inbox.js lacks %s", want)
 		}
@@ -427,7 +433,9 @@ func TestRestartCatchesUpOnce(t *testing.T) {
 	if !strings.Contains(got, "2 update(s) while you were away") || !strings.Contains(got, "second") || !strings.Contains(got, "third") || strings.Contains(got, "first") {
 		t.Fatalf("catch-up toast %q", got)
 	}
-	if n, u := x2.Unread(); n != 2 || u != 1 {
+	// The badge on start is what waits on me (all three), the urgent one due within a day;
+	// the missed events of those handoffs do not count twice.
+	if n, u := x2.Unread(); n != 3 || u != 1 {
 		t.Fatalf("unread %d urgent %d", n, u)
 	}
 	// Live events after the catch-up are normal again.
@@ -444,7 +452,7 @@ func TestRestartCatchesUpOnce(t *testing.T) {
 	stop = run(t, x3)
 	time.Sleep(3 * CatchUpQuiet)
 	stop()
-	if n, _ := x3.Unread(); n != 0 || len(ts.list()) != 2 {
+	if n, _ := x3.Unread(); n != 4 || len(ts.list()) != 2 {
 		t.Fatalf("caught up twice: unread %d toasts %v", n, ts.list())
 	}
 }
@@ -467,7 +475,7 @@ func TestCatchUpRespectsQuietHours(t *testing.T) {
 	x2 := New(opts)
 	stop = run(t, x2)
 	defer stop()
-	waitFor(t, "missed counted", func() bool { n, _ := x2.Unread(); return n == 1 })
+	waitFor(t, "waiting counted", func() bool { n, _ := x2.Unread(); return n == 2 })
 	time.Sleep(3 * CatchUpQuiet)
 	if len(ts.list()) != 0 {
 		t.Fatalf("toast in quiet hours: %v", ts.list())
@@ -497,5 +505,200 @@ func TestHandlerDefaultMode(t *testing.T) {
 		if code := do(t, "POST", api+"/handoffs", nh, &v); code != 201 && code != 200 || v.Mode != want {
 			t.Fatalf("mode %q: %d %q", body, code, v.Mode)
 		}
+	}
+}
+
+// Send is bound to the draft the person read (its hash), and a draft file holding a person's
+// op or another member's draft is refused (403), never posted.
+func TestDraftSendChecks(t *testing.T) {
+	h := hubtest.New(t)
+	qa := h.Join("qa1", "qa")
+	be := h.Join("be1", "backend")
+	api := serve(t, New(Options{Env: be.Env}))
+	bug, err := qa.Person.Create(ctx, client.NewHandoff{To: "backend", Title: "x", Kind: handoff.KindBug, Spec: hubtest.Spec, Direct: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := drafts.ForState(be.State)
+	d, _ := st.Save(drafts.Draft{Author: "be1", HandoffID: bug.ID, Msg: &handoff.Message{Op: "note", Text: "ok"}})
+	var e errBody
+	if c := do(t, "POST", api+"/drafts/"+d.ID+"/send", map[string]string{"hash": "0000"}, &e); c != 409 || !strings.Contains(e.Error, "re-read") {
+		t.Fatalf("stale hash %d %+v", c, e)
+	}
+	p := filepath.Join(be.State, "hub", "drafts", d.ID+".json")
+	b, _ := os.ReadFile(p)
+	_ = os.WriteFile(p, bytes.Replace(b, []byte(`"note"`), []byte(`"accept"`), 1), 0o600)
+	if c := do(t, "POST", api+"/drafts/"+d.ID+"/send", nil, &e); c != 403 {
+		t.Fatalf("accept draft %d %+v", c, e)
+	}
+	_ = os.WriteFile(p, b, 0o600)
+	var ds []drafts.Draft
+	do(t, "GET", api+"/drafts", nil, &ds)
+	var v client.View
+	if c := do(t, "POST", api+"/drafts/"+d.ID+"/send", map[string]string{"hash": ds[0].Hash}, &v); c != 200 || v.State != handoff.StateFinalCall {
+		t.Fatalf("send %d %+v", c, v.State)
+	}
+}
+
+// The draft card shows every field Send posts (SEC I4): each json field of a new handoff and
+// of a message an agent may draft is read by the card.
+func TestDraftCardShowsEveryField(t *testing.T) {
+	js, err := fs.ReadFile(Static(), "inbox.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := bytes.Index(js, []byte("async function renderDrafts"))
+	j := bytes.Index(js, []byte("function renderNew"))
+	card := string(js[i:j])
+	tags := func(v any, prefix string, skip ...string) {
+		rt := reflect.TypeOf(v)
+		for k := range rt.NumField() {
+			tag, _, _ := strings.Cut(rt.Field(k).Tag.Get("json"), ",")
+			if tag == "" || slices.Contains(skip, tag) {
+				continue
+			}
+			if !strings.Contains(card, prefix+tag) {
+				t.Errorf("draft card does not show %s%s", prefix, tag)
+			}
+		}
+	}
+	tags(client.NewHandoff{}, "n.")
+	tags(handoff.Message{}, "m.", "seq", "at", "by", "rev") // the hub sets these
+	if !strings.Contains(card, "hash: d.hash") {
+		t.Error("send does not carry the hash of the draft the person read")
+	}
+}
+
+func shortPing(t *testing.T) {
+	t.Helper()
+	op, oc, or := PingEvery, ConnectedFor, RetryMin
+	PingEvery, ConnectedFor, RetryMin = 20*time.Millisecond, 300*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { PingEvery, ConnectedFor, RetryMin = op, oc, or })
+}
+
+// status says connected only while /v1/me answers; a removed member is told to join again.
+func TestStatusConnectedNeedsTheHub(t *testing.T) {
+	shortPing(t)
+	h := hubtest.New(t)
+	be := h.Join("be1", "backend")
+	x := New(Options{Env: be.Env, Notify: func() notifypolicy.Config { return notifypolicy.Config{} }})
+	api := serve(t, x)
+	stop := run(t, x)
+	defer stop()
+	var st status
+	if do(t, "GET", api+"/status", nil, &st); !st.Connected {
+		t.Fatalf("status %+v", st)
+	}
+	if err := hub.Remove(h.Dir, "be1"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "removed", func() bool {
+		do(t, "GET", api+"/status", nil, &st)
+		return !st.Connected && strings.Contains(st.Error, "removed from hub") && strings.Contains(st.Error, "join again")
+	})
+}
+
+func TestStatusNotConnectedWhenHubDown(t *testing.T) {
+	shortPing(t)
+	// A hub of our own we can stop.
+	data := t.TempDir()
+	hh, closeFn, err := hub.NewHandler(data, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeFn()
+	srv := httptest.NewServer(hh)
+	code, err := hub.Invite(data, "be1", "backend", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, r, pt, at, err := (&client.Client{URL: srv.URL}).Join(ctx, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := t.TempDir()
+	_ = hubcli.SaveToken(state, hubcli.Token{URL: srv.URL, Member: m, Role: r, Person: pt, Agent: at})
+	x := New(Options{Env: hubcli.Env{StateDir: func() (string, error) { return state, nil }}, Notify: func() notifypolicy.Config { return notifypolicy.Config{} }})
+	api := serve(t, x)
+	stop := run(t, x)
+	defer stop()
+	var st status
+	if do(t, "GET", api+"/status", nil, &st); !st.Connected {
+		t.Fatalf("status %+v", st)
+	}
+	srv.CloseClientConnections()
+	srv.Close()
+	waitFor(t, "not connected", func() bool { do(t, "GET", api+"/status", nil, &st); return !st.Connected && st.Error != "" })
+}
+
+// A running app follows `hub join` to another hub: new cursor, new counts, its events.
+func TestFollowsHubSwitch(t *testing.T) {
+	shortPing(t)
+	h1, h2 := hubtest.New(t), hubtest.New(t)
+	be := h1.Join("be1", "backend")
+	qa1 := h1.Join("qa1", "qa")
+	if _, err := qa1.Person.Create(ctx, client.NewHandoff{To: "be1", Title: "old hub", Kind: handoff.KindBug, Spec: hubtest.Spec}); err != nil {
+		t.Fatal(err)
+	}
+	ts := &toasts{}
+	x := New(Options{Env: be.Env, Toast: ts.add, StateFile: filepath.Join(t.TempDir(), "inbox.json"),
+		Notify: func() notifypolicy.Config { return notifypolicy.Config{} }})
+	stop := run(t, x)
+	defer stop()
+	waitFor(t, "badge on start", func() bool { n, _ := x.Unread(); return n == 1 })
+
+	be2 := h2.Join("be2", "backend")
+	qa2 := h2.Join("qa2", "qa")
+	tok2, _ := hubcli.LoadToken(be2.State)
+	if err := hubcli.SaveToken(be.State, tok2); err != nil { // hub join to h2 in the same state dir
+		t.Fatal(err)
+	}
+	waitFor(t, "switched", func() bool { x.mu.Lock(); defer x.mu.Unlock(); return strings.HasPrefix(x.hub, h2.URL) && x.connected })
+	if n, _ := x.Unread(); n != 0 {
+		t.Fatalf("old hub's count kept: %d", n)
+	}
+	due := time.Now().Add(time.Hour)
+	if _, err := qa2.Person.Create(ctx, client.NewHandoff{To: "be2", Title: "new hub", Kind: handoff.KindBug, Spec: hubtest.Spec, Due: &due}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "new hub's toast", func() bool { l := ts.list(); return len(l) == 1 && strings.Contains(l[0], "new hub") })
+}
+
+// A role handoff nobody took counts on start and is in filter=waiting ("Needs you"); with no
+// digest times nothing is queued (the badge counts it).
+func TestWaitingFilterAndNoDigest(t *testing.T) {
+	h := hubtest.New(t)
+	qa := h.Join("qa1", "qa")
+	be := h.Join("be1", "backend")
+	for _, nh := range []client.NewHandoff{
+		{To: "backend", Title: "role, direct", Kind: handoff.KindSpec, Spec: hubtest.Spec, Direct: true},
+		{To: "backend", Title: "role", Kind: handoff.KindSpec, Spec: hubtest.Spec},
+	} {
+		if _, err := qa.Person.Create(ctx, nh); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := be.Person.Create(ctx, client.NewHandoff{To: "qa", Title: "mine, waits on qa", Kind: handoff.KindVerify, Spec: hubtest.Spec}); err != nil {
+		t.Fatal(err)
+	}
+	x := New(Options{Env: be.Env, Notify: func() notifypolicy.Config { return notifypolicy.Config{} }})
+	api := serve(t, x)
+	var vs []client.View
+	if c := do(t, "GET", api+"/handoffs?filter=waiting", nil, &vs); c != 200 || len(vs) != 2 {
+		t.Fatalf("waiting %d %d", c, len(vs))
+	}
+	stop := run(t, x)
+	defer stop()
+	waitFor(t, "badge", func() bool { n, _ := x.Unread(); return n == 2 })
+	for i := range 5 {
+		if _, err := qa.Person.Create(ctx, client.NewHandoff{To: "be1", Title: fmt.Sprint("later ", i), Kind: handoff.KindSpec, Spec: hubtest.Spec}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, "counted", func() bool { n, _ := x.Unread(); return n == 7 })
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if len(x.pending) != 0 {
+		t.Fatalf("queued for a digest that never comes: %d", len(x.pending))
 	}
 }

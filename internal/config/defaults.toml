@@ -36,6 +36,10 @@ quiet = "19:00-09:00"
 # Mode of a new handoff: facts-auto (agents settle fact points), review or manual.
 mode = "facts-auto"
 
+[handoff]
+# Where cairn handoff contract ID --save writes a contract, relative to the project's root.
+contract_dir = "contracts"
+
 [ui.web]
 port = 0
 theme = "dark"

@@ -40,8 +40,8 @@ const (
 	KindVerify Kind = "verify"
 )
 
-// Mode says how far agents may act on their own in a handoff. Drafting semantics belong to
-// callers; the model only refuses agent messages in manual mode.
+// Mode says how far agents may act on their own in a handoff. Agents post only in facts-auto;
+// in review and manual their messages are drafts the owner sends (callers keep the drafts).
 type Mode string
 
 const (
@@ -61,6 +61,7 @@ const (
 	MaxOptions           = 5
 	MaxField             = 1 << 10 // ref, parent, verify_by, member names, each option
 	DefaultMaxAgentTurns = 20
+	MaxAgentTurns        = 100 // the budget a handoff may set
 	staleLimit           = 2
 )
 
@@ -102,7 +103,7 @@ type Message struct {
 	Seq      int        `json:"seq"`
 	At       time.Time  `json:"at"`
 	By       Actor      `json:"by"`
-	Op       string     `json:"op"` // open|answer|resolve|revise|note|decide|accept|reject|cancel|reopen|call
+	Op       string     `json:"op"` // open|answer|resolve|revise|note|decide|accept|reject|cancel|reopen|call|claim
 	Point    int        `json:"point,omitempty"`
 	Text     string     `json:"text,omitempty"` // revise: the new spec (empty = unchanged); accept: "yes, if" conditions
 	Evidence []Evidence `json:"evidence,omitempty"`
@@ -158,6 +159,12 @@ type Event struct {
 	Handoff    string   `json:"handoff"`
 	To         []string `json:"to,omitempty"`
 	Conditions []string `json:"conditions,omitempty"`
+	// Reason says why a needs-person event came when no point newly needs a person: the
+	// side named in To must act next (its agent, or the person).
+	Reason string `json:"reason,omitempty"`
+	// Urgent marks an event that blocks someone now (set by the hub on a direct handoff or one
+	// due within a day); notification policy shows it at once.
+	Urgent bool `json:"urgent,omitempty"`
 }
 
 // Options are the optional fields of New.
@@ -214,8 +221,8 @@ func New(from Actor, to, title string, k Kind, spec, contract string, opts Optio
 	default:
 		return Handoff{}, invalid("unknown mode %q", opts.Mode)
 	}
-	if opts.MaxAgentTurns < 0 {
-		return Handoff{}, invalid("max agent turns is negative")
+	if opts.MaxAgentTurns < 0 || opts.MaxAgentTurns > MaxAgentTurns {
+		return Handoff{}, invalid("max agent turns is 1..%d (0: default %d)", MaxAgentTurns, DefaultMaxAgentTurns)
 	}
 	if opts.MaxAgentTurns == 0 {
 		opts.MaxAgentTurns = DefaultMaxAgentTurns
@@ -322,38 +329,55 @@ func other(side string) string {
 	return "sender"
 }
 
-// WaitingOn returns whose action the handoff needs now: the receiver or sender person (a role
-// name for an unclaimed role handoff), or "" while agents are working or once it is closed.
+// WaitingOn returns whose move the handoff needs now: the deciding person of that side (a role
+// name for an unclaimed role handoff), or "" once it is closed. While agents work it names the
+// person whose agent (or who) acts next, so an open handoff never waits on nobody.
 func (h Handoff) WaitingOn(roles map[string]string) string {
+	side, _ := h.next(roles)
+	if side == "" {
+		return ""
+	}
+	return h.decider(side)
+}
+
+// next returns the side whose move it is and the point that move is about (0: none).
+func (h Handoff) next(roles map[string]string) (string, int) {
 	switch h.State {
 	case StateSubmitted:
-		return h.decider("receiver")
+		return "receiver", 0
 	case StateFinalCall:
 		if h.Receiver == "" || !h.Accepted[h.Receiver] {
-			return h.decider("receiver")
+			return "receiver", 0
 		}
-		return h.From
-	case StateInputRequired:
-		// A point waiting for a person: an agent escalates to its own person; a person's
-		// point waits on the other side. Otherwise (agents stopped) the first open point waits
-		// on the side that did not raise it.
+		return "sender", 0
+	case StateWorking, StateInputRequired:
+		// A point waiting for a person first: an agent escalates to its own person; a
+		// person's point waits on the other side. Then the first open point: the side that did
+		// not post last on it (an unanswered point waits on the other side, an answered one on
+		// its raiser).
 		for _, p := range h.Points {
 			if p.Status == "needs-person" {
 				s := h.Side(p.By.Member, roles)
 				if !p.By.Agent {
 					s = other(s)
 				}
-				return h.decider(s)
+				return s, p.ID
 			}
 		}
 		for _, p := range h.Points {
 			if p.Status == "open" {
-				return h.decider(other(h.Side(p.By.Member, roles)))
+				last := p.By.Member
+				for _, m := range h.Msgs {
+					if m.Point == p.ID {
+						last = m.By.Member
+					}
+				}
+				return other(h.Side(last, roles)), p.ID
 			}
 		}
-		return h.decider("receiver")
+		return "receiver", 0
 	}
-	return ""
+	return "", 0
 }
 
 // Agenda lists the unresolved points a person escalated to a live call.

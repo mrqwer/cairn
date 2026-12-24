@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -24,7 +26,7 @@ func NewHandoffCmd(env Env) *cobra.Command {
 	}
 	cmd.AddCommand(newLsCmd(env), newShowCmd(env), newSendCmd(env), newReplyCmd(env),
 		newAcceptCmd(env), newCloseCmd(env, "reject", "Reject a handoff sent to you"),
-		newCloseCmd(env, "cancel", "Cancel a handoff you sent"), newDecideCmd(env), newContractCmd(env),
+		newCloseCmd(env, "cancel", "Cancel a handoff you sent"), newTakeCmd(env), newDecideCmd(env), newContractCmd(env),
 		newDraftsCmd(env), newSendDraftCmd(env), newDropDraftCmd(env))
 	return cmd
 }
@@ -348,16 +350,48 @@ func post(cmd *cobra.Command, env Env, id string, m handoff.Message) error {
 
 func newAcceptCmd(env Env) *cobra.Command {
 	var cond string
+	var rev int
 	cmd := &cobra.Command{
 		Use:   "accept ID",
 		Short: "Accept the final call (--if: \"yes, if\" conditions, carried into the verify handoff)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return post(cmd, env, args[0], handoff.Message{Op: "accept", Text: cond})
+			if rev == 0 {
+				c, _, err := env.Client(false)
+				if err != nil {
+					return err
+				}
+				v, err := c.Get(cmd.Context(), trimID(args[0]))
+				if err != nil {
+					return err
+				}
+				rev = v.Revs[len(v.Revs)-1].N
+			}
+			err := post(cmd, env, args[0], handoff.Message{Op: "accept", Text: cond, Rev: rev})
+			var ae *client.APIError
+			if errors.As(err, &ae) && ae.Status == http.StatusConflict && strings.Contains(ae.Msg, "spec changed") {
+				return fmt.Errorf("not accepted: the spec changed after revision %d; re-read it: %s handoff show %s (%s)", rev, env.prog(), trimID(args[0]), sl(ae.Msg))
+			}
+			if err == nil {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "accepted revision %d\n", rev)
+			}
+			return err
 		},
 	}
 	cmd.Flags().StringVar(&cond, "if", "", "accept with conditions")
+	cmd.Flags().IntVar(&rev, "rev", 0, "the spec revision you read (show prints it; default: the current one); a newer one makes the hub refuse")
 	return cmd
+}
+
+func newTakeCmd(env Env) *cobra.Command {
+	return &cobra.Command{
+		Use:   "take ID",
+		Short: "Take a handoff sent to your role: it becomes yours, and your agent may work on it",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return post(cmd, env, args[0], handoff.Message{Op: "claim"})
+		},
+	}
 }
 
 func newCloseCmd(env Env, op, short string) *cobra.Command {
@@ -386,34 +420,41 @@ func newDecideCmd(env Env) *cobra.Command {
 				return fmt.Errorf("point %q is not a number", args[1])
 			}
 			text := args[2]
+			c, _, err := env.Client(false)
+			if err != nil {
+				return err
+			}
+			v, err := c.Get(cmd.Context(), trimID(args[0]))
+			if err != nil {
+				return err
+			}
 			if n, err := strconv.Atoi(text); err == nil {
-				c, _, err := env.Client(false)
-				if err != nil {
-					return err
-				}
-				v, err := c.Get(cmd.Context(), trimID(args[0]))
-				if err != nil {
-					return err
-				}
 				for _, p := range v.Points {
 					if p.ID == pt && n >= 1 && n <= len(p.Options) {
 						text = p.Options[n-1]
 					}
 				}
 			}
-			return post(cmd, env, args[0], handoff.Message{Op: "decide", Point: pt, Text: text})
+			// The decision is made on the revision read now.
+			return post(cmd, env, args[0], handoff.Message{Op: "decide", Point: pt, Text: text, Rev: v.Revs[len(v.Revs)-1].N})
 		},
 	}
 }
 
 func newContractCmd(env Env) *cobra.Command {
 	var rev int
+	var save bool
 	cmd := &cobra.Command{
-		Use:     "contract ID",
-		Short:   "Print the contract of a handoff (the current revision's)",
-		Example: `  handoff contract 12 > api/contract.yaml`,
-		Args:    cobra.ExactArgs(1),
+		Use:   "contract ID [DIR]",
+		Short: "Print the contract of a handoff (the current revision's), or --save it into the project",
+		Example: `  handoff contract 12 > api/contract.yaml
+  handoff contract 12 --save          # into the project's handoff.contract_dir (default contracts/)
+  handoff contract 12 --save api/     # into api/`,
+		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 2 && !save {
+				return errors.New("a folder goes with --save: handoff contract ID --save DIR")
+			}
 			c, _, err := env.Client(false)
 			if err != nil {
 				return err
@@ -432,6 +473,18 @@ func newContractCmd(env Env) *cobra.Command {
 			if r.Contract == "" {
 				return fmt.Errorf("#%s revision %d has no contract", v.ID, r.N)
 			}
+			if save {
+				dir := ""
+				if len(args) == 2 {
+					dir = args[1]
+				}
+				p, err := env.saveContract(dir, v, r)
+				if err != nil {
+					return err
+				}
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "saved the contract of #%s (revision %d) to %s\n", v.ID, r.N, p)
+				return err
+			}
 			text := r.Contract
 			if f, ok := cmd.OutOrStdout().(*os.File); ok {
 				if fi, err := f.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
@@ -443,5 +496,78 @@ func newContractCmd(env Env) *cobra.Command {
 		},
 	}
 	cmd.Flags().IntVar(&rev, "rev", 0, "a given revision (default the current one)")
+	cmd.Flags().BoolVar(&save, "save", false, "write it to a file in DIR (default the project's handoff.contract_dir) instead of printing it")
 	return cmd
+}
+
+// saveContract writes r's contract to <dir>/<id>-<title>.<ext> (dir "" = Env.ContractDir) and
+// returns the path. The name comes from the id and a cleaned title, never from hub text as is.
+func (e Env) saveContract(dir string, v client.View, r handoff.Revision) (string, error) {
+	if dir == "" {
+		if e.ContractDir == nil {
+			dir = "contracts"
+		} else {
+			d, err := e.ContractDir()
+			if err != nil {
+				return "", err
+			}
+			dir = d
+		}
+	}
+	ext := ".txt"
+	switch t := strings.TrimSpace(r.Contract); {
+	case strings.HasPrefix(t, "{") || strings.HasPrefix(t, "["):
+		ext = ".json"
+	case strings.HasPrefix(t, "openapi:") || strings.HasPrefix(t, "swagger:") || strings.HasPrefix(t, "asyncapi:") || strings.HasPrefix(t, "---"):
+		ext = ".yaml"
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	p := filepath.Join(dir, v.ID+"-"+slug(v.Title)+ext)
+	tmp, err := os.CreateTemp(dir, ".contract.tmp*")
+	if err != nil {
+		return "", err
+	}
+	_, err = tmp.WriteString(r.Contract)
+	if err == nil {
+		err = tmp.Chmod(0o644)
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), p)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+		return "", err
+	}
+	return p, nil
+}
+
+// slug is a file-name part from a title: lower-case ASCII letters and digits joined by "-",
+// at most 40 characters ("contract" when nothing is left).
+func slug(s string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(s) {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			if dash && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			b.WriteRune(r)
+			dash = false
+		default:
+			dash = true
+		}
+		if b.Len() >= 40 {
+			break
+		}
+	}
+	if b.Len() == 0 {
+		return "contract"
+	}
+	return b.String()
 }

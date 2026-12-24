@@ -285,11 +285,11 @@ func TestDraftSendUsesDefaultMode(t *testing.T) {
 	ts := newServerWith(t, Options{State: alice.State})
 	ts.must(200, "PUT", "/api/settings", map[string]any{"hub": map[string]string{"digest": "", "quiet": "", "mode": "review"}}, nil)
 	st := drafts.ForState(alice.State)
-	d, err := st.Save(drafts.Draft{New: &client.NewHandoff{To: "bob", Title: "Agent's draft", Kind: handoff.KindSpec, Spec: hubtest.Spec}})
+	d, err := st.Save(drafts.Draft{Author: "alice", New: &client.NewHandoff{To: "bob", Title: "Agent's draft", Kind: handoff.KindSpec, Spec: hubtest.Spec}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	explicit, err := st.Save(drafts.Draft{New: &client.NewHandoff{To: "bob", Title: "Chosen mode", Kind: handoff.KindSpec, Spec: hubtest.Spec, Mode: handoff.ModeManual}})
+	explicit, err := st.Save(drafts.Draft{Author: "alice", New: &client.NewHandoff{To: "bob", Title: "Chosen mode", Kind: handoff.KindSpec, Spec: hubtest.Spec, Mode: handoff.ModeManual}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,8 +298,8 @@ func TestDraftSendUsesDefaultMode(t *testing.T) {
 	if v.Mode != handoff.ModeReview {
 		t.Errorf("sent mode = %q, want the setting (review)", v.Mode)
 	}
-	if code, _ := ts.call("POST", "/api/hub/drafts/"+d.ID+"/send", nil); code != 404 {
-		t.Errorf("second send = %d, want 404 (no double post)", code)
+	if code, _ := ts.call("POST", "/api/hub/drafts/"+d.ID+"/send", nil); code != 409 {
+		t.Errorf("second send = %d, want 409 (no double post)", code)
 	}
 	ts.must(200, "POST", "/api/hub/drafts/"+explicit.ID+"/send", nil, &v)
 	if v.Mode != handoff.ModeManual {
@@ -340,6 +340,12 @@ func TestStartReview(t *testing.T) {
 	}
 	var info sessionInfo
 	ts.must(201, "POST", "/api/projects/"+p.ID+"/review", map[string]string{"tool": "claude", "handoff": "#" + v.ID}, &info)
+	// Start review on a role handoff nobody took takes it for the person.
+	role := sendHandoff(t, bob, "backend")
+	ts.must(201, "POST", "/api/projects/"+p.ID+"/review", map[string]string{"tool": "claude", "handoff": role.ID}, nil)
+	if got, err := bob.Person.Get(context.Background(), role.ID); err != nil || got.Receiver != "alice" {
+		t.Fatalf("role handoff not taken: %q %v", got.Receiver, err)
+	}
 	want := reviewPrompt(v.ID)
 	if info.Draft != want || !strings.Contains(want, "handoff #"+v.ID) || !strings.Contains(want, "handoff_show") ||
 		strings.Contains(want, v.Title) {

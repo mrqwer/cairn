@@ -66,6 +66,7 @@ var docs = map[string]string{
 	"hub.digest":                   "times non-urgent hub updates are shown together, e.g. 09:00,14:00; empty: never (badge only)",
 	"hub.quiet":                    "quiet hours HH:MM-HH:MM when even urgent hub notifications wait; empty: none",
 	"hub.mode":                     "mode of a new handoff: facts-auto (agents settle fact points), review or manual",
+	"handoff.contract_dir":         "where cairn handoff contract ID --save writes a contract, relative to the project's root",
 	"tmux.socket":                  "tmux server outside tmux: cairn (its own), default (yours), or empty (cairn decides)",
 	"sync.tmux_hooks":              "cairn sync sets tmux hooks (index 77) so hand changes show at once",
 	"sync.adopt_tmux_renames":      "write a hand rename of a managed session or window into its project (off: drift)",
