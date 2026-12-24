@@ -204,11 +204,17 @@ func TestImportDoesNotWriteConfig(t *testing.T) {
 	}
 	snap := func() map[string]string {
 		m := map[string]string{}
-		_ = filepath.WalkDir(cfg, func(p string, d fs.DirEntry, err error) error {
+		_ = filepath.WalkDir(cfg, func(p string, _ fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-			fi, _ := d.Info()
+			// Lstat, not d.Info: on Windows d.Info comes from the parent's
+			// directory index, where NTFS updates a directory's time lazily
+			// (projects/ looked changed after its demo.toml was written).
+			fi, err := os.Lstat(p)
+			if err != nil {
+				return err
+			}
 			b, _ := os.ReadFile(p)
 			m[p] = fi.ModTime().String() + string(b)
 			return nil
