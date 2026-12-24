@@ -57,6 +57,12 @@ func Conformance(t testing.TB, a adapter.Adapter, fake string) {
 	}
 	// Project dirs ride along with the profile flags.
 	pargs = append(pargs, a.DirArgs([]string{"/conformance/extra dir"})...)
+	// So does cairn's MCP server once a hub is joined.
+	margs, err := a.MCPArgsFor("/conformance/mcp dir/cairn.json", "/conformance/bin dir/cairn")
+	if err != nil {
+		t.Fatalf("%s: mcp_args: %v", a.Name, err)
+	}
+	pargs = append(pargs, margs...)
 	hookArgs, self := cf.hooks()
 
 	c := conv.Conversation{ID: confConvID, Name: confName, NativeID: confNativeID, Cwd: cf.dir, Tool: a.Name}

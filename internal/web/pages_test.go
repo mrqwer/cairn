@@ -358,15 +358,19 @@ func TestStaticBudget60KiB(t *testing.T) {
 	// the project board's tab (board.js and its CSS, +7.9 KB) to 241;
 	// the control surface (control.js, the sheet's More, +6.7 KB) to 248;
 	// the board's stale-notes guard and the note size checks (+1.9 KB) to 250.
-	// Neither may parse markup from data.
-	total, app := 0, 0
+	// Neither may parse markup from data. The hub inbox's UI (hub/inbox.js
+	// and hub/inbox.css, shared with cairn-desk, 31.3 KB) has its own 32 KiB.
+	total, app, hub := 0, 0, 0
 	for name, f := range staticByHash {
 		if f.ctype == "image/png" {
 			continue // the two icons are binary assets, each under 20 KB (TestManifestServed)
 		}
-		if strings.HasPrefix(name, "app.") || strings.HasPrefix(name, "js/") {
+		switch {
+		case strings.HasPrefix(name, "app.") || strings.HasPrefix(name, "js/"):
 			app += len(f.body)
-		} else {
+		case strings.HasPrefix(name, "hub/"):
+			hub += len(f.body)
+		default:
 			total += len(f.body)
 		}
 		if f.ctype == "" {
@@ -374,9 +378,9 @@ func TestStaticBudget60KiB(t *testing.T) {
 		}
 	}
 	// cairn.css, cairn.js, cairn.svg, app.css, the modules, sw.js, the manifest
-	// and the two icons.
-	if total > 60<<10 || app > 250<<10 || len(staticByHash) != 4+2+2+len(appModules(t)) {
-		t.Fatalf("static: %d files, %d bytes (budget 60 KiB), app %d bytes (budget 250 KiB)", len(staticByHash), total, app)
+	// the two icons and the hub's two files.
+	if total > 60<<10 || app > 250<<10 || hub > 32<<10 || len(staticByHash) != 4+2+2+2+len(appModules(t)) {
+		t.Fatalf("static: %d files, %d bytes (budget 60 KiB), app %d bytes (budget 250 KiB), hub %d bytes (budget 32 KiB)", len(staticByHash), total, app, hub)
 	}
 	js := string(mustStatic("cairn.js"))
 	if n := strings.Count(js, "\n"); n > 400 {

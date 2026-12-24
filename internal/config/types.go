@@ -50,6 +50,14 @@ type Sync struct {
 type Hub struct {
 	// URL is the hub's https URL; empty: no hub (cairn behaves as without one).
 	URL string `toml:"url"`
+	// Digest is when the hub's non-urgent updates are shown at once: "HH:MM" times, comma
+	// separated; empty: never (only the inbox badge).
+	Digest string `toml:"digest"`
+	// Quiet is "HH:MM-HH:MM" (may wrap midnight) when even urgent hub notifications wait;
+	// empty: none.
+	Quiet string `toml:"quiet"`
+	// Mode is the mode of a new handoff when none is given: facts-auto, review or manual.
+	Mode string `toml:"mode"`
 }
 
 // UI configures the terminal UI and the web dashboard.

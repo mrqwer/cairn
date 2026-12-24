@@ -67,7 +67,18 @@ type Deps struct {
 	// spec v3 §9.2), calling progress after each batch; MaybeImport runs
 	// it in the background at most every ImportEvery (nil: never).
 	Import func(ctx context.Context, progress func(view.ImportProgress)) error
+	// Hub is the team hub inbox's JSON API (internal/hub/inbox), served at
+	// /api/hub/ behind every check of the other routes (writes carry the
+	// CSRF token in the X-Cairn-Csrf header); nil: no hub routes.
+	Hub http.Handler
 }
+
+// hubPrefix is where Deps.Hub is mounted; hubCSRFHeader carries its
+// writes' CSRF token.
+const (
+	hubPrefix     = "/api/hub"
+	hubCSRFHeader = "X-Cairn-Csrf"
+)
 
 // ImportEvery is how often page loads may run Deps.Import.
 var ImportEvery = 30 * time.Second
@@ -408,9 +419,16 @@ func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	s.appRoutes(mux)
 	mux.HandleFunc("GET /api/v1/{name...}", s.api)
+	if s.d.Hub != nil {
+		hub := http.StripPrefix(hubPrefix, s.d.Hub)
+		for _, m := range []string{"GET", "POST", "DELETE"} {
+			mux.Handle(m+" "+hubPrefix+"/", hub)
+		}
+	}
 	mux.HandleFunc("GET /events", s.serveEvents)
 	mux.HandleFunc("GET /static/{name}", s.static)
 	mux.HandleFunc(staticJSPattern, s.static)
+	mux.HandleFunc(staticHubPattern, s.static)
 	mux.HandleFunc("GET /sw.js", s.pwaFile("sw.js"))
 	mux.HandleFunc("GET /manifest.webmanifest", s.pwaFile("manifest.webmanifest"))
 	mux.HandleFunc("GET /actions/{id}", s.actionPage)

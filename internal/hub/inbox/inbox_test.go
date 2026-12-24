@@ -477,3 +477,25 @@ func TestCatchUpRespectsQuietHours(t *testing.T) {
 		t.Fatalf("after quiet: %v", got)
 	}
 }
+
+// The default mode (hub.mode) is in status for the new-handoff form and fills a handoff posted
+// without one; an explicit mode wins.
+func TestHandlerDefaultMode(t *testing.T) {
+	h := hubtest.New(t)
+	qa := h.Join("quinn", "qa")
+	h.Join("bob", "backend")
+	env := qa.Env
+	env.DefaultMode = func() string { return "review" }
+	api := serve(t, New(Options{Env: env}))
+	var st struct{ Mode string }
+	if do(t, "GET", api+"/status", nil, &st) != 200 || st.Mode != "review" {
+		t.Fatalf("status mode %q", st.Mode)
+	}
+	for body, want := range map[string]handoff.Mode{"": handoff.ModeReview, "manual": handoff.ModeManual} {
+		var v client.View
+		nh := client.NewHandoff{To: "backend", Title: "t " + body, Kind: handoff.KindSpec, Spec: hubtest.Spec, Mode: handoff.Mode(body)}
+		if code := do(t, "POST", api+"/handoffs", nh, &v); code != 201 && code != 200 || v.Mode != want {
+			t.Fatalf("mode %q: %d %q", body, code, v.Mode)
+		}
+	}
+}

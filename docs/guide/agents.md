@@ -92,7 +92,14 @@ claude, codex and agy) is rendered once per existing dir and passed with the pro
 `{profile_args...}`. A tool without `add_dir`, or a command without `{profile_args...}`, gets none.
 `agent doctor` checks the flag against the tool's help like the others.
 
-When writing adapter arguments in `commands`, `profile_flags` or `add_dir`, use `{{` and `}}` for
+Once a team hub is joined ([hub.md](hub.md)), the adapter's `mcp_args` pass cairn's MCP server
+(`cairn mcp`, the handoff tools) the same way, at `{profile_args...}`. `{mcp_config}` is a file cairn
+writes (0600, `<state>/agents/mcp/cairn.json`, `{"mcpServers":{"cairn":{"command":<cairn>,"args":["mcp"]}}}`)
+and `{cairn}` the cairn binary. Built in: claude `["--mcp-config", "{mcp_config}"]`, codex
+`["-c", 'mcp_servers.cairn.command="{cairn}"', "-c", 'mcp_servers.cairn.args=["mcp"]']`, agy none.
+Without a hub nothing is added.
+
+When writing adapter arguments in `commands`, `profile_flags`, `add_dir` or `mcp_args`, use `{{` and `}}` for
 literal braces. For example, the TOML argument `'--json={{"a":1}}'` passes `--json={"a":1}` as one
 argument. Use single braces for placeholders such as `{dir}`.
 

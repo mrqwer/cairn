@@ -209,9 +209,10 @@ var volatile = map[string][]string{
 	"project_dir_rm":        {"/rev"},
 	"project_rename":        {"/rev"},
 	// The hub stamps members and handoffs with the time of the run.
-	"hub_members":  {"/*/joined"},
-	"handoff_ls":   {"/*/created", "/*/updated", "/*/state_since", "/*/revs/*/at", "/*/msgs/*/at", "/*/waiting_for_seconds"},
-	"handoff_show": {"/created", "/updated", "/state_since", "/revs/*/at", "/msgs/*/at", "/waiting_for_seconds"},
+	"hub_members":    {"/*/joined"},
+	"handoff_ls":     {"/*/created", "/*/updated", "/*/state_since", "/*/revs/*/at", "/*/msgs/*/at", "/*/waiting_for_seconds"},
+	"handoff_show":   {"/created", "/updated", "/state_since", "/revs/*/at", "/msgs/*/at", "/waiting_for_seconds"},
+	"handoff_drafts": {"/*/id", "/*/created"},
 }
 
 func jsonCases() []jsonCase {
@@ -221,6 +222,7 @@ func jsonCases() []jsonCase {
 		{name: "hub_members", args: []string{"hub", "members", "--json"}, setup: jsonHub},
 		{name: "handoff_ls", args: []string{"handoff", "ls", "--json"}, setup: jsonHub},
 		{name: "handoff_show", args: []string{"handoff", "show", "1", "--json"}, setup: jsonHub},
+		{name: "handoff_drafts", args: []string{"handoff", "drafts", "--json"}, setup: jsonHubDraft},
 		{name: "sync_plan", args: []string{"sync", "--plan", "--json"}},
 		{name: "sync_plan_demo", args: []string{"sync", "demo", "--plan", "--json"}},
 		{name: "agent_ls", args: []string{"agent", "ls", "--json"}, setup: func(t *testing.T, f *jsonFix) {

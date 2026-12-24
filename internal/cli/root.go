@@ -111,7 +111,7 @@ func NewRootCmd() *cobra.Command {
 	}
 	// Current, listed by cairn system --help.
 	for _, c := range []*cobra.Command{renamed(newAgentsNewCmd(), "new"), newLsCmd(), newFindCmd(), newSyncCmd(), newHistoryCmd(),
-		newProjectCmd(), newTaskCmd(), newNoteCmd(), newConfigCmd(), newSettingsCmd()} {
+		newProjectCmd(), newTaskCmd(), newNoteCmd(), newConfigCmd(), newSettingsCmd(), newMCPCmd()} {
 		c.Hidden = true
 		root.AddCommand(c)
 	}

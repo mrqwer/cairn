@@ -29,6 +29,12 @@ context = false
 [hub]
 # The team hub joined with cairn hub join; empty: none.
 url = ""
+# When non-urgent hub updates are shown together ("HH:MM", comma separated; empty: never).
+digest = "09:00,14:00"
+# Quiet hours: even urgent hub notifications wait until they end (empty: none).
+quiet = "19:00-09:00"
+# Mode of a new handoff: facts-auto (agents settle fact points), review or manual.
+mode = "facts-auto"
 
 [ui.web]
 port = 0

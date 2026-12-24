@@ -415,6 +415,7 @@ func (p *prober) usedFlags() []string {
 		addFrom(p.a.ProfileFlags[n], 0)
 	}
 	addFrom(p.a.AddDir, 0)
+	addFrom(p.a.MCPArgs, 0)
 	return flags
 }
 

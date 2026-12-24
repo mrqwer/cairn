@@ -394,6 +394,7 @@
         h('option', { value: 'facts-auto' }, 'facts-auto: agents settle facts'),
         h('option', { value: 'review' }, 'review: I send every agent reply'),
         h('option', { value: 'manual' }, 'manual: agents only draft'));
+      if (st.status && st.status.mode) mode.value = st.status.mode;
       const direct = h('input', { type: 'checkbox', name: 'direct' });
       const spec = h('textarea', { rows: 16, required: true, class: 'ci-mono', name: 'spec' });
       spec.value = TEMPLATE;

@@ -225,7 +225,12 @@ func (e *agentsEnv) paneProfileArgs(out io.Writer) func(conv.Conversation, adapt
 			}
 			dirs = append(dirs, d)
 		}
-		return append(ls.args, a.DirArgs(dirs)...), nil
+		args := append(ls.args, a.DirArgs(dirs)...)
+		margs, err := hubMCPArgs(a, e.dirs, agentSelf())
+		if err != nil {
+			_, _ = fmt.Fprintf(out, "note: the hub tools are not passed to %s: %s\n", a.Name, ui.SafeLine(err.Error()))
+		}
+		return append(args, margs...), nil
 	}
 }
 

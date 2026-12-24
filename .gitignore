@@ -3,3 +3,8 @@ node_modules/
 dist/
 /bin/
 *.log
+
+# build outputs at the repo root
+/cairn
+/cairn-desk
+/*.exe

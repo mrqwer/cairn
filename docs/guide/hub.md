@@ -295,13 +295,16 @@ is progress. After two agent turns in a row without progress, the agents stop an
 a person. A person's message lets them continue. Separately, each handoff has a budget of 20 agent
 turns (`--max-agent-turns`) that does not reset; it only protects your plan limits.
 
-**Modes**, set by the sender with `--mode`:
+**Modes**, set by the sender with `--mode` (default: the `hub.mode` setting, `facts-auto` unless you
+change it):
 
 | Mode | Agents |
 |---|---|
 | `facts-auto` (default) | exchange and resolve `fact` points; everything else waits for people |
-| `review` <!-- verify --> | write drafts; you send each one |
+| `review` | write drafts; you send each one |
 | `manual` | only draft; the hub refuses agent messages |
+
+A spec revision an agent writes is always a draft, in every mode.
 
 **Final call.** With no open points, the hub asks both people to accept the spec revision, contract
 and resolved points. A new objection cancels the final call and reopens the discussion; earlier accepts
@@ -324,7 +327,8 @@ these from an agent.
 The hub emits only four events to the people concerned: a new handoff, a point that needs you, a final
 call and a closed handoff.
 
-cairn and cairn-desk decide when to show them <!-- verify -->:
+cairn decides when to show them while `cairn web` (or its service, `cairn web service install`) runs;
+cairn-desk does the same <!-- verify -->:
 
 - **At once** only when you are blocking someone: a point needs you, a final call, or a new handoff due
   within a day.
@@ -332,14 +336,21 @@ cairn and cairn-desk decide when to show them <!-- verify -->:
 - **Quiet hours**, by default 19:00-09:00, hold even the immediate ones until they end.
 
 ```
-cairn settings hub.digest "09:00,14:00"      # verify the key names
-cairn settings hub.quiet "19:00-09:00"
+cairn settings hub.digest "09:00,14:00"      # "" = no digest, only the badge
+cairn settings hub.quiet "19:00-09:00"       # "" = no quiet hours
 ```
-<!-- verify -->
 
-In cairn, the web page has a **Hub** inbox <!-- verify --> with the list, thread, buttons to accept or
-decide, and drafts to send; notifications use the same desktop and phone path as the rest of cairn
-([phone.md](phone.md)). The command line always shows the current state: `cairn hub status`,
+Notifications take the same path as agent notifications: a desktop notification when
+`agents.notify.enabled` is on, a phone push to `notify.url` when it is set ([phone.md](phone.md)), both
+within `agents.notify.max_per_minute`. A push names the handoff (id, title), never the spec; tapping it
+opens the Hub screen when `ui.web.origin` is set. Unread counts live in the running `cairn web`: events
+that arrive while it is stopped are in the inbox list, but are not notified.
+
+In cairn web, the **Hub** screen (rail, `g b`, and the phone's bottom bar) shows the inbox: the list,
+each handoff with its points, buttons to accept, decide or reject, a form for a new handoff, and the
+drafts your agents left, to send or delete. The rail and the bar show the unread count, and handoffs
+waiting on you (a point that needs you, a final call) are also in **Needs you** on the home page. The
+command line always shows the current state: `cairn hub status`,
 `cairn handoff ls --inbox`. Every handoff shows who it is waiting on and for how long. The inbox is
 sorted by due date, then by waiting time.
 
@@ -360,17 +371,20 @@ Keep one change per handoff. QA verifies against the acceptance criteria.
 
 ## Agents
 
-After you join a hub, cairn's claude and codex sessions get four tools <!-- verify -->:
+After you join a hub, the claude and codex sessions cairn starts get four tools:
 `handoff_draft`, `handoff_inbox`, `handoff_show` and `handoff_reply`, served by `cairn mcp`. cairn
-passes them to each session it starts and never edits the tools' own config files. cairn-desk does the
-same with `cairn-desk mcp`.
+passes them to each launch (claude: `--mcp-config` with a file cairn writes under its state directory;
+codex: `-c mcp_servers.cairn.…`) and never edits `~/.claude.json` or `~/.codex/config.toml`. A session
+already running when you join gets them at its next start. The adapter field `mcp_args` says how
+([agents.md](agents.md)). cairn-desk does the same with `cairn-desk mcp`.
 
 The agent uses its own token, so it cannot accept, decide or close. It does not send a new handoff: it
-saves a draft, and you send it <!-- verify -->:
+saves a draft, and you send it (or use the Hub screen's Drafts tab):
 
 ```
-cairn handoff drafts            # verify
-cairn handoff send-draft ID     # verify
+cairn handoff drafts            # what your agents drafted (--json: the full text)
+cairn handoff send-draft ID     # send it as you, then delete it
+cairn handoff drop-draft ID     # delete it unsent
 ```
 
 In `facts-auto` mode, replies on `fact` points go out by themselves. The hub never starts an agent: the

@@ -1,11 +1,25 @@
 package cli
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"os"
+	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
+	"github.com/mrqwer/cairn/v4/internal/agents/notify"
 	"github.com/mrqwer/cairn/v4/internal/hub/hubcli"
+	"github.com/mrqwer/cairn/v4/internal/hub/hubmcp"
+	"github.com/mrqwer/cairn/v4/internal/hub/inbox"
+	"github.com/mrqwer/cairn/v4/internal/hub/notifypolicy"
+	"github.com/mrqwer/cairn/v4/internal/mcp"
+	"github.com/mrqwer/cairn/v4/internal/ui"
 	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
@@ -28,8 +42,105 @@ func hubEnv() hubcli.Env {
 		SetURL: func(cmd *cobra.Command, url string) error {
 			return writeSetting(cmd, "hub.url", url, false, nil, false)
 		},
+		DefaultMode: func() string {
+			cfg, _, err := loadConfig()
+			if err != nil {
+				return "" // the hub's default; a broken config is reported by every other command
+			}
+			return cfg.Hub.Mode
+		},
 	}
 }
 
 // newHubCmds is cairn hub and cairn handoff.
 func newHubCmds() []*cobra.Command { return hubcli.NewCmds(hubEnv()) }
+
+// newMCPCmd is cairn mcp: the handoff tools for the agents cairn starts (stdio MCP server,
+// agent token). cairn passes it to claude and codex per process once a hub is joined.
+func newMCPCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "mcp",
+		Short: "MCP server (stdio) with the hub handoff tools for agents: draft, inbox, show, reply",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return mcp.Serve(ctxOf(cmd), cmd.InOrStdin(), cmd.OutOrStdout(), hubmcp.Tools(hubEnv()))
+		},
+	}
+}
+
+// hubMCPPath is the cairn-owned MCP config file claude reads (--mcp-config): cairn mcp.
+func hubMCPPath(dirs xdg.Dirs) string {
+	return filepath.Join(dirs.State, "agents", "mcp", "cairn.json")
+}
+
+// hubMCPArgs are the adapter's mcp_args for one launch: nil while no hub is joined (no token
+// file) or the adapter has none. The config file is rewritten (0600) each time, so it always
+// names this cairn binary.
+func hubMCPArgs(a adapter.Adapter, dirs xdg.Dirs, self string) ([]string, error) {
+	if len(a.MCPArgs) == 0 {
+		return nil, nil
+	}
+	if _, err := os.Stat(hubcli.TokenPath(dirs.State)); err != nil {
+		return nil, nil //nolint:nilerr // not joined (or unreadable): no hub tools
+	}
+	b, err := json.Marshal(map[string]any{"mcpServers": map[string]any{"cairn": map[string]any{"command": self, "args": []string{"mcp"}}}})
+	if err != nil {
+		return nil, err
+	}
+	p := hubMCPPath(dirs)
+	if err := wsRoot.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return nil, err
+	}
+	if err := wsRoot.WriteAtomic(p, append(b, '\n'), 0o600); err != nil {
+		return nil, err
+	}
+	return a.MCPArgsFor(p, self)
+}
+
+// hubInbox is cairn web's hub inbox: the JSON API behind /api/hub and the event follower whose
+// toasts go the way agent notifications do (agents.notify.enabled: desktop; notify.url: push),
+// under the same per-minute cap. Digest and quiet hours are read from the settings each time.
+func hubInbox(ctx context.Context, dirs xdg.Dirs, errOut io.Writer) *inbox.Inbox {
+	return inbox.New(inbox.Options{
+		Env: hubEnv(),
+		Notify: func() notifypolicy.Config {
+			cfg, _, err := loadConfig()
+			if err != nil {
+				return notifypolicy.Default()
+			}
+			c, err := notifypolicy.Parse(cfg.Hub.Digest, cfg.Hub.Quiet)
+			if err != nil {
+				return notifypolicy.Default()
+			}
+			return c
+		},
+		Toast: func(title, text string) { hubToast(ctx, dirs, errOut, title, text) },
+	})
+}
+
+func hubToast(ctx context.Context, dirs xdg.Dirs, errOut io.Writer, title, text string) {
+	cfg, _, err := loadConfig()
+	if err != nil || !cfg.Agents.Notify.Enabled && cfg.Notify.URL == "" {
+		return
+	}
+	if !noticeAllowed(dirs, cfg.Agents.Notify.MaxPerMinute, time.Now()) {
+		_, _ = fmt.Fprintf(errOut, "hub notification held back: more than %d a minute (agents.notify.max_per_minute)\n", cfg.Agents.Notify.MaxPerMinute)
+		return
+	}
+	if cfg.Agents.Notify.Enabled {
+		if nf, err := notify.FindNotifier(notifyOS, notifyLookPath); err == nil {
+			if err := notify.SendText(ctx, notifyRunner, nf, title, text); err != nil {
+				_, _ = fmt.Fprintln(errOut, "notify:", ui.SafeLine(err.Error()))
+			}
+		}
+	}
+	if cfg.Notify.URL != "" {
+		click := ""
+		if cfg.UI.Web.Origin != "" {
+			click = strings.TrimRight(cfg.UI.Web.Origin, "/") + "/#/hub"
+		}
+		if err := notify.PushPlain(ctx, pushClient, cfg.Notify.URL, title, text, click); err != nil {
+			_, _ = fmt.Fprintln(errOut, "notify:", ui.SafeLine(err.Error()))
+		}
+	}
+}
