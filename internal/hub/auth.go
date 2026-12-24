@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -68,6 +70,18 @@ func (m members) rolesInUse() []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// CheckData refuses a dir that holds no hub (a typo in --data must not start a new, empty
+// hub): one that hub serve has run on has hub.lock.
+func CheckData(dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, hubLock)); err != nil {
+		if _, merr := os.Stat(filepath.Join(dir, membersFile)); merr == nil {
+			return nil
+		}
+		return fmt.Errorf("no hub data in %s (start one with hub serve --data %s)", dir, dir)
+	}
+	return nil
 }
 
 // Invite adds a pending invite for name with role to the hub data at dir and returns the

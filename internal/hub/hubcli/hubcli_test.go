@@ -255,3 +255,35 @@ func TestTerminalSafe(t *testing.T) {
 		t.Fatalf("unsafe ls %q", out)
 	}
 }
+
+// A typo in --data must not start a new, empty hub.
+func TestInviteNeedsHubData(t *testing.T) {
+	p := newPerson(t)
+	dir := filepath.Join(t.TempDir(), "typo")
+	for _, args := range [][]string{{"hub", "invite", "fay", "--data", dir}, {"hub", "remove", "fay", "--data", dir}} {
+		_, err := p.run("", args...)
+		if err == nil || !strings.Contains(err.Error(), "no hub data in "+dir+" (start one with hub serve --data "+dir+")") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("dir created: %v", err)
+	}
+}
+
+// The hub is down: status says so once (the error), not twice.
+func TestStatusHubDownOnce(t *testing.T) {
+	tm := newTeam(t)
+	p := tm.join("quinn", "qa")
+	p.must("handoff", "ls")
+	tok, _ := LoadToken(p.state)
+	tok.URL = "http://127.0.0.1:1"
+	if err := writeToken(p.state, tok); err != nil {
+		t.Fatal(err)
+	}
+	p.url = tok.URL
+	out, err := p.run("", "hub", "status")
+	if err == nil || strings.Contains(out, err.Error()) || strings.Count(out+err.Error(), "refused") != 1 {
+		t.Fatalf("out %q err %v", out, err)
+	}
+}

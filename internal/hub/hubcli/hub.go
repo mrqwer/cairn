@@ -61,6 +61,9 @@ func newInviteCmd(env Env) *cobra.Command {
 		Example: `  hub invite fay --role frontend --data /srv/cairn-hub`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := hub.CheckData(data); err != nil {
+				return err
+			}
 			code, err := hub.Invite(data, args[0], role, time.Now())
 			if err != nil {
 				return err
@@ -83,6 +86,9 @@ func newRemoveCmd() *cobra.Command {
 		Short: "Remove a member (their tokens stop working) or a pending invite; run on the hub machine",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := hub.CheckData(data); err != nil {
+				return err
+			}
 			if err := hub.Remove(data, args[0]); err != nil {
 				return err
 			}
@@ -194,8 +200,7 @@ func newStatusCmd(env Env) *cobra.Command {
 			}
 			me, err := c.Me(cmd.Context())
 			if err != nil {
-				_, _ = fmt.Fprintf(out, "status  unreachable: %v\n", err)
-				return err
+				return fmt.Errorf("hub unreachable: %w", err)
 			}
 			inbox, err := c.List(cmd.Context(), "inbox")
 			if err != nil {
