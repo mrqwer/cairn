@@ -640,8 +640,11 @@ func TestSessionLimits(t *testing.T) {
 	ts := newServer(t)
 	ts.fake("claude")
 	p := ts.addProject()
-	codes := make(chan int, 10)
-	bodies := make(chan string, 10)
+	type res struct {
+		code int
+		body string
+	}
+	results := make(chan res, 10)
 	for range 10 {
 		go func() {
 			b, _ := json.Marshal(map[string]string{"tool": "claude"})
@@ -652,19 +655,18 @@ func TestSessionLimits(t *testing.T) {
 			req.Header.Set("Content-Type", "application/json")
 			resp, err := ts.client.Do(req)
 			if err != nil {
-				codes <- 0
-				bodies <- err.Error()
+				results <- res{0, err.Error()}
 				return
 			}
 			rb, _ := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
-			codes <- resp.StatusCode
-			bodies <- string(rb)
+			results <- res{resp.StatusCode, string(rb)}
 		}()
 	}
 	n := map[int]int{}
 	for range 10 {
-		c, b := <-codes, <-bodies
+		r := <-results
+		c, b := r.code, r.body
 		n[c]++
 		if c == 429 && !strings.Contains(b, "at most 3 conversations") {
 			t.Errorf("429 body = %s", b)

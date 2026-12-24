@@ -69,6 +69,10 @@ type session struct {
 	started time.Time
 	pumped  chan struct{} // closed when pump has finished (log final, mcpFile gone)
 
+	// gate is held by approve while it forwards an answer and logs it, so
+	// what the tool does in response is never logged before the answer.
+	gate sync.Mutex
+
 	mu      sync.Mutex
 	log     []entry
 	seq     int
@@ -165,6 +169,7 @@ func (s *session) expireLocked() {
 // pump moves runner events into the log until the session ends.
 func (m *sessions) pump(s *session) {
 	for ev := range s.rs.Events() {
+		s.gate.Lock() // after an approve in flight has logged its answer
 		e := entry{Kind: ev.Kind, Text: ev.Text, Tool: ev.Tool, Input: ev.Input, ApprovalID: ev.ApprovalID, SessionID: ev.SessionID}
 		s.mu.Lock()
 		learned := ev.SessionID != "" && ev.SessionID != s.id
@@ -187,6 +192,7 @@ func (m *sessions) pump(s *session) {
 		s.appendLocked(e)
 		id, title := s.id, s.title
 		s.mu.Unlock()
+		s.gate.Unlock()
 		if learned {
 			m.remember(s, id, title)
 		}
@@ -389,6 +395,8 @@ func (m *sessions) approve(s *session, id string, allow bool) error {
 	if !open {
 		return errors.New("this approval is no longer open")
 	}
+	s.gate.Lock()
+	defer s.gate.Unlock()
 	if err := s.rs.Approve(id, allow); err != nil {
 		// Gone on the tool's side (timed out, turn over): close the card.
 		s.mu.Lock()
