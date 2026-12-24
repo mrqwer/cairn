@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrqwer/cairn/v4/internal/fsx"
 	"github.com/mrqwer/cairn/v4/internal/handoff"
 	"github.com/mrqwer/cairn/v4/internal/hub/client"
 )
@@ -790,20 +791,61 @@ func TestEventLogTrim(t *testing.T) {
 	_ = qa
 }
 
-func TestLockStale(t *testing.T) {
+// members.json rewrites take an OS lock on members.lock: a file left by a crash does not
+// block, a held lock does until it is released.
+func TestMembersLock(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, lockFile)
-	if err := os.WriteFile(p, nil, 0o600); err != nil {
+	if err := os.WriteFile(p, []byte("123\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().Add(-time.Hour)
-	_ = os.Chtimes(p, old, old)
 	if _, err := Invite(dir, "ann", "qa", t0); err != nil {
-		t.Fatalf("stale lock not taken over: %v", err)
+		t.Fatalf("leftover lock file blocked: %v", err)
 	}
-	if _, err := os.Stat(p); !os.IsNotExist(err) {
-		t.Fatal("lock left behind")
+	f, err := os.OpenFile(p, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := fsx.Flock(f, fsx.LockEx); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := Invite(dir, "bob", "qa", t0); done <- err }()
+	select {
+	case err := <-done:
+		t.Fatalf("invite ran under a held lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	_ = fsx.Flock(f, fsx.LockUn)
+	_ = f.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := readMembers(dir); len(m.Invites) != 2 {
+		t.Fatalf("invites %+v", m.Invites)
+	}
+}
+
+// One hub process per data dir: a second one refuses to start until the first is gone.
+func TestOneHubPerDataDir(t *testing.T) {
+	dir := t.TempDir()
+	s1, err := newServer(dir, time.Now, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newServer(dir, time.Now, log.New(io.Discard, "", 0)); err == nil || !strings.Contains(err.Error(), "another hub") {
+		t.Fatalf("second hub on the same data: %v", err)
+	}
+	err = Serve(ctx, Config{Listen: "127.0.0.1:0", Data: dir, InsecureHTTP: true, Log: io.Discard})
+	if err == nil || !strings.Contains(err.Error(), "another hub") {
+		t.Fatalf("Serve on a served data dir: %v", err)
+	}
+	s1.close()
+	s2, err := newServer(dir, time.Now, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatalf("after the first stopped: %v", err)
+	}
+	s2.close()
 }
 
 func TestRenameRetry(t *testing.T) {

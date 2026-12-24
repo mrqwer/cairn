@@ -15,9 +15,11 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
+	"github.com/mrqwer/cairn/v4/internal/fsx"
 	"github.com/mrqwer/cairn/v4/internal/handoff"
 	"github.com/mrqwer/cairn/v4/internal/hub/client"
 )
@@ -86,6 +88,7 @@ func Serve(ctx context.Context, c Config) error {
 	s.behindProxy = c.BehindProxy
 	ln, err := net.Listen("tcp", c.Listen)
 	if err != nil {
+		s.close()
 		return err
 	}
 	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
@@ -138,12 +141,26 @@ type server struct {
 
 	done     chan struct{}
 	doneOnce sync.Once
+	unlock   func() // releases hub.lock
 }
 
-func newServer(data string, now func() time.Time, lg *log.Logger) (*server, error) {
+func newServer(data string, now func() time.Time, lg *log.Logger) (_ *server, err error) {
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		return nil, err
 	}
+	// One hub process per data dir: two would hand out the same ids and lose handoffs.
+	unlock, err := flockFile(filepath.Join(data, hubLock), 0)
+	if errors.Is(err, fsx.ErrWouldBlock) {
+		return nil, fmt.Errorf("another hub is already serving %s (it holds %s); stop it first", data, filepath.Join(data, hubLock))
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			unlock()
+		}
+	}()
 	hs, next, err := loadHandoffs(data)
 	if err != nil {
 		return nil, err
@@ -153,14 +170,15 @@ func newServer(data string, now func() time.Time, lg *log.Logger) (*server, erro
 		return nil, err
 	}
 	s := &server{data: data, now: now, log: lg, handoffs: hs, nextID: next, events: evs, logged: len(evs),
-		subs: map[chan struct{}]struct{}{}, joinTries: map[string][]time.Time{}, done: make(chan struct{})}
+		subs: map[chan struct{}]struct{}{}, joinTries: map[string][]time.Time{}, done: make(chan struct{}), unlock: unlock}
 	if len(evs) > 0 {
 		s.lastEvent = evs[len(evs)-1].ID
 	}
 	return s, nil
 }
 
-func (s *server) close() { s.doneOnce.Do(func() { close(s.done) }) }
+// close ends the event streams and releases the data dir.
+func (s *server) close() { s.doneOnce.Do(func() { close(s.done); s.unlock() }) }
 
 func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()

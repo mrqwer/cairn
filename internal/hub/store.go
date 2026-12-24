@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mrqwer/cairn/v4/internal/fsx"
 	"github.com/mrqwer/cairn/v4/internal/handoff"
 	"github.com/mrqwer/cairn/v4/internal/hub/client"
 )
@@ -23,16 +24,17 @@ import (
 // Layout under the data dir (files 0600, dirs 0700):
 //
 //	members.json          members (token hashes) and pending invites
-//	members.lock          held while members.json is rewritten (hub and the invite/remove CLI)
+//	members.lock          OS-locked while members.json is rewritten (hub and the invite/remove CLI)
+//	hub.lock              OS-locked by the serving hub process for its lifetime
 //	handoffs/<id>.json    one handoff each
 //	events.jsonl          notification log, last keepEvents kept
 const (
 	membersFile = "members.json"
 	lockFile    = "members.lock"
+	hubLock     = "hub.lock"
 	handoffDir  = "handoffs"
 	eventsFile  = "events.jsonl"
 	keepEvents  = 10_000
-	staleLock   = 30 * time.Second
 )
 
 type memberRec struct {
@@ -112,33 +114,36 @@ func writeAtomic(path string, data []byte) error {
 var membersMu sync.Mutex
 
 // lockData serialises rewrites of members.json: within this process by a mutex, across
-// processes (the hub and `hub invite`/`hub remove`) by a lock file created with O_EXCL.
-// ponytail: a lock file older than staleLock is taken as left by a crashed process and
-// removed; the critical section is a read-modify-write of one small file, far shorter. A real
-// OS lock (flock/LockFileEx) would avoid the stale guess; one hub process per data dir is the
-// documented rule, so this only has to cover the short CLI edits.
+// processes (the hub and `hub invite`/`hub remove`) by an OS lock on members.lock (flock,
+// LockFileEx on Windows), released by the OS if the holder dies.
 func lockData(dir string) (func(), error) {
 	membersMu.Lock()
-	p := filepath.Join(dir, lockFile)
-	deadline := time.Now().Add(5 * time.Second)
+	unlock, err := flockFile(filepath.Join(dir, lockFile), 5*time.Second)
+	if err != nil {
+		membersMu.Unlock()
+		if errors.Is(err, fsx.ErrWouldBlock) {
+			return nil, fmt.Errorf("hub data %s is busy (another hub command is changing the members); try again", dir)
+		}
+		return nil, err
+	}
+	return func() { unlock(); membersMu.Unlock() }, nil
+}
+
+// flockFile takes an exclusive OS lock on path (created if missing), waiting up to wait.
+func flockFile(path string, wait time.Duration) (func(), error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(wait)
 	for {
-		f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		err := fsx.Flock(f, fsx.LockEx|fsx.LockNB)
 		if err == nil {
-			_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
+			return func() { _ = fsx.Flock(f, fsx.LockUn); _ = f.Close() }, nil
+		}
+		if !errors.Is(err, fsx.ErrWouldBlock) || !time.Now().Before(deadline) {
 			_ = f.Close()
-			return func() { _ = os.Remove(p); membersMu.Unlock() }, nil
-		}
-		if !errors.Is(err, fs.ErrExist) {
-			membersMu.Unlock()
 			return nil, err
-		}
-		if fi, err := os.Stat(p); err == nil && time.Since(fi.ModTime()) > staleLock {
-			_ = os.Remove(p)
-			continue
-		}
-		if time.Now().After(deadline) {
-			membersMu.Unlock()
-			return nil, fmt.Errorf("hub data is locked by %s; if no hub command is running, remove that file", p)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
