@@ -1,5 +1,5 @@
 // Package mcp is a minimal Model Context Protocol server over stdio:
-// newline-delimited JSON-RPC 2.0 with tools only.
+// newline-delimited JSON-RPC 2.0 with tools and prompts.
 package mcp
 
 import (
@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 )
 
@@ -34,6 +35,34 @@ type Tool struct {
 	Name, Description string
 	Schema            json.RawMessage
 	Call              func(ctx context.Context, args json.RawMessage) (string, error)
+}
+
+// Prompt is a prompt template the client offers its user (in Claude Code a slash command,
+// /mcp__<server>__<name>). Get returns the text of the user message for the given
+// arguments; a required argument is always present when Get runs.
+type Prompt struct {
+	Name, Description string
+	Args              []PromptArg
+	Get               func(ctx context.Context, args map[string]string) (string, error)
+}
+
+// PromptArg is one argument of a prompt.
+type PromptArg struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Required    bool   `json:"required,omitempty"`
+}
+
+// Options is what ServeWith serves.
+type Options struct {
+	Tools   []Tool
+	Prompts []Prompt
+}
+
+type promptInfo struct {
+	Name        string      `json:"name"`
+	Description string      `json:"description,omitempty"`
+	Arguments   []PromptArg `json:"arguments,omitempty"`
 }
 
 type rpcError struct {
@@ -65,10 +94,12 @@ type toolInfo struct {
 }
 
 type server struct {
-	tools  map[string]Tool
-	list   []toolInfo
-	calls  sync.WaitGroup
-	cancel context.CancelFunc
+	tools   map[string]Tool
+	list    []toolInfo
+	prompts map[string]Prompt
+	plist   []promptInfo
+	calls   sync.WaitGroup
+	cancel  context.CancelFunc
 
 	inflight sync.Map // request id (raw JSON) -> context.CancelCauseFunc
 
@@ -84,8 +115,20 @@ type server struct {
 // When ctx is canceled during a blocked Read, the reading goroutine stays behind
 // until that Read returns.
 func Serve(ctx context.Context, r io.Reader, w io.Writer, tools []Tool) error {
-	s := &server{w: w, tools: map[string]Tool{}, list: []toolInfo{}}
-	for _, t := range tools {
+	return ServeWith(ctx, r, w, Options{Tools: tools})
+}
+
+// ServeWith is Serve with prompts too: the prompts capability is announced when there are any.
+func ServeWith(ctx context.Context, r io.Reader, w io.Writer, o Options) error {
+	s := &server{w: w, tools: map[string]Tool{}, list: []toolInfo{}, prompts: map[string]Prompt{}, plist: []promptInfo{}}
+	for _, p := range o.Prompts {
+		if _, dup := s.prompts[p.Name]; dup || p.Name == "" || p.Get == nil {
+			return fmt.Errorf("mcp: bad prompt %q", p.Name)
+		}
+		s.prompts[p.Name] = p
+		s.plist = append(s.plist, promptInfo{p.Name, p.Description, p.Args})
+	}
+	for _, t := range o.Tools {
 		if len(t.Schema) == 0 {
 			t.Schema = json.RawMessage(`{"type":"object"}`)
 		}
@@ -224,15 +267,55 @@ func (s *server) handle(ctx context.Context, line []byte) {
 			return
 		}
 		// Whatever the client asks for, we answer with the version we speak.
+		caps := map[string]any{"tools": map[string]any{}}
+		if len(s.plist) > 0 {
+			caps["prompts"] = map[string]any{}
+		}
 		s.reply(id, map[string]any{
 			"protocolVersion": protocolVersion,
-			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"capabilities":    caps,
 			"serverInfo":      map[string]any{"name": "cairn", "version": "4"},
 		})
 	case "ping":
 		s.reply(id, struct{}{})
 	case "tools/list":
 		s.reply(id, map[string]any{"tools": s.list})
+	case "prompts/list":
+		s.reply(id, map[string]any{"prompts": s.plist})
+	case "prompts/get":
+		var p struct {
+			Name      string            `json:"name"`
+			Arguments map[string]string `json:"arguments"`
+		}
+		if json.Unmarshal(req.Params, &p) != nil {
+			badParams("bad prompts/get params: arguments are strings")
+			return
+		}
+		pr, ok := s.prompts[p.Name]
+		if !ok {
+			badParams(fmt.Sprintf("unknown prompt %q", p.Name))
+			return
+		}
+		if p.Arguments == nil {
+			p.Arguments = map[string]string{}
+		}
+		for _, a := range pr.Args {
+			if a.Required && strings.TrimSpace(p.Arguments[a.Name]) == "" {
+				badParams(fmt.Sprintf("prompt %q needs argument %q", p.Name, a.Name))
+				return
+			}
+		}
+		s.calls.Add(1)
+		go func() {
+			defer s.calls.Done()
+			text, err := pr.Get(ctx, p.Arguments)
+			if err != nil {
+				s.fail(id, codeInvalidParams, err.Error())
+				return
+			}
+			s.reply(id, map[string]any{"description": pr.Description,
+				"messages": []map[string]any{{"role": "user", "content": content{"text", text}}}})
+		}()
 	case "tools/call":
 		var p struct {
 			Name      string          `json:"name"`

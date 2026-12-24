@@ -260,3 +260,46 @@ func TestIOErrors(t *testing.T) {
 		t.Errorf("read: %v", err)
 	}
 }
+
+func TestPrompts(t *testing.T) {
+	p := Prompt{Name: "greet", Description: "says hi", Args: []PromptArg{{Name: "who", Description: "name", Required: true}, {Name: "how"}},
+		Get: func(_ context.Context, a map[string]string) (string, error) {
+			if a["who"] == "bad" {
+				return "", errors.New("who: bad")
+			}
+			return "hi " + a["who"] + a["how"], nil
+		}}
+	req := func(method, params string) string {
+		return `{"jsonrpc":"2.0","id":1,"method":"` + method + `","params":` + params + `}`
+	}
+	cases := []struct{ name, in, want string }{
+		{"initialize announces prompts", req("initialize", `{"protocolVersion":"2025-06-18"}`),
+			`{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"prompts":{},"tools":{}},"protocolVersion":"2025-06-18","serverInfo":{"name":"cairn","version":"4"}}}`},
+		{"list", req("prompts/list", `{}`),
+			`{"jsonrpc":"2.0","id":1,"result":{"prompts":[{"name":"greet","description":"says hi","arguments":[{"name":"who","description":"name","required":true},{"name":"how"}]}]}}`},
+		{"get", req("prompts/get", `{"name":"greet","arguments":{"who":"ann","how":"!"}}`),
+			`{"jsonrpc":"2.0","id":1,"result":{"description":"says hi","messages":[{"content":{"type":"text","text":"hi ann!"},"role":"user"}]}}`},
+		{"missing required", req("prompts/get", `{"name":"greet"}`),
+			`{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"prompt \"greet\" needs argument \"who\""}}`},
+		{"unknown prompt", req("prompts/get", `{"name":"x"}`),
+			`{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unknown prompt \"x\""}}`},
+		{"non-string argument", req("prompts/get", `{"name":"greet","arguments":{"who":1}}`),
+			`{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"bad prompts/get params: arguments are strings"}}`},
+		{"get error", req("prompts/get", `{"name":"greet","arguments":{"who":"bad"}}`),
+			`{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"who: bad"}}`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var out bytes.Buffer
+			if err := ServeWith(context.Background(), strings.NewReader(c.in+"\n"), &out, Options{Tools: []Tool{echo()}, Prompts: []Prompt{p}}); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSpace(out.String()); got != c.want {
+				t.Errorf("got  %s\nwant %s", got, c.want)
+			}
+		})
+	}
+	if err := ServeWith(context.Background(), strings.NewReader(""), io.Discard, Options{Prompts: []Prompt{p, p}}); err == nil {
+		t.Error("duplicate prompt accepted")
+	}
+}

@@ -22,9 +22,16 @@ const approveSchema = `{"type":"object","properties":{"tool_name":{"type":"strin
 // env, written by the desk into this session's MCP config) and blocks
 // until the person answers. When the desk with state dir state has joined
 // a hub, it also serves the handoff tools (handoff_draft, handoff_inbox,
-// handoff_show, handoff_reply) with the member's agent token.
+// handoff_show, handoff_reply) with the member's agent token, and the hub
+// prompts (review-handoff, draft-spec, verify-fix).
 func RunMCP(ctx context.Context, in io.Reader, out, logw io.Writer, getenv func(string) string, state string, approve bool) error {
-	return mcp.Serve(ctx, in, out, mcpTools(getenv, logw, state, approve))
+	var prompts []mcp.Prompt
+	if state != "" {
+		if _, err := hubcli.LoadToken(state); err == nil {
+			prompts = hubmcp.Prompts()
+		}
+	}
+	return mcp.ServeWith(ctx, in, out, mcp.Options{Tools: mcpTools(getenv, logw, state, approve), Prompts: prompts})
 }
 
 func mcpTools(getenv func(string) string, logw io.Writer, state string, approve bool) []mcp.Tool {

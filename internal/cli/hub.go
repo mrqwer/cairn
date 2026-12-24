@@ -76,10 +76,10 @@ func newHubCmds() []*cobra.Command { return hubcli.NewCmds(hubEnv()) }
 func newMCPCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "mcp",
-		Short: "MCP server (stdio) with the hub handoff tools for agents: draft, inbox, show, reply",
+		Short: "MCP server (stdio) with the hub handoff tools for agents (draft, inbox, show, reply) and prompts (review-handoff, draft-spec, verify-fix)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return mcp.Serve(ctxOf(cmd), cmd.InOrStdin(), cmd.OutOrStdout(), hubmcp.Tools(hubEnv()))
+			return mcp.ServeWith(ctxOf(cmd), cmd.InOrStdin(), cmd.OutOrStdout(), mcp.Options{Tools: hubmcp.Tools(hubEnv()), Prompts: hubmcp.Prompts()})
 		},
 	}
 }

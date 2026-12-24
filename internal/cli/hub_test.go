@@ -240,6 +240,15 @@ func TestMCPCommand(t *testing.T) {
 			t.Fatalf("tools/list lacks %s: %s", n, r)
 		}
 	}
+	r = call(`{"jsonrpc":"2.0","id":20,"method":"prompts/list"}`)
+	for _, n := range []string{"review-handoff", "draft-spec", "verify-fix"} {
+		if !strings.Contains(r, `"name":"`+n+`"`) {
+			t.Fatalf("prompts/list lacks %s: %s", n, r)
+		}
+	}
+	if r := call(`{"jsonrpc":"2.0","id":21,"method":"prompts/get","params":{"name":"review-handoff","arguments":{"id":"1"}}}`); !strings.Contains(r, "handoff_show (id 1)") {
+		t.Fatalf("prompts/get: %s", r)
+	}
 	if r := call(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"handoff_show","arguments":{"id":"1"}}}`); !strings.Contains(r, `Cart total off by one cent`) || strings.Contains(r, `"isError":true`) {
 		t.Fatalf("show: %s", r)
 	}
