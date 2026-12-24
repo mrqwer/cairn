@@ -291,7 +291,9 @@ func (s *server) add(h *handoff.Handoff, roles map[string]string, now time.Time)
 	}
 	s.nextID++
 	s.handoffs[h.ID] = h
-	e := client.Event{Event: handoff.Event{Kind: "new", Handoff: h.ID}, Title: h.Title, From: h.From}
+	// Urgent: the receiver blocks the sender now (a direct handoff is a final call) or soon.
+	urgent := h.Direct || h.Due != nil && h.Due.Sub(now) <= 24*time.Hour
+	e := client.Event{Event: handoff.Event{Kind: "new", Handoff: h.ID, Urgent: urgent}, Title: h.Title, From: h.From}
 	if _, ok := roles[h.To]; ok {
 		e.To = []string{h.To}
 	} else {
