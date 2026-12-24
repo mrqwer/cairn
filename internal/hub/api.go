@@ -88,37 +88,65 @@ func (s *server) authed(h func(http.ResponseWriter, *http.Request, call)) http.H
 	}
 }
 
-// allowJoin counts a join attempt from ip: at most joinTries per minute.
+// maxJoinBuckets bounds the join rate table (addresses seen in the last minute).
+const maxJoinBuckets = 10_000
+
+// allowJoin counts a join attempt from ip: at most joinTries per minute. When the table is
+// full, expired buckets go; if it is still full, only addresses it already tracks get in (a
+// spray of new addresses cannot reset anyone's count).
 func (s *server) allowJoin(ip string) bool {
 	s.joinMu.Lock()
 	defer s.joinMu.Unlock()
 	now := s.now()
-	ts := slices.DeleteFunc(s.joinTries[ip], func(t time.Time) bool { return now.Sub(t) >= time.Minute })
+	fresh := func(ts []time.Time) []time.Time {
+		return slices.DeleteFunc(ts, func(t time.Time) bool { return now.Sub(t) >= time.Minute })
+	}
+	ts, known := s.joinTries[ip]
+	ts = fresh(ts)
+	if !known && len(s.joinTries) >= maxJoinBuckets {
+		for k, v := range s.joinTries {
+			if v = fresh(v); len(v) == 0 {
+				delete(s.joinTries, k)
+			} else {
+				s.joinTries[k] = v
+			}
+		}
+		if len(s.joinTries) >= maxJoinBuckets {
+			return false
+		}
+	}
 	if len(ts) >= joinTries {
 		s.joinTries[ip] = ts
 		return false
 	}
 	s.joinTries[ip] = append(ts, now)
-	if len(s.joinTries) > 10_000 { // bound memory under a spray of addresses
-		clear(s.joinTries)
-	}
 	return true
 }
 
-// clientIP is the address the join rate limit counts. Behind a proxy (loopback listen only)
-// it is the last X-Forwarded-For entry, the one the proxy itself appended; otherwise the
-// header is never trusted.
+// clientIP is the address the join rate limit counts. Without --behind-proxy it is the TCP
+// peer; the header is never trusted. Behind a proxy (loopback listen only) it is the
+// right-most X-Forwarded-For entry that is not a loopback hop: the address the proxy itself
+// appended. Entries further left are the client's own words. A right-most entry that is not
+// an address means the proxy did not write it: the peer counts.
 func (s *server) clientIP(r *http.Request) string {
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		ip = r.RemoteAddr
 	}
-	if s.behindProxy {
-		if v := r.Header.Values("X-Forwarded-For"); len(v) > 0 {
-			parts := strings.Split(v[len(v)-1], ",")
-			if last := strings.TrimSpace(parts[len(parts)-1]); last != "" {
-				return last
-			}
+	if !s.behindProxy {
+		return ip
+	}
+	var hops []string
+	for _, v := range r.Header.Values("X-Forwarded-For") {
+		hops = append(hops, strings.Split(v, ",")...)
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		a := net.ParseIP(strings.TrimSpace(hops[i]))
+		if a == nil {
+			return ip
+		}
+		if !a.IsLoopback() {
+			return a.String()
 		}
 	}
 	return ip

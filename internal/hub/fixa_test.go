@@ -1,8 +1,10 @@
 package hub
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -159,5 +161,60 @@ func TestVerifyChildNotLost(t *testing.T) {
 	all, _ = ann.List(ctx, "all")
 	if len(all) != 3 {
 		t.Fatalf("after restart %d handoffs, want 3", len(all))
+	}
+}
+
+// Behind a proxy the client is the right-most X-Forwarded-For entry that is not a loopback
+// proxy hop; an entry a client wrote further left never counts.
+func TestClientIP(t *testing.T) {
+	s := &server{behindProxy: true}
+	for _, c := range []struct {
+		xff  []string
+		want string
+	}{
+		{nil, "127.0.0.1"},
+		{[]string{"6.6.6.6, 9.9.9.9"}, "9.9.9.9"},
+		{[]string{"6.6.6.6, 9.9.9.9, 127.0.0.1"}, "9.9.9.9"},
+		{[]string{"1.1.1.1", "2.2.2.2, ::1"}, "2.2.2.2"},
+		{[]string{"127.0.0.1"}, "127.0.0.1"},
+		{[]string{"9.9.9.9, garbage"}, "127.0.0.1"},
+		{[]string{" 2001:db8::1 "}, "2001:db8::1"},
+	} {
+		r, _ := http.NewRequest("POST", "/v1/join", nil)
+		r.RemoteAddr = "127.0.0.1:5555"
+		for _, v := range c.xff {
+			r.Header.Add("X-Forwarded-For", v)
+		}
+		if got := s.clientIP(r); got != c.want {
+			t.Errorf("%q: %q, want %q", c.xff, got, c.want)
+		}
+		s.behindProxy = false
+		if got := s.clientIP(r); got != "127.0.0.1" {
+			t.Errorf("without --behind-proxy %q: %q", c.xff, got)
+		}
+		s.behindProxy = true
+	}
+}
+
+// The join buckets stay bounded without a reset: expired ones go, and a full table admits
+// only addresses it already tracks.
+func TestJoinBucketsBounded(t *testing.T) {
+	now := t0
+	s := &server{now: func() time.Time { return now }, joinTries: map[string][]time.Time{}}
+	for i := range maxJoinBuckets {
+		s.joinTries[strconv.Itoa(i)] = []time.Time{now}
+	}
+	if s.allowJoin("new") {
+		t.Fatal("a full table took a new address")
+	}
+	if !s.allowJoin("7") {
+		t.Fatal("a tracked address with room was refused")
+	}
+	if len(s.joinTries) != maxJoinBuckets {
+		t.Fatalf("table %d", len(s.joinTries))
+	}
+	now = now.Add(2 * time.Minute)
+	if !s.allowJoin("new") || len(s.joinTries) != 1 {
+		t.Fatalf("expired buckets kept: %d", len(s.joinTries))
 	}
 }
