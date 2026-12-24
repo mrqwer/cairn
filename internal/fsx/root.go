@@ -16,11 +16,6 @@ import (
 // Root anchors absolute paths under Dir. Dir "/" is the real system.
 type Root struct{ Dir string }
 
-// Path joins Dir with the absolute path p, never escaping Dir.
-func (r Root) Path(p string) string {
-	return filepath.Join(r.Dir, filepath.Clean("/"+p))
-}
-
 func (r Root) ReadFile(p string) ([]byte, error) { return os.ReadFile(r.Path(p)) }
 
 func (r Root) Stat(p string) (fs.FileInfo, error) { return os.Stat(r.Path(p)) }
@@ -79,12 +74,7 @@ func (r Root) WriteAtomic(p string, data []byte, perm fs.FileMode) error {
 		_ = os.Remove(name)
 		return err
 	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = d.Close() }()
-	return d.Sync()
+	return SyncDir(dir)
 }
 
 // CreateExclusive creates p with data only when nothing exists at p: the
@@ -125,12 +115,7 @@ func (r Root) CreateExclusive(p string, data []byte, perm fs.FileMode) error {
 	if err := os.Remove(name); err != nil {
 		return err
 	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = d.Close() }()
-	return d.Sync()
+	return SyncDir(dir)
 }
 
 // link is os.Link; tests replace it to simulate a filesystem without hard links.

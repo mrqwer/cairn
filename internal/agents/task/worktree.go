@@ -16,7 +16,6 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
-	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/v4/internal/execx"
 	"github.com/mrqwer/cairn/v4/internal/fsx"
@@ -230,7 +229,7 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	perm := fi.Mode().Perm()
-	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW, perm)
+	f, err := fsx.OpenNoFollow(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return err
 	}
@@ -490,10 +489,10 @@ func (t TrustStore) Trust(project, hash string) error {
 		return err
 	}
 	defer func() { _ = lf.Close() }()
-	if err := unix.Flock(int(lf.Fd()), unix.LOCK_EX); err != nil {
+	if err := fsx.Flock(lf, fsx.LockEx); err != nil {
 		return err
 	}
-	defer func() { _ = unix.Flock(int(lf.Fd()), unix.LOCK_UN) }()
+	defer func() { _ = fsx.Flock(lf, fsx.LockUn) }()
 	tf, err := t.read()
 	if err != nil {
 		return err

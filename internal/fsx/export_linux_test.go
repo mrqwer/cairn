@@ -8,3 +8,10 @@ func SetOpenat2(f func(dirfd int, path string, how *unix.OpenHow) (int, error)) 
 	openat2 = f
 	return func() { openat2 = old }
 }
+
+// SetRenameat replaces the renameat syscall and returns a restore function.
+func SetRenameat(f func(olddirfd int, oldpath string, newdirfd int, newpath string) error) (restore func()) {
+	old := renameat
+	renameat = f
+	return func() { renameat = old }
+}

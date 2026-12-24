@@ -56,6 +56,7 @@ func (e env) writeCodex(t *testing.T, native, cwd string, at time.Time, texts ..
 }
 
 func TestImportCodexConversations(t *testing.T) {
+	unixPaths(t)
 	e, st, opt := importEnv(t)
 	p1 := e.writeCodex(t, uuid(1), "/home/u/projects/demo/sub", t0, "first prompt", "reply")
 	e.writeCodex(t, uuid(2), "/elsewhere", t0.Add(time.Hour), "other prompt")

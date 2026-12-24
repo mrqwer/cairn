@@ -24,8 +24,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/mrqwer/cairn/v4/internal/fsx"
 )
 
@@ -413,11 +411,11 @@ func (s Store) lock() (*os.File, func(), string, error) {
 		if err != nil {
 			return nil, nil, "", err
 		}
-		if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil {
+		if err := fsx.Flock(f, fsx.LockEx); err != nil {
 			_ = f.Close()
 			return nil, nil, "", fmt.Errorf("lock history: %w", err)
 		}
-		unlock := func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }
+		unlock := func() { _ = fsx.Flock(f, fsx.LockUn); _ = f.Close() }
 		held, err1 := f.Stat()
 		now, err2 := os.Stat(s.Root.Path(s.Path))
 		if err1 != nil || err2 != nil || !os.SameFile(held, now) {
@@ -622,10 +620,13 @@ func (s Store) scoped(kind string) Store {
 	return s
 }
 
+// sep is the OS path separator ("/" on Unix).
+const sep = string(filepath.Separator)
+
 // below reports whether c lies strictly below root r.
 func below(c, r string) (rest string, ok bool) {
 	r = filepath.Clean(r)
-	rest, ok = strings.CutPrefix(c, strings.TrimSuffix(r, "/")+"/")
+	rest, ok = strings.CutPrefix(c, strings.TrimSuffix(r, sep)+sep)
 	return rest, ok && rest != ""
 }
 
@@ -642,14 +643,14 @@ func (s Store) guard(p string) (string, error) {
 	if !filepath.IsAbs(p) {
 		return "", outside
 	}
-	for _, el := range strings.Split(p, "/") {
+	for _, el := range strings.Split(filepath.ToSlash(p), "/") {
 		if el == ".." {
 			return "", outside
 		}
 	}
 	c := filepath.Clean(p)
 	for _, r := range s.kindRoots {
-		if rest, ok := below(c, r); ok && slices.Contains(strings.Split(rest, "/"), ".git") {
+		if rest, ok := below(c, r); ok && slices.Contains(strings.Split(filepath.ToSlash(rest), "/"), ".git") {
 			return "", errors.New("inside a .git directory")
 		}
 	}
@@ -692,8 +693,8 @@ func (s Store) checkPaths(e Event) (Event, error) {
 func (s Store) confined(p string) (base, rel string, ok bool) {
 	for _, r := range s.Confined {
 		r = filepath.Clean(r)
-		if rest, found := strings.CutPrefix(p, strings.TrimSuffix(r, "/")+"/"); found && rest != "" && len(r) > len(base) {
-			base, rel, ok = r, rest, true
+		if rest, found := strings.CutPrefix(p, strings.TrimSuffix(r, sep)+sep); found && rest != "" && len(r) > len(base) {
+			base, rel, ok = r, filepath.ToSlash(rest), true
 		}
 	}
 	return s.Root.Path(base), rel, ok

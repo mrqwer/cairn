@@ -3,6 +3,7 @@ package board
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -80,7 +81,7 @@ func TestAddStartDoneReopenEditRemove(t *testing.T) {
 	// 0600 file, 0700 dir.
 	for p, want := range map[string]os.FileMode{s.Dir: 0o700, s.TasksPath("api"): 0o600} {
 		st, err := os.Stat(p)
-		if err != nil || st.Mode().Perm() != want {
+		if err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != want {
 			t.Fatalf("%s: %v %v, want %v", p, st.Mode().Perm(), err, want)
 		}
 	}
@@ -137,7 +138,7 @@ func TestNotes(t *testing.T) {
 		t.Fatalf("truncated read: %q %v", n, tr)
 	}
 	st, _ := os.Stat(s.NotesPath("api"))
-	if st.Mode().Perm() != 0o600 || len(*rec) != 1 {
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 || len(*rec) != 1 {
 		t.Fatalf("mode %v, %d records", st.Mode().Perm(), len(*rec))
 	}
 }

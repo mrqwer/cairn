@@ -1,6 +1,7 @@
 # Unit and e2e tests on Linux and macOS, with a real tmux on both. The
 # tests never touch a user's tmux server, systemd, launchd or Keychain:
-# private sockets and temp HOME/XDG only (spec §13 #1, WP28).
+# private sockets and temp HOME/XDG only (spec §13 #1, WP28). The windows
+# job builds, vets and tests the packages shared with cairn-desk.
 name: ci
 
 on:
@@ -10,6 +11,13 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # Packages shared with cairn-desk, which must build on Windows.
+  WINDOWS_PKGS: >-
+    ./internal/board ./internal/agents/adapter ./internal/agents/index
+    ./internal/agents/conv ./internal/config ./internal/xdg ./internal/fsx
+    ./internal/history ./internal/events
 
 jobs:
   test:
@@ -49,6 +57,10 @@ jobs:
           GOOS=darwin go vet ./...
           GOOS=linux go vet ./...
 
+      - name: Vet the shared packages for Windows
+        if: runner.os == 'Linux'
+        run: GOOS=windows go vet $WINDOWS_PKGS
+
       - name: Launch agent plists are valid
         if: runner.os == 'macOS'
         run: plutil -lint testdata/launchd/*.plist
@@ -58,6 +70,28 @@ jobs:
 
       - name: e2e tests (real tmux, private sockets)
         run: go test -p 4 -tags e2e ./internal/e2e/
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: |
+          go build $WINDOWS_PKGS
+          if [ -d cmd/cairn-desk ]; then go build ./cmd/cairn-desk; fi
+      - name: Vet
+        run: go vet $WINDOWS_PKGS
+      # history is vetted but not tested here: its tests use Unix absolute
+      # paths as fixtures (/home/u/...), which are not absolute on Windows.
+      - name: Unit tests
+        run: go test -p 4 $(echo $WINDOWS_PKGS | tr ' ' '\n' | grep -v /history)
 
   lint:
     runs-on: ubuntu-latest

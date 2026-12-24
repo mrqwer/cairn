@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/mrqwer/cairn/v4/internal/fsx"
 	"github.com/mrqwer/cairn/v4/internal/history"
 )
@@ -110,13 +108,13 @@ func Lock(dir string, wait time.Duration) (func(), error) {
 	}
 	deadline := time.Now().Add(wait)
 	for {
-		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		err := fsx.Flock(f, fsx.LockEx|fsx.LockNB)
 		if err == nil {
-			return func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }, nil
+			return func() { _ = fsx.Flock(f, fsx.LockUn); _ = f.Close() }, nil
 		}
-		if !errors.Is(err, unix.EWOULDBLOCK) || time.Now().After(deadline) {
+		if !errors.Is(err, fsx.ErrWouldBlock) || time.Now().After(deadline) {
 			_ = f.Close()
-			if errors.Is(err, unix.EWOULDBLOCK) {
+			if errors.Is(err, fsx.ErrWouldBlock) {
 				return nil, errors.New("the project board is busy (another cairn is writing it); try again")
 			}
 			return nil, err

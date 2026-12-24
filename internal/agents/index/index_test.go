@@ -7,12 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
 	"github.com/mrqwer/cairn/v4/internal/agents/conv"
@@ -447,7 +446,7 @@ func TestIndexFilesMode0600(t *testing.T) {
 		t.Fatal(err)
 	}
 	fi, err := os.Stat(e.ix.Dir)
-	if err != nil || fi.Mode().Perm() != 0o700 {
+	if err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700 {
 		t.Fatalf("dir mode %v %v", fi.Mode(), err)
 	}
 	ents, _ := os.ReadDir(e.ix.Dir)
@@ -459,7 +458,7 @@ func TestIndexFilesMode0600(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fi.Mode().Perm() != 0o600 {
+		if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 			t.Errorf("%s mode %v", de.Name(), fi.Mode())
 		}
 	}
@@ -592,7 +591,7 @@ func TestUpdateLockBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil {
+	if err := fsx.Flock(f, fsx.LockEx); err != nil {
 		t.Fatal(err)
 	}
 	busy := 0
