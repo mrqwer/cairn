@@ -300,7 +300,7 @@ cairn handoff reject ID [--text WHY]       # the receiver
 cairn handoff cancel ID [--text WHY]       # the sender
 cairn handoff contract ID [--rev N] [--save [DIR]]
 cairn handoff drafts [--json]  |  drafts show ID  |  send-draft ID  |  drop-draft ID
-cairn handoff work ID [-p PROJECT] [--tool claude|codex]   # a completed handoff you received
+cairn handoff work ID [-p PROJECT] [--tool claude|codex]   # a completed handoff you received, or an open verify one
 cairn handoff skill [--install DIR [--force]]
 cairn hub token --store file|keychain     # where the person token is kept (see Security)
 ```
@@ -490,6 +490,11 @@ prompt: the final spec revision, the contract, the decisions, the "yes, if" cond
 acceptance criteria, plus the `cairn agent new` command to paste it into. In cairn-desk, **Start
 work** on the completed handoff adds the task and opens a conversation in the project chosen on the
 Hub screen with that prompt typed in; you read it and send it.
+
+A `verify` handoff is worked while it is open, because that work is the verification. Take it if it
+went to your role (`cairn handoff take 13`), then `cairn handoff work 13`: the prompt asks the agent
+to check each criterion and contract field, PASS or FAIL with evidence, and to change no code. You
+read the result, then accept the verify handoff or send it back.
 
 ## Security
 

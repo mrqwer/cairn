@@ -1,6 +1,7 @@
 package hubcli
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -81,5 +82,39 @@ func TestWorkCommand(t *testing.T) {
 	be.must("handoff", "work", "1", "-p", "api", "--tool", "codex")
 	if got.ID != "1" || got.Title != "SHOP-9 Fix rounding" || got.Project != "api" || got.Tool != "codex" || !strings.Contains(got.Prompt, "behind a flag") {
 		t.Fatalf("StartWork got %+v", got)
+	}
+}
+
+// The verifier starts work on a verify handoff while it is open: that work is the
+// verification, and the verifier's accept closes it afterwards.
+func TestWorkOnOpenVerify(t *testing.T) {
+	tm := newTeam(t)
+	qa := tm.join("quinn", "qa")
+	be := tm.join("bob", "backend")
+	qa.must("handoff", "send", "--to", "bob", "--title", "Fix rounding", "--spec", write(t, "s.md", workSpec), "--verify-by", "qa", "--direct")
+	be.must("handoff", "accept", "1")
+	c, _, err := qa.env.Client(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := c.Get(context.Background(), "2")
+	if err != nil || v.Kind != handoff.KindVerify || v.State.Terminal() {
+		t.Fatalf("verify child: %+v %v", v.Handoff, err)
+	}
+	if _, err := be.run("", "handoff", "work", "2"); err == nil || !strings.Contains(err.Error(), "not you") {
+		t.Fatalf("sender: %v", err)
+	}
+	if _, err := qa.run("", "handoff", "work", "2"); err == nil || !strings.Contains(err.Error(), "take it first (handoff take 2)") {
+		t.Fatalf("role verify not taken: %v", err)
+	}
+	qa.must("handoff", "take", "2")
+	out := qa.must("handoff", "work", "2")
+	for _, s := range []string{"Verify hub handoff #2", "PASS or FAIL", "Do not change the code"} {
+		if !strings.Contains(out, s) {
+			t.Errorf("verify work lacks %q:\n%s", s, out)
+		}
+	}
+	if strings.Contains(out, "accepted by both sides") || strings.Contains(out, "Build exactly") {
+		t.Errorf("verify prompt reads as a build:\n%s", out)
 	}
 }

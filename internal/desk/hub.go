@@ -307,7 +307,8 @@ func (s *Server) startReview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, ss.info())
 }
 
-// startWork is Start work on a completed handoff the person received: the
+// startWork is Start work on a completed handoff the person received (or an open verify
+// handoff: that work is the verification): the
 // board task "<ref> <title>" (once) and a conversation in the project whose
 // composer holds the build prompt (final spec, contract, "yes, if",
 // acceptance criteria). Nothing is sent until the person sends it. A board
@@ -342,7 +343,7 @@ func (s *Server) startWork(w http.ResponseWriter, r *http.Request) {
 		fail(w, hubStatus(err), err)
 		return
 	}
-	if err := hubcli.CheckWork(v, tok.Member); err != nil {
+	if err := hubcli.CheckWork(v, tok.Member, tok.Role); err != nil {
 		fail(w, http.StatusConflict, err)
 		return
 	}

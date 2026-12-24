@@ -1,7 +1,7 @@
 // cairn hub inbox: shared by cairn web and cairn-desk. Vanilla JS, no build step.
 //
 //   window.cairnInbox.mount(el, apiBase, {headers, onUnread, onStartWork}) -> {refresh(), unmount()}
-//   onStartWork(view): optional; shows Start work on completed handoffs you received
+//   onStartWork(view): optional; shows Start work on completed handoffs you received (and open verify ones)
 //
 // apiBase is where the host mounted the inbox API (e.g. "/api/hub"). headers are added to every
 // write (the host's CSRF header). onUnread(n) is called with the unread count (tab badge/title).
@@ -337,7 +337,8 @@
         out.push(acts);
       }
 
-      if (v.state === 'completed' && opts.onStartWork && (v.receiver || v.to) === st.me) {
+      // A verify handoff is worked while open: that work is the verification.
+      if ((v.state === 'completed' || (v.kind === 'verify' && !terminal)) && opts.onStartWork && (v.receiver || v.to) === st.me) {
         // The program that mounted the inbox (cairn-desk) opens a conversation with the build prompt.
         out.push(h('div', { class: 'ci-actions' }, h('button', { class: 'ci-btn ci-primary', type: 'button',
           title: 'Add a board task and open a conversation whose message holds the final spec, contract, "yes, if" conditions and acceptance criteria; you send it',
