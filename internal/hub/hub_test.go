@@ -255,6 +255,13 @@ func TestAgentTokenForbidden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// No agent posts before a person of the role took the handoff.
+	if _, err := beAgent.Post(ctx, v.ID, handoff.Message{Op: "note", Text: "x"}); status(err) != 409 {
+		t.Fatalf("agent on an unclaimed role handoff: %v", err)
+	}
+	if _, err := be.Post(ctx, v.ID, handoff.Message{Op: "note", Text: "mine"}); err != nil {
+		t.Fatal(err)
+	}
 	// The agent opens a decision point (allowed), then tries every person-only op.
 	v, err = beAgent.Post(ctx, v.ID, handoff.Message{Op: "open", PKind: "question", Class: "decision", Text: "which?",
 		Options: []string{"a", "b"}, Evidence: []handoff.Evidence{{Ref: "api/x.go:3"}}})
@@ -393,7 +400,7 @@ func TestSizeCapsAndMalformed(t *testing.T) {
 	if vs, _ := qa.List(ctx, "all"); len(vs) != 0 {
 		t.Fatalf("stored after refusals: %d", len(vs))
 	}
-	v, err := qa.Create(ctx, client.NewHandoff{To: "backend", Title: "t", Kind: "bug", Spec: goodSpec})
+	v, err := qa.Create(ctx, client.NewHandoff{To: "bob", Title: "t", Kind: "bug", Spec: goodSpec})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,7 +548,7 @@ func TestRestartAndResume(t *testing.T) {
 	qa, qaAgent := h.member("quinn", "qa")
 	be, beAgent := h.member("bob", "backend")
 	ev := openSSE(t, h.ts.URL, qa.Token, "")
-	v, err := qa.Create(ctx, client.NewHandoff{To: "backend", Title: "SHOP-42 cart total", Kind: "bug", Spec: goodSpec, Ref: "SHOP-42"})
+	v, err := qa.Create(ctx, client.NewHandoff{To: "bob", Title: "SHOP-42 cart total", Kind: "bug", Spec: goodSpec, Ref: "SHOP-42"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -678,7 +685,7 @@ func TestVerifyChild(t *testing.T) {
 	if got, _ := be.Get(ctx, v.ID); got.WaitingForSeconds != 90 {
 		t.Fatalf("waiting %d", got.WaitingForSeconds)
 	}
-	done, err := fe.Post(ctx, v.ID, handoff.Message{Op: "accept", Text: "total shown with 2 decimals"})
+	done, err := fe.Post(ctx, v.ID, handoff.Message{Op: "accept", Rev: 1, Text: "total shown with 2 decimals"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -705,7 +712,7 @@ func TestVerifyChild(t *testing.T) {
 	if len(inbox) != 1 || inbox[0].ID != child.ID {
 		t.Fatalf("qa inbox %+v", inbox)
 	}
-	if _, err := qa.Post(ctx, child.ID, handoff.Message{Op: "accept"}); err != nil {
+	if _, err := qa.Post(ctx, child.ID, handoff.Message{Op: "accept", Rev: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := qa.Get(ctx, child.ID); got.State != handoff.StateCompleted || got.Receiver != "quinn" {

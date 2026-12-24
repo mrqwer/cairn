@@ -321,9 +321,10 @@ func (s *server) handlePost(w http.ResponseWriter, r *http.Request, c call) {
 	if !decode(w, r, &m) {
 		return
 	}
-	// The author is the token's, never the body's; Seq, At and Rev are the model's.
+	// The author is the token's, never the body's; Seq and At are the model's. Rev is kept:
+	// an accept names the revision the person read (the model sets it on every other op).
 	m.By = handoff.Actor{Member: c.Member, Agent: c.Agent}
-	m.Seq, m.At, m.Rev = 0, time.Time{}, 0
+	m.Seq, m.At = 0, time.Time{}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id := r.PathValue("id")
