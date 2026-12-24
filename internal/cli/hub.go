@@ -14,6 +14,7 @@ import (
 
 	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
 	"github.com/mrqwer/cairn/v4/internal/agents/notify"
+	"github.com/mrqwer/cairn/v4/internal/board"
 	"github.com/mrqwer/cairn/v4/internal/hub/drafts"
 	"github.com/mrqwer/cairn/v4/internal/hub/hubcli"
 	"github.com/mrqwer/cairn/v4/internal/hub/hubmcp"
@@ -65,7 +66,54 @@ func hubEnv() hubcli.Env {
 			}
 			return cfg.Hub.Mode
 		},
+		StartWork: startWork,
 	}
+}
+
+// startWork is cairn handoff work: the board task (once: a second run finds the open one) and
+// the agent's first prompt. cairn agent new has no first-prompt option, so it prints the
+// prompt and the command that starts the agent; the person pastes the prompt into it.
+func startWork(cmd *cobra.Command, w hubcli.Work) error {
+	ref, err := boardOf(w.Project)
+	if err != nil {
+		return err
+	}
+	dirs, err := xdg.Resolve(os.Getenv)
+	if err != nil {
+		return err
+	}
+	var t board.Task
+	added := false
+	_, err = ref.update(dirs, func(f *board.File) (string, error) {
+		for _, x := range f.Tasks {
+			if x.Title == w.Title && x.Status != board.Done {
+				t = x
+				return "handoff work " + ref.label(t.ID), nil // unchanged: nothing is written
+			}
+		}
+		var err error
+		t, err = f.Add(w.Title, "", boardNow())
+		added = true
+		return "handoff work " + ref.label(t.ID), err
+	})
+	if err != nil {
+		return err
+	}
+	out := cmd.OutOrStdout()
+	verb := "added"
+	if !added {
+		verb = "already on the board:"
+	}
+	_, _ = fmt.Fprintf(out, "%s %s: %s\n\n", verb, ref.label(t.ID), ui.SafeLine(t.Title))
+	_, _ = fmt.Fprintf(out, "%s\n\n", ui.SafeText(w.Prompt))
+	start := "cairn agent new " + w.Tool
+	if ref.Root == "" {
+		start += " --project " + ref.Key
+	} else {
+		start = "cd " + shellLine([]string{ref.Root}) + " && " + start
+	}
+	_, err = fmt.Fprintf(out, "Start the agent and paste the prompt above as its first message:\n  %s --name %s\n", start, shellLine([]string{"handoff-" + w.ID}))
+	return err
 }
 
 // newHubCmds is cairn hub and cairn handoff.

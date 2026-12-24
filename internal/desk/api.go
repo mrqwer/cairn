@@ -46,6 +46,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("PUT /api/projects/{id}/board/notes", s.setNotes)
 
 	mux.HandleFunc("POST /api/projects/{id}/review", s.startReview)
+	mux.HandleFunc("POST /api/projects/{id}/work", s.startWork)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
 	// The hub inbox (internal/hub/inbox) behind the same cookie, Host,

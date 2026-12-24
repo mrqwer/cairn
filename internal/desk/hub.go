@@ -296,3 +296,80 @@ func (s *Server) startReview(w http.ResponseWriter, r *http.Request) {
 	ss.mu.Unlock()
 	writeJSON(w, http.StatusCreated, ss.info())
 }
+
+// startWork is Start work on a completed handoff the person received: the
+// board task "<ref> <title>" (once) and a conversation in the project whose
+// composer holds the build prompt (final spec, contract, "yes, if",
+// acceptance criteria). Nothing is sent until the person sends it. A board
+// that cannot take the task is reported (task_error), not fatal.
+func (s *Server) startWork(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.projectOr404(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Tool    string `json:"tool"`
+		Handoff string `json:"handoff"`
+		Model   string `json:"model"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	id, ok := handoffID(in.Handoff)
+	if !ok {
+		fail(w, http.StatusBadRequest, errors.New("handoff: a number such as 12"))
+		return
+	}
+	c, tok, err := HubEnv(s.o.State).Client(false)
+	if err != nil {
+		fail(w, http.StatusConflict, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	v, err := c.Get(ctx, id)
+	if err != nil {
+		fail(w, hubStatus(err), err)
+		return
+	}
+	if err := hubcli.CheckWork(v, tok.Member); err != nil {
+		fail(w, http.StatusConflict, err)
+		return
+	}
+	out := struct {
+		sessionInfo
+		Task      *Task  `json:"task,omitempty"`
+		TaskError string `json:"task_error,omitempty"`
+	}{}
+	ss, err := s.sess.start(p, in.Tool, "", strings.TrimSpace(in.Model))
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	ss.mu.Lock()
+	ss.draft = hubcli.WorkPrompt(v)
+	ss.mu.Unlock()
+	if s.board == nil {
+		out.TaskError = s.boardErr.Error()
+	} else if t, err := addOnce(s.board, p.ID, hubcli.WorkTitle(v)); err != nil {
+		out.TaskError = err.Error()
+	} else {
+		out.Task = &t
+	}
+	out.sessionInfo = ss.info()
+	writeJSON(w, http.StatusCreated, out)
+}
+
+// addOnce adds a task titled title to board key unless an open one has it.
+func addOnce(b Board, key, title string) (Task, error) {
+	ts, err := b.Tasks(key)
+	if err != nil {
+		return Task{}, err
+	}
+	for _, t := range ts {
+		if t.Title == title && t.Status != "done" {
+			return t, nil
+		}
+	}
+	return b.Add(key, title)
+}

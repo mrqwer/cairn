@@ -8,6 +8,7 @@
   let pending = 0; // approvals waiting in the open chat
   let unread = 0; // hub inbox updates not seen yet
   let inboxUI = null; // the mounted hub inbox
+  let agentPick = null; // the Hub screen's project and tool selects (Start review, Start work)
 
   function h(tag, attrs, ...kids) {
     const el = document.createElement(tag);
@@ -323,7 +324,7 @@
     if (!st.joined) { hubJoin(st); return; }
     const box = h('div', { class: 'card', id: 'hub' });
     view.replaceChildren(h('h1', {}, 'Hub'), box, await reviewCard(open));
-    inboxUI = window.cairnInbox.mount(box, '/api/hub', { headers: { 'X-Cairn-Csrf': csrf }, onUnread: setUnread });
+    inboxUI = window.cairnInbox.mount(box, '/api/hub', { headers: { 'X-Cairn-Csrf': csrf }, onUnread: setUnread, onStartWork: startWork });
     if (/^\d+$/.test(open || '')) inboxUI.open(open);
   }
 
@@ -344,20 +345,31 @@
       form));
   }
 
+  // Start work on a completed handoff (the inbox's button): a board task and a
+  // conversation in the chosen project whose message holds the build prompt.
+  async function startWork(v) {
+    if (!agentPick) throw new Error('Add a project first: Start work opens a conversation in one.');
+    const s = await api('POST', '/api/projects/' + agentPick.proj.value + '/work', { tool: agentPick.tool.value, handoff: v.id });
+    say(s.task ? 'Board task #' + s.task.id + ' added' : 'No board task: ' + (s.task_error || 'board unavailable'));
+    location.hash = '#/c/' + s.key;
+  }
+
   // Agent first pass: the person starts their own agent on a handoff.
   async function reviewCard(open) {
+    agentPick = null;
     const [ps, hs] = await Promise.all([api('GET', '/api/projects'), api('GET', '/api/hub/handoffs?filter=inbox').catch(() => [])]);
     if (!ps.length) return h('div', { class: 'card' }, h('p', { class: 'empty' }, 'Add a project to have your agent review handoffs in it.'));
     const list = h('datalist', { id: 'desk-handoffs' }, (hs || []).map((v) => h('option', { value: v.id }, '#' + v.id + ' ' + v.title)));
     const id = h('input', { type: 'text', class: 'mono', required: true, list: 'desk-handoffs', placeholder: 'id', 'aria-label': 'Handoff id', size: 6, value: /^\d+$/.test(open || '') ? open : null });
     const proj = h('select', { 'aria-label': 'Project' }, ps.map((p) => h('option', { value: p.id }, p.name)));
     const tool = h('select', { 'aria-label': 'Tool' }, h('option', { value: 'claude' }, 'claude'), h('option', { value: 'codex' }, 'codex'));
+    agentPick = { proj, tool };
     const form = h('form', { class: 'row', onsubmit: guard(async () => {
       const s = await api('POST', '/api/projects/' + proj.value + '/review', { tool: tool.value, handoff: id.value });
       location.hash = '#/c/' + s.key;
     }) }, id, list, proj, tool, h('button', { class: 'btn' }, 'Start review'));
     return h('div', { class: 'card' }, h('h2', {}, 'Agent first pass'),
-      h('p', { class: 'muted small' }, 'Opens a conversation in the project with a prompt asking your agent to check the handoff against your code with the handoff tools. You read the prompt and send it.'),
+      h('p', { class: 'muted small' }, 'Opens a conversation in the project with a prompt asking your agent to check the handoff against your code with the handoff tools. You read the prompt and send it. Start work on a completed handoff uses the same project and tool.'),
       form);
   }
 

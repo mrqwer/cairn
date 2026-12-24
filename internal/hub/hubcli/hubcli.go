@@ -46,6 +46,9 @@ type Env struct {
 	// ContractDir is where `handoff contract ID --save` writes when no folder is given: the
 	// current project's contract folder; nil = "contracts" in the working directory.
 	ContractDir func() (string, error)
+	// StartWork runs `handoff work` once the handoff checked out: add the board task, start
+	// the agent or say how; nil prints the prompt for the person to paste.
+	StartWork func(cmd *cobra.Command, w Work) error
 }
 
 // Mode is the mode for a new handoff: m when set, else the program's default.

@@ -91,6 +91,7 @@ func TestHubRoutesSecurity(t *testing.T) {
 		{"draft send without csrf", "POST", "/api/hub/drafts/d-000000000000/send", "", without("X-Cairn-Csrf"), true, 403},
 		{"settings without csrf", "PUT", "/api/settings", "", without("X-Cairn-Csrf"), true, 403},
 		{"review without csrf", "POST", "/api/projects/x/review", "", without("X-Cairn-Csrf"), true, 403},
+		{"work without csrf", "POST", "/api/projects/x/work", "", without("X-Cairn-Csrf"), true, 403},
 		{"seen from the page", "POST", "/api/hub/seen", "", page, true, 200},
 		{"status from the page", "GET", "/api/hub/status", "", nil, true, 200},
 		{"inbox js from the page", "GET", "/static/hub/inbox.js", "", nil, true, 200},
