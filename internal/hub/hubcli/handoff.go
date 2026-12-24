@@ -20,7 +20,7 @@ import (
 func NewHandoffCmd(env Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "handoff",
-		Short: "Send, read and answer team handoffs (spec, bug, verify) on the joined hub",
+		Short: "Specs, bugs and verifies to teammates: send, ls, show, reply, accept",
 	}
 	cmd.AddCommand(newLsCmd(env), newShowCmd(env), newSendCmd(env), newReplyCmd(env),
 		newAcceptCmd(env), newCloseCmd(env, "reject", "Reject a handoff sent to you"),

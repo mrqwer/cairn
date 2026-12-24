@@ -83,6 +83,7 @@ func Serve(ctx context.Context, c Config) error {
 	if err != nil {
 		return err
 	}
+	s.behindProxy = c.BehindProxy
 	ln, err := net.Listen("tcp", c.Listen)
 	if err != nil {
 		return err
@@ -132,6 +133,8 @@ type server struct {
 
 	joinMu    sync.Mutex
 	joinTries map[string][]time.Time
+
+	behindProxy bool // loopback listen: the join rate limit keys on X-Forwarded-For
 
 	done     chan struct{}
 	doneOnce sync.Once

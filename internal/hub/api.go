@@ -104,14 +104,27 @@ func (s *server) allowJoin(ip string) bool {
 	return true
 }
 
-func (s *server) handleJoin(w http.ResponseWriter, r *http.Request) {
-	// ponytail: behind a proxy every attempt comes from 127.0.0.1, so the limit is then per
-	// hub rather than per client; fine for joins, which are rare.
+// clientIP is the address the join rate limit counts. Behind a proxy (loopback listen only)
+// it is the last X-Forwarded-For entry, the one the proxy itself appended; otherwise the
+// header is never trusted.
+func (s *server) clientIP(r *http.Request) string {
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		ip = r.RemoteAddr
 	}
-	if !s.allowJoin(ip) {
+	if s.behindProxy {
+		if v := r.Header.Values("X-Forwarded-For"); len(v) > 0 {
+			parts := strings.Split(v[len(v)-1], ",")
+			if last := strings.TrimSpace(parts[len(parts)-1]); last != "" {
+				return last
+			}
+		}
+	}
+	return ip
+}
+
+func (s *server) handleJoin(w http.ResponseWriter, r *http.Request) {
+	if !s.allowJoin(s.clientIP(r)) {
 		writeErr(w, http.StatusTooManyRequests, "too many join attempts; wait a minute")
 		return
 	}

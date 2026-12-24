@@ -798,3 +798,71 @@ func TestLockStale(t *testing.T) {
 		t.Fatal("lock left behind")
 	}
 }
+
+func TestRenameRetry(t *testing.T) {
+	busy := errors.New("sharing violation")
+	calls := 0
+	flaky := func(_, _ string) error {
+		if calls++; calls < 3 {
+			return busy
+		}
+		return nil
+	}
+	if err := renameRetry(flaky, func(err error) bool { return err == busy }, "a", "b"); err != nil || calls != 3 {
+		t.Fatalf("err %v after %d calls", err, calls)
+	}
+	calls = 0
+	always := func(_, _ string) error { calls++; return busy }
+	if err := renameRetry(always, func(err error) bool { return err == busy }, "a", "b"); err != busy || calls != 6 {
+		t.Fatalf("err %v after %d calls", err, calls)
+	}
+	calls = 0
+	if err := renameRetry(always, func(error) bool { return false }, "a", "b"); err != busy || calls != 1 {
+		t.Fatalf("non-retryable: %v after %d calls", err, calls)
+	}
+	if sharingViolation(busy) {
+		t.Fatal("a plain error counted as a sharing violation")
+	}
+}
+
+// Behind a proxy the join limit keys on the proxy-appended X-Forwarded-For entry; without
+// --behind-proxy the header is ignored.
+func TestJoinRateForwardedFor(t *testing.T) {
+	for _, proxy := range []bool{false, true} {
+		h := newTestHub(t)
+		h.s.behindProxy = proxy
+		try := func(xff string) int {
+			req, _ := http.NewRequest("POST", h.ts.URL+"/v1/join", strings.NewReader(`{"code":"AAAAA-AAAAA"}`))
+			req.Header.Set("X-Forwarded-For", xff)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			return resp.StatusCode
+		}
+		for i := range 5 {
+			if st := try("6.6.6.6, 10.0.0." + strconv.Itoa(i%2+1)); st != 401 {
+				t.Fatalf("proxy=%v try %d: %d", proxy, i, st)
+			}
+		}
+		// Client .1 made 3 tries and .2 made 2: behind a proxy each still has room; without one
+		// every try came from 127.0.0.1, so the 6th is refused whatever the header says.
+		want := http.StatusTooManyRequests
+		if proxy {
+			want = http.StatusUnauthorized
+		}
+		if st := try("10.0.0.2"); st != want {
+			t.Fatalf("proxy=%v: %d, want %d", proxy, st, want)
+		}
+		if proxy {
+			for range 2 {
+				try("10.0.0.2")
+			}
+			if st := try("10.0.0.2"); st != http.StatusTooManyRequests {
+				t.Fatalf("proxy: 6th try of one client: %d", st)
+			}
+		}
+		h.stop()
+	}
+}

@@ -9,9 +9,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/mrqwer/cairn/v4/internal/handoff"
@@ -94,7 +96,7 @@ func writeAtomic(path string, data []byte) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(name, path)
+		err = renameRetry(os.Rename, sharingViolation, name, path)
 	}
 	if err != nil {
 		_ = os.Remove(name)
@@ -277,4 +279,25 @@ func rewriteEvents(dir string, es []client.Event) error {
 		buf.WriteByte('\n')
 	}
 	return writeAtomic(filepath.Join(dir, eventsFile), buf.Bytes())
+}
+
+// sharingViolation: on Windows a rename over a file another handle has open fails with
+// ERROR_ACCESS_DENIED (5) or ERROR_SHARING_VIOLATION (32) until that handle closes.
+func sharingViolation(err error) bool {
+	var en syscall.Errno
+	return runtime.GOOS == "windows" && errors.As(err, &en) && (en == 5 || en == 32)
+}
+
+// renameRetry renames, retrying a few times with a short backoff while retryable says the
+// failure is transient (a reader holding the target open on Windows).
+func renameRetry(rename func(from, to string) error, retryable func(error) bool, from, to string) error {
+	wait := 5 * time.Millisecond
+	for i := 0; ; i++ {
+		err := rename(from, to)
+		if err == nil || i == 5 || !retryable(err) {
+			return err
+		}
+		time.Sleep(wait)
+		wait *= 2
+	}
 }

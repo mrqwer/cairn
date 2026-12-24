@@ -43,7 +43,7 @@ type person struct {
 func newPerson(t *testing.T) *person {
 	p := &person{t: t, state: t.TempDir()}
 	p.env = Env{Prog: "cairn", StateDir: func() (string, error) { return p.state, nil },
-		URL: func() (string, error) { return p.url, nil },
+		URL:    func() (string, error) { return p.url, nil },
 		SetURL: func(_ *cobra.Command, u string) error { p.url = u; return nil }}
 	return p
 }

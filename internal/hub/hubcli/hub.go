@@ -15,7 +15,7 @@ import (
 func NewHubCmd(env Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "hub",
-		Short: "Team hub: hand specs to teammates (serve, invite, join, members)",
+		Short: "Team hub for handoffs: serve, invite, join, members, status",
 	}
 	cmd.AddCommand(newServeCmd(), newInviteCmd(env), newRemoveCmd(), newJoinCmd(env), newMembersCmd(env), newStatusCmd(env))
 	return cmd
@@ -55,10 +55,10 @@ func newServeCmd() *cobra.Command {
 func newInviteCmd(env Env) *cobra.Command {
 	var data, role string
 	cmd := &cobra.Command{
-		Use:   "invite NAME",
-		Short: "Invite a member: prints a one-time join code (24 h); run on the hub machine",
+		Use:     "invite NAME",
+		Short:   "Invite a member: prints a one-time join code (24 h); run on the hub machine",
 		Example: `  hub invite fay --role frontend --data /srv/cairn-hub`,
-		Args: cobra.ExactArgs(1),
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			code, err := hub.Invite(data, args[0], role, time.Now())
 			if err != nil {
