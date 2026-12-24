@@ -390,10 +390,10 @@ func TestStopWithBlockedWrite(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	sent := make(chan error, 1)
-	go func() { sent <- sess.Send(context.Background(), strings.Repeat("x", 4<<20)) }()
+	go func() { sent <- sess.Send(context.Background(), strings.Repeat("x", MaxPrompt)) }()
 	select {
 	case err := <-sent:
-		t.Fatalf("a 4 MiB send to a child that reads nothing returned: %v", err)
+		t.Fatalf("a 1 MiB send to a child that reads nothing returned: %v", err)
 	case <-time.After(300 * time.Millisecond): // blocked in the write
 	}
 	start := time.Now()
@@ -414,5 +414,14 @@ func TestStopWithBlockedWrite(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("Send still blocked after Stop")
+	}
+}
+
+func TestSendRefusesHugePrompt(t *testing.T) {
+	for _, tool := range []string{"claude", "codex"} {
+		s, _ := startFake(t, tool, "", nil)
+		if err := s.Send(context.Background(), strings.Repeat("x", MaxPrompt+1)); err == nil {
+			t.Errorf("%s: a prompt over MaxPrompt was sent", tool)
+		}
 	}
 }

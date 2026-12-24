@@ -63,6 +63,11 @@ func Start(ctx context.Context, s Spec) (Session, error) {
 // stopGrace is how long Stop waits after closing stdin before killing.
 var stopGrace = 3 * time.Second
 
+// MaxPrompt bounds one prompt; Send refuses larger ones.
+const MaxPrompt = 1 << 20
+
+var errPromptSize = fmt.Errorf("runner: prompt over %d bytes", MaxPrompt)
+
 // maxLine bounds one protocol line (a tool result can be large).
 const maxLine = 64 << 20
 

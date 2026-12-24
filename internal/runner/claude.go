@@ -60,6 +60,9 @@ func (s *ClaudeSession) Send(ctx context.Context, prompt string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if len(prompt) > MaxPrompt {
+		return errPromptSize
+	}
 	s.inTurn.Store(true)
 	return s.writeJSON(map[string]any{
 		"type":               "user",

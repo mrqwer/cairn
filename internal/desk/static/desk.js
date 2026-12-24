@@ -251,6 +251,7 @@
         }
         case 'error': log.append(h('div', { class: 'msg error' }, e.text)); break;
         case 'turn-end': log.append(h('div', { class: 'msg note' }, '— turn done')); break;
+        case 'dropped': log.append(h('div', { class: 'msg note' }, '… ' + e.text + ' (the log keeps the newest)')); break;
         case 'exit':
           log.append(h('div', { class: 'msg note' }, 'process exited' + (e.text ? ': ' + e.text : '')));
           break;

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -29,9 +30,32 @@ type entry struct {
 	SessionID  string          `json:"session_id,omitempty"`
 }
 
-// maxLog bounds a session's kept log; older entries are dropped (a page
-// opened later starts from the oldest kept one).
-const maxLog = 5000
+// maxLog and maxLogBytes bound a session's kept log: past either, the
+// oldest entries are dropped and the log starts with a "dropped" marker (a
+// page opened later starts there). maxEntry bounds one entry's text and
+// input. Vars for tests.
+var (
+	maxLog      = 5000
+	maxLogBytes = 32 << 20
+)
+
+const maxEntry = 1 << 20
+
+func (e entry) size() int { return len(e.Text) + len(e.Input) + len(e.Tool) + 64 }
+
+// clip keeps one entry within maxEntry: text cut with a note, an input
+// replaced by a JSON string of its start and a note.
+func clip(e entry) entry {
+	if len(e.Text) > maxEntry {
+		e.Text = strings.ToValidUTF8(e.Text[:maxEntry], "") + "… (truncated)"
+	}
+	if len(e.Input) > maxEntry {
+		b, _ := json.Marshal(strings.ToValidUTF8(string(e.Input[:maxEntry]), "") +
+			fmt.Sprintf("… (input of %d bytes, truncated)", len(e.Input)))
+		e.Input = b
+	}
+	return e
+}
 
 // session is one running (or ended) conversation.
 type session struct {
@@ -48,6 +72,8 @@ type session struct {
 	mu      sync.Mutex
 	log     []entry
 	seq     int
+	bytes   int // sum of size() over log
+	dropped int // entries dropped so far
 	wake    chan struct{} // closed and replaced on every append
 	ended   bool
 	id      string
@@ -78,13 +104,39 @@ func (s *session) info() sessionInfo {
 
 func (s *session) appendLocked(e entry) {
 	s.seq++
+	e = clip(e)
 	e.Seq = s.seq
 	s.log = append(s.log, e)
-	if len(s.log) > maxLog {
-		s.log = slices.Delete(s.log, 0, len(s.log)-maxLog)
+	s.bytes += e.size()
+	if len(s.log) > maxLog || s.bytes > maxLogBytes {
+		s.trimLocked()
 	}
 	close(s.wake)
 	s.wake = make(chan struct{})
+}
+
+// trimLocked drops the oldest entries (and any old marker) until the log
+// with a fresh marker fits, keeping at least the newest entry.
+func (s *session) trimLocked() {
+	if len(s.log) > 0 && s.log[0].Kind == "dropped" {
+		s.bytes -= s.log[0].size()
+		s.log = s.log[1:]
+	}
+	const markerSize = 128
+	i := 0
+	for i < len(s.log)-1 && (len(s.log)-i+1 > maxLog || s.bytes+markerSize > maxLogBytes) {
+		s.bytes -= s.log[i].size()
+		i++
+	}
+	s.dropped += i
+	if s.dropped == 0 {
+		return
+	}
+	// The marker takes the seq of the last dropped entry, so seqs stay
+	// increasing and a reader resuming before it sees it.
+	m := entry{Kind: "dropped", Seq: s.log[i].Seq - 1, Text: fmt.Sprintf("%d earlier events dropped", s.dropped)}
+	s.log = append([]entry{m}, s.log[i:]...)
+	s.bytes += m.size()
 }
 
 func (s *session) add(e entry) {
@@ -299,6 +351,8 @@ func (m *sessions) start(p Project, tool, resume, model string) (*session, error
 	return s, nil
 }
 
+// maxPrompt is the desk's prompt cap (the runner's own is 1 MiB; the
+// request body cap is 1 MiB too, so 256 KiB leaves room for JSON escaping).
 const maxPrompt = 256 << 10
 
 func (m *sessions) send(ctx context.Context, s *session, prompt string) error {
