@@ -23,14 +23,21 @@ type tserver struct {
 	client *http.Client
 }
 
-func newServer(t *testing.T) *tserver {
+func newServer(t *testing.T) *tserver { return newServerWith(t, Options{State: t.TempDir()}) }
+
+// newServerWith fills in the test binary as claude, codex and MCP server
+// (and a silent toast) where o leaves them empty.
+func newServerWith(t *testing.T, o Options) *tserver {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(Options{State: t.TempDir(), Claude: exe, Codex: exe, MCPCommand: []string{exe, "mcp"},
-		Log: io.Discard, Toast: func(string, string) error { return nil }})
+	o.Claude, o.Codex, o.MCPCommand, o.Log = exe, exe, []string{exe, "mcp"}, io.Discard
+	if o.Toast == nil {
+		o.Toast = func(string, string) error { return nil }
+	}
+	s, err := New(o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -513,17 +520,6 @@ func TestMCPApproveDeniesWithoutDesk(t *testing.T) {
 	out, _ = c.call(context.Background(), json.RawMessage(`{}`))
 	if !strings.Contains(out, `"behavior":"deny"`) {
 		t.Errorf("no tool_name: %s", out)
-	}
-}
-
-// ---- hub placeholder ----
-
-func TestHubPlaceholder(t *testing.T) {
-	ts := newServer(t)
-	var st map[string]bool
-	ts.must(200, "GET", "/api/hub/status", nil, &st)
-	if st["connected"] {
-		t.Error("connected without a hub")
 	}
 }
 

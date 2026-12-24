@@ -70,6 +70,9 @@ pre{margin:6px 0 0;padding:8px;background:var(--bg);border-radius:var(--r);overf
 .col h3{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .task{background:var(--panel2);border:1px solid var(--line);border-radius:var(--r);padding:8px 10px;margin-bottom:8px}
 .task .row{margin-top:6px}
+.count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:4px;border-radius:999px;background:var(--warn);color:var(--bg);font-size:11.5px;font-weight:700}
+.count[hidden]{display:none}
+.field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}
 .toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--raise);border:1px solid var(--line);border-radius:var(--r);padding:8px 14px;max-width:90vw}
 @media (max-width:640px){
   .cols{grid-template-columns:1fr}

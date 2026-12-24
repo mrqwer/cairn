@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/mrqwer/cairn/v4/internal/hub/hubcli"
 	"github.com/mrqwer/cairn/v4/internal/runner"
 )
 
@@ -50,6 +51,7 @@ type session struct {
 	id      string
 	title   string
 	pending map[string]bool // open approval ids
+	draft   string          // a prefilled first prompt (Start review); cleared by the first send
 }
 
 // sessionInfo is what the conversation list shows.
@@ -62,13 +64,14 @@ type sessionInfo struct {
 	Running bool      `json:"running"`
 	Pending int       `json:"pending"`
 	Started time.Time `json:"started"`
+	Draft   string    `json:"draft,omitempty"`
 }
 
 func (s *session) info() sessionInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return sessionInfo{Key: s.Key, Project: s.Project, Tool: s.Tool, ID: s.id, Title: s.title,
-		Running: !s.ended, Pending: len(s.pending), Started: s.started}
+		Running: !s.ended, Pending: len(s.pending), Started: s.started, Draft: s.draft}
 }
 
 func (s *session) appendLocked(e entry) {
@@ -211,7 +214,7 @@ func (m *sessions) start(p Project, tool, resume, model string) (*session, error
 	switch tool {
 	case "claude":
 		sp.Binary = o.Claude
-		f, err := m.srv.writeMCPConfig(key)
+		f, err := m.srv.writeMCPConfig(key, true)
 		if err != nil {
 			return nil, err
 		}
@@ -219,6 +222,15 @@ func (m *sessions) start(p Project, tool, resume, model string) (*session, error
 	case "codex":
 		sp.Binary = o.Codex
 		sp.ApprovalPolicy = "on-request"
+		// codex asks for approvals itself; it gets our MCP server only for
+		// the handoff tools, so only once this desk has joined a hub.
+		if _, err := hubcli.LoadToken(o.State); err == nil {
+			f, err := m.srv.writeMCPConfig(key, false)
+			if err != nil {
+				return nil, err
+			}
+			sp.MCPConfig, s.mcpFile = f, f
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -254,6 +266,7 @@ func (m *sessions) send(ctx context.Context, s *session, prompt string) error {
 		s.mu.Unlock()
 		return errors.New("this conversation has ended; resume it to continue")
 	}
+	s.draft = ""
 	first := s.title == ""
 	if first {
 		s.title = shorten(prompt, 80)
@@ -332,11 +345,14 @@ func shorten(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-// writeMCPConfig writes the claude --mcp-config file of one session: our
-// own binary as the "cairn" MCP server, told through env how to reach this
-// desk (its URL, the run's secret and the session key). 0600, removed when
-// the session ends and when the desk exits.
-func (srv *Server) writeMCPConfig(key string) (string, error) {
+// writeMCPConfig writes the --mcp-config file of one session: our own
+// binary as the "cairn" MCP server with this desk's state dir (for the
+// handoff tools, when joined) and, with approve, told through env how to
+// reach this desk (its URL, the run's secret and the session key). codex
+// gets the same file through the runner, as -c flags without env, so the
+// state dir is an argument. 0600, removed when the session ends and when
+// the desk exits.
+func (srv *Server) writeMCPConfig(key string, approve bool) (string, error) {
 	dir := filepath.Join(srv.o.State, "run")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -349,10 +365,14 @@ func (srv *Server) writeMCPConfig(key string) (string, error) {
 		}
 		cmd = []string{exe, "mcp"}
 	}
-	cfg := map[string]any{"mcpServers": map[string]any{"cairn": map[string]any{
-		"command": cmd[0], "args": cmd[1:],
-		"env": map[string]string{envURL: srv.baseURL(), envSecret: srv.secret, envSession: key},
-	}}}
+	args := append(slices.Clone(cmd[1:]), "--state", srv.o.State)
+	server := map[string]any{"command": cmd[0], "args": args}
+	if approve {
+		server["env"] = map[string]string{envURL: srv.baseURL(), envSecret: srv.secret, envSession: key}
+	} else {
+		server["args"] = append(args, "--no-approve")
+	}
+	cfg := map[string]any{"mcpServers": map[string]any{"cairn": server}}
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return "", err

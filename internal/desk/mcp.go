@@ -9,23 +9,41 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/mrqwer/cairn/v4/internal/hub/hubcli"
+	"github.com/mrqwer/cairn/v4/internal/hub/hubmcp"
 	"github.com/mrqwer/cairn/v4/internal/mcp"
 )
 
 // approveSchema is what claude passes to a --permission-prompt-tool.
 const approveSchema = `{"type":"object","properties":{"tool_name":{"type":"string"},"input":{"type":"object"},"tool_use_id":{"type":"string"}},"required":["tool_name"]}`
 
-// RunMCP is `cairn-desk mcp`: a stdio MCP server whose `approve` tool asks
-// the running desk (address, secret and session from env, written by the
-// desk into this session's MCP config) and blocks until the person answers.
-func RunMCP(ctx context.Context, in io.Reader, out, logw io.Writer, getenv func(string) string) error {
-	c := approveClient{url: getenv(envURL), secret: getenv(envSecret), session: getenv(envSession), http: http.DefaultClient, log: logw}
-	return mcp.Serve(ctx, in, out, []mcp.Tool{{
-		Name:        "approve",
-		Description: "Asks the person in cairn-desk whether a tool call may run.",
-		Schema:      json.RawMessage(approveSchema),
-		Call:        c.call,
-	}})
+// RunMCP is `cairn-desk mcp`: a stdio MCP server. With approve, its
+// `approve` tool asks the running desk (address, secret and session from
+// env, written by the desk into this session's MCP config) and blocks
+// until the person answers. When the desk with state dir state has joined
+// a hub, it also serves the handoff tools (handoff_draft, handoff_inbox,
+// handoff_show, handoff_reply) with the member's agent token.
+func RunMCP(ctx context.Context, in io.Reader, out, logw io.Writer, getenv func(string) string, state string, approve bool) error {
+	return mcp.Serve(ctx, in, out, mcpTools(getenv, logw, state, approve))
+}
+
+func mcpTools(getenv func(string) string, logw io.Writer, state string, approve bool) []mcp.Tool {
+	var ts []mcp.Tool
+	if approve {
+		c := approveClient{url: getenv(envURL), secret: getenv(envSecret), session: getenv(envSession), http: http.DefaultClient, log: logw}
+		ts = append(ts, mcp.Tool{
+			Name:        "approve",
+			Description: "Asks the person in cairn-desk whether a tool call may run.",
+			Schema:      json.RawMessage(approveSchema),
+			Call:        c.call,
+		})
+	}
+	if state != "" {
+		if _, err := hubcli.LoadToken(state); err == nil {
+			ts = append(ts, hubmcp.Tools(HubEnv(state))...)
+		}
+	}
+	return ts
 }
 
 type approveClient struct {
