@@ -357,14 +357,64 @@ func PushText(n Notice) (title, text string) {
 // text). An error never holds the URL, which may carry a token.
 func Push(ctx context.Context, client *http.Client, target string, n Notice) error {
 	title, text := PushText(n)
+	return post(ctx, client, target, title, text, n.URL)
+}
+
+// PushPlain POSTs a notification that is not about a conversation (the
+// team hub's) to target: title and text are made plain here; click, when
+// set, is opened when it is tapped.
+func PushPlain(ctx context.Context, client *http.Client, target, title, text, click string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return post(ctx, client, target, plain(title, 120), plainLines(text), click)
+}
+
+// plainLines is plain per line, at most 10 lines.
+func plainLines(s string) string {
+	ls := strings.Split(s, "\n")
+	if len(ls) > 10 {
+		ls = ls[:10]
+	}
+	for i, l := range ls {
+		ls[i] = plain(l, 200)
+	}
+	return strings.Join(ls, "\n")
+}
+
+// SendText shows a notification that is not about a conversation (the
+// team hub's) with nf: plain title and text, normal urgency.
+func SendText(ctx context.Context, run execx.Runner, nf Notifier, title, text string) error {
+	title = plain(title, 120)
+	if !strings.HasPrefix(title, "cairn") {
+		title = "cairn: " + title // osascript: never read as an option
+	}
+	text = plainLines(text)
+	var args []string
+	switch nf.Kind {
+	case Osascript:
+		args = append(osaScript(false), title, text)
+	case TerminalNotifier:
+		args = []string{"-title", tnSafe(title), "-message", tnSafe(text), "-group", "cairn-hub"}
+	default:
+		args = []string{"--app-name=cairn", "--urgency=normal", "--", title, markup.Replace(text)}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if out, err := run.Run(ctx, nf.Bin, args...); err != nil {
+		return fmt.Errorf("%s: %v: %s", nf.Kind, err, ui.SafeLine(string(out)))
+	}
+	return nil
+}
+
+func post(ctx context.Context, client *http.Client, target, title, text, click string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(text))
 	if err != nil {
 		return errors.New("notify.url: not a URL cairn can send to")
 	}
 	req.Header.Set("Content-Type", "text/plain; charset=utf-8")
 	req.Header.Set("Title", mime.QEncoding.Encode("utf-8", title)) // RFC 2047, as ntfy reads it
-	if n.URL != "" {
-		req.Header.Set("Click", n.URL) // ntfy opens it when the notification is tapped
+	if click != "" {
+		req.Header.Set("Click", click) // ntfy opens it when the notification is tapped
 	}
 	resp, err := client.Do(req)
 	if err != nil {

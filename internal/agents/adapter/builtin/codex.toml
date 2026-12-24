@@ -20,6 +20,11 @@ limits = "codex-app-server@1"
 # this, after the profile flags.
 add_dir = ["--add-dir", "{dir}"]
 
+# Once a hub is joined (cairn hub join), cairn's MCP server (cairn mcp: the
+# handoff tools) is passed per process as config overrides (TOML values);
+# ~/.codex/config.toml is never edited.
+mcp_args = ["-c", 'mcp_servers.cairn.command="{cairn}"', "-c", 'mcp_servers.cairn.args=["mcp"]']
+
 [capabilities]
 resume_by_id = true
 # codex fork <id> copies the session into a new one; its id is discovered

@@ -474,3 +474,35 @@ func TestContextWindow(t *testing.T) {
 		}
 	}
 }
+
+// mcp_args pass cairn mcp per process: claude a config file, codex -c overrides (TOML values,
+// the same form the runner converts a config file into); agy has none.
+func TestMCPArgs(t *testing.T) {
+	as := loadBuiltins(t)
+	for n, want := range map[string][]string{
+		"claude": {"--mcp-config", "/s/agents/mcp/cairn.json"},
+		"codex":  {"-c", `mcp_servers.cairn.command="/usr/local/bin/cairn"`, "-c", `mcp_servers.cairn.args=["mcp"]`},
+		"agy":    nil,
+	} {
+		got, err := as[n].MCPArgsFor("/s/agents/mcp/cairn.json", "/usr/local/bin/cairn")
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %q %v, want %q", n, got, err, want)
+		}
+	}
+	for _, bad := range []string{`/b/ca"rn`, `/b\cairn`, "/b/cai\nrn"} {
+		if _, err := as["codex"].MCPArgsFor("/s/x.json", bad); err == nil {
+			t.Errorf("cairn path %q accepted", bad)
+		}
+	}
+	a := as["claude"]
+	for _, bad := range [][]string{{"--mcp-config", "{dir}"}, {"--mcp-config", "{id}"}, {"{value}"}} {
+		a.MCPArgs = bad
+		found := false
+		for _, e := range a.Validate() {
+			found = found || e.Field == "mcp_args"
+		}
+		if !found {
+			t.Errorf("mcp_args %q must be refused", bad)
+		}
+	}
+}
