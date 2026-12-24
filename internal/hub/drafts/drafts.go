@@ -341,6 +341,14 @@ func (s *Store) claim(id string, o SendOptions) (Draft, string, error) {
 		default:
 			return Draft{}, "", fmt.Errorf("%w: %s", ErrNotFound, id)
 		}
+	} else {
+		// The rename keeps the draft's write time; stamp the claim, so only a send that
+		// really stopped (a crash) ever looks stale to a concurrent one.
+		now := time.Now()
+		if err := os.Chtimes(sending, now, now); err != nil {
+			_ = os.Rename(sending, p)
+			return Draft{}, "", err
+		}
 	}
 	d, err := read(sending, id)
 	if err == nil && o.Hash != "" && o.Hash != d.Hash {

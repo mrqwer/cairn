@@ -3,6 +3,7 @@ package drafts_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -166,6 +167,50 @@ func TestSendConcurrentOnce(t *testing.T) {
 	vs, err := qa.Person.List(ctx, "all")
 	if err != nil || len(vs) != 1 || ok != 1 || busy != 19 {
 		t.Fatalf("handoffs %d (want 1), sent %d, busy %d, err %v", len(vs), ok, busy, err)
+	}
+}
+
+// A draft the person sends long after the agent wrote it: the claim must not look like a
+// crashed send to a concurrent Send (rename keeps the draft's old mtime).
+func TestSendConcurrentOnceOldDraft(t *testing.T) {
+	h := hubtest.New(t)
+	qa := h.Join("qa1", "qa")
+	h.Join("be1", "backend")
+	ctx := context.Background()
+	st := drafts.ForState(qa.State)
+	for round := range 20 {
+		d, err := st.Save(drafts.Draft{Author: "qa1", New: &client.NewHandoff{To: "backend", Title: fmt.Sprint("old ", round), Kind: handoff.KindBug, Spec: hubtest.Spec}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-2 * drafts.StaleSending)
+		if err := os.Chtimes(filepath.Join(qa.State, "hub", "drafts", d.ID+".json"), old, old); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		for i := range 2 {
+			wg.Go(func() {
+				_, errs[i] = drafts.ForState(qa.State).Send(ctx, qa.Person, d.ID, drafts.SendOptions{Member: "qa1"})
+			})
+		}
+		wg.Wait()
+		ok := 0
+		for _, err := range errs {
+			switch {
+			case err == nil:
+				ok++
+			case !errors.Is(err, drafts.ErrSending) && !errors.Is(err, drafts.ErrNotFound):
+				t.Errorf("round %d send: %v", round, err)
+			}
+		}
+		if ok != 1 {
+			t.Fatalf("round %d: %d sends succeeded (want 1)", round, ok)
+		}
+	}
+	vs, err := qa.Person.List(ctx, "all")
+	if err != nil || len(vs) != 20 {
+		t.Fatalf("handoffs %d (want 20), err %v", len(vs), err)
 	}
 }
 
