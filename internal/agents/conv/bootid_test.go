@@ -24,6 +24,9 @@ func TestReadBootID(t *testing.T) {
 // TestLockLiveWithBootID: a held lock looks live with any boot id source
 // (a macOS-style UUID here), and not once the boot changed or with none.
 func TestLockLiveWithBootID(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows locks record the process creation time, not a boot id (alive_windows_test.go)")
+	}
 	old := bootID
 	t.Cleanup(func() { bootID = old })
 	boot := "6B9C3F52-1D2E-4C55-9A0B-6F1E2D3C4B5A"
