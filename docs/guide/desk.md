@@ -68,17 +68,42 @@ Each project has a **Board** tab: a short task list and Markdown notes, the same
 
 ## Hub
 
-The **Hub** tab is your inbox on a [team hub](hub.md): handoffs, their thread and contract, accept,
-decide and drafts to send <!-- verify -->. Join first:
+The **Hub** tab is your inbox on a [team hub](hub.md): handoffs, their points and thread, the contract,
+accept / "accept, if" / decide, and the drafts your agents left for you to send. Join first, either in
+the Hub tab (**Join a team hub**: the hub URL and the code from `hub invite`) or from a terminal:
 
 ```
-cairn-desk hub join https://hub.work.example:8740 ABCDE-FGHIJ    # verify
+cairn-desk hub join https://hub.work.example:8740 ABCDE-FGHIJ
 ```
 
 `cairn-desk hub …` and `cairn-desk handoff …` take the same arguments as the `cairn` commands
-<!-- verify -->. Notifications appear in the browser tab and as a system notification (`notify-send`
-on Linux, `osascript` on macOS, PowerShell on Windows), following the hub's
-[notification rules](hub.md#notifications) <!-- verify -->.
+(`hub serve`, `hub invite`, `handoff ls`, `handoff send`, …). They keep the tokens and drafts in
+cairn-desk's own state directory, so cairn and cairn-desk on one machine join separately. To switch to
+another hub, run `cairn-desk hub join` again; the page's form only joins when nothing is joined yet.
+
+**Agent tools.** After the join, every new claude and codex conversation gets the four handoff tools
+(`handoff_draft`, `handoff_inbox`, `handoff_show`, `handoff_reply`) from `cairn-desk mcp`. Conversations
+started before the join do not have them; start a new one. The agent's drafts appear under **Drafts** in
+the Hub tab; you send them.
+
+**Agent first pass.** Under the inbox, **Start review** takes a handoff number, a project and a tool. It
+opens a new conversation in that project with a first prompt already typed: read the handoff with
+`handoff_show`, check it against the code, raise `fact` points with evidence and `decision` points with
+options, and end with a 3-line summary. Nothing runs until you press **Send**; you can edit the prompt
+first. The hub never starts an agent.
+
+**Notifications.** The Hub tab shows an unread count on every page, and the browser tab title counts it
+too. System notifications (`notify-send` on Linux, `osascript` on macOS, PowerShell on Windows) follow
+the hub's [notification rules](hub.md#notifications): at once only when you block someone, the rest
+at the digest times, nothing during quiet hours.
+
+**Settings** (the **Settings** tab, stored in `settings.json` in the state directory):
+
+| Setting | Default | |
+|---|---|---|
+| Digest times | `09:00,14:00` | `HH:MM`, comma-separated; empty = no digest |
+| Quiet hours | `19:00-09:00` | `HH:MM-HH:MM`, may cross midnight; empty = none |
+| Mode for agent drafts | `facts-auto` | the mode a drafted handoff gets when you send it, unless the draft names one |
 
 ## Limits
 
@@ -96,7 +121,8 @@ on Linux, `osascript` on macOS, PowerShell on Windows), following the hub's
 | macOS | `~/Library/Application Support/cairn-desk` |
 | Windows | `%LOCALAPPDATA%\cairn-desk` |
 
-It holds the project list (`state.json`), the board and, after a join, the hub tokens <!-- verify -->.
+It holds the project list (`state.json`), the board, `settings.json` and, after a join, the hub
+tokens and your agents' drafts (`hub/`).
 The conversations stay where claude and codex keep them.
 
 ## How it differs from cairn
@@ -116,3 +142,6 @@ Both can run on one machine. Each joins a hub on its own.
 
 The page listens on 127.0.0.1 only. It needs the token cookie, checks the Host and Origin of every
 request and requires a CSRF header for every change. It never writes claude's or codex's config files.
+The Hub tab, its join form and the settings sit behind the same checks. The hub tokens are in
+`hub/token.json` in the state directory (mode 0600 on Linux and macOS); the agent gets only the agent
+token, which the hub refuses for send, accept, decide and close.
