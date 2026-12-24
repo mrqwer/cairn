@@ -268,8 +268,27 @@ func TestSecurityWrites(t *testing.T) {
 
 func TestSecurityApproveChannel(t *testing.T) {
 	ts := newServer(t)
-	post := func(mod func(*http.Request)) int {
-		req, _ := http.NewRequest("POST", ts.base+"/internal/approve", strings.NewReader(`{"session":"x","tool_name":"Bash"}`))
+	ts.fake("claude")
+	p := ts.addProject()
+	var a, b sessionInfo
+	ts.must(201, "POST", "/api/projects/"+p.ID+"/sessions", map[string]string{"tool": "claude"}, &a)
+	ts.must(201, "POST", "/api/projects/"+p.ID+"/sessions", map[string]string{"tool": "claude"}, &b)
+	secretOf := func(key string) string {
+		var cfg struct {
+			MCPServers map[string]struct{ Env map[string]string } `json:"mcpServers"`
+		}
+		raw, err := os.ReadFile(filepath.Join(ts.o.State, "run", key+".mcp.json"))
+		if err != nil || json.Unmarshal(raw, &cfg) != nil {
+			t.Fatalf("mcp config of %s: %v", key, err)
+		}
+		return cfg.MCPServers["cairn"].Env[envSecret]
+	}
+	sa, sb := secretOf(a.Key), secretOf(b.Key)
+	if sa == "" || sa == sb {
+		t.Fatalf("approve secrets must be per session: %q %q", sa, sb)
+	}
+	post := func(session string, mod func(*http.Request)) int {
+		req, _ := http.NewRequest("POST", ts.base+"/internal/approve", strings.NewReader(`{"session":"`+session+`","tool_name":"Bash"}`))
 		req.Header.Set("Content-Type", "application/json")
 		mod(req)
 		resp, err := ts.client.Do(req)
@@ -280,19 +299,20 @@ func TestSecurityApproveChannel(t *testing.T) {
 		return resp.StatusCode
 	}
 	for name, mod := range map[string]func(*http.Request){
-		"none":        func(*http.Request) {},
-		"cookie only": func(r *http.Request) { r.AddCookie(ts.cookie()) },
-		"page token":  func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+ts.token) },
+		"none":                   func(*http.Request) {},
+		"cookie only":            func(r *http.Request) { r.AddCookie(ts.cookie()) },
+		"page token":             func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+ts.token) },
+		"other session's secret": func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+sb) },
 		"from browser": func(r *http.Request) {
-			r.Header.Set("Authorization", "Bearer "+ts.secret)
+			r.Header.Set("Authorization", "Bearer "+sa)
 			r.Header.Set("Origin", ts.base)
 		},
 	} {
-		if got := post(mod); got != 401 {
+		if got := post(a.Key, mod); got != 401 {
 			t.Errorf("%s: %d", name, got)
 		}
 	}
-	if got := post(func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+ts.secret) }); got != 404 {
+	if got := post("x", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+sa) }); got != 401 {
 		t.Errorf("secret, unknown session: %d", got)
 	}
 }
@@ -692,5 +712,27 @@ func TestCSRFTokenIsIndependent(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("write with HMAC(token) as CSRF = %d, want 403", resp.StatusCode)
+	}
+}
+
+// TestMCPApproveTimesOut: a desk that never answers denies after
+// approveTimeout instead of holding the agent forever.
+func TestMCPApproveTimesOut(t *testing.T) {
+	old := approveTimeout
+	approveTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { approveTimeout = old })
+	block := make(chan struct{})
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-block:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() { close(block); hs.Close() })
+	c := approveClient{url: hs.URL, secret: "s", session: "x", http: http.DefaultClient}
+	start := time.Now()
+	out, err := c.call(context.Background(), json.RawMessage(`{"tool_name":"Bash","input":{}}`))
+	if err != nil || !strings.Contains(out, `"behavior":"deny"`) || !strings.Contains(out, "nobody answered") || time.Since(start) > 5*time.Second {
+		t.Errorf("hung desk: %s %v after %v", out, err, time.Since(start))
 	}
 }

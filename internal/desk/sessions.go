@@ -41,6 +41,7 @@ type session struct {
 
 	rs      runner.Session
 	mcpFile string
+	secret  string // this session's approve-channel bearer (in its MCP config only)
 	started time.Time
 	pumped  chan struct{} // closed when pump has finished (log final, mcpFile gone)
 
@@ -251,11 +252,11 @@ func (m *sessions) start(p Project, tool, resume, model string) (*session, error
 	key := "s" + randHex(8)
 	sp := runner.Spec{Tool: tool, Dir: p.Path, Resume: resume, Model: model, Env: o.ChildEnv}
 	s := &session{Key: key, Project: p.ID, Tool: tool, started: m.srv.now(), wake: make(chan struct{}),
-		pending: map[string]bool{}, id: resume, pumped: make(chan struct{})}
+		pending: map[string]bool{}, id: resume, pumped: make(chan struct{}), secret: randHex(32)}
 	switch tool {
 	case "claude":
 		sp.Binary = o.Claude
-		f, err := m.srv.writeMCPConfig(key, true)
+		f, err := m.srv.writeMCPConfig(key, s.secret, true)
 		if err != nil {
 			return nil, err
 		}
@@ -266,7 +267,7 @@ func (m *sessions) start(p Project, tool, resume, model string) (*session, error
 		// codex asks for approvals itself; it gets our MCP server only for
 		// the handoff tools, so only once this desk has joined a hub.
 		if _, err := hubcli.LoadToken(o.State); err == nil {
-			f, err := m.srv.writeMCPConfig(key, false)
+			f, err := m.srv.writeMCPConfig(key, "", false)
 			if err != nil {
 				return nil, err
 			}
@@ -393,11 +394,11 @@ func shorten(s string, n int) string {
 // writeMCPConfig writes the --mcp-config file of one session: our own
 // binary as the "cairn" MCP server with this desk's state dir (for the
 // handoff tools, when joined) and, with approve, told through env how to
-// reach this desk (its URL, the run's secret and the session key). codex
+// reach this desk (its URL, the session's own secret and key). codex
 // gets the same file through the runner, as -c flags without env, so the
 // state dir is an argument. 0600, removed when the session ends and when
 // the desk exits.
-func (srv *Server) writeMCPConfig(key string, approve bool) (string, error) {
+func (srv *Server) writeMCPConfig(key, secret string, approve bool) (string, error) {
 	dir := filepath.Join(srv.o.State, "run")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -413,7 +414,7 @@ func (srv *Server) writeMCPConfig(key string, approve bool) (string, error) {
 	args := append(slices.Clone(cmd[1:]), "--state", srv.o.State)
 	server := map[string]any{"command": cmd[0], "args": args}
 	if approve {
-		server["env"] = map[string]string{envURL: srv.baseURL(), envSecret: srv.secret, envSession: key}
+		server["env"] = map[string]string{envURL: srv.baseURL(), envSecret: secret, envSession: key}
 	} else {
 		server["args"] = append(args, "--no-approve")
 	}

@@ -305,13 +305,14 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 }
 
 // internalApprove is the approve channel of `cairn-desk mcp`: bearer = the
-// run's secret (from the session's 0600 MCP config), never the cookie. It
+// named session's own secret (from its 0600 MCP config), never the cookie;
+// one session's config cannot raise cards in another. It
 // blocks until the person answers in the UI, the session ends or the MCP
 // side gives up (request canceled), which denies.
 func (s *Server) internalApprove(w http.ResponseWriter, r *http.Request) {
 	auth := r.Header.Values("Authorization")
 	if r.Method != http.MethodPost || len(auth) != 1 || !strings.HasPrefix(auth[0], "Bearer ") ||
-		!tokenEqual(strings.TrimPrefix(auth[0], "Bearer "), s.secret) || len(r.Header.Values("Origin")) != 0 {
+		len(r.Header.Values("Origin")) != 0 {
 		fail(w, http.StatusUnauthorized, errors.New("unauthorized"))
 		return
 	}
@@ -324,9 +325,10 @@ func (s *Server) internalApprove(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	// Unknown session and wrong secret look the same.
 	ss, ok := s.sess.get(in.Session)
-	if !ok {
-		fail(w, http.StatusNotFound, errors.New("no such session"))
+	if !ok || !tokenEqual(strings.TrimPrefix(auth[0], "Bearer "), ss.secret) {
+		fail(w, http.StatusUnauthorized, errors.New("unauthorized"))
 		return
 	}
 	aw, ok := ss.rs.(interface {

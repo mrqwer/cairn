@@ -54,7 +54,6 @@ type Server struct {
 	port   int
 	token  string // the browser's secret (cookie)
 	csrf   string // header every write carries (random per run, server-side)
-	secret string // the MCP approve channel's bearer
 	hosts  map[string]bool
 
 	store    *store
@@ -115,7 +114,7 @@ func New(o Options) (*Server, error) {
 		return nil, fmt.Errorf("cairn-desk: listen: %w", err)
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
-	s := &Server{o: o, ln: ln, port: port, token: randHex(32), secret: randHex(32), store: st,
+	s := &Server{o: o, ln: ln, port: port, token: randHex(32), store: st,
 		logger: log.New(o.Log, "", log.LstdFlags), codes: map[string]time.Time{},
 		hosts: map[string]bool{"127.0.0.1:" + strconv.Itoa(port): true, "localhost:" + strconv.Itoa(port): true}}
 	// Random on its own: knowing the cookie must not give the CSRF value.
