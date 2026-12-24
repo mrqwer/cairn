@@ -24,6 +24,7 @@ import (
 	"github.com/mrqwer/cairn/v4/internal/handoff"
 	"github.com/mrqwer/cairn/v4/internal/hub/client"
 	"github.com/mrqwer/cairn/v4/internal/hub/hubcli"
+	"github.com/mrqwer/cairn/v4/internal/hub/notifypolicy"
 )
 
 // TestTeam is the spec's acceptance scenario (simulated team): one hub, three people on one
@@ -33,11 +34,13 @@ import (
 // acts through the CLI. No real agent tool runs.
 //
 //  1. qa's agent drafts a bug (SHOP-42) to role backend; qa sends the draft.
-//  2. backend's agent opens a fact point with evidence; two agent turns without progress stop
+//  2. backend's agent may not post until bob takes the role handoff; then it opens a fact
+//     point with evidence; two agent turns without progress stop
 //     the exchange (input-required); qa nudges; qa's agent answers, backend's agent resolves;
 //     final call; both people accept.
 //  3. backend's agent drafts a direct spec to frontend with a contract and verify_by qa;
-//     frontend accepts "yes, if" at once; the hub creates the verify handoff for qa.
+//     its "new" is urgent (frontend is notified at once); frontend accepts "yes, if" at once
+//     (accepts name the revision); the hub creates the verify handoff for qa.
 //  4. frontend's agent raises a decision on a second spec; frontend's person picks an option;
 //     final call; both accept.
 //  5. qa's agent checks the verify handoff (the "yes, if" condition is in it) and reports; qa
@@ -51,6 +54,13 @@ func TestTeam(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 	defer cancel()
 
+	// Tokens stay in files: fake secret-tool and security(1) fail, so no real keychain is touched.
+	teamBin = t.TempDir()
+	for _, f := range []string{"secret-tool", "security"} {
+		if err := os.WriteFile(filepath.Join(teamBin, f), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil { //nolint:gosec // a fake command must be executable
+			t.Fatal(err)
+		}
+	}
 	hubHome := t.TempDir()
 	data := filepath.Join(hubHome, "hub-data")
 	url := startHub(t, hubHome, data)
@@ -107,6 +117,11 @@ func TestTeam(t *testing.T) {
 	if out := beAgent.ok("handoff_inbox", nil); !strings.Contains(out, `"ref": "SHOP-42"`) || !strings.Contains(out, `"id": "`+bug+`"`) {
 		t.Fatalf("backend agent inbox: %s", out)
 	}
+	// A role handoff is taken by a person before that side's agent may post.
+	if msg := beAgent.fails("handoff_reply", map[string]any{"id": bug, "op": "note", "text": "on it"}); !strings.Contains(msg, "ask your owner to take it first") {
+		t.Fatalf("agent on an untaken role handoff: %s", msg)
+	}
+	be.must("handoff", "take", bug)
 	beAgent.ok("handoff_reply", map[string]any{"id": bug, "op": "open", "kind": "question", "class": "fact",
 		"text": "Rounded half-up or half-even?", "evidence": []map[string]string{{"ref": "cart/total.go:3", "note": "uses math.Floor"}}})
 	// Two agent turns without progress stop the agent exchange.
@@ -130,8 +145,8 @@ func TestTeam(t *testing.T) {
 		t.Fatalf("no final call: %s", out)
 	}
 	agentCannot(ctx, t, url, be, beAgent, bug, 1)
-	be.must("handoff", "accept", bug)
-	if out := qa.must("handoff", "accept", bug); !strings.Contains(out, "#"+bug+" completed") {
+	be.must("handoff", "accept", bug, "--rev", "1")
+	if out := qa.must("handoff", "accept", bug, "--rev", "1"); !strings.Contains(out, "#"+bug+" completed") {
 		t.Fatalf("bug accept: %q", out)
 	}
 
@@ -142,10 +157,30 @@ func TestTeam(t *testing.T) {
 	if out := fe.must("handoff", "show", direct); !strings.Contains(out, "[spec, final-call]") || !strings.Contains(out, "verify by qa") || !strings.Contains(out, "parent #"+bug) {
 		t.Fatalf("direct spec at frontend:\n%s", out)
 	}
+	// A direct handoff blocks nobody but the receiver: its "new" is urgent and fay's app shows it at
+	// once (outside quiet hours); the bug's "new" was not urgent.
+	ev, ok := inbox["fay"].event("new", direct)
+	if !ok || !ev.Urgent {
+		t.Fatalf("direct handoff's new event for fay: %+v (found %v), want urgent", ev, ok)
+	}
+	if ev, ok := inbox["bob"].event("new", bug); !ok || ev.Urgent {
+		t.Fatalf("bug's new event for bob: %+v (found %v), want not urgent", ev, ok)
+	}
+	fv, err := (&client.Client{URL: url, Token: fe.tok.Person}).Get(ctx, direct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noQuiet, err := notifypolicy.Parse("09:00,14:00", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := notifypolicy.Decide(ev, fv, "fay", time.Now(), noQuiet); !now {
+		t.Fatal("the direct handoff does not notify frontend immediately")
+	}
 	if out := fe.must("handoff", "contract", direct); out != contract {
 		t.Fatalf("contract %q", out)
 	}
-	if out := fe.must("handoff", "accept", direct, "--if", "two decimals everywhere"); !strings.Contains(out, "completed") {
+	if out := fe.must("handoff", "accept", direct, "--rev", "1", "--if", "two decimals everywhere"); !strings.Contains(out, "completed") {
 		t.Fatalf("direct accept: %q", out)
 	}
 
@@ -153,6 +188,7 @@ func TestTeam(t *testing.T) {
 	out = beAgent.ok("handoff_draft", map[string]any{"to": "frontend", "title": "Totals in the order history",
 		"spec": spec, "ref": "SHOP-42", "parent": bug})
 	second := sentID(t, be.must("handoff", "send-draft", draftID(t, out)))
+	fe.must("handoff", "take", second)
 	feAgent.ok("handoff_reply", map[string]any{"id": second, "op": "open", "kind": "proposal", "class": "decision",
 		"text":     "Old orders: recompute or keep the stored total?",
 		"evidence": []map[string]string{{"ref": "web/src/orders/History.tsx:40", "note": "renders order.total"}},
@@ -166,8 +202,8 @@ func TestTeam(t *testing.T) {
 	if out := fe.must("handoff", "decide", second, "1", "2"); !strings.Contains(out, "final-call") {
 		t.Fatalf("decide: %q", out)
 	}
-	be.must("handoff", "accept", second)
-	if out := fe.must("handoff", "accept", second); !strings.Contains(out, "completed") {
+	be.must("handoff", "accept", second, "--rev", "1")
+	if out := fe.must("handoff", "accept", second, "--rev", "1"); !strings.Contains(out, "completed") {
 		t.Fatalf("second accept: %q", out)
 	}
 
@@ -196,9 +232,10 @@ func TestTeam(t *testing.T) {
 		!strings.Contains(shown.Spec, "- [ ] two decimals everywhere") {
 		t.Fatalf("verify handoff: %+v", shown)
 	}
+	qa.must("handoff", "take", verify)
 	qaAgent.ok("handoff_reply", map[string]any{"id": verify, "op": "note", "text": "checked: cart and checkout show 10.05; two decimals everywhere"})
 	agentCannot(ctx, t, url, qa, qaAgent, verify, 0)
-	if out := qa.must("handoff", "accept", verify); !strings.Contains(out, "completed") {
+	if out := qa.must("handoff", "accept", verify, "--rev", "1"); !strings.Contains(out, "completed") {
 		t.Fatalf("verify close: %q", out)
 	}
 	if out := qa.must("handoff", "ls", "--inbox"); out != "no handoffs\n" {
@@ -248,7 +285,7 @@ func TestTeam(t *testing.T) {
 			t.Errorf("a raw token of %s is stored on the hub", m.name)
 		}
 	}
-	allowed := regexp.MustCompile(`^(members\.json|members\.lock|events\.jsonl|handoffs/\d+\.json)$`)
+	allowed := regexp.MustCompile(`^(hub\.lock|members\.json|members\.lock|events\.jsonl|handoffs/\d+\.json)$`)
 	for p := range hubFiles {
 		if !allowed.MatchString(p) {
 			t.Errorf("unexpected file on the hub: %s", p)
@@ -368,10 +405,14 @@ func startHub(t *testing.T, home, data string) string {
 	}
 }
 
-// homeEnv is an isolated environment under home: HOME, XDG dirs, no tmux.
+// teamBin holds TestTeam's fake keychain tools; first on PATH.
+var teamBin string
+
+// homeEnv is an isolated environment under home: HOME, XDG dirs, no tmux, no session bus
+// (DBUS_SESSION_BUS_ADDRESS unset), so hub tokens stay in token.json.
 func homeEnv(home string) []string {
 	return []string{
-		"PATH=" + fakeBin + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"PATH=" + teamBin + string(os.PathListSeparator) + fakeBin + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"HOME=" + home,
 		"XDG_CONFIG_HOME=" + filepath.Join(home, "config"),
 		"XDG_STATE_HOME=" + filepath.Join(home, "state"),
@@ -582,6 +623,22 @@ func (p *mcpProc) fails(name string, args map[string]any) string {
 type notices struct {
 	mu  sync.Mutex
 	got []string
+	raw []client.Event
+}
+
+// event is the first notification of kind for handoff id (waits up to 5 s).
+func (e *notices) event(kind, id string) (client.Event, bool) {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		e.mu.Lock()
+		for _, ev := range e.raw {
+			if ev.Kind == kind && ev.Handoff == id {
+				e.mu.Unlock()
+				return ev, true
+			}
+		}
+		e.mu.Unlock()
+	}
+	return client.Event{}, false
 }
 
 func subscribe(ctx context.Context, t *testing.T, url, token string) *notices {
@@ -595,6 +652,7 @@ func subscribe(ctx context.Context, t *testing.T, url, token string) *notices {
 		for ev := range ch {
 			e.mu.Lock()
 			e.got = append(e.got, ev.Kind+" #"+ev.Handoff)
+			e.raw = append(e.raw, ev)
 			e.mu.Unlock()
 		}
 	}()
