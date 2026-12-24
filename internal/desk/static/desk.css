@@ -30,11 +30,12 @@ main{max-width:980px;margin:0 auto;padding:20px 16px 40px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:16px;margin-bottom:16px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .grow{flex:1;min-width:0}
+.card form+form{margin-top:10px}
 .muted{color:var(--muted)} .mono{font-family:var(--mono);font-size:13px}
 .small{font-size:12.5px}
 input[type=text],select,textarea{background:var(--panel2);border:1px solid var(--line);border-radius:var(--r);padding:8px 10px;min-width:0}
 textarea{width:100%;resize:vertical}
-.btn{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 14px;border-radius:var(--r);border:1px solid var(--line);background:var(--panel2);color:var(--strong);cursor:pointer;white-space:nowrap}
+.btn{text-decoration:none;display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 14px;border-radius:var(--r);border:1px solid var(--line);background:var(--panel2);color:var(--strong);cursor:pointer;white-space:nowrap}
 .btn:hover{background:var(--raise)}
 .btn:disabled{opacity:.45;cursor:default}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}

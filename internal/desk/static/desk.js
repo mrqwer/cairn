@@ -144,7 +144,7 @@
     }
     view.replaceChildren(
       projectTabs(p, 'conv'),
-      h('div', { class: 'card' }, h('h2', {}, 'Start'), newForm, h('div', { class: 'small muted' }, ' '), resumeForm),
+      h('div', { class: 'card' }, h('h2', {}, 'Start'), newForm, resumeForm),
       h('div', { class: 'card' }, h('h2', {}, 'This run'), ss.running.length ? running : h('p', { class: 'empty' }, 'No conversations in this run.')),
       h('div', { class: 'card' }, h('h2', {}, 'Recent'), (ss.recent || []).length ? recent : h('p', { class: 'empty' }, 'Nothing to resume yet.')));
   }
