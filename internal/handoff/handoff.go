@@ -103,7 +103,7 @@ type Message struct {
 	Seq      int        `json:"seq"`
 	At       time.Time  `json:"at"`
 	By       Actor      `json:"by"`
-	Op       string     `json:"op"` // open|answer|resolve|revise|note|decide|accept|reject|cancel|reopen|call
+	Op       string     `json:"op"` // open|answer|resolve|revise|note|decide|accept|reject|cancel|reopen|call|claim
 	Point    int        `json:"point,omitempty"`
 	Text     string     `json:"text,omitempty"` // revise: the new spec (empty = unchanged); accept: "yes, if" conditions
 	Evidence []Evidence `json:"evidence,omitempty"`

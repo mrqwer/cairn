@@ -186,7 +186,7 @@ func TestMaxAgentTurnsBounds(t *testing.T) {
 func TestInvariantNobodyWaitsOnNobody(t *testing.T) {
 	r := rand.New(rand.NewPCG(41, 1))
 	members := []string{"qa1", "be1", "be2", "fe1"}
-	ops := []string{"open", "open", "answer", "answer", "resolve", "resolve", "revise", "note", "decide", "accept", "accept", "reopen", "call", "reject", "cancel"}
+	ops := []string{"open", "open", "answer", "answer", "resolve", "resolve", "revise", "note", "decide", "accept", "accept", "reopen", "call", "reject", "cancel", "claim"}
 	refs := []string{"a.go:1", "b.go:2", "c.ts:3", "d.md"}
 	seen := map[State]int{}
 	defer func() {
@@ -245,4 +245,25 @@ func TestInvariantNobodyWaitsOnNobody(t *testing.T) {
 			}
 		}
 	}
+}
+
+// claim: a person of the role takes a role handoff without saying anything else.
+func TestClaim(t *testing.T) {
+	h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
+	applyErr(t, &h, Message{By: agent("be1"), Op: "claim"}, ErrForbidden)
+	applyErr(t, &h, Message{By: person("qa1"), Op: "claim"}, ErrInvalid)
+	if evs := apply(t, &h, Message{By: person("be1"), Op: "claim"}); len(evs) != 0 {
+		t.Fatalf("events %+v", evs)
+	}
+	if h.Receiver != "be1" || h.State != StateSubmitted || h.AgentTurns != 0 || h.StaleTurns != 0 || len(h.Msgs) != 1 {
+		t.Fatalf("after claim: %+v", h)
+	}
+	before := clone(h)
+	if evs := apply(t, &h, Message{By: person("be1"), Op: "claim"}); len(evs) != 0 || !reflect.DeepEqual(before, h) {
+		t.Fatal("a repeated claim changed the handoff")
+	}
+	applyErr(t, &h, Message{By: person("be2"), Op: "claim"}, ErrConflict)
+	apply(t, &h, openFact(agent("be1")))
+	d := mustNew(t, person("qa1"), "be1", KindBug, Options{})
+	applyErr(t, &d, Message{By: person("be1"), Op: "claim"}, ErrInvalid)
 }

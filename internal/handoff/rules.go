@@ -9,10 +9,10 @@ import (
 )
 
 // personOnly ops: an agent token can never decide, accept, close, reopen or call a meeting.
-var personOnly = map[string]bool{"decide": true, "accept": true, "reject": true, "cancel": true, "reopen": true, "call": true}
+var personOnly = map[string]bool{"decide": true, "accept": true, "reject": true, "cancel": true, "reopen": true, "call": true, "claim": true}
 
 var knownOps = map[string]bool{"open": true, "answer": true, "resolve": true, "revise": true, "note": true,
-	"decide": true, "accept": true, "reject": true, "cancel": true, "reopen": true, "call": true}
+	"decide": true, "accept": true, "reject": true, "cancel": true, "reopen": true, "call": true, "claim": true}
 
 func validate(m Message) error {
 	if m.By.Member == "" {
@@ -131,6 +131,16 @@ func (h *Handoff) Apply(m Message, roles map[string]string, now time.Time) ([]Ev
 	if m.By.Agent && (h.StaleTurns >= staleLimit || h.AgentTurns >= h.MaxAgentTurns) {
 		return nil, fmt.Errorf("%w: the agent exchange stopped, waiting on a person", ErrConflict)
 	}
+	if m.Op == "claim" {
+		// A person of the role takes a role handoff (the "Take it" button): no text, no
+		// effect on the agent counters; again by the same member is a no-op.
+		if side != "receiver" || h.toIsMember(roles) {
+			return nil, invalid("claim is for a member of the role a role handoff is addressed to")
+		}
+		if h.Receiver == m.By.Member {
+			return nil, nil
+		}
+	}
 	rev := h.Revs[len(h.Revs)-1].N
 	if m.Op == "accept" && m.Rev != rev {
 		// An accept is of the spec the person read: a newer revision must be read first.
@@ -160,7 +170,7 @@ func (h *Handoff) Apply(m Message, roles map[string]string, now time.Time) ([]Ev
 			c.StaleTurns++
 		}
 		stoppedNow = c.StaleTurns >= staleLimit || c.AgentTurns >= c.MaxAgentTurns
-	} else {
+	} else if m.Op != "claim" {
 		c.StaleTurns = 0
 	}
 	if !c.State.Terminal() {
@@ -297,7 +307,7 @@ func (h *Handoff) apply(m *Message, side string, roles map[string]string, now ti
 		}
 		return true, nil, nil
 
-	case "note":
+	case "note", "claim":
 		return false, nil, nil
 
 	case "decide", "call", "reopen":
