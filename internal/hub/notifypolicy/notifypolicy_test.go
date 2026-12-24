@@ -168,6 +168,8 @@ func TestDecide(t *testing.T) {
 		{"new overdue", ev("new"), client.View{Handoff: handoff.Handoff{Due: &past}}, now, true, false},
 		{"new due later", ev("new"), client.View{Handoff: handoff.Handoff{Due: &later}}, now, false, true},
 		{"new no due", ev("new"), client.View{}, now, false, true},
+		{"new direct (a final call on me)", ev("new"), client.View{Handoff: handoff.Handoff{Direct: true, State: handoff.StateFinalCall}}, now, true, false},
+		{"new direct at night", ev("new"), client.View{Handoff: handoff.Handoff{Direct: true, State: handoff.StateFinalCall}}, night, false, true},
 		{"new due soon at night", ev("new"), client.View{Handoff: handoff.Handoff{Due: &soon}}, night, false, true},
 		{"closed", ev("closed"), client.View{}, now, false, true},
 		{"unknown", ev("verify"), client.View{}, now, false, false},
@@ -180,5 +182,28 @@ func TestDecide(t *testing.T) {
 	// Without quiet hours the night one is immediate (how callers flush at quiet end).
 	if imm, _ := Decide(ev("needs-person"), client.View{WaitingOn: "me"}, "me", night, Config{Digest: cfg.Digest}); !imm {
 		t.Error("no quiet hours: not immediate")
+	}
+}
+
+func TestWaitsOn(t *testing.T) {
+	v := func(state handoff.State, waiting, recv string) client.View {
+		return client.View{WaitingOn: waiting, Handoff: handoff.Handoff{From: "ann", To: "backend", Receiver: recv, State: state}}
+	}
+	for _, c := range []struct {
+		name string
+		v    client.View
+		want bool
+	}{
+		{"names me", v(handoff.StateFinalCall, "me", "me"), true},
+		{"my unclaimed role", v(handoff.StateSubmitted, "backend", ""), true},
+		{"my role, taken by another", v(handoff.StateSubmitted, "backend", "bob"), false},
+		{"someone else", v(handoff.StateInputRequired, "ann", "me"), false},
+		{"closed", v(handoff.StateCompleted, "me", "me"), false},
+		{"a decision of mine while agents work", client.View{Handoff: handoff.Handoff{From: "ann", Receiver: "me", State: handoff.StateWorking,
+			Points: []handoff.Point{{ID: 1, Status: "needs-person", By: handoff.Actor{Member: "me", Agent: true}}}}}, true},
+	} {
+		if got := WaitsOn(c.v, "me", "backend"); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
 	}
 }

@@ -144,7 +144,9 @@ func Decide(ev client.Event, v client.View, me string, now time.Time, cfg Config
 	case "final-call":
 		urgent = open && mustAccept(v, me)
 	case "new":
-		urgent = open && v.Due != nil && v.Due.Sub(now) <= 24*time.Hour
+		// A direct handoff is a final call: the sender waits on my accept now. The hub marks
+		// such events Urgent too (direct or due within a day); the view says the same.
+		urgent = open && (v.Direct || v.Due != nil && v.Due.Sub(now) <= 24*time.Hour)
 	case "closed":
 	default:
 		return false, false
@@ -153,6 +155,19 @@ func Decide(ev client.Event, v client.View, me string, now time.Time, cfg Config
 		return true, false
 	}
 	return false, true
+}
+
+// WaitsOn reports whether the open handoff v waits on me (member me, role role): the hub
+// names me or my role while no one of it has taken the handoff, or a needs-person point
+// waits on me (PointWaitsOn). It is the "Needs you" and start-up badge rule.
+func WaitsOn(v client.View, me, role string) bool {
+	switch {
+	case v.State.Terminal() || me == "":
+		return false
+	case v.WaitingOn == me, role != "" && v.WaitingOn == role && v.Receiver == "":
+		return true
+	}
+	return PointWaitsOn(v, me)
 }
 
 // PointWaitsOn reports whether a needs-person point waits on me: one my own agent raised

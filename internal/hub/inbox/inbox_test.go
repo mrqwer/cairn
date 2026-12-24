@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/mrqwer/cairn/v4/internal/handoff"
+	"github.com/mrqwer/cairn/v4/internal/hub"
 	"github.com/mrqwer/cairn/v4/internal/hub/client"
 	"github.com/mrqwer/cairn/v4/internal/hub/drafts"
 	"github.com/mrqwer/cairn/v4/internal/hub/hubcli"
@@ -429,7 +431,9 @@ func TestRestartCatchesUpOnce(t *testing.T) {
 	if !strings.Contains(got, "2 update(s) while you were away") || !strings.Contains(got, "second") || !strings.Contains(got, "third") || strings.Contains(got, "first") {
 		t.Fatalf("catch-up toast %q", got)
 	}
-	if n, u := x2.Unread(); n != 2 || u != 1 {
+	// The badge on start is what waits on me (all three), the urgent one due within a day;
+	// the missed events of those handoffs do not count twice.
+	if n, u := x2.Unread(); n != 3 || u != 1 {
 		t.Fatalf("unread %d urgent %d", n, u)
 	}
 	// Live events after the catch-up are normal again.
@@ -446,7 +450,7 @@ func TestRestartCatchesUpOnce(t *testing.T) {
 	stop = run(t, x3)
 	time.Sleep(3 * CatchUpQuiet)
 	stop()
-	if n, _ := x3.Unread(); n != 0 || len(ts.list()) != 2 {
+	if n, _ := x3.Unread(); n != 4 || len(ts.list()) != 2 {
 		t.Fatalf("caught up twice: unread %d toasts %v", n, ts.list())
 	}
 }
@@ -469,7 +473,7 @@ func TestCatchUpRespectsQuietHours(t *testing.T) {
 	x2 := New(opts)
 	stop = run(t, x2)
 	defer stop()
-	waitFor(t, "missed counted", func() bool { n, _ := x2.Unread(); return n == 1 })
+	waitFor(t, "waiting counted", func() bool { n, _ := x2.Unread(); return n == 2 })
 	time.Sleep(3 * CatchUpQuiet)
 	if len(ts.list()) != 0 {
 		t.Fatalf("toast in quiet hours: %v", ts.list())
@@ -560,5 +564,133 @@ func TestDraftCardShowsEveryField(t *testing.T) {
 	tags(handoff.Message{}, "m.", "seq", "at", "by", "rev") // the hub sets these
 	if !strings.Contains(card, "hash: d.hash") {
 		t.Error("send does not carry the hash of the draft the person read")
+	}
+}
+
+func shortPing(t *testing.T) {
+	t.Helper()
+	op, oc, or := PingEvery, ConnectedFor, RetryMin
+	PingEvery, ConnectedFor, RetryMin = 20*time.Millisecond, 300*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { PingEvery, ConnectedFor, RetryMin = op, oc, or })
+}
+
+// status says connected only while /v1/me answers; a removed member is told to join again.
+func TestStatusConnectedNeedsTheHub(t *testing.T) {
+	shortPing(t)
+	h := hubtest.New(t)
+	be := h.Join("be1", "backend")
+	x := New(Options{Env: be.Env, Notify: func() notifypolicy.Config { return notifypolicy.Config{} }})
+	api := serve(t, x)
+	stop := run(t, x)
+	defer stop()
+	var st status
+	if do(t, "GET", api+"/status", nil, &st); !st.Connected {
+		t.Fatalf("status %+v", st)
+	}
+	if err := hub.Remove(h.Dir, "be1"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "removed", func() bool {
+		do(t, "GET", api+"/status", nil, &st)
+		return !st.Connected && strings.Contains(st.Error, "removed from hub") && strings.Contains(st.Error, "join again")
+	})
+}
+
+func TestStatusNotConnectedWhenHubDown(t *testing.T) {
+	shortPing(t)
+	h := hubtest.New(t)
+	be := h.Join("be1", "backend")
+	// A hub of our own we can stop: the same handler behind a server we close.
+	hh, closeFn, err := hub.NewHandler(h.Dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeFn()
+	srv := httptest.NewServer(hh)
+	tok, _ := hubcli.LoadToken(be.State)
+	tok.URL = srv.URL
+	_ = hubcli.SaveToken(be.State, tok)
+	x := New(Options{Env: be.Env, Notify: func() notifypolicy.Config { return notifypolicy.Config{} }})
+	api := serve(t, x)
+	stop := run(t, x)
+	defer stop()
+	var st status
+	if do(t, "GET", api+"/status", nil, &st); !st.Connected {
+		t.Fatalf("status %+v", st)
+	}
+	srv.CloseClientConnections()
+	srv.Close()
+	waitFor(t, "not connected", func() bool { do(t, "GET", api+"/status", nil, &st); return !st.Connected && st.Error != "" })
+}
+
+// A running app follows `hub join` to another hub: new cursor, new counts, its events.
+func TestFollowsHubSwitch(t *testing.T) {
+	shortPing(t)
+	h1, h2 := hubtest.New(t), hubtest.New(t)
+	be := h1.Join("be1", "backend")
+	qa1 := h1.Join("qa1", "qa")
+	if _, err := qa1.Person.Create(ctx, client.NewHandoff{To: "be1", Title: "old hub", Kind: handoff.KindBug, Spec: hubtest.Spec}); err != nil {
+		t.Fatal(err)
+	}
+	ts := &toasts{}
+	x := New(Options{Env: be.Env, Toast: ts.add, StateFile: filepath.Join(t.TempDir(), "inbox.json"),
+		Notify: func() notifypolicy.Config { return notifypolicy.Config{} }})
+	stop := run(t, x)
+	defer stop()
+	waitFor(t, "badge on start", func() bool { n, _ := x.Unread(); return n == 1 })
+
+	be2 := h2.Join("be2", "backend")
+	qa2 := h2.Join("qa2", "qa")
+	tok2, _ := hubcli.LoadToken(be2.State)
+	if err := hubcli.SaveToken(be.State, tok2); err != nil { // hub join to h2 in the same state dir
+		t.Fatal(err)
+	}
+	waitFor(t, "switched", func() bool { x.mu.Lock(); defer x.mu.Unlock(); return strings.HasPrefix(x.hub, h2.URL) && x.connected })
+	if n, _ := x.Unread(); n != 0 {
+		t.Fatalf("old hub's count kept: %d", n)
+	}
+	due := time.Now().Add(time.Hour)
+	if _, err := qa2.Person.Create(ctx, client.NewHandoff{To: "be2", Title: "new hub", Kind: handoff.KindBug, Spec: hubtest.Spec, Due: &due}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "new hub's toast", func() bool { l := ts.list(); return len(l) == 1 && strings.Contains(l[0], "new hub") })
+}
+
+// A role handoff nobody took counts on start and is in filter=waiting ("Needs you"); with no
+// digest times nothing is queued (the badge counts it).
+func TestWaitingFilterAndNoDigest(t *testing.T) {
+	h := hubtest.New(t)
+	qa := h.Join("qa1", "qa")
+	be := h.Join("be1", "backend")
+	for _, nh := range []client.NewHandoff{
+		{To: "backend", Title: "role, direct", Kind: handoff.KindSpec, Spec: hubtest.Spec, Direct: true},
+		{To: "backend", Title: "role", Kind: handoff.KindSpec, Spec: hubtest.Spec},
+	} {
+		if _, err := qa.Person.Create(ctx, nh); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := be.Person.Create(ctx, client.NewHandoff{To: "qa", Title: "mine, waits on qa", Kind: handoff.KindVerify, Spec: hubtest.Spec}); err != nil {
+		t.Fatal(err)
+	}
+	x := New(Options{Env: be.Env, Notify: func() notifypolicy.Config { return notifypolicy.Config{} }})
+	api := serve(t, x)
+	var vs []client.View
+	if c := do(t, "GET", api+"/handoffs?filter=waiting", nil, &vs); c != 200 || len(vs) != 2 {
+		t.Fatalf("waiting %d %d", c, len(vs))
+	}
+	stop := run(t, x)
+	defer stop()
+	waitFor(t, "badge", func() bool { n, _ := x.Unread(); return n == 2 })
+	for i := range 5 {
+		if _, err := qa.Person.Create(ctx, client.NewHandoff{To: "be1", Title: fmt.Sprint("later ", i), Kind: handoff.KindSpec, Spec: hubtest.Spec}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, "counted", func() bool { n, _ := x.Unread(); return n == 7 })
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if len(x.pending) != 0 {
+		t.Fatalf("queued for a digest that never comes: %d", len(x.pending))
 	}
 }
