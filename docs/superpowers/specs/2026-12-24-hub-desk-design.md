@@ -246,3 +246,34 @@ fake agent tool: `qa`, `backend`, `frontend`.
 5. The hub creates the `verify` handoff to qa; qa's agent reports, qa closes it.
 Checks: agent tokens cannot accept/decide/close; two no-progress agent turns stop the exchange;
 notifications fire only for the four kinds; nothing but text reaches the hub.
+
+## Team practice (from how big-tech teams work; added 2026-12-24)
+
+Sources: Google eng-practices (review speed: respond within a day, optimise team speed; small
+changes; LGTM with comments), Stripe API review (written proposal, most approvals async, live
+discussion only for hard cases, automated checks before a human), Meta (time-in-review metric
+with a guardrail against rubber-stamping), RFC practice ("an RFC without a deadline and a
+decider is just a long email"; Squarespace "Yes, if"), interruption research (15–30 min to
+rebuild context after an interruption).
+
+- **Spec template.** Every `spec`/`bug` handoff body follows: Context · What is needed ·
+  Contract (API/fields/errors) · Acceptance criteria · Out of scope. Agents draft with it;
+  QA's `verify` uses the acceptance criteria. A missing section is a hub warning, not a block.
+- **One change per handoff.** Spec over 16 KiB → warning "split it?" (soft limit; hard cap
+  stays 256 KiB).
+- **Decider and due.** Each side has one deciding person (sender; receiver once claimed).
+  Optional `due` (date). The inbox sorts by due, then by waiting time.
+- **"Yes, if".** `accept` may carry conditions (text); the handoff completes, the conditions are
+  listed on the completed handoff and in the verify child as checks.
+- **Escalate to a call.** A person can mark a point `needs-call`; it stays `needs-person` and
+  the handoff shows a short agenda (all `needs-call` points with options) to paste into a
+  meeting. Live talk only for hard cases.
+- **Agent first pass.** When a handoff arrives, the receiver's agent (started by the receiver)
+  pre-reviews it: fact points it can close with evidence, decision points with options. The
+  person sees a 3-line summary first, not the raw thread.
+- **Waiting time, not just state.** Every handoff shows "waiting on <member> for <duration>";
+  the hub keeps per-handoff time-in-state. No leaderboards.
+- **Fewer interruptions.** Immediate notification only when you are blocking someone
+  (`needs-person` on your side, final call, a new handoff with due ≤ 1 day). Everything else
+  goes into a digest (settings: `hub.digest = "09:00,14:00"`, default) and the inbox badge.
+  Settings `hub.quiet = "19:00-09:00"` holds even immediate ones until the end of quiet hours.
