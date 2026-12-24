@@ -1,4 +1,4 @@
-package drafts
+package drafts_test
 
 import (
 	"context"
@@ -10,20 +10,21 @@ import (
 
 	"github.com/mrqwer/cairn/v4/internal/handoff"
 	"github.com/mrqwer/cairn/v4/internal/hub/client"
+	"github.com/mrqwer/cairn/v4/internal/hub/drafts"
 	"github.com/mrqwer/cairn/v4/internal/hub/hubtest"
 )
 
 func TestStoreCRUD(t *testing.T) {
 	dir := t.TempDir()
-	s := New(dir)
+	s := drafts.New(dir)
 	if ds, err := s.List(); err != nil || len(ds) != 0 {
 		t.Fatalf("empty list: %v %v", ds, err)
 	}
-	a, err := s.Save(Draft{New: &client.NewHandoff{To: "bob", Title: "t", Kind: handoff.KindSpec, Spec: "s"}, Note: "check"})
+	a, err := s.Save(drafts.Draft{New: &client.NewHandoff{To: "bob", Title: "t", Kind: handoff.KindSpec, Spec: "s"}, Note: "check"})
 	if err != nil || a.ID == "" || a.Created.IsZero() {
 		t.Fatalf("save: %+v %v", a, err)
 	}
-	b, err := s.Save(Draft{HandoffID: "3", Msg: &handoff.Message{Op: "note", Text: "hi"}})
+	b, err := s.Save(drafts.Draft{HandoffID: "3", Msg: &handoff.Message{Op: "note", Text: "hi"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,10 +50,10 @@ func TestStoreCRUD(t *testing.T) {
 	if err := s.Delete(a.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Get(a.ID); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Get(a.ID); !errors.Is(err, drafts.ErrNotFound) {
 		t.Fatalf("get deleted: %v", err)
 	}
-	if err := s.Delete(a.ID); !errors.Is(err, ErrNotFound) {
+	if err := s.Delete(a.ID); !errors.Is(err, drafts.ErrNotFound) {
 		t.Fatalf("delete twice: %v", err)
 	}
 	// Leftover temp files and junk are not drafts.
@@ -64,8 +65,8 @@ func TestStoreCRUD(t *testing.T) {
 }
 
 func TestStoreRefusesBadInput(t *testing.T) {
-	s := New(t.TempDir())
-	for _, d := range []Draft{
+	s := drafts.New(t.TempDir())
+	for _, d := range []drafts.Draft{
 		{},
 		{New: &client.NewHandoff{}, Msg: &handoff.Message{}},
 		{New: &client.NewHandoff{}, HandoffID: "1"},
@@ -76,10 +77,10 @@ func TestStoreRefusesBadInput(t *testing.T) {
 		}
 	}
 	for _, id := range []string{"../x", "a/b", "", "A", "a.b", `a\b`} {
-		if _, err := s.Get(id); !errors.Is(err, ErrNotFound) {
+		if _, err := s.Get(id); !errors.Is(err, drafts.ErrNotFound) {
 			t.Errorf("get %q: %v", id, err)
 		}
-		if _, err := s.Save(Draft{ID: id, HandoffID: "1", Msg: &handoff.Message{Op: "note", Text: "x"}}); err == nil && id != "" {
+		if _, err := s.Save(drafts.Draft{ID: id, HandoffID: "1", Msg: &handoff.Message{Op: "note", Text: "x"}}); err == nil && id != "" {
 			t.Errorf("save with id %q", id)
 		}
 	}
@@ -89,10 +90,10 @@ func TestSend(t *testing.T) {
 	h := hubtest.New(t)
 	qa := h.Join("qa1", "qa")
 	h.Join("be1", "backend")
-	s := ForState(qa.State)
+	s := drafts.ForState(qa.State)
 	ctx := context.Background()
 
-	d, err := s.Save(Draft{New: &client.NewHandoff{To: "backend", Title: "500 on /cart", Kind: handoff.KindBug, Spec: hubtest.Spec, Ref: "SHOP-42"}})
+	d, err := s.Save(drafts.Draft{New: &client.NewHandoff{To: "backend", Title: "500 on /cart", Kind: handoff.KindBug, Spec: hubtest.Spec, Ref: "SHOP-42"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,14 +108,14 @@ func TestSend(t *testing.T) {
 	if err != nil || v.ID == "" || v.Ref != "SHOP-42" {
 		t.Fatalf("send: %+v %v", v, err)
 	}
-	if _, err := s.Get(d.ID); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Get(d.ID); !errors.Is(err, drafts.ErrNotFound) {
 		t.Fatalf("draft kept after send: %v", err)
 	}
-	if _, err := s.Send(ctx, qa.Person, d); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Send(ctx, qa.Person, d); !errors.Is(err, drafts.ErrNotFound) {
 		t.Fatalf("second send: %v", err)
 	}
 
-	r, err := s.Save(Draft{HandoffID: v.ID, Msg: &handoff.Message{Op: "note", Text: "more logs attached in SHOP-42", By: handoff.Actor{Member: "forged"}}})
+	r, err := s.Save(drafts.Draft{HandoffID: v.ID, Msg: &handoff.Message{Op: "note", Text: "more logs attached in SHOP-42", By: handoff.Actor{Member: "forged"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

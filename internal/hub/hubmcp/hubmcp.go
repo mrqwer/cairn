@@ -121,7 +121,7 @@ func (t tools) draft(_ context.Context, raw json.RawMessage) (string, error) {
 		return "", err
 	}
 	nh := client.NewHandoff{To: a.To, Title: a.Title, Kind: handoff.Kind(a.Kind), Spec: a.Spec, Contract: a.Contract,
-		Ref: a.Ref, Parent: strings.TrimPrefix(a.Parent, "#"), VerifyBy: a.VerifyBy, Direct: a.Direct}
+		Ref: a.Ref, Parent: strings.TrimPrefix(a.Parent, "#"), VerifyBy: a.VerifyBy, Direct: a.Direct, Mode: t.env.Mode("")}
 	if nh.Kind == "" {
 		nh.Kind = handoff.KindSpec
 	}
@@ -137,7 +137,7 @@ func (t tools) draft(_ context.Context, raw json.RawMessage) (string, error) {
 	}
 	// The same checks the hub runs when the owner sends it (sizes, kind, recipient not self).
 	h, err := handoff.New(handoff.Actor{Member: tok.Member}, nh.To, nh.Title, nh.Kind, nh.Spec, nh.Contract,
-		handoff.Options{Ref: nh.Ref, Parent: nh.Parent, VerifyBy: nh.VerifyBy, Direct: nh.Direct, Due: nh.Due}, time.Now())
+		handoff.Options{Ref: nh.Ref, Parent: nh.Parent, VerifyBy: nh.VerifyBy, Direct: nh.Direct, Mode: nh.Mode, Due: nh.Due}, time.Now())
 	if err != nil {
 		return "", err
 	}

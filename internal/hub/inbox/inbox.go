@@ -117,6 +117,7 @@ func New(o Options) *Inbox {
 		if !decode(w, r, &nh) {
 			return
 		}
+		nh.Mode = x.o.Env.Mode(nh.Mode)
 		v, err := c.Create(r.Context(), nh)
 		reply(w, v, err)
 	}))
@@ -197,10 +198,14 @@ type status struct {
 	Unread    int    `json:"unread"`
 	Urgent    int    `json:"urgent"`
 	Drafts    int    `json:"drafts"`
+	Mode      string `json:"mode"` // default mode of a new handoff
 }
 
 func (x *Inbox) handleStatus(w http.ResponseWriter, _ *http.Request) {
-	var st status
+	st := status{Mode: string(x.o.Env.Mode(""))}
+	if st.Mode == "" {
+		st.Mode = string(handoff.ModeFactsAuto)
+	}
 	_, tok, err := x.o.Env.Client(false)
 	if err == nil {
 		st.Joined, st.Member, st.Role, st.URL = true, tok.Member, tok.Role, tok.URL

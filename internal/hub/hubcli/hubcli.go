@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mrqwer/cairn/v4/internal/handoff"
 	"github.com/mrqwer/cairn/v4/internal/hub/client"
 )
 
@@ -31,6 +32,17 @@ type Env struct {
 	// SetURL stores the hub.url setting after a join; nil stores nothing (the token file
 	// keeps the URL too).
 	SetURL func(cmd *cobra.Command, url string) error
+	// DefaultMode returns the hub.mode setting, the mode of a new handoff when none is given;
+	// nil or "" leaves it to the hub (facts-auto).
+	DefaultMode func() string
+}
+
+// Mode is the mode for a new handoff: m when set, else the program's default.
+func (e Env) Mode(m handoff.Mode) handoff.Mode {
+	if m == "" && e.DefaultMode != nil {
+		m = handoff.Mode(e.DefaultMode())
+	}
+	return m
 }
 
 // NewCmds returns the `hub` and `handoff` command trees.

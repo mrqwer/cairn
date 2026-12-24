@@ -24,7 +24,8 @@ func NewHandoffCmd(env Env) *cobra.Command {
 	}
 	cmd.AddCommand(newLsCmd(env), newShowCmd(env), newSendCmd(env), newReplyCmd(env),
 		newAcceptCmd(env), newCloseCmd(env, "reject", "Reject a handoff sent to you"),
-		newCloseCmd(env, "cancel", "Cancel a handoff you sent"), newDecideCmd(env), newContractCmd(env))
+		newCloseCmd(env, "cancel", "Cancel a handoff you sent"), newDecideCmd(env), newContractCmd(env),
+		newDraftsCmd(env), newSendDraftCmd(env), newDropDraftCmd(env))
 	return cmd
 }
 
@@ -244,7 +245,7 @@ func newSendCmd(env Env) *cobra.Command {
 				}
 				h.Due = &d
 			}
-			h.Kind, h.Mode, h.Parent = handoff.Kind(kind), handoff.Mode(mode), trimID(h.Parent)
+			h.Kind, h.Mode, h.Parent = handoff.Kind(kind), env.Mode(handoff.Mode(mode)), trimID(h.Parent)
 			c, _, err := env.Client(false)
 			if err != nil {
 				return err
@@ -271,7 +272,7 @@ func newSendCmd(env Env) *cobra.Command {
 	f.StringVar(&h.Parent, "parent", "", "the handoff this one comes from")
 	f.StringVar(&h.VerifyBy, "verify-by", "", "member or role that verifies once it completes (a verify handoff is created)")
 	f.BoolVar(&h.Direct, "direct", false, "no discussion: the receiver accepts (or opens a point)")
-	f.StringVar(&mode, "mode", "", "facts-auto (default), review or manual")
+	f.StringVar(&mode, "mode", "", "facts-auto, review or manual (default: the hub.mode setting, else facts-auto)")
 	f.IntVar(&h.MaxAgentTurns, "max-agent-turns", 0, "agent turn budget (default 20)")
 	f.StringVar(&due, "due", "", "due date YYYY-MM-DD")
 	for _, n := range []string{"to", "title", "spec"} {

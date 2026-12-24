@@ -1,0 +1,14 @@
+[
+  {
+    "id": "<VOLATILE>",
+    "new": {
+      "to": "frontend",
+      "title": "Show the rounded total",
+      "kind": "spec",
+      "spec": "# Context\nCart\n",
+      "ref": "SHOP-42"
+    },
+    "created": "<VOLATILE>",
+    "note": "check the rounding rule"
+  }
+]
