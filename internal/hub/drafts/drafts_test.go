@@ -76,7 +76,7 @@ func TestStoreRefusesBadInput(t *testing.T) {
 		}
 	}
 	for _, id := range []string{"../x", "a/b", "", "A", "a.b", `a\b`} {
-		if _, err := s.Get(id); err == nil || errors.Is(err, ErrNotFound) {
+		if _, err := s.Get(id); !errors.Is(err, ErrNotFound) {
 			t.Errorf("get %q: %v", id, err)
 		}
 		if _, err := s.Save(Draft{ID: id, HandoffID: "1", Msg: &handoff.Message{Op: "note", Text: "x"}}); err == nil && id != "" {

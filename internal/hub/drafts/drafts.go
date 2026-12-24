@@ -58,7 +58,7 @@ func validID(id string) bool {
 
 func (s *Store) path(id string) (string, error) {
 	if !validID(id) {
-		return "", fmt.Errorf("bad draft id %q", id)
+		return "", fmt.Errorf("%w: %q", ErrNotFound, id)
 	}
 	return filepath.Join(s.dir, id+".json"), nil
 }

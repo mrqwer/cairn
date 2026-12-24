@@ -1,0 +1,373 @@
+package inbox
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mrqwer/cairn/v4/internal/handoff"
+	"github.com/mrqwer/cairn/v4/internal/hub/client"
+	"github.com/mrqwer/cairn/v4/internal/hub/drafts"
+	"github.com/mrqwer/cairn/v4/internal/hub/hubcli"
+	"github.com/mrqwer/cairn/v4/internal/hub/hubtest"
+	"github.com/mrqwer/cairn/v4/internal/hub/notifypolicy"
+)
+
+var ctx = context.Background()
+
+// serve mounts the inbox the way a host does (prefix stripped).
+func serve(t *testing.T, x *Inbox) string {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.Handle("/api/hub/", http.StripPrefix("/api/hub", x))
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	return ts.URL + "/api/hub"
+}
+
+func do(t *testing.T, method, url string, body any, out any) int {
+	t.Helper()
+	var r io.Reader
+	switch b := body.(type) {
+	case nil:
+	case string:
+		r = strings.NewReader(b)
+	default:
+		j, _ := json.Marshal(b)
+		r = bytes.NewReader(j)
+	}
+	req, _ := http.NewRequest(method, url, r)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, _ := io.ReadAll(resp.Body)
+	if out != nil {
+		if err := json.Unmarshal(data, out); err != nil {
+			t.Fatalf("%s %s: %d %s", method, url, resp.StatusCode, data)
+		}
+	}
+	return resp.StatusCode
+}
+
+type errBody struct{ Error string }
+
+func TestHandlerRoundTrip(t *testing.T) {
+	h := hubtest.New(t)
+	qa := h.Join("qa1", "qa")
+	be := h.Join("be1", "backend")
+	h.Join("fe1", "frontend")
+	api := serve(t, New(Options{Env: be.Env}))
+
+	var st status
+	if c := do(t, "GET", api+"/status", nil, &st); c != 200 || !st.Joined || st.Member != "be1" || st.Role != "backend" || st.URL != h.URL {
+		t.Fatalf("status %d %+v", c, st)
+	}
+	var me client.Me
+	if c := do(t, "GET", api+"/me", nil, &me); c != 200 || me.Member != "be1" || me.Agent {
+		t.Fatalf("me %d %+v (must be the person token)", c, me)
+	}
+	var ms []client.Member
+	if do(t, "GET", api+"/members", nil, &ms); len(ms) != 3 {
+		t.Fatalf("members %+v", ms)
+	}
+
+	bug, err := qa.Person.Create(ctx, client.NewHandoff{To: "backend", Title: "500 on /cart", Kind: handoff.KindBug, Spec: hubtest.Spec, Ref: "SHOP-42"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vs []client.View
+	if c := do(t, "GET", api+"/handoffs", nil, &vs); c != 200 || len(vs) != 1 || vs[0].ID != bug.ID || vs[0].WaitingOn != "backend" {
+		t.Fatalf("inbox %d %+v", c, vs)
+	}
+	if c := do(t, "GET", api+"/handoffs?filter=all", nil, &vs); c != 200 || len(vs) != 1 {
+		t.Fatalf("all %d %+v", c, vs)
+	}
+	var e errBody
+	if c := do(t, "GET", api+"/handoffs?filter=bogus", nil, &e); c != 400 || !strings.Contains(e.Error, "filter") {
+		t.Fatalf("bad filter %d %+v", c, e)
+	}
+	var v client.View
+	if c := do(t, "GET", api+"/handoffs/"+bug.ID, nil, &v); c != 200 || v.Ref != "SHOP-42" {
+		t.Fatalf("get %d %+v", c, v)
+	}
+	if c := do(t, "GET", api+"/handoffs/999", nil, &e); c != 404 {
+		t.Fatalf("missing %d", c)
+	}
+
+	// The person opens a decision point: it goes to the sender's person.
+	msg := handoff.Message{Op: "open", PKind: "question", Class: "decision", Text: "Fix in API or UI?", Options: []string{"API", "UI"}}
+	if c := do(t, "POST", api+"/handoffs/"+bug.ID+"/messages", msg, &v); c != 200 || len(v.Points) != 1 || v.Points[0].By.Agent || v.Receiver != "be1" || v.Points[0].Status != "needs-person" {
+		t.Fatalf("post %d %+v", c, v)
+	}
+	// The hub's refusals pass through with status and message.
+	if c := do(t, "POST", api+"/handoffs/"+bug.ID+"/messages", handoff.Message{Op: "accept"}, &e); c != 409 || e.Error == "" {
+		t.Fatalf("accept outside final call %d %+v", c, e)
+	}
+	if c := do(t, "POST", api+"/handoffs/"+bug.ID+"/messages", `{"op":"note","text":"x","sneaky":1}`, &e); c != 400 {
+		t.Fatalf("unknown field %d %+v", c, e)
+	}
+	if c := do(t, "POST", api+"/handoffs/"+bug.ID+"/messages", `{"op":"note","text":"x"} {}`, &e); c != 400 {
+		t.Fatalf("trailing data %d", c)
+	}
+
+	// A new handoff from the person.
+	nh := client.NewHandoff{To: "frontend", Title: "Cart badge", Kind: handoff.KindSpec, Spec: hubtest.Spec, Parent: bug.ID, VerifyBy: "qa", Direct: true}
+	if c := do(t, "POST", api+"/handoffs", nh, &v); c != 200 || v.From != "be1" || v.State != handoff.StateFinalCall {
+		t.Fatalf("create %d %+v", c, v)
+	}
+
+	// Drafts: list, send (as the person), delete.
+	st2 := drafts.ForState(be.State)
+	d1, _ := st2.Save(drafts.Draft{HandoffID: bug.ID, Msg: &handoff.Message{Op: "note", Text: "agent: repro in cart_test.go:12"}, Note: "review mode"})
+	d2, _ := st2.Save(drafts.Draft{New: &client.NewHandoff{To: "qa", Title: "please verify", Kind: handoff.KindVerify, Spec: "check"}})
+	var ds []drafts.Draft
+	if c := do(t, "GET", api+"/drafts", nil, &ds); c != 200 || len(ds) != 2 {
+		t.Fatalf("drafts %d %+v", c, ds)
+	}
+	if do(t, "GET", api+"/status", nil, &st); st.Drafts != 2 {
+		t.Fatalf("status drafts %+v", st)
+	}
+	if c := do(t, "POST", api+"/drafts/"+d1.ID+"/send", nil, &v); c != 200 || len(v.Msgs) != 2 || v.Msgs[1].By.Agent || v.Msgs[1].Text != "agent: repro in cart_test.go:12" {
+		t.Fatalf("send %d %+v", c, v.Msgs)
+	}
+	if c := do(t, "POST", api+"/drafts/"+d1.ID+"/send", nil, &e); c != 404 {
+		t.Fatalf("send twice %d", c)
+	}
+	if c := do(t, "POST", api+"/drafts/..%2Fx/send", nil, &e); c != 404 {
+		t.Fatalf("bad id %d", c)
+	}
+	if c := do(t, "DELETE", api+"/drafts/"+d2.ID, nil, nil); c != 200 {
+		t.Fatalf("delete %d", c)
+	}
+	if c := do(t, "DELETE", api+"/drafts/"+d2.ID, nil, &e); c != 404 {
+		t.Fatalf("delete twice %d", c)
+	}
+	if c := do(t, "GET", api+"/drafts", nil, &ds); c != 200 || len(ds) != 0 {
+		t.Fatalf("drafts after %d %+v", c, ds)
+	}
+}
+
+func TestHandlerNotJoinedAndHubDown(t *testing.T) {
+	state := t.TempDir()
+	api := serve(t, New(Options{Env: hubcli.Env{StateDir: func() (string, error) { return state, nil }}}))
+	var st status
+	if c := do(t, "GET", api+"/status", nil, &st); c != 200 || st.Joined || !strings.Contains(st.Error, "not joined") {
+		t.Fatalf("status %d %+v", c, st)
+	}
+	var e errBody
+	if c := do(t, "GET", api+"/handoffs", nil, &e); c != 409 || !strings.Contains(e.Error, "hub join") {
+		t.Fatalf("list %d %+v", c, e)
+	}
+	var ds []drafts.Draft
+	if c := do(t, "GET", api+"/drafts", nil, &ds); c != 200 || len(ds) != 0 {
+		t.Fatalf("drafts without hub %d", c)
+	}
+
+	dead := httptest.NewServer(http.NotFoundHandler())
+	url := dead.URL
+	dead.Close()
+	_ = hubcli.SaveToken(state, hubcli.Token{URL: url, Member: "x", Person: "p", Agent: "a"})
+	if c := do(t, "GET", api+"/handoffs", nil, &e); c != 502 {
+		t.Fatalf("hub down %d %+v", c, e)
+	}
+}
+
+type clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *clock) Now() time.Time  { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
+func (c *clock) set(t time.Time) { c.mu.Lock(); c.now = t; c.mu.Unlock() }
+
+type toasts struct {
+	mu  sync.Mutex
+	got []string
+}
+
+func (s *toasts) add(title, text string) {
+	s.mu.Lock()
+	s.got = append(s.got, title+" | "+text)
+	s.mu.Unlock()
+}
+func (s *toasts) list() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.got...)
+}
+
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestRunNotifiesByPolicy(t *testing.T) {
+	h := hubtest.New(t)
+	qa := h.Join("qa1", "qa")
+	be := h.Join("be1", "backend")
+	ck := &clock{now: time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)}
+	ts := &toasts{}
+	x := New(Options{Env: be.Env, Toast: ts.add, Now: ck.Now})
+	rctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		if err := x.Run(rctx); err != context.Canceled {
+			t.Errorf("Run: %v", err)
+		}
+		close(done)
+	}()
+	defer func() { cancel(); <-done }()
+	waitFor(t, "connected", func() bool { x.mu.Lock(); defer x.mu.Unlock(); return x.connected })
+
+	// Due within a day: immediate.
+	soon := ck.Now().Add(20 * time.Hour)
+	a, err := qa.Person.Create(ctx, client.NewHandoff{To: "be1", Title: "hotfix\x1b[31m checkout", Kind: handoff.KindBug, Spec: hubtest.Spec, Due: &soon})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "immediate toast", func() bool { return len(ts.list()) == 1 })
+	if got := ts.list()[0]; !strings.Contains(got, "due soon") || !strings.Contains(got, "#"+a.ID+" hotfix[31m checkout (from qa1)") {
+		t.Fatalf("toast %q", got)
+	}
+	// No due: digest only.
+	if _, err := qa.Person.Create(ctx, client.NewHandoff{To: "backend", Title: "slow search", Kind: handoff.KindBug, Spec: hubtest.Spec}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "unread 2", func() bool { n, _ := x.Unread(); return n == 2 })
+	if n, u := x.Unread(); n != 2 || u != 1 || len(ts.list()) != 1 {
+		t.Fatalf("unread %d urgent %d toasts %v", n, u, ts.list())
+	}
+
+	// Digest at 14:00.
+	x.tick(ck.Now()) // schedules the next digest
+	x.tick(time.Date(2026, 12, 24, 13, 59, 0, 0, time.UTC))
+	if len(ts.list()) != 1 {
+		t.Fatalf("digest too early: %v", ts.list())
+	}
+	x.tick(time.Date(2026, 12, 24, 14, 0, 30, 0, time.UTC))
+	if got := ts.list(); len(got) != 2 || !strings.Contains(got[1], "1 update") || !strings.Contains(got[1], "slow search") {
+		t.Fatalf("digest %v", got)
+	}
+
+	// Quiet hours: an urgent one is held until 09:00.
+	ck.set(time.Date(2026, 12, 24, 22, 0, 0, 0, time.UTC))
+	due := ck.Now().Add(5 * time.Hour)
+	if _, err := qa.Person.Create(ctx, client.NewHandoff{To: "be1", Title: "night pager", Kind: handoff.KindBug, Spec: hubtest.Spec, Due: &due}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "held", func() bool { x.mu.Lock(); defer x.mu.Unlock(); return len(x.held) == 1 })
+	x.tick(time.Date(2026, 12, 24, 23, 0, 0, 0, time.UTC))
+	x.tick(time.Date(2026, 12, 25, 8, 59, 0, 0, time.UTC))
+	if len(ts.list()) != 2 {
+		t.Fatalf("toast in quiet hours: %v", ts.list())
+	}
+	x.tick(time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC))
+	if got := ts.list(); len(got) != 3 || !strings.Contains(got[2], "1 waiting for you") || !strings.Contains(got[2], "night pager") {
+		t.Fatalf("held flush %v", got)
+	}
+
+	// Opening the inbox clears the badge.
+	api := serve(t, x)
+	if c := do(t, "POST", api+"/seen", nil, nil); c != 200 {
+		t.Fatal(c)
+	}
+	if n, u := x.Unread(); n != 0 || u != 0 {
+		t.Fatalf("after seen %d %d", n, u)
+	}
+}
+
+func TestRunWaitsUntilJoined(t *testing.T) {
+	old := RetryMin
+	RetryMin = 10 * time.Millisecond
+	defer func() { RetryMin = old }()
+	h := hubtest.New(t)
+	qa := h.Join("qa1", "qa")
+	be := h.Join("be1", "backend")
+	state := t.TempDir()
+	env := hubcli.Env{StateDir: func() (string, error) { return state, nil }}
+	ts := &toasts{}
+	x := New(Options{Env: env, Toast: ts.add, Notify: func() notifypolicy.Config { return notifypolicy.Config{} }})
+	rctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		if err := x.Run(rctx); err != context.Canceled {
+			t.Errorf("Run: %v", err)
+		}
+		close(done)
+	}()
+	defer func() { cancel(); <-done }()
+	waitFor(t, "error recorded", func() bool { x.mu.Lock(); defer x.mu.Unlock(); return strings.Contains(x.lastErr, "not joined") })
+	tok, _ := hubcli.LoadToken(be.State)
+	if err := hubcli.SaveToken(state, tok); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "connected", func() bool { x.mu.Lock(); defer x.mu.Unlock(); return x.connected })
+	now := time.Now().Add(time.Hour)
+	if _, err := qa.Person.Create(ctx, client.NewHandoff{To: "be1", Title: "t", Kind: handoff.KindBug, Spec: hubtest.Spec, Due: &now}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "toast", func() bool { return len(ts.list()) == 1 })
+}
+
+func TestClean(t *testing.T) {
+	if got := clean("a\x1b[2J\u202eb\nc\x00", 100); got != "a[2Jb\nc" {
+		t.Fatalf("%q", got)
+	}
+	if got := clean(strings.Repeat("é", 10), 5); got != "éééé…" {
+		t.Fatalf("%q", got)
+	}
+}
+
+// The assets are embedded, self-contained (no external URL: the hosts' CSP and offline use),
+// never use innerHTML/eval, and the new-handoff form carries the spec template.
+func TestStaticAssets(t *testing.T) {
+	js, err := fs.ReadFile(Static(), "inbox.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css, err := fs.ReadFile(Static(), "inbox.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext := regexp.MustCompile(`(?i)(https?:)?//[a-z0-9.-]+\.[a-z]{2,}|@import|url\(`)
+	for name, b := range map[string][]byte{"inbox.js": js, "inbox.css": css} {
+		if m := ext.Find(b); m != nil {
+			t.Errorf("%s references %q", name, m)
+		}
+	}
+	for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "eval(", "new Function", "document.write", ".style."} {
+		if bytes.Contains(js, []byte(bad)) {
+			t.Errorf("inbox.js uses %s", bad)
+		}
+	}
+	for _, want := range []string{"window.cairnInbox", "mount", "createTextNode"} {
+		if !bytes.Contains(js, []byte(want)) {
+			t.Errorf("inbox.js lacks %s", want)
+		}
+	}
+	for _, s := range handoff.TemplateSections {
+		if !bytes.Contains(js, []byte("# "+s)) {
+			t.Errorf("template lacks section %q", s)
+		}
+	}
+	if !bytes.HasPrefix(bytes.TrimSpace(css), []byte("/*")) || !bytes.Contains(css, []byte(".ci{")) {
+		t.Error("inbox.css not scoped under .ci")
+	}
+}
