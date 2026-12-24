@@ -33,7 +33,7 @@ Every member can read every handoff on the hub (`cairn handoff ls --all`).
 ## Run a hub
 
 Install cairn on a server the whole team can reach (see [install.md](install.md)). The hub needs no
-tmux. On Windows, `cairn-desk hub serve` does the same <!-- verify -->.
+tmux. On Windows, `cairn-desk hub serve` does the same.
 
 Pick one of four ways. Tailscale is not required. The default port is 8740. `--data` is the directory
 where the hub keeps everything; run one hub per directory.
@@ -156,7 +156,7 @@ cairn hub status                 # who you are, is the hub reachable, what waits
 cairn hub members
 ```
 
-With cairn-desk use `cairn-desk hub join …` <!-- verify -->. cairn and cairn-desk join separately.
+With cairn-desk use `cairn-desk hub join …`. cairn and cairn-desk join separately.
 
 To remove a member (their tokens stop working at once; their handoffs stay):
 
@@ -380,7 +380,7 @@ The hub emits only four events to the people concerned: a new handoff, a point t
 call and a closed handoff.
 
 cairn decides when to show them while `cairn web` (or its service, `cairn web service install`) runs;
-cairn-desk does the same <!-- verify -->:
+cairn-desk does the same:
 
 - **At once** only when you are blocking someone: a point needs you, a final call (a `--direct`
   handoff is one from the start), or a new handoff due within a day.

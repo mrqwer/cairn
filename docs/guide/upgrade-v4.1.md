@@ -21,8 +21,8 @@ lock file. Leave it there; do not commit or sync it on purpose.
 
 ## Windows status
 
-- `cairn-desk` is the Windows program. Its Windows support is new: it is built and tested in CI
-  <!-- verify -->, and has had little use on real machines. System notifications and opening the
+- `cairn-desk` is the Windows program. Its Windows support is new: it is built and tested in CI on windows-latest
+ , and has had little use on real machines. System notifications and opening the
   browser have not been tried by hand on Windows.
 - `cairn` itself still needs Linux or macOS with tmux (WSL2 should work, untested).
 - On Windows, file-safety checks against symlinks and junctions are weaker than on Linux and macOS:

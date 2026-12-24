@@ -287,7 +287,7 @@ to your tracker. Guide: [hub.md](hub.md).
 ## cairn-desk
 
 **What.** A second binary: claude and codex in a local web page on Windows, macOS and Linux, without
-tmux, with approval cards, a project board and the hub inbox <!-- verify -->.
+tmux, with approval cards, a project board and the hub inbox.
 
 **Why.** For teammates on Windows, or anyone who does not work in tmux.
 

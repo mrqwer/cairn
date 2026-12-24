@@ -99,7 +99,7 @@ cairn handoff send --to backend --kind bug --ref SHOP-42 --title "Cart total off
 ## cairn-desk
 
 claude and codex in a local web page on Windows, macOS and Linux, without tmux: projects, chat,
-approval cards, a board and the hub inbox <!-- verify -->.
+approval cards, a board and the hub inbox.
 
 ```
 go install github.com/mrqwer/cairn/v4/cmd/cairn-desk@latest
