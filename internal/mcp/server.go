@@ -1,0 +1,279 @@
+// Package mcp is a minimal Model Context Protocol server over stdio:
+// newline-delimited JSON-RPC 2.0 with tools only.
+package mcp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+)
+
+const (
+	protocolVersion = "2025-06-18"
+	maxLine         = 4 << 20 // without the newline
+
+	codeParse          = -32700
+	codeInvalidRequest = -32600
+	codeMethodNotFound = -32601
+	codeInvalidParams  = -32602
+)
+
+// Tool is one tool offered to the client. Schema is the JSON Schema of the
+// arguments object; empty means any object. Call may block (for example on a
+// human approval) and must return when ctx is canceled. Calls run concurrently.
+type Tool struct {
+	Name, Description string
+	Schema            json.RawMessage
+	Call              func(ctx context.Context, args json.RawMessage) (string, error)
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type response struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"` // nil marshals as null
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type content struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type callResult struct {
+	Content []content `json:"content"`
+	IsError bool      `json:"isError,omitempty"`
+}
+
+type toolInfo struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	InputSchema json.RawMessage `json:"inputSchema"`
+}
+
+type server struct {
+	tools  map[string]Tool
+	list   []toolInfo
+	calls  sync.WaitGroup
+	cancel context.CancelFunc
+
+	mu   sync.Mutex // guards w and werr
+	w    io.Writer
+	werr error
+}
+
+// Serve answers requests read from r on w until r reaches EOF (nil), ctx is
+// canceled (ctx.Err()) or reading or writing fails. Before returning it cancels
+// the context of the calls in flight and waits for them.
+//
+// When ctx is canceled during a blocked Read, the reading goroutine stays behind
+// until that Read returns.
+func Serve(ctx context.Context, r io.Reader, w io.Writer, tools []Tool) error {
+	s := &server{w: w, tools: map[string]Tool{}, list: []toolInfo{}}
+	for _, t := range tools {
+		if len(t.Schema) == 0 {
+			t.Schema = json.RawMessage(`{"type":"object"}`)
+		}
+		if _, dup := s.tools[t.Name]; dup || t.Name == "" || t.Call == nil || !isObject(t.Schema) || !json.Valid(t.Schema) {
+			return fmt.Errorf("mcp: bad tool %q", t.Name)
+		}
+		s.tools[t.Name] = t
+		s.list = append(s.list, toolInfo{t.Name, t.Description, t.Schema})
+	}
+	callCtx, cancel := context.WithCancel(ctx)
+	s.cancel = cancel
+	defer s.calls.Wait()
+	defer cancel() // runs before Wait
+
+	type input struct {
+		line    []byte
+		tooLong bool
+		err     error
+	}
+	in := make(chan input)
+	go func() {
+		br := bufio.NewReader(r)
+		for {
+			line, tooLong, err := readLine(br)
+			select {
+			case in <- input{line, tooLong, err}:
+			case <-callCtx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	for {
+		select {
+		case <-callCtx.Done():
+		case m := <-in:
+			if m.tooLong {
+				s.fail(nil, codeParse, "line too long")
+			} else if line := bytes.TrimSpace(m.line); len(line) > 0 {
+				s.handle(callCtx, line)
+			}
+			if m.err != nil && !errors.Is(m.err, io.EOF) {
+				return fmt.Errorf("mcp: read: %w", m.err)
+			}
+			if m.err == nil && callCtx.Err() == nil {
+				continue
+			}
+		}
+		cancel()
+		s.calls.Wait()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.werr != nil {
+			return fmt.Errorf("mcp: write: %w", s.werr)
+		}
+		return ctx.Err()
+	}
+}
+
+// readLine returns the next line. A line longer than maxLine is consumed and
+// reported as tooLong without being kept in memory.
+func readLine(br *bufio.Reader) (line []byte, tooLong bool, err error) {
+	for {
+		var frag []byte
+		frag, err = br.ReadSlice('\n')
+		if !tooLong {
+			line = append(line, frag...)
+			if len(bytes.TrimSuffix(line, []byte("\n"))) > maxLine {
+				line, tooLong = nil, true
+			}
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line, tooLong, err
+		}
+	}
+}
+
+func (s *server) handle(ctx context.Context, line []byte) {
+	if !json.Valid(line) {
+		s.fail(nil, codeParse, "parse error")
+		return
+	}
+	var req struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Method  string          `json:"method"`
+		Params  json.RawMessage `json:"params"`
+		Result  json.RawMessage `json:"result"`
+		Error   json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal(line, &req); err != nil || req.JSONRPC != "2.0" {
+		s.fail(nil, codeInvalidRequest, "invalid request")
+		return
+	}
+	if req.Method == "" {
+		if req.Result == nil && req.Error == nil { // else a response: we send no requests
+			s.fail(nil, codeInvalidRequest, "invalid request")
+		}
+		return
+	}
+	if req.ID == nil {
+		return // notification: never answered, nothing to do for any we know
+	}
+	if c := req.ID[0]; c != '"' && c != '-' && (c < '0' || c > '9') {
+		s.fail(nil, codeInvalidRequest, "id must be a string or a number")
+		return
+	}
+	id := req.ID
+	badParams := func(msg string) { s.fail(id, codeInvalidParams, msg) }
+	if req.Params != nil && !isObject(req.Params) {
+		badParams("params must be an object")
+		return
+	}
+
+	switch req.Method {
+	case "initialize":
+		var p struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		if json.Unmarshal(req.Params, &p) != nil || p.ProtocolVersion == "" {
+			badParams("protocolVersion is required")
+			return
+		}
+		// Whatever the client asks for, we answer with the version we speak.
+		s.reply(id, map[string]any{
+			"protocolVersion": protocolVersion,
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"serverInfo":      map[string]any{"name": "cairn", "version": "4"},
+		})
+	case "ping":
+		s.reply(id, struct{}{})
+	case "tools/list":
+		s.reply(id, map[string]any{"tools": s.list})
+	case "tools/call":
+		var p struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		if json.Unmarshal(req.Params, &p) != nil {
+			badParams("bad tools/call params")
+			return
+		}
+		t, ok := s.tools[p.Name]
+		if !ok {
+			badParams(fmt.Sprintf("unknown tool %q", p.Name))
+			return
+		}
+		if len(p.Arguments) == 0 || string(p.Arguments) == "null" {
+			p.Arguments = json.RawMessage(`{}`)
+		}
+		if !isObject(p.Arguments) {
+			badParams("arguments must be an object")
+			return
+		}
+		s.calls.Add(1)
+		go func() {
+			defer s.calls.Done()
+			text, err := t.Call(ctx, p.Arguments)
+			if err != nil {
+				text = err.Error()
+			}
+			s.reply(id, callResult{[]content{{"text", text}}, err != nil})
+		}()
+	default:
+		s.fail(id, codeMethodNotFound, "method not found")
+	}
+}
+
+func isObject(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
+	return len(raw) > 0 && raw[0] == '{'
+}
+
+func (s *server) reply(id json.RawMessage, result any) {
+	s.write(response{JSONRPC: "2.0", ID: id, Result: result})
+}
+
+func (s *server) fail(id json.RawMessage, code int, msg string) {
+	s.write(response{JSONRPC: "2.0", ID: id, Error: &rpcError{code, msg}})
+}
+
+// write sends one message per line. The first failure ends Serve.
+func (s *server) write(msg response) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.werr != nil {
+		return
+	}
+	// Encode cannot fail on these types: ids and schemas are validated JSON.
+	if err := json.NewEncoder(s.w).Encode(msg); err != nil {
+		s.werr = err
+		s.cancel()
+	}
+}
