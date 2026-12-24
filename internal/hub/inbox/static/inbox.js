@@ -356,29 +356,45 @@
         body.replaceChildren(h('p', { class: 'ci-muted' }, 'No drafts. Your agents leave drafts here (handoff_draft, replies in review mode); you send them.'));
         return;
       }
+      // Every field the hub will receive is shown (empty ones as "-"): the person sends exactly
+      // what they read; the send carries the draft's hash, so a file changed since is refused.
+      const field = (name, val) => h('div', { class: 'ci-df small' }, h('span', { class: 'ci-muted' }, name + ': '),
+        val === undefined || val === null || val === '' || val === false ? '-' : String(val));
       body.replaceChildren(h('ul', { class: 'ci-list' }, ds.map((d) => {
         let what;
         if (d.new) {
           const n = d.new;
-          what = [h('div', null, h('b', null, 'New ' + (n.kind || 'spec') + ' → ' + n.to + ': '), n.title, n.ref ? ' (' + n.ref + ')' : '', n.direct ? ' · direct' : ''),
-            h('details', null, h('summary', { class: 'small' }, 'Spec'), specBlock(n.spec),
-              n.contract ? h('pre', { class: 'ci-contract' }, n.contract) : null)];
+          what = [h('div', null, h('b', null, 'New handoff: '), n.title),
+            field('to', n.to), field('kind', n.kind), field('mode', n.mode || ((st.status && st.status.mode) || 'facts-auto') + ' (your default)'),
+            field('direct', n.direct ? 'yes: the receiver only accepts' : 'no'), field('verify by', n.verify_by), field('parent', n.parent ? '#' + n.parent : ''),
+            field('ref', n.ref), field('due', day(n.due)), field('max agent turns', n.max_agent_turns),
+            h('h4', null, 'Spec'), specBlock(n.spec),
+            h('h4', null, 'Contract'), n.contract ? h('pre', { class: 'ci-contract' }, n.contract) : h('p', { class: 'ci-muted small' }, 'none')];
         } else {
           const m = d.msg;
-          what = [h('div', null, h('b', null, 'Reply to #' + d.handoff_id + ': '), m.op + (m.point ? ' P' + m.point : '') + (m.p_kind ? ' ' + m.p_kind + '/' + m.class : '')),
-            m.text ? h('div', { class: 'ci-pre ci-clip' }, m.text) : null,
-            (m.evidence || []).length ? h('ul', { class: 'ci-ev small' }, m.evidence.map((e) => h('li', null, h('code', null, e.ref), e.note ? ' — ' + e.note : ''))) : null,
-            (m.options || []).length ? h('ol', { class: 'small' }, m.options.map((o) => h('li', null, o))) : null];
+          const revise = m.op === 'revise';
+          what = [h('div', null, h('b', null, 'Reply to #' + d.handoff_id + ': '), m.op),
+            field('point', m.point ? 'P' + m.point : ''), field('class', m.class), field('point kind', m.p_kind),
+            revise ? h('h4', null, 'New spec') : null,
+            revise ? (m.text ? specBlock(m.text) : h('p', { class: 'ci-muted small' }, 'unchanged')) : (m.text ? null : field('text', '')),
+            !revise && m.text ? h('div', { class: 'ci-pre' }, m.text) : null,
+            (m.evidence || []).length ? h('ul', { class: 'ci-ev small' }, m.evidence.map((e) => h('li', null, h('code', null, e.ref), e.note ? ' — ' + e.note : ''))) : field('evidence', ''),
+            (m.options || []).length ? h('ol', { class: 'small' }, m.options.map((o) => h('li', null, o))) : field('options', ''),
+            revise || m.contract ? h('h4', null, revise ? 'New contract' : 'Contract') : null,
+            m.contract ? h('pre', { class: 'ci-contract' }, m.contract) : (revise ? h('p', { class: 'ci-muted small' }, 'unchanged') : null)];
         }
+        const send = h('button', { class: 'ci-btn ci-primary', type: 'button', disabled: d.sending ? true : null, onclick: () => {
+          send.disabled = true; // one click, one send (the server refuses a second one too)
+          act(() => api('POST', '/drafts/' + encodeURIComponent(d.id) + '/send', { hash: d.hash }),
+            async (v) => { await loadStatus(); st.tab = 'mine'; st.view = v.id; render(); }).then(() => { send.disabled = false; });
+        } }, d.sending ? 'Sending…' : 'Send');
         return h('li', { class: 'ci-card' }, ...what,
           d.note ? h('div', { class: 'ci-muted small' }, 'Agent note: ', d.note) : null,
-          h('div', { class: 'ci-actions' },
-            h('button', { class: 'ci-btn ci-primary', type: 'button', onclick: () => act(() => api('POST', '/drafts/' + encodeURIComponent(d.id) + '/send'),
-              async (v) => { await loadStatus(); st.tab = 'mine'; st.view = v.id; render(); }) }, 'Send'),
+          h('div', { class: 'ci-actions' }, send,
             h('button', { class: 'ci-btn ci-danger', type: 'button', onclick: () => {
               if (window.confirm('Delete this draft?')) act(() => api('DELETE', '/drafts/' + encodeURIComponent(d.id)), async () => { await loadStatus(); render(); });
             } }, 'Delete'),
-            h('span', { class: 'ci-muted small' }, day(d.created))));
+            h('span', { class: 'ci-muted small' }, (d.author ? d.author + '\'s agent · ' : '') + day(d.created))));
       })));
     }
 

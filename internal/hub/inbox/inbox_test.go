@@ -10,8 +10,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -529,5 +531,34 @@ func TestDraftSendChecks(t *testing.T) {
 	var v client.View
 	if c := do(t, "POST", api+"/drafts/"+d.ID+"/send", map[string]string{"hash": ds[0].Hash}, &v); c != 200 || v.State != handoff.StateFinalCall {
 		t.Fatalf("send %d %+v", c, v.State)
+	}
+}
+
+// The draft card shows every field Send posts (SEC I4): each json field of a new handoff and
+// of a message an agent may draft is read by the card.
+func TestDraftCardShowsEveryField(t *testing.T) {
+	js, err := fs.ReadFile(Static(), "inbox.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := bytes.Index(js, []byte("async function renderDrafts"))
+	j := bytes.Index(js, []byte("function renderNew"))
+	card := string(js[i:j])
+	tags := func(v any, prefix string, skip ...string) {
+		rt := reflect.TypeOf(v)
+		for k := range rt.NumField() {
+			tag, _, _ := strings.Cut(rt.Field(k).Tag.Get("json"), ",")
+			if tag == "" || slices.Contains(skip, tag) {
+				continue
+			}
+			if !strings.Contains(card, prefix+tag) {
+				t.Errorf("draft card does not show %s%s", prefix, tag)
+			}
+		}
+	}
+	tags(client.NewHandoff{}, "n.")
+	tags(handoff.Message{}, "m.", "seq", "at", "by", "rev") // the hub sets these
+	if !strings.Contains(card, "hash: d.hash") {
+		t.Error("send does not carry the hash of the draft the person read")
 	}
 }
