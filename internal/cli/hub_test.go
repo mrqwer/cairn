@@ -54,7 +54,7 @@ func jsonHub(t *testing.T, _ *jsonFix) {
 		return p, a
 	}
 	qp, qa := join("quinn", "qa")
-	_, ba := join("bob", "backend")
+	bp, ba := join("bob", "backend")
 	dirs, err := xdg.Resolve(os.Getenv)
 	if err != nil {
 		t.Fatal(err)
@@ -65,6 +65,9 @@ func jsonHub(t *testing.T, _ *jsonFix) {
 	v, err := (&client.Client{URL: url, Token: qp}).Create(ctx, client.NewHandoff{To: "backend", Kind: "bug", Ref: "SHOP-42",
 		Title: "Cart total off by one cent", Spec: "# Context\nCart\n# What is needed\nRound half-up\n"})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&client.Client{URL: url, Token: bp}).Post(ctx, v.ID, handoff.Message{Op: "claim"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := (&client.Client{URL: url, Token: ba}).Post(ctx, v.ID, handoff.Message{Op: "open", PKind: "question", Class: "fact",

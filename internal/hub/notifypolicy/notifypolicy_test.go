@@ -169,6 +169,7 @@ func TestDecide(t *testing.T) {
 		{"new due later", ev("new"), client.View{Handoff: handoff.Handoff{Due: &later}}, now, false, true},
 		{"new no due", ev("new"), client.View{}, now, false, true},
 		{"new direct (a final call on me)", ev("new"), client.View{Handoff: handoff.Handoff{Direct: true, State: handoff.StateFinalCall}}, now, true, false},
+		{"new marked urgent by the hub", client.Event{Event: handoff.Event{Kind: "new", Handoff: "1", Urgent: true}}, client.View{}, now, true, false},
 		{"new direct at night", ev("new"), client.View{Handoff: handoff.Handoff{Direct: true, State: handoff.StateFinalCall}}, night, false, true},
 		{"new due soon at night", ev("new"), client.View{Handoff: handoff.Handoff{Due: &soon}}, night, false, true},
 		{"closed", ev("closed"), client.View{}, now, false, true},

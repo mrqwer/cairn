@@ -26,7 +26,7 @@ func NewHandoffCmd(env Env) *cobra.Command {
 	}
 	cmd.AddCommand(newLsCmd(env), newShowCmd(env), newSendCmd(env), newReplyCmd(env),
 		newAcceptCmd(env), newCloseCmd(env, "reject", "Reject a handoff sent to you"),
-		newCloseCmd(env, "cancel", "Cancel a handoff you sent"), newDecideCmd(env), newContractCmd(env),
+		newCloseCmd(env, "cancel", "Cancel a handoff you sent"), newTakeCmd(env), newDecideCmd(env), newContractCmd(env),
 		newDraftsCmd(env), newSendDraftCmd(env), newDropDraftCmd(env))
 	return cmd
 }
@@ -381,6 +381,17 @@ func newAcceptCmd(env Env) *cobra.Command {
 	cmd.Flags().StringVar(&cond, "if", "", "accept with conditions")
 	cmd.Flags().IntVar(&rev, "rev", 0, "the spec revision you read (show prints it; default: the current one); a newer one makes the hub refuse")
 	return cmd
+}
+
+func newTakeCmd(env Env) *cobra.Command {
+	return &cobra.Command{
+		Use:   "take ID",
+		Short: "Take a handoff sent to your role: it becomes yours, and your agent may work on it",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return post(cmd, env, args[0], handoff.Message{Op: "claim"})
+		},
+	}
 }
 
 func newCloseCmd(env Env, op, short string) *cobra.Command {

@@ -84,3 +84,14 @@ func TestContractSave(t *testing.T) {
 		t.Fatalf("dir without --save: %v", err)
 	}
 }
+
+func TestTakeRoleHandoff(t *testing.T) {
+	tm := newTeam(t)
+	qa := tm.join("quinn", "qa")
+	be := tm.join("bob", "backend")
+	qa.must("handoff", "send", "--to", "backend", "--title", "x", "--spec", write(t, "s.md", spec))
+	be.must("handoff", "take", "1")
+	if out := be.must("handoff", "show", "1"); !strings.Contains(out, "(taken by bob)") {
+		t.Fatalf("show:\n%s", out)
+	}
+}

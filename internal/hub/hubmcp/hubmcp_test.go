@@ -126,6 +126,13 @@ func TestReplyFactsAutoPostsWithAgentToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev := []map[string]string{{"ref": "internal/cart/handler.go:42", "note": "returns 500 when the cart is empty"}}
+	// Nobody of the role took it yet: the agent is told its owner takes it first.
+	_, err = call(t, be.Env, "handoff_reply", map[string]any{"id": v.ID, "op": "open", "kind": "question", "class": "fact",
+		"text": "Empty cart: 200 with [] or 404?", "evidence": ev})
+	wantErr(t, err, "take it first")
+	if _, err := be.Person.Post(ctx, v.ID, handoff.Message{Op: "claim"}); err != nil {
+		t.Fatal(err)
+	}
 	out := must(t, be.Env, "handoff_reply", map[string]any{"id": v.ID, "op": "open", "kind": "question", "class": "fact",
 		"text": "Empty cart: 200 with [] or 404?", "evidence": ev})
 	if !strings.Contains(out, "Posted") || !strings.Contains(out, "1 open point") {

@@ -144,9 +144,9 @@ func Decide(ev client.Event, v client.View, me string, now time.Time, cfg Config
 	case "final-call":
 		urgent = open && mustAccept(v, me)
 	case "new":
-		// A direct handoff is a final call: the sender waits on my accept now. The hub marks
-		// such events Urgent too (direct or due within a day); the view says the same.
-		urgent = open && (v.Direct || v.Due != nil && v.Due.Sub(now) <= 24*time.Hour)
+		// The hub marks it Urgent when direct (a final call: the sender waits on my accept)
+		// or due within a day; the view is checked too (an event without the flag).
+		urgent = open && (ev.Urgent || v.Direct || v.Due != nil && v.Due.Sub(now) <= 24*time.Hour)
 	case "closed":
 	default:
 		return false, false

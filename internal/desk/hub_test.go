@@ -340,6 +340,12 @@ func TestStartReview(t *testing.T) {
 	}
 	var info sessionInfo
 	ts.must(201, "POST", "/api/projects/"+p.ID+"/review", map[string]string{"tool": "claude", "handoff": "#" + v.ID}, &info)
+	// Start review on a role handoff nobody took takes it for the person.
+	role := sendHandoff(t, bob, "backend")
+	ts.must(201, "POST", "/api/projects/"+p.ID+"/review", map[string]string{"tool": "claude", "handoff": role.ID}, nil)
+	if got, err := bob.Person.Get(context.Background(), role.ID); err != nil || got.Receiver != "alice" {
+		t.Fatalf("role handoff not taken: %q %v", got.Receiver, err)
+	}
 	want := reviewPrompt(v.ID)
 	if info.Draft != want || !strings.Contains(want, "handoff #"+v.ID) || !strings.Contains(want, "handoff_show") ||
 		strings.Contains(want, v.Title) {

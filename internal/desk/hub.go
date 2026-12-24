@@ -274,16 +274,24 @@ func (s *Server) startReview(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, errors.New("handoff: a number such as 12"))
 		return
 	}
-	c, _, err := HubEnv(s.o.State).Client(false)
+	c, tok, err := HubEnv(s.o.State).Client(false)
 	if err != nil {
 		fail(w, http.StatusConflict, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	if _, err := c.Get(ctx, id); err != nil {
+	v, err := c.Get(ctx, id)
+	if err != nil {
 		fail(w, hubStatus(err), err)
 		return
+	}
+	if v.Receiver == "" && v.To == tok.Role && v.From != tok.Member && !v.State.Terminal() {
+		// A role handoff nobody took: the person's click takes it, so their agent may post.
+		if _, err := c.Post(ctx, id, handoff.Message{Op: "claim"}); err != nil {
+			fail(w, hubStatus(err), err)
+			return
+		}
 	}
 	ss, err := s.sess.start(p, in.Tool, "", strings.TrimSpace(in.Model))
 	if err != nil {

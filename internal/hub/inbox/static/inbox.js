@@ -315,6 +315,11 @@
 
       if (!terminal && my) {
         const acts = h('div', { class: 'ci-actions ci-decide' });
+        if (!v.receiver && my === 'receiver' && v.to === st.role) {
+          // A role handoff nobody took: taking it makes it mine; then my agent may work on it.
+          acts.append(h('button', { class: 'ci-btn ci-primary', type: 'button', title: 'Take this ' + v.to + ' handoff: it becomes yours, and your agent may work on it',
+            onclick: () => post(v.id, { op: 'claim' }) }, 'Take it'));
+        }
         if (v.state === 'final-call' && !(v.accepted || {})[st.me]) {
           acts.append(h('button', { class: 'ci-btn ci-primary', type: 'button', title: 'Accept revision ' + rev.n + ' of the spec (shown below)', onclick: () => post(v.id, { op: 'accept', rev: rev.n }) }, 'Accept rev ' + rev.n));
           const cond = h('input', { type: 'text', class: 'ci-grow', placeholder: 'Yes, if… (conditions QA will check)', 'aria-label': 'Conditions' });

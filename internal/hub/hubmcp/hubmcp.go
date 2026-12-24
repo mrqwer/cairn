@@ -327,6 +327,11 @@ func (t tools) reply(ctx context.Context, raw json.RawMessage) (string, error) {
 		return "", fmt.Errorf("handoff %s is %s", v.ID, v.State)
 	}
 	if v.Mode == handoff.ModeFactsAuto && a.Op != "revise" {
+		if v.Receiver == "" && v.From != tok.Member && v.To == tok.Role {
+			// The hub lets agents post on a role handoff only after a person of the role took
+			// it (a draft is fine: the owner's send takes it).
+			return "", fmt.Errorf("nobody of role %s took handoff %s yet: ask your owner to take it first (Take it in the hub inbox, or Start review in cairn-desk), then reply", tok.Role, v.ID)
+		}
 		nv, err := c.Post(ctx, v.ID, m)
 		if err != nil {
 			return "", err

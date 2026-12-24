@@ -366,7 +366,7 @@ func TestStaticAssets(t *testing.T) {
 	}
 	// accept and decide carry the revision on screen; a person can reopen a settled point.
 	for _, want := range []string{"window.cairnInbox", "mount", "createTextNode", "op: 'accept', rev: rev.n", "op: 'decide', point: p.id, text: o, rev: lastRev(v)",
-		"op: 'reopen', point: p.id", "Spec changed — re-read"} {
+		"op: 'reopen', point: p.id", "Spec changed — re-read", "op: 'claim'"} {
 		if !bytes.Contains(js, []byte(want)) {
 			t.Errorf("inbox.js lacks %s", want)
 		}
@@ -600,19 +600,25 @@ func TestStatusConnectedNeedsTheHub(t *testing.T) {
 
 func TestStatusNotConnectedWhenHubDown(t *testing.T) {
 	shortPing(t)
-	h := hubtest.New(t)
-	be := h.Join("be1", "backend")
-	// A hub of our own we can stop: the same handler behind a server we close.
-	hh, closeFn, err := hub.NewHandler(h.Dir, nil)
+	// A hub of our own we can stop.
+	data := t.TempDir()
+	hh, closeFn, err := hub.NewHandler(data, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeFn()
 	srv := httptest.NewServer(hh)
-	tok, _ := hubcli.LoadToken(be.State)
-	tok.URL = srv.URL
-	_ = hubcli.SaveToken(be.State, tok)
-	x := New(Options{Env: be.Env, Notify: func() notifypolicy.Config { return notifypolicy.Config{} }})
+	code, err := hub.Invite(data, "be1", "backend", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, r, pt, at, err := (&client.Client{URL: srv.URL}).Join(ctx, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := t.TempDir()
+	_ = hubcli.SaveToken(state, hubcli.Token{URL: srv.URL, Member: m, Role: r, Person: pt, Agent: at})
+	x := New(Options{Env: hubcli.Env{StateDir: func() (string, error) { return state, nil }}, Notify: func() notifypolicy.Config { return notifypolicy.Config{} }})
 	api := serve(t, x)
 	stop := run(t, x)
 	defer stop()
