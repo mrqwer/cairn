@@ -140,7 +140,7 @@ func Decide(ev client.Event, v client.View, me string, now time.Time, cfg Config
 	open := !v.State.Terminal()
 	switch ev.Kind {
 	case "needs-person":
-		urgent = open && v.WaitingOn == me
+		urgent = open && (v.WaitingOn == me || PointWaitsOn(v, me))
 	case "final-call":
 		urgent = open && mustAccept(v, me)
 	case "new":
@@ -153,6 +153,24 @@ func Decide(ev client.Event, v client.View, me string, now time.Time, cfg Config
 		return true, false
 	}
 	return false, true
+}
+
+// PointWaitsOn reports whether a needs-person point waits on me: one my own agent raised
+// (agents escalate to their person) or one a person of the other side raised. The hub's
+// WaitingOn names only one person, and none while agents still work on other points.
+func PointWaitsOn(v client.View, me string) bool {
+	if me != v.From && me != v.Receiver && v.Receiver != "" {
+		return false
+	}
+	for _, p := range v.Points {
+		if p.Status != "needs-person" {
+			continue
+		}
+		if p.By.Agent == (p.By.Member == me) {
+			return true
+		}
+	}
+	return false
 }
 
 // mustAccept: the final call waits for my accept (I am the sender, the receiver, or one of an

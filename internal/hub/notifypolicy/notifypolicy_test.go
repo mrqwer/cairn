@@ -138,6 +138,10 @@ func TestDecide(t *testing.T) {
 		}
 		return v
 	}
+	np := func(from, recv string, by handoff.Actor) client.View {
+		return client.View{Handoff: handoff.Handoff{From: from, Receiver: recv, State: handoff.StateWorking,
+			Points: []handoff.Point{{ID: 1, Status: "open", By: handoff.Actor{Member: recv, Agent: true}}, {ID: 2, Status: "needs-person", By: by}}}}
+	}
 	for _, c := range []struct {
 		name     string
 		ev       client.Event
@@ -147,6 +151,11 @@ func TestDecide(t *testing.T) {
 	}{
 		{"needs me", ev("needs-person"), client.View{WaitingOn: "me", Handoff: handoff.Handoff{State: handoff.StateInputRequired}}, now, true, false},
 		{"needs other", ev("needs-person"), client.View{WaitingOn: "bob"}, now, false, true},
+		{"my agent's decision while agents work", ev("needs-person"), np("me", "bob", handoff.Actor{Member: "me", Agent: true}), now, true, false},
+		{"other person's decision", ev("needs-person"), np("me", "bob", handoff.Actor{Member: "bob"}), now, true, false},
+		{"other agent's decision", ev("needs-person"), np("me", "bob", handoff.Actor{Member: "bob", Agent: true}), now, false, true},
+		{"my own person's point", ev("needs-person"), np("me", "bob", handoff.Actor{Member: "me"}), now, false, true},
+		{"not my handoff", ev("needs-person"), np("ann", "bob", handoff.Actor{Member: "ann"}), now, false, true},
 		{"needs me but closed since", ev("needs-person"), client.View{WaitingOn: "me", Handoff: handoff.Handoff{State: handoff.StateCanceled}}, now, false, true},
 		{"needs me at night", ev("needs-person"), client.View{WaitingOn: "me"}, night, false, true},
 		{"final call sender", ev("final-call"), fc("me", "bob"), now, true, false},

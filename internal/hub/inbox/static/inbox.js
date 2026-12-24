@@ -49,6 +49,12 @@
 
   function unresolved(v) { return (v.points || []).filter((p) => p.status !== 'resolved'); }
   function needsPerson(v) { return (v.points || []).filter((p) => p.status === 'needs-person'); }
+  // forMe: needs-person points waiting on me: raised by my own agent, or by the other side's
+  // person (notifypolicy.PointWaitsOn).
+  function forMe(v, me) {
+    if (me !== v.from && me !== v.receiver && v.receiver) return [];
+    return needsPerson(v).filter((p) => p.by.agent === (p.by.member === me));
+  }
 
   // Sort: due first (none last), then the longest waiting.
   function sortViews(vs) {
@@ -118,8 +124,8 @@
       const parts = [];
       if (s.joined) parts.push(s.member + (s.role ? ' (' + s.role + ')' : ''));
       parts.push(s.connected ? 'connected' : 'not connected');
-      bar.replaceChildren(h('span', { class: s.connected ? 'ci-ok' : 'ci-warn' }, parts.join(' · ')),
-        s.error ? h('span', { class: 'ci-muted' }, ' · ' + s.error) : null);
+      bar.replaceChildren(h('span', { class: s.connected ? 'ci-ok' : 'ci-warn' }, parts.join(' · ')));
+      if (s.error) bar.append(h('span', { class: 'ci-muted' }, ' · ' + s.error));
     }
 
     async function loadStatus() {
@@ -159,6 +165,8 @@
     }
 
     function waitingBadge(v) {
+      const mineN = forMe(v, st.me).length;
+      if (!v.waiting_on && mineN) return h('span', { class: 'ci-badge ci-badge-me' }, mineN + ' decision' + (mineN > 1 ? 's' : '') + ' for you');
       if (!v.waiting_on) return null;
       const mine = v.waiting_on === st.me || v.waiting_on === st.role && !v.receiver;
       return h('span', { class: 'ci-badge' + (mine ? ' ci-badge-me' : '') },
@@ -248,15 +256,18 @@
 
     function summary(v) {
       const np = needsPerson(v);
-      const mine = v.waiting_on === st.me;
-      const decisions = mine ? np.filter((p) => p.class === 'decision' || (p.options || []).length).length : 0;
+      const decisions = forMe(v, st.me).length;
+      const mine = v.waiting_on === st.me || decisions > 0;
       const terminal = ['completed', 'rejected', 'canceled'].includes(v.state);
+      let waiting = 'nobody: agents are working';
+      if (terminal) waiting = 'nobody (closed)';
+      else if (v.waiting_on) waiting = (v.waiting_on === st.me ? 'you' : v.waiting_on) + ' · ' + ago(v.waiting_for_seconds);
+      else if (decisions) waiting = 'you (agents work on the other points)';
       return h('div', { class: 'ci-summary' + (mine ? ' ci-summary-me' : '') },
         h('div', null, h('b', null, 'State: '), v.state + (v.direct ? ' (direct)' : '') + ' · mode ' + v.mode),
-        h('div', null, h('b', null, 'Waiting on: '), terminal ? 'nobody (closed)' : v.waiting_on
-          ? (mine ? 'you' : v.waiting_on) + ' · ' + ago(v.waiting_for_seconds) : 'nobody: agents are working'),
+        h('div', null, h('b', null, 'Waiting on: '), waiting),
         h('div', null, h('b', null, 'Open points: '), unresolved(v).length + ' · need a person: ' + np.length
-          + (mine ? ' · decisions for you: ' + decisions : '')));
+          + ' · decisions for you: ' + decisions));
     }
 
     async function renderHandoff(id) {
@@ -363,7 +374,7 @@
           d.note ? h('div', { class: 'ci-muted small' }, 'Agent note: ', d.note) : null,
           h('div', { class: 'ci-actions' },
             h('button', { class: 'ci-btn ci-primary', type: 'button', onclick: () => act(() => api('POST', '/drafts/' + encodeURIComponent(d.id) + '/send'),
-              async (v) => { await loadStatus(); st.view = v.id; render(); }) }, 'Send'),
+              async (v) => { await loadStatus(); st.tab = 'mine'; st.view = v.id; render(); }) }, 'Send'),
             h('button', { class: 'ci-btn ci-danger', type: 'button', onclick: () => {
               if (window.confirm('Delete this draft?')) act(() => api('DELETE', '/drafts/' + encodeURIComponent(d.id)), async () => { await loadStatus(); render(); });
             } }, 'Delete'),

@@ -58,6 +58,7 @@
 .ci-contract{font-family:var(--ci-mono);font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--ci-bg2);border:1px solid var(--ci-line);border-radius:var(--ci-r);padding:10px;max-height:28em;overflow:auto}
 .ci-agenda{width:100%;font-family:var(--ci-mono);font-size:12.5px}
 .ci-form{display:flex;flex-direction:column;gap:8px}
+.ci-form>.ci-btn{align-self:flex-start}
 .ci-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px}
 .ci-field{display:flex;flex-direction:column;gap:2px}
 .ci-check{display:flex;gap:6px;align-items:center}
