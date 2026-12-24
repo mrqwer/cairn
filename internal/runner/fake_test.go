@@ -26,6 +26,12 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeClaude(os.Getenv("RUNNER_SCENARIO")))
 	case "codex":
 		os.Exit(fakeCodex(os.Getenv("RUNNER_SCENARIO")))
+	case "deaf":
+		// never reads stdin (a hung agent), ignores polite signals
+		signal.Ignore(syscall.SIGTERM, syscall.SIGINT)
+		fakeRecord("child.pid", strconv.Itoa(os.Getpid()))
+		time.Sleep(time.Minute)
+		os.Exit(0)
 	case "sleeper":
 		signal.Ignore(syscall.SIGTERM, syscall.SIGINT)
 		fakeRecord("sleeper.pid", strconv.Itoa(os.Getpid()))

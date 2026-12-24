@@ -80,3 +80,4 @@ pre{margin:6px 0 0;padding:8px;background:var(--bg);border-radius:var(--r);overf
   .chat{height:calc(100vh - 90px)}
   .msg{max-width:100%}
 }
+pre.cmd{background:var(--bg);border-left:3px solid var(--warn);font:13px/1.45 var(--mono);max-height:none}

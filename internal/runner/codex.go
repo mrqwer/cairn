@@ -185,6 +185,9 @@ func (s *CodexSession) call(ctx context.Context, method string, params any) (jso
 
 // Send starts a turn with prompt.
 func (s *CodexSession) Send(ctx context.Context, prompt string) error {
+	if len(prompt) > MaxPrompt {
+		return errPromptSize
+	}
 	s.inTurn.Store(true)
 	_, err := s.call(ctx, "turn/start", map[string]any{
 		"threadId": s.ID(),

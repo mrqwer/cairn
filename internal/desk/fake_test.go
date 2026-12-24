@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The test binary doubles as the fakes: "mcp" as first argument runs our
@@ -27,6 +28,11 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeClaude())
 	case "codex":
 		os.Exit(fakeCodex())
+	case "exit": // ends on its own at once
+		os.Exit(0)
+	case "deaf": // a hung agent: never reads stdin
+		time.Sleep(time.Minute)
+		os.Exit(0)
 	}
 	home, err := os.MkdirTemp("", "desk-home")
 	if err != nil {

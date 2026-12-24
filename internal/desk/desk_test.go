@@ -4,6 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -11,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -192,7 +196,8 @@ func TestSecurityAuth(t *testing.T) {
 		t.Fatalf("token login: %d %q", r.StatusCode, r.Header.Get("Location"))
 	}
 	ck := r.Cookies()
-	if len(ck) != 1 || ck[0].Value != ts.token || !ck[0].HttpOnly || ck[0].SameSite != http.SameSiteStrictMode {
+	if len(ck) != 1 || ck[0].Value != ts.token || !ck[0].HttpOnly || ck[0].SameSite != http.SameSiteStrictMode ||
+		ck[0].Name != "cairn_desk_"+strconv.Itoa(ts.Port()) || ck[0].Path != "/" {
 		t.Errorf("cookie = %+v", ck)
 	}
 	u, _ := url.Parse(ts.LaunchURL())
@@ -237,7 +242,7 @@ func TestSecurityWrites(t *testing.T) {
 		"foreign origin":    func(r *http.Request) { r.Header.Set("Origin", "http://evil.example") },
 		"two origins":       func(r *http.Request) { r.Header.Add("Origin", ts.base) },
 		"no csrf":           func(r *http.Request) { r.Header.Del("X-Cairn-Csrf") },
-		"wrong csrf":        func(r *http.Request) { r.Header.Set("X-Cairn-Csrf", csrfOf("other")) },
+		"wrong csrf":        func(r *http.Request) { r.Header.Set("X-Cairn-Csrf", randHex(32)) },
 		"token as csrf":     func(r *http.Request) { r.Header.Set("X-Cairn-Csrf", ts.token) },
 		"cross-site fetch":  func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") },
 		"form content type": func(r *http.Request) { r.Header.Set("Content-Type", "application/x-www-form-urlencoded") },
@@ -263,8 +268,27 @@ func TestSecurityWrites(t *testing.T) {
 
 func TestSecurityApproveChannel(t *testing.T) {
 	ts := newServer(t)
-	post := func(mod func(*http.Request)) int {
-		req, _ := http.NewRequest("POST", ts.base+"/internal/approve", strings.NewReader(`{"session":"x","tool_name":"Bash"}`))
+	ts.fake("claude")
+	p := ts.addProject()
+	var a, b sessionInfo
+	ts.must(201, "POST", "/api/projects/"+p.ID+"/sessions", map[string]string{"tool": "claude"}, &a)
+	ts.must(201, "POST", "/api/projects/"+p.ID+"/sessions", map[string]string{"tool": "claude"}, &b)
+	secretOf := func(key string) string {
+		var cfg struct {
+			MCPServers map[string]struct{ Env map[string]string } `json:"mcpServers"`
+		}
+		raw, err := os.ReadFile(filepath.Join(ts.o.State, "run", key+".mcp.json"))
+		if err != nil || json.Unmarshal(raw, &cfg) != nil {
+			t.Fatalf("mcp config of %s: %v", key, err)
+		}
+		return cfg.MCPServers["cairn"].Env[envSecret]
+	}
+	sa, sb := secretOf(a.Key), secretOf(b.Key)
+	if sa == "" || sa == sb {
+		t.Fatalf("approve secrets must be per session: %q %q", sa, sb)
+	}
+	post := func(session string, mod func(*http.Request)) int {
+		req, _ := http.NewRequest("POST", ts.base+"/internal/approve", strings.NewReader(`{"session":"`+session+`","tool_name":"Bash"}`))
 		req.Header.Set("Content-Type", "application/json")
 		mod(req)
 		resp, err := ts.client.Do(req)
@@ -275,19 +299,20 @@ func TestSecurityApproveChannel(t *testing.T) {
 		return resp.StatusCode
 	}
 	for name, mod := range map[string]func(*http.Request){
-		"none":        func(*http.Request) {},
-		"cookie only": func(r *http.Request) { r.AddCookie(ts.cookie()) },
-		"page token":  func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+ts.token) },
+		"none":                   func(*http.Request) {},
+		"cookie only":            func(r *http.Request) { r.AddCookie(ts.cookie()) },
+		"page token":             func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+ts.token) },
+		"other session's secret": func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+sb) },
 		"from browser": func(r *http.Request) {
-			r.Header.Set("Authorization", "Bearer "+ts.secret)
+			r.Header.Set("Authorization", "Bearer "+sa)
 			r.Header.Set("Origin", ts.base)
 		},
 	} {
-		if got := post(mod); got != 401 {
+		if got := post(a.Key, mod); got != 401 {
 			t.Errorf("%s: %d", name, got)
 		}
 	}
-	if got := post(func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+ts.secret) }); got != 404 {
+	if got := post("x", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+sa) }); got != 401 {
 		t.Errorf("secret, unknown session: %d", got)
 	}
 }
@@ -569,5 +594,147 @@ func TestMCPApproveArgumentShapes(t *testing.T) {
 	big := `{"tool_name":"Write","input":{"content":"` + strings.Repeat("x", 40<<10) + `"}}`
 	if out, _ := c.call(context.Background(), json.RawMessage(big)); out != `{"behavior":"allow"}` {
 		t.Errorf("large input must not be echoed: %.80s", out)
+	}
+}
+
+// TestShutdownWithBlockedChild: a child that stops reading stdin while a
+// large prompt is being sent must not hold up the desk's exit.
+func TestShutdownWithBlockedChild(t *testing.T) {
+	exe, _ := os.Executable()
+	s, err := New(Options{State: t.TempDir(), Claude: exe, Codex: exe, MCPCommand: []string{exe, "mcp"},
+		Log: io.Discard, ChildEnv: []string{"DESK_FAKE=deaf"}, Toast: func(string, string) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { _ = s.Serve(ctx); close(done) }()
+	ts := &tserver{Server: s, t: t, base: s.baseURL(), client: &http.Client{Timeout: 20 * time.Second}}
+	p := ts.addProject()
+	var si sessionInfo
+	ts.must(201, "POST", "/api/projects/"+p.ID+"/sessions", map[string]string{"tool": "claude"}, &si)
+	ss, _ := s.sess.get(si.Key)
+	go func() { _ = s.sess.send(context.Background(), ss, strings.Repeat("x", maxPrompt)) }()
+	time.Sleep(300 * time.Millisecond) // the write is blocked now
+	start := time.Now()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("desk shutdown hung behind a blocked child")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("shutdown took %v", d)
+	}
+}
+
+// TestSessionLimits: concurrent starts never pass the running limit (the
+// rest get 429 with a clear error), and ended sessions are pruned to the
+// newest maxEnded.
+func TestSessionLimits(t *testing.T) {
+	oldR, oldE := maxRunning, maxEnded
+	maxRunning, maxEnded = 3, 2
+	t.Cleanup(func() { maxRunning, maxEnded = oldR, oldE })
+
+	ts := newServer(t)
+	ts.fake("claude")
+	p := ts.addProject()
+	type res struct {
+		code int
+		body string
+	}
+	results := make(chan res, 10)
+	for range 10 {
+		go func() {
+			b, _ := json.Marshal(map[string]string{"tool": "claude"})
+			req, _ := http.NewRequest("POST", ts.base+"/api/projects/"+p.ID+"/sessions", bytes.NewReader(b))
+			req.AddCookie(ts.cookie())
+			req.Header.Set("Origin", ts.base)
+			req.Header.Set("X-Cairn-Csrf", ts.csrf)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := ts.client.Do(req)
+			if err != nil {
+				results <- res{0, err.Error()}
+				return
+			}
+			rb, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			results <- res{resp.StatusCode, string(rb)}
+		}()
+	}
+	n := map[int]int{}
+	for range 10 {
+		r := <-results
+		c, b := r.code, r.body
+		n[c]++
+		if c == 429 && !strings.Contains(b, "at most 3 conversations") {
+			t.Errorf("429 body = %s", b)
+		}
+	}
+	if n[201] != 3 || n[429] != 7 {
+		t.Fatalf("starts = %v, want 3×201 and 7×429", n)
+	}
+	ts.sess.stopAll()
+
+	ts.fake("exit")
+	for range 5 {
+		var si sessionInfo
+		ts.must(201, "POST", "/api/projects/"+p.ID+"/sessions", map[string]string{"tool": "claude"}, &si)
+		ss, _ := ts.sess.get(si.Key)
+		<-ss.pumped
+	}
+	if got := len(ts.sess.list("")); got != 2 {
+		t.Errorf("sessions kept after 5 ended = %d, want 2", got)
+	}
+}
+
+// TestCSRFTokenIsIndependent: the CSRF value is its own random per-run
+// secret, not something computable from the cookie token.
+func TestCSRFTokenIsIndependent(t *testing.T) {
+	ts := newServer(t)
+	m := hmac.New(sha256.New, []byte(ts.token))
+	m.Write([]byte("csrf"))
+	derived := hex.EncodeToString(m.Sum(nil))
+	if ts.csrf == derived || len(ts.csrf) != 64 || ts.csrf == ts.token {
+		t.Fatalf("csrf %q is derived from the token", ts.csrf)
+	}
+	if other := newServer(t); other.csrf == ts.csrf {
+		t.Fatal("csrf repeats across runs")
+	}
+	req, _ := http.NewRequest("POST", ts.base+"/api/projects", strings.NewReader(`{"path":"/"}`))
+	req.AddCookie(ts.cookie())
+	req.Header.Set("Origin", ts.base)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Cairn-Csrf", derived)
+	resp, err := ts.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("write with HMAC(token) as CSRF = %d, want 403", resp.StatusCode)
+	}
+}
+
+// TestMCPApproveTimesOut: a desk that never answers denies after
+// approveTimeout instead of holding the agent forever.
+func TestMCPApproveTimesOut(t *testing.T) {
+	old := approveTimeout
+	approveTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { approveTimeout = old })
+	block := make(chan struct{})
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-block:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() { close(block); hs.Close() })
+	c := approveClient{url: hs.URL, secret: "s", session: "x", http: http.DefaultClient}
+	start := time.Now()
+	out, err := c.call(context.Background(), json.RawMessage(`{"tool_name":"Bash","input":{}}`))
+	if err != nil || !strings.Contains(out, `"behavior":"deny"`) || !strings.Contains(out, "nobody answered") || time.Since(start) > 5*time.Second {
+		t.Errorf("hung desk: %s %v after %v", out, err, time.Since(start))
 	}
 }

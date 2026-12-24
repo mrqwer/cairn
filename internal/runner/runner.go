@@ -63,6 +63,11 @@ func Start(ctx context.Context, s Spec) (Session, error) {
 // stopGrace is how long Stop waits after closing stdin before killing.
 var stopGrace = 3 * time.Second
 
+// MaxPrompt bounds one prompt; Send refuses larger ones.
+const MaxPrompt = 1 << 20
+
+var errPromptSize = fmt.Errorf("runner: prompt over %d bytes", MaxPrompt)
+
 // maxLine bounds one protocol line (a tool result can be large).
 const maxLine = 64 << 20
 
@@ -74,7 +79,7 @@ type child struct {
 	out   *os.File // read end of stdout
 	errb  *tailBuf
 
-	wmu sync.Mutex // serialises stdin writes
+	wmu sync.Mutex // serialises stdin writes; stop never takes it
 
 	emu    sync.Mutex // guards events close
 	closed bool
@@ -229,6 +234,8 @@ func (c *child) writeJSON(v any) error {
 	select {
 	case <-c.waited:
 		return errors.New("runner: process has exited")
+	case <-c.stopping:
+		return errors.New("runner: session is stopping")
 	default:
 	}
 	_, err = c.stdin.Write(append(b, '\n'))
@@ -249,9 +256,11 @@ func (c *child) isStopping() bool {
 func (c *child) stop() error {
 	c.stopOnce.Do(func() {
 		close(c.stopping)
-		c.wmu.Lock()
-		_ = c.stdin.Close()
-		c.wmu.Unlock()
+		// Never under wmu: a Send blocked in Write (the child stopped
+		// reading) holds it. Closing unblocks that write on unix; on
+		// Windows the kill below breaks the pipe. In a goroutine so a
+		// close that waits for the pending write cannot hold up the kill.
+		go func() { _ = c.stdin.Close() }()
 		select {
 		case <-c.waited:
 		case <-time.After(stopGrace):

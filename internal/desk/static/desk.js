@@ -10,17 +10,38 @@
   let inboxUI = null; // the mounted hub inbox
   let agentPick = null; // the Hub screen's project and tool selects (Start review, Start work)
 
+  // BEGIN text-safety (run by TestDeskJSTextSafety)
+  // Control, bidi and invisible characters (newline and tab excepted): a
+  // prompt-injected agent could make a command read differently from what
+  // runs (Trojan Source).
+  // eslint-disable-next-line no-control-regex
+  const BAD = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g;
+  const str = (s) => String(s === undefined || s === null ? '' : s);
+  // clean drops them (chat text, names).
+  function clean(s) { return str(s).replace(BAD, ''); }
+  // shown spells them out as \uXXXX (commands and tool input: the person
+  // sees exactly what is there).
+  function shown(s) { return str(s).replace(BAD, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')); }
+  // command is the raw command of a tool call (Bash's or codex's), or null.
+  function command(input) {
+    const c = input && input.command;
+    if (typeof c === 'string') return c;
+    if (Array.isArray(c) && c.every((x) => typeof x === 'string')) return c.join(' ');
+    return null;
+  }
+  // END text-safety
+
   function h(tag, attrs, ...kids) {
     const el = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
       if (v === undefined || v === null || v === false) continue;
       if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
       else if (k === 'class') el.className = v;
-      else el.setAttribute(k, v === true ? '' : v);
+      else el.setAttribute(k, v === true ? '' : clean(v));
     }
     for (const k of kids.flat()) {
       if (k === null || k === undefined || k === false) continue;
-      el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+      el.append(k instanceof Node ? k : document.createTextNode(clean(k)));
     }
     return el;
   }
@@ -208,6 +229,12 @@
       if (near) log.scrollTop = log.scrollHeight;
     }
     function json(v) { try { return JSON.stringify(v, null, 2); } catch (_) { return String(v); } }
+    // A tool call's raw command in its own monospace block, then the whole
+    // input; both with hidden characters spelled out.
+    function toolBody(input) {
+      const c = command(input);
+      return [c === null ? null : h('pre', { class: 'cmd' }, shown(c)), h('pre', {}, shown(json(input)))];
+    }
 
     function approvalCard(e) {
       const btns = h('div', { class: 'row' });
@@ -221,7 +248,7 @@
         h('button', { class: 'btn danger sm', onclick: answer(false) }, 'Deny'));
       const card = h('div', { class: 'approval' },
         h('div', { class: 'row' }, h('strong', {}, 'Approve ' + (e.tool || 'tool') + '?'), state),
-        h('pre', {}, json(e.input)), btns);
+        toolBody(e.input), btns);
       card._state = state; card._btns = btns;
       return card;
     }
@@ -230,7 +257,7 @@
       switch (e.kind) {
         case 'user': log.append(h('div', { class: 'msg user' }, e.text)); break;
         case 'text': log.append(h('div', { class: 'msg text' }, e.text)); break;
-        case 'tool': log.append(h('details', { class: 'tool' }, h('summary', {}, '⚙ ' + e.tool), h('pre', {}, json(e.input)))); break;
+        case 'tool': log.append(h('details', { class: 'tool' }, h('summary', {}, '⚙ ' + e.tool), toolBody(e.input))); break;
         case 'approval': {
           const c = approvalCard(e);
           cards.set(e.approval_id, c);
@@ -252,6 +279,7 @@
         }
         case 'error': log.append(h('div', { class: 'msg error' }, e.text)); break;
         case 'turn-end': log.append(h('div', { class: 'msg note' }, '— turn done')); break;
+        case 'dropped': log.append(h('div', { class: 'msg note' }, '… ' + e.text + ' (the log keeps the newest)')); break;
         case 'exit':
           log.append(h('div', { class: 'msg note' }, 'process exited' + (e.text ? ': ' + e.text : '')));
           break;

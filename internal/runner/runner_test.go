@@ -369,3 +369,59 @@ func TestCodexApprovalPolicyPassed(t *testing.T) {
 		t.Errorf("no policy set, but thread/start params = %s", th)
 	}
 }
+
+// TestStopWithBlockedWrite: the child stops reading stdin while a prompt
+// larger than the pipe buffer is being sent. Send blocks in the write; Stop
+// must still close, wait the grace and kill, well under 5 s.
+func TestStopWithBlockedWrite(t *testing.T) {
+	dir := t.TempDir()
+	sess, err := Start(context.Background(), Spec{Tool: "claude", Dir: dir, Binary: os.Args[0],
+		Env: []string{"RUNNER_FAKE=deaf", "RUNNER_FAKE_DIR=" + dir, "HOME=" + dir}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if _, err := os.Stat(filepath.Join(dir, "child.pid")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("fake never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	sent := make(chan error, 1)
+	go func() { sent <- sess.Send(context.Background(), strings.Repeat("x", MaxPrompt)) }()
+	select {
+	case err := <-sent:
+		t.Fatalf("a 1 MiB send to a child that reads nothing returned: %v", err)
+	case <-time.After(300 * time.Millisecond): // blocked in the write
+	}
+	start := time.Now()
+	stopped := make(chan struct{})
+	go func() { _ = sess.Stop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop hung behind a blocked stdin write")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("stop took %v", d)
+	}
+	select {
+	case err := <-sent:
+		if err == nil {
+			t.Error("the cut-off send reported success")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("Send still blocked after Stop")
+	}
+}
+
+func TestSendRefusesHugePrompt(t *testing.T) {
+	for _, tool := range []string{"claude", "codex"} {
+		s, _ := startFake(t, tool, "", nil)
+		if err := s.Send(context.Background(), strings.Repeat("x", MaxPrompt+1)); err == nil {
+			t.Errorf("%s: a prompt over MaxPrompt was sent", tool)
+		}
+	}
+}

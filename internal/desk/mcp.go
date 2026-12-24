@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/mrqwer/cairn/v4/internal/hub/hubcli"
 	"github.com/mrqwer/cairn/v4/internal/hub/hubmcp"
@@ -88,6 +90,10 @@ func (c approveClient) call(ctx context.Context, args json.RawMessage) (string, 
 		return deny("cairn-desk: approve channel must be loopback"), nil
 	}
 	body, _ := json.Marshal(map[string]any{"session": c.session, "tool_name": a.Tool, "input": a.Input})
+	// A person away from the desk, or a hung desk, must not hold the
+	// agent forever: past approveTimeout the call is denied.
+	ctx, cancel := context.WithTimeout(ctx, approveTimeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url+"/internal/approve", bytes.NewReader(body))
 	if err != nil {
 		return deny("cairn-desk: " + err.Error()), nil
@@ -95,6 +101,9 @@ func (c approveClient) call(ctx context.Context, args json.RawMessage) (string, 
 	req.Header.Set("Authorization", "Bearer "+c.secret)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return deny(fmt.Sprintf("cairn-desk: nobody answered within %v; denied", approveTimeout)), nil
+	}
 	if err != nil {
 		return deny("cairn-desk is not reachable: " + err.Error()), nil
 	}
@@ -124,6 +133,10 @@ func (c approveClient) call(ctx context.Context, args json.RawMessage) (string, 
 }
 
 const maxEcho = 32 << 10
+
+// approveTimeout bounds one approval round trip (the person's answer
+// included). A var for tests.
+var approveTimeout = 10 * time.Minute
 
 func isObject(b json.RawMessage) bool {
 	var m map[string]json.RawMessage
