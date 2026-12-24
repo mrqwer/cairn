@@ -66,6 +66,7 @@ server {
         proxy_pass http://127.0.0.1:8740;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;   # join rate limit per member
         proxy_buffering off;          # events are a live stream (SSE)
         proxy_read_timeout 1h;
         client_max_body_size 1m;
@@ -384,8 +385,9 @@ receiver starts theirs ("review handoff #12").
 - **Tokens** are random 256-bit values. The hub stores only their SHA-256. Your copy is in
   `hub/token.json` under cairn's state directory (`~/.local/state/cairn/`), mode 0600.
 - **TLS** is required unless you pass `--insecure-http`.
-- **Join** codes work once, for 24 hours. The hub allows 5 attempts per minute per address (behind a
-  proxy, all members share that limit).
+- **Join** codes work once, for 24 hours. The hub allows 5 attempts per minute per address. With
+  `--behind-proxy` the address is the last entry of `X-Forwarded-For`, so let your proxy set it; without
+  that header all members share one limit.
 - **Limits.** 1 MiB per request, 256 KiB per spec or contract.
 - **On disk.** `--data` holds `members.json`, `handoffs/<id>.json` and `events.jsonl`, mode 0600. They
   are not encrypted. Protect the server and its backups like the specs they contain.

@@ -6,7 +6,7 @@ without a hub works as v4.0 did. Upgrade the same way you installed.
 ## What is new
 
 - **Team hub**: hand specs, bugs and verifications to teammates, with agents helping and people
-  deciding. `cairn hub` and `cairn handoff` (listed in `cairn system --help`). Guide: [hub.md](hub.md).
+  deciding. `cairn hub` and `cairn handoff`. Guide: [hub.md](hub.md).
 - **cairn-desk**: claude and codex in a local web page on Windows, macOS and Linux, without tmux. A
   separate binary. Guide: [desk.md](desk.md).
 - **Agent tools for handoffs** (MCP), added to claude and codex sessions only after you join a hub
