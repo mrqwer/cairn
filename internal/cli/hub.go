@@ -43,6 +43,21 @@ func hubEnv() hubcli.Env {
 		SetURL: func(cmd *cobra.Command, url string) error {
 			return writeSetting(cmd, "hub.url", url, false, nil, false)
 		},
+		ContractDir: func() (string, error) {
+			ws, err := loadWorkspace()
+			if err != nil {
+				return "", err
+			}
+			p, err := projectFor(ws, "")
+			if err != nil {
+				return "", fmt.Errorf("%w (or give the folder: cairn handoff contract ID --save DIR)", err)
+			}
+			cfg, _, err := loadConfig()
+			if err != nil {
+				return "", err
+			}
+			return filepath.Join(p.Root, filepath.FromSlash(cfg.Handoff.ContractDir)), nil
+		},
 		DefaultMode: func() string {
 			cfg, _, err := loadConfig()
 			if err != nil {

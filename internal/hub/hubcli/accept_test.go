@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -49,5 +51,36 @@ func TestAcceptSendsRevision(t *testing.T) {
 	p.must("handoff", "decide", "5", "1", "2")
 	if len(got) != 3 || got[0].Rev != 2 || got[1].Rev != 1 || got[2].Rev != 2 || got[2].Text != "y" {
 		t.Fatalf("posted %+v", got)
+	}
+}
+
+func TestContractSave(t *testing.T) {
+	hubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "12", "title": "Cart: total/../in cents!", "state": "completed",
+			"revs": []map[string]any{{"n": 1, "spec": "a", "contract": "openapi: 3.1.0\n"}}})
+	}))
+	defer hubSrv.Close()
+	p := newPerson(t)
+	p.url = hubSrv.URL
+	if err := SaveToken(p.state, Token{URL: hubSrv.URL, Member: "fay", Person: "p", Agent: "a", Joined: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	proj := t.TempDir()
+	p.env.ContractDir = func() (string, error) { return filepath.Join(proj, "contracts"), nil }
+	want := filepath.Join(proj, "contracts", "12-cart-total-in-cents.yaml")
+	if out := p.must("handoff", "contract", "12", "--save"); !strings.Contains(out, want) {
+		t.Fatalf("save: %q", out)
+	}
+	if b, err := os.ReadFile(want); err != nil || string(b) != "openapi: 3.1.0\n" {
+		t.Fatalf("file: %q %v", b, err)
+	}
+	other := t.TempDir()
+	p.must("handoff", "contract", "#12", "--save", other)
+	if _, err := os.Stat(filepath.Join(other, "12-cart-total-in-cents.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.run("", "handoff", "contract", "12", other); err == nil || !strings.Contains(err.Error(), "--save") {
+		t.Fatalf("dir without --save: %v", err)
 	}
 }

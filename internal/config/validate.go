@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -69,6 +70,10 @@ func (c *Config) Validate() []FieldError {
 	case "", handoff.ModeFactsAuto, handoff.ModeReview, handoff.ModeManual:
 	default:
 		errs = append(errs, FieldError{"hub.mode", fmt.Sprintf("%q must be facts-auto, review or manual", c.Hub.Mode)})
+	}
+	if d := c.Handoff.ContractDir; d == "" || filepath.IsAbs(d) || strings.HasPrefix(d, "/") || strings.HasPrefix(d, `\`) ||
+		!filepath.IsLocal(filepath.FromSlash(d)) {
+		errs = append(errs, FieldError{"handoff.contract_dir", fmt.Sprintf("%q must be a folder inside the project, such as contracts", d)})
 	}
 	if t := c.UI.Web.Theme; t != "" && t != "dark" && t != "auto" {
 		errs = append(errs, FieldError{"ui.web.theme", fmt.Sprintf("%q must be dark or auto", t)})

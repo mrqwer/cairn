@@ -11,14 +11,15 @@ import (
 
 // Config is the fully merged configuration.
 type Config struct {
-	Profile string `toml:"profile"`
-	Tmux    Tmux   `toml:"tmux"`
-	Tasks   Tasks  `toml:"tasks"`
-	Agents  Agents `toml:"agents"`
-	UI      UI     `toml:"ui"`
-	Sync    Sync   `toml:"sync"`
-	Notify  Push   `toml:"notify"`
-	Hub     Hub    `toml:"hub"`
+	Profile string  `toml:"profile"`
+	Tmux    Tmux    `toml:"tmux"`
+	Tasks   Tasks   `toml:"tasks"`
+	Agents  Agents  `toml:"agents"`
+	UI      UI      `toml:"ui"`
+	Sync    Sync    `toml:"sync"`
+	Notify  Push    `toml:"notify"`
+	Hub     Hub     `toml:"hub"`
+	Handoff Handoff `toml:"handoff"`
 	// Removed lists the keys of modules removed in v4 that a config file
 	// still sets: they are ignored, and cairn doctor names them.
 	Removed []string `toml:"-"`
@@ -58,6 +59,13 @@ type Hub struct {
 	Quiet string `toml:"quiet"`
 	// Mode is the mode of a new handoff when none is given: facts-auto, review or manual.
 	Mode string `toml:"mode"`
+}
+
+// Handoff configures handoffs in a project.
+type Handoff struct {
+	// ContractDir is where `cairn handoff contract ID --save` writes a contract, relative to
+	// the project's root.
+	ContractDir string `toml:"contract_dir"`
 }
 
 // UI configures the terminal UI and the web dashboard.

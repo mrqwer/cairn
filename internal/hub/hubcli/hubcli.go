@@ -35,6 +35,9 @@ type Env struct {
 	// DefaultMode returns the hub.mode setting, the mode of a new handoff when none is given;
 	// nil or "" leaves it to the hub (facts-auto).
 	DefaultMode func() string
+	// ContractDir is where `handoff contract ID --save` writes when no folder is given: the
+	// current project's contract folder; nil = "contracts" in the working directory.
+	ContractDir func() (string, error)
 }
 
 // Mode is the mode for a new handoff: m when set, else the program's default.
