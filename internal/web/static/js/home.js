@@ -204,7 +204,7 @@ export function renderBar() {
   if (MBAR.dataset.sig === v + n + pid + HUB.unread) return;
   MBAR.dataset.sig = v + n + pid + HUB.unread;
   const it = (hash, ic, label, on, badge) => h('a', { class: 'mi' + (on ? ' on' : ''), href: hash, 'aria-current': on ? 'page' : null }, icon(ic), h('span', {}, label), badge ? count(badge, 'warn') : null);
-  replace(MBAR, it('#/', 'home', 'Home', v === '', n), it('#/conversations/all', 'chat', 'Conversations', v === 'conversations' || v === 'c'),
+  replace(MBAR, it('#/', 'home', 'Home', v === '', n), it('#/conversations/all', 'chat', 'Chats', v === 'conversations' || v === 'c'),
     it('#/changes' + (pid ? '/' + encodeURIComponent(pid) : ''), 'branch', 'Changes', v === 'changes'), it('#/hub', 'send', 'Hub', v === 'hub', HUB.unread),
     h('button', { class: 'mi', type: 'button', onclick: palette }, icon('cmd'), h('span', {}, 'More')));
 }
