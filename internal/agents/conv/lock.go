@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"golang.org/x/sys/unix"
+	"github.com/mrqwer/cairn/v4/internal/fsx"
 )
 
 // ErrLocked means the conversation is already resumed elsewhere. Holder is the
@@ -51,7 +51,7 @@ func (s Store) AcquireLock(tool, nativeID string) (release func(), err error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	if err := fsx.Flock(f, fsx.LockEx|fsx.LockNB); err != nil {
 		holder := ""
 		if b, rerr := os.ReadFile(p); rerr == nil {
 			if f := strings.Fields(string(b)); len(f) > 0 {
@@ -59,13 +59,13 @@ func (s Store) AcquireLock(tool, nativeID string) (release func(), err error) {
 			}
 		}
 		_ = f.Close()
-		if errors.Is(err, unix.EWOULDBLOCK) {
+		if errors.Is(err, fsx.ErrWouldBlock) {
 			return nil, ErrLocked{Holder: holder}
 		}
 		return nil, err
 	}
 	if err := writePid(f); err != nil {
-		_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+		_ = fsx.Flock(f, fsx.LockUn)
 		_ = f.Close()
 		return nil, fmt.Errorf("record lock holder: %w", err)
 	}
@@ -75,13 +75,14 @@ func (s Store) AcquireLock(tool, nativeID string) (release func(), err error) {
 			// Clear the holder while still locked: an empty file is a
 			// lock nobody holds (see LockLive).
 			_ = f.Truncate(0)
-			_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+			_ = fsx.Flock(f, fsx.LockUn)
 			_ = f.Close()
 		})
 	}, nil
 }
 
-// writePid replaces the lock file content with "<pid> <boot id>". A
+// writePid replaces the lock file content with "<pid> <stamp>" (boot id;
+// process creation time on Windows, see holderStamp). A
 // contender that reads between flock and this write sees an empty or old
 // holder; the ErrLocked message copes with an empty one.
 func writePid(f *os.File) error {
@@ -89,7 +90,7 @@ func writePid(f *os.File) error {
 		return err
 	}
 	content := strconv.Itoa(os.Getpid())
-	if id := bootID(); id != "" {
+	if id := holderStamp(); id != "" {
 		content += " " + id
 	}
 	_, err := f.WriteAt([]byte(content), 0)
@@ -101,7 +102,8 @@ func (s Store) lockPath(tool, key string) string {
 }
 
 // LockLive reports, without taking it, whether the lock looks held: its
-// file names a running process and the current boot (a released lock is
+// file names a running process and the current boot, on Windows the
+// process creation time (a released lock is
 // emptied; a pid from an earlier boot may be reused by now). It reads only
 // the lock file, so it never makes a contender see the lock busy. Best
 // effort: a holder killed after writing whose pid was reused within the
@@ -112,15 +114,14 @@ func (s Store) LockLive(tool, key string) bool {
 		return false
 	}
 	f := strings.Fields(string(b))
-	if len(f) != 2 || f[1] != bootID() {
+	if len(f) != 2 {
 		return false
 	}
 	pid, err := strconv.Atoi(f[0])
 	if err != nil || pid <= 0 {
 		return false
 	}
-	err = unix.Kill(pid, 0)
-	return err == nil || errors.Is(err, unix.EPERM)
+	return holderLive(pid, f[1])
 }
 
 // bootID identifies the running boot ("" when unknown): the kernel's

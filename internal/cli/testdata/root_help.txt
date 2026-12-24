@@ -16,6 +16,8 @@ Nouns:
   agent       AI agent conversations: list, start, open, name, move, archive
   account     Accounts per AI tool: add, list, log in, set the default, remove
   todo        Project board: tasks (add, ls, start, done…); notes: cairn note
+  hub         Team hub for handoffs: serve, invite, join, members, status
+  handoff     Specs, bugs and verifies to teammates: send, ls, show, reply, accept
 
 Flags:
   -h, --help            help for cairn

@@ -5,9 +5,13 @@ import (
 	"net"
 	"net/url"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/mrqwer/cairn/v4/internal/handoff"
+	"github.com/mrqwer/cairn/v4/internal/hub/notifypolicy"
 )
 
 // FieldError describes one invalid configuration value.
@@ -50,6 +54,26 @@ func (c *Config) Validate() []FieldError {
 			// The topic is a secret: plain http only to this machine.
 			errs = append(errs, FieldError{"notify.url", "must be https:// (plain http:// only to localhost)"})
 		}
+	}
+	if u := c.Hub.URL; u != "" {
+		if pu, err := url.Parse(u); err != nil || (pu.Scheme != "https" && pu.Scheme != "http") || pu.Host == "" || pu.RawQuery != "" || pu.User != nil {
+			errs = append(errs, FieldError{"hub.url", fmt.Sprintf("%q must be an http(s) URL such as https://hub.example.com:8740", u)})
+		}
+	}
+	if _, err := notifypolicy.Parse(c.Hub.Digest, ""); err != nil {
+		errs = append(errs, FieldError{"hub.digest", err.Error() + ", e.g. 09:00,14:00"})
+	}
+	if _, err := notifypolicy.Parse("", c.Hub.Quiet); err != nil {
+		errs = append(errs, FieldError{"hub.quiet", err.Error() + ", e.g. 19:00-09:00"})
+	}
+	switch handoff.Mode(c.Hub.Mode) {
+	case "", handoff.ModeFactsAuto, handoff.ModeReview, handoff.ModeManual:
+	default:
+		errs = append(errs, FieldError{"hub.mode", fmt.Sprintf("%q must be facts-auto, review or manual", c.Hub.Mode)})
+	}
+	if d := c.Handoff.ContractDir; d == "" || filepath.IsAbs(d) || strings.HasPrefix(d, "/") || strings.HasPrefix(d, `\`) ||
+		!filepath.IsLocal(filepath.FromSlash(d)) {
+		errs = append(errs, FieldError{"handoff.contract_dir", fmt.Sprintf("%q must be a folder inside the project, such as contracts", d)})
 	}
 	if t := c.UI.Web.Theme; t != "" && t != "dark" && t != "auto" {
 		errs = append(errs, FieldError{"ui.web.theme", fmt.Sprintf("%q must be dark or auto", t)})

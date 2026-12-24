@@ -1,0 +1,12 @@
+[
+  {
+    "name": "bob",
+    "role": "backend",
+    "joined": "<VOLATILE>"
+  },
+  {
+    "name": "quinn",
+    "role": "qa",
+    "joined": "<VOLATILE>"
+  }
+]

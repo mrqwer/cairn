@@ -26,6 +26,20 @@ url = ""
 # One notification when a conversation's context use crosses 90 %.
 context = false
 
+[hub]
+# The team hub joined with cairn hub join; empty: none.
+url = ""
+# When non-urgent hub updates are shown together ("HH:MM", comma separated; empty: never).
+digest = "09:00,14:00"
+# Quiet hours: even urgent hub notifications wait until they end (empty: none).
+quiet = "19:00-09:00"
+# Mode of a new handoff: facts-auto (agents settle fact points), review or manual.
+mode = "facts-auto"
+
+[handoff]
+# Where cairn handoff contract ID --save writes a contract, relative to the project's root.
+contract_dir = "contracts"
+
 [ui.web]
 port = 0
 theme = "dark"

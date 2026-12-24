@@ -42,6 +42,41 @@
     "changed": false
   },
   {
+    "key": "handoff.contract_dir",
+    "value": "contracts",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "hub.digest",
+    "value": "09:00,14:00",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "hub.mode",
+    "value": "facts-auto",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "hub.quiet",
+    "value": "19:00-09:00",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
+    "key": "hub.url",
+    "value": "",
+    "layer": "defaults",
+    "file": "embedded",
+    "changed": false
+  },
+  {
     "key": "notify.context",
     "value": "false",
     "layer": "defaults",

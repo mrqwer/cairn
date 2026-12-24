@@ -17,6 +17,11 @@ limits = "claude-oauth@1"
 # this, after the profile flags.
 add_dir = ["--add-dir", "{dir}"]
 
+# Once a hub is joined (cairn hub join), cairn's MCP server (cairn mcp: the
+# handoff tools) is passed per process in a cairn-owned config file, next to
+# the user's own servers; ~/.claude.json is never edited.
+mcp_args = ["--mcp-config", "{mcp_config}"]
+
 [capabilities]
 name_at_start = true
 preassign_id = true

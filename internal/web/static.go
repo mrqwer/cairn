@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/mrqwer/cairn/v4/internal/hub/inbox"
 )
 
 // staticFS is the dashboard's design system: cairn.css, cairn.js and the
@@ -54,6 +56,19 @@ func init() {
 		}
 		b, err := fs.ReadFile(staticFS, p)
 		files[strings.TrimPrefix(p, "static/")] = b
+		return err
+	})
+	if err != nil {
+		panic(err)
+	}
+	// The hub inbox's UI (shared with cairn-desk), served as hub/inbox.js
+	// and hub/inbox.css: a classic script, not one of the app's modules.
+	err = fs.WalkDir(inbox.Static(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(inbox.Static(), p)
+		files["hub/"+p] = b
 		return err
 	})
 	if err != nil {
@@ -148,8 +163,12 @@ func linkModule(name string, b []byte) ([]byte, error) {
 // that is not embedded.
 func StaticPath(name string) string { return staticPaths[name] }
 
-// staticJSPattern is the route of the app's modules.
-const staticJSPattern = "GET /static/js/{name}"
+// staticJSPattern is the route of the app's modules; staticHubPattern of
+// the hub inbox's files.
+const (
+	staticJSPattern  = "GET /static/js/{name}"
+	staticHubPattern = "GET /static/hub/{name}"
+)
 
 // staticCache is Cache-Control of a content-hashed file: its name changes
 // with its bytes, so it never needs to be asked for again.
@@ -159,8 +178,11 @@ const staticCache = "public, max-age=31536000, immutable"
 // The app's modules are under /static/js/.
 func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if r.Pattern == staticJSPattern {
+	switch r.Pattern {
+	case staticJSPattern:
 		name = "js/" + name
+	case staticHubPattern:
+		name = "hub/" + name
 	}
 	f, ok := staticByHash[name]
 	if !ok {

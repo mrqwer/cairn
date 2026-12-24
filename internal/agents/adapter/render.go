@@ -64,11 +64,17 @@ const (
 	ctxCommand ctxKind = iota // commands.*: every placeholder except {value}
 	ctxFlag                   // profile_flags.*: only {value}
 	ctxDir                    // add_dir: only {dir}
+	ctxMCP                    // mcp_args: only {mcp_config} and {cairn}
 )
 
 // checkPlaceholder is the single rule for one placeholder name in one element.
 func checkPlaceholder(name, elem string, k ctxKind) error {
 	switch k {
+	case ctxMCP:
+		if name == "mcp_config" || name == "cairn" {
+			return nil
+		}
+		return fmt.Errorf("{%s} is not valid in mcp_args (only {mcp_config} and {cairn}), got %q", name, elem)
 	case ctxDir:
 		if name == "dir" {
 			return nil
@@ -190,6 +196,22 @@ func (a Adapter) DirArgs(dirs []string) []string {
 	return out
 }
 
+// MCPArgsFor renders mcp_args with the MCP config file and the cairn
+// executable; nil without mcp_args. A value that could not pass through
+// the tool's config syntax intact (a quote, a backslash or a control
+// character) is refused.
+func (a Adapter) MCPArgsFor(mcpConfig, cairn string) ([]string, error) {
+	if len(a.MCPArgs) == 0 {
+		return nil, nil
+	}
+	for _, v := range []string{mcpConfig, cairn} {
+		if strings.ContainsAny(v, "\"\\") || strings.IndexFunc(v, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+			return nil, fmt.Errorf("adapter %s: mcp_args: unusable path %q", a.Name, v)
+		}
+	}
+	return expand(a.MCPArgs, map[string]string{"mcp_config": mcpConfig, "cairn": cairn}, nil, ctxMCP)
+}
+
 // Validate checks the adapter against the schema rules.
 func (a Adapter) Validate() []FieldError {
 	var errs []FieldError
@@ -285,6 +307,11 @@ func (a Adapter) Validate() []FieldError {
 		}
 		if !hasDir {
 			add("add_dir", "must contain {dir}")
+		}
+	}
+	for _, e := range a.MCPArgs {
+		if err := checkElement(e, ctxMCP); err != nil {
+			add("mcp_args", err.Error())
 		}
 	}
 	errs = append(errs, a.validateProfile()...)

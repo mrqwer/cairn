@@ -1,0 +1,83 @@
+{
+  "id": "1",
+  "title": "Cart total off by one cent",
+  "kind": "bug",
+  "ref": "SHOP-42",
+  "from": "quinn",
+  "to": "backend",
+  "receiver": "bob",
+  "mode": "facts-auto",
+  "state": "working",
+  "revs": [
+    {
+      "n": 1,
+      "spec": "# Context\nCart\n# What is needed\nRound half-up\n",
+      "by": {
+        "member": "quinn"
+      },
+      "at": "<VOLATILE>"
+    }
+  ],
+  "points": [
+    {
+      "id": 1,
+      "kind": "question",
+      "class": "fact",
+      "text": "Total in cents?",
+      "evidence": [
+        {
+          "ref": "cart/total.go:42"
+        }
+      ],
+      "status": "open",
+      "by": {
+        "member": "bob",
+        "agent": true
+      },
+      "rev": 1
+    }
+  ],
+  "msgs": [
+    {
+      "seq": 1,
+      "at": "<VOLATILE>",
+      "by": {
+        "member": "bob"
+      },
+      "op": "claim",
+      "rev": 1
+    },
+    {
+      "seq": 2,
+      "at": "<VOLATILE>",
+      "by": {
+        "member": "bob",
+        "agent": true
+      },
+      "op": "open",
+      "point": 1,
+      "text": "Total in cents?",
+      "evidence": [
+        {
+          "ref": "cart/total.go:42"
+        }
+      ],
+      "class": "fact",
+      "p_kind": "question",
+      "rev": 1
+    }
+  ],
+  "agent_turns": 1,
+  "stale_turns": 0,
+  "max_agent_turns": 20,
+  "created": "<VOLATILE>",
+  "updated": "<VOLATILE>",
+  "state_since": "<VOLATILE>",
+  "waiting_on": "quinn",
+  "waiting_for_seconds": "<VOLATILE>",
+  "warnings": [
+    "missing section \"Contract\"",
+    "missing section \"Acceptance criteria\"",
+    "missing section \"Out of scope\""
+  ]
+}

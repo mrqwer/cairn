@@ -83,6 +83,31 @@ loopback only: a phone reaches it through your tailnet (`tailscale serve`, never
 Heavier setups with declared projects: [profiles/](profiles/README.md). A power user's
 whole setup, every layer used once: see [profiles/examples/power-user](profiles/examples/power-user/cairn.toml).
 
+## Team hub
+
+Hand a spec, a bug or a "please verify" to a teammate through a small server you run yourself (no
+database, no Tailscale needed). Your agent reviews it against your code; people decide and accept. It
+stores text only and cannot run anything on anyone's machine.
+
+```
+cairn hub serve --data /srv/cairn-hub --behind-proxy
+cairn handoff send --to backend --kind bug --ref SHOP-42 --title "Cart total off by one cent" --spec bug.md
+```
+
+[docs/guide/hub.md](docs/guide/hub.md)
+
+## cairn-desk
+
+claude and codex in a local web page on Windows, macOS and Linux, without tmux: projects, chat,
+approval cards, a board and the hub inbox.
+
+```
+go install github.com/mrqwer/cairn/v4/cmd/cairn-desk@latest
+cairn-desk
+```
+
+[docs/guide/desk.md](docs/guide/desk.md). Upgrading to 4.1: [docs/guide/upgrade-v4.1.md](docs/guide/upgrade-v4.1.md).
+
 ## Security
 
 - Phone over Tailscale: `cairn web phone` publishes the web on your tailnet and prints a pairing code ([phone guide](docs/guide/phone.md)).

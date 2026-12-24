@@ -5,6 +5,7 @@ import { lastHash, navOf } from './nav.js';
 import { RAIL, S, store, avatar, convOf, count, fades, h, icon, ids, render, replace, tip } from './core.js';
 import { renderMain, setCur } from './table.js';
 import { act, targets } from './commands.js';
+import { HUB } from './hub.js';
 
 export function parseRoute(hash = location.hash) {
   const [path, query] = (hash.slice(1) || '/').split('?');
@@ -25,7 +26,7 @@ export function railItem(hash, ic, name, right, on) {
 }
 export function railSig() {
   return JSON.stringify([viewKey(), S.data && S.data.projects.map((p) => [p.id, p.state.tone, p.convs.length]), S.data && S.data.convs.length,
-    S.accounts && S.accounts.accounts.map((a) => a.name + a.logged_in), S.data && S.data.modules]);
+    S.accounts && S.accounts.accounts.map((a) => a.name + a.logged_in), S.data && S.data.modules, HUB.unread]);
 }
 export let lastRail = '';
 export function renderRail() {

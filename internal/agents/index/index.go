@@ -11,13 +11,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/mrqwer/cairn/v4/internal/agents"
 	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
@@ -142,7 +142,7 @@ func (ix Index) maxFile() int64 {
 // ensureDir creates Dir 0700 (tightening an existing one) and refuses a
 // Dir that is a symlink or not a directory.
 func (ix Index) ensureDir() error {
-	if !strings.HasPrefix(ix.Dir, "/") {
+	if !filepath.IsAbs(ix.Dir) {
 		return fmt.Errorf("index dir %q is not absolute", ix.Dir)
 	}
 	if err := ix.Root.MkdirAll(ix.Dir, 0o700); err != nil {
@@ -164,7 +164,7 @@ func (ix Index) withLock(ctx context.Context, fn func() error) error {
 	if err := ix.ensureDir(); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(ix.Root.Path(ix.file(lockFile)), os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW, 0o600)
+	f, err := fsx.OpenNoFollow(ix.Root.Path(ix.file(lockFile)), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return err
 	}
@@ -176,11 +176,11 @@ func (ix Index) withLock(ctx context.Context, fn func() error) error {
 	deadline := time.Now().Add(wait)
 	told := false
 	for {
-		err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		err = fsx.Flock(f, fsx.LockEx|fsx.LockNB)
 		if err == nil {
 			break
 		}
-		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EINTR) {
+		if !errors.Is(err, fsx.ErrWouldBlock) {
 			return err
 		}
 		if !told && ix.OnBusy != nil {
@@ -196,7 +196,7 @@ func (ix Index) withLock(ctx context.Context, fn func() error) error {
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	defer func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN) }()
+	defer func() { _ = fsx.Flock(f, fsx.LockUn) }()
 	return fn()
 }
 
@@ -351,11 +351,11 @@ func (ix Index) indexOne(c conv.Conversation, path string, p Parser, fields []st
 		_ = ix.removeText(c.ID)
 		return e, false, &Skip{Path: path, Reason: reason}, nil
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	f, err := fsx.OpenNoFollow(path, os.O_RDONLY|fsx.ONonblock, 0)
 	if err != nil {
 		e = Entry{Path: path, Parser: p.Name()}
 		setMeta(&e, c)
-		if errors.Is(err, unix.ELOOP) {
+		if errors.Is(err, syscall.ELOOP) {
 			return fail(e, "not a regular file (symlink)")
 		}
 		return fail(e, err.Error())
@@ -677,7 +677,7 @@ func (ix Index) Search(q string, f conv.Filter, limit int) ([]Hit, error) {
 // most MaxText bytes.
 func (ix Index) readText(id string) ([]byte, error) {
 	p := ix.Root.Path(ix.file(id + textExt))
-	f, err := os.OpenFile(p, os.O_RDONLY|unix.O_NOFOLLOW, 0)
+	f, err := fsx.OpenNoFollow(p, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}

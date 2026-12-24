@@ -17,7 +17,6 @@ import (
 
 	"github.com/mrqwer/cairn/v4/internal/events"
 	"github.com/mrqwer/cairn/v4/internal/fsx"
-	"golang.org/x/sys/unix"
 )
 
 const (
@@ -78,10 +77,10 @@ func (s Store) flock(name string, wait time.Duration) (func(), error) {
 	deadline := time.Now().Add(wait)
 	for {
 		if wait < 0 {
-			err = unix.Flock(int(f.Fd()), unix.LOCK_EX)
+			err = fsx.Flock(f, fsx.LockEx)
 		} else {
-			err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-			if errors.Is(err, unix.EWOULDBLOCK) {
+			err = fsx.Flock(f, fsx.LockEx|fsx.LockNB)
+			if errors.Is(err, fsx.ErrWouldBlock) {
 				if time.Now().After(deadline) {
 					_ = f.Close()
 					return nil, ErrBusy
@@ -90,16 +89,14 @@ func (s Store) flock(name string, wait time.Duration) (func(), error) {
 				continue
 			}
 		}
-		if !errors.Is(err, unix.EINTR) {
-			break
-		}
+		break
 	}
 	if err != nil {
 		_ = f.Close()
 		return nil, err
 	}
 	var once sync.Once
-	return func() { once.Do(func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }) }, nil
+	return func() { once.Do(func() { _ = fsx.Flock(f, fsx.LockUn); _ = f.Close() }) }, nil
 }
 
 // load is the visible view: the last record per id with its curated
@@ -231,7 +228,7 @@ func (s Store) appendLocked(c Conversation) error {
 		return err
 	}
 	if created {
-		if err := syncDir(filepath.Dir(p)); err != nil {
+		if err := fsx.SyncDir(filepath.Dir(p)); err != nil {
 			return err
 		}
 	}
@@ -257,15 +254,6 @@ func (s Store) compactIfGrown(size int64) {
 		return
 	}
 	_ = s.compactLocked()
-}
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = d.Close() }()
-	return d.Sync()
 }
 
 // Put appends c as the newest record for its id.

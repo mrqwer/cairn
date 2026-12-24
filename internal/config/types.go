@@ -11,13 +11,15 @@ import (
 
 // Config is the fully merged configuration.
 type Config struct {
-	Profile string `toml:"profile"`
-	Tmux    Tmux   `toml:"tmux"`
-	Tasks   Tasks  `toml:"tasks"`
-	Agents  Agents `toml:"agents"`
-	UI      UI     `toml:"ui"`
-	Sync    Sync   `toml:"sync"`
-	Notify  Push   `toml:"notify"`
+	Profile string  `toml:"profile"`
+	Tmux    Tmux    `toml:"tmux"`
+	Tasks   Tasks   `toml:"tasks"`
+	Agents  Agents  `toml:"agents"`
+	UI      UI      `toml:"ui"`
+	Sync    Sync    `toml:"sync"`
+	Notify  Push    `toml:"notify"`
+	Hub     Hub     `toml:"hub"`
+	Handoff Handoff `toml:"handoff"`
 	// Removed lists the keys of modules removed in v4 that a config file
 	// still sets: they are ignored, and cairn doctor names them.
 	Removed []string `toml:"-"`
@@ -43,6 +45,27 @@ type Sync struct {
 	// AdoptTmuxRenames writes a hand rename of a managed session or window
 	// into the project config at once; off, it shows as drift.
 	AdoptTmuxRenames bool `toml:"adopt_tmux_renames"`
+}
+
+// Hub is the team hub this home joined (cairn hub join sets it).
+type Hub struct {
+	// URL is the hub's https URL; empty: no hub (cairn behaves as without one).
+	URL string `toml:"url"`
+	// Digest is when the hub's non-urgent updates are shown at once: "HH:MM" times, comma
+	// separated; empty: never (only the inbox badge).
+	Digest string `toml:"digest"`
+	// Quiet is "HH:MM-HH:MM" (may wrap midnight) when even urgent hub notifications wait;
+	// empty: none.
+	Quiet string `toml:"quiet"`
+	// Mode is the mode of a new handoff when none is given: facts-auto, review or manual.
+	Mode string `toml:"mode"`
+}
+
+// Handoff configures handoffs in a project.
+type Handoff struct {
+	// ContractDir is where `cairn handoff contract ID --save` writes a contract, relative to
+	// the project's root.
+	ContractDir string `toml:"contract_dir"`
 }
 
 // UI configures the terminal UI and the web dashboard.

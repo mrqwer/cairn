@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -40,7 +41,17 @@ func all(t *testing.T, st conv.Store) []conv.Conversation {
 	return cs
 }
 
+// unixPaths skips a test whose fixtures hold Unix absolute paths (a
+// transcript's cwd), which are not absolute on Windows.
+func unixPaths(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses Unix absolute paths")
+	}
+}
+
 func TestImportCreatesUnnamedRecords(t *testing.T) {
+	unixPaths(t)
 	e, st, opt := importEnv(t)
 	p1 := e.writeClaude(t, uuid(1), "/home/u/projects/demo/sub", t0, "first prompt", "reply")
 	e.writeClaude(t, uuid(2), "/elsewhere", t0.Add(time.Hour), "other prompt")
@@ -193,11 +204,17 @@ func TestImportDoesNotWriteConfig(t *testing.T) {
 	}
 	snap := func() map[string]string {
 		m := map[string]string{}
-		_ = filepath.WalkDir(cfg, func(p string, d fs.DirEntry, err error) error {
+		_ = filepath.WalkDir(cfg, func(p string, _ fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-			fi, _ := d.Info()
+			// Lstat, not d.Info: on Windows d.Info comes from the parent's
+			// directory index, where NTFS updates a directory's time lazily
+			// (projects/ looked changed after its demo.toml was written).
+			fi, err := os.Lstat(p)
+			if err != nil {
+				return err
+			}
 			b, _ := os.ReadFile(p)
 			m[p] = fi.ModTime().String() + string(b)
 			return nil
@@ -239,6 +256,7 @@ func TestImportedRecordResumes(t *testing.T) {
 // Review I4: a conversation that opens with a pasted screenshot over the
 // import head is still imported.
 func TestImportLongFirstLine(t *testing.T) {
+	unixPaths(t)
 	e, st, opt := importEnv(t)
 	p := filepath.Join(e.home, ".claude/projects/-w", uuid(1)+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -307,6 +325,7 @@ func TestImportProgressBatchesNewestFirst(t *testing.T) {
 // launch's discovery can bind the id; once it did, the next import counts
 // the transcript as recorded.
 func TestImportLeavesPendingLaunch(t *testing.T) {
+	unixPaths(t)
 	e, st, opt := importEnv(t)
 	ad := []adapter.Adapter{claudeAdapter()}
 	launch := conv.Conversation{ID: conv.NewID(time.Now(), nil), Tool: "claude", Cwd: "/w/app", State: conv.StateStarting, CreatedAt: time.Now()}

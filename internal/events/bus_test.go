@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -41,7 +42,7 @@ func TestBumpSeqAndRing(t *testing.T) {
 		t.Fatalf("since base+1 = %+v %v", cs, complete)
 	}
 	st, err := os.Stat(BusDir(rt))
-	if err != nil || st.Mode().Perm() != 0o700 {
+	if err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0o700 {
 		t.Fatalf("bus dir %v %v", st, err)
 	}
 }

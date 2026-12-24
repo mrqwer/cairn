@@ -147,6 +147,7 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 		return fmt.Errorf("cairn web cannot find its own binary: %w", err)
 	}
 	trigger := make(chan bool, 1)
+	ib := hubInbox(ctx, dirs, errOut)
 	s, err := web.New(o, web.Deps{Source: view.NewSource(e), Dirs: dirs, Now: time.Now, Watcher: view.NewWatcher(e, time.Now),
 		Runner: run.NewRunner(bin, "web", "web", e.Socket, os.Environ()), Stderr: errOut, Tools: uiTools(e),
 		Import: func(ctx context.Context, progress func(view.ImportProgress)) error {
@@ -158,7 +159,8 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 			case trigger <- force:
 			default:
 			}
-		}})
+		},
+		Hub: ib})
 	if err != nil {
 		return err
 	}
@@ -197,6 +199,8 @@ func runWeb(cmd *cobra.Command, o web.Options, noOpen, urlOut bool) error {
 	lctx, stop := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { usageLoop(lctx, trigger) })
+	// The hub follower (it waits while no hub is joined): toasts and the unread count.
+	wg.Go(func() { _ = ib.Run(lctx) })
 	defer func() {
 		stop()
 		wg.Wait()

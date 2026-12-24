@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -49,11 +50,19 @@ func TestRemoveMissingIsNotError(t *testing.T) {
 
 func TestPathStaysInsideRoot(t *testing.T) {
 	r := fsx.Root{Dir: "/tmp/r"}
-	if got := r.Path("/../../etc/x"); got != "/tmp/r/etc/x" {
+	if got := r.Path("/../../etc/x"); got != filepath.FromSlash("/tmp/r/etc/x") {
 		t.Fatalf("got %s", got)
 	}
-	if got := (fsx.Root{Dir: "/"}).Path("/etc/x"); got != "/etc/x" {
+	if got := (fsx.Root{Dir: "/"}).Path("/etc/x"); got != filepath.FromSlash("/etc/x") {
 		t.Fatalf("got %s", got)
+	}
+	dir := t.TempDir()
+	for _, p := range []string{"/../../etc/x", `\..\..\x`, `\/..\/..\x`, "//host/share/../x", `\\host\share\..\x`,
+		`\\?\C:\..\x`, `C:..\x`, `C:\..\..\x`, "/..", ".."} {
+		got := (fsx.Root{Dir: dir}).Path(p)
+		if got != dir && !strings.HasPrefix(got, dir+string(filepath.Separator)) {
+			t.Errorf("Path(%q) = %q, outside %q", p, got, dir)
+		}
 	}
 }
 
@@ -78,7 +87,7 @@ func TestCreateExclusive(t *testing.T) {
 	if got, _ := r.ReadFile("/a/b/x.toml"); string(got) != "one" {
 		t.Fatalf("content %q", got)
 	}
-	if fi, _ := r.Stat("/a/b/x.toml"); fi.Mode().Perm() != 0o640 {
+	if fi, _ := r.Stat("/a/b/x.toml"); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o640 {
 		t.Fatalf("mode %v", fi.Mode())
 	}
 	err := r.CreateExclusive("/a/b/x.toml", []byte("two"), 0o644)

@@ -16,6 +16,12 @@ type Adapter struct {
 	// is the directory); repeated per project dir and spliced into
 	// {profile_args...}. Empty: the tool is given no extra directories.
 	AddDir []string `toml:"add_dir"`
+	// MCPArgs passes cairn's MCP server (cairn mcp: the hub handoff tools)
+	// to the tool for this process only, spliced like add_dir; only when a
+	// hub is joined. {mcp_config} is a cairn-owned MCP config file
+	// ({"mcpServers":{"cairn":{"command":<cairn>,"args":["mcp"]}}}) and
+	// {cairn} the cairn executable. The tool's own config is never edited.
+	MCPArgs []string `toml:"mcp_args"`
 	// ProfileValues lists, per generic profile key, the values the tool
 	// takes; a profile with another value is refused before anything is
 	// created (a profile may give per-tool values in [profiles.<n>.<tool>]).

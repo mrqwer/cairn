@@ -7,8 +7,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-
-	"golang.org/x/sys/unix"
 )
 
 // Style describes how to draw on the current output.
@@ -30,8 +28,8 @@ func Detect(f *os.File, getenv func(string) string) (Style, bool) {
 		return Style{}, false
 	}
 	s := Style{Color: getenv("NO_COLOR") == "" && getenv("TERM") != "dumb", Width: defaultWidth}
-	if ws, err := unix.IoctlGetWinsize(int(f.Fd()), unix.TIOCGWINSZ); err == nil && ws.Col > 0 {
-		s.Width = min(int(ws.Col), maxWidth)
+	if c := termCols(f); c > 0 {
+		s.Width = min(c, maxWidth)
 	}
 	return s, true
 }

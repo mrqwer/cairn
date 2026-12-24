@@ -59,6 +59,11 @@ func release(t *testing.T) string {
 		h := sha256.Sum256(b)
 		fmt.Fprintf(&sums, "%s  %s\n", hex.EncodeToString(h[:]), name)
 	}
+	// cairn-desk's archives share checksums.txt; the cairn scripts must pick their own lines.
+	for _, n := range []string{"cairn-desk_linux_amd64.tar.gz", "cairn-desk_darwin_arm64.tar.gz", "cairn-desk_windows_amd64.zip"} {
+		h := sha256.Sum256([]byte(n))
+		fmt.Fprintf(&sums, "%s  %s\n", hex.EncodeToString(h[:]), n)
+	}
 	write(t, filepath.Join(dir, "checksums.txt"), sums.String(), 0o644)
 	return dir
 }

@@ -41,6 +41,8 @@ var appShell = template.Must(template.New("app").Parse(`<!DOCTYPE html>
 <title>cairn</title>
 <link rel="icon" href="{{.Icon}}">
 <link rel="stylesheet" href="{{.CSS}}">
+<link rel="stylesheet" href="{{.HubCSS}}">
+<script defer src="{{.HubJS}}"></script>
 <script type="module" src="{{.JS}}"></script>
 </head><body><div id="app" class="app"><div class="boot"><span>cairn</span>
 <p class="bootfail">cairn did not load. <a href="">Reload</a>, or use the classic pages: <a href="/workspaces">workspaces</a>.</p></div></div>
@@ -50,6 +52,7 @@ var appShell = template.Must(template.New("app").Parse(`<!DOCTYPE html>
 
 type shellData struct {
 	Theme, CSRF, Icon, Touch, CSS, JS string
+	HubCSS, HubJS                     string
 	ReadOnly                          bool
 }
 
@@ -61,7 +64,7 @@ func (s *Server) appRoot(w http.ResponseWriter, _ *http.Request) {
 	}
 	var buf bytes.Buffer
 	if err := appShell.Execute(&buf, shellData{Theme: theme, CSRF: s.csrf, Icon: StaticPath("cairn.svg"), Touch: StaticPath("icon-192.png"), CSS: StaticPath("app.css"),
-		JS: StaticPath("app.js"), ReadOnly: s.o.ReadOnly}); err != nil {
+		JS: StaticPath("app.js"), HubCSS: StaticPath("hub/inbox.css"), HubJS: StaticPath("hub/inbox.js"), ReadOnly: s.o.ReadOnly}); err != nil {
 		s.errorPage(w, http.StatusInternalServerError, view.WebServerError)
 		return
 	}

@@ -89,3 +89,24 @@ func TestValidateWebOrigin(t *testing.T) {
 		}
 	}
 }
+
+// hub.digest and hub.quiet take notifypolicy's formats; hub.mode a handoff mode. Empty is fine.
+func TestValidateHub(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	for toml, bad := range map[string]string{
+		"[hub]\ndigest = \"9am\"\n":            "hub.digest",
+		"[hub]\ndigest = \"09:00,25:00\"\n":    "hub.digest",
+		"[hub]\nquiet = \"19:00\"\n":           "hub.quiet",
+		"[hub]\nquiet = \"19:00-24:30\"\n":     "hub.quiet",
+		"[hub]\nmode = \"auto\"\n":             "hub.mode",
+		"[hub]\ndigest = \"\"\nquiet = \"\"\n": "",
+		"[hub]\ndigest = \"08:30, 17:00\"\nmode = \"manual\"\nquiet = \"22:00-07:00\"\n": "",
+	} {
+		errs := loadUser(t, toml).Validate()
+		if bad == "" && len(errs) > 0 || bad != "" && (len(errs) != 1 || !keys(errs)[bad]) {
+			t.Errorf("%q: %v, want an error for %q only", toml, errs, bad)
+		}
+	}
+}

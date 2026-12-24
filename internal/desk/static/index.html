@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="csrf" content="{{CSRF}}">
+<meta name="color-scheme" content="dark">
+<title>cairn-desk</title>
+<link rel="stylesheet" href="/static/desk.css">
+<link rel="stylesheet" href="/static/hub/inbox.css">
+<script src="/static/hub/inbox.js" defer></script>
+<script src="/static/desk.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/">cairn<span>desk</span></a>
+  <nav class="tabs" aria-label="Main">
+    <a href="#/" data-tab="projects">Projects</a>
+    <a href="#/hub" data-tab="hub">Hub <span id="hubcount" class="count" hidden></span></a>
+    <a href="#/settings" data-tab="settings">Settings</a>
+  </nav>
+</header>
+<main id="view" aria-live="polite"></main>
+<div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

@@ -160,6 +160,7 @@ func copyAgy(t *testing.T, home string) {
 }
 
 func TestImportAgyConversations(t *testing.T) {
+	unixPaths(t)
 	e, st, opt := importEnv(t)
 	copyAgy(t, e.home)
 	ad := []adapter.Adapter{agyAdapter()}

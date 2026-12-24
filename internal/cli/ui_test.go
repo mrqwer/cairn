@@ -48,8 +48,8 @@ func TestRootNoArgsHelpWhenNotTTY(t *testing.T) {
 	if out != string(golden) {
 		t.Fatalf("cairn without a terminal is not the main help\n got:\n%s\nwant:\n%s", out, golden)
 	}
-	// 25: init is listed only until cairn is set up (then 24).
-	if n := strings.Count(out, "\n"); n > 25 {
+	// 27: init is listed only until cairn is set up (then 26); hub and handoff since v4.1.
+	if n := strings.Count(out, "\n"); n > 27 {
 		t.Errorf("main help is %d lines, more than one screen", n)
 	}
 	if len(*runs) != 0 {

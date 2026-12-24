@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -139,7 +140,7 @@ func TestCompactKeepsLast(t *testing.T) {
 	if c, _, _ := s.Get("b"); c.Name != "m4" {
 		t.Fatalf("b=%+v", c)
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(p); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("perm %v", fi.Mode().Perm())
 	}
 }
@@ -340,12 +341,12 @@ func TestFilePerm0600(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fi.Mode().Perm() != 0o600 {
+		if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 			t.Errorf("%s perm %v", f, fi.Mode().Perm())
 		}
 	}
 	fi, _ := os.Stat(base)
-	if fi.Mode().Perm() != 0o700 {
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700 {
 		t.Errorf("dir perm %v", fi.Mode().Perm())
 	}
 }
@@ -464,7 +465,7 @@ func TestCuratedRemovedHidden(t *testing.T) {
 		t.Fatalf("seed %+v %v", cu, err)
 	}
 	fi, _ := os.Stat(filepath.Join(root, s.CuratedPath("a")))
-	if fi.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("perm %v", fi.Mode())
 	}
 	// seeding again keeps the existing overlay
@@ -511,7 +512,7 @@ func TestLockLive(t *testing.T) {
 		t.Fatal("released lock must not be live")
 	}
 	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
-	if err != nil {
+	if err != nil || runtime.GOOS == "windows" {
 		t.Skip("no boot_id")
 	}
 	thisBoot := strings.TrimSpace(string(boot))

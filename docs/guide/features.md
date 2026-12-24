@@ -10,8 +10,9 @@ Two rules hold everywhere and are worth knowing first:
 - **Every action is a `cairn` command.** A key in the terminal UI, a button in the browser and a tap
   on the phone all run the same argv, and the screen shows it before it runs. Anything you can click
   you can also type or script.
-- **Your data stays plain files.** No database and no server of cairn's own: records are append-only
-  JSONL, projects are TOML, the tools' transcripts are read and never changed.
+- **Your data stays plain files.** No database and no cloud service: records are append-only JSONL,
+  projects are TOML, the tools' transcripts are read and never changed. The only server is the optional
+  [team hub](#team-hub), which you run yourself.
 
 ## History and search
 
@@ -262,6 +263,39 @@ cairn system demo                # leaving removes it
 ```
 
 Guide: [commands.md](commands.md#cairn-doctor).
+
+## Team hub
+
+**What.** A small server you run yourself, where teammates hand each other specs, bug reports and
+verifications. Each handoff has a contract, a list of open points and a clear "waiting on whom". Agents
+close factual points with evidence; people decide, accept and close.
+
+**Why.** Small questions between backend, frontend and QA otherwise eat time and get lost in DMs.
+
+```
+cairn hub serve --data /srv/cairn-hub --behind-proxy      # on the server
+cairn hub join https://hub.work.example ABCDE-FGHIJ       # each member
+cairn handoff ls --inbox
+```
+
+Once joined, cairn web has a Hub screen (inbox, decisions, drafts), and the claude and codex sessions
+cairn starts get the handoff tools (`cairn mcp`).
+
+**Limits.** Text only, never code. The hub cannot run anything on a member's machine. It does not talk
+to your tracker. Guide: [hub.md](hub.md).
+
+## cairn-desk
+
+**What.** A second binary: claude and codex in a local web page on Windows, macOS and Linux, without
+tmux, with approval cards, a project board and the hub inbox.
+
+**Why.** For teammates on Windows, or anyone who does not work in tmux.
+
+```
+cairn-desk                      # opens the page on 127.0.0.1
+```
+
+**Limits.** No agy, the default login only, no phone access. Guide: [desk.md](desk.md).
 
 ## Safety model
 
