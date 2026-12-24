@@ -515,3 +515,44 @@ func TestCodexGetsHandoffToolsOnlyWhenJoined(t *testing.T) {
 		}
 	}
 }
+
+// Start review and Start work keep the session limit's 429, and a start that fails does not
+// take a role handoff for the person.
+func TestHubStartsFailCleanly(t *testing.T) {
+	h := hubtest.New(t)
+	alice, bob := h.Join("alice", "backend"), h.Join("bob", "frontend")
+	ts := newServerWith(t, Options{State: alice.State})
+	ts.fake("claude")
+	p := ts.addProject()
+	role := sendHandoff(t, bob, "backend")
+	review := "/api/projects/" + p.ID + "/review"
+	if code, b := ts.call("POST", review, map[string]string{"tool": "agy", "handoff": role.ID}); code != 400 {
+		t.Fatalf("bad tool: %d %s", code, b)
+	}
+	if got, err := bob.Person.Get(context.Background(), role.ID); err != nil || got.Receiver != "" {
+		t.Fatalf("taken by a failed start: %q %v", got.Receiver, err)
+	}
+
+	oldR := maxRunning
+	maxRunning = 1
+	t.Cleanup(func() { maxRunning = oldR })
+	ts.must(201, "POST", "/api/projects/"+p.ID+"/sessions", map[string]string{"tool": "claude"}, nil)
+	defer ts.sess.stopAll()
+	if code, b := ts.call("POST", review, map[string]string{"tool": "claude", "handoff": role.ID}); code != 429 {
+		t.Fatalf("review at the limit: %d %s", code, b)
+	}
+	if got, _ := bob.Person.Get(context.Background(), role.ID); got.Receiver != "" {
+		t.Fatalf("taken by a refused start: %q", got.Receiver)
+	}
+	v := sendHandoff(t, bob, "alice")
+	ctx := context.Background()
+	if _, err := alice.Person.Post(ctx, v.ID, handoff.Message{Op: "accept", Rev: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bob.Person.Post(ctx, v.ID, handoff.Message{Op: "accept", Rev: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if code, b := ts.call("POST", "/api/projects/"+p.ID+"/work", map[string]string{"tool": "claude", "handoff": v.ID}); code != 429 {
+		t.Fatalf("work at the limit: %d %s", code, b)
+	}
+}

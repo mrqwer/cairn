@@ -182,12 +182,8 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ss, err := s.sess.start(p, in.Tool, strings.TrimSpace(in.Resume), strings.TrimSpace(in.Model))
-	if errors.Is(err, errTooMany) {
-		fail(w, http.StatusTooManyRequests, err)
-		return
-	}
 	if err != nil {
-		fail(w, http.StatusBadRequest, err)
+		fail(w, startStatus(err), err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, ss.info())

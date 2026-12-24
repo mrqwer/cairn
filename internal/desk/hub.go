@@ -246,6 +246,14 @@ func handoffID(raw string) (string, bool) {
 	return id, true
 }
 
+// startStatus is the HTTP status of a failed session start: 429 at the session limit.
+func startStatus(err error) int {
+	if errors.Is(err, errTooMany) {
+		return http.StatusTooManyRequests
+	}
+	return http.StatusBadRequest
+}
+
 // startReview opens a conversation in the project whose composer holds the
 // first-pass prompt for a handoff; the person reads and sends it. The hub
 // never starts an agent: this runs only from the person's own click.
@@ -279,17 +287,19 @@ func (s *Server) startReview(w http.ResponseWriter, r *http.Request) {
 		fail(w, hubStatus(err), err)
 		return
 	}
+	ss, err := s.sess.start(p, in.Tool, "", strings.TrimSpace(in.Model))
+	if err != nil {
+		fail(w, startStatus(err), err)
+		return
+	}
 	if v.Receiver == "" && v.To == tok.Role && v.From != tok.Member && !v.State.Terminal() {
 		// A role handoff nobody took: the person's click takes it, so their agent may post.
+		// Only once the session runs: a failed start must not leave it taken.
 		if _, err := c.Post(ctx, id, handoff.Message{Op: "claim"}); err != nil {
+			_ = s.sess.stop(ss)
 			fail(w, hubStatus(err), err)
 			return
 		}
-	}
-	ss, err := s.sess.start(p, in.Tool, "", strings.TrimSpace(in.Model))
-	if err != nil {
-		fail(w, http.StatusBadRequest, err)
-		return
 	}
 	ss.mu.Lock()
 	ss.draft = reviewPrompt(id)
@@ -343,7 +353,7 @@ func (s *Server) startWork(w http.ResponseWriter, r *http.Request) {
 	}{}
 	ss, err := s.sess.start(p, in.Tool, "", strings.TrimSpace(in.Model))
 	if err != nil {
-		fail(w, http.StatusBadRequest, err)
+		fail(w, startStatus(err), err)
 		return
 	}
 	ss.mu.Lock()
