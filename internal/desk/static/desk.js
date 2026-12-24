@@ -136,17 +136,23 @@
         h('span', { class: 'pill' + (s.running ? ' ok' : '') }, s.running ? 'running' : 'ended'),
         h('a', { class: 'btn sm', href: '#/c/' + s.key }, 'Open')));
     }
-    const recent = h('ul', { class: 'list' });
-    for (const r of ss.recent || []) {
-      recent.append(h('li', {},
-        h('div', { class: 'grow' }, r.title || '(untitled)', h('div', { class: 'muted small mono' }, r.tool + ' · ' + r.id)),
-        h('button', { class: 'btn sm', onclick: guard(() => start(r.tool, r.id)) }, 'Resume')));
-    }
+    const resumeList = (rs) => {
+      const ul = h('ul', { class: 'list' });
+      for (const r of rs) {
+        ul.append(h('li', {},
+          h('div', { class: 'grow' }, r.title || '(untitled)', h('div', { class: 'muted small mono' }, r.tool + ' · ' + r.id)),
+          h('button', { class: 'btn sm', onclick: guard(() => start(r.tool, r.id)) }, 'Resume')));
+      }
+      return ul;
+    };
+    const recent = resumeList(ss.recent || []);
+    const hist = ss.history || [];
     view.replaceChildren(
       projectTabs(p, 'conv'),
       h('div', { class: 'card' }, h('h2', {}, 'Start'), newForm, resumeForm),
       h('div', { class: 'card' }, h('h2', {}, 'This run'), ss.running.length ? running : h('p', { class: 'empty' }, 'No conversations in this run.')),
-      h('div', { class: 'card' }, h('h2', {}, 'Recent'), (ss.recent || []).length ? recent : h('p', { class: 'empty' }, 'Nothing to resume yet.')));
+      h('div', { class: 'card' }, h('h2', {}, 'Recent'), (ss.recent || []).length ? recent : h('p', { class: 'empty' }, 'Nothing to resume yet.')),
+      hist.length ? h('div', { class: 'card' }, h('h2', {}, 'Earlier in claude / codex'), resumeList(hist)) : null);
   }
 
   // ---- Chat ----

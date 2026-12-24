@@ -10,6 +10,7 @@ import (
 	"html"
 	"io/fs"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -152,7 +153,15 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"running": s.sess.list(p.ID), "recent": p.Recent})
+	// history: the tools' own transcripts of this folder, minus what
+	// recent already lists.
+	hist := []Recent{}
+	for _, h := range s.hist.list(p.Path) {
+		if !slices.ContainsFunc(p.Recent, func(r Recent) bool { return r.ID == h.ID && r.Tool == h.Tool }) {
+			hist = append(hist, h)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"running": s.sess.list(p.ID), "recent": p.Recent, "history": hist})
 }
 
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {

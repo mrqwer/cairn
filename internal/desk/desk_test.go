@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -500,12 +501,12 @@ func TestMCPApproveDeniesWithoutDesk(t *testing.T) {
 		t.Errorf("no env: %s %v", out, err)
 	}
 	c = approveClient{url: "http://127.0.0.1:1", secret: "s", session: "x", http: http.DefaultClient}
-	out, _ = c.call(context.Background(), json.RawMessage(`{"tool_name":"Bash"}`))
+	out, _ = c.call(context.Background(), json.RawMessage(`{"tool_name":"Bash","input":{}}`))
 	if !strings.Contains(out, `"behavior":"deny"`) {
 		t.Errorf("desk down: %s", out)
 	}
 	c = approveClient{url: "http://evil.example", secret: "s", session: "x", http: http.DefaultClient}
-	out, _ = c.call(context.Background(), json.RawMessage(`{"tool_name":"Bash"}`))
+	out, _ = c.call(context.Background(), json.RawMessage(`{"tool_name":"Bash","input":{}}`))
 	if !strings.Contains(out, "loopback") {
 		t.Errorf("non-loopback: %s", out)
 	}
@@ -523,5 +524,54 @@ func TestHubPlaceholder(t *testing.T) {
 	ts.must(200, "GET", "/api/hub/status", nil, &st)
 	if st["connected"] {
 		t.Error("connected without a hub")
+	}
+}
+
+func TestMCPApproveArgumentShapes(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = append(got, string(b))
+		_, _ = w.Write([]byte(`{"allow":true}`))
+	}))
+	defer srv.Close()
+	var logb bytes.Buffer
+	c := approveClient{url: srv.URL, secret: "s", session: "k", http: srv.Client(), log: &logb}
+	if !strings.HasPrefix(c.url, "http://127.0.0.1:") {
+		t.Skip("httptest not on 127.0.0.1")
+	}
+	ok := map[string]string{
+		"no tool_use_id": `{"tool_name":"Bash","input":{"command":"ls"}}`,
+		"tool_use_id":    `{"tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"tu1"}`,
+		"extra fields":   `{"tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"tu1","permission_suggestions":[],"x":1}`,
+	}
+	for name, args := range ok {
+		out, err := c.call(context.Background(), json.RawMessage(args))
+		if err != nil || out != `{"behavior":"allow","updatedInput":{"command":"ls"}}` {
+			t.Errorf("%s: %s %v", name, out, err)
+		}
+	}
+	n := len(got)
+	for name, args := range map[string]string{
+		"no tool_name":     `{"input":{"command":"ls"}}`,
+		"no input":         `{"tool_name":"Bash"}`,
+		"null input":       `{"tool_name":"Bash","input":null}`,
+		"non-object input": `{"tool_name":"Bash","input":"ls"}`,
+		"not an object":    `[]`,
+	} {
+		out, _ := c.call(context.Background(), json.RawMessage(args))
+		if !strings.Contains(out, `"behavior":"deny"`) {
+			t.Errorf("%s: %s", name, out)
+		}
+	}
+	if len(got) != n {
+		t.Errorf("a malformed call reached the desk: %v", got[n:])
+	}
+	if !strings.Contains(logb.String(), "without tool_name or input") {
+		t.Errorf("malformed calls not logged: %q", logb.String())
+	}
+	big := `{"tool_name":"Write","input":{"content":"` + strings.Repeat("x", 40<<10) + `"}}`
+	if out, _ := c.call(context.Background(), json.RawMessage(big)); out != `{"behavior":"allow"}` {
+		t.Errorf("large input must not be echoed: %.80s", out)
 	}
 }

@@ -16,7 +16,7 @@ import (
 // fake agent. Nothing real is ever started.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
-		if err := RunMCP(context.Background(), os.Stdin, os.Stdout, os.Getenv); err != nil {
+		if err := RunMCP(context.Background(), os.Stdin, os.Stdout, os.Stderr, os.Getenv); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

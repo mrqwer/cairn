@@ -18,8 +18,8 @@ const approveSchema = `{"type":"object","properties":{"tool_name":{"type":"strin
 // RunMCP is `cairn-desk mcp`: a stdio MCP server whose `approve` tool asks
 // the running desk (address, secret and session from env, written by the
 // desk into this session's MCP config) and blocks until the person answers.
-func RunMCP(ctx context.Context, in io.Reader, out io.Writer, getenv func(string) string) error {
-	c := approveClient{url: getenv(envURL), secret: getenv(envSecret), session: getenv(envSession), http: http.DefaultClient}
+func RunMCP(ctx context.Context, in io.Reader, out, logw io.Writer, getenv func(string) string) error {
+	c := approveClient{url: getenv(envURL), secret: getenv(envSecret), session: getenv(envSession), http: http.DefaultClient, log: logw}
 	return mcp.Serve(ctx, in, out, []mcp.Tool{{
 		Name:        "approve",
 		Description: "Asks the person in cairn-desk whether a tool call may run.",
@@ -31,22 +31,32 @@ func RunMCP(ctx context.Context, in io.Reader, out io.Writer, getenv func(string
 type approveClient struct {
 	url, secret, session string
 	http                 *http.Client
+	log                  io.Writer // stderr (claude keeps an MCP server's stderr in its log)
+}
+
+func (c approveClient) logf(f string, a ...any) {
+	if c.log != nil {
+		_, _ = fmt.Fprintf(c.log, f+"\n", a...)
+	}
 }
 
 // call always answers with exactly one permission result: allow with the
 // unchanged input, or deny with why. Any failure denies.
 func (c approveClient) call(ctx context.Context, args json.RawMessage) (string, error) {
+	// The documented contract (code.claude.com docs, errors page "Permission
+	// prompt tool returned an invalid result") fixes the result, not the
+	// arguments; claude sends {tool_name, input, tool_use_id?}. Extra
+	// fields are ignored; without tool_name or an input object we deny.
 	var a struct {
 		Tool  string          `json:"tool_name"`
 		Input json.RawMessage `json:"input"`
 	}
-	if err := json.Unmarshal(args, &a); err != nil || a.Tool == "" {
-		return deny("cairn-desk: approve needs tool_name"), nil
-	}
-	if len(a.Input) == 0 || string(a.Input) == "null" {
-		a.Input = json.RawMessage("{}")
+	if err := json.Unmarshal(args, &a); err != nil || a.Tool == "" || !isObject(a.Input) {
+		c.logf("cairn-desk mcp: approve called without tool_name or input object: %.300s", args)
+		return deny("cairn-desk: approve needs tool_name and an input object"), nil
 	}
 	if c.url == "" || c.secret == "" || c.session == "" {
+		c.logf("cairn-desk mcp: no %s/%s/%s in env; denying", envURL, envSecret, envSession)
 		return deny("cairn-desk: not started by cairn-desk, nobody to ask"), nil
 	}
 	if !strings.HasPrefix(c.url, "http://127.0.0.1:") {
@@ -78,8 +88,21 @@ func (c approveClient) call(ctx context.Context, args json.RawMessage) (string, 
 		}
 		return deny(r.Message), nil
 	}
+	// Echo the input so older claude versions (which needed updatedInput)
+	// keep it; a large input is left out (docs: copying ~40 KB inputs back
+	// breaks the result), plain allow then keeps it on current versions.
+	if len(a.Input) > maxEcho {
+		return `{"behavior":"allow"}`, nil
+	}
 	b, _ := json.Marshal(map[string]any{"behavior": "allow", "updatedInput": a.Input})
 	return string(b), nil
+}
+
+const maxEcho = 32 << 10
+
+func isObject(b json.RawMessage) bool {
+	var m map[string]json.RawMessage
+	return json.Unmarshal(b, &m) == nil && m != nil
 }
 
 func deny(msg string) string {

@@ -1,5 +1,3 @@
-//go:build !windows
-
 package desk
 
 import (
@@ -8,8 +6,6 @@ import (
 	"github.com/mrqwer/cairn/v4/internal/board"
 )
 
-// ponytail: once internal/board builds on Windows, drop the build tags and
-// board_windows.go.
 func newBoard(state string) (Board, error) {
 	return boardStore{board.Store{Dir: board.Dir(state)}}, nil
 }

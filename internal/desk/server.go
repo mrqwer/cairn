@@ -41,6 +41,9 @@ type Options struct {
 	Hub http.Handler
 	// Toast shows an OS notification (default Toast); for the hub inbox.
 	Toast func(title, body string) error
+	// Home is where the tools' default logins keep their transcripts
+	// (~/.claude, ~/.codex); "" lists no tool history.
+	Home string
 	// Now and Log are test seams.
 	Now func() time.Time
 	Log io.Writer
@@ -61,6 +64,7 @@ type Server struct {
 	board    Board
 	boardErr error
 	sess     *sessions
+	hist     *history
 	logger   *log.Logger
 
 	cmu   sync.Mutex
@@ -117,6 +121,7 @@ func New(o Options) (*Server, error) {
 	s.csrf = csrfOf(s.token)
 	s.board, s.boardErr = newBoard(o.State)
 	s.sess = &sessions{srv: s, m: map[string]*session{}}
+	s.hist = &history{home: o.Home}
 	return s, nil
 }
 

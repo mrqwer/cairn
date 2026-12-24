@@ -7,10 +7,8 @@ type Task struct {
 	Status string `json:"status"`
 }
 
-// Board is the project board (tasks + notes) keyed by project id. On Unix it
-// is the shared internal/board; on Windows that package does not build yet
-// (its history/fsx deps are Unix-only until the Windows port lands), so
-// newBoard returns errBoardUnavailable there.
+// Board is the project board (tasks + notes) keyed by project id, backed by
+// the shared internal/board (boardstore.go).
 type Board interface {
 	Tasks(key string) ([]Task, error)
 	Add(key, title string) (Task, error)

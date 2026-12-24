@@ -38,7 +38,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			say(stderr, "usage: cairn-desk mcp")
 			return 2
 		}
-		if err := desk.RunMCP(ctx, os.Stdin, stdout, os.Getenv); err != nil {
+		if err := desk.RunMCP(ctx, os.Stdin, stdout, stderr, os.Getenv); err != nil {
 			say(stderr, "cairn-desk mcp:", err)
 			return 1
 		}
@@ -70,7 +70,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		say(stderr, err)
 		return 1
 	}
-	srv, err := desk.New(desk.Options{Port: *port, State: state, Log: stderr})
+	srv, err := desk.New(desk.Options{Port: *port, State: state, Home: home, Log: stderr})
 	if err != nil {
 		say(stderr, err)
 		return 1
