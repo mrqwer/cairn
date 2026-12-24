@@ -222,12 +222,8 @@ func newTokenCmd(env Env) *cobra.Command {
 	var to string
 	cmd := &cobra.Command{
 		Use:   "token --store file|keychain",
-		Short: "Move your person token between the OS keychain and token.json (for SSH and headless use)",
-		Long: `Moves the person token. The keychain needs a desktop session; over SSH, from cron or a
-headless tmux it is out of reach. --store file keeps the token in token.json (0600) instead: any
-program running as you, agents with a shell included, can read it there. Run --store file in the
-desktop session, while the keychain is reachable.`,
-		Example: `  hub token --store file       # before working over SSH
+		Short: "Move your person token between the OS keychain and token.json (SSH, headless; see docs/guide/hub.md Security)",
+		Example: `  hub token --store file       # in the desktop session, before working over SSH
   hub token --store keychain   # back to the keychain`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
