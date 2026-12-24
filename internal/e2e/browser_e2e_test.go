@@ -637,8 +637,8 @@ Stop = "idle"
 	}
 	c.eval(`document.querySelector('.mbar a[href="#/changes/demo"]').click(); "ok"`)
 	c.waitEval("the changed files", `location.hash === '#/changes/demo' && [...document.querySelectorAll('.chg .cf')].map((r) => r.textContent).join('|').includes('main.go')`)
-	if got := c.eval(`(() => { const rs = [...document.querySelectorAll('.chg .cf')]; return rs.length === 2 && rs.every((r) => r.getBoundingClientRect().height >= 44) && document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.mbar .mi').length === 4 })()`); got != "true" {
-		t.Errorf("the changes list: two 44 px rows, four bar items, no sideways scroll")
+	if got := c.eval(`(() => { const rs = [...document.querySelectorAll('.chg .cf')]; return rs.length === 2 && rs.every((r) => r.getBoundingClientRect().height >= 44) && document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.mbar .mi').length === 5 })()`); got != "true" {
+		t.Errorf("the changes list: two 44 px rows, five bar items, no sideways scroll")
 	}
 	shot("changes-390x844")
 	c.eval(`[...document.querySelectorAll('.chg .cf')].find((r) => r.textContent.includes('main.go')).click(); "ok"`)

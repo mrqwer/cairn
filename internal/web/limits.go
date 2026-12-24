@@ -3,6 +3,7 @@ package web
 import (
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/mrqwer/cairn/v4/internal/board"
@@ -15,7 +16,10 @@ const (
 	// noteMaxBody is POST /ui/note's own cap: notes of up to
 	// board.MaxNotes bytes, URL-encoded (3 bytes a byte at worst: Russian
 	// text is 6 a character), and the other fields.
-	noteMaxBody       = 3*board.MaxNotes + 1<<10
+	noteMaxBody = 3*board.MaxNotes + 1<<10
+	// hubMaxBody is the hub inbox API's cap: the hub's own (a spec and a
+	// contract of 256 KiB each, JSON-escaped).
+	hubMaxBody        = 1 << 20
 	maxHeaderBytes    = 16 << 10
 	maxInFlight       = 32
 	readHeaderTimeout = 5 * time.Second
@@ -92,6 +96,9 @@ func (s *Server) capBody(next http.Handler) http.Handler {
 func bodyCap(r *http.Request) int64 {
 	if r.Method == http.MethodPost && r.URL.Path == "/ui/note" {
 		return noteMaxBody
+	}
+	if strings.HasPrefix(r.URL.Path, hubPrefix+"/") {
+		return hubMaxBody
 	}
 	return maxBody
 }

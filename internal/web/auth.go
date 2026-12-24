@@ -219,6 +219,22 @@ func (s *Server) checkWrite(next http.Handler) http.Handler {
 			forbidden(w)
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, hubPrefix+"/") {
+			// The hub inbox's JSON API: the CSRF token comes in a header (a
+			// custom header also forces a CORS preflight, which is refused).
+			if v := r.Header.Values(hubCSRFHeader); len(v) != 1 || !tokenEqual(v[0], s.csrf) {
+				forbidden(w)
+				return
+			}
+			if ct := r.Header.Get("Content-Type"); ct != "" || r.ContentLength != 0 {
+				if mt, _, err := mime.ParseMediaType(ct); err != nil || mt != "application/json" {
+					forbidden(w)
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/x-www-form-urlencoded" {
 			forbidden(w)
 			return

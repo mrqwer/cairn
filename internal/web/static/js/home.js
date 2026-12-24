@@ -6,6 +6,7 @@ import { OVER, closeOverlay, dialog, openAction, overlay, palette } from './pale
 import { act, copyBtn, renderDock, toast, toggleDock } from './commands.js';
 import { go, viewKey } from './router.js';
 import { boardChip } from './board.js';
+import { HUB, hubCard } from './hub.js';
 export function homeRows() {
   const d = S.data;
   const ws = words();
@@ -72,11 +73,12 @@ export function renderNeeds() {
   const per = Math.max(1, Math.floor((wdt + 12) / (288 + 12)));
   const fit = narrow() || S.needsAll ? 1e9 : per, wfit = narrow() ? 1e9 : Math.max(1, Math.floor((wdt - 120) / 228));
   const show = ns.length > fit ? ns.slice(0, fit - 1) : ns, wshow = ws.length > wfit ? ws.slice(0, wfit - 1) : ws;
-  const sig = JSON.stringify([S.replyTo, ns.length, ws.length, [...show, ...wshow].map((c) => [c.id, c.state, c.label, c.need, c.answers, c.toolAt, c.project, age(c.at)])]);
+  const hs = HUB.waiting;
+  const sig = JSON.stringify([S.replyTo, ns.length, ws.length, [...show, ...wshow].map((c) => [c.id, c.state, c.label, c.need, c.answers, c.toolAt, c.project, age(c.at)]), hs.map((v) => [v.id, v.state, v.title])]);
   if (slot.dataset.sig === sig) return;
   slot.dataset.sig = sig;
   const title = (t, n) => h('div', { class: 'nh' }, h('span', { class: 'nt' }, t), h('span', { class: 'count' }, n));
-  replace(slot, ns.length ? [title('Needs you', ns.length), h('div', { class: 'needs' }, show.map(needCard),
+  replace(slot, ns.length + hs.length ? [title('Needs you', ns.length + hs.length), h('div', { class: 'needs' }, show.map(needCard), hs.map((v) => hubCard(v, go)),
     ns.length > show.length ? h('button', { class: 'need more', type: 'button', onclick: () => { S.needsAll = true; renderNeeds(); } }, h('span', { class: 'big' }, '+' + (ns.length - show.length)), h('span', { class: 'muted' }, 'more need you')) : null)] : null,
   ws.length ? h('div', { class: 'working' }, title('Working', ws.length), wshow.map((c) => tip(h('button', { class: 'wk', type: 'button', onclick: () => goConv(c) }, stateIcon(c),
     h('span', { class: 'lab' }, c.label), h('span', { class: 'tat' }, c.toolAt), h('span', { class: 'age' }, age(c.at))), (c.title || c.label) + ' · ' + c.toolAt + ' · ' + (c.project || 'unassigned'))),
@@ -196,14 +198,14 @@ addEventListener('keydown', homeKey);
 const MBAR = h('nav', { class: 'mbar', 'aria-label': 'sections' });
 document.body.append(MBAR);
 export function renderBar() {
-  const v = (location.hash.match(/^#\/([a-z]*)/) || ['', ''])[1], n = needsOf().length;
+  const v = (location.hash.match(/^#\/([a-z]*)/) || ['', ''])[1], n = needsOf().length + HUB.waiting.length;
   // Changes: of the project shown (or the last one), else pick one.
   const cv = S.route.view === 'chat' && convOf(S.route.id), pid = (cv && cv.project) || S.lastProject || '';
-  if (MBAR.dataset.sig === v + n + pid) return;
-  MBAR.dataset.sig = v + n + pid;
+  if (MBAR.dataset.sig === v + n + pid + HUB.unread) return;
+  MBAR.dataset.sig = v + n + pid + HUB.unread;
   const it = (hash, ic, label, on, badge) => h('a', { class: 'mi' + (on ? ' on' : ''), href: hash, 'aria-current': on ? 'page' : null }, icon(ic), h('span', {}, label), badge ? count(badge, 'warn') : null);
   replace(MBAR, it('#/', 'home', 'Home', v === '', n), it('#/conversations/all', 'chat', 'Conversations', v === 'conversations' || v === 'c'),
-    it('#/changes' + (pid ? '/' + encodeURIComponent(pid) : ''), 'branch', 'Changes', v === 'changes'),
+    it('#/changes' + (pid ? '/' + encodeURIComponent(pid) : ''), 'branch', 'Changes', v === 'changes'), it('#/hub', 'send', 'Hub', v === 'hub', HUB.unread),
     h('button', { class: 'mi', type: 'button', onclick: palette }, icon('cmd'), h('span', {}, 'More')));
 }
 addEventListener('hashchange', renderBar);
