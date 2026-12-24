@@ -1,16 +1,18 @@
 package handoff
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
 // personOnly ops: an agent token can never decide, accept, close, reopen or call a meeting.
-var personOnly = map[string]bool{"decide": true, "accept": true, "reject": true, "cancel": true, "reopen": true, "call": true}
+var personOnly = map[string]bool{"decide": true, "accept": true, "reject": true, "cancel": true, "reopen": true, "call": true, "claim": true}
 
 var knownOps = map[string]bool{"open": true, "answer": true, "resolve": true, "revise": true, "note": true,
-	"decide": true, "accept": true, "reject": true, "cancel": true, "reopen": true, "call": true}
+	"decide": true, "accept": true, "reject": true, "cancel": true, "reopen": true, "call": true, "claim": true}
 
 func validate(m Message) error {
 	if m.By.Member == "" {
@@ -109,8 +111,11 @@ func (h *Handoff) Apply(m Message, roles map[string]string, now time.Time) ([]Ev
 		if personOnly[m.Op] {
 			return nil, fmt.Errorf("%w: an agent cannot %s, only a person can", ErrForbidden, m.Op)
 		}
-		if h.Mode == ModeManual {
-			return nil, fmt.Errorf("%w: handoff is in manual mode, agents only draft", ErrForbidden)
+		if m.Op == "revise" {
+			return nil, fmt.Errorf("%w: an agent cannot revise the spec; it drafts the revision and its owner posts it", ErrForbidden)
+		}
+		if h.Mode != ModeFactsAuto {
+			return nil, fmt.Errorf("%w: handoff is in %s mode, agents only draft and their owner sends", ErrForbidden, h.Mode)
 		}
 	}
 	side := h.Side(m.By.Member, roles)
@@ -120,15 +125,34 @@ func (h *Handoff) Apply(m Message, roles map[string]string, now time.Time) ([]Ev
 		}
 		return nil, fmt.Errorf("%w: %s is not a side of this handoff", ErrForbidden, m.By.Member)
 	}
+	if m.By.Agent && side == "receiver" && h.Receiver == "" && !h.toIsMember(roles) {
+		return nil, fmt.Errorf("%w: nobody of role %s took this handoff yet; a person replies or accepts first, then agents may post", ErrConflict, h.To)
+	}
 	if m.By.Agent && (h.StaleTurns >= staleLimit || h.AgentTurns >= h.MaxAgentTurns) {
 		return nil, fmt.Errorf("%w: the agent exchange stopped, waiting on a person", ErrConflict)
 	}
+	if m.Op == "claim" {
+		// A person of the role takes a role handoff (the "Take it" button): no text, no
+		// effect on the agent counters; again by the same member is a no-op.
+		if side != "receiver" || h.toIsMember(roles) {
+			return nil, invalid("claim is for a member of the role a role handoff is addressed to")
+		}
+		if h.Receiver == m.By.Member {
+			return nil, nil
+		}
+	}
+	rev := h.Revs[len(h.Revs)-1].N
+	if m.Op == "accept" && m.Rev != rev {
+		// An accept is of the spec the person read: a newer revision must be read first.
+		return nil, fmt.Errorf("%w: spec changed, re-read rev %d", ErrConflict, rev)
+	}
+	waiting, wasStopped := h.WaitingOn(roles), h.State == StateInputRequired
 
 	c := clone(*h)
-	if side == "receiver" && c.Receiver == "" {
-		c.Receiver = m.By.Member
+	if side == "receiver" && c.Receiver == "" && !m.By.Agent {
+		c.Receiver = m.By.Member // only a person takes a role handoff
 	}
-	m.Seq, m.At, m.Rev = len(c.Msgs)+1, now, c.Revs[len(c.Revs)-1].N
+	m.Seq, m.At, m.Rev = len(c.Msgs)+1, now, rev
 	m.Evidence, m.Options = slices.Clone(m.Evidence), slices.Clone(m.Options)
 	progress, evs, err := c.apply(&m, side, roles, now)
 	if err != nil {
@@ -146,7 +170,7 @@ func (h *Handoff) Apply(m Message, roles map[string]string, now time.Time) ([]Ev
 			c.StaleTurns++
 		}
 		stoppedNow = c.StaleTurns >= staleLimit || c.AgentTurns >= c.MaxAgentTurns
-	} else {
+	} else if m.Op != "claim" {
 		c.StaleTurns = 0
 	}
 	if !c.State.Terminal() {
@@ -154,9 +178,44 @@ func (h *Handoff) Apply(m Message, roles map[string]string, now time.Time) ([]Ev
 		if stoppedNow && c.State == StateInputRequired && !slices.ContainsFunc(evs, func(e Event) bool { return e.Kind == "needs-person" }) {
 			evs = append(evs, Event{Kind: "needs-person", Handoff: c.ID, To: c.people("both", roles)})
 		}
+		if wasStopped {
+			evs = append(evs, c.handBack(m, waiting, evs, roles)...)
+		}
 	}
 	*h = c
 	return evs, nil
+}
+
+// handBack tells the next side's person when, while the handoff waited on people, a person's
+// message moved the turn to them (for example an answer to a point their agent raised after
+// the agents stopped): nothing else would, and the handoff would wait on someone who does not
+// know. During an ongoing exchange the turn moves silently (attention budget).
+func (h *Handoff) handBack(m Message, waiting string, evs []Event, roles map[string]string) []Event {
+	if m.By.Agent || h.State != StateWorking && h.State != StateInputRequired {
+		return nil
+	}
+	w := h.WaitingOn(roles)
+	if w == waiting || w == m.By.Member {
+		return nil
+	}
+	side, pt := h.next(roles)
+	to := slices.DeleteFunc(h.people(side, roles), func(p string) bool { return p == m.By.Member })
+	for _, e := range evs {
+		if e.Kind == "needs-person" {
+			to = slices.DeleteFunc(to, func(p string) bool { return slices.Contains(e.To, p) })
+		}
+	}
+	if len(to) == 0 {
+		return nil
+	}
+	reason := "your side moves next"
+	if pt > 0 {
+		reason = fmt.Sprintf("point %d: your side moves next (your agent, or you)", pt)
+		if h.State == StateInputRequired {
+			reason = fmt.Sprintf("point %d: your answer is needed (the agent exchange stopped)", pt)
+		}
+	}
+	return []Event{{Kind: "needs-person", Handoff: h.ID, To: to, Reason: reason}}
 }
 
 func (h *Handoff) point(id int) (*Point, error) {
@@ -207,7 +266,7 @@ func (h *Handoff) apply(m *Message, side string, roles map[string]string, now ti
 		if p.Status == "resolved" {
 			return false, nil, fmt.Errorf("%w: point %d is resolved", ErrConflict, p.ID)
 		}
-		return len(m.Evidence) > 0, nil, nil
+		return h.newEvidence(p, m.Evidence), nil, nil
 
 	case "resolve":
 		p, err := h.point(m.Point)
@@ -244,11 +303,11 @@ func (h *Handoff) apply(m *Message, side string, roles map[string]string, now ti
 		// The revision holds the text; the message only names it.
 		m.Text, m.Contract, m.Rev = "", "", r.N
 		if h.State == StateFinalCall {
-			h.State, h.Accepted = StateWorking, nil // settle announces a new final call
+			h.State, h.Accepted, h.Conditions = StateWorking, nil, nil // settle announces a new final call
 		}
 		return true, nil, nil
 
-	case "note":
+	case "note", "claim":
 		return false, nil, nil
 
 	case "decide", "call", "reopen":
@@ -275,8 +334,17 @@ func (h *Handoff) apply(m *Message, side string, roles map[string]string, now ti
 		return false, nil, nil
 
 	case "accept":
-		if h.State != StateFinalCall {
+		// On a submitted handoff an accept says "no questions": it starts the final call.
+		if h.State != StateFinalCall && h.State != StateSubmitted {
 			return false, nil, fmt.Errorf("%w: accept only during the final call (handoff is %s)", ErrConflict, h.State)
+		}
+		if h.Accepted[m.By.Member] {
+			return false, nil, fmt.Errorf("%w: %s already accepted", ErrConflict, m.By.Member)
+		}
+		var evs []Event
+		if h.State == StateSubmitted {
+			h.State, h.StateSince = StateFinalCall, now
+			evs = append(evs, Event{Kind: "final-call", Handoff: h.ID, To: h.people(other(side), roles)})
 		}
 		if m.Text != "" { // "yes, if"
 			h.Conditions = append(h.Conditions, m.Text)
@@ -286,9 +354,9 @@ func (h *Handoff) apply(m *Message, side string, roles map[string]string, now ti
 		}
 		h.Accepted[m.By.Member] = true
 		if !h.Accepted[h.From] || h.Receiver == "" || !h.Accepted[h.Receiver] {
-			return false, nil, nil
+			return false, evs, nil
 		}
-		evs := h.closeAs(StateCompleted, now, roles)
+		evs = h.closeAs(StateCompleted, now, roles)
 		if h.VerifyBy != "" {
 			evs = append(evs, Event{Kind: "verify", Handoff: h.ID, To: []string{h.VerifyBy}, Conditions: slices.Clone(h.Conditions)})
 		}
@@ -328,7 +396,9 @@ func (h *Handoff) settle(now time.Time, roles map[string]string) []Event {
 		s = StateWorking
 	case open > 0 || needs > 0:
 		s = StateInputRequired
-	case len(h.Msgs) > 0 || h.Direct:
+	case len(h.Points) > 0 || len(h.Revs) > 1 || len(h.Accepted) > 0 || h.Direct:
+		// Something was settled (a point, a revision, an accept): time to close. A note alone
+		// is not a reason.
 		s = StateFinalCall
 	default:
 		s = StateSubmitted
@@ -337,11 +407,29 @@ func (h *Handoff) settle(now time.Time, roles map[string]string) []Event {
 		return nil
 	}
 	if h.State == StateFinalCall {
-		h.Accepted = nil
+		h.Accepted, h.Conditions = nil, nil // "yes, if" belongs to the final call it was said in
 	}
 	h.State, h.StateSince = s, now
 	if s == StateFinalCall {
 		return []Event{{Kind: "final-call", Handoff: h.ID, To: h.people("both", roles)}}
 	}
 	return nil
+}
+
+// newEvidence reports whether ev cites a reference not yet cited on point p (by its opening or
+// any message on it): repeating the same reference is not progress.
+func (h *Handoff) newEvidence(p *Point, ev []Evidence) bool {
+	key := func(e Evidence) string { return strings.TrimSpace(cmp.Or(e.Ref, e.Note)) }
+	seen := map[string]bool{}
+	for _, e := range p.Evidence {
+		seen[key(e)] = true
+	}
+	for _, m := range h.Msgs {
+		if m.Point == p.ID {
+			for _, e := range m.Evidence {
+				seen[key(e)] = true
+			}
+		}
+	}
+	return slices.ContainsFunc(ev, func(e Evidence) bool { return key(e) != "" && !seen[key(e)] })
 }

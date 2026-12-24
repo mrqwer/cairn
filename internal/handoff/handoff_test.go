@@ -142,7 +142,7 @@ func TestApplyValidation(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
+			h := mustNew(t, person("qa1"), "be1", KindBug, Options{})
 			applyErr(t, &h, c.m, ErrInvalid)
 		})
 	}
@@ -151,7 +151,7 @@ func TestApplyValidation(t *testing.T) {
 func TestAgentForbiddenOps(t *testing.T) {
 	for _, op := range []string{"decide", "accept", "reject", "cancel", "reopen"} {
 		t.Run(op, func(t *testing.T) {
-			h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
+			h := mustNew(t, person("qa1"), "be1", KindBug, Options{})
 			apply(t, &h, Message{By: person("be1"), Op: "open", PKind: "question", Class: "decision", Text: "x", Options: []string{"a", "b"}})
 			applyErr(t, &h, Message{By: agent("be1"), Op: op, Point: 1, Text: "a"}, ErrForbidden)
 			applyErr(t, &h, Message{By: agent("qa1"), Op: op, Point: 1, Text: "a"}, ErrForbidden)
@@ -160,31 +160,31 @@ func TestAgentForbiddenOps(t *testing.T) {
 }
 
 func TestModes(t *testing.T) {
-	h := mustNew(t, person("qa1"), "backend", KindBug, Options{Mode: ModeManual})
-	applyErr(t, &h, openFact(agent("be1")), ErrForbidden)
-	apply(t, &h, openFact(person("be1")))
-	for _, m := range []Mode{ModeReview, ModeFactsAuto} {
-		h := mustNew(t, person("qa1"), "backend", KindBug, Options{Mode: m})
-		apply(t, &h, openFact(agent("be1")))
+	for _, m := range []Mode{ModeManual, ModeReview} {
+		h := mustNew(t, person("qa1"), "be1", KindBug, Options{Mode: m})
+		applyErr(t, &h, openFact(agent("be1")), ErrForbidden)
+		apply(t, &h, openFact(person("be1")))
 	}
+	h := mustNew(t, person("qa1"), "be1", KindBug, Options{Mode: ModeFactsAuto})
+	apply(t, &h, openFact(agent("be1")))
 }
 
 func TestAgentMessagesNeedEvidence(t *testing.T) {
 	for _, k := range []string{"question", "objection", "proposal"} {
-		h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
+		h := mustNew(t, person("qa1"), "be1", KindBug, Options{})
 		m := Message{By: agent("be1"), Op: "open", PKind: k, Class: "fact", Text: "x"}
 		applyErr(t, &h, m, ErrInvalid)
 		m.Evidence = ev
 		apply(t, &h, m)
 	}
 	// a person may open without evidence
-	h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
+	h := mustNew(t, person("qa1"), "be1", KindBug, Options{})
 	apply(t, &h, Message{By: person("be1"), Op: "open", PKind: "question", Class: "fact", Text: "x"})
 }
 
 func TestResolveRules(t *testing.T) {
 	t.Run("agent resolves fact with evidence", func(t *testing.T) {
-		h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
+		h := mustNew(t, person("qa1"), "be1", KindBug, Options{})
 		apply(t, &h, openFact(agent("be1")))
 		applyErr(t, &h, Message{By: agent("be1"), Op: "resolve", Point: 1, Text: "ok"}, ErrForbidden)
 		apply(t, &h, Message{By: agent("be1"), Op: "resolve", Point: 1, Text: "ok", Evidence: ev})
@@ -193,19 +193,19 @@ func TestResolveRules(t *testing.T) {
 		}
 	})
 	t.Run("only the raiser resolves", func(t *testing.T) {
-		h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
+		h := mustNew(t, person("qa1"), "be1", KindBug, Options{})
 		apply(t, &h, openFact(agent("be1")))
 		applyErr(t, &h, Message{By: agent("qa1"), Op: "resolve", Point: 1, Evidence: ev}, ErrForbidden)
 		applyErr(t, &h, Message{By: person("qa1"), Op: "resolve", Point: 1}, ErrForbidden)
 		apply(t, &h, Message{By: person("be1"), Op: "resolve", Point: 1})
 	})
 	t.Run("agent cannot resolve decision", func(t *testing.T) {
-		h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
+		h := mustNew(t, person("qa1"), "be1", KindBug, Options{})
 		apply(t, &h, Message{By: agent("be1"), Op: "open", PKind: "proposal", Class: "decision", Text: "x", Evidence: ev, Options: []string{"a", "b"}})
 		applyErr(t, &h, Message{By: agent("be1"), Op: "resolve", Point: 1, Evidence: ev}, ErrForbidden)
 	})
 	t.Run("resolve twice conflicts", func(t *testing.T) {
-		h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
+		h := mustNew(t, person("qa1"), "be1", KindBug, Options{})
 		apply(t, &h, openFact(person("be1")))
 		apply(t, &h, openFact(person("be1")))
 		apply(t, &h, Message{By: person("be1"), Op: "resolve", Point: 1})
@@ -214,7 +214,7 @@ func TestResolveRules(t *testing.T) {
 }
 
 func TestDecisionPoint(t *testing.T) {
-	h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
+	h := mustNew(t, person("qa1"), "be1", KindBug, Options{})
 	// agent decision points need options for a one-tap answer
 	applyErr(t, &h, Message{By: agent("be1"), Op: "open", PKind: "proposal", Class: "decision", Text: "x", Evidence: ev}, ErrInvalid)
 	evs := apply(t, &h, Message{By: agent("be1"), Op: "open", PKind: "proposal", Class: "decision", Text: "soft delete?", Evidence: ev, Options: []string{"soft", "hard"}})
@@ -242,7 +242,7 @@ func TestDecisionPoint(t *testing.T) {
 }
 
 func TestStaleTurnsStop(t *testing.T) {
-	h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
+	h := mustNew(t, person("qa1"), "be1", KindBug, Options{})
 	apply(t, &h, openFact(agent("be1")))
 	if h.StaleTurns != 0 || h.AgentTurns != 1 || h.State != StateWorking {
 		t.Fatalf("after open: %+v", h)
@@ -267,7 +267,7 @@ func TestStaleTurnsStop(t *testing.T) {
 	if h.StaleTurns != 0 || h.State != StateWorking {
 		t.Fatalf("after person: %d %s", h.StaleTurns, h.State)
 	}
-	apply(t, &h, Message{By: agent("qa1"), Op: "answer", Point: 1, Text: "field total", Evidence: ev})
+	apply(t, &h, Message{By: agent("qa1"), Op: "answer", Point: 1, Text: "field total", Evidence: []Evidence{{Ref: "e2e/a.ts:3"}}})
 	if h.StaleTurns != 0 {
 		t.Fatalf("progress did not reset stale: %d", h.StaleTurns)
 	}
@@ -276,10 +276,9 @@ func TestStaleTurnsStop(t *testing.T) {
 func TestProgressResetsStale(t *testing.T) {
 	for _, m := range []Message{
 		openFact(agent("be1")),
-		{By: agent("qa1"), Op: "answer", Point: 1, Text: "x", Evidence: ev},
-		{By: agent("qa1"), Op: "revise", Text: "spec v2"},
+		{By: agent("qa1"), Op: "answer", Point: 1, Text: "x", Evidence: []Evidence{{Ref: "e2e/a.ts:3"}}},
 	} {
-		h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
+		h := mustNew(t, person("qa1"), "be1", KindBug, Options{})
 		apply(t, &h, openFact(agent("be1")))
 		apply(t, &h, Message{By: agent("be1"), Op: "note", Text: "thinking"})
 		if h.StaleTurns != 1 {
@@ -290,7 +289,7 @@ func TestProgressResetsStale(t *testing.T) {
 			t.Fatalf("%s did not count as progress", m.Op)
 		}
 	}
-	h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
+	h := mustNew(t, person("qa1"), "be1", KindBug, Options{})
 	apply(t, &h, openFact(agent("be1")))
 	apply(t, &h, Message{By: agent("be1"), Op: "note", Text: "thinking"})
 	apply(t, &h, Message{By: agent("be1"), Op: "resolve", Point: 1, Evidence: ev})
@@ -300,7 +299,7 @@ func TestProgressResetsStale(t *testing.T) {
 }
 
 func TestMaxAgentTurns(t *testing.T) {
-	h := mustNew(t, person("qa1"), "backend", KindBug, Options{MaxAgentTurns: 3})
+	h := mustNew(t, person("qa1"), "be1", KindBug, Options{MaxAgentTurns: 3})
 	apply(t, &h, openFact(agent("be1")))
 	apply(t, &h, openFact(agent("be1")))
 	evs := apply(t, &h, openFact(agent("be1")))
@@ -313,7 +312,7 @@ func TestMaxAgentTurns(t *testing.T) {
 }
 
 func TestFinalCall(t *testing.T) {
-	h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
+	h := mustNew(t, person("qa1"), "be1", KindBug, Options{})
 	apply(t, &h, openFact(agent("be1")))
 	evs := apply(t, &h, Message{By: person("be1"), Op: "resolve", Point: 1, Text: "fine"})
 	if h.State != StateFinalCall || !reflect.DeepEqual(evs, []Event{{Kind: "final-call", Handoff: "h1", To: []string{"be1", "qa1"}}}) {
@@ -323,13 +322,13 @@ func TestFinalCall(t *testing.T) {
 	if evs := apply(t, &h, Message{By: person("qa1"), Op: "note", Text: "thanks"}); len(evs) != 0 {
 		t.Fatalf("events: %+v", evs)
 	}
-	apply(t, &h, Message{By: person("qa1"), Op: "accept"})
+	apply(t, &h, acc(h, person("qa1")))
 	// a new objection cancels the final call and the accepts
 	apply(t, &h, Message{By: agent("be1"), Op: "open", PKind: "objection", Class: "fact", Text: "wrong field", Evidence: ev})
 	if h.State != StateWorking || len(h.Accepted) != 0 {
 		t.Fatalf("state %s accepted %v", h.State, h.Accepted)
 	}
-	applyErr(t, &h, Message{By: person("qa1"), Op: "accept"}, ErrConflict)
+	applyErr(t, &h, acc(h, person("qa1")), ErrConflict)
 	apply(t, &h, Message{By: agent("be1"), Op: "resolve", Point: 2, Evidence: ev})
 	// reopen a point
 	apply(t, &h, Message{By: person("qa1"), Op: "reopen", Point: 2})
@@ -339,13 +338,13 @@ func TestFinalCall(t *testing.T) {
 	applyErr(t, &h, Message{By: person("qa1"), Op: "reopen", Point: 2}, ErrConflict)
 	apply(t, &h, Message{By: person("be1"), Op: "resolve", Point: 2})
 	// a revision restarts the final call
-	apply(t, &h, Message{By: person("qa1"), Op: "accept"})
+	apply(t, &h, acc(h, person("qa1")))
 	evs = apply(t, &h, Message{By: person("qa1"), Op: "revise", Text: "spec v2"})
 	if h.State != StateFinalCall || len(h.Accepted) != 0 || !reflect.DeepEqual(kinds(evs), []string{"final-call"}) || len(h.Revs) != 2 {
 		t.Fatalf("after revise: %s %v %+v", h.State, h.Accepted, evs)
 	}
-	apply(t, &h, Message{By: person("qa1"), Op: "accept"})
-	evs = apply(t, &h, Message{By: person("be1"), Op: "accept"})
+	apply(t, &h, acc(h, person("qa1")))
+	evs = apply(t, &h, acc(h, person("be1")))
 	if h.State != StateCompleted || !reflect.DeepEqual(evs, []Event{{Kind: "closed", Handoff: "h1", To: []string{"be1", "qa1"}}}) {
 		t.Fatalf("state %s events %+v", h.State, evs)
 	}
@@ -353,7 +352,7 @@ func TestFinalCall(t *testing.T) {
 }
 
 func TestRevise(t *testing.T) {
-	h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
+	h := mustNew(t, person("qa1"), "be1", KindBug, Options{})
 	// receiver may revise only through a proposal point
 	applyErr(t, &h, Message{By: person("be1"), Op: "revise", Text: "mine"}, ErrForbidden)
 	apply(t, &h, Message{By: person("be1"), Op: "open", PKind: "proposal", Class: "fact", Text: "rename"})
@@ -378,7 +377,7 @@ func TestRoleReceiver(t *testing.T) {
 		t.Fatal("sides before a receiver")
 	}
 	applyErr(t, &h, Message{By: person("fe1"), Op: "note", Text: "x"}, ErrForbidden)
-	apply(t, &h, openFact(agent("be2")))
+	apply(t, &h, openFact(person("be2")))
 	if h.Receiver != "be2" {
 		t.Fatalf("receiver = %q", h.Receiver)
 	}
@@ -395,7 +394,7 @@ func TestRoleReceiver(t *testing.T) {
 }
 
 func TestRejectCancel(t *testing.T) {
-	h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
+	h := mustNew(t, person("qa1"), "be1", KindBug, Options{})
 	applyErr(t, &h, Message{By: person("qa1"), Op: "reject"}, ErrForbidden)
 	applyErr(t, &h, Message{By: person("be1"), Op: "cancel"}, ErrForbidden)
 	evs := apply(t, &h, Message{By: person("be1"), Op: "reject", Text: "not ours"})
@@ -417,7 +416,8 @@ func TestAcceptanceScenario(t *testing.T) {
 		t.Fatal(err)
 	}
 	bug.ID = "bug"
-	// 2. backend's agent asks a fact question; qa's agent answers; backend's agent resolves.
+	// 2. be1 takes it; backend's agent asks a fact question; qa's agent answers; backend's agent resolves.
+	apply(t, &bug, Message{By: person("be1"), Op: "note", Text: "mine"})
 	apply(t, &bug, openFact(agent("be1")))
 	apply(t, &bug, Message{By: agent("qa1"), Op: "answer", Point: 1, Text: "total_cents", Evidence: []Evidence{{Ref: "e2e/checkout.spec.ts:18"}}})
 	evs := apply(t, &bug, Message{By: agent("be1"), Op: "resolve", Point: 1, Text: "use total_cents", Evidence: ev})
@@ -425,8 +425,8 @@ func TestAcceptanceScenario(t *testing.T) {
 		t.Fatalf("bug: %s %+v", bug.State, evs)
 	}
 	applyErr(t, &bug, Message{By: agent("be1"), Op: "accept"}, ErrForbidden)
-	apply(t, &bug, Message{By: person("qa1"), Op: "accept"})
-	evs = apply(t, &bug, Message{By: person("be1"), Op: "accept"})
+	apply(t, &bug, acc(bug, person("qa1")))
+	evs = apply(t, &bug, acc(bug, person("be1")))
 	if bug.State != StateCompleted || !reflect.DeepEqual(kinds(evs), []string{"closed"}) {
 		t.Fatalf("bug: %s %+v", bug.State, evs)
 	}
@@ -437,7 +437,7 @@ func TestAcceptanceScenario(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec.ID = "spec"
-	evs = apply(t, &spec, Message{By: person("fe1"), Op: "accept"})
+	evs = apply(t, &spec, acc(spec, person("fe1")))
 	if spec.State != StateCompleted || spec.Receiver != "fe1" {
 		t.Fatalf("spec: %s %q", spec.State, spec.Receiver)
 	}
@@ -461,8 +461,8 @@ func TestAcceptanceScenario(t *testing.T) {
 	if spec2.State != StateFinalCall || !reflect.DeepEqual(kinds(evs), []string{"final-call"}) {
 		t.Fatalf("spec2: %s %+v", spec2.State, evs)
 	}
-	apply(t, &spec2, Message{By: person("fe1"), Op: "accept"})
-	apply(t, &spec2, Message{By: person("be1"), Op: "accept"})
+	apply(t, &spec2, acc(spec2, person("fe1")))
+	apply(t, &spec2, acc(spec2, person("be1")))
 	if spec2.State != StateCompleted {
 		t.Fatalf("spec2: %s", spec2.State)
 	}
@@ -473,9 +473,14 @@ func TestAcceptanceScenario(t *testing.T) {
 		t.Fatal(err)
 	}
 	v.ID = "verify"
+	applyErr(t, &v, Message{By: agent("qa1"), Op: "note", Text: "x"}, ErrConflict) // a person takes it first
+	apply(t, &v, Message{By: person("qa1"), Op: "note", Text: "checking"})
+	if v.Receiver != "qa1" || v.State != StateFinalCall {
+		t.Fatalf("verify taken: %q %s", v.Receiver, v.State)
+	}
 	apply(t, &v, Message{By: agent("qa1"), Op: "note", Text: "checkout e2e green", Evidence: []Evidence{{Ref: "e2e/checkout.spec.ts"}}})
 	applyErr(t, &v, Message{By: agent("qa1"), Op: "accept"}, ErrForbidden)
-	evs = apply(t, &v, Message{By: person("qa1"), Op: "accept"})
+	evs = apply(t, &v, acc(v, person("qa1")))
 	if v.State != StateCompleted || !reflect.DeepEqual(kinds(evs), []string{"closed"}) {
 		t.Fatalf("verify: %s %+v", v.State, evs)
 	}
@@ -483,7 +488,7 @@ func TestAcceptanceScenario(t *testing.T) {
 
 func TestDueAndStateSince(t *testing.T) {
 	due := t0.Add(48 * time.Hour)
-	h := mustNew(t, person("qa1"), "backend", KindBug, Options{Due: &due})
+	h := mustNew(t, person("qa1"), "be1", KindBug, Options{Due: &due})
 	if h.Due == nil || !h.Due.Equal(due) || h.Due == &due || !h.StateSince.Equal(t0) {
 		t.Fatalf("due %v since %v", h.Due, h.StateSince)
 	}
@@ -505,7 +510,7 @@ func TestDueAndStateSince(t *testing.T) {
 
 func TestYesIf(t *testing.T) {
 	h := mustNew(t, person("be1"), "frontend", KindSpec, Options{Direct: true, VerifyBy: "qa"})
-	evs := apply(t, &h, Message{By: person("fe1"), Op: "accept", Text: "if the 404 shows a retry"})
+	evs := apply(t, &h, Message{By: person("fe1"), Op: "accept", Rev: 1, Text: "if the 404 shows a retry"})
 	if h.State != StateCompleted || !reflect.DeepEqual(h.Conditions, []string{"if the 404 shows a retry"}) {
 		t.Fatalf("state %s conditions %v", h.State, h.Conditions)
 	}
@@ -543,13 +548,13 @@ func TestCallAndAgenda(t *testing.T) {
 }
 
 func TestWaitingOn(t *testing.T) {
-	h := mustNew(t, person("qa1"), "backend", KindBug, Options{})
-	if w := h.WaitingOn(roles); w != "backend" {
+	if w := mustNew(t, person("qa1"), "backend", KindBug, Options{}).WaitingOn(roles); w != "backend" {
 		t.Fatalf("unclaimed: %q", w)
 	}
+	h := mustNew(t, person("qa1"), "be1", KindBug, Options{})
 	apply(t, &h, openFact(agent("be1")))
-	if w := h.WaitingOn(roles); w != "" {
-		t.Fatalf("agents working: %q", w)
+	if w := h.WaitingOn(roles); w != "qa1" {
+		t.Fatalf("agents working, be1's question is for qa1's side: %q", w)
 	}
 	apply(t, &h, Message{By: agent("qa1"), Op: "note", Text: "hm"})
 	apply(t, &h, Message{By: agent("be1"), Op: "note", Text: "hm"})
@@ -560,11 +565,11 @@ func TestWaitingOn(t *testing.T) {
 	if w := h.WaitingOn(roles); h.State != StateFinalCall || w != "be1" {
 		t.Fatalf("final call: %q", w)
 	}
-	apply(t, &h, Message{By: person("be1"), Op: "accept"})
+	apply(t, &h, acc(h, person("be1")))
 	if w := h.WaitingOn(roles); w != "qa1" {
 		t.Fatalf("final call after receiver accept: %q", w)
 	}
-	apply(t, &h, Message{By: person("qa1"), Op: "accept"})
+	apply(t, &h, acc(h, person("qa1")))
 	if w := h.WaitingOn(roles); w != "" {
 		t.Fatalf("closed: %q", w)
 	}
@@ -614,7 +619,7 @@ func TestWarnings(t *testing.T) {
 
 func TestJSONRoundTrip(t *testing.T) {
 	due := t0.Add(time.Hour)
-	h := mustNew(t, person("qa1"), "backend", KindBug, Options{Ref: "SHOP-42", VerifyBy: "qa", Due: &due})
+	h := mustNew(t, person("qa1"), "be1", KindBug, Options{Ref: "SHOP-42", VerifyBy: "qa", Due: &due})
 	apply(t, &h, Message{By: agent("be1"), Op: "open", PKind: "question", Class: "fact", Text: "x", Evidence: ev})
 	b, err := json.Marshal(h)
 	if err != nil {
