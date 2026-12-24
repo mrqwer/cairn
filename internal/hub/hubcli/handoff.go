@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -348,15 +349,39 @@ func post(cmd *cobra.Command, env Env, id string, m handoff.Message) error {
 
 func newAcceptCmd(env Env) *cobra.Command {
 	var cond string
+	var rev int
 	cmd := &cobra.Command{
 		Use:   "accept ID",
 		Short: "Accept the final call (--if: \"yes, if\" conditions, carried into the verify handoff)",
-		Args:  cobra.ExactArgs(1),
+		Long: `Accept the final call of a handoff. An accept names the spec revision it accepts: --rev N,
+the revision you read (show prints it); without --rev, the current one, which accept prints.
+When the spec changed after that revision, the hub refuses: read it again (show) first.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return post(cmd, env, args[0], handoff.Message{Op: "accept", Text: cond})
+			if rev == 0 {
+				c, _, err := env.Client(false)
+				if err != nil {
+					return err
+				}
+				v, err := c.Get(cmd.Context(), trimID(args[0]))
+				if err != nil {
+					return err
+				}
+				rev = v.Revs[len(v.Revs)-1].N
+			}
+			err := post(cmd, env, args[0], handoff.Message{Op: "accept", Text: cond, Rev: rev})
+			var ae *client.APIError
+			if errors.As(err, &ae) && ae.Status == http.StatusConflict && strings.Contains(ae.Msg, "spec changed") {
+				return fmt.Errorf("not accepted: the spec changed after revision %d; re-read it: %s handoff show %s (%s)", rev, env.prog(), trimID(args[0]), sl(ae.Msg))
+			}
+			if err == nil {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "accepted revision %d\n", rev)
+			}
+			return err
 		},
 	}
 	cmd.Flags().StringVar(&cond, "if", "", "accept with conditions")
+	cmd.Flags().IntVar(&rev, "rev", 0, "the spec revision you read (default: the current one)")
 	return cmd
 }
 
@@ -386,22 +411,23 @@ func newDecideCmd(env Env) *cobra.Command {
 				return fmt.Errorf("point %q is not a number", args[1])
 			}
 			text := args[2]
+			c, _, err := env.Client(false)
+			if err != nil {
+				return err
+			}
+			v, err := c.Get(cmd.Context(), trimID(args[0]))
+			if err != nil {
+				return err
+			}
 			if n, err := strconv.Atoi(text); err == nil {
-				c, _, err := env.Client(false)
-				if err != nil {
-					return err
-				}
-				v, err := c.Get(cmd.Context(), trimID(args[0]))
-				if err != nil {
-					return err
-				}
 				for _, p := range v.Points {
 					if p.ID == pt && n >= 1 && n <= len(p.Options) {
 						text = p.Options[n-1]
 					}
 				}
 			}
-			return post(cmd, env, args[0], handoff.Message{Op: "decide", Point: pt, Text: text})
+			// The decision is made on the revision read now.
+			return post(cmd, env, args[0], handoff.Message{Op: "decide", Point: pt, Text: text, Rev: v.Revs[len(v.Revs)-1].N})
 		},
 	}
 }

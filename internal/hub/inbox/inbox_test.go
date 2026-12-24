@@ -364,7 +364,9 @@ func TestStaticAssets(t *testing.T) {
 			t.Errorf("inbox.js uses %s", bad)
 		}
 	}
-	for _, want := range []string{"window.cairnInbox", "mount", "createTextNode"} {
+	// accept and decide carry the revision on screen; a person can reopen a settled point.
+	for _, want := range []string{"window.cairnInbox", "mount", "createTextNode", "op: 'accept', rev: rev.n", "op: 'decide', point: p.id, text: o, rev: lastRev(v)",
+		"op: 'reopen', point: p.id", "Spec changed — re-read"} {
 		if !bytes.Contains(js, []byte(want)) {
 			t.Errorf("inbox.js lacks %s", want)
 		}

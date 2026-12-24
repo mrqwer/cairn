@@ -92,7 +92,11 @@
       const txt = await r.text();
       let out = null;
       try { out = txt ? JSON.parse(txt) : null; } catch (_) { out = null; }
-      if (!r.ok) throw new Error((out && out.error) || txt || r.statusText);
+      if (!r.ok) {
+        const err = new Error((out && out.error) || txt || r.statusText);
+        err.status = r.status;
+        throw err;
+      }
       return out;
     }
 
@@ -213,9 +217,24 @@
       return out;
     }
 
+    // post sends one message. An accept or decision carries the revision the person read
+    // (msg.rev); when the spec changed since, the hub answers 409 and the page shows the new one.
     async function post(id, msg) {
-      await act(() => api('POST', '/handoffs/' + encodeURIComponent(id) + '/messages', msg), () => render());
+      try {
+        await api('POST', '/handoffs/' + encodeURIComponent(id) + '/messages', msg);
+      } catch (e) {
+        if (e.status === 409 && msg.rev) {
+          await render();
+          flash('Spec changed — re-read it (now shown) before you ' + msg.op + '. ' + e.message, true);
+        } else {
+          flash(e.message, true);
+        }
+        return;
+      }
+      await render();
     }
+
+    function lastRev(v) { const r = v.revs || []; return r.length ? r[r.length - 1].n : 0; }
 
     function inputRow(placeholder, label, onsend) {
       const inp = h('input', { type: 'text', class: 'ci-grow', placeholder, 'aria-label': placeholder });
@@ -235,14 +254,20 @@
         (p.evidence || []).length ? h('ul', { class: 'ci-ev small' }, p.evidence.map((e) =>
           h('li', null, h('code', null, e.ref || ''), e.note ? ' — ' + e.note : ''))) : null,
         p.resolution ? h('div', { class: 'ci-res small' }, 'Resolved: ', p.resolution) : null);
+      if (canAct && p.status === 'resolved' && ['final-call', 'input-required'].includes(v.state)) {
+        // Before accepting, a person may take a settled point back up (a spec revision stays
+        // with the command line or an agent's draft).
+        card.append(h('div', { class: 'ci-actions' }, h('button', { class: 'ci-btn', type: 'button', title: 'Open this point again: the final call waits until it is settled',
+          onclick: () => post(v.id, { op: 'reopen', point: p.id }) }, 'Reopen')));
+      }
       if (!canAct || p.status === 'resolved') return card;
       if (p.status === 'needs-person') {
         if ((p.options || []).length) {
           card.append(h('div', { class: 'ci-options' }, p.options.map((o, i) =>
             h('button', { class: 'ci-btn ci-opt', type: 'button', title: 'Decide: ' + clean(o),
-              onclick: () => post(v.id, { op: 'decide', point: p.id, text: o }) }, (i + 1) + '. ' + o))));
+              onclick: () => post(v.id, { op: 'decide', point: p.id, text: o, rev: lastRev(v) }) }, (i + 1) + '. ' + o))));
         }
-        card.append(inputRow('Your decision…', 'Decide', (t) => post(v.id, { op: 'decide', point: p.id, text: t })));
+        card.append(inputRow('Your decision…', 'Decide', (t) => post(v.id, { op: 'decide', point: p.id, text: t, rev: lastRev(v) })));
       } else {
         card.append(inputRow('Answer…', 'Answer', (t) => post(v.id, { op: 'answer', point: p.id, text: t })));
       }
@@ -291,9 +316,9 @@
       if (!terminal && my) {
         const acts = h('div', { class: 'ci-actions ci-decide' });
         if (v.state === 'final-call' && !(v.accepted || {})[st.me]) {
-          acts.append(h('button', { class: 'ci-btn ci-primary', type: 'button', onclick: () => post(v.id, { op: 'accept' }) }, 'Accept'));
+          acts.append(h('button', { class: 'ci-btn ci-primary', type: 'button', title: 'Accept revision ' + rev.n + ' of the spec (shown below)', onclick: () => post(v.id, { op: 'accept', rev: rev.n }) }, 'Accept rev ' + rev.n));
           const cond = h('input', { type: 'text', class: 'ci-grow', placeholder: 'Yes, if… (conditions QA will check)', 'aria-label': 'Conditions' });
-          acts.append(h('form', { class: 'ci-inline ci-grow', onsubmit: (e) => { e.preventDefault(); if (cond.value.trim()) post(v.id, { op: 'accept', text: cond.value.trim() }); } },
+          acts.append(h('form', { class: 'ci-inline ci-grow', onsubmit: (e) => { e.preventDefault(); if (cond.value.trim()) post(v.id, { op: 'accept', text: cond.value.trim(), rev: rev.n }); } },
             cond, h('button', { class: 'ci-btn', type: 'submit' }, 'Accept, if')));
         } else if (v.state === 'final-call') {
           acts.append(h('span', { class: 'ci-muted' }, 'You accepted; waiting for the other side.'));
