@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -289,6 +290,13 @@ func (s *server) add(h *handoff.Handoff, roles map[string]string, now time.Time)
 	if err := saveHandoff(s.data, *h); err != nil {
 		return err
 	}
+	s.register(h, roles, now)
+	return nil
+}
+
+// register takes a saved new handoff (id s.nextID) into memory and sends its "new" event.
+// Holds s.mu.
+func (s *server) register(h *handoff.Handoff, roles map[string]string, now time.Time) {
 	s.nextID++
 	s.handoffs[h.ID] = h
 	// Urgent: the receiver blocks the sender now (a direct handoff is a final call) or soon.
@@ -300,7 +308,6 @@ func (s *server) add(h *handoff.Handoff, roles map[string]string, now time.Time)
 		e.Role = h.To
 	}
 	s.record(now, e)
-	return nil
 }
 
 func (s *server) handleGet(w http.ResponseWriter, r *http.Request, c call) {
@@ -342,34 +349,65 @@ func (s *server) handlePost(w http.ResponseWriter, r *http.Request, c call) {
 		modelErr(w, err)
 		return
 	}
+	// The verify child is built and written before the completed parent, so a completed
+	// handoff never lacks its child: if the child cannot be made the accept is refused, and if
+	// the parent cannot be written the child is removed again.
+	var child *handoff.Handoff
+	if slices.ContainsFunc(evs, func(e handoff.Event) bool { return e.Kind == "verify" }) {
+		ch, err := buildVerify(nh, c.m, now)
+		if err != nil {
+			modelErr(w, fmt.Errorf("%w: cannot create the verify handoff: %v", handoff.ErrConflict, err))
+			return
+		}
+		ch.ID = strconv.Itoa(s.nextID)
+		if err := saveHandoff(s.data, ch); err != nil {
+			s.log.Print(err)
+			writeErr(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		child = &ch
+	}
 	if err := saveHandoff(s.data, nh); err != nil {
+		if child != nil {
+			if rerr := os.Remove(handoffPath(s.data, child.ID)); rerr != nil {
+				s.log.Printf("handoff %s: verify child %s not removed after a failed save: %v", id, child.ID, rerr)
+			}
+		}
 		s.log.Print(err)
 		writeErr(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	s.handoffs[id] = &nh
 	for _, e := range evs {
-		if e.Kind == "verify" {
-			if err := s.addVerify(nh, c.roles, now); err != nil {
-				s.log.Printf("handoff %s: verify handoff not created: %v", id, err)
-			}
-			continue
+		if e.Kind != "verify" {
+			s.record(now, client.Event{Event: e, Title: nh.Title})
 		}
-		s.record(now, client.Event{Event: e, Title: nh.Title})
+	}
+	if child != nil {
+		s.register(child, c.roles, now)
 	}
 	writeJSON(w, http.StatusOK, view(nh, c.roles, now))
 }
 
-// addVerify creates the verify child of a completed handoff: from its receiver (who did the
+// Limits of the verify child's header, so the child always fits in MaxSpec.
+const (
+	verifyHeader = 32 << 10 // bytes of conditions and resolved points
+	verifyLine   = 300      // runes per condition, point text and resolution
+)
+
+// buildVerify makes the verify child of a completed handoff: from its receiver (who did the
 // work) to VerifyBy, direct (one accept closes it), carrying the contract, the "yes, if"
-// conditions and the resolved points. Holds s.mu.
-func (s *server) addVerify(p handoff.Handoff, roles map[string]string, now time.Time) error {
+// conditions and the resolved points (cut to fit; the full ones stay on the parent).
+func buildVerify(p handoff.Handoff, m members, now time.Time) (handoff.Handoff, error) {
+	if err := recipient(m, "verify_by", p.VerifyBy); err != nil {
+		return handoff.Handoff{}, err
+	}
 	from := cmp.Or(p.Receiver, p.From)
 	if from == p.VerifyBy {
 		from = p.From
 	}
 	if from == p.VerifyBy {
-		return fmt.Errorf("verify_by %s is the only side", p.VerifyBy)
+		return handoff.Handoff{}, fmt.Errorf("verify_by %s is the only side", p.VerifyBy)
 	}
 	rev := p.Revs[len(p.Revs)-1]
 	var b strings.Builder
@@ -377,40 +415,46 @@ func (s *server) addVerify(p handoff.Handoff, roles map[string]string, now time.
 	if p.Ref != "" {
 		fmt.Fprintf(&b, "Ref: %s\n\n", p.Ref)
 	}
-	if len(p.Conditions) > 0 {
-		b.WriteString("## Conditions (accepted with \"yes, if\")\n\n")
-		for _, c := range p.Conditions {
-			fmt.Fprintf(&b, "- [ ] %s\n", c)
+	// list writes one line per item while the header has room, then counts the rest.
+	list := func(head, what string, lines []string) {
+		if len(lines) == 0 {
+			return
+		}
+		b.WriteString(head)
+		for i, l := range lines {
+			if b.Len()+len(l) > verifyHeader {
+				fmt.Fprintf(&b, "- (%d more %s in #%s)\n", len(lines)-i, what, p.ID)
+				break
+			}
+			b.WriteString(l)
 		}
 		b.WriteString("\n")
 	}
-	var resolved []handoff.Point
+	var conds, pts []string
+	for _, c := range p.Conditions {
+		conds = append(conds, fmt.Sprintf("- [ ] %s\n", truncRunes(c, verifyLine)))
+	}
 	for _, pt := range p.Points {
 		if pt.Status == "resolved" {
-			resolved = append(resolved, pt)
+			pts = append(pts, fmt.Sprintf("- #%d %s → %s\n", pt.ID, truncRunes(pt.Text, verifyLine), truncRunes(cmp.Or(pt.Resolution, "resolved"), verifyLine)))
 		}
 	}
-	if len(resolved) > 0 {
-		b.WriteString("## Resolved points\n\n")
-		for _, pt := range resolved {
-			fmt.Fprintf(&b, "- #%d %s → %s\n", pt.ID, pt.Text, cmp.Or(pt.Resolution, "resolved"))
-		}
-		b.WriteString("\n")
-	}
+	list("## Conditions (accepted with \"yes, if\")\n\n", "conditions", conds)
+	list("## Resolved points\n\n", "points", pts)
 	fmt.Fprintf(&b, "## Spec (revision %d)\n\n", rev.N)
 	spec := b.String()
 	if room := handoff.MaxSpec - len(spec); len(rev.Spec) > room {
-		spec += rev.Spec[:max(room-40, 0)] + "\n\n[truncated: see the parent handoff]\n"
+		spec += rev.Spec[:max(room-64, 0)] + "\n\n[truncated: see the parent handoff]\n"
 	} else {
 		spec += rev.Spec
 	}
 	h, err := handoff.New(handoff.Actor{Member: from}, p.VerifyBy, truncRunes("Verify: "+p.Title, handoff.MaxTitle), handoff.KindVerify,
 		strings.ToValidUTF8(spec, ""), rev.Contract, handoff.Options{Ref: p.Ref, Parent: p.ID, Direct: true, Mode: p.Mode}, now)
 	if err != nil {
-		return err
+		return handoff.Handoff{}, err
 	}
-	h.Conditions = append([]string(nil), p.Conditions...)
-	return s.add(&h, roles, now)
+	h.Conditions = slices.Clone(p.Conditions)
+	return h, nil
 }
 
 func truncRunes(s string, n int) string {

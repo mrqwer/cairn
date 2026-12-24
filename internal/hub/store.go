@@ -188,8 +188,10 @@ func saveHandoff(dir string, h handoff.Handoff) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(filepath.Join(dir, handoffDir, h.ID+".json"), b)
+	return writeAtomic(handoffPath(dir, h.ID), b)
 }
+
+func handoffPath(dir, id string) string { return filepath.Join(dir, handoffDir, id+".json") }
 
 // loadHandoffs reads every handoff and returns them with the next free numeric id.
 func loadHandoffs(dir string) (map[string]*handoff.Handoff, int, error) {
