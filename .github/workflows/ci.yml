@@ -88,10 +88,8 @@ jobs:
           if [ -d cmd/cairn-desk ]; then go build ./cmd/cairn-desk; fi
       - name: Vet
         run: go vet $WINDOWS_PKGS
-      # history is vetted but not tested here: its tests use Unix absolute
-      # paths as fixtures (/home/u/...), which are not absolute on Windows.
       - name: Unit tests
-        run: go test -p 4 $(echo $WINDOWS_PKGS | tr ' ' '\n' | grep -v /history)
+        run: go test -p 4 $WINDOWS_PKGS
 
   lint:
     runs-on: ubuntu-latest

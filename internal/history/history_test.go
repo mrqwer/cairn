@@ -6,8 +6,10 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -16,15 +18,24 @@ import (
 	"github.com/mrqwer/cairn/v4/internal/history"
 )
 
-const cfgPath = "/home/u/.config/cairn/projects/demo.toml"
+var cfgPath = P("/home/u/.config/cairn/projects/demo.toml")
+
+// P is the Unix fixture path p as an absolute path of this OS: unchanged
+// on Unix, C:\a\b for /a/b on Windows (fsx.Root drops the volume).
+func P(p string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + filepath.FromSlash(p)
+	}
+	return p
+}
 
 func newStore(t *testing.T) (history.Store, fsx.Root) {
 	t.Helper()
 	root := fsx.Root{Dir: t.TempDir()}
 	return history.Store{
 		Root:         root,
-		Path:         "/home/u/.local/state/cairn/history.jsonl",
-		AllowedRoots: []string{"/home/u/.config/cairn"},
+		Path:         P("/home/u/.local/state/cairn/history.jsonl"),
+		AllowedRoots: []string{P("/home/u/.config/cairn")},
 	}, root
 }
 
@@ -211,7 +222,7 @@ func TestUndoRecreatesRemovedFile(t *testing.T) {
 
 func TestUndoConflictWhenFileChangedSince(t *testing.T) {
 	s, root := newStore(t)
-	other := "/home/u/.config/cairn/projects/web.toml"
+	other := P("/home/u/.config/cairn/projects/web.toml")
 	write(t, root, cfgPath, "edited later\n")
 	write(t, root, other, "b\n")
 	e, _ := s.Append("edit", "c", []history.FileChange{
@@ -264,18 +275,18 @@ func TestRestore(t *testing.T) {
 
 func TestPathsOutsideAllowedRootsRefused(t *testing.T) {
 	for _, bad := range []string{
-		"/etc/passwd",
-		"/home/u/.config/cairn/../x",
-		"/home/u/.config/cairn-evil/x",
+		P("/etc/passwd"),
+		P("/home/u/.config/cairn/../x"),
+		P("/home/u/.config/cairn-evil/x"),
 		"relative/path",
 	} {
 		s, root := newStore(t)
-		write(t, root, "/etc/passwd", "root\n")
-		write(t, root, "/home/u/.config/x", "x\n")
+		write(t, root, P("/etc/passwd"), "root\n")
+		write(t, root, P("/home/u/.config/x"), "x\n")
 		fc := history.FileChange{Path: bad, Before: []byte("pwn\n"), After: []byte("pwn\n"), BeforeExists: true, AfterExists: true}
 		// craft the event file directly, bypassing Append
-		line := `{"id":"000001","ts":"2026-01-01T00:00:00Z","kind":"edit","summary":"x","files":[{"path":"` + fc.Path +
-			`","before":"cHduCg==","after":"cHduCg==","before_exists":true,"after_exists":true}]}` + "\n"
+		line := `{"id":"000001","ts":"2026-01-01T00:00:00Z","kind":"edit","summary":"x","files":[{"path":` + strconv.Quote(fc.Path) +
+			`,"before":"cHduCg==","after":"cHduCg==","before_exists":true,"after_exists":true}]}` + "\n"
 		if err := root.WriteAtomic(s.Path, []byte(line), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -285,13 +296,13 @@ func TestPathsOutsideAllowedRootsRefused(t *testing.T) {
 				t.Errorf("%s %q: err = %v", name, bad, err)
 			}
 		}
-		if got := read(t, root, "/etc/passwd"); got != "root\n" {
+		if got := read(t, root, P("/etc/passwd")); got != "root\n" {
 			t.Errorf("%q: /etc/passwd modified: %q", bad, got)
 		}
-		if _, err := os.Stat(root.Path("/home/u/.config/x")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Stat(root.Path(P("/home/u/.config/x"))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			t.Fatal(err)
 		}
-		if read(t, root, "/home/u/.config/x") != "x\n" {
+		if read(t, root, P("/home/u/.config/x")) != "x\n" {
 			t.Errorf("%q: sibling modified", bad)
 		}
 	}
@@ -344,12 +355,12 @@ func TestDiff(t *testing.T) {
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
-	n := history.Diff(history.FileChange{Path: "/p", After: []byte("x\ny\n"), AfterExists: true})
-	if n != "--- /p\n+++ /p\n(new file)\n+ x\n+ y\n" {
+	n := history.Diff(history.FileChange{Path: P("/p"), After: []byte("x\ny\n"), AfterExists: true})
+	if n != "--- "+P("/p")+"\n+++ "+P("/p")+"\n(new file)\n+ x\n+ y\n" {
 		t.Fatalf("new:\n%s", n)
 	}
-	r := history.Diff(history.FileChange{Path: "/p", Before: []byte("x\n"), BeforeExists: true})
-	if r != "--- /p\n+++ /p\n(removed)\n- x\n" {
+	r := history.Diff(history.FileChange{Path: P("/p"), Before: []byte("x\n"), BeforeExists: true})
+	if r != "--- "+P("/p")+"\n+++ "+P("/p")+"\n(removed)\n- x\n" {
 		t.Fatalf("removed:\n%s", r)
 	}
 	if same := history.Diff(change("a\n", "a\n")); same != "--- "+cfgPath+"\n+++ "+cfgPath+"\n" {
@@ -359,8 +370,8 @@ func TestDiff(t *testing.T) {
 
 func twoFiles(t *testing.T, s history.Store, root fsx.Root) (history.Event, string, string) {
 	t.Helper()
-	p1 := "/home/u/.config/cairn/projects/a.toml"
-	p2 := "/home/u/.config/cairn/projects/b.toml"
+	p1 := P("/home/u/.config/cairn/projects/a.toml")
+	p2 := P("/home/u/.config/cairn/projects/b.toml")
 	write(t, root, p1, "a-new\n")
 	write(t, root, p2, "b-new\n")
 	e, err := s.Append("edit", "two", []history.FileChange{
@@ -445,9 +456,9 @@ func TestConcurrentUndoRecordsOneEvent(t *testing.T) {
 
 func TestWriteFailureRollsBack(t *testing.T) {
 	s, root := newStore(t)
-	p1 := "/home/u/.config/cairn/projects/a.toml"
-	blocked := "/home/u/.config/cairn/blocked"
-	p2 := blocked + "/b.toml"
+	p1 := P("/home/u/.config/cairn/projects/a.toml")
+	blocked := P("/home/u/.config/cairn/blocked")
+	p2 := filepath.Join(blocked, "b.toml")
 	write(t, root, p1, "a-new\n")
 	write(t, root, blocked, "i am a file\n")
 	e, _ := s.Append("edit", "x", []history.FileChange{
@@ -524,13 +535,13 @@ func TestHugeEventLine(t *testing.T) {
 
 func TestAllowedRootEdgeCases(t *testing.T) {
 	craft := func(s history.Store, root fsx.Root, path string) {
-		line := `{"id":"000001","ts":"2026-01-01T00:00:00Z","kind":"edit","summary":"x","files":[{"path":"` + path +
-			`","before":"cHduCg==","after":"cHduCg==","before_exists":true,"after_exists":true}]}` + "\n"
+		line := `{"id":"000001","ts":"2026-01-01T00:00:00Z","kind":"edit","summary":"x","files":[{"path":` + strconv.Quote(path) +
+			`,"before":"cHduCg==","after":"cHduCg==","before_exists":true,"after_exists":true}]}` + "\n"
 		if err := root.WriteAtomic(s.Path, []byte(line), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, bad := range []string{"/home/u/.config/cairn", "/home/u/.config/cairn/", "/home/u/.config/cairn/.", "//etc/passwd"} {
+	for _, bad := range []string{P("/home/u/.config/cairn"), P("/home/u/.config/cairn/"), P("/home/u/.config/cairn/."), P("//etc/passwd")} {
 		s, root := newStore(t)
 		craft(s, root, bad)
 		if _, err := s.Restore("000001"); err == nil || !strings.Contains(err.Error(), "outside") {
@@ -539,22 +550,22 @@ func TestAllowedRootEdgeCases(t *testing.T) {
 	}
 	// duplicate slashes inside the root are cleaned and written at the clean path
 	s, root := newStore(t)
-	craft(s, root, "/home/u/.config/cairn//projects//d.toml")
+	craft(s, root, P("/home/u/.config/cairn//projects//d.toml"))
 	e, err := s.Restore("000001")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.Files[0].Path != "/home/u/.config/cairn/projects/d.toml" || read(t, root, e.Files[0].Path) != "pwn\n" {
+	if e.Files[0].Path != P("/home/u/.config/cairn/projects/d.toml") || read(t, root, e.Files[0].Path) != "pwn\n" {
 		t.Fatalf("path not cleaned: %q", e.Files[0].Path)
 	}
-	// root "/" allows everything (documented), but still not "/" itself
+	// root P("/") allows everything (documented), but still not P("/") itself
 	s, root = newStore(t)
-	s.AllowedRoots = []string{"/"}
-	craft(s, root, "/etc/x")
+	s.AllowedRoots = []string{P("/")}
+	craft(s, root, P("/etc/x"))
 	if _, err := s.Restore("000001"); err != nil {
 		t.Fatal(err)
 	}
-	craft(s, root, "/")
+	craft(s, root, P("/"))
 	if _, err := s.Restore("000001"); err == nil {
 		t.Fatal("root itself must be refused")
 	}
@@ -602,8 +613,8 @@ func TestAppendRejectsUndoKind(t *testing.T) {
 func confinedStore(t *testing.T) (history.Store, fsx.Root) {
 	t.Helper()
 	s, root := newStore(t)
-	s.AllowedRoots = append(s.AllowedRoots, "/kb")
-	s.Confined = []string{"/kb"}
+	s.AllowedRoots = append(s.AllowedRoots, P("/kb"))
+	s.Confined = []string{P("/kb")}
 	return s, root
 }
 
@@ -613,41 +624,41 @@ func TestUndoConfinedRefusesSymlink(t *testing.T) {
 		swap func(t *testing.T, root fsx.Root, outside string)
 	}{
 		{"file", func(t *testing.T, root fsx.Root, outside string) {
-			if err := os.Remove(root.Path("/kb/a/n.md")); err != nil {
+			if err := os.Remove(root.Path(P("/kb/a/n.md"))); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(outside+"/n.md", root.Path("/kb/a/n.md")); err != nil {
+			if err := os.Symlink(filepath.Join(outside, "n.md"), root.Path(P("/kb/a/n.md"))); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{"dir", func(t *testing.T, root fsx.Root, outside string) {
-			if err := os.RemoveAll(root.Path("/kb/a")); err != nil {
+			if err := os.RemoveAll(root.Path(P("/kb/a"))); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(outside, root.Path("/kb/a")); err != nil {
+			if err := os.Symlink(outside, root.Path(P("/kb/a"))); err != nil {
 				t.Fatal(err)
 			}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, root := confinedStore(t)
-			write(t, root, "/kb/a/n.md", "after\n")
+			write(t, root, P("/kb/a/n.md"), "after\n")
 			e, err := s.Append("knowledge.edit", "edit a/n.md", []history.FileChange{{
-				Path: "/kb/a/n.md", Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}})
+				Path: P("/kb/a/n.md"), Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			outside := t.TempDir()
 			// The outside file holds the event's After bytes, so an undo that
 			// followed the symlink would see a clean state and overwrite it.
-			if err := os.WriteFile(outside+"/n.md", []byte("after\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(outside, "n.md"), []byte("after\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			tc.swap(t, root, outside)
 			if _, err := s.Undo(e.ID); err == nil {
 				t.Fatal("undo through a symlink succeeded")
 			}
-			if b, _ := os.ReadFile(outside + "/n.md"); string(b) != "after\n" {
+			if b, _ := os.ReadFile(filepath.Join(outside, "n.md")); string(b) != "after\n" {
 				t.Fatalf("symlink target changed: %q", b)
 			}
 			if _, err := s.Restore(e.ID); err == nil {
@@ -659,18 +670,18 @@ func TestUndoConfinedRefusesSymlink(t *testing.T) {
 
 func TestUndoConfinedRestoresRemovedFile(t *testing.T) {
 	s, root := confinedStore(t)
-	if err := root.MkdirAll("/kb", 0o700); err != nil {
+	if err := root.MkdirAll(P("/kb"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	e, err := s.Append("knowledge.rm", "remove a/n.md", []history.FileChange{{
-		Path: "/kb/a/n.md", Before: []byte("note\n"), BeforeExists: true}})
+		Path: P("/kb/a/n.md"), Before: []byte("note\n"), BeforeExists: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Undo(e.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(t, root, "/kb/a/n.md"); got != "note\n" {
+	if got := read(t, root, P("/kb/a/n.md")); got != "note\n" {
 		t.Fatalf("got %q", got)
 	}
 	u, err := s.List(1)
@@ -680,7 +691,7 @@ func TestUndoConfinedRestoresRemovedFile(t *testing.T) {
 	if _, err := s.Undo(u[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := root.Stat("/kb/a/n.md"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := root.Stat(P("/kb/a/n.md")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("undo of the undo left the file: %v", err)
 	}
 }
@@ -690,17 +701,17 @@ func TestUndoConfinedRestoresRemovedFile(t *testing.T) {
 func TestUndoConfinedRootMissingRefused(t *testing.T) {
 	s, root := confinedStore(t)
 	e, err := s.Append("knowledge.rm", "remove a/n.md", []history.FileChange{{
-		Path: "/kb/a/n.md", Before: []byte("note\n"), BeforeExists: true}})
+		Path: P("/kb/a/n.md"), Before: []byte("note\n"), BeforeExists: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, op := range map[string]func(string) (history.Event, error){"undo": s.Undo, "restore": s.Restore} {
 		_, err := op(e.ID)
-		if !errors.Is(err, history.ErrRootMissing) || !strings.Contains(err.Error(), "/kb") {
+		if !errors.Is(err, history.ErrRootMissing) || !strings.Contains(err.Error(), filepath.FromSlash("/kb")) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	if _, err := root.Stat("/kb"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := root.Stat(P("/kb")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("root recreated: %v", err)
 	}
 }
@@ -709,9 +720,9 @@ func TestUndoConfinedRootMissingRefused(t *testing.T) {
 // the CLI); a busy lock writes nothing.
 func TestUndoTakesWriterLock(t *testing.T) {
 	s, root := confinedStore(t)
-	write(t, root, "/kb/n.md", "after\n")
+	write(t, root, P("/kb/n.md"), "after\n")
 	e, err := s.Append("knowledge.edit", "edit n.md", []history.FileChange{{
-		Path: "/kb/n.md", Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}})
+		Path: P("/kb/n.md"), Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -722,7 +733,7 @@ func TestUndoTakesWriterLock(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	if got := read(t, root, "/kb/n.md"); got != "after\n" {
+	if got := read(t, root, P("/kb/n.md")); got != "after\n" {
 		t.Fatalf("written while locked: %q", got)
 	}
 	held, released := 0, 0
@@ -730,7 +741,7 @@ func TestUndoTakesWriterLock(t *testing.T) {
 	if _, err := s.Undo(e.ID); err != nil {
 		t.Fatal(err)
 	}
-	if held != 1 || released != 1 || read(t, root, "/kb/n.md") != "before\n" {
+	if held != 1 || released != 1 || read(t, root, P("/kb/n.md")) != "before\n" {
 		t.Fatalf("held %d released %d", held, released)
 	}
 }
@@ -778,13 +789,13 @@ func TestAppendOpsRoundTrip(t *testing.T) {
 func hookStore(t *testing.T) (history.Store, fsx.Root, history.Event) {
 	t.Helper()
 	s, root := newStore(t)
-	s.AllowedRoots = append(s.AllowedRoots, "/cfg")
-	s.Confined = []string{"/cfg"}
-	write(t, root, "/cfg/a.json", "a-after\n")
-	write(t, root, "/cfg/b.json", "b-after\n")
+	s.AllowedRoots = append(s.AllowedRoots, P("/cfg"))
+	s.Confined = []string{P("/cfg")}
+	write(t, root, P("/cfg/a.json"), "a-after\n")
+	write(t, root, P("/cfg/b.json"), "b-after\n")
 	e, err := s.AppendOps("config.apply", "apply 2 items", []history.FileChange{
-		{Path: "/cfg/a.json", Before: []byte("a-before\n"), After: []byte("a-after\n"), BeforeExists: true, AfterExists: true},
-		{Path: "/cfg/b.json", Before: []byte("b-before\n"), After: []byte("b-after\n"), BeforeExists: true, AfterExists: true},
+		{Path: P("/cfg/a.json"), Before: []byte("a-before\n"), After: []byte("a-after\n"), BeforeExists: true, AfterExists: true},
+		{Path: P("/cfg/b.json"), Before: []byte("b-before\n"), After: []byte("b-after\n"), BeforeExists: true, AfterExists: true},
 	}, json.RawMessage(`[{"key":"a"},{"key":"b"}]`))
 	if err != nil {
 		t.Fatal(err)
@@ -797,24 +808,24 @@ func hookStore(t *testing.T) (history.Store, fsx.Root, history.Event) {
 // hook's ops, and a PartialError names the conflict.
 func TestUndoHookPerEntry(t *testing.T) {
 	s, root, e := hookStore(t)
-	write(t, root, "/cfg/b.json", "b-hand-edit\n")
+	write(t, root, P("/cfg/b.json"), "b-hand-edit\n")
 	called := 0
 	s.UndoHooks = map[string]history.UndoHook{"config.": func(got history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
 		called++
 		if got.ID != e.ID || string(got.Ops) != string(e.Ops) {
 			t.Errorf("hook got %+v", got)
 		}
-		a, ok, err := cur("/cfg/a.json")
+		a, ok, err := cur(P("/cfg/a.json"))
 		if err != nil || !ok || string(a) != "a-after\n" {
 			t.Errorf("cur a: %q %v %v", a, ok, err)
 		}
-		if _, _, err := cur("/etc/passwd"); err == nil {
+		if _, _, err := cur(P("/etc/passwd")); err == nil {
 			t.Error("cur read outside the allowed roots")
 		}
 		return history.UndoPlan{
-			Files:     []history.FileChange{{Path: "/cfg/a.json", Before: a, After: []byte("a-before\n"), BeforeExists: true, AfterExists: true}},
+			Files:     []history.FileChange{{Path: P("/cfg/a.json"), Before: a, After: []byte("a-before\n"), BeforeExists: true, AfterExists: true}},
 			Ops:       json.RawMessage(`[{"key":"a","undo":true}]`),
-			Conflicts: []string{"/cfg/b.json mcpServers.b"},
+			Conflicts: []string{P("/cfg/b.json mcpServers.b")},
 		}, nil
 	}}
 	u, err := s.Undo(e.ID)
@@ -822,12 +833,12 @@ func TestUndoHookPerEntry(t *testing.T) {
 	if !errors.As(err, &pe) || !errors.Is(err, history.ErrConflict) {
 		t.Fatalf("err %v", err)
 	}
-	if len(pe.Conflicts) != 1 || pe.Conflicts[0] != "/cfg/b.json mcpServers.b" ||
+	if len(pe.Conflicts) != 1 || pe.Conflicts[0] != P("/cfg/b.json mcpServers.b") ||
 		!strings.HasSuffix(err.Error(), "run cairn history restore <id> to put a target back") {
 		t.Fatalf("partial %+v: %v", pe, err)
 	}
-	if called != 1 || read(t, root, "/cfg/a.json") != "a-before\n" || read(t, root, "/cfg/b.json") != "b-hand-edit\n" {
-		t.Fatalf("files a=%q b=%q", read(t, root, "/cfg/a.json"), read(t, root, "/cfg/b.json"))
+	if called != 1 || read(t, root, P("/cfg/a.json")) != "a-before\n" || read(t, root, P("/cfg/b.json")) != "b-hand-edit\n" {
+		t.Fatalf("files a=%q b=%q", read(t, root, P("/cfg/a.json")), read(t, root, P("/cfg/b.json")))
 	}
 	if u.Kind != history.KindUndo || string(u.Ops) != `[{"key":"a","undo":true}]` || len(u.Files) != 1 {
 		t.Fatalf("undo event %+v", u)
@@ -845,40 +856,40 @@ func TestUndoHookPlanGuarded(t *testing.T) {
 	s, root, e := hookStore(t)
 	s.UndoHooks = map[string]history.UndoHook{"config.": func(history.Event, func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
 		return history.UndoPlan{Files: []history.FileChange{
-			{Path: "/cfg/a.json", Before: []byte("a-after\n"), After: []byte("x\n"), BeforeExists: true, AfterExists: true},
-			{Path: "/etc/x", After: []byte("x\n"), AfterExists: true},
+			{Path: P("/cfg/a.json"), Before: []byte("a-after\n"), After: []byte("x\n"), BeforeExists: true, AfterExists: true},
+			{Path: P("/etc/x"), After: []byte("x\n"), AfterExists: true},
 		}}, nil
 	}}
 	if _, err := s.Undo(e.ID); err == nil || !strings.Contains(err.Error(), "outside the allowed roots") {
 		t.Fatalf("err %v", err)
 	}
-	if read(t, root, "/cfg/a.json") != "a-after\n" {
+	if read(t, root, P("/cfg/a.json")) != "a-after\n" {
 		t.Fatal("written despite a refused path")
 	}
 	s.UndoHooks["config."] = func(history.Event, func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
 		return history.UndoPlan{Files: []history.FileChange{
-			{Path: "/cfg/a.json", Before: []byte("stale\n"), After: []byte("x\n"), BeforeExists: true, AfterExists: true},
-			{Path: "/cfg/b.json", Before: []byte("b-after\n"), After: []byte("b-before\n"), BeforeExists: true, AfterExists: true},
+			{Path: P("/cfg/a.json"), Before: []byte("stale\n"), After: []byte("x\n"), BeforeExists: true, AfterExists: true},
+			{Path: P("/cfg/b.json"), Before: []byte("b-after\n"), After: []byte("b-before\n"), BeforeExists: true, AfterExists: true},
 		}}, nil
 	}
 	_, err := s.Undo(e.ID)
 	var pe *history.PartialError
-	if !errors.As(err, &pe) || len(pe.Conflicts) != 1 || pe.Conflicts[0] != "/cfg/a.json" {
+	if !errors.As(err, &pe) || len(pe.Conflicts) != 1 || pe.Conflicts[0] != P("/cfg/a.json") {
 		t.Fatalf("err %v", err)
 	}
-	if read(t, root, "/cfg/a.json") != "a-after\n" || read(t, root, "/cfg/b.json") != "b-before\n" {
+	if read(t, root, P("/cfg/a.json")) != "a-after\n" || read(t, root, P("/cfg/b.json")) != "b-before\n" {
 		t.Fatal("CAS not honoured")
 	}
 	// Everything a conflict: nothing written, no undo event, plain ErrConflict.
 	s2, root2, e2 := hookStore(t)
 	s2.UndoHooks = map[string]history.UndoHook{"config.": func(history.Event, func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
-		return history.UndoPlan{Conflicts: []string{"/cfg/a.json"}}, nil
+		return history.UndoPlan{Conflicts: []string{P("/cfg/a.json")}}, nil
 	}}
 	_, err = s2.Undo(e2.ID)
 	if !errors.Is(err, history.ErrConflict) || errors.As(err, &pe) {
 		t.Fatalf("err %v", err)
 	}
-	if all, _ := s2.List(0); len(all) != 1 || read(t, root2, "/cfg/a.json") != "a-after\n" {
+	if all, _ := s2.List(0); len(all) != 1 || read(t, root2, P("/cfg/a.json")) != "a-after\n" {
 		t.Fatalf("recorded %d events", len(all))
 	}
 	// A hook error writes nothing.
@@ -897,13 +908,13 @@ func TestUndoHookNativeAndAlreadyApplied(t *testing.T) {
 	s, root, e := hookStore(t)
 	var order []string
 	s.UndoHooks = map[string]history.UndoHook{"config.": func(_ history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
-		a, _, _ := cur("/cfg/a.json")
+		a, _, _ := cur(P("/cfg/a.json"))
 		if string(a) != "a-after\n" {
 			return history.UndoPlan{}, nil
 		}
 		return history.UndoPlan{
-			Files:  []history.FileChange{{Path: "/cfg/a.json", Before: a, After: []byte("a-before\n"), BeforeExists: true, AfterExists: true}},
-			Native: func() error { order = append(order, "native:"+read(t, root, "/cfg/a.json")); return nil },
+			Files:  []history.FileChange{{Path: P("/cfg/a.json"), Before: a, After: []byte("a-before\n"), BeforeExists: true, AfterExists: true}},
+			Native: func() error { order = append(order, "native:"+read(t, root, P("/cfg/a.json"))); return nil },
 		}, nil
 	}}
 	if _, err := s.Undo(e.ID); err != nil {
@@ -924,23 +935,23 @@ func TestConfigUndoRefusesMissingBase(t *testing.T) {
 		s, root, e := hookStore(t)
 		s.UndoHooks = map[string]history.UndoHook{"config.": func(_ history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
 			if reads {
-				if _, _, err := cur("/cfg/a.json"); err != nil {
+				if _, _, err := cur(P("/cfg/a.json")); err != nil {
 					return history.UndoPlan{}, err
 				}
 			}
 			return history.UndoPlan{Files: []history.FileChange{
-				{Path: "/cfg/a.json", Before: []byte("a-after\n"), After: []byte("a-before\n"), BeforeExists: true, AfterExists: true},
-				{Path: "/cfg/new.json", After: []byte("n\n"), AfterExists: true},
-				{Path: "/cfg/b.json", Before: []byte("b-after\n"), BeforeExists: true},
+				{Path: P("/cfg/a.json"), Before: []byte("a-after\n"), After: []byte("a-before\n"), BeforeExists: true, AfterExists: true},
+				{Path: P("/cfg/new.json"), After: []byte("n\n"), AfterExists: true},
+				{Path: P("/cfg/b.json"), Before: []byte("b-after\n"), BeforeExists: true},
 			}}, nil
 		}}
-		if err := os.RemoveAll(root.Path("/cfg")); err != nil {
+		if err := os.RemoveAll(root.Path(P("/cfg"))); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.Undo(e.ID); !errors.Is(err, history.ErrRootMissing) || !strings.Contains(err.Error(), "/cfg") {
+		if _, err := s.Undo(e.ID); !errors.Is(err, history.ErrRootMissing) || !strings.Contains(err.Error(), filepath.FromSlash("/cfg")) {
 			t.Fatalf("reads=%v: %v", reads, err)
 		}
-		if _, err := root.Stat("/cfg"); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := root.Stat(P("/cfg")); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("base recreated: %v", err)
 		}
 		if all, _ := s.List(0); len(all) != 1 {
@@ -957,10 +968,10 @@ func TestUndoHookNoHookKindsUnchanged(t *testing.T) {
 		t.Error("hook called for a non-config event")
 		return history.UndoPlan{}, nil
 	}}
-	write(t, root, "/kb/n.md", "after\n")
+	write(t, root, P("/kb/n.md"), "after\n")
 	write(t, root, cfgPath, "b\n")
 	kn, err := s.Append("knowledge.edit", "edit n.md", []history.FileChange{{
-		Path: "/kb/n.md", Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}})
+		Path: P("/kb/n.md"), Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -974,7 +985,7 @@ func TestUndoHookNoHookKindsUnchanged(t *testing.T) {
 			t.Fatalf("%s: %+v %v", id, u, err)
 		}
 	}
-	if read(t, root, "/kb/n.md") != "before\n" || read(t, root, cfgPath) != "a\n" {
+	if read(t, root, P("/kb/n.md")) != "before\n" || read(t, root, cfgPath) != "a\n" {
 		t.Fatal("not reverted whole-file")
 	}
 	// Whole-file conflicts are still all-or-nothing ErrConflict, not partial.
@@ -996,7 +1007,7 @@ func kindStore(t *testing.T) (history.Store, fsx.Root, *int) {
 	calls := 0
 	s.KindRoots = map[string]history.RootsFunc{"config.": func() ([]string, error) {
 		calls++
-		return []string{"/cfg", "/repo"}, nil
+		return []string{P("/cfg"), P("/repo")}, nil
 	}}
 	return s, root, &calls
 }
@@ -1007,8 +1018,8 @@ func kindStore(t *testing.T) (history.Store, fsx.Root, *int) {
 // config event. Undo of the undo of a config event keeps the bases.
 func TestKindRootsScopedToConfigKinds(t *testing.T) {
 	s, root, calls := kindStore(t)
-	write(t, root, "/cfg/a.json", "after\n")
-	fc := history.FileChange{Path: "/cfg/a.json", Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}
+	write(t, root, P("/cfg/a.json"), "after\n")
+	fc := history.FileChange{Path: P("/cfg/a.json"), Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}
 	for _, kind := range []string{"project.edit", "knowledge.edit", "task.new"} {
 		e, err := s.Append(kind, "x", []history.FileChange{fc})
 		if err != nil {
@@ -1023,10 +1034,10 @@ func TestKindRootsScopedToConfigKinds(t *testing.T) {
 	if *calls != 0 {
 		t.Fatalf("kind roots loaded for non-config kinds: %d", *calls)
 	}
-	if read(t, root, "/cfg/a.json") != "after\n" {
+	if read(t, root, P("/cfg/a.json")) != "after\n" {
 		t.Fatal("written by a non-config event")
 	}
-	for _, p := range []string{"/repo/.git/hooks/pre-commit", "/repo/.git/config", "/repo/sub/.git/x", "/cfg/.git/config"} {
+	for _, p := range []string{P("/repo/.git/hooks/pre-commit"), P("/repo/.git/config"), P("/repo/sub/.git/x"), P("/cfg/.git/config")} {
 		e, err := s.AppendOps("config.apply", "x", []history.FileChange{{Path: p, After: []byte("evil\n"), AfterExists: true}}, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -1045,10 +1056,10 @@ func TestKindRootsScopedToConfigKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, err := s.Undo(e.ID)
-	if err != nil || read(t, root, "/cfg/a.json") != "before\n" {
+	if err != nil || read(t, root, P("/cfg/a.json")) != "before\n" {
 		t.Fatalf("config undo: %v", err)
 	}
-	if _, err := s.Undo(u.ID); err != nil || read(t, root, "/cfg/a.json") != "after\n" {
+	if _, err := s.Undo(u.ID); err != nil || read(t, root, P("/cfg/a.json")) != "after\n" {
 		t.Fatalf("undo of the undo: %v", err)
 	}
 	r, err := s.Restore(e.ID)
@@ -1069,7 +1080,7 @@ func TestKindRootsHintInRefusal(t *testing.T) {
 	s.KindRoots = map[string]history.RootsFunc{"config.": func() ([]string, error) {
 		return nil, errors.New("claude descriptor: unknown key")
 	}}
-	e, err := s.AppendOps("config.apply", "x", []history.FileChange{{Path: "/cfg/a.json", After: []byte("x"), AfterExists: true}}, nil)
+	e, err := s.AppendOps("config.apply", "x", []history.FileChange{{Path: P("/cfg/a.json"), After: []byte("x"), AfterExists: true}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1084,7 +1095,7 @@ func TestKindRootsHintInRefusal(t *testing.T) {
 // roots keep the vault wording.
 func TestRootMissingWording(t *testing.T) {
 	s, _, _ := kindStore(t)
-	e, err := s.AppendOps("config.apply", "x", []history.FileChange{{Path: "/cfg/a.json", Before: []byte("b"), BeforeExists: true}}, nil)
+	e, err := s.AppendOps("config.apply", "x", []history.FileChange{{Path: P("/cfg/a.json"), Before: []byte("b"), BeforeExists: true}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1094,7 +1105,7 @@ func TestRootMissingWording(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 	ks, _ := confinedStore(t)
-	ke, _ := ks.Append("knowledge.rm", "x", []history.FileChange{{Path: "/kb/n.md", Before: []byte("b"), BeforeExists: true}})
+	ke, _ := ks.Append("knowledge.rm", "x", []history.FileChange{{Path: P("/kb/n.md"), Before: []byte("b"), BeforeExists: true}})
 	if _, err := ks.Undo(ke.ID); !errors.Is(err, history.ErrRootMissing) || !strings.Contains(err.Error(), "vault") {
 		t.Fatalf("knowledge err %v", err)
 	}
@@ -1107,13 +1118,13 @@ func TestUndoHookNativeErrorReported(t *testing.T) {
 		s, root, e := hookStore(t)
 		boom := errors.New("native remove failed")
 		s.UndoHooks = map[string]history.UndoHook{"config.": func(_ history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
-			a, _, _ := cur("/cfg/a.json")
+			a, _, _ := cur(P("/cfg/a.json"))
 			p := history.UndoPlan{
-				Files:  []history.FileChange{{Path: "/cfg/a.json", Before: a, After: []byte("a-before\n"), BeforeExists: true, AfterExists: true}},
+				Files:  []history.FileChange{{Path: P("/cfg/a.json"), Before: a, After: []byte("a-before\n"), BeforeExists: true, AfterExists: true}},
 				Native: func() error { return boom },
 			}
 			if withConflict {
-				p.Conflicts = []string{"/cfg/b.json"}
+				p.Conflicts = []string{P("/cfg/b.json")}
 			}
 			return p, nil
 		}}
@@ -1126,7 +1137,7 @@ func TestUndoHookNativeErrorReported(t *testing.T) {
 		if errors.As(err, &pe) != withConflict {
 			t.Fatalf("conflict=%v: partial %v", withConflict, err)
 		}
-		if read(t, root, "/cfg/a.json") != "a-before\n" {
+		if read(t, root, P("/cfg/a.json")) != "a-before\n" {
 			t.Fatal("files not undone")
 		}
 	}
@@ -1138,10 +1149,10 @@ func TestUndoHookAlreadyUndoneRunsNothing(t *testing.T) {
 	s, root, e := hookStore(t)
 	natives := 0
 	s.UndoHooks = map[string]history.UndoHook{"config.": func(_ history.Event, cur func(string) ([]byte, bool, error)) (history.UndoPlan, error) {
-		a, _, _ := cur("/cfg/a.json")
+		a, _, _ := cur(P("/cfg/a.json"))
 		p := history.UndoPlan{Native: func() error { natives++; return nil }}
 		if string(a) == "a-after\n" {
-			p.Files = []history.FileChange{{Path: "/cfg/a.json", Before: a, After: []byte("a-before\n"), BeforeExists: true, AfterExists: true}}
+			p.Files = []history.FileChange{{Path: P("/cfg/a.json"), Before: a, After: []byte("a-before\n"), BeforeExists: true, AfterExists: true}}
 		}
 		return p, nil
 	}}
@@ -1152,7 +1163,7 @@ func TestUndoHookAlreadyUndoneRunsNothing(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 	all, _ := s.List(0)
-	if natives != 1 || len(all) != 2 || read(t, root, "/cfg/a.json") != "a-before\n" {
+	if natives != 1 || len(all) != 2 || read(t, root, P("/cfg/a.json")) != "a-before\n" {
 		t.Fatalf("natives %d events %d", natives, len(all))
 	}
 }
@@ -1162,7 +1173,7 @@ func TestUndoHookAlreadyUndoneRunsNothing(t *testing.T) {
 func TestRedactedDiffKeepsChangedSecretLines(t *testing.T) {
 	tok1 := "gh" + "p_" + strings.Repeat("Ab1", 12)
 	tok2 := "gh" + "p_" + strings.Repeat("Cd2", 12)
-	c := history.FileChange{Path: "/cfg/s.json", BeforeExists: true, AfterExists: true,
+	c := history.FileChange{Path: P("/cfg/s.json"), BeforeExists: true, AfterExists: true,
 		Before: []byte("a\ntoken " + tok1 + "\nz\n"), After: []byte("a\ntoken " + tok2 + "\nz\n")}
 	red := func(s string) string { return strings.NewReplacer(tok1, "[redacted]", tok2, "[redacted]").Replace(s) }
 	d := history.RedactedDiff(c, red)
@@ -1179,7 +1190,7 @@ func TestRedactedDiffKeepsChangedSecretLines(t *testing.T) {
 		t.Fatalf("fallback diff:\n%s", d)
 	}
 	// Plain lines are unchanged from Diff.
-	plain := history.FileChange{Path: "/p", BeforeExists: true, AfterExists: true, Before: []byte("a\nb\n"), After: []byte("a\nc\n")}
+	plain := history.FileChange{Path: P("/p"), BeforeExists: true, AfterExists: true, Before: []byte("a\nb\n"), After: []byte("a\nc\n")}
 	if history.RedactedDiff(plain, func(s string) string { return s }) != history.Diff(plain) {
 		t.Fatal("identity redaction changed the diff")
 	}
@@ -1194,21 +1205,21 @@ func TestKindGuardsRefuseForUndoAndRestore(t *testing.T) {
 	s.KindGuards = map[string]history.GuardFunc{"config.": func() func(string) error {
 		loads++
 		return func(p string) error {
-			if p != "/cfg/ok.json" {
+			if p != P("/cfg/ok.json") {
 				return errors.New("no enabled target produces it")
 			}
 			return nil
 		}
 	}}
-	write(t, root, "/cfg/a.json", "after\n")
-	write(t, root, "/cfg/ok.json", "after\n")
+	write(t, root, P("/cfg/a.json"), "after\n")
+	write(t, root, P("/cfg/ok.json"), "after\n")
 	fc := func(p string) history.FileChange {
 		return history.FileChange{Path: p, Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}
 	}
 	if _, err := s.Append("project.edit", "x", nil); err != nil || loads != 0 {
 		t.Fatalf("append loaded guards: %d %v", loads, err)
 	}
-	bad, err := s.AppendOps("config.apply", "x", []history.FileChange{fc("/cfg/ok.json"), fc("/cfg/a.json")}, nil)
+	bad, err := s.AppendOps("config.apply", "x", []history.FileChange{fc(P("/cfg/ok.json")), fc(P("/cfg/a.json"))}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1217,14 +1228,14 @@ func TestKindGuardsRefuseForUndoAndRestore(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	if read(t, root, "/cfg/ok.json") != "after\n" || read(t, root, "/cfg/a.json") != "after\n" {
+	if read(t, root, P("/cfg/ok.json")) != "after\n" || read(t, root, P("/cfg/a.json")) != "after\n" {
 		t.Fatal("written although a path was refused")
 	}
-	good, err := s.AppendOps("config.apply", "x", []history.FileChange{fc("/cfg/ok.json")}, nil)
+	good, err := s.AppendOps("config.apply", "x", []history.FileChange{fc(P("/cfg/ok.json"))}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Undo(good.ID); err != nil || read(t, root, "/cfg/ok.json") != "before\n" {
+	if _, err := s.Undo(good.ID); err != nil || read(t, root, P("/cfg/ok.json")) != "before\n" {
 		t.Fatalf("undo: %v", err)
 	}
 	if loads == 0 {
@@ -1241,15 +1252,15 @@ func TestRestoreChecksRefuse(t *testing.T) {
 		asked++
 		return errors.New("recorded without ops")
 	}}
-	write(t, root, "/cfg/a.json", "before\n")
-	ev, err := s.AppendOps("config.apply", "x", []history.FileChange{{Path: "/cfg/a.json", Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}}, nil)
+	write(t, root, P("/cfg/a.json"), "before\n")
+	ev, err := s.AppendOps("config.apply", "x", []history.FileChange{{Path: P("/cfg/a.json"), Before: []byte("before\n"), After: []byte("after\n"), BeforeExists: true, AfterExists: true}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Restore(ev.ID); err == nil || !strings.Contains(err.Error(), "without ops") || asked != 1 {
 		t.Fatalf("restore: %v asked %d", err, asked)
 	}
-	if read(t, root, "/cfg/a.json") != "before\n" {
+	if read(t, root, P("/cfg/a.json")) != "before\n" {
 		t.Fatal("written")
 	}
 }
@@ -1439,8 +1450,8 @@ func TestRepairFailureStillAppends(t *testing.T) {
 
 func TestUndoWritesPrivateRootsOwnerOnly(t *testing.T) {
 	s, root := newStore(t)
-	p := "/home/u/.config/cairn/board/api.json"
-	s.Private = []string{"/home/u/.config/cairn/board"}
+	p := P("/home/u/.config/cairn/board/api.json")
+	s.Private = []string{P("/home/u/.config/cairn/board")}
 	if err := root.WriteAtomic(p, []byte("new\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
