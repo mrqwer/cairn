@@ -124,9 +124,16 @@ func (s *CodexSession) open(ctx context.Context, sp Spec) error {
 	var res json.RawMessage
 	var err error
 	if sp.Resume != "" {
-		res, err = s.call(ctx, "thread/resume", map[string]any{"threadId": sp.Resume})
+		p := map[string]any{"threadId": sp.Resume}
+		if sp.ApprovalPolicy != "" {
+			p["approvalPolicy"] = sp.ApprovalPolicy
+		}
+		res, err = s.call(ctx, "thread/resume", p)
 	} else {
 		p := map[string]any{}
+		if sp.ApprovalPolicy != "" {
+			p["approvalPolicy"] = sp.ApprovalPolicy
+		}
 		if sp.Dir != "" {
 			p["cwd"] = sp.Dir
 		}
