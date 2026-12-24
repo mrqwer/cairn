@@ -279,6 +279,7 @@ type status struct {
 	Role      string `json:"role,omitempty"`
 	URL       string `json:"url,omitempty"`
 	Connected bool   `json:"connected"`
+	Live      bool   `json:"live"` // the event stream is open (notifications arrive now)
 	Error     string `json:"error,omitempty"`
 	Unread    int    `json:"unread"`
 	Urgent    int    `json:"urgent"`
@@ -305,6 +306,7 @@ func (x *Inbox) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	x.mu.Lock()
 	st.Unread, st.Urgent = x.unread, x.urgent
 	st.Connected = st.Joined && !x.meOK.IsZero() && time.Since(x.meOK) < ConnectedFor
+	st.Live = st.Joined && x.connected
 	if st.Error == "" {
 		st.Error = x.lastErr
 	}

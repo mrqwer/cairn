@@ -76,8 +76,8 @@ type session struct {
 	mu      sync.Mutex
 	log     []entry
 	seq     int
-	bytes   int // sum of size() over log
-	dropped int // entries dropped so far
+	bytes   int           // sum of size() over log
+	dropped int           // entries dropped so far
 	wake    chan struct{} // closed and replaced on every append
 	ended   bool
 	id      string

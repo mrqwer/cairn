@@ -50,12 +50,12 @@ type Options struct {
 // Server is one cairn-desk run: a loopback HTTP server behind a per-run
 // token (cookie), with Host, Origin and CSRF checks on top.
 type Server struct {
-	o      Options
-	ln     net.Listener
-	port   int
-	token  string // the browser's secret (cookie)
-	csrf   string // header every write carries (random per run, server-side)
-	hosts  map[string]bool
+	o     Options
+	ln    net.Listener
+	port  int
+	token string // the browser's secret (cookie)
+	csrf  string // header every write carries (random per run, server-side)
+	hosts map[string]bool
 
 	store    *store
 	board    Board

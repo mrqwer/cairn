@@ -248,9 +248,9 @@ func TestHubInboxNotifiesAndCounts(t *testing.T) {
 	// Wait for the follower to connect (events are taken from then on).
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		var st struct{ Connected bool }
+		var st struct{ Live bool }
 		ts.must(200, "GET", "/api/hub/status", nil, &st)
-		if st.Connected {
+		if st.Live { // the event stream is open, not only /v1/me answered
 			break
 		}
 		if time.Now().After(deadline) {
