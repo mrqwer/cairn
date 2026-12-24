@@ -1,0 +1,365 @@
+package desk
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/mrqwer/cairn/v4/internal/runner"
+)
+
+// entry is one line of a session's chat log: a runner event, or one of the
+// desk's own kinds: "user" (a prompt sent) and "approval-done" (Text is
+// allowed|denied|expired).
+type entry struct {
+	Seq        int             `json:"seq"`
+	Kind       string          `json:"kind"`
+	Text       string          `json:"text,omitempty"`
+	Tool       string          `json:"tool,omitempty"`
+	Input      json.RawMessage `json:"input,omitempty"`
+	ApprovalID string          `json:"approval_id,omitempty"`
+	SessionID  string          `json:"session_id,omitempty"`
+}
+
+// maxLog bounds a session's kept log; older entries are dropped (a page
+// opened later starts from the oldest kept one).
+const maxLog = 5000
+
+// session is one running (or ended) conversation.
+type session struct {
+	Key     string `json:"key"`
+	Project string `json:"project"`
+	Tool    string `json:"tool"`
+
+	rs      runner.Session
+	mcpFile string
+	started time.Time
+
+	mu      sync.Mutex
+	log     []entry
+	seq     int
+	wake    chan struct{} // closed and replaced on every append
+	ended   bool
+	id      string
+	title   string
+	pending map[string]bool // open approval ids
+}
+
+// sessionInfo is what the conversation list shows.
+type sessionInfo struct {
+	Key     string    `json:"key"`
+	Project string    `json:"project"`
+	Tool    string    `json:"tool"`
+	ID      string    `json:"id"`
+	Title   string    `json:"title"`
+	Running bool      `json:"running"`
+	Pending int       `json:"pending"`
+	Started time.Time `json:"started"`
+}
+
+func (s *session) info() sessionInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return sessionInfo{Key: s.Key, Project: s.Project, Tool: s.Tool, ID: s.id, Title: s.title,
+		Running: !s.ended, Pending: len(s.pending), Started: s.started}
+}
+
+func (s *session) appendLocked(e entry) {
+	s.seq++
+	e.Seq = s.seq
+	s.log = append(s.log, e)
+	if len(s.log) > maxLog {
+		s.log = slices.Delete(s.log, 0, len(s.log)-maxLog)
+	}
+	close(s.wake)
+	s.wake = make(chan struct{})
+}
+
+func (s *session) add(e entry) {
+	s.mu.Lock()
+	s.appendLocked(e)
+	s.mu.Unlock()
+}
+
+// since returns the entries after seq, the channel closed on the next
+// append, and whether the session has ended.
+func (s *session) since(seq int) ([]entry, <-chan struct{}, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i, _ := slices.BinarySearchFunc(s.log, seq+1, func(e entry, t int) int { return e.Seq - t })
+	return slices.Clone(s.log[i:]), s.wake, s.ended
+}
+
+// expire marks every open approval as no longer answerable.
+func (s *session) expireLocked() {
+	for id := range s.pending {
+		s.appendLocked(entry{Kind: "approval-done", ApprovalID: id, Text: "expired"})
+	}
+	clear(s.pending)
+}
+
+// pump moves runner events into the log until the session ends.
+func (m *sessions) pump(s *session) {
+	for ev := range s.rs.Events() {
+		e := entry{Kind: ev.Kind, Text: ev.Text, Tool: ev.Tool, Input: ev.Input, ApprovalID: ev.ApprovalID, SessionID: ev.SessionID}
+		s.mu.Lock()
+		learned := ev.SessionID != "" && ev.SessionID != s.id
+		if learned {
+			s.id = ev.SessionID
+		}
+		switch ev.Kind {
+		case "approval":
+			s.pending[ev.ApprovalID] = true
+		case "turn-end", "exit":
+			// codex drops a turn's open approvals at turn end; claude's
+			// end with the process.
+			if ev.Kind == "exit" || s.Tool == "codex" {
+				s.expireLocked()
+			}
+		}
+		if ev.Kind == "exit" {
+			s.ended = true
+		}
+		s.appendLocked(e)
+		id, title := s.id, s.title
+		s.mu.Unlock()
+		if learned {
+			m.remember(s, id, title)
+		}
+	}
+	s.mu.Lock()
+	if !s.ended { // channel closed without an exit event
+		s.ended = true
+		s.appendLocked(entry{Kind: "exit"})
+	}
+	s.mu.Unlock()
+	if s.mcpFile != "" {
+		_ = os.Remove(s.mcpFile)
+	}
+}
+
+// sessions holds the conversations of this desk run.
+type sessions struct {
+	srv *Server
+	mu  sync.Mutex
+	m   map[string]*session
+}
+
+func (m *sessions) get(key string) (*session, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.m[key]
+	return s, ok
+}
+
+func (m *sessions) list(project string) []sessionInfo {
+	m.mu.Lock()
+	all := make([]*session, 0, len(m.m))
+	for _, s := range m.m {
+		if project == "" || s.Project == project {
+			all = append(all, s)
+		}
+	}
+	m.mu.Unlock()
+	out := make([]sessionInfo, 0, len(all))
+	for _, s := range all {
+		out = append(out, s.info())
+	}
+	slices.SortFunc(out, func(a, b sessionInfo) int { return b.Started.Compare(a.Started) })
+	return out
+}
+
+func (m *sessions) remember(s *session, id, title string) {
+	if err := m.srv.store.remember(s.Project, Recent{ID: id, Tool: s.Tool, Title: title, At: m.srv.now().UTC()}); err != nil {
+		m.srv.logf("cairn-desk: save recent conversation: %v", err)
+	}
+}
+
+const maxRunning = 32
+
+// start launches tool in project p (resuming resume when set).
+func (m *sessions) start(p Project, tool, resume, model string) (*session, error) {
+	if tool != "claude" && tool != "codex" {
+		return nil, fmt.Errorf("unknown tool %q (claude or codex)", tool)
+	}
+	if len(resume) > 200 || len(model) > 100 {
+		return nil, errors.New("resume id or model too long")
+	}
+	m.mu.Lock()
+	running := 0
+	for _, s := range m.m {
+		if s.info().Running {
+			running++
+		}
+	}
+	m.mu.Unlock()
+	if running >= maxRunning {
+		return nil, fmt.Errorf("at most %d conversations at once; stop one first", maxRunning)
+	}
+	o := m.srv.o
+	key := "s" + randHex(8)
+	sp := runner.Spec{Tool: tool, Dir: p.Path, Resume: resume, Model: model, Env: o.ChildEnv}
+	s := &session{Key: key, Project: p.ID, Tool: tool, started: m.srv.now(), wake: make(chan struct{}),
+		pending: map[string]bool{}, id: resume}
+	switch tool {
+	case "claude":
+		sp.Binary = o.Claude
+		f, err := m.srv.writeMCPConfig(key)
+		if err != nil {
+			return nil, err
+		}
+		sp.MCPConfig, s.mcpFile = f, f
+	case "codex":
+		sp.Binary = o.Codex
+		sp.ApprovalPolicy = "on-request"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	rs, err := runner.Start(ctx, sp)
+	if err != nil {
+		if s.mcpFile != "" {
+			_ = os.Remove(s.mcpFile)
+		}
+		return nil, err
+	}
+	s.rs = rs
+	if id := rs.ID(); id != "" {
+		s.id = id
+	}
+	m.mu.Lock()
+	m.m[key] = s
+	m.mu.Unlock()
+	go m.pump(s)
+	if s.id != "" {
+		m.remember(s, s.id, "")
+	}
+	return s, nil
+}
+
+const maxPrompt = 256 << 10
+
+func (m *sessions) send(ctx context.Context, s *session, prompt string) error {
+	if prompt == "" || len(prompt) > maxPrompt || !utf8.ValidString(prompt) {
+		return fmt.Errorf("prompt must be 1..%d bytes of UTF-8", maxPrompt)
+	}
+	s.mu.Lock()
+	if s.ended {
+		s.mu.Unlock()
+		return errors.New("this conversation has ended; resume it to continue")
+	}
+	first := s.title == ""
+	if first {
+		s.title = shorten(prompt, 80)
+	}
+	id, title := s.id, s.title
+	s.appendLocked(entry{Kind: "user", Text: prompt})
+	s.mu.Unlock()
+	if first && id != "" {
+		m.remember(s, id, title)
+	}
+	if err := s.rs.Send(ctx, prompt); err != nil {
+		s.add(entry{Kind: "error", Text: "send: " + err.Error()})
+		return err
+	}
+	return nil
+}
+
+func (m *sessions) approve(s *session, id string, allow bool) error {
+	s.mu.Lock()
+	open := s.pending[id]
+	s.mu.Unlock()
+	if !open {
+		return errors.New("this approval is no longer open")
+	}
+	if err := s.rs.Approve(id, allow); err != nil {
+		// Gone on the tool's side (timed out, turn over): close the card.
+		s.mu.Lock()
+		if s.pending[id] {
+			delete(s.pending, id)
+			s.appendLocked(entry{Kind: "approval-done", ApprovalID: id, Text: "expired"})
+		}
+		s.mu.Unlock()
+		return errors.New("this approval is no longer open")
+	}
+	text := "denied"
+	if allow {
+		text = "allowed"
+	}
+	s.mu.Lock()
+	if s.pending[id] {
+		delete(s.pending, id)
+		s.appendLocked(entry{Kind: "approval-done", ApprovalID: id, Text: text})
+	}
+	s.mu.Unlock()
+	return nil
+}
+
+// stop ends the session's process and forgets it.
+func (m *sessions) stop(s *session) error {
+	err := s.rs.Stop()
+	m.mu.Lock()
+	delete(m.m, s.Key)
+	m.mu.Unlock()
+	return err
+}
+
+func (m *sessions) stopAll() {
+	m.mu.Lock()
+	all := make([]*session, 0, len(m.m))
+	for _, s := range m.m {
+		all = append(all, s)
+	}
+	m.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, s := range all {
+		wg.Go(func() { _ = m.stop(s) })
+	}
+	wg.Wait()
+}
+
+func shorten(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:n-1]) + "…"
+}
+
+// writeMCPConfig writes the claude --mcp-config file of one session: our
+// own binary as the "cairn" MCP server, told through env how to reach this
+// desk (its URL, the run's secret and the session key). 0600, removed when
+// the session ends and when the desk exits.
+func (srv *Server) writeMCPConfig(key string) (string, error) {
+	dir := filepath.Join(srv.o.State, "run")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	cmd := srv.o.MCPCommand
+	if len(cmd) == 0 {
+		exe, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		cmd = []string{exe, "mcp"}
+	}
+	cfg := map[string]any{"mcpServers": map[string]any{"cairn": map[string]any{
+		"command": cmd[0], "args": cmd[1:],
+		"env": map[string]string{envURL: srv.baseURL(), envSecret: srv.secret, envSession: key},
+	}}}
+	b, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	p := filepath.Join(dir, key+".mcp.json")
+	if err := writeAtomic(p, b); err != nil {
+		return "", err
+	}
+	return p, nil
+}
