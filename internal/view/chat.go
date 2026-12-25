@@ -78,17 +78,30 @@ func ConvChat(e Env, a adapter.Adapter, c conv.Conversation, before int64, n int
 		return out, err
 	}
 	_ = f.Close()
+	msgs, prev, err := ChatPage(hr, path, a.History.SecretFields, before, n)
+	if err != nil {
+		return out, err
+	}
+	out.Msgs, out.Prev = append(out.Msgs, msgs...), prev
+	return out, nil
+}
+
+// ChatPage is the page of up to n items of the transcript at path that
+// start before offset before (0: the end), read with hr: every text made
+// safe and redacted (secretFields: the adapter's extra secret keys), then
+// cut. prev is the older page's offset (0: none).
+func ChatPage(hr index.HistoryReader, path string, secretFields []string, before int64, n int) ([]ChatMsg, int64, error) {
 	es, prev, err := hr.Page(path, before, n)
 	if err != nil {
-		return out, fmt.Errorf("%s: %s", ui.SafeLine(path), ui.SafeLine(err.Error()))
+		return nil, 0, fmt.Errorf("%s: %s", ui.SafeLine(path), ui.SafeLine(err.Error()))
 	}
+	out := make([]ChatMsg, 0, len(es))
 	for _, x := range es {
-		out.Msgs = append(out.Msgs, ChatMsg{Role: ui.SafeLine(x.Role), Kind: ui.SafeLine(x.Kind), At: x.At,
+		out = append(out, ChatMsg{Role: ui.SafeLine(x.Role), Kind: ui.SafeLine(x.Kind), At: x.At,
 			// Redacted first, then cut (ruling L): a secret across the cut is
 			// masked whole.
-			Text:    index.CapText(index.RedactFields(ui.SafeText(x.Text), a.History.SecretFields)),
-			Summary: ui.SafeLine(index.RedactFields(ui.SafeLine(x.Summary), a.History.SecretFields))})
+			Text:    index.CapText(index.RedactFields(ui.SafeText(x.Text), secretFields)),
+			Summary: ui.SafeLine(index.RedactFields(ui.SafeLine(x.Summary), secretFields))})
 	}
-	out.Prev = prev
-	return out, nil
+	return out, prev, nil
 }
