@@ -95,4 +95,7 @@ pre{margin:6px 0 0;padding:8px;background:var(--bg);border-radius:var(--r);overf
   .chat{height:calc(100vh - 90px)}
   .msg{max-width:100%}
 }
+pre.json{color:var(--muted);tab-size:4}
+.j-key{color:var(--accent)} .j-str,.j-text{color:var(--ok)} .j-num{color:var(--warn)} .j-lit{color:var(--crit)}
+.j-text{display:block;margin:2px 0 2px 16px;padding-left:8px;border-left:2px solid var(--line)}
 pre.cmd{background:var(--bg);border-left:3px solid var(--warn);font:13px/1.45 var(--mono);max-height:none}

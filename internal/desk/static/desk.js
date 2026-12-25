@@ -32,6 +32,42 @@
     if (Array.isArray(c) && c.every((x) => typeof x === 'string')) return c.join(' ');
     return null;
   }
+  // jsonParts splits JSON text into indented [class, text] parts. The text may
+  // be cut short. lines: a string of several lines shows as such ('text').
+  function jsonParts(text, lines) {
+    const toks = str(text).match(/"(?:[^"\\]|\\[^])*"?|[{}[\],:]|[^\s{}[\],:"]+/g) || [];
+    const out = [];
+    let depth = 0;
+    // A 'text' part is a block of its own: no comma or line break after it.
+    const block = () => out.length > 0 && out[out.length - 1][0] === 'text';
+    const nl = () => out.push(['', (block() ? '' : '\n') + '  '.repeat(Math.min(depth, 40))]);
+    toks.forEach((t, i) => {
+      if (t === '{' || t === '[') {
+        out.push(['p', t]);
+        depth++;
+        if (toks[i + 1] !== '}' && toks[i + 1] !== ']') nl();
+      } else if (t === '}' || t === ']') {
+        depth = Math.max(0, depth - 1);
+        if (toks[i - 1] !== '{' && toks[i - 1] !== '[') nl();
+        out.push(['p', t]);
+      } else if (t === ',') {
+        if (!block()) out.push(['p', t]);
+        nl();
+      } else if (t === ':') out.push(['p', ': ']);
+      else if (t[0] === '"') {
+        let v = null;
+        try { v = JSON.parse(t); } catch (_) { try { v = JSON.parse(t + '"'); } catch (__) { /* cut inside an escape */ } }
+        const key = toks[i + 1] === ':';
+        if (lines && !key && v !== null && v.includes('\n')) out.push(['text', shown(v.replace(/\r\n/g, '\n'))]);
+        else out.push([key ? 'key' : 'str', shown(v === null ? t : JSON.stringify(v))]);
+      } else out.push([/^-?\d/.test(t) ? 'num' : 'lit', shown(t)]);
+    });
+    return out;
+  }
+  function isJSON(s) {
+    if (!/^\s*[{[]/.test(s)) return false;
+    try { JSON.parse(s); return true; } catch (_) { return false; }
+  }
   // END text-safety
 
   function h(tag, attrs, ...kids) {
@@ -245,11 +281,22 @@
   // ---- Saved messages ----
   const pastHref = (project, tool, id, account) => '#/h/' + [project, tool, id, account || ''].map(encodeURIComponent).join('/');
 
+  const jsonPre = (text, lines) => h('pre', { class: 'json' }, jsonParts(text, lines).map(([c, t]) => c ? h('span', { class: 'j-' + c }, t) : t));
+  // fold is a closed block; its body is made when it is first opened.
+  function fold(summary, body) {
+    const d = h('details', { class: 'tool' }, h('summary', {}, summary));
+    d.addEventListener('toggle', () => { if (d.open && d.children.length === 1) d.append(...[body()].flat().filter(Boolean)); });
+    return d;
+  }
+
   function pastMsg(m) {
     if (m.kind === 'text') return h('div', { class: 'msg ' + (m.role === 'user' ? 'user' : 'text') }, m.text);
     if (m.kind === 'compact') return h('details', { class: 'tool' }, h('summary', {}, '⟲ Context compacted, summary'), h('pre', {}, shown(m.text)));
-    return h('details', { class: 'tool' }, h('summary', {}, (m.kind === 'tool_use' ? '⚙ ' : '↳ ') + (m.summary || 'tool')),
-      h('pre', {}, shown(m.text)));
+    // A long input is cut, so it may not parse.
+    const json = isJSON(m.text) || m.kind === 'tool_use' && /^\s*\{\s*"/.test(m.text);
+    const d = fold((m.kind === 'tool_use' ? '⚙ ' : '↳ ') + (m.summary || 'tool'), () => json ? jsonPre(m.text, true) : h('pre', {}, shown(m.text)));
+    d.dataset.key = m.at + m.kind + m.summary;
+    return d;
   }
 
   // pastBlock is the saved part of a conversation at the top of log; older
@@ -275,8 +322,10 @@
     const atEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
     const renew = (page) => {
       log.querySelectorAll('.msg.shown').forEach((x) => x.remove()); // in the page now
+      const open = new Set([...box.querySelectorAll('details[open]')].map((x) => x.dataset.key));
       box.replaceChildren(more);
       show(page);
+      box.querySelectorAll('details').forEach((x) => { if (x.dataset.key && open.has(x.dataset.key)) x.open = true; });
       log.scrollTop = log.scrollHeight;
     };
     more.addEventListener('click', older);
@@ -471,9 +520,11 @@
     function json(v) { try { return JSON.stringify(v, null, 2); } catch (_) { return String(v); } }
     // A tool call's raw command in its own monospace block, then the whole
     // input; both with hidden characters spelled out.
-    function toolBody(input) {
+    // An approval shows strict JSON (lines off): a text of several lines
+    // could pass for other fields.
+    function toolBody(input, lines) {
       const c = command(input);
-      return [c === null ? null : h('pre', { class: 'cmd' }, shown(c)), h('pre', {}, shown(json(input)))];
+      return [c === null ? null : h('pre', { class: 'cmd' }, shown(c)), jsonPre(json(input), lines)];
     }
 
     function approvalCard(e) {
@@ -499,7 +550,7 @@
           if (!titled) { title.textContent = e.text.slice(0, 80); titled = true; }
           log.append(h('div', { class: 'msg user' }, e.text)); break;
         case 'text': log.append(h('div', { class: 'msg text' }, e.text)); break;
-        case 'tool': log.append(h('details', { class: 'tool' }, h('summary', {}, '⚙ ' + e.tool), toolBody(e.input))); break;
+        case 'tool': log.append(fold('⚙ ' + e.tool, () => toolBody(e.input, true))); break;
         case 'approval': {
           const c = approvalCard(e);
           cards.set(e.approval_id, c);
