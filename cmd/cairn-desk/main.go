@@ -5,6 +5,12 @@
 //	cairn-desk mcp [--state DIR] [--no-approve]
 //	                                       stdio MCP server (started by claude/codex)
 //	cairn-desk hub …, cairn-desk handoff …  the team hub (same as cairn's commands)
+//	cairn-desk run [--account NAME] claude|codex [args…]
+//	                                       the tool in this terminal, shared with the UI and send
+//	cairn-desk send SESSION TEXT…          queue a message for a running session
+//	cairn-desk queue SESSION [--drop ID | --move ID POS]
+//	cairn-desk sessions                    the running sessions
+//	cairn-desk hook …                      (internal: the tool's hooks report here)
 //	cairn-desk --version
 package main
 
@@ -21,6 +27,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/v4/internal/desk"
+	"github.com/mrqwer/cairn/v4/internal/desk/host"
 	"github.com/mrqwer/cairn/v4/internal/hub/hubcli"
 )
 
@@ -44,13 +51,27 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && (args[0] == "hub" || args[0] == "handoff") {
 		return runHub(ctx, args, stdout, stderr)
 	}
+	if len(args) > 0 {
+		switch args[0] {
+		case "run":
+			return runRun(ctx, args[1:], stderr)
+		case "send":
+			return runSend(ctx, args[1:], os.Stdin, stdout, stderr)
+		case "queue":
+			return runQueue(ctx, args[1:], stdout, stderr)
+		case "sessions":
+			return runSessions(ctx, stdout, stderr)
+		case "hook":
+			return host.RunHook(args[1:], os.Stdin, stdout, stderr)
+		}
+	}
 	fs := flag.NewFlagSet("cairn-desk", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	port := fs.Int("port", 0, "port on 127.0.0.1 (0: any free port)")
 	noBrowser := fs.Bool("no-browser", false, "do not open the browser")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	fs.Usage = func() {
-		say(stderr, "usage: cairn-desk [--port N] [--no-browser] | cairn-desk mcp | cairn-desk --version")
+		say(stderr, "usage: cairn-desk [--port N] [--no-browser] | cairn-desk run|send|queue|sessions … | cairn-desk mcp | cairn-desk --version")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
