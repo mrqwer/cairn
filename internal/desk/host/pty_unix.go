@@ -154,8 +154,9 @@ func rawTerminal() (restore func()) {
 		return func() {}
 	}
 	return func() {
-		// Modes a killed tool leaves on: mouse, paste, alternate screen, hidden cursor.
-		_, _ = os.Stdout.WriteString("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1049l\x1b[?25h\x1b[0m")
+		// Modes a killed tool leaves on: mouse, paste, hidden cursor (not the
+		// alternate screen: leaving one never entered moves the cursor).
+		_, _ = os.Stdout.WriteString("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?25h\x1b[0m")
 		_ = unix.IoctlSetTermios(fd, ioctlSetTermios, old)
 	}
 }
