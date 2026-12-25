@@ -22,11 +22,12 @@ const (
 )
 
 // HistoryEntry is one item of a conversation as a person reads it: a
-// text turn, a tool call or a tool's result. (index.Entry is the index
+// text turn, a tool call, a tool's result or the summary that replaced the
+// context at a compaction. (index.Entry is the index
 // record of a transcript, hence the longer name.)
 type HistoryEntry struct {
 	Role    string // "user" | "assistant" | "tool"
-	Kind    string // "text" | "tool_use" | "tool_result"
+	Kind    string // "text" | "tool_use" | "tool_result" | "compact"
 	At      time.Time
 	Text    string // capped at EntryReadMax: redact, then CapText
 	Summary string // tool_use: "Bash · go test ./..."; tool_result: first line; else ""
@@ -327,10 +328,27 @@ type claudePart struct {
 // claudeEntries decodes one Claude Code line (the claudeLine shape):
 // text parts as text (tool-injected wrappers skipped, as Parse does),
 // tool_use and tool_result parts as tool entries; thinking and images
-// are left out.
+// are left out. A compaction's summary, which claude writes as a user
+// message, has its own kind.
 func claudeEntries(b []byte, off int64) []HistoryEntry {
-	var l claudeLine
-	if json.Unmarshal(b, &l) != nil || (l.Type != "user" && l.Type != "assistant") || l.IsMeta || len(l.Message) == 0 {
+	var l struct {
+		claudeLine
+		Compact    bool `json:"isCompactSummary"`
+		Attachment struct {
+			Type   string          `json:"type"`
+			Mode   string          `json:"commandMode"`
+			Prompt json.RawMessage `json:"prompt"`
+		} `json:"attachment"`
+	}
+	if json.Unmarshal(b, &l) != nil {
+		return nil
+	}
+	if a := l.Attachment; l.Type == "attachment" && a.Type == "queued_command" && a.Mode == "prompt" {
+		// A message the person sent while a turn was running.
+		l.Type = "user"
+		l.Message, _ = json.Marshal(map[string]any{"role": "user", "content": a.Prompt})
+	}
+	if (l.Type != "user" && l.Type != "assistant") || l.IsMeta || len(l.Message) == 0 {
 		return nil
 	}
 	var m claudeMessage
@@ -357,6 +375,9 @@ func claudeEntries(b []byte, off int64) []HistoryEntry {
 	var s string
 	if json.Unmarshal(m.Content, &s) == nil {
 		addText(s)
+		if l.Compact && len(out) == 1 {
+			out[0].Kind = "compact"
+		}
 		return out
 	}
 	var parts []claudePart

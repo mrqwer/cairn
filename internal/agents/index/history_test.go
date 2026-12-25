@@ -299,3 +299,31 @@ func TestHistoryOverMaxLine(t *testing.T) {
 		t.Fatalf("%v %+v", err, es)
 	}
 }
+
+func TestClaudeHistoryQueuedAndCompact(t *testing.T) {
+	queued := func(mode, prompt string) string {
+		return `{"type":"attachment","timestamp":"2026-12-01T09:00:00Z","attachment":{"type":"queued_command","commandMode":"` + mode + `","prompt":` + prompt + `}}`
+	}
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	lines := []string{
+		claudeText("before"),
+		queued("prompt", `"sent mid turn"`),
+		queued("prompt", `[{"type":"text","text":"with an image"},{"type":"image"}]`),
+		queued("task-notification", `"<task-notification>done</task-notification>"`),
+		`{"type":"attachment","attachment":{"type":"date","prompt":"no"}}`,
+		`{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued"}}`,
+	}
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	es, _, err := history(t, "claude-jsonl@1").Page(p, 0, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := kinds(es[1:]), "user/text,user/text,user/compact"; got != want {
+		t.Fatalf("kinds %s, want %s", got, want)
+	}
+	if es[1].Text != "sent mid turn" || es[1].At.IsZero() || es[2].Text != "with an image" {
+		t.Errorf("queued: %+v", es[1:3])
+	}
+}
