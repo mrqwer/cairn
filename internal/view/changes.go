@@ -176,9 +176,16 @@ func (s realSource) Changes(ctx context.Context, projectID string) (ChangesJSON,
 	if !found {
 		return ChangesJSON{}, fmt.Errorf("no project %s", Safe(projectID))
 	}
+	return ChangesIn(ctx, s.e.Root, projectID, dirs)
+}
+
+// ChangesIn is Changes over the directories of a project given by the
+// caller (cairn-desk's projects are folders, not workspace entries): dirs
+// are absolute and clean, the first one the project's root.
+func ChangesIn(ctx context.Context, root fsx.Root, projectID string, dirs []string) (ChangesJSON, error) {
 	all, cancel := context.WithTimeout(ctx, ChangesDeadline)
 	defer cancel()
-	c := &changes{ctx: all, root: s.e.Root, out: ChangesJSON{Project: projectID, Trees: []ChangedTree{}}, budget: ChangesMaxDiff}
+	c := &changes{ctx: all, root: root, out: ChangesJSON{Project: projectID, Trees: []ChangedTree{}}, budget: ChangesMaxDiff}
 	note := ""
 	if len(dirs) > 0 {
 		wts, cut, n := worktreesOf(all, dirs[0])
