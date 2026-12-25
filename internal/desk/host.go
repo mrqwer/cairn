@@ -67,6 +67,6 @@ type HostApproval struct {
 // noHost is the host source before the host package is wired in.
 type noHost struct{}
 
-func (noHost) List() ([]HostInfo, error)            { return nil, nil }
-func (noHost) Dial(HostInfo) (hostClient, error)    { return nil, errNoHost }
-func (s *Server) host() hostSource                  { return s.o.Host }
+func (noHost) List() ([]HostInfo, error)         { return nil, nil }
+func (noHost) Dial(HostInfo) (hostClient, error) { return nil, errNoHost }
+func (s *Server) host() hostSource               { return s.o.Host }

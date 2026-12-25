@@ -226,7 +226,9 @@ func uiError(w http.ResponseWriter, code int, err error) {
 	writeJSON(w, code, map[string]string{"error": ui.SafeLine(err.Error())})
 }
 
-func (s *Server) uiJobs(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, s.ui.list()) }
+func (s *Server) uiJobs(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.ui.list())
+}
 
 // uiCancel: desk jobs end at once; there is nothing to cancel.
 func (s *Server) uiCancel(w http.ResponseWriter, r *http.Request) {
@@ -238,7 +240,9 @@ func (s *Server) uiCancel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int{"id": n})
 }
 
-func (s *Server) uiSeen(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, map[string]bool{"ok": true}) }
+func (s *Server) uiSeen(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
 
 // uiUsage: plan usage is cairn's (its refresher); the desk shows none.
 func (s *Server) uiUsage(w http.ResponseWriter, _ *http.Request) {

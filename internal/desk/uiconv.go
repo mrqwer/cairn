@@ -197,7 +197,7 @@ func (s *Server) rows(ctx context.Context) ([]Project, map[string]string, []conv
 			default:
 				r.c.State = "idle"
 			}
-			if si.Running && si.ID != "" {
+			if si.ID != "" { // ended too: its row stands for the saved one
 				running[si.Tool+"\x00"+si.ID] = true
 			}
 			out = append(out, r)

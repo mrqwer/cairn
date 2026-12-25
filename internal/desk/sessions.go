@@ -90,7 +90,7 @@ type session struct {
 	title   string
 	pending map[string]entry // open approvals by id
 	working bool             // a prompt was sent and its turn has not ended
-	draft   string          // a prefilled first prompt (Start review); cleared by the first send
+	draft   string           // a prefilled first prompt (Start review); cleared by the first send
 }
 
 // sessionInfo is what the conversation list shows.
@@ -450,6 +450,15 @@ func (m *sessions) approve(s *session, id string, allow bool) error {
 	return nil
 }
 
+// end ends the session's process and keeps it listed, ended (its log
+// readable, resumable), as when the tool exits by itself.
+func (m *sessions) end(s *session) error {
+	err := s.rs.Stop()
+	<-s.pumped
+	m.srv.ui.changed()
+	return err
+}
+
 // stop ends the session's process and forgets it. It returns once pump
 // has drained the events and removed the MCP config.
 func (m *sessions) stop(s *session) error {
@@ -545,9 +554,9 @@ func (s *session) approvals() []uiApproval {
 	return out
 }
 
-// chat is one page of the session's log as chat messages: up to n entries
-// before seq before (0: the end), oldest first, and the seq of the older
-// page (0: none).
+// chat is one page of the session's log as chat messages: up to n of
+// them from entries before seq before (0: the end), oldest first, and the
+// seq to pass as before for the older page (0: none).
 func (s *session) chat(before int64, n int) ([]view.ChatMsg, int64) {
 	s.mu.Lock()
 	log := s.log
@@ -555,37 +564,48 @@ func (s *session) chat(before int64, n int) ([]view.ChatMsg, int64) {
 	if before > 0 {
 		end, _ = slices.BinarySearchFunc(log, int(before), func(e entry, t int) int { return e.Seq - t })
 	}
-	start := max(0, end-n)
-	page := slices.Clone(log[start:end])
-	s.mu.Unlock()
-	var prev int64
-	if start > 0 {
-		prev = int64(page[0].Seq)
-	}
-	at := s.started
-	out := make([]view.ChatMsg, 0, len(page))
-	for _, e := range page {
-		m := view.ChatMsg{At: at, Kind: "text"}
-		switch e.Kind {
-		case "user":
-			m.Role, m.Text = "user", e.Text
-		case "text":
-			m.Role, m.Text = "assistant", e.Text
-		case "tool":
-			m.Role, m.Kind, m.Summary, m.Text = "assistant", "tool_use", ui.SafeLine(e.Tool), string(e.Input)
-		case "approval":
-			m.Role, m.Text = "assistant", "asks to run "+e.Tool
-		case "approval-done":
-			m.Role, m.Text = "user", "permission "+e.Text
-		case "error":
-			m.Role, m.Text = "assistant", "error: "+e.Text
-		case "dropped", "exit":
-			m.Role, m.Text = "assistant", strings.TrimSpace("— "+e.Kind+" "+e.Text)
-		default:
-			continue
+	var picked []view.ChatMsg
+	first := 0
+	i := end - 1
+	for ; i >= 0 && len(picked) < n; i-- {
+		if m, ok := chatMsg(log[i], s.started); ok {
+			picked = append(picked, m)
+			first = log[i].Seq
 		}
-		m.Text = index.CapText(index.Redact(ui.SafeText(m.Text)))
-		out = append(out, m)
 	}
-	return out, prev
+	s.mu.Unlock()
+	slices.Reverse(picked)
+	var prev int64
+	if i >= 0 && len(picked) > 0 {
+		prev = int64(first)
+	}
+	if picked == nil {
+		picked = []view.ChatMsg{}
+	}
+	return picked, prev
+}
+
+// chatMsg is a log entry as a chat message (false: not shown).
+func chatMsg(e entry, at time.Time) (view.ChatMsg, bool) {
+	m := view.ChatMsg{At: at, Kind: "text"}
+	switch e.Kind {
+	case "user":
+		m.Role, m.Text = "user", e.Text
+	case "text":
+		m.Role, m.Text = "assistant", e.Text
+	case "tool":
+		m.Role, m.Kind, m.Summary, m.Text = "assistant", "tool_use", ui.SafeLine(e.Tool), string(e.Input)
+	case "approval":
+		m.Role, m.Text = "assistant", "asks to run "+e.Tool
+	case "approval-done":
+		m.Role, m.Text = "user", "permission "+e.Text
+	case "error":
+		m.Role, m.Text = "assistant", "error: "+e.Text
+	case "dropped", "exit":
+		m.Role, m.Text = "assistant", strings.TrimSpace("— "+e.Kind+" "+e.Text)
+	default:
+		return m, false
+	}
+	m.Text = index.CapText(index.Redact(ui.SafeText(m.Text)))
+	return m, true
 }

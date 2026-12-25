@@ -121,8 +121,11 @@ func (s *Server) actionOf(r *http.Request, id string, q url.Values) (action, err
 		if row.sess == nil {
 			return action{}, errors.New("only a conversation the desk started can be stopped here; end a terminal one in its terminal")
 		}
+		if row.c.State == "stopped" {
+			return action{}, errors.New("this conversation is not running")
+		}
 		return action{label: "Stop", command: "stop " + row.c.Label, destroys: true, run: func() (string, []string, error) {
-			return "", []string{"stopped"}, s.sess.stop(row.sess)
+			return "", []string{"stopped"}, s.sess.end(row.sess)
 		}}, nil
 	case actProjectAdd:
 		path := get("path")
