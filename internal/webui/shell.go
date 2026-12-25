@@ -31,6 +31,8 @@ type Caps struct {
 	// Desk: projects are folders added on the page; the desk's settings,
 	// hub join and Start work.
 	Desk bool `json:"desk"`
+	// Usage: plan usage of the accounts (/ui/usage has a source).
+	Usage bool `json:"usage"`
 	// Actions are the action ids the server runs (/ui/action/{id}); nil:
 	// every one.
 	Actions []string `json:"actions,omitempty"`

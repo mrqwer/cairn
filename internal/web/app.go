@@ -169,7 +169,7 @@ type uiState struct {
 // webCaps is what cairn web does: everything but the desk's own features
 // (approval cards and the message queue of JSON-protocol and hosted
 // sessions, folders as projects).
-var webCaps = webui.Caps{Screen: true, Keys: true, Tmux: true, Hub: true, History: true, Harness: true}
+var webCaps = webui.Caps{Screen: true, Keys: true, Tmux: true, Hub: true, History: true, Harness: true, Usage: true}
 
 func ids(cs []view.HomeConv) []string {
 	out := make([]string, len(cs))

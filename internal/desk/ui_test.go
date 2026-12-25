@@ -398,6 +398,10 @@ func TestUISavedConversationsAndAccounts(t *testing.T) {
 	}
 	if ss, ok := ts.sess.get(j.Open); !ok || ss.Account != "work" {
 		t.Errorf("resumed on %+v", ss)
+	}	// A new conversation on a picked account.
+	j = ts.job("/ui/action/agents.new", map[string]string{"project": pid, "tool": "claude", "account": "work"})
+	if ss, ok := ts.sess.get(j.Open); j.Code != 0 || !ok || ss.Account != "work" {
+		t.Errorf("new on work: %+v", j)
 	}
 }
 

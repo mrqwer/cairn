@@ -109,6 +109,12 @@ func TestBrowserDesk(t *testing.T) {
 	shot("hub-1280x800")
 	go1("#/settings", "the settings", `!!document.querySelector('input[aria-label="Quiet hours"]')`)
 	shot("settings-1280x800")
+	// Accounts without plan usage (no source) and without cairn's login flow.
+	go1("#/accounts", "the accounts", `document.querySelectorAll('tbody tr.row').length >= 2`)
+	if got := c.eval(`(() => { const t = document.querySelector('.main').textContent; return !t.includes('Limits') && !t.includes('Add account') && !document.querySelector('.uchip a') })()`); got != "true" {
+		t.Errorf("accounts on the desk show usage or cairn's account actions: %s", c.eval(`document.querySelector('.main').textContent`))
+	}
+	shot("accounts-1280x800")
 	go1("#/", "home with the project", `document.querySelector('.main').textContent.includes('shop-api')`)
 	shot("home-1280x800")
 

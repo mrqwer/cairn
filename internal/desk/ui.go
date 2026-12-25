@@ -121,7 +121,6 @@ func (s *Server) uiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /ui/jobs", s.uiJobs)
 	mux.HandleFunc("POST /ui/jobs/{n}/cancel", s.uiCancel)
 	mux.HandleFunc("GET /ui/accounts", s.uiAccounts)
-	mux.HandleFunc("GET /ui/usage", s.uiUsage)
 	mux.HandleFunc("GET /ui/action/{id}", s.uiPreview)
 	mux.HandleFunc("POST /ui/action/{id}", s.uiRun)
 	mux.HandleFunc("POST /ui/send", s.uiSend)
@@ -244,11 +243,6 @@ func (s *Server) uiSeen(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// uiUsage: plan usage is cairn's (its refresher); the desk shows none.
-func (s *Server) uiUsage(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"updated_at": 0, "accounts": []any{}})
-}
-
 // uiAccount is one account as the Accounts screen lists it.
 type uiAccount struct {
 	Tool     string   `json:"tool"`
@@ -268,6 +262,10 @@ func (s *Server) uiAccounts(w http.ResponseWriter, _ *http.Request) {
 		if si := ss.info(); si.Running {
 			running[si.Tool+"/"+accountName(ss.Account)]++
 		}
+	}
+	hosted, _ := s.host().List()
+	for _, h := range hosted {
+		running[h.Tool+"/"+accountName(h.Account)]++
 	}
 	out := []uiAccount{}
 	for _, t := range deskTools {

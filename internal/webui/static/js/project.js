@@ -3,7 +3,7 @@ import { S, TOOL_ICON, avatar, btn, can, cap, card, empty, h, head, icon, loadAc
 import { act, newTools } from './commands.js';
 import { openAction } from './palette.js';
 import { convRows } from './conversations.js';
-import { projectAccounts } from './accounts.js';
+import { newOn, projectAccounts } from './accounts.js';
 import { historyBody } from './history.js';
 import { boardPanel } from './board.js';
 import { projectButtons } from './control.js';
@@ -30,6 +30,7 @@ export function projectHead() {
   const btns = can('ws.open') ? [btn('Open', 'play', 'Enter', () => act('ws.open', { project: p.id }), 'primary')] : [];
   const news = newTools().map(([k, tool]) => btn(tool, TOOL_ICON[tool] || 'bot', 'n ' + k, () => act('agents.new', { project: p.id, tool }), 'tool'));
   if (news.length) btns.push(h('div', { class: 'group', role: 'group', 'aria-label': 'new conversation' }, news));
+  if (cap('desk') && ((S.accounts && S.accounts.accounts) || []).length > 2) btns.push(btn('On account…', 'key', '', () => newOn(p.id)));
   btns.push(...projectButtons(p));
   // The default account is in More (the palette); Apply shows only when
   // the config and tmux differ (spec v4: essentials first).

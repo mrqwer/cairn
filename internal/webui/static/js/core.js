@@ -314,6 +314,7 @@ setInterval(() => { if (S.logins.size) loadAccounts(true); }, 3000);
 // loadUsage reads the usage cache (force: refreshed now).
 export let usageBusy = false;
 export async function loadUsage(force) {
+  if (!cap('usage')) return; // no usage source (cairn-desk)
   if (usageBusy) return;
   usageBusy = true;
   try { S.usage = await getJSON('/ui/usage' + (force ? '?refresh=1' : '')); } catch (e) { /* the next poll retries */ } finally { usageBusy = false; }

@@ -7,7 +7,7 @@ import { jumps } from './keys.js';
 import { goEntries } from './nav.js';
 import { act, actionIdOf, convObject, copyBtn, curProject, hintOf, moveTo, newTools, rename, targets, toggleDock, undoLast } from './commands.js';
 import { addProject } from './settings.js';
-import { addAccount, defaultAccount, switchAccount } from './accounts.js';
+import { addAccount, defaultAccount, newOn, switchAccount } from './accounts.js';
 import { convActions, projectActions } from './control.js';
 
 // actionsFor are the actions of the current row (or selection) and the
@@ -35,6 +35,7 @@ export function actionsFor() {
   if (scr().actions) scr().actions(r, add, pid);
   if (pid) {
     for (const [k, tool] of newTools()) add('n ' + k, 'new ' + tool + ' conversation · ' + pid, () => act('agents.new', { project: pid, tool }), '', 'cairn agent new ' + tool);
+    if (cap('desk') && ((S.accounts && S.accounts.accounts) || []).length > 2) add('', 'new conversation on account… · ' + pid, () => newOn(pid), '', 'cairn agent new --account');
     projectActions(add, pid, r);
     add('N', 'edit notes · ' + pid, () => act('note.open', { project: pid }), '', 'cairn note ' + pid);
     add('e', 'edit project config · ' + pid, () => act('ws.edit', { project: pid }), '', 'cairn project edit ' + pid);
