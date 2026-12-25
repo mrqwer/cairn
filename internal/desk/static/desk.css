@@ -61,7 +61,10 @@ textarea{width:100%;resize:vertical}
 .past{display:contents}
 .older{align-self:center;flex-shrink:0}
 .chat{display:flex;flex-direction:column;height:calc(100vh - 110px);min-height:420px}
-.chathead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.chathead{margin-bottom:10px}
+.chattitle{display:flex;gap:10px;align-items:center}
+.chattitle h1{flex:1;min-width:0;margin:0;font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chatstatus{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .log{flex:1;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:12px;display:flex;flex-direction:column;gap:8px}
 .msg{white-space:pre-wrap;word-wrap:break-word;padding:8px 12px;border-radius:var(--r);max-width:92%}
 .msg.user{align-self:flex-end;background:var(--accent-soft);border:1px solid var(--accent-line)}

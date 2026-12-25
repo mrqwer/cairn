@@ -233,6 +233,15 @@
     }, 10000);
   }
 
+  // chatHead is the title of a conversation with its statuses below.
+  function chatHead(accts, project, tool, account, title, action, ...statuses) {
+    return h('div', { class: 'chathead' },
+      h('div', { class: 'chattitle' },
+        h('a', { href: '#/p/' + project, class: 'btn sm', 'aria-label': 'Back to the project', title: 'Back to the project' }, '←'), title, action),
+      h('div', { class: 'chatstatus' }, h('span', { class: 'pill' }, tool),
+        account ? h('span', { class: 'pill', title: account }, accountName(accts, tool, account)) : null, ...statuses));
+  }
+
   // ---- Saved messages ----
   const pastHref = (project, tool, id, account) => '#/h/' + [project, tool, id, account || ''].map(encodeURIComponent).join('/');
 
@@ -389,10 +398,8 @@
     }));
     prompt.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(e); });
     view.replaceChildren(h('section', { class: 'chat' },
-      h('div', { class: 'chathead' }, h('a', { href: '#/p/' + project, class: 'btn sm' }, '← ' + tool),
-        first.account ? h('span', { class: 'pill', title: first.account }, accountName(accts, tool, first.account)) : null,
-        pill, h('strong', { class: 'grow' }, first.title || ''),
-        h('span', { class: 'muted small mono' }, id)),
+      chatHead(accts, project, tool, first.account, h('h1', {}, first.title || '(untitled)'), null,
+        pill, h('span', { class: 'muted small mono' }, id)),
       log,
       warnRow,
       h('form', { class: 'composer', onsubmit: send }, prompt, sendBtn)));
@@ -427,6 +434,8 @@
     tab('projects');
     const [info, accts] = await Promise.all([api('GET', '/api/sessions/' + encodeURIComponent(key)), api('GET', '/api/accounts')]);
     const log = h('div', { class: 'log', role: 'log' });
+    const title = h('h1', {}, info.title || 'New conversation');
+    let titled = !!info.title;
     const status = h('span', { class: 'pill ok' }, 'running');
     const sid = h('span', { class: 'muted small mono' }, info.id || '');
     const prompt = h('textarea', { rows: info.draft ? 8 : 2, placeholder: 'Message (Ctrl+Enter to send)', 'aria-label': 'Message' });
@@ -485,7 +494,9 @@
 
     function render(e) {
       switch (e.kind) {
-        case 'user': log.append(h('div', { class: 'msg user' }, e.text)); break;
+        case 'user':
+          if (!titled) { title.textContent = e.text.slice(0, 80); titled = true; }
+          log.append(h('div', { class: 'msg user' }, e.text)); break;
         case 'text': log.append(h('div', { class: 'msg text' }, e.text)); break;
         case 'tool': log.append(h('details', { class: 'tool' }, h('summary', {}, '⚙ ' + e.tool), toolBody(e.input))); break;
         case 'approval': {
@@ -537,9 +548,7 @@
     es.onerror = () => { if (es && es.readyState === EventSource.CLOSED) say('Lost the conversation stream.'); };
 
     view.replaceChildren(h('section', { class: 'chat' },
-      h('div', { class: 'chathead' }, h('a', { href: '#/p/' + info.project, class: 'btn sm' }, '← ' + info.tool),
-        info.account ? h('span', { class: 'pill', title: info.account }, accountName(accts, info.tool, info.account)) : null,
-        status, sid, h('span', { class: 'grow' }), stopBtn),
+      chatHead(accts, info.project, info.tool, info.account, title, stopBtn, status, sid),
       log,
       h('form', { class: 'composer', onsubmit: send }, prompt, sendBtn)));
     if (block) {
