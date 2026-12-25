@@ -8,6 +8,7 @@ import { filterKey } from './keys.js';
 import { renderMain } from './table.js';
 import { help, palette } from './palette.js';
 import { jobDone, renderDock, setDockHeight, toast, toggleDock } from './commands.js';
+import { clean } from './safe.js';
 export const SVGNS = 'http://www.w3.org/2000/svg';
 export const meta = (n) => document.querySelector('meta[name="' + n + '"]').content;
 export const CSRF = meta('cairn-csrf');
@@ -20,13 +21,15 @@ export function h(tag, props, ...kids) {
   for (const [k, v] of Object.entries(props || {})) {
     if (v === undefined || v === null || v === false) continue;
     if (k === 'class') el.className = v;
-    else if (k === 'text') el.textContent = v;
+    else if (k === 'text') el.textContent = clean(v);
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else el.setAttribute(k, v === true ? '' : String(v));
+    else el.setAttribute(k, v === true ? '' : clean(v));
   }
+  // Text loses control, bidi and invisible characters (safe.js): what an
+  // agent or a teammate wrote cannot read differently from what it is.
   for (const c of kids.flat()) {
     if (c === null || c === undefined || c === false) continue;
-    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    el.append(c instanceof Node ? c : document.createTextNode(clean(c)));
   }
   return el;
 }
@@ -209,6 +212,18 @@ export const S = {
   history: null, prefix: null, mainKey: '', optimistic: new Map(), seen: new Map(),
   accounts: null, accountsAt: 0, usage: null, logins: new Map(), after: new Map(), dropOpt: [], curIdx: {}, offline: false,
 };
+
+// ---------- capabilities ----------
+// caps is what this server does (/ui/state "caps", internal/webui Caps):
+// cairn web has tmux (a pane's screen, keys, windows), cairn-desk has
+// approval cards, the message queue and its folders as projects. cap(n)
+// is one of them; can(id) whether the server runs action id.
+export const caps = () => (S.data && S.data.caps) || {};
+export const cap = (n) => caps()[n] === true;
+export const can = (id) => { const a = caps().actions; return !a || a.includes(id); };
+// modulesOf are the rail's modules (nav.js): the state's, else the caps
+// that are on (a screen of module "history" shows where caps.history is).
+export const modulesOf = (d) => (d && d.modules) || (d && d.caps ? Object.keys(d.caps).filter((k) => d.caps[k] === true) : null);
 
 // ---------- server ----------
 export async function getJSON(path) {

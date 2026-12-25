@@ -64,6 +64,7 @@ type uiProject struct {
 	Convs   []string `json:"convs"`
 	Rev     string   `json:"rev"`
 	Board   *uiBoard `json:"board,omitempty"`
+	Key     string   `json:"key"` // the desk's own id (its /api/projects/{id})
 }
 
 type uiConv struct {
@@ -367,7 +368,7 @@ func (s *Server) uiStateDoc(w http.ResponseWriter, r *http.Request) {
 		st.Now = append(st.Now, uiTone{fmt.Sprintf("%d working", n), "info"})
 	}
 	for _, p := range ps {
-		up := uiProject{ID: ids[p.ID], Root: ui.SafeLine(p.Path), Windows: []any{}, Convs: byProject[p.ID], State: uiTone{"idle", "idle"}}
+		up := uiProject{ID: ids[p.ID], Key: p.ID, Root: ui.SafeLine(p.Path), Windows: []any{}, Convs: byProject[p.ID], State: uiTone{"idle", "idle"}}
 		if up.Convs == nil {
 			up.Convs = []string{}
 		}
@@ -454,6 +455,8 @@ type uiChatJSON struct {
 	view.ChatJSON
 	Approvals []uiApproval `json:"approvals"`
 	Queue     []uiQueued   `json:"queue"`
+	// Draft is a prefilled first message (Start review, Start work).
+	Draft string `json:"draft,omitempty"`
 }
 
 type uiApproval struct {
@@ -502,6 +505,7 @@ func (s *Server) uiChat(w http.ResponseWriter, r *http.Request) {
 	case row.sess != nil:
 		out.Msgs, out.Prev = row.sess.chat(before, n)
 		out.Approvals = row.sess.approvals()
+		out.Draft = ui.SafeText(row.sess.info().Draft)
 	default:
 		if row.path == "" {
 			break // no transcript yet: an empty page

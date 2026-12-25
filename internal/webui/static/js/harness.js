@@ -108,8 +108,8 @@ addEventListener('keydown', (e) => {
 export default {
   hash: '#/harness',
   // Below the divider once it was opened (spec §3.2); g c and the palette always reach it.
-  get rail() { return store.getItem('cairn.harness.seen') ? { label: 'Harness', icon: 'sliders', order: 2, section: 'system' } : null; },
-  jump: { key: 'c', label: 'harness', icon: 'sliders', order: 6 },
+  get rail() { return store.getItem('cairn.harness.seen') ? { label: 'Harness', icon: 'sliders', order: 2, section: 'system', module: 'harness' } : null; },
+  jump: { key: 'c', label: 'harness', icon: 'sliders', order: 6, module: 'harness' },
   route: (p) => p[0] === 'harness' && { view: 'harness', tab: p[1] === 'memory' ? 'memory' : 'items' },
   tabs: () => [{ id: 'items', label: 'Items', n: H ? H.inventory.rows.length : undefined, icon: 'layers', hash: '#/harness' },
     { id: 'memory', label: 'Memory chain', n: H && H.memory ? H.memory.files.length : undefined, icon: 'note', hash: '#/harness/memory' }],

@@ -13,7 +13,7 @@ export function navOf(screens, modules, reserved) {
     if (s.jump) {
       if (taken.has(s.jump.key)) throw new Error('screens: g ' + s.jump.key + ' of ' + view + ' is taken by ' + taken.get(s.jump.key));
       taken.set(s.jump.key, view);
-      if (on(s.rail || {})) jumps.push({ view, hash: s.hash, ...s.jump });
+      if (on(s.rail || {}) && on(s.jump)) jumps.push({ view, hash: s.hash, ...s.jump });
     }
     if (s.rail && on(s.rail)) rail.push({ view, hash: s.hash, ...s.rail });
   }

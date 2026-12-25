@@ -13,3 +13,4 @@ export { default as harness } from './harness.js';
 export { default as chat } from './chat.js';
 export { default as changes } from './changes.js';
 export { default as hub } from './hub.js';
+export { default as settings } from './settings.js';

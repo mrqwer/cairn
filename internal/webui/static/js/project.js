@@ -1,5 +1,5 @@
 // A project: overview, board, conversations, windows, git, history.
-import { S, TOOL_ICON, avatar, btn, card, empty, h, head, icon, loadAccounts, loadHistory, projectOf } from './core.js';
+import { S, TOOL_ICON, avatar, btn, can, cap, card, empty, h, head, icon, loadAccounts, loadHistory, projectOf } from './core.js';
 import { act, newTools } from './commands.js';
 import { openAction } from './palette.js';
 import { convRows } from './conversations.js';
@@ -23,24 +23,27 @@ export function projectHead() {
   const r = S.route;
   const p = projectOf(r.id);
   if (!p) return head(r.id, icon('folder'), 'No project ' + r.id, null, []);
-  const facts = [h('span', {}, icon('win', 'sm'), h('b', {}, p.live + '/' + p.total), ' windows live'), h('span', {}, icon('chat', 'sm'), h('b', {}, p.convs.length), ' conversations')];
+  const facts = [cap('tmux') ? h('span', {}, icon('win', 'sm'), h('b', {}, p.live + '/' + p.total), ' windows live') : h('span', {}, icon('play', 'sm'), h('b', {}, p.live), ' running'), h('span', {}, icon('chat', 'sm'), h('b', {}, p.convs.length), ' conversations')];
+  if (!cap('tmux')) facts.push(h('span', { class: 'mono' }, icon('folder', 'sm'), p.root));
   if (p.git) facts.push(h('span', { class: 'mono' }, icon('branch', 'sm'), h('b', {}, p.git.branch), p.git.changed ? h('span', { class: 'warn' }, ' · ' + p.git.changed + ' changed') : ''));
   if (p.changes) facts.push(h('span', {}, icon('plan', 'sm'), 'plan ', h('b', { class: 'warn' }, p.changes + ' changes')));
   for (const a of projectAccounts(p.id)) facts.push(h('span', {}, icon('key', 'sm'), a.tool + ' account ', h('b', {}, a.name)));
-  const btns = [btn('Open', 'play', 'Enter', () => act('ws.open', { project: p.id }), 'primary')];
+  const btns = can('ws.open') ? [btn('Open', 'play', 'Enter', () => act('ws.open', { project: p.id }), 'primary')] : [];
   const news = newTools().map(([k, tool]) => btn(tool, TOOL_ICON[tool] || 'bot', 'n ' + k, () => act('agents.new', { project: p.id, tool }), 'tool'));
   if (news.length) btns.push(h('div', { class: 'group', role: 'group', 'aria-label': 'new conversation' }, news));
   btns.push(...projectButtons(p));
   // The default account is in More (the palette); Apply shows only when
   // the config and tmux differ (spec v4: essentials first).
-  btns.push(btn('Plan', 'plan', '', () => act('ws.plan', { project: p.id })));
-  if (p.changes) btns.push(btn('Apply ' + p.changes, 'apply', '', () => act('ws.apply', { project: p.id }), 'danger'));
+  if (can('ws.plan')) btns.push(btn('Plan', 'plan', '', () => act('ws.plan', { project: p.id })));
+  if (p.changes && can('ws.apply')) btns.push(btn('Apply ' + p.changes, 'apply', '', () => act('ws.apply', { project: p.id }), 'danger'));
+  if (cap('desk')) btns.push(btn('Remove', 'x', '', () => act('project.remove', { project: p.id }, null, { ask: true }), 'ghost'));
   return head(p.id, avatar(p.id, p.state.tone, true), p.id, facts, btns, h('span', { class: 'pill ' + p.state.tone }, h('span', { class: 'dot ' + p.state.tone }), p.state.text), 'stack');
 }
 export function projectTabs() {
   const r = S.route;
   const p = projectOf(r.id);
-  const tabs = [['overview', 'Overview', null, 'home'], ['board', 'Board', p && p.board && p.board.open, 'check'], ['conversations', 'Conversations', p && p.convs.length, 'chat'], ['windows', 'Windows', p && p.total, 'win'], ['git', 'Git', null, 'branch'], ['history', 'History', null, 'history']];
+  const tabs = [['overview', 'Overview', null, 'home'], ['board', 'Board', p && p.board && p.board.open, 'check'], ['conversations', 'Conversations', p && p.convs.length, 'chat'], ['windows', 'Windows', p && p.total, 'win'], ['git', 'Git', null, 'branch'], ['history', 'History', null, 'history']]
+    .filter(([id]) => (id !== 'windows' || cap('tmux')) && (id !== 'history' || cap('history')) && (id !== 'git' || cap('tmux')));
   return tabs.map(([id, label, n, icon]) => ({ id, label, n, icon, hash: '#/project/' + encodeURIComponent(r.id) + '/' + id }));
 }
 export function projectCols() {

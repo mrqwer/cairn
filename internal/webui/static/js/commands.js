@@ -1,7 +1,7 @@
 // The commands: every action is an allowlisted id the server builds into
 // a cairn argv (view.WebAction); the Commands panel shows that argv before
 // it runs and its output after. The toasts live in its bar.
-import { DOCK, READONLY, S, TOASTS, clockOf, dur, fades, getJSON, h, icon, iconBtn, ids, jobsSoon, loadAccounts, postForm, refreshSoon, render, replace, store, tip } from './core.js';
+import { DOCK, READONLY, S, TOASTS, can, clockOf, dur, fades, getJSON, h, icon, iconBtn, ids, jobsSoon, loadAccounts, postForm, refreshSoon, render, replace, store, tip } from './core.js';
 import { curRow, renderMain } from './table.js';
 import { ask, confirmRun, pick } from './palette.js';
 
@@ -40,7 +40,10 @@ export const HINT = {
 };
 // hintOf is the one-line hint of a command line ("cairn <verb> …"): its
 // verbs, singular or plural noun (CLI v2 renames them), map to an action.
-export function hintOf(cmd) {
+export function hintOf(cmd) { return HINT[actionIdOf(cmd)] || ''; }
+// actionIdOf is the action id of a command line ("cairn <verb> …"), or
+// undefined.
+export function actionIdOf(cmd) {
   let w = cmd.split(' ').slice(1);
   if (w[0] === '--socket') w = w.slice(2);
   w = w.map((x) => x.replace(/^--/, ''));
@@ -54,7 +57,7 @@ export function hintOf(cmd) {
   else if (noun) id = noun + '.' + ({ open: 'resume', rename: 'name', jump: 'resume' }[w[1]] || w[1]);
   else if (w[0] === 'sync') id = w.includes('plan') ? 'ws.plan' : w.length > 1 ? 'ws.apply' : 'ws.up';
   else id = { open: 'ws.open', plan: 'ws.plan', apply: 'ws.apply', up: 'ws.up', undo: 'history.undo', doctor: 'doctor' }[w[0]];
-  return HINT[id] || '';
+  return id;
 }
 export function convObject(cs) {
   const one = (c) => '"' + c.label + '" (' + c.tool + ' · ' + (c.project || 'unassigned') + ')';
@@ -96,6 +99,7 @@ export function newTools() {
 export let chain = Promise.resolve();
 export function act(id, params, items, opt) {
   if (READONLY) { toast('warn', 'read-only: this server refuses actions'); return Promise.resolve(null); }
+  if (!can(id)) { toast('warn', id + ': not available here'); return Promise.resolve(null); }
   // The selection is cleared when this action, made on it, succeeds.
   const fromPick = !!(items && items.length && S.picked.size && items.every((c) => S.picked.has(c.id)));
   const pend = { key: 'p' + Date.now() + Math.random(), id, command: '…', started: Date.now(), state: 'queued' };
@@ -140,6 +144,8 @@ export async function runAct(pend, id, params, items, opt) {
         S.dropOpt.push(...mine);
         if (j.code === 0 && opt.fromPick) { for (const c of items) S.picked.delete(c.id); renderMain(); }
       });
+      // A start or a resume names the conversation it opened (cairn-desk).
+      if (job.open && job.code === 0) whenDone(job, () => { location.hash = '#/c/' + encodeURIComponent(job.open); });
       if (!S.dockOpen) toggleDock();
       renderDock();
       jobsSoon();

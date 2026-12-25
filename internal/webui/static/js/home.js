@@ -1,12 +1,13 @@
 // Home: Needs you and Working, then the projects with their conversations;
 // the phone layout's bottom bar.
-import { MAIN, READONLY, S, count, age, avatar, btn, chev, convFields, convOf, empty, fact, h, head, icon, jobsSoon, kv, labelCell, matches, pathText, postForm, projectOf, pvHead, refreshSoon, replace, stateIcon, statePill, tip, toolMark, words } from './core.js';
+import { MAIN, READONLY, S, can, cap, count, age, avatar, btn, chev, convFields, convOf, empty, fact, h, head, icon, jobsSoon, kv, labelCell, matches, pathText, postForm, projectOf, pvHead, refreshSoon, replace, stateIcon, statePill, tip, toolMark, words } from './core.js';
 import { LIST, PREVIEW, curRow, renderMain, setCur, toggleOpen } from './table.js';
 import { OVER, closeOverlay, dialog, openAction, overlay, palette } from './palette.js';
 import { act, copyBtn, renderDock, toast, toggleDock } from './commands.js';
 import { go, viewKey } from './router.js';
 import { boardChip } from './board.js';
 import { HUB, hubCard } from './hub.js';
+import { addProject } from './settings.js';
 export function homeRows() {
   const d = S.data;
   const ws = words();
@@ -242,7 +243,7 @@ export function homeHead() {
   const busy = live.filter((c) => c.state === 'working').length, wait = live.filter((c) => c.state === 'waiting').length;
   return head(null, icon('home', 'lead'), 'Home', [fact(d.projects.length, d.projects.length === 1 ? 'project' : 'projects'), fact(live.length, 'conversations'),
     wait ? fact(wait, 'waiting', 'warn') : null, busy ? fact(busy, 'working', 'info') : null],
-  [btn('Doctor', 'pulse', 'g d', () => act('doctor', {})), btn('Sync', 'sync', '', () => act('ws.up', {}), 'ghost')]); // Sync: rarely needed, last
+  cap('desk') ? [btn('Add project', 'folderPlus', '', addProject, 'primary')] : [btn('Doctor', 'pulse', 'g d', () => act('doctor', {})), btn('Sync', 'sync', '', () => act('ws.up', {}), 'ghost')]); // Sync: rarely needed, last
 }
 export function homeCells(r) {
   const c = r.conv;
@@ -285,7 +286,7 @@ export function homePreview(r) {
   if (r.kind === 'project' || (r.kind === 'window' && S.route.view !== 'project')) {
     const p = projectOf(r.kind === 'project' ? r.id : r.project);
     replace(PREVIEW, pvHead(avatar(p.id, p.state.tone, true), p.id, h('span', { class: 'pill ' + p.state.tone }, p.state.text)),
-      kv(['root', pathText(p.root)], ['windows', p.live + ' of ' + p.total + ' live'], ['git', h('span', { class: 'mono' }, p.git ? p.git.branch + ' · ' + (p.git.changed ? p.git.changed + ' changed' : 'clean') : '—')]),
+      kv(['root', pathText(p.root)], cap('tmux') ? ['windows', p.live + ' of ' + p.total + ' live'] : ['running', String(p.live)], ['git', h('span', { class: 'mono' }, p.git ? p.git.branch + ' · ' + (p.git.changed ? p.git.changed + ' changed' : 'clean') : '—')]),
       p.git && p.git.lines.length ? [h('h3', {}, icon('branch', 'sm'), 'Changes'), h('pre', { class: 'pre' }, p.git.lines.slice(0, 12).join('\n'))] : null,
       convList(p));
     return true;
@@ -295,6 +296,9 @@ export function homePreview(r) {
 }
 export function homeEmpty() {
   const r = S.route;
+  if (r.view === 'home' && cap('desk')) {
+    return empty('folderPlus', 'No projects yet', 'A project is a folder you work in: its conversations, saved ones included, and its board.', btn('Add project', 'folderPlus', '', addProject, 'primary'));
+  }
   if (r.view === 'home') {
     const cmd = 'cairn project add <id> --root <dir>';
     return empty('folderPlus', 'No projects yet', 'A project is a directory and its tmux session. Add the first one from a terminal:',
@@ -307,7 +311,7 @@ export default {
   jump: { key: 'w', label: 'home', icon: 'home', order: 0 },
   // Enter opens a project, or folds the unassigned group.
   enter: (r) => {
-    if (r.kind === 'project') act('ws.open', { project: r.id });
+    if (r.kind === 'project') { if (can('ws.open')) act('ws.open', { project: r.id }); else go('#/project/' + encodeURIComponent(r.id)); }
     else if (r.kind === 'group') toggleOpen(r);
     else return false;
     return true;

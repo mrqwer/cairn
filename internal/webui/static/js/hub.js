@@ -2,11 +2,12 @@
 // the inbox UI shared with cairn-desk (hub/inbox.js: window.cairnInbox) over
 // /api/hub. Its unread count badges the rail and the phone's bar; handoffs
 // waiting on me (input-required, final call) join Needs you on the home.
-import { CSRF, S, count, empty, getJSON, h, head, icon, render } from './core.js';
+import { CSRF, S, cap, count, empty, getJSON, h, head, icon, render } from './core.js';
+import { hubJoin, reviewCard, startWork } from './settings.js';
 const API = '/api/hub';
 // HUB is read by the home and the bars; core's S is not ready when this
 // module is evaluated.
-export const HUB = { unread: 0, waiting: [], joined: false };
+export const HUB = { unread: 0, waiting: [], joined: false, polled: false };
 let node = null, ui = null, opened = '';
 // clean drops control and bidi characters: hub text is written by others.
 export const clean = (s) => String(s || '').replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, ' ');
@@ -15,6 +16,7 @@ export async function pollHub() {
   try {
     const st = await getJSON(API + '/status');
     HUB.joined = !!st.joined;
+    HUB.polled = true;
     HUB.unread = st.unread || 0;
     // filter=waiting: what waits on me, by the inbox's rule (notifypolicy.WaitsOn): the hub
     // names me or my role nobody took yet, or a decision of mine while agents work.
@@ -32,19 +34,24 @@ export function hubCard(v, go) {
     h('div', { class: 'nf' }, h('span', { class: 'tat' }, v.state === 'final-call' ? 'final call: your accept' : v.state === 'submitted' ? 'new: take it' : 'a point needs you'),
       h('span', { class: 'proj' }, clean(v.kind + (v.ref ? ' · ' + v.ref : '') + ' · from ' + v.from))));
 }
+let desk = null;
 function body() {
   if (!node) node = h('div', { class: 'hubwrap' });
   if (!window.cairnInbox) return empty('alert', 'The hub inbox did not load', 'Reload the page.', null, 'crit');
-  if (!ui) ui = window.cairnInbox.mount(node, API, { headers: { 'X-Cairn-Csrf': CSRF }, onUnread: (n) => { HUB.unread = n; } });
   const id = S.route.id || '';
+  // cairn-desk joins from the page, and starts its own agents on a handoff.
+  if (cap('desk') && HUB.polled && !HUB.joined) return hubJoin(() => { HUB.polled = false; pollHub(); });
+  if (!ui) ui = window.cairnInbox.mount(node, API, { headers: { 'X-Cairn-Csrf': CSRF }, onUnread: (n) => { HUB.unread = n; }, onStartWork: cap('desk') ? startWork : undefined });
   if (id && id !== opened) ui.open(id);
   opened = id;
-  return node;
+  if (!cap('desk')) return node;
+  if (!desk || desk.id !== id) desk = { id, el: h('div', { class: 'cards' }, node, reviewCard(id)) };
+  return desk.el;
 }
 export default {
   hash: '#/hub',
-  rail: { label: 'Hub', icon: 'send', order: 2, section: 'top', badge: () => (HUB.unread ? count(HUB.unread, 'warn', icon('bell'), HUB.unread + ' unread') : null) },
-  jump: { key: 'b', label: 'hub', icon: 'send', order: 4 },
+  rail: { label: 'Hub', icon: 'send', order: 2, section: 'top', module: 'hub', badge: () => (HUB.unread ? count(HUB.unread, 'warn', icon('bell'), HUB.unread + ' unread') : null) },
+  jump: { key: 'b', label: 'hub', icon: 'send', order: 4, module: 'hub' },
   route: (p) => p[0] === 'hub' && { view: 'hub', id: p[1] || '' },
   head: () => head('Hub', icon('send', 'lead'), 'Team hub', [h('span', {}, 'handoffs to and from teammates; agents draft, people decide')], []),
   panel: () => true, panelBody: body,

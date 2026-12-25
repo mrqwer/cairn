@@ -1,7 +1,8 @@
 // Chat: one conversation's whole history as a chat, and a composer that
 // pastes a prompt into its pane (#/c/<id>; spec "Conversation screen").
 // Every text is a text node; a fenced ``` block is the only markup read.
-import { CSRF, READONLY, S, convOf, empty, getJSON, h, icon, iconBtn, jobsSoon, replace, statePill, toolMark } from './core.js';
+import { CSRF, READONLY, S, can, cap, convOf, empty, getJSON, h, icon, iconBtn, jobsSoon, postForm, replace, statePill, toolMark } from './core.js';
+import { command, shown } from './safe.js';
 import { chatRoute } from './nav.js';
 import { act, moveTo, whenDone } from './commands.js';
 import { convButtons } from './control.js';
@@ -69,7 +70,9 @@ function open(id) {
   const c = C = { id, ta, st: { at: 0, open: [] }, pend: [], prev: 0, last: null, loaded: false, stick: true, busy: false, again: false,
     head: h('div', { class: 'chathead' }), older: h('div', { class: 'older' }), note: h('div', { class: 'cnote', role: 'status' }),
     btn: h('span', { class: 'sendslot' }), jump: h('button', { class: 'jump', type: 'button', hidden: true, 'aria-label': 'newest', onclick: () => bottom(true) }, icon('chevD')) };
-  c.tabs = h('nav', { class: 'ctabs', 'aria-label': 'view' }, ...[['chat', 'Chat', ''], ['screen', 'Screen', '/screen']].map(([t, l, p]) => h('a', { href: '#/c/' + id + p, 'data-t': t }, l)));
+  // The Screen tab is a tmux pane's text: only where the server has one (caps.screen).
+  c.tabs = h('nav', { class: 'ctabs', 'aria-label': 'view' }, ...[['chat', 'Chat', ''], ['screen', 'Screen', '/screen']].filter(([t]) => t === 'chat' || cap('screen')).map(([t, l, p]) => h('a', { href: '#/c/' + id + p, 'data-t': t }, l)));
+  c.cards = h('div', { class: 'ccards', 'aria-live': 'polite' });
   c.pre = h('pre', { class: 'scrtext', tabindex: '0', 'aria-label': 'pane', 'aria-live': 'off' }, '');
   c.snote = h('div', { class: 'cnote snote', role: 'status' });
   c.krow = h('div', { class: 'krow' }, ...KEYS.map((k) => { const [n, l] = Array.isArray(k) ? k : [k, k]; return h('button', { class: 'btn' + (n === 'C-c' ? ' danger' : ''), type: 'button', 'data-k': n, disabled: READONLY, onclick: () => press(n) }, l); }));
@@ -81,7 +84,7 @@ function open(id) {
     if (c.list.scrollTop < 400) older();
   }, { passive: true });
   new ResizeObserver(() => { if (c.stick) bottom(); }).observe(c.list);
-  c.el = h('div', { class: 'chat', 'data-tab': 'chat' }, c.tabs, c.list, c.scr, c.jump, h('form', { class: 'composer', onsubmit: (e) => { e.preventDefault(); send(); } }, c.note, h('div', { class: 'crow' }, ta, c.btn)));
+  c.el = h('div', { class: 'chat', 'data-tab': 'chat' }, c.tabs, c.list, c.scr, c.jump, h('form', { class: 'composer', onsubmit: (e) => { e.preventDefault(); send(); } }, c.cards, c.note, h('div', { class: 'crow' }, ta, c.btn)));
   setSend(false);
   refresh();
 }
@@ -111,6 +114,10 @@ async function refresh() {
       bottom();
       if (c.list.scrollHeight <= c.list.clientHeight) older();
     } else append(d.msgs.slice(i + 1));
+    drawCards(d);
+    // A prefilled first message (cairn-desk's Start review / Start work):
+    // into the composer once, never sent by itself.
+    if (d.draft && !c.drafted && !c.ta.value && !READONLY) { c.drafted = true; c.ta.value = d.draft; grow(); }
     drawHead();
   } catch (e) {
     if (C === c) { if (!c.loaded) replace(c.list, empty('alert', 'Cannot read this conversation', e.message, null, 'crit')); else note(e.message, 'crit'); }
@@ -234,6 +241,41 @@ async function press(key) {
 }
 setInterval(() => { if (C && S.route.view === 'chat' && S.route.tab === 'screen' && document.visibilityState === 'visible') screen(); }, 1000);
 
+// drawCards: the open permission requests as cards to allow or deny
+// (caps.approvals_cards) and the messages queued for the turn's end, to
+// drop or move up (caps.queue). The command and the input are shown with
+// every hidden character spelled out (safe.js shown).
+function drawCards(d) {
+  const c = C, out = [];
+  if (cap('approvals_cards')) {
+    for (const a of d.approvals || []) {
+      let input = a.input;
+      const cmd = a.command || command(input);
+      try { input = JSON.stringify(input, null, 2); } catch (e) { input = String(input); }
+      const btns = h('div', { class: 'acts' });
+      const answer = async (verb) => {
+        btns.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+        try {
+          const j = await postForm('/ui/answer', { conv: c.id, verb, prompt: a.id });
+          if (j.code !== 0) note((j.lines || []).slice(-1)[0] || 'not answered', 'crit');
+        } catch (e) { note(e.message, 'crit'); }
+        refresh();
+      };
+      btns.append(h('button', { class: 'btn go sm', type: 'button', disabled: READONLY, onclick: () => answer('approve') }, icon('check', 'sm'), 'Allow once'),
+        h('button', { class: 'btn danger sm', type: 'button', disabled: READONLY, onclick: () => answer('deny') }, icon('x', 'sm'), 'Deny'));
+      out.push(h('div', { class: 'acard', role: 'group', 'aria-label': 'permission request' }, h('div', { class: 'at' }, icon('alert', 'sm warn'), h('b', {}, 'Allow ' + (a.tool || 'a tool') + '?')),
+        cmd ? h('pre', { class: 'cmd' }, shown(cmd)) : null, h('details', {}, h('summary', {}, 'input'), h('pre', { class: 'in' }, shown(input))), btns));
+    }
+  }
+  if (cap('queue') && (d.queue || []).length) {
+    const move = (it, pos) => postForm('/ui/queue/move', { conv: c.id, item: it.id, pos }).then(refresh, (e) => note(e.message, 'crit'));
+    const drop = (it) => postForm('/ui/queue/drop', { conv: c.id, item: it.id }).then(refresh, (e) => note(e.message, 'crit'));
+    out.push(h('div', { class: 'queue' }, h('div', { class: 'qh muted small' }, icon('clock', 'sm'), d.queue.length + ' queued: typed when the turn ends and the terminal is quiet'),
+      h('ol', {}, d.queue.map((it, i) => h('li', {}, h('span', { class: 'qt' }, it.text), h('span', { class: 'muted small' }, it.from),
+        i ? iconBtn('chevU', 'Move up', () => move(it, i - 1), '', 'sm') : null, iconBtn('x', 'Drop', () => drop(it), '', 'sm'))))));
+  }
+  replace(c.cards, out);
+}
 // drawHead: back, the title, project · tool@account, the state, ⋯.
 function drawHead() {
   const c = C, v = convOf(c.id), d = c.meta || {};
@@ -242,7 +284,8 @@ function drawHead() {
     h('div', { class: 'sub' }, h('span', { class: 'proj' }, icon(v && v.project ? 'folder' : 'dash', 'sm'), (v ? v.project : d.project) || 'unassigned'), tool ? toolMark(tool, true) : null, h('span', { class: 'mono' }, tool + acc))),
   v ? statePill(v) : null, v ? iconBtn('dots', 'Actions', () => sheet(v)) : null);
   if (c.resume && v && v.at !== c.resumeAt) { c.resume = false; setSend(false); }
-  const perm = !!v && (v.answers || []).includes('agents.approve');
+  // With cards (caps.approvals_cards) the request is answered on its card.
+  const perm = !!v && (v.answers || []).includes('agents.approve') && !cap('approvals_cards');
   if (perm !== !!c.perm) {
     c.perm = perm;
     if (perm) note('waits on a permission prompt: answer it first', 'warn', h('button', { class: 'btn go sm', type: 'button', onclick: () => answer(v, 'approve') }, 'Approve'), h('button', { class: 'btn danger sm', type: 'button', onclick: () => answer(v, 'deny') }, 'Deny'));
@@ -250,7 +293,7 @@ function drawHead() {
     setSend(false);
   }
   if (READONLY) note('read-only server: sending is off');
-  const tab = S.route.tab === 'screen' ? 'screen' : 'chat';
+  const tab = S.route.tab === 'screen' && cap('screen') ? 'screen' : 'chat';
   if (c.el.dataset.tab !== tab) { c.el.dataset.tab = tab; if (tab === 'screen') screen(); else requestAnimationFrame(() => bottom()); }
   c.tabs.querySelectorAll('a').forEach((a) => a.toggleAttribute('aria-current', a.dataset.t === tab));
 }
@@ -258,11 +301,12 @@ function drawHead() {
 // essentials first, the rest under More (control.js).
 function sheet(v) {
   const it = (ic, label, fn, cls) => h('button', { class: 'btn ' + (cls || ''), type: 'button', disabled: READONLY, onclick: () => { closeOverlay(); fn(); } }, icon(ic), label);
+  const on = (id, el) => (can(id) ? el : null);
   overlay(dialog(v.label, 'chat', convButtons(v, it, [
-    v.accounts ? it('key', 'Continue on account…', () => switchAccount(v)) : null,
-    it('star', v.important ? 'Unmark important' : 'Mark important', () => act('agents.mark.important', { convs: v.id }, [v])),
-    it('flag', v.open ? 'Mark done' : 'Mark open', () => act('agents.mark.open', { convs: v.id }, [v])),
-    it('move', 'Move to project…', () => moveTo([v]))]), null, 'answer sheet'));
+    v.accounts ? on('agents.switch', it('key', 'Continue on account…', () => switchAccount(v))) : null,
+    on('agents.mark.important', it('star', v.important ? 'Unmark important' : 'Mark important', () => act('agents.mark.important', { convs: v.id }, [v]))),
+    on('agents.mark.open', it('flag', v.open ? 'Mark done' : 'Mark open', () => act('agents.mark.open', { convs: v.id }, [v]))),
+    on('agents.move', it('move', 'Move to project…', () => moveTo([v])))].filter(Boolean)), null, 'answer sheet'));
 }
 
 // The keyboard: the page fits the visual viewport, so the composer stays

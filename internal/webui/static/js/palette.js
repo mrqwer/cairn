@@ -1,11 +1,12 @@
 // The overlays: dialogs, the question before a command, forms, the
 // filtered pick list, the command palette, the context menu and the help.
-import { DENSE, S, h, hideTip, icon, iconBtn, ids, matches, replace, stateIcon, toggleDensity, toolMark } from './core.js';
+import { DENSE, S, can, cap, h, hideTip, icon, iconBtn, ids, matches, replace, stateIcon, toggleDensity, toolMark } from './core.js';
 import { go } from './router.js';
 import { curRow, scr } from './table.js';
 import { jumps } from './keys.js';
 import { goEntries } from './nav.js';
-import { act, convObject, copyBtn, curProject, hintOf, moveTo, newTools, rename, targets, toggleDock, undoLast } from './commands.js';
+import { act, actionIdOf, convObject, copyBtn, curProject, hintOf, moveTo, newTools, rename, targets, toggleDock, undoLast } from './commands.js';
+import { addProject } from './settings.js';
 import { addAccount, defaultAccount, switchAccount } from './accounts.js';
 import { convActions, projectActions } from './control.js';
 
@@ -52,10 +53,16 @@ export function actionsFor() {
   if (pid) add('', 'default account · ' + pid, () => defaultAccount(pid), '', 'cairn account default', 'key');
   add('', 'clean empty conversations · everywhere', () => act('agents.clean', {}), 'danger', 'cairn agent clean', 'clean');
   add('', DENSE() ? 'comfortable rows' : 'compact rows', toggleDensity, '', '', DENSE() ? 'rows' : 'rowsTight');
-  return out;
+  if (cap('desk')) {
+    add('', 'add project (a folder)', addProject, '', '', 'folderPlus');
+    if (ts.length === 1 && ts[0].live && !ts[0].hosted) add('', 'stop · ' + convObject(ts), () => act('agents.stop', { conv: ts[0].id }, ts), 'danger', '', 'stop');
+    if (pid) add('', 'remove project · ' + pid, () => act('project.remove', { project: pid }), 'danger', '', 'x');
+  }
+  // What this server does not run is left out (cairn-desk: no tmux).
+  return out.filter((x) => { const id = x.cli && actionIdOf(x.cli); return !id || can(id); });
 }
 // openAction adds "open project" (Enter) for pid: home and project screens.
-export const openAction = (add, pid) => add('Enter', 'open project · ' + pid, () => act('ws.open', { project: pid }), '', 'cairn open ' + pid);
+export const openAction = (add, pid) => { if (can('ws.open')) add('Enter', 'open project · ' + pid, () => act('ws.open', { project: pid }), '', 'cairn open ' + pid); };
 // ICON_OF is the icon of an action by its key.
 export const ICON_OF = { Enter: 'play', r: 'pencil', X: 'sync', D: 'x', w: 'win', W: 'x', s: 'stop', a: 'key', m: 'move', '*': 'star', o: 'flag', d: 'archive', u: 'unarchive', 'n u': 'claude', 'n c': 'codex', 'n i': 'agy',
   N: 'note', e: 'sliders', 'g d': 'pulse', '?': 'help', L: 'term' };

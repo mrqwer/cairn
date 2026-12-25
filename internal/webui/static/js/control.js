@@ -2,7 +2,7 @@
 // archive and delete; a project's windows, its tmux session, its name.
 // Each button runs one allowlisted action: the page shows its cairn
 // command first (ask), and the destructive ones are marked so (danger).
-import { btn, h, icon, projectOf } from './core.js';
+import { btn, can, h, icon, projectOf } from './core.js';
 import { act, rename, toast } from './commands.js';
 import { ask, form, pick } from './palette.js';
 
@@ -39,20 +39,25 @@ export function renameProject(pid) {
 
 // convButtons are a conversation's actions as the ⋯ sheet shows them:
 // the essentials, then "More" (folded) with the rest.
+// Each is left out where the server does not run its action (can).
 export function convButtons(v, it, more) {
+  const on = (id, el) => (can(id) ? el : null);
   const first = [
-    v.archived ? null : it('play', 'Open in its window', () => act('agents.resume', { conv: v.id }, [v])),
-    it('pencil', 'Rename', () => rename(v)),
-    v.archived ? null : it('sync', 'Restart', () => restart(v)),
-    v.archived ? it('unarchive', 'Unarchive', () => act('agents.unarchive', { convs: v.id }, [v])) : it('archive', 'Archive', () => act('agents.archive', { convs: v.id }, [v]), 'danger'),
-    it('x', 'Delete', () => remove(v), 'danger'),
+    v.archived ? null : on('agents.resume', it('play', v.live || !can('agents.stop') ? 'Open in its window' : 'Resume', () => act('agents.resume', { conv: v.id }, [v]))),
+    on('agents.name', it('pencil', 'Rename', () => rename(v))),
+    v.archived ? null : on('agents.restart', it('sync', 'Restart', () => restart(v))),
+    v.archived ? on('agents.unarchive', it('unarchive', 'Unarchive', () => act('agents.unarchive', { convs: v.id }, [v]))) : on('agents.archive', it('archive', 'Archive', () => act('agents.archive', { convs: v.id }, [v]), 'danger')),
+    on('agents.rm', it('x', 'Delete', () => remove(v), 'danger')),
+    v.live && !v.hosted && v.state !== 'stopped' ? on('agents.stop', it('stop', 'Stop', () => act('agents.stop', { conv: v.id }, [v], ASK), 'danger')) : null,
   ];
-  return [h('div', { class: 'acts' }, first), h('details', { class: 'more' }, h('summary', {}, icon('dots', 'sm'), 'More'), h('div', { class: 'acts' }, more, it('x', 'Delete with transcript (to trash)', () => purge(v), 'danger')))];
+  const rest = [...(more || []), on('agents.purge', it('x', 'Delete with transcript (to trash)', () => purge(v), 'danger'))].filter(Boolean);
+  return [h('div', { class: 'acts' }, first), rest.length ? h('details', { class: 'more' }, h('summary', {}, icon('dots', 'sm'), 'More'), h('div', { class: 'acts' }, rest)) : null];
 }
 
 // projectButtons are a project head's window and session buttons.
 export function projectButtons(p) {
-  const out = [btn('New window', 'win', 'w', () => newWindow(p.id))];
+  const out = can('project.window.add') ? [btn('New window', 'win', 'w', () => newWindow(p.id))] : [];
+  if (!can('project.stop')) return out;
   const st = btn('Stop session', 'stop', 's', () => stop(p.id), 'danger');
   if (!p.live) st.disabled = true;
   return out.concat(st);

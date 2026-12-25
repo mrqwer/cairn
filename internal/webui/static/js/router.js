@@ -2,7 +2,7 @@
 // the rail, and what a route change does.
 import * as SCREENS from './screens.js';
 import { lastHash, navOf } from './nav.js';
-import { RAIL, S, store, avatar, convOf, count, fades, h, icon, ids, render, replace, tip } from './core.js';
+import { RAIL, S, store, avatar, cap, convOf, count, fades, h, icon, ids, modulesOf, render, replace, tip } from './core.js';
 import { renderMain, setCur } from './table.js';
 import { act, targets } from './commands.js';
 import { HUB } from './hub.js';
@@ -36,7 +36,7 @@ export function renderRail() {
   lastRail = sig;
   const r = S.route;
   if (!d) { replace(RAIL, [0, 1, 2, 3, 4, 5].map(() => h('div', { class: 'ritem skelr' }, h('span', { class: 'sk av' }), h('span', { class: 'sk' })))); return; }
-  const { rail } = navOf(SCREENS, d.modules);
+  const { rail } = navOf(SCREENS, modulesOf(d));
   const item = (x) => railItem(x.hash, icon(x.icon), x.label, x.badge ? x.badge() : null, r.view === x.view);
   const items = rail.filter((x) => x.section === 'top').map(item);
   if (d.projects.length) items.push(h('h4', {}, 'Projects'));
@@ -49,8 +49,9 @@ export function renderRail() {
     items.push(tip(it, p.id + ' · ' + p.state.text));
   }
   items.push(h('h4', {}, 'System'), ...rail.filter((x) => x.section === 'system').map(item),
-    h('a', { class: 'ritem', href: '#', onclick: (e) => { e.preventDefault(); act('doctor', {}); } }, icon('pulse'), h('span', { class: 'name' }, 'Doctor'), h('span', { class: 'kbd' }, 'g d')),
-    h('a', { class: 'ritem', href: '/workspaces' }, icon('layers'), h('span', { class: 'name' }, 'Classic pages'), icon('link', 'sm muted')));
+    // Doctor and the classic pages are cairn's (tmux), not the desk's.
+    cap('tmux') ? h('a', { class: 'ritem', href: '#', onclick: (e) => { e.preventDefault(); act('doctor', {}); } }, icon('pulse'), h('span', { class: 'name' }, 'Doctor'), h('span', { class: 'kbd' }, 'g d')) : null,
+    cap('tmux') ? h('a', { class: 'ritem', href: '/workspaces' }, icon('layers'), h('span', { class: 'name' }, 'Classic pages'), icon('link', 'sm muted')) : null);
   replace(RAIL, items);
   fades(RAIL);
 }

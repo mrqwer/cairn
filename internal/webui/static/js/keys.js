@@ -1,7 +1,7 @@
 // The keys (view.KeyMap): the same as the terminal UI.
 import * as SCREENS from './screens.js';
 import { navOf } from './nav.js';
-import { FILTER, S, ids, loadJobs, loadState, store } from './core.js';
+import { FILTER, S, ids, loadJobs, loadState, modulesOf, store } from './core.js';
 import { back, cycleTab, go } from './router.js';
 import { PREVIEW, curRow, move, renderMain, scr, setCur, toggleOpen, togglePick } from './table.js';
 import { OVER, closeOverlay, help, palette } from './palette.js';
@@ -29,7 +29,7 @@ export const BUILTIN_JUMPS = { g: () => move(-1e9), d: () => act('doctor', {}),
   i: () => { go('#/'); setTimeout(() => { const n = document.querySelector('.need[data-conv]'); if (n) n.focus(); else toast('info', 'nobody needs you'); }, 150); },
   t: () => { location.href = '/tasks'; }, s: () => { location.href = '/settings'; } };
 // jumps are the screens' g jumps (nav.js), checked against the built-in ones.
-export const jumps = () => navOf(SCREENS, S.data && S.data.modules, Object.keys(BUILTIN_JUMPS)).jumps;
+export const jumps = () => navOf(SCREENS, modulesOf(S.data), Object.keys(BUILTIN_JUMPS)).jumps;
 export function onKey(e) {
   if (OVER) {
     if (e.key === 'Escape') { e.preventDefault(); closeOverlay(); return; }
