@@ -18,7 +18,7 @@ Set FontSize 15
 Set Width 1320
 Set Height 780
 Set Padding 12
-# the owner palette of the web app (internal/web/static/app.css)
+# the owner palette of the web app (internal/webui/static/app.css)
 Set TypingSpeed 70ms
 Set Theme { "background": "#0f0f0f", "foreground": "#c5c7cb", "cursor": "#e0e0e0", "selection": "#303030", "black": "#161616", "red": "#eb6f92", "green": "#8fc98a", "yellow": "#f6c177", "blue": "#7fa7bd", "magenta": "#7fa7bd", "cyan": "#7fa7bd", "white": "#c5c7cb", "brightBlack": "#9aa1aa", "brightRed": "#eb6f92", "brightGreen": "#8fc98a", "brightYellow": "#f6c177", "brightBlue": "#7fa7bd", "brightMagenta": "#7fa7bd", "brightCyan": "#7fa7bd", "brightWhite": "#e0e0e0" }
 

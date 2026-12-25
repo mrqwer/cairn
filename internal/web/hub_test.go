@@ -144,7 +144,7 @@ func TestHubShellAndAssets(t *testing.T) {
 			t.Fatalf("%s: %d %d %q", p, resp.StatusCode, len(body), resp.Header.Get("Cache-Control"))
 		}
 	}
-	if !strings.Contains(string(staticByHash[strings.TrimPrefix(StaticPath("hub/inbox.js"), "/static/")].body), "cairnInbox") {
+	if !strings.Contains(string(staticByHash[strings.TrimPrefix(StaticPath("hub/inbox.js"), "/static/")].Body), "cairnInbox") {
 		t.Fatal("inbox.js is not the inbox UI")
 	}
 	plain := start(t, Options{}, nil)

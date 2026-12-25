@@ -337,7 +337,7 @@ func TestBrowserRunsAPlanAction(t *testing.T) {
 }
 
 // screenRail is the rail the app draws (projects aside), from the screens
-// in internal/web/static/js/screens.js: the "top" items, then the
+// in internal/webui/static/js/screens.js: the "top" items, then the
 // "system" ones, each by its order, then the built-in Doctor and Classic
 // pages. /ui/state names no modules, so no module gate hides an item.
 func screenRail(t *testing.T) string {

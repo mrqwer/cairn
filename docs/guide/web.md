@@ -256,7 +256,7 @@ If the app cannot start (a module failed to load, for example during an upgrade)
 
 ## Adding a screen (developers)
 
-The app is ES modules in `internal/web/static/`: `app.js` boots, `js/` holds the core, router,
+The app is ES modules in `internal/webui/static/`: `app.js` boots, `js/` holds the core, router,
 keys, table, palette, commands and one module per screen. A new screen is one file,
 `js/<screen>.js`, whose default export is the screen object, plus one line in `js/screens.js`:
 

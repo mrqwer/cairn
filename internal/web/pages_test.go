@@ -363,18 +363,18 @@ func TestStaticBudget60KiB(t *testing.T) {
 	// the draft card shows every field a send posts, and accept/reopen carry the revision.
 	total, app, hub := 0, 0, 0
 	for name, f := range staticByHash {
-		if f.ctype == "image/png" {
+		if f.Ctype == "image/png" {
 			continue // the two icons are binary assets, each under 20 KB (TestManifestServed)
 		}
 		switch {
 		case strings.HasPrefix(name, "app.") || strings.HasPrefix(name, "js/"):
-			app += len(f.body)
+			app += len(f.Body)
 		case strings.HasPrefix(name, "hub/"):
-			hub += len(f.body)
+			hub += len(f.Body)
 		default:
-			total += len(f.body)
+			total += len(f.Body)
 		}
-		if f.ctype == "" {
+		if f.Ctype == "" {
 			t.Errorf("%s: no content type", name)
 		}
 	}
