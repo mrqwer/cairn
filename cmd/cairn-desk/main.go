@@ -21,8 +21,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/v4/internal/desk"
-	"github.com/mrqwer/cairn/v4/internal/xdg"
 	"github.com/mrqwer/cairn/v4/internal/hub/hubcli"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // version is set at release time (-ldflags "-X main.version=...").
