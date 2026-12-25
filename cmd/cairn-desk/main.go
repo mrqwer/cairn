@@ -70,7 +70,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		say(stderr, err)
 		return 1
 	}
-	srv, err := desk.New(desk.Options{Port: *port, State: state, Home: home, Log: stderr})
+	srv, err := desk.New(desk.Options{Port: *port, State: state, Home: home, Getenv: os.Getenv, Log: stderr})
 	if err != nil {
 		say(stderr, err)
 		return 1

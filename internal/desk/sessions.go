@@ -62,6 +62,7 @@ type session struct {
 	Key     string `json:"key"`
 	Project string `json:"project"`
 	Tool    string `json:"tool"`
+	Account string `json:"account"` // config folder; "" when unknown
 
 	rs      runner.Session
 	mcpFile string
@@ -91,6 +92,7 @@ type sessionInfo struct {
 	Key     string    `json:"key"`
 	Project string    `json:"project"`
 	Tool    string    `json:"tool"`
+	Account string    `json:"account,omitempty"`
 	ID      string    `json:"id"`
 	Title   string    `json:"title"`
 	Running bool      `json:"running"`
@@ -102,7 +104,7 @@ type sessionInfo struct {
 func (s *session) info() sessionInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return sessionInfo{Key: s.Key, Project: s.Project, Tool: s.Tool, ID: s.id, Title: s.title,
+	return sessionInfo{Key: s.Key, Project: s.Project, Tool: s.Tool, Account: s.Account, ID: s.id, Title: s.title,
 		Running: !s.ended, Pending: len(s.pending), Started: s.started, Draft: s.draft}
 }
 
@@ -266,7 +268,7 @@ func (m *sessions) list(project string) []sessionInfo {
 }
 
 func (m *sessions) remember(s *session, id, title string) {
-	if err := m.srv.store.remember(s.Project, Recent{ID: id, Tool: s.Tool, Title: title, At: m.srv.now().UTC()}); err != nil {
+	if err := m.srv.store.remember(s.Project, Recent{ID: id, Tool: s.Tool, Title: title, At: m.srv.now().UTC(), Account: s.Account}); err != nil {
 		m.srv.logf("cairn-desk: save recent conversation: %v", err)
 	}
 }
@@ -275,13 +277,18 @@ var maxRunning = 32 // a var for tests
 
 var errTooMany = errors.New("too many conversations")
 
-// start launches tool in project p (resuming resume when set).
-func (m *sessions) start(p Project, tool, resume, model string) (*session, error) {
+// start launches tool in project p (resuming resume when set) with the config
+// folder account ("": see resolveAccount).
+func (m *sessions) start(p Project, tool, account, resume, model string) (*session, error) {
 	if tool != "claude" && tool != "codex" {
 		return nil, fmt.Errorf("unknown tool %q (claude or codex)", tool)
 	}
 	if len(resume) > 200 || len(model) > 100 {
 		return nil, errors.New("resume id or model too long")
+	}
+	account, err := m.srv.resolveAccount(tool, account, resume, p.Path)
+	if err != nil {
+		return nil, err
 	}
 	// Check and reserve under one lock so concurrent starts cannot pass
 	// the limit together.
@@ -308,8 +315,10 @@ func (m *sessions) start(p Project, tool, resume, model string) (*session, error
 	}()
 	o := m.srv.o
 	key := "s" + randHex(8)
-	sp := runner.Spec{Tool: tool, Dir: p.Path, Resume: resume, Model: model, Env: o.ChildEnv}
-	s := &session{Key: key, Project: p.ID, Tool: tool, started: m.srv.now(), wake: make(chan struct{}),
+	set, unset := m.srv.accountEnv(tool, account)
+	sp := runner.Spec{Tool: tool, Dir: p.Path, Resume: resume, Model: model,
+		Env: append(slices.Clone(o.ChildEnv), set...), Unset: unset}
+	s := &session{Key: key, Project: p.ID, Tool: tool, Account: account, started: m.srv.now(), wake: make(chan struct{}),
 		pending: map[string]bool{}, id: resume, pumped: make(chan struct{}), secret: randHex(32)}
 	switch tool {
 	case "claude":

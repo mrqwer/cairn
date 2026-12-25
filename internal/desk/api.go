@@ -49,6 +49,11 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/projects/{id}/work", s.startWork)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
+	mux.HandleFunc("GET /api/accounts", s.listAccounts)
+	mux.HandleFunc("POST /api/accounts", s.postAccount)
+	mux.HandleFunc("POST /api/accounts/remove", s.removeAccount)
+	mux.HandleFunc("POST /api/accounts/enable", s.enableAccount)
+	mux.HandleFunc("POST /api/accounts/default", s.defaultAccount)
 	// The hub inbox (internal/hub/inbox) behind the same cookie, Host,
 	// Origin and CSRF checks as everything else (Handler runs them first).
 	mux.Handle("GET /static/hub/", http.StripPrefix("/static/hub/", http.FileServerFS(inbox.Static())))
@@ -160,7 +165,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	// history: the tools' own transcripts of this folder, minus what
 	// recent already lists.
 	hist := []Recent{}
-	for _, h := range s.hist.list(p.Path) {
+	for _, h := range s.hist.list(p.Path, append(s.enabledAccounts("claude"), s.enabledAccounts("codex")...)) {
 		if !slices.ContainsFunc(p.Recent, func(r Recent) bool { return r.ID == h.ID && r.Tool == h.Tool }) {
 			hist = append(hist, h)
 		}
@@ -174,14 +179,15 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Tool   string `json:"tool"`
-		Resume string `json:"resume"`
-		Model  string `json:"model"`
+		Tool    string `json:"tool"`
+		Account string `json:"account"`
+		Resume  string `json:"resume"`
+		Model   string `json:"model"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	ss, err := s.sess.start(p, in.Tool, strings.TrimSpace(in.Resume), strings.TrimSpace(in.Model))
+	ss, err := s.sess.start(p, in.Tool, in.Account, strings.TrimSpace(in.Resume), strings.TrimSpace(in.Model))
 	if err != nil {
 		fail(w, startStatus(err), err)
 		return

@@ -12,6 +12,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +48,7 @@ type Spec struct {
 	MCPConfig                        string
 	ApprovalPolicy                   string
 	Env                              []string
+	Unset                            []string // variables of our environment the child must not see
 }
 
 // Start launches the tool and returns its session. For codex it also
@@ -95,10 +98,20 @@ type child struct {
 	sid   string
 }
 
+// environ is this process's environment without the unset variables.
+func environ(unset []string) []string {
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return slices.ContainsFunc(unset, func(u string) bool {
+			return k == u || runtime.GOOS == "windows" && strings.EqualFold(k, u)
+		})
+	})
+}
+
 func startChild(bin string, args []string, s Spec) (*child, error) {
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = s.Dir
-	cmd.Env = append(os.Environ(), s.Env...)
+	cmd.Env = append(environ(s.Unset), s.Env...)
 	grp := newProcGroup(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

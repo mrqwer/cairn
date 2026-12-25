@@ -60,6 +60,26 @@ The page also lists:
 In the chat, replies and tool calls appear as they happen. **Ctrl+Enter** sends. **Stop** ends the
 process (it is given a moment, then killed).
 
+## Several accounts
+
+claude and codex keep their login, settings and conversations in a config folder: `~/.claude` and
+`~/.codex`, or the one named by `CLAUDE_CONFIG_DIR` / `CODEX_HOME`. In **Settings**, **Accounts** has a list for
+claude and one for codex; add as many other folders as you use, choosing the tool (`~/.claude-work`, `C:\Users\me\.codex-personal`).
+The folder must exist: log in once with the tool itself
+(`CLAUDE_CONFIG_DIR=~/.claude-work claude`; in PowerShell `$env:CLAUDE_CONFIG_DIR="$HOME\.claude-work"; claude`).
+
+- **Earlier in claude / codex** lists the conversations of every folder, with the account's name.
+- With more than one folder for a tool, **Start** (and **Start review** in the Hub) lets you choose the
+  account. A resumed conversation runs with the folder it came from; **Resume by id** looks for it in all of them.
+- **Make default** chooses the default folder of a tool; it is kept between runs. Until you choose, it is the
+  folder from the environment cairn-desk was started in, else the tool's own. These two are always listed; add
+  the first one too if you want it kept when you start cairn-desk elsewhere.
+- The checkbox switches a folder off, the two standard ones included: its conversations leave **Earlier**, it is
+  not offered or searched, and a conversation in **Recent** from it does not resume until it is on again. When
+  the default is off, another folder that is on is used until you switch it on again. With every folder of a tool
+  off, that tool does not start.
+- Removing an account does not touch its folder. A running conversation cannot change its account.
+
 ## Approval cards
 
 When the tool needs permission, a card shows the tool and its input, with **Allow once** and **Deny**.
@@ -121,7 +141,7 @@ at the digest times, nothing during quiet hours.
 ## Limits
 
 - claude and codex only. agy has no structured protocol.
-- Each tool's default login only. No account switching.
+- A conversation stays on the account it started with. No switching, no plan limits.
 - No phone access: the page listens on 127.0.0.1 only.
 - Running conversations live in memory. After a restart, resume them from **Recent**.
 - No declared projects, tasks, worktrees or terminal UI. Those are `cairn`.
@@ -134,7 +154,7 @@ at the digest times, nothing during quiet hours.
 | macOS | `~/Library/Application Support/cairn-desk` |
 | Windows | `%LOCALAPPDATA%\cairn-desk` |
 
-It holds the project list (`state.json`), the board, `settings.json` and, after a join, the hub
+It holds the project and account lists (`state.json`), the board, `settings.json` and, after a join, the hub
 tokens and your agents' drafts (`hub/`).
 The conversations stay where claude and codex keep them.
 
@@ -146,7 +166,7 @@ The conversations stay where claude and codex keep them.
 | Runs agents in | tmux panes you can attach to | background processes it owns |
 | Interface | terminal, web, phone | web on this computer |
 | Tools | claude, codex, agy | claude, codex |
-| Accounts | several, switchable | the default login |
+| Accounts | several, switchable | several, chosen at the start |
 | State | cairn's own | separate; nothing is shared |
 
 Both can run on one machine. Each joins a hub on its own.

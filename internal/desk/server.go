@@ -39,9 +39,12 @@ type Options struct {
 	MCPCommand []string
 	// Toast shows an OS notification (default Toast); for the hub inbox.
 	Toast func(title, body string) error
-	// Home is where the tools' default logins keep their transcripts
-	// (~/.claude, ~/.codex); "" lists no tool history.
+	// Home is where the tools' own config folders are (~/.claude, ~/.codex);
+	// "" means none.
 	Home string
+	// Getenv reads CLAUDE_CONFIG_DIR and CODEX_HOME, the default accounts
+	// when set (nil: not set).
+	Getenv func(string) string
 	// Now and Log are test seams.
 	Now func() time.Time
 	Log io.Writer

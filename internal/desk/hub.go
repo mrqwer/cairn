@@ -264,6 +264,7 @@ func (s *Server) startReview(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Tool    string `json:"tool"`
+		Account string `json:"account"`
 		Handoff string `json:"handoff"`
 		Model   string `json:"model"`
 	}
@@ -287,7 +288,7 @@ func (s *Server) startReview(w http.ResponseWriter, r *http.Request) {
 		fail(w, hubStatus(err), err)
 		return
 	}
-	ss, err := s.sess.start(p, in.Tool, "", strings.TrimSpace(in.Model))
+	ss, err := s.sess.start(p, in.Tool, in.Account, "", strings.TrimSpace(in.Model))
 	if err != nil {
 		fail(w, startStatus(err), err)
 		return
@@ -320,6 +321,7 @@ func (s *Server) startWork(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Tool    string `json:"tool"`
+		Account string `json:"account"`
 		Handoff string `json:"handoff"`
 		Model   string `json:"model"`
 	}
@@ -352,7 +354,7 @@ func (s *Server) startWork(w http.ResponseWriter, r *http.Request) {
 		Task      *Task  `json:"task,omitempty"`
 		TaskError string `json:"task_error,omitempty"`
 	}{}
-	ss, err := s.sess.start(p, in.Tool, "", strings.TrimSpace(in.Model))
+	ss, err := s.sess.start(p, in.Tool, in.Account, "", strings.TrimSpace(in.Model))
 	if err != nil {
 		fail(w, startStatus(err), err)
 		return

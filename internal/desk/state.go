@@ -61,6 +61,9 @@ type Recent struct {
 	Tool  string    `json:"tool"`
 	Title string    `json:"title"`
 	At    time.Time `json:"at"`
+	// Account is the config folder it lives in; "" (older entries): looked
+	// up when resumed.
+	Account string `json:"account,omitempty"`
 }
 
 const (
@@ -72,6 +75,11 @@ const (
 type stateData struct {
 	Version  int       `json:"version"`
 	Projects []Project `json:"projects"`
+	Accounts []Account `json:"accounts,omitempty"`
+	// AccountsOff are the config folders switched off (Tool and Dir only).
+	AccountsOff []Account `json:"accounts_off,omitempty"`
+	// AccountDefault is the config folder chosen as the default, by tool.
+	AccountDefault map[string]string `json:"account_default,omitempty"`
 }
 
 // store is the state file; every change is written at once (atomic, 0600).
@@ -230,6 +238,9 @@ func (s *store) remember(projectID string, r Recent) error {
 	if j := slices.IndexFunc(p.Recent, func(x Recent) bool { return x.ID == r.ID && x.Tool == r.Tool }); j >= 0 {
 		if r.Title == "" {
 			r.Title = p.Recent[j].Title
+		}
+		if r.Account == "" {
+			r.Account = p.Recent[j].Account
 		}
 		p.Recent = slices.Delete(p.Recent, j, j+1)
 	}

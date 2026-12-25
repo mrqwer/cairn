@@ -105,6 +105,26 @@
     };
   }
 
+  // ---- Accounts (config folders of claude and codex) ----
+  const accountName = (as, tool, dir) => {
+    const a = as.find((x) => x.tool === tool && x.dir === dir);
+    return a ? a.name : str(dir);
+  };
+  // accountSelect lists the accounts of the tool chosen in toolSel; hidden
+  // while there is no choice. extra is an optional first entry (value '').
+  function accountSelect(as, toolSel, extra) {
+    const sel = h('select', { 'aria-label': 'Account' });
+    const fill = () => {
+      const mine = as.filter((a) => a.tool === toolSel.value && a.enabled);
+      sel.replaceChildren(...(extra ? [h('option', { value: '' }, extra)] : []),
+        ...mine.map((a) => h('option', { value: a.dir, title: a.dir, selected: !extra && a.default }, a.name)));
+      sel.hidden = mine.length < 2;
+    };
+    toolSel.addEventListener('change', fill);
+    fill();
+    return sel;
+  }
+
   // ---- Projects ----
   async function projects() {
     tab('projects');
@@ -152,24 +172,27 @@
   async function project(id) {
     tab('projects');
     const p = await findProject(id);
-    const ss = await api('GET', '/api/projects/' + id + '/sessions');
-    const start = async (tool, resume, model) => {
-      const s = await api('POST', '/api/projects/' + id + '/sessions', { tool, resume: resume || '', model: model || '' });
+    const [ss, accts] = await Promise.all([api('GET', '/api/projects/' + id + '/sessions'), api('GET', '/api/accounts')]);
+    const start = async (tool, account, resume, model) => {
+      const s = await api('POST', '/api/projects/' + id + '/sessions', { tool, account: account || '', resume: resume || '', model: model || '' });
       location.hash = '#/c/' + s.key;
     };
     const tool = h('select', { 'aria-label': 'Tool' }, h('option', { value: 'claude' }, 'claude'), h('option', { value: 'codex' }, 'codex'));
     const model = h('input', { type: 'text', placeholder: 'model (optional)', 'aria-label': 'Model', class: 'mono' });
-    const newForm = h('form', { class: 'row', onsubmit: guard(() => start(tool.value, '', model.value)) },
-      tool, model, h('button', { class: 'btn primary' }, 'New conversation'));
+    const acct = accountSelect(accts, tool);
+    const newForm = h('form', { class: 'row', onsubmit: guard(() => start(tool.value, acct.value, '', model.value)) },
+      tool, acct, model, h('button', { class: 'btn primary' }, 'New conversation'));
     const rtool = h('select', { 'aria-label': 'Tool to resume' }, h('option', { value: 'claude' }, 'claude'), h('option', { value: 'codex' }, 'codex'));
     const rid = h('input', { type: 'text', class: 'grow mono', placeholder: 'session or thread id', 'aria-label': 'Conversation id', required: true });
-    const resumeForm = h('form', { class: 'row', onsubmit: guard(() => start(rtool.value, rid.value)) },
-      rtool, rid, h('button', { class: 'btn' }, 'Resume by id'));
+    const racct = accountSelect(accts, rtool, 'find account');
+    const resumeForm = h('form', { class: 'row', onsubmit: guard(() => start(rtool.value, racct.value, rid.value)) },
+      rtool, racct, rid, h('button', { class: 'btn' }, 'Resume by id'));
+    const label = (x) => x.tool + (x.account ? ' · ' + accountName(accts, x.tool, x.account) : '');
     const running = h('ul', { class: 'list' });
     for (const s of ss.running) {
       running.append(h('li', {},
         h('div', { class: 'grow' }, h('a', { href: '#/c/' + s.key }, s.title || '(no prompt yet)'),
-          h('div', { class: 'muted small mono' }, s.tool + (s.id ? ' · ' + s.id : ''))),
+          h('div', { class: 'muted small mono' }, label(s) + (s.id ? ' · ' + s.id : ''))),
         s.pending ? h('span', { class: 'pill warn' }, s.pending + ' waiting for you') : null,
         h('span', { class: 'pill' + (s.running ? ' ok' : '') }, s.running ? 'running' : 'ended'),
         h('a', { class: 'btn sm', href: '#/c/' + s.key }, 'Open')));
@@ -178,8 +201,8 @@
       const ul = h('ul', { class: 'list' });
       for (const r of rs) {
         ul.append(h('li', {},
-          h('div', { class: 'grow' }, r.title || '(untitled)', h('div', { class: 'muted small mono' }, r.tool + ' · ' + r.id)),
-          h('button', { class: 'btn sm', onclick: guard(() => start(r.tool, r.id)) }, 'Resume')));
+          h('div', { class: 'grow' }, r.title || '(untitled)', h('div', { class: 'muted small mono' }, label(r) + ' · ' + r.id)),
+          h('button', { class: 'btn sm', onclick: guard(() => start(r.tool, r.account, r.id)) }, 'Resume')));
       }
       return ul;
     };
@@ -196,7 +219,7 @@
   // ---- Chat ----
   async function chat(key) {
     tab('projects');
-    const info = await api('GET', '/api/sessions/' + encodeURIComponent(key));
+    const [info, accts] = await Promise.all([api('GET', '/api/sessions/' + encodeURIComponent(key)), api('GET', '/api/accounts')]);
     const log = h('div', { class: 'log', role: 'log' });
     const status = h('span', { class: 'pill ok' }, 'running');
     const sid = h('span', { class: 'muted small mono' }, info.id || '');
@@ -302,6 +325,7 @@
 
     view.replaceChildren(h('section', { class: 'chat' },
       h('div', { class: 'chathead' }, h('a', { href: '#/p/' + info.project, class: 'btn sm' }, '← ' + info.tool),
+        info.account ? h('span', { class: 'pill', title: info.account }, accountName(accts, info.tool, info.account)) : null,
         status, sid, h('span', { class: 'grow' }), stopBtn),
       log,
       h('form', { class: 'composer', onsubmit: send }, prompt, sendBtn)));
@@ -377,7 +401,7 @@
   // conversation in the chosen project whose message holds the build prompt.
   async function startWork(v) {
     if (!agentPick) throw new Error('Add a project first: Start work opens a conversation in one.');
-    const s = await api('POST', '/api/projects/' + agentPick.proj.value + '/work', { tool: agentPick.tool.value, handoff: v.id });
+    const s = await api('POST', '/api/projects/' + agentPick.proj.value + '/work', { tool: agentPick.tool.value, account: agentPick.acct.value, handoff: v.id });
     say(s.task ? 'Board task #' + s.task.id + ' added' : 'No board task: ' + (s.task_error || 'board unavailable'));
     location.hash = '#/c/' + s.key;
   }
@@ -385,26 +409,66 @@
   // Agent first pass: the person starts their own agent on a handoff.
   async function reviewCard(open) {
     agentPick = null;
-    const [ps, hs] = await Promise.all([api('GET', '/api/projects'), api('GET', '/api/hub/handoffs?filter=inbox').catch(() => [])]);
+    const [ps, accts, hs] = await Promise.all([api('GET', '/api/projects'), api('GET', '/api/accounts'), api('GET', '/api/hub/handoffs?filter=inbox').catch(() => [])]);
     if (!ps.length) return h('div', { class: 'card' }, h('p', { class: 'empty' }, 'Add a project to have your agent review handoffs in it.'));
     const list = h('datalist', { id: 'desk-handoffs' }, (hs || []).map((v) => h('option', { value: v.id }, '#' + v.id + ' ' + v.title)));
     const id = h('input', { type: 'text', class: 'mono', required: true, list: 'desk-handoffs', placeholder: 'id', 'aria-label': 'Handoff id', size: 6, value: /^\d+$/.test(open || '') ? open : null });
     const proj = h('select', { 'aria-label': 'Project' }, ps.map((p) => h('option', { value: p.id }, p.name)));
     const tool = h('select', { 'aria-label': 'Tool' }, h('option', { value: 'claude' }, 'claude'), h('option', { value: 'codex' }, 'codex'));
-    agentPick = { proj, tool };
+    const acct = accountSelect(accts, tool);
+    agentPick = { proj, tool, acct };
     const form = h('form', { class: 'row', onsubmit: guard(async () => {
-      const s = await api('POST', '/api/projects/' + proj.value + '/review', { tool: tool.value, handoff: id.value });
+      const s = await api('POST', '/api/projects/' + proj.value + '/review', { tool: tool.value, account: acct.value, handoff: id.value });
       location.hash = '#/c/' + s.key;
-    }) }, id, list, proj, tool, h('button', { class: 'btn' }, 'Start review'));
+    }) }, id, list, proj, tool, acct, h('button', { class: 'btn' }, 'Start review'));
     return h('div', { class: 'card' }, h('h2', {}, 'Agent first pass'),
-      h('p', { class: 'muted small' }, 'Opens a conversation in the project with a prompt asking your agent to check the handoff against your code with the handoff tools. You read the prompt and send it. Start work on a completed handoff uses the same project and tool.'),
+      h('p', { class: 'muted small' }, 'Opens a conversation in the project with a prompt asking your agent to check the handoff against your code with the handoff tools. You read the prompt and send it. Start work on a completed handoff uses the same project, tool and account.'),
       form);
   }
 
   // ---- Settings ----
+  // accountGroup is one tool's folders in the Accounts section.
+  function accountGroup(accts, tool, env) {
+    const list = h('ul', { class: 'list' }, accts.filter((a) => a.tool === tool).map((a) => h('li', {},
+      h('input', { type: 'checkbox', checked: a.enabled, 'aria-label': 'Use ' + a.tool + ' ' + a.name, onchange: async (ev) => {
+        try { await api('POST', '/api/accounts/enable', { tool: a.tool, dir: a.dir, enabled: ev.target.checked }); } catch (e) { say(e.message); }
+        route();
+      } }),
+      h('div', { class: 'grow' }, a.name, h('div', { class: 'muted small mono' }, a.dir)),
+      a.default ? h('span', { class: 'pill ok' }, 'default') : null,
+      a.enabled && !a.default ? h('button', { class: 'btn sm', onclick: guard(async () => {
+        await api('POST', '/api/accounts/default', { tool: a.tool, dir: a.dir });
+        route();
+      }) }, 'Make default') : null,
+      a.builtin ? null : h('button', { class: 'btn sm danger', onclick: guard(async () => {
+        if (!confirm('Remove ' + a.name + ' from cairn-desk? (The folder itself is not touched.)')) return;
+        await api('POST', '/api/accounts/remove', { tool: a.tool, dir: a.dir });
+        route();
+      }) }, 'Remove'))));
+    return h('div', { class: 'acctgroup' }, h('h3', {}, tool, h('span', { class: 'muted small mono' }, ' ' + env)), list);
+  }
+
+  function accountsCard(accts) {
+    const tool = h('select', { 'aria-label': 'Tool' }, h('option', { value: 'claude' }, 'claude'), h('option', { value: 'codex' }, 'codex'));
+    const dir = h('input', { type: 'text', class: 'grow mono', required: true, placeholder: '~/.claude-work or ~/.codex-work', 'aria-label': 'Config folder' });
+    const name = h('input', { type: 'text', placeholder: 'name (optional)', 'aria-label': 'Account name', maxlength: 40 });
+    // The folder's own name picks the tool; the person can still change it.
+    dir.addEventListener('input', () => {
+      const m = /(claude|codex)[^\\/]*[\\/]*$/i.exec(dir.value.trim());
+      if (m) tool.value = m[1].toLowerCase();
+    });
+    const form = h('form', { class: 'row acctadd', onsubmit: guard(async () => {
+      await api('POST', '/api/accounts', { tool: tool.value, dir: dir.value, name: name.value });
+      route();
+    }) }, tool, dir, name, h('button', { class: 'btn primary' }, 'Add folder'));
+    return h('div', { class: 'card' }, h('h2', {}, 'Accounts'),
+      h('p', { class: 'muted small' }, 'Config folders, each with its own login. Add as many as you use: their conversations are listed in every project, and you choose one when you start a conversation. Clear the box of a folder to leave it out.'),
+      accountGroup(accts, 'claude', 'CLAUDE_CONFIG_DIR'), accountGroup(accts, 'codex', 'CODEX_HOME'), form);
+  }
+
   async function settings() {
     tab('settings');
-    const s = await api('GET', '/api/settings');
+    const [s, accts] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/accounts')]);
     const digest = h('input', { type: 'text', class: 'mono', value: s.hub.digest, placeholder: '09:00,14:00', 'aria-label': 'Digest times' });
     const quiet = h('input', { type: 'text', class: 'mono', value: s.hub.quiet, placeholder: '19:00-09:00', 'aria-label': 'Quiet hours' });
     const mode = h('select', { 'aria-label': 'Default mode' },
@@ -418,7 +482,7 @@
     h('label', { class: 'field' }, h('span', { class: 'small muted' }, 'Quiet hours (HH:MM-HH:MM; empty = none)'), quiet),
     h('label', { class: 'field' }, h('span', { class: 'small muted' }, 'Mode for handoffs your agent drafted'), mode),
     h('button', { class: 'btn primary' }, 'Save'));
-    view.replaceChildren(h('h1', {}, 'Settings'), h('div', { class: 'card' },
+    view.replaceChildren(h('h1', {}, 'Settings'), accountsCard(accts), h('div', { class: 'card' },
       h('h2', {}, 'Hub'),
       h('p', { class: 'muted small' }, 'At once only when you block someone: a point needs you, a final call, a new handoff due within a day. The rest comes in the digest. Quiet hours hold even those.'),
       form));
