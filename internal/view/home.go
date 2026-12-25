@@ -145,7 +145,6 @@ func ShortAge(d time.Duration) string {
 	return strconv.Itoa(int(d/(24*time.Hour))) + "d"
 }
 
-
 // convRank orders conversations on a home row: waiting, working, those
 // marked important or open, then the rest.
 func convRank(c HomeConv) int {

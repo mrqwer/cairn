@@ -15,9 +15,6 @@ import (
 // Context health (spec v3 §8.4) and observed state (§4.1) as every
 // surface shows them.
 
-
-
-
 // ConvCtxs reads the context health of each conversation of cs whose
 // transcript titles found (ConvTitles), with its adapter's model windows
 // (a model it does not list takes the window the transcript reports, as

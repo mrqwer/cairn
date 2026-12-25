@@ -10,8 +10,6 @@ import (
 	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
-
-
 // ConvChat is the page of up to n (1..MaxChatMsgs) items of c's history
 // that start before offset `before` (0: the end), read with a's history
 // reader. A tool without one gets the text lines of TranscriptTail
@@ -58,4 +56,3 @@ func ConvChat(e Env, a adapter.Adapter, c conv.Conversation, before int64, n int
 	out.Msgs, out.Prev = append(out.Msgs, msgs...), prev
 	return out, nil
 }
-

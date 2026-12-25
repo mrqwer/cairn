@@ -11,14 +11,10 @@ import (
 // The project board in the views (docs/guide/board.md): a project's
 // doing and next tasks, the last done, and its notes.
 
-
-
-
 // Board reads board key (an empty board when it has none).
 func (s realSource) Board(_ context.Context, key string) (BoardView, error) {
 	return BoardOf(board.Store{Root: s.e.Root, Dir: board.Dir(s.e.Dirs.State)}, key)
 }
-
 
 // BoardKey is hp's board key: an implicit project's is that of its root
 // as found (rawRoot, Root before it was made printable), symlinks
