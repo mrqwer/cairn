@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"github.com/mrqwer/cairn/v4/internal/desk/host"
 )
 
 // hostSource is the terminal session host (`cairn-desk run`, package
 // internal/desk/host): the sessions a terminal runs, each with one input
 // queue the UI and the CLI share. The desk reads it through this interface;
-// Options.Host is nil until the host package is wired in, which lists none.
+// Options.Host defaults to the registry under the desk's state dir.
 type hostSource interface {
 	// List is the running hosted sessions.
 	List() ([]HostInfo, error)
@@ -40,6 +42,7 @@ type HostInfo struct {
 	Dir     string // its working directory
 	Account string // cairn account ("" or "main": the tool's own folder)
 	Started time.Time
+	info    host.Info // the registry entry (with its secret: never shown)
 }
 
 // HostItem is one queued message.
@@ -64,9 +67,72 @@ type HostApproval struct {
 	Input json.RawMessage
 }
 
-// noHost is the host source before the host package is wired in.
-type noHost struct{}
+// hostRegistry is the host source over the sessions `cairn-desk run`
+// registered under state (host.List, host.Dial).
+type hostRegistry struct{ state string }
 
-func (noHost) List() ([]HostInfo, error)         { return nil, nil }
-func (noHost) Dial(HostInfo) (hostClient, error) { return nil, errNoHost }
-func (s *Server) host() hostSource               { return s.o.Host }
+func (h hostRegistry) List() ([]HostInfo, error) {
+	is, err := host.List(h.state)
+	out := make([]HostInfo, 0, len(is))
+	for _, i := range is {
+		out = append(out, HostInfo{ID: i.ID, Tool: i.Tool, Dir: i.CWD, Account: i.Account, Started: i.Started, info: i})
+	}
+	return out, err
+}
+
+func (hostRegistry) Dial(i HostInfo) (hostClient, error) {
+	c, err := host.Dial(i.info)
+	if err != nil {
+		return nil, err
+	}
+	return hostConn{c}, nil
+}
+
+// hostConn is one host.Client as a hostClient: the desk counts queue
+// places from 0 (0: next), the host from 1.
+type hostConn struct{ c *host.Client }
+
+func item(i host.Item) HostItem { return HostItem{ID: i.ID, Text: i.Text, From: i.From, At: i.At} }
+
+func (h hostConn) Send(ctx context.Context, text, from string) (HostItem, int, error) {
+	it, pos, err := h.c.Send(ctx, text, from)
+	return item(it), pos, err
+}
+
+func (h hostConn) Queue(ctx context.Context) ([]HostItem, error) {
+	is, err := h.c.Queue(ctx)
+	out := make([]HostItem, 0, len(is))
+	for _, i := range is {
+		out = append(out, item(i))
+	}
+	return out, err
+}
+
+func (h hostConn) Drop(ctx context.Context, id string) error { return h.c.Drop(ctx, id) }
+
+func (h hostConn) Move(ctx context.Context, id string, pos int) error {
+	return h.c.Move(ctx, id, pos+1)
+}
+
+func (h hostConn) Status(ctx context.Context) (HostStatus, error) {
+	st, err := h.c.Status(ctx)
+	return HostStatus{State: st.State, Conversation: st.Conversation}, err
+}
+
+// Approvals: the host summarises the call (command, path or URL); the
+// card shows it as the input's command.
+func (h hostConn) Approvals(ctx context.Context) ([]HostApproval, error) {
+	as, err := h.c.Approvals(ctx)
+	out := make([]HostApproval, 0, len(as))
+	for _, a := range as {
+		in, _ := json.Marshal(map[string]string{"command": a.Summary})
+		out = append(out, HostApproval{ID: a.ID, Tool: a.Tool, Input: in})
+	}
+	return out, err
+}
+
+func (h hostConn) Answer(ctx context.Context, id string, allow bool) error {
+	return h.c.Answer(ctx, id, allow)
+}
+
+func (s *Server) host() hostSource { return s.o.Host }

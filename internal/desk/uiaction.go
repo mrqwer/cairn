@@ -25,8 +25,6 @@ const (
 	actProjectRemove = "project.remove"
 )
 
-var errNoHost = errors.New("no terminal session host")
-
 // rootFS reads files without a root prefix.
 var rootFS = fsx.Root{}
 

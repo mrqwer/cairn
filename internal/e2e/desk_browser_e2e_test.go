@@ -37,47 +37,8 @@ func TestBrowserDesk(t *testing.T) {
 	if _, err := exec.LookPath("chromium"); err != nil {
 		t.Skip("chromium not installed")
 	}
-	home := t.TempDir()
-	bin := filepath.Join(home, "bin")
-	proj := filepath.Join(home, "work", "shop-api")
-	for _, d := range []string{bin, proj} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(fakeClaudeDesk), 0o755); err != nil { //nolint:gosec // a fake command must be executable
-		t.Fatal(err)
-	}
-	srv := exec.Command(deskPath, "--no-browser", "--port", "0")
-	// Only the fake tools and the system's own commands: never a real claude.
-	srv.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + "/usr/bin:/bin", "HOME=" + home,
-		"XDG_CONFIG_HOME=" + filepath.Join(home, "config"), "XDG_STATE_HOME=" + filepath.Join(home, "state"),
-		"XDG_DATA_HOME=" + filepath.Join(home, "data"), "XDG_CACHE_HOME=" + filepath.Join(home, "cache"),
-		"XDG_RUNTIME_DIR=" + filepath.Join(home, "run")}
-	srv.Dir = home
-	stdout, err := srv.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	exited := make(chan error, 1)
-	go func() { exited <- srv.Wait() }()
-	t.Cleanup(func() {
-		_ = srv.Process.Signal(os.Interrupt)
-		select {
-		case <-exited:
-		case <-time.After(5 * time.Second):
-			_ = srv.Process.Kill()
-		}
-	})
-	line, _ := bufio.NewReader(stdout).ReadString('\n')
-	printed := regexp.MustCompile(`http://127\.0\.0\.1:\d+/\?t=[0-9a-f]+`).FindString(line)
-	if printed == "" {
-		t.Fatalf("cairn-desk printed %q", line)
-	}
-
+	d := startDesk(t, fakeClaudeDesk)
+	proj, printed := d.proj, d.url
 	c := dialCDP(t, startChromium(t))
 	c.call("Page.enable", nil)
 	size := func(w, h int, mobile bool) {
@@ -186,4 +147,63 @@ func (c *cdp) awaitEval(expr string) string {
 	}
 	_ = json.Unmarshal(c.call("Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true, "awaitPromise": true}), &r)
 	return fmt.Sprint(r.Result.Value)
+}
+
+// desk is a cairn-desk run by a test: its temp home, a project folder
+// (not yet added), the printed URL and the environment its commands share.
+type desk struct {
+	home, proj, url string
+	env             []string
+}
+
+// startDesk runs the built cairn-desk on a free port with a temp HOME and
+// XDG dirs; claude on its PATH is the given fake (a script, or a binary
+// when it starts with "/").
+func startDesk(t *testing.T, claude string) desk {
+	t.Helper()
+	home := t.TempDir()
+	bin := filepath.Join(home, "bin")
+	proj := filepath.Join(home, "work", "shop-api")
+	for _, d := range []string{bin, proj} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if strings.HasPrefix(claude, "/") {
+		if err := os.Symlink(claude, filepath.Join(bin, "claude")); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(claude), 0o755); err != nil { //nolint:gosec // a fake command must be executable
+		t.Fatal(err)
+	}
+	// Only the fake tools and the system's own commands: never a real claude.
+	env := []string{"PATH=" + bin + string(os.PathListSeparator) + "/usr/bin:/bin", "HOME=" + home,
+		"XDG_CONFIG_HOME=" + filepath.Join(home, "config"), "XDG_STATE_HOME=" + filepath.Join(home, "state"),
+		"XDG_DATA_HOME=" + filepath.Join(home, "data"), "XDG_CACHE_HOME=" + filepath.Join(home, "cache"),
+		"XDG_RUNTIME_DIR=" + filepath.Join(home, "run")}
+	srv := exec.Command(deskPath, "--no-browser", "--port", "0")
+	srv.Env, srv.Dir = env, home
+	stdout, err := srv.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- srv.Wait() }()
+	t.Cleanup(func() {
+		_ = srv.Process.Signal(os.Interrupt)
+		select {
+		case <-exited:
+		case <-time.After(5 * time.Second):
+			_ = srv.Process.Kill()
+		}
+	})
+	line, _ := bufio.NewReader(stdout).ReadString('\n')
+	printed := regexp.MustCompile(`http://127\.0\.0\.1:\d+/\?t=[0-9a-f]+`).FindString(line)
+	if printed == "" {
+		t.Fatalf("cairn-desk printed %q", line)
+	}
+	return desk{home: home, proj: proj, url: printed, env: env}
 }

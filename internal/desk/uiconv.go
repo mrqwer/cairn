@@ -240,7 +240,13 @@ func (s *Server) rows(ctx context.Context) ([]Project, map[string]string, []conv
 	}
 	for i := range hosted {
 		if !usedHost[i] {
-			out = append(out, s.hostedRow(ctx, &hosted[i], Project{}))
+			r := s.hostedRow(ctx, &hosted[i], Project{})
+			for _, h := range s.hist.list(hosted[i].Dir, bases) {
+				if h.Tool == r.c.Tool && h.ID == r.native {
+					r.path = h.Path
+				}
+			}
+			out = append(out, r)
 		}
 	}
 	s.fillCtx(out)

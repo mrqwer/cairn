@@ -48,7 +48,8 @@ type Options struct {
 	// Dirs are cairn's folders (accounts registry, tool files); zero:
 	// only the tools' own folders ("main").
 	Dirs xdg.Dirs
-	// Host is the terminal session host (nil: none).
+	// Host is the terminal session host (nil: the sessions `cairn-desk run`
+	// registered under State).
 	Host hostSource
 	// Now and Log are test seams.
 	Now func() time.Time
@@ -114,7 +115,7 @@ func New(o Options) (*Server, error) {
 		o.Toast = Toast
 	}
 	if o.Host == nil {
-		o.Host = noHost{}
+		o.Host = hostRegistry{state: o.State}
 	}
 	st, err := openStore(o.State)
 	if err != nil {
