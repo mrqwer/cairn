@@ -18,7 +18,7 @@ import (
 	"github.com/mrqwer/cairn/v4/internal/agents/index"
 	"github.com/mrqwer/cairn/v4/internal/board"
 	"github.com/mrqwer/cairn/v4/internal/ui"
-	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/viewdoc"
 )
 
 // The conversations the page lists, one list per project: the desk's own
@@ -125,7 +125,7 @@ type convRow struct {
 var slugBad = regexp.MustCompile(`[^a-z0-9_-]+`)
 
 // uiProjectIDs names each project for the page: its folder's name as an
-// id (view.CheckID's rule), made unique with a piece of its desk id.
+// id (viewdoc.CheckID's rule), made unique with a piece of its desk id.
 func uiProjectIDs(ps []Project) map[string]string {
 	out := map[string]string{}
 	used := map[string]bool{}
@@ -252,7 +252,7 @@ func (s *Server) rows(ctx context.Context) ([]Project, map[string]string, []conv
 			c.Account = ""
 		}
 		c.Accounts = len(s.accountsOf(c.Tool)) > 1
-		g, t := view.ConvGlyph(c.State)
+		g, t := viewdoc.ConvGlyph(c.State)
 		c.Glyph, c.Tone = g, string(t)
 	}
 	return ps, ids, out
@@ -330,7 +330,7 @@ func (s *Server) fillCtx(rs []convRow) {
 		if w == 0 {
 			w = x.Window
 		}
-		c := view.ConvCtx{Pct: index.Pct(x.Tokens, w), Tokens: x.Tokens, Window: w, Compactions: x.Compactions}
+		c := viewdoc.ConvCtx{Pct: index.Pct(x.Tokens, w), Tokens: x.Tokens, Window: w, Compactions: x.Compactions}
 		rs[i].c.Ctx, rs[i].c.Compactions = c.CtxCell(), c.Compactions
 		if c.Known() {
 			rs[i].c.CtxTone = string(c.Tone())
@@ -387,14 +387,14 @@ func (s *Server) uiStateDoc(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
-// boardOf is the project's board as the page reads it (view.BoardOf,
+// boardOf is the project's board as the page reads it (viewdoc.BoardOf,
 // cairn web's reading; nil: none).
 func (s *Server) boardOf(key string) *uiBoard {
 	bs, ok := s.board.(boardStore)
 	if !ok {
 		return nil
 	}
-	b, err := view.BoardOf(bs.s, key)
+	b, err := viewdoc.BoardOf(bs.s, key)
 	if err != nil {
 		return nil
 	}
@@ -455,7 +455,7 @@ func (s *Server) rowOf(ctx context.Context, id string) (convRow, error) {
 // uiChatJSON is one page of a conversation, oldest first; Approvals are
 // its open permission requests, Queue the messages waiting for its turn.
 type uiChatJSON struct {
-	view.ChatJSON
+	viewdoc.ChatJSON
 	Approvals []uiApproval `json:"approvals"`
 	Queue     []uiQueued   `json:"queue"`
 	// Draft is a prefilled first message (Start review, Start work).
@@ -479,11 +479,11 @@ type uiQueued struct {
 // uiChat answers GET /ui/chat?conv=&before=&n=.
 func (s *Server) uiChat(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	n := view.DefaultChatMsgs
+	n := viewdoc.DefaultChatMsgs
 	if v := q.Get("n"); v != "" {
 		x, err := strconv.Atoi(v)
-		if err != nil || x < 1 || x > view.MaxChatMsgs {
-			uiError(w, http.StatusBadRequest, fmt.Errorf("parameter n: want 1..%d", view.MaxChatMsgs))
+		if err != nil || x < 1 || x > viewdoc.MaxChatMsgs {
+			uiError(w, http.StatusBadRequest, fmt.Errorf("parameter n: want 1..%d", viewdoc.MaxChatMsgs))
 			return
 		}
 		n = x
@@ -502,8 +502,8 @@ func (s *Server) uiChat(w http.ResponseWriter, r *http.Request) {
 		uiError(w, http.StatusNotFound, err)
 		return
 	}
-	out := uiChatJSON{ChatJSON: view.ChatJSON{ID: row.c.ID, Name: ui.SafeLine(row.c.Label), Tool: row.c.Tool, Project: row.c.Project,
-		State: row.c.State, Msgs: []view.ChatMsg{}, Full: true}, Approvals: []uiApproval{}, Queue: []uiQueued{}}
+	out := uiChatJSON{ChatJSON: viewdoc.ChatJSON{ID: row.c.ID, Name: ui.SafeLine(row.c.Label), Tool: row.c.Tool, Project: row.c.Project,
+		State: row.c.State, Msgs: []viewdoc.ChatMsg{}, Full: true}, Approvals: []uiApproval{}, Queue: []uiQueued{}}
 	switch {
 	case row.sess != nil:
 		out.Msgs, out.Prev = row.sess.chat(before, n)
@@ -518,7 +518,7 @@ func (s *Server) uiChat(w http.ResponseWriter, r *http.Request) {
 			out.Full = false
 			break
 		}
-		msgs, prev, err := view.ChatPage(hr, row.path, s.adapters()[row.c.Tool].History.SecretFields, before, n)
+		msgs, prev, err := viewdoc.ChatPage(hr, row.path, s.adapters()[row.c.Tool].History.SecretFields, before, n)
 		if err != nil {
 			uiError(w, http.StatusNotFound, err)
 			return
@@ -579,11 +579,11 @@ func (s *Server) uiTail(w http.ResponseWriter, r *http.Request) {
 		Text string    `json:"text"`
 		At   time.Time `json:"at"`
 	}
-	var msgs []view.ChatMsg
+	var msgs []viewdoc.ChatMsg
 	if row.sess != nil {
 		msgs, _ = row.sess.chat(0, 12)
 	} else if hr, ok := index.HistoryFor(s.adapters()[row.c.Tool].History.Parser); ok && row.path != "" {
-		msgs, _, _ = view.ChatPage(hr, row.path, s.adapters()[row.c.Tool].History.SecretFields, 0, 12)
+		msgs, _, _ = viewdoc.ChatPage(hr, row.path, s.adapters()[row.c.Tool].History.SecretFields, 0, 12)
 	}
 	out := []line{}
 	for _, m := range msgs {
@@ -789,7 +789,7 @@ func (s *Server) uiQueueMove(w http.ResponseWriter, r *http.Request) {
 }
 
 // uiChanges answers GET /ui/changes?project=: the project folder's git
-// changes, read as cairn web reads them (view.ChangesIn).
+// changes, read as cairn web reads them (viewdoc.ChangesIn).
 func (s *Server) uiChanges(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("project")
 	p, ok := s.projectByUI(id)
@@ -797,7 +797,7 @@ func (s *Server) uiChanges(w http.ResponseWriter, r *http.Request) {
 		uiError(w, http.StatusNotFound, errors.New("no such project"))
 		return
 	}
-	c, err := view.ChangesIn(r.Context(), rootFS, id, []string{filepath.Clean(p.Path)})
+	c, err := viewdoc.ChangesIn(r.Context(), rootFS, id, []string{filepath.Clean(p.Path)})
 	if err != nil {
 		uiError(w, http.StatusNotFound, err)
 		return

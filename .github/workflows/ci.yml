@@ -17,7 +17,7 @@ env:
   WINDOWS_PKGS: >-
     ./internal/board ./internal/agents/adapter ./internal/agents/index
     ./internal/agents/conv ./internal/config ./internal/xdg ./internal/fsx
-    ./internal/history ./internal/events
+    ./internal/history ./internal/events ./internal/viewdoc ./internal/webui
 
 jobs:
   test:

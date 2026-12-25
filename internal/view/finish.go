@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"os"
 	"sort"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/mrqwer/cairn/v4/internal/agents/conv"
 	"github.com/mrqwer/cairn/v4/internal/agents/task"
 	"github.com/mrqwer/cairn/v4/internal/execx"
+	"github.com/mrqwer/cairn/v4/internal/viewdoc"
 	"github.com/mrqwer/cairn/v4/internal/ui"
 )
 
@@ -136,16 +136,5 @@ func (g GitReader) Run(ctx context.Context, name string, args ...string) ([]byte
 // GIT_OPTIONAL_LOCKS=0 (git status never refreshes the index) and no
 // prompt for credentials.
 func ReadGitRunner() GitReader {
-	var env []string
-	for _, kv := range os.Environ() {
-		k, _, _ := strings.Cut(kv, "=")
-		switch k {
-		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
-			"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_OPTIONAL_LOCKS", "GIT_TERMINAL_PROMPT":
-			continue
-		}
-		env = append(env, kv)
-	}
-	env = append(env, "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
-	return GitReader{OS: execx.OSRunner{Env: env, Interrupt: syscall.SIGTERM}, Timeout: GitReadTimeout}
+	return GitReader{OS: execx.OSRunner{Env: viewdoc.GitEnv(), Interrupt: syscall.SIGTERM}, Timeout: GitReadTimeout}
 }

@@ -17,7 +17,7 @@ import (
 	"github.com/mrqwer/cairn/v4/internal/hub/hubcli"
 	"github.com/mrqwer/cairn/v4/internal/runner"
 	"github.com/mrqwer/cairn/v4/internal/ui"
-	"github.com/mrqwer/cairn/v4/internal/view"
+	"github.com/mrqwer/cairn/v4/internal/viewdoc"
 )
 
 // entry is one line of a session's chat log: a runner event, or one of the
@@ -557,14 +557,14 @@ func (s *session) approvals() []uiApproval {
 // chat is one page of the session's log as chat messages: up to n of
 // them from entries before seq before (0: the end), oldest first, and the
 // seq to pass as before for the older page (0: none).
-func (s *session) chat(before int64, n int) ([]view.ChatMsg, int64) {
+func (s *session) chat(before int64, n int) ([]viewdoc.ChatMsg, int64) {
 	s.mu.Lock()
 	log := s.log
 	end := len(log)
 	if before > 0 {
 		end, _ = slices.BinarySearchFunc(log, int(before), func(e entry, t int) int { return e.Seq - t })
 	}
-	var picked []view.ChatMsg
+	var picked []viewdoc.ChatMsg
 	first := 0
 	i := end - 1
 	for ; i >= 0 && len(picked) < n; i-- {
@@ -580,14 +580,14 @@ func (s *session) chat(before int64, n int) ([]view.ChatMsg, int64) {
 		prev = int64(first)
 	}
 	if picked == nil {
-		picked = []view.ChatMsg{}
+		picked = []viewdoc.ChatMsg{}
 	}
 	return picked, prev
 }
 
 // chatMsg is a log entry as a chat message (false: not shown).
-func chatMsg(e entry, at time.Time) (view.ChatMsg, bool) {
-	m := view.ChatMsg{At: at, Kind: "text"}
+func chatMsg(e entry, at time.Time) (viewdoc.ChatMsg, bool) {
+	m := viewdoc.ChatMsg{At: at, Kind: "text"}
 	switch e.Kind {
 	case "user":
 		m.Role, m.Text = "user", e.Text
