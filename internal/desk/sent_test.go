@@ -36,7 +36,7 @@ func TestSentState(t *testing.T) {
 		"after compact": {[]any{op("enqueue"), big, op("dequeue"), user("yes")}, "seen"},
 		"parts":         {[]any{user(parts)}, "seen"},
 		"mid turn": {[]any{op("enqueue"), map[string]any{"type": "attachment",
-			"attachment": map[string]any{"type": "queued_command", "prompt": "yes"}}, op("remove")}, "mid"},
+			"attachment": map[string]any{"type": "queued_command", "prompt": "yes"}}, op("remove")}, "seen"},
 	} {
 		writeLines(t, f, c.lines...)
 		added, err := os.ReadFile(f)

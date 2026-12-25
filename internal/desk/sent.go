@@ -36,8 +36,7 @@ func textSum(text string) string {
 const maxSentLine = 4 << 20
 
 // sentState is what became of a message typed into claude's terminal: "seen"
-// (in the history), "mid" (claude took it during a turn: kept apart from the
-// history's messages), "queued", or "" when the transcript does not tell.
+// (in the history), "queued", or "" when the transcript does not tell.
 func sentState(path string, m sentMark) string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -76,7 +75,7 @@ func sentState(path string, m sentMark) string {
 		case x.Type == "user" && textSum(contentText(x.Message.Content)) == m.Sum:
 			return "seen"
 		case x.Attachment.Type == "queued_command" && textSum(contentText(x.Attachment.Prompt)) == m.Sum:
-			return "mid"
+			return "seen" // taken during a turn
 		case x.Type == "queue-operation" && x.Operation == "enqueue":
 			queued++
 		case x.Type == "queue-operation":

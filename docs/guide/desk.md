@@ -64,6 +64,7 @@ refreshes every 10 seconds. A row shows:
 Opening one that does not run here shows its saved messages and starts nothing; scroll up for
 older ones. To go on, write a message and press **Continue**: the tool starts then, and the new messages follow
 the old ones. Text that looks like a key or a password is masked in saved messages, and a very long one is cut.
+The summary claude writes when it compacts a conversation is folded.
 
 A claude conversation that is open in a terminal or in the background is read only here: two programs would write
 to one history. Close it there, or press **Take over** when it is `idle` in a terminal: cairn-desk ends that claude

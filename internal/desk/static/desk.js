@@ -247,6 +247,7 @@
 
   function pastMsg(m) {
     if (m.kind === 'text') return h('div', { class: 'msg ' + (m.role === 'user' ? 'user' : 'text') }, m.text);
+    if (m.kind === 'compact') return h('details', { class: 'tool' }, h('summary', {}, '⟲ Context compacted, summary'), h('pre', {}, shown(m.text)));
     return h('details', { class: 'tool' }, h('summary', {}, (m.kind === 'tool_use' ? '⚙ ' : '↳ ') + (m.summary || 'tool')),
       h('pre', {}, shown(m.text)));
   }
@@ -313,10 +314,10 @@
     };
     const endSent = () => { sent = null; sentTo.delete(sentKey); };
     const checkSent = (o) => {
-      if (o.sent === 'seen' || o.sent === 'mid') {
+      if (o.sent === 'seen') {
         sentNode.classList.remove('sending');
         sentNode.querySelector('.sentnote').remove();
-        if (o.sent === 'seen') sentNode.classList.add('shown'); // the next page has it
+        sentNode.classList.add('shown'); // the next page has it
         endSent();
         return;
       }
