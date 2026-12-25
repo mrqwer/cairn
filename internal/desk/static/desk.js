@@ -9,6 +9,7 @@
   let unread = 0; // hub inbox updates not seen yet
   let inboxUI = null; // the mounted hub inbox
   let refresh = 0; // timer of the open conversation list
+  const sentTo = new Map(); // conversation -> the message typed into its terminal, until it is in the history
   let carry = ''; // a message that could not be sent, for the chat opened next
   let agentPick = null; // the Hub screen's project and tool selects (Start review, Start work)
 
@@ -260,9 +261,17 @@
       busy = true;
       try { show(await api('GET', url + (url.includes('?') ? '&' : '?') + 'before=' + prev)); } finally { busy = false; }
     });
+    // renew shows the newest page again, for a reader who is at the end.
+    const atEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+    const renew = (page) => {
+      log.querySelectorAll('.msg.shown').forEach((x) => x.remove()); // in the page now
+      box.replaceChildren(more);
+      show(page);
+      log.scrollTop = log.scrollHeight;
+    };
     more.addEventListener('click', older);
     log.addEventListener('scroll', () => { if (log.scrollTop < 60) older(); });
-    return { box, show };
+    return { box, show, renew, atEnd };
   }
 
   // past shows a saved conversation; its process starts with the first message.
@@ -279,18 +288,66 @@
     const takeBtn = h('button', { class: 'btn', type: 'button' }, 'Take over');
     const warnRow = h('div', { class: 'row warnline small' }, warning, takeBtn);
     let place = '';
+    let reply = false; // the terminal takes messages from here
+    let busy = false;
+    let size = first.size;
+    const sentKey = tool + '/' + id;
+    let sent = sentTo.get(sentKey) || null; // { text, after, sum, idle, lost }
+    let sentNode = null;
+    // A message typed into the terminal shows at once: claude may write it to
+    // the history much later, after compacting for example.
+    const sentNote = (text, ...more) => sentNode.querySelector('.sentnote').replaceChildren(text, ...more);
+    const showSent = () => {
+      sentNode = h('div', { class: 'msg user sending' }, sent.text, h('div', { class: 'sentnote small' }, 'Sent to the terminal'));
+      log.append(sentNode);
+      log.scrollTop = log.scrollHeight;
+    };
+    const endSent = () => { sent = null; sentTo.delete(sentKey); };
+    const checkSent = (o) => {
+      if (o.sent === 'seen' || o.sent === 'mid') {
+        sentNode.classList.remove('sending');
+        sentNode.querySelector('.sentnote').remove();
+        if (o.sent === 'seen') sentNode.classList.add('shown'); // the next page has it
+        endSent();
+        return;
+      }
+      sent.idle = o.state === 'idle' ? sent.idle + 1 : 0;
+      const command = sent.text.startsWith('/');
+      const lost = sent.idle >= 3;
+      if (lost && !sent.lost) {
+        if (command) sentNote('Sent to the terminal. Commands may not show here: look there.');
+        else {
+          sentNote('Not in the history. Look at the terminal before you send it again. ', h('button', { class: 'btn sm', type: 'button', onclick: () => {
+            prompt.value = sent.text + (prompt.value ? '\n' + prompt.value : '');
+            sentNode.remove();
+            endSent();
+            prompt.focus();
+          } }, 'Put the text back'));
+        }
+      } else if (!lost) {
+        sentNote(o.sent === 'queued' ? 'In the queue: claude is busy and takes it next'
+          : o.state === 'waiting' ? 'Sent to the terminal, where claude waits for your answer'
+            : o.state === 'working' ? 'Sent to the terminal: claude is busy and has not written it to the history yet' : 'Sent to the terminal');
+      }
+      sent.lost = lost;
+    };
     // Open elsewhere: read only, and only an idle terminal can be taken over.
     const setOpen = (o) => {
       place = places[o.where] || '';
+      reply = !!o.reply;
       pill.replaceChildren(place ? statePill(o) : h('span', { class: 'pill' }, 'saved'));
       warning.textContent = !place
         ? (o.fresh ? 'Changed less than a minute ago. If another program has it open, close it there before you continue here.' : '')
+        : reply ? 'Open in a terminal with cairn-desk run: what you send is typed there. '
+          + (o.state === 'waiting' ? 'It waits for your answer in the terminal.' : o.state === 'idle' ? '' : 'You can send when it is idle.')
         : 'Open ' + place + ', so you cannot write here. ' + (o.where !== 'terminal' ? 'Stop it there to continue here.'
           : o.state === 'idle' ? 'Close it there, or take it over.' : 'You can take it over when it is idle.');
       warnRow.hidden = !warning.textContent;
       takeBtn.hidden = o.where !== 'terminal';
       takeBtn.disabled = o.state !== 'idle';
-      prompt.disabled = sendBtn.disabled = !!place;
+      prompt.disabled = !!place && !reply;
+      sendBtn.disabled = busy || !!(sent && !sent.lost) || !!place && !(reply && o.state === 'idle');
+      if (!busy) sendBtn.textContent = reply ? 'Send' : 'Continue';
     };
     if (!first.found) log.append(h('div', { class: 'msg note' }, 'No saved messages found for this id in this project.'));
     const prompt = h('textarea', { rows: 2, placeholder: 'Message to continue (Ctrl+Enter to send)', 'aria-label': 'Message' });
@@ -299,15 +356,31 @@
       ev.preventDefault();
       const text = prompt.value.trim();
       if (!text || sendBtn.disabled) return;
-      sendBtn.disabled = true;
+      busy = sendBtn.disabled = true;
+      if (reply) {
+        try {
+          const mark = await api('POST', '/api/projects/' + encodeURIComponent(project) + '/type', { tool, id, account: first.account || '', prompt: text });
+          prompt.value = '';
+          if (sentNode) sentNode.classList.add('shown'); // an earlier one that was given up
+          sent = { text, after: mark.after, sum: mark.sum, idle: 0, lost: false };
+          sentTo.set(sentKey, sent);
+          showSent();
+        } finally { busy = false; }
+        return; // the next check enables the button again
+      }
       sendBtn.textContent = 'Starting…';
       try {
         const s = await api('POST', '/api/projects/' + encodeURIComponent(project) + '/sessions', { tool, account: first.account || '', resume: id, model: '' });
         try { await api('POST', '/api/sessions/' + s.key + '/send', { prompt: text }); } catch (e) { carry = text; say(e.message); }
         location.replace('#/c/' + s.key);
-      } finally { sendBtn.disabled = !!place; sendBtn.textContent = 'Continue'; }
+      } finally { busy = false; sendBtn.disabled = !!place; sendBtn.textContent = 'Continue'; }
     });
-    const reload = () => { carry = prompt.value; return route(); };
+    const reload = () => {
+      carry = prompt.value;
+      if (sent && !sent.text.startsWith('/')) carry = sent.text + (carry ? '\n' + carry : ''); // the terminal closed without taking it
+      endSent();
+      return route();
+    };
     takeBtn.addEventListener('click', guard(async () => {
       if (!confirm('This ends claude in the terminal. Text typed there but not sent is lost. Take over?')) return;
       takeBtn.disabled = true;
@@ -327,15 +400,24 @@
     if (carry) { prompt.value = carry; carry = ''; }
     block.show(first);
     log.scrollTop = log.scrollHeight;
+    if (sent) showSent();
     prompt.focus();
     clearInterval(refresh);
     refresh = setInterval(async () => {
-      if (document.hidden || !log.isConnected || sendBtn.textContent !== 'Continue') return;
+      if (document.hidden || !log.isConnected || busy) return;
+      const asked = sent;
       try {
-        const o = await api('GET', '/api/projects/' + encodeURIComponent(project) + '/open?' + new URLSearchParams({ tool, id, account: first.account || '' }));
-        if (!log.isConnected || sendBtn.textContent !== 'Continue') return;
-        if (o.running || (place && !o.where)) await reload(); // closed there: show what it wrote last
-        else if (o.where) setOpen(o);
+        const o = await api('GET', '/api/projects/' + encodeURIComponent(project) + '/open?' + new URLSearchParams({ tool, id, account: first.account || '', ...(asked ? { after: asked.after, sum: asked.sum } : {}) }));
+        if (!log.isConnected || busy || asked !== sent) return;
+        if (sent) checkSent(o);
+        if (o.running || (place && !o.where)) { await reload(); return; } // closed there: show what it wrote last
+        if (o.where) setOpen(o);
+        if (o.size !== size && block.atEnd()) {
+          const page = await api('GET', url);
+          if (!log.isConnected) return;
+          size = page.size;
+          block.renew(page);
+        }
       } catch (_) { /* the next one tries again */ }
     }, 3000);
   }

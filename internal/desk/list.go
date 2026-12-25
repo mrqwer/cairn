@@ -34,6 +34,8 @@ type convRow struct {
 type openIn struct {
 	Where string `json:"where,omitempty"` // desk|terminal|background; "": nowhere we know of
 	State string `json:"state,omitempty"` // working|waiting|idle|ended; "": unknown
+	// Reply: the desk can type into that terminal (cairn-desk run).
+	Reply bool `json:"reply,omitempty"`
 
 	pid     int
 	started string

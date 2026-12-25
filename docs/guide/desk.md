@@ -68,7 +68,28 @@ the old ones. Text that looks like a key or a password is masked in saved messag
 A claude conversation that is open in a terminal or in the background is read only here: two programs would write
 to one history. Close it there, or press **Take over** when it is `idle` in a terminal: cairn-desk ends that claude
 (text typed there but not sent is lost) and you continue here. codex does not say what it has open, so for it
-cairn-desk only warns when the file changed within the last minute.
+cairn-desk only warns when the file changed within the last minute. New messages of an open conversation appear
+within a few seconds.
+
+### A terminal you can also write to from here (Windows, trial)
+
+`cairn-desk run claude` starts claude in the current terminal and folder as usual, but lets cairn-desk type into it.
+Open that conversation in cairn-desk (it is listed after its first message) and press **Send** when it is `idle`.
+Permission prompts are answered in the terminal.
+
+What you sent shows at once, dashed, until claude writes it to its history. That can take minutes, for example while
+it compacts the conversation; the note under the message says what it waits for. If claude is idle again and the
+message is not in the history, look at the terminal; **Put the text back** returns it to the box. cairn-desk never
+sends it again by itself.
+
+    cairn-desk run claude
+    cairn-desk run --account work claude --resume <id>
+    cairn-desk run codex
+
+`--account` is an account's name (or folder) from **Settings**; without it, a resumed conversation runs with its own
+account and a new one with the default. What follows the tool's name goes to the tool. For codex this only starts it
+with the account: it does not say which conversation is open, so cairn-desk cannot type into it. Closing the window
+ends the tool.
 
 In the chat, replies and tool calls appear as they happen. **Ctrl+Enter** sends. **Stop** ends the
 process (it is given a moment, then killed).

@@ -39,6 +39,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/projects/{id}/history", s.pastConversation)
 	mux.HandleFunc("GET /api/projects/{id}/open", s.openState)
 	mux.HandleFunc("POST /api/projects/{id}/takeover", s.takeOver)
+	mux.HandleFunc("POST /api/projects/{id}/type", s.typePrompt)
 	mux.HandleFunc("POST /api/sessions/{key}/send", s.sendPrompt)
 	mux.HandleFunc("POST /api/sessions/{key}/approve", s.approve)
 	mux.HandleFunc("POST /api/sessions/{key}/stop", s.stopSession)

@@ -4,20 +4,23 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 )
 
 var errElsewhere = errors.New("this conversation is open in another claude; close it there first")
 
 // startedHere says whether pid descends from this desk. A var for tests.
-var startedHere = func(pid int) bool {
-	up, me := parentPIDs(), os.Getpid()
+var startedHere = func(pid int) bool { return descends(pid, os.Getpid()) }
+
+func descends(pid, from int) bool {
+	up := parentPIDs()
 	for range 32 {
 		p, ok := up[pid]
 		if !ok || p <= 0 {
 			return false
 		}
-		if p == me {
+		if p == from {
 			return true
 		}
 		pid = p
@@ -28,6 +31,8 @@ var startedHere = func(pid int) bool {
 type openNow struct {
 	openIn
 	Running string `json:"running,omitempty"` // key of the live desk session
+	Size    int64  `json:"size"`              // of the transcript: it grows with every message
+	Sent    string `json:"sent,omitempty"`    // see sentState; asked for with after and sum
 }
 
 // openState says where a conversation is open now, without its messages.
@@ -43,7 +48,14 @@ func (s *Server) openState(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
-	out := openNow{openIn: openElsewhere(tool, dir)[id]}
+	out := openNow{openIn: s.elsewhere(tool, dir, id)}
+	path := findConversation(tool, dir, id, p.Path)
+	if fi, err := os.Stat(path); err == nil {
+		out.Size = fi.Size()
+	}
+	if after, err := strconv.ParseInt(q.Get("after"), 10, 64); err == nil && after >= 0 && path != "" {
+		out.Sent = sentState(path, sentMark{After: after, Sum: q.Get("sum")})
+	}
 	for _, si := range s.sess.list(p.ID) {
 		if si.Running && si.Tool == tool && si.ID == id {
 			out.Running = si.Key

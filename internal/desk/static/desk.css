@@ -65,6 +65,8 @@ textarea{width:100%;resize:vertical}
 .log{flex:1;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:12px;display:flex;flex-direction:column;gap:8px}
 .msg{white-space:pre-wrap;word-wrap:break-word;padding:8px 12px;border-radius:var(--r);max-width:92%}
 .msg.user{align-self:flex-end;background:var(--accent-soft);border:1px solid var(--accent-line)}
+.msg.sending{opacity:.65;border-style:dashed}
+.sentnote{color:var(--muted);margin-top:4px}
 .msg.text{align-self:flex-start;background:var(--panel2)}
 .msg.error{background:var(--crit-soft);border:1px solid var(--crit-line);color:var(--strong)}
 .msg.note{color:var(--muted);font-size:12.5px;padding:0 4px}

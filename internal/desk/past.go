@@ -37,6 +37,7 @@ type pastPageJSON struct {
 	Running string    `json:"running,omitempty"` // key of the live session, if any
 	openIn            // where else it is open
 	Fresh   bool      `json:"fresh,omitempty"` // written within freshFor, by a program we do not know
+	Size    int64     `json:"size"`
 	Msgs    []pastMsg `json:"msgs"`
 	Prev    int64     `json:"prev"`
 }
@@ -120,9 +121,10 @@ func (s *Server) pastConversation(w http.ResponseWriter, r *http.Request) {
 	if path := findConversation(tool, dir, id, p.Path); path != "" {
 		out.Found = true
 		out.Title = s.hist.title(tool, path)
-		out.openIn = openElsewhere(tool, dir)[id]
-		if fi, err := os.Stat(path); err == nil && out.Where == "" {
-			out.Fresh = s.now().Sub(fi.ModTime()) < freshFor
+		out.openIn = s.elsewhere(tool, dir, id)
+		if fi, err := os.Stat(path); err == nil {
+			out.Size = fi.Size()
+			out.Fresh = out.Where == "" && s.now().Sub(fi.ModTime()) < freshFor
 		}
 		if out.Msgs, out.Prev, err = readPast(tool, path, before); err != nil {
 			fail(w, http.StatusInternalServerError, err)
