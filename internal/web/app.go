@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,6 +15,7 @@ import (
 	"github.com/mrqwer/cairn/v4/internal/ui"
 	"github.com/mrqwer/cairn/v4/internal/view"
 	"github.com/mrqwer/cairn/v4/internal/view/run"
+	"github.com/mrqwer/cairn/v4/internal/webui"
 )
 
 // The app (spec ux-v2 §9 and the owner's extended scope): one page that
@@ -27,44 +27,14 @@ import (
 // same middleware as the classic pages (read-only, Origin, Sec-Fetch-Site,
 // CSRF field) and the same preview digest.
 
-// appShell is the page of GET /: the shell the app draws into. No data:
-// the first /ui/state fills it.
-var appShell = template.Must(template.New("app").Parse(`<!DOCTYPE html>
-<html lang="en" data-theme="{{.Theme}}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f0f0f">
-<link rel="manifest" href="/manifest.webmanifest">
-<link rel="apple-touch-icon" href="{{.Touch}}">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="cairn-csrf" content="{{.CSRF}}">
-<meta name="cairn-readonly" content="{{.ReadOnly}}">
-<title>cairn</title>
-<link rel="icon" href="{{.Icon}}">
-<link rel="stylesheet" href="{{.CSS}}">
-<link rel="stylesheet" href="{{.HubCSS}}">
-<script defer src="{{.HubJS}}"></script>
-<script type="module" src="{{.JS}}"></script>
-</head><body><div id="app" class="app"><div class="boot"><span>cairn</span>
-<p class="bootfail">cairn did not load. <a href="">Reload</a>, or use the classic pages: <a href="/workspaces">workspaces</a>.</p></div></div>
-<noscript><p class="noscript">The app needs JavaScript. The classic pages work without it: <a href="/workspaces">workspaces</a>.</p></noscript>
-</body></html>
-`))
-
-type shellData struct {
-	Theme, CSRF, Icon, Touch, CSS, JS string
-	HubCSS, HubJS                     string
-	ReadOnly                          bool
-}
-
-// appRoot answers GET /: the app's shell.
+// appRoot answers GET /: the app's shell (internal/webui).
 func (s *Server) appRoot(w http.ResponseWriter, _ *http.Request) {
 	theme := s.o.Theme
 	if theme != "auto" {
 		theme = "dark"
 	}
 	var buf bytes.Buffer
-	if err := appShell.Execute(&buf, shellData{Theme: theme, CSRF: s.csrf, Icon: StaticPath("cairn.svg"), Touch: StaticPath("icon-192.png"), CSS: StaticPath("app.css"),
-		JS: StaticPath("app.js"), HubCSS: StaticPath("hub/inbox.css"), HubJS: StaticPath("hub/inbox.js"), ReadOnly: s.o.ReadOnly}); err != nil {
+	if err := webui.WriteShell(&buf, webui.Shell{Theme: theme, CSRF: s.csrf, ReadOnly: s.o.ReadOnly, Classic: true}); err != nil {
 		s.errorPage(w, http.StatusInternalServerError, view.WebServerError)
 		return
 	}
@@ -193,7 +163,13 @@ type uiState struct {
 	Busy       string      `json:"busy"`
 	Keys       []uiKey     `json:"keys"` // the one key map (view.KeyMap), for the help
 	At         int64       `json:"at"`
+	Caps       webui.Caps  `json:"caps"`
 }
+
+// webCaps is what cairn web does: everything but the desk's own features
+// (approval cards and the message queue of JSON-protocol and hosted
+// sessions, folders as projects).
+var webCaps = webui.Caps{Screen: true, Keys: true, Tmux: true, Hub: true, History: true, Harness: true}
 
 func ids(cs []view.HomeConv) []string {
 	out := make([]string, len(cs))
@@ -225,7 +201,7 @@ func (s *Server) uiState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := uiState{Empty: sc.Empty, Tools: s.d.Tools, ReadOnly: s.o.ReadOnly, At: unixMs(s.d.Source.Now()),
-		Projects: []uiProject{}, Unassigned: []string{}, Convs: make([]uiConv, 0, len(all)), Problems: []uiProblem{}, Now: []uiTone{}, Needs: []string{}, Working: []string{}}
+		Projects: []uiProject{}, Unassigned: []string{}, Convs: make([]uiConv, 0, len(all)), Problems: []uiProblem{}, Now: []uiTone{}, Needs: []string{}, Working: []string{}, Caps: webCaps}
 	for _, k := range view.KeyMap {
 		st.Keys = append(st.Keys, uiKey{k.Key, k.Label})
 	}
