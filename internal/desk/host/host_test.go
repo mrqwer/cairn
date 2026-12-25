@@ -91,7 +91,6 @@ func start(t *testing.T, kind string, turn time.Duration, quiet time.Duration) *
 	return s
 }
 
-
 func (s *session) waitOut(sub string) {
 	s.t.Helper()
 	s.waitFor(sub, func() bool { return strings.Contains(s.out.String(), sub) })
