@@ -59,7 +59,9 @@ jobs:
 
       - name: Vet the shared packages for Windows
         if: runner.os == 'Linux'
-        run: GOOS=windows go vet $WINDOWS_PKGS
+        # agents/account builds there (cairn-desk reads accounts); its tests
+        # check Unix file modes, so they are vetted, not run.
+        run: GOOS=windows go vet $WINDOWS_PKGS ./internal/agents/account ./internal/desk/... ./cmd/cairn-desk
 
       - name: Launch agent plists are valid
         if: runner.os == 'macOS'

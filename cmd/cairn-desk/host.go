@@ -14,24 +14,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mrqwer/cairn/v4/internal/agents/account"
 	"github.com/mrqwer/cairn/v4/internal/desk/host"
 	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // accountEnv is the variable that points each tool at an account's dir.
 var accountEnv = map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
-
-// accountDir is cairn's dir of a tool's account (internal/agents/account's
-// layout, <data>/accounts/<tool>/<name>; that package does not build on
-// Windows, so it is not imported).
-func accountDir(dirs xdg.Dirs, tool, name string) string {
-	return filepath.Join(dirs.Data, "accounts", tool, name)
-}
-
-// validAccount is account.ValidName: lower-case letters, digits, dashes.
-func validAccount(n string) bool {
-	return n != "" && strings.Trim(n, "abcdefghijklmnopqrstuvwxyz0123456789-") == ""
-}
 
 // runRun is `cairn-desk run [--account NAME] claude|codex [args...]`: the
 // tool in this terminal, shared with the desk UI and `cairn-desk send`.
@@ -55,7 +44,7 @@ func runRun(ctx context.Context, args []string, stderr io.Writer) int {
 	tool := args[0]
 	env := os.Environ()
 	if acct != "" && acct != "main" {
-		if !validAccount(acct) {
+		if !account.ValidName(acct) {
 			say(stderr, "cairn-desk run: bad account name", strconv.Quote(acct))
 			return 2
 		}
@@ -64,7 +53,7 @@ func runRun(ctx context.Context, args []string, stderr io.Writer) int {
 			say(stderr, "cairn-desk run:", err)
 			return 1
 		}
-		dir := accountDir(dirs, tool, acct)
+		dir := account.Dir(dirs, tool, acct)
 		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 			say(stderr, "cairn-desk run: no", tool, "account", acct, "(add it with cairn accounts)")
 			return 1

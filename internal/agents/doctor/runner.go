@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"os/exec"
-	"syscall"
 	"time"
 )
 
@@ -44,11 +43,7 @@ func (r Runner) Run(ctx context.Context, name string, args ...string) ([]byte, e
 	if r.Env != nil {
 		cmd.Env = r.Env
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		// The group id is the child's pid (Setpgid).
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
+	killGroup(cmd)
 	cmd.WaitDelay = killGrace
 	if r.MaxOutput > 0 {
 		lw := &limitWriter{max: r.MaxOutput}

@@ -1,9 +1,4 @@
-//go:build !windows
-
 package account
-
-// Check lives apart: agents/doctor (its findings) runs tools the Unix
-// way, and cairn-desk builds this package for Windows too.
 
 import (
 	"fmt"
