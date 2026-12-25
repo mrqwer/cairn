@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mrqwer/cairn/v4/internal/desk"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 	"github.com/mrqwer/cairn/v4/internal/hub/hubcli"
 )
 
@@ -70,7 +71,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		say(stderr, err)
 		return 1
 	}
-	srv, err := desk.New(desk.Options{Port: *port, State: state, Home: home, Log: stderr})
+	// cairn's folders: its accounts (cairn account add) run here too. On a
+	// system where they cannot be told, only the tools' own folders.
+	dirs, _ := xdg.Resolve(os.Getenv)
+	srv, err := desk.New(desk.Options{Port: *port, State: state, Home: home, Dirs: dirs, Log: stderr})
 	if err != nil {
 		say(stderr, err)
 		return 1

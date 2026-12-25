@@ -287,7 +287,7 @@ func (s *Server) startReview(w http.ResponseWriter, r *http.Request) {
 		fail(w, hubStatus(err), err)
 		return
 	}
-	ss, err := s.sess.start(p, in.Tool, "", strings.TrimSpace(in.Model))
+	ss, err := s.sess.start(p, in.Tool, "", strings.TrimSpace(in.Model), "")
 	if err != nil {
 		fail(w, startStatus(err), err)
 		return
@@ -352,7 +352,7 @@ func (s *Server) startWork(w http.ResponseWriter, r *http.Request) {
 		Task      *Task  `json:"task,omitempty"`
 		TaskError string `json:"task_error,omitempty"`
 	}{}
-	ss, err := s.sess.start(p, in.Tool, "", strings.TrimSpace(in.Model))
+	ss, err := s.sess.start(p, in.Tool, "", strings.TrimSpace(in.Model), "")
 	if err != nil {
 		fail(w, startStatus(err), err)
 		return

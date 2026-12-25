@@ -1,31 +1,22 @@
 package desk
 
 import (
-	"bytes"
 	"context"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
-	"io/fs"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/mrqwer/cairn/v4/internal/hub/inbox"
 )
-
-//go:embed static
-var staticFS embed.FS
 
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
-	st, _ := fs.Sub(staticFS, "static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(st)))
-	mux.HandleFunc("GET /{$}", s.index)
+	// The shared frontend: its page, files and /ui/… (ui.go).
+	s.uiRoutes(mux)
 
 	mux.HandleFunc("GET /api/projects", s.listProjects)
 	mux.HandleFunc("POST /api/projects", s.addProject)
@@ -51,7 +42,6 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
 	// The hub inbox (internal/hub/inbox) behind the same cookie, Host,
 	// Origin and CSRF checks as everything else (Handler runs them first).
-	mux.Handle("GET /static/hub/", http.StripPrefix("/static/hub/", http.FileServerFS(inbox.Static())))
 	mux.HandleFunc("POST /api/hub/join", s.hubJoin)
 	mux.Handle("/api/hub/", s.hubHandler())
 	return mux
@@ -76,17 +66,6 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		return false
 	}
 	return true
-}
-
-func (s *Server) index(w http.ResponseWriter, _ *http.Request) {
-	b, err := staticFS.ReadFile("static/index.html")
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	b = bytes.Replace(b, []byte("{{CSRF}}"), []byte(html.EscapeString(s.csrf)), 1)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(b)
 }
 
 func (s *Server) projectOr404(w http.ResponseWriter, r *http.Request) (Project, bool) {
@@ -160,7 +139,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	// history: the tools' own transcripts of this folder, minus what
 	// recent already lists.
 	hist := []Recent{}
-	for _, h := range s.hist.list(p.Path) {
+	for _, h := range s.hist.list(p.Path, s.histBases()) {
 		if !slices.ContainsFunc(p.Recent, func(r Recent) bool { return r.ID == h.ID && r.Tool == h.Tool }) {
 			hist = append(hist, h)
 		}
@@ -174,14 +153,15 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Tool   string `json:"tool"`
-		Resume string `json:"resume"`
-		Model  string `json:"model"`
+		Tool    string `json:"tool"`
+		Resume  string `json:"resume"`
+		Model   string `json:"model"`
+		Account string `json:"account"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	ss, err := s.sess.start(p, in.Tool, strings.TrimSpace(in.Resume), strings.TrimSpace(in.Model))
+	ss, err := s.sess.start(p, in.Tool, strings.TrimSpace(in.Resume), strings.TrimSpace(in.Model), in.Account)
 	if err != nil {
 		fail(w, startStatus(err), err)
 		return

@@ -13,8 +13,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/mrqwer/cairn/v4/internal/agents/index"
 	"github.com/mrqwer/cairn/v4/internal/hub/hubcli"
 	"github.com/mrqwer/cairn/v4/internal/runner"
+	"github.com/mrqwer/cairn/v4/internal/ui"
+	"github.com/mrqwer/cairn/v4/internal/view"
 )
 
 // entry is one line of a session's chat log: a runner event, or one of the
@@ -62,8 +65,11 @@ type session struct {
 	Key     string `json:"key"`
 	Project string `json:"project"`
 	Tool    string `json:"tool"`
+	// Account is the cairn account it runs on ("": main).
+	Account string `json:"account,omitempty"`
 
 	rs      runner.Session
+	feed    *uiState // told of every change (the page's /events)
 	mcpFile string
 	secret  string // this session's approve-channel bearer (in its MCP config only)
 	started time.Time
@@ -82,7 +88,8 @@ type session struct {
 	ended   bool
 	id      string
 	title   string
-	pending map[string]bool // open approval ids
+	pending map[string]entry // open approvals by id
+	working bool             // a prompt was sent and its turn has not ended
 	draft   string          // a prefilled first prompt (Start review); cleared by the first send
 }
 
@@ -117,6 +124,13 @@ func (s *session) appendLocked(e entry) {
 	}
 	close(s.wake)
 	s.wake = make(chan struct{})
+	switch e.Kind {
+	case "user":
+		s.working = true
+	case "turn-end", "exit":
+		s.working = false
+	}
+	s.feed.changed()
 }
 
 // trimLocked drops the oldest entries (and any old marker) until the log
@@ -178,7 +192,7 @@ func (m *sessions) pump(s *session) {
 		}
 		switch ev.Kind {
 		case "approval":
-			s.pending[ev.ApprovalID] = true
+			s.pending[ev.ApprovalID] = e
 		case "turn-end", "exit":
 			// codex drops a turn's open approvals at turn end; claude's
 			// end with the process.
@@ -248,15 +262,22 @@ func (m *sessions) get(key string) (*session, bool) {
 	return s, ok
 }
 
-func (m *sessions) list(project string) []sessionInfo {
+// all are the sessions of project ("": every one), newest first.
+func (m *sessions) all(project string) []*session {
 	m.mu.Lock()
-	all := make([]*session, 0, len(m.m))
+	out := make([]*session, 0, len(m.m))
 	for _, s := range m.m {
 		if project == "" || s.Project == project {
-			all = append(all, s)
+			out = append(out, s)
 		}
 	}
 	m.mu.Unlock()
+	slices.SortFunc(out, func(a, b *session) int { return b.started.Compare(a.started) })
+	return out
+}
+
+func (m *sessions) list(project string) []sessionInfo {
+	all := m.all(project)
 	out := make([]sessionInfo, 0, len(all))
 	for _, s := range all {
 		out = append(out, s.info())
@@ -275,10 +296,18 @@ var maxRunning = 32 // a var for tests
 
 var errTooMany = errors.New("too many conversations")
 
-// start launches tool in project p (resuming resume when set).
-func (m *sessions) start(p Project, tool, resume, model string) (*session, error) {
+// start launches tool in project p (resuming resume when set) on cairn
+// account acct ("": main).
+func (m *sessions) start(p Project, tool, resume, model, acct string) (*session, error) {
 	if tool != "claude" && tool != "codex" {
 		return nil, fmt.Errorf("unknown tool %q (claude or codex)", tool)
+	}
+	accEnv, ok := m.srv.accountEnv(tool, acct)
+	if !ok {
+		return nil, fmt.Errorf("no %s account %q (cairn account ls lists them)", tool, acct)
+	}
+	if acct == "main" {
+		acct = ""
 	}
 	if len(resume) > 200 || len(model) > 100 {
 		return nil, errors.New("resume id or model too long")
@@ -308,9 +337,9 @@ func (m *sessions) start(p Project, tool, resume, model string) (*session, error
 	}()
 	o := m.srv.o
 	key := "s" + randHex(8)
-	sp := runner.Spec{Tool: tool, Dir: p.Path, Resume: resume, Model: model, Env: o.ChildEnv}
-	s := &session{Key: key, Project: p.ID, Tool: tool, started: m.srv.now(), wake: make(chan struct{}),
-		pending: map[string]bool{}, id: resume, pumped: make(chan struct{}), secret: randHex(32)}
+	sp := runner.Spec{Tool: tool, Dir: p.Path, Resume: resume, Model: model, Env: append(slices.Clone(o.ChildEnv), accEnv...)}
+	s := &session{Key: key, Project: p.ID, Tool: tool, Account: acct, feed: m.srv.ui, started: m.srv.now(), wake: make(chan struct{}),
+		pending: map[string]entry{}, id: resume, pumped: make(chan struct{}), secret: randHex(32)}
 	switch tool {
 	case "claude":
 		sp.Binary = o.Claude
@@ -351,6 +380,7 @@ func (m *sessions) start(p Project, tool, resume, model string) (*session, error
 	added = true
 	m.mu.Unlock()
 	go m.pump(s)
+	m.srv.ui.changed()
 	if s.id != "" {
 		m.remember(s, s.id, "")
 	}
@@ -390,7 +420,7 @@ func (m *sessions) send(ctx context.Context, s *session, prompt string) error {
 
 func (m *sessions) approve(s *session, id string, allow bool) error {
 	s.mu.Lock()
-	open := s.pending[id]
+	_, open := s.pending[id]
 	s.mu.Unlock()
 	if !open {
 		return errors.New("this approval is no longer open")
@@ -400,7 +430,7 @@ func (m *sessions) approve(s *session, id string, allow bool) error {
 	if err := s.rs.Approve(id, allow); err != nil {
 		// Gone on the tool's side (timed out, turn over): close the card.
 		s.mu.Lock()
-		if s.pending[id] {
+		if _, ok := s.pending[id]; ok {
 			delete(s.pending, id)
 			s.appendLocked(entry{Kind: "approval-done", ApprovalID: id, Text: "expired"})
 		}
@@ -412,7 +442,7 @@ func (m *sessions) approve(s *session, id string, allow bool) error {
 		text = "allowed"
 	}
 	s.mu.Lock()
-	if s.pending[id] {
+	if _, ok := s.pending[id]; ok {
 		delete(s.pending, id)
 		s.appendLocked(entry{Kind: "approval-done", ApprovalID: id, Text: text})
 	}
@@ -428,6 +458,7 @@ func (m *sessions) stop(s *session) error {
 	m.mu.Lock()
 	delete(m.m, s.Key)
 	m.mu.Unlock()
+	m.srv.ui.changed()
 	return err
 }
 
@@ -490,4 +521,71 @@ func (srv *Server) writeMCPConfig(key, secret string, approve bool) (string, err
 		return "", err
 	}
 	return p, nil
+}
+
+func (s *session) busy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.working && !s.ended
+}
+
+// approvals are the open permission requests, oldest first.
+func (s *session) approvals() []uiApproval {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	es := make([]entry, 0, len(s.pending))
+	for _, e := range s.pending {
+		es = append(es, e)
+	}
+	slices.SortFunc(es, func(a, b entry) int { return a.Seq - b.Seq })
+	out := make([]uiApproval, 0, len(es))
+	for _, e := range es {
+		out = append(out, approvalOf(e.ApprovalID, e.Tool, e.Input))
+	}
+	return out
+}
+
+// chat is one page of the session's log as chat messages: up to n entries
+// before seq before (0: the end), oldest first, and the seq of the older
+// page (0: none).
+func (s *session) chat(before int64, n int) ([]view.ChatMsg, int64) {
+	s.mu.Lock()
+	log := s.log
+	end := len(log)
+	if before > 0 {
+		end, _ = slices.BinarySearchFunc(log, int(before), func(e entry, t int) int { return e.Seq - t })
+	}
+	start := max(0, end-n)
+	page := slices.Clone(log[start:end])
+	s.mu.Unlock()
+	var prev int64
+	if start > 0 {
+		prev = int64(page[0].Seq)
+	}
+	at := s.started
+	out := make([]view.ChatMsg, 0, len(page))
+	for _, e := range page {
+		m := view.ChatMsg{At: at, Kind: "text"}
+		switch e.Kind {
+		case "user":
+			m.Role, m.Text = "user", e.Text
+		case "text":
+			m.Role, m.Text = "assistant", e.Text
+		case "tool":
+			m.Role, m.Kind, m.Summary, m.Text = "assistant", "tool_use", ui.SafeLine(e.Tool), string(e.Input)
+		case "approval":
+			m.Role, m.Text = "assistant", "asks to run "+e.Tool
+		case "approval-done":
+			m.Role, m.Text = "user", "permission "+e.Text
+		case "error":
+			m.Role, m.Text = "assistant", "error: "+e.Text
+		case "dropped", "exit":
+			m.Role, m.Text = "assistant", strings.TrimSpace("— "+e.Kind+" "+e.Text)
+		default:
+			continue
+		}
+		m.Text = index.CapText(index.Redact(ui.SafeText(m.Text)))
+		out = append(out, m)
+	}
+	return out, prev
 }

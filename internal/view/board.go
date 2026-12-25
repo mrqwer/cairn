@@ -56,7 +56,11 @@ func boardView(key string, f board.File, notes []byte, cut bool) BoardView {
 
 // Board reads board key (an empty board when it has none).
 func (s realSource) Board(_ context.Context, key string) (BoardView, error) {
-	st := board.Store{Root: s.e.Root, Dir: board.Dir(s.e.Dirs.State)}
+	return BoardOf(board.Store{Root: s.e.Root, Dir: board.Dir(s.e.Dirs.State)}, key)
+}
+
+// BoardOf reads board key of st (an empty board when it has none).
+func BoardOf(st board.Store, key string) (BoardView, error) {
 	f, err := st.Load(key)
 	if err != nil {
 		return BoardView{Key: key}, err

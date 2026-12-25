@@ -1,45 +1,31 @@
-package desk
+package webui
 
 import (
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
 
-// TestDeskJSTextSafety runs desk.js's text-safety block in node: chat text
-// loses bidi/invisible/control characters, commands and tool input show
-// them as \uXXXX, and approval cards and tool calls go through toolBody
-// (raw command in its own block). Without node the run part skips.
-func TestDeskJSTextSafety(t *testing.T) {
-	b, err := staticFS.ReadFile("static/desk.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	js := string(b)
-	for _, want := range []string{"h('pre', { class: 'cmd' }, shown(c))", "toolBody(e.input), btns)", "toolBody(e.input))); break;",
-		"document.createTextNode(clean(k))"} {
-		if !strings.Contains(js, want) {
-			t.Errorf("desk.js lacks %q", want)
-		}
-	}
-	if strings.Contains(js, "h('pre', {}, json(") {
-		t.Error("desk.js still shows raw JSON without shown()")
-	}
-	_, rest, ok1 := strings.Cut(js, "// BEGIN text-safety")
-	block, _, ok2 := strings.Cut(rest, "// END text-safety")
-	if !ok1 || !ok2 {
-		t.Fatal("desk.js: no text-safety block")
-	}
-	_, block, _ = strings.Cut(block, "\n") // rest of the BEGIN line
+// TestSafeJS runs js/safe.js in node: clean drops bidi, invisible and
+// control characters (not tab and newline), shown spells them as \uXXXX,
+// command finds a tool call's raw command. Without node it skips.
+func TestSafeJS(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	script := "'use strict';\n" + block + `
+	src, err := FS.ReadFile("static/js/safe.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "safe.mjs"), src, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := `import { clean, shown, command } from './safe.mjs';
 const assert = (c, m) => { if (!c) { console.error('FAIL', m); process.exit(1); } };
 const evil = 'rm -rf /tmp/x \u202e\u2066gnp.\u2069\u200b\ufeff\u0007\u009b\r# ok\tz\n';
 const c = clean(evil);
@@ -52,7 +38,7 @@ assert(command({ command: 'ls' }) === 'ls', 'string command');
 assert(command({ command: ['git', 'status'] }) === 'git status', 'array command');
 assert(command({ file_path: 'x' }) === null && command(null) === null, 'no command');
 `
-	f := filepath.Join(t.TempDir(), "safety.js")
+	f := filepath.Join(dir, "run.mjs")
 	if err := os.WriteFile(f, []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
