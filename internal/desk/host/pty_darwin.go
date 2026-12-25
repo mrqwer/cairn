@@ -28,15 +28,17 @@ func openPty() (*os.File, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	fd := m.Fd()
 	var name [128]byte
-	err = ioctl(fd, unix.TIOCPTYGRANT, 0)
-	if err == nil {
-		err = ioctl(fd, unix.TIOCPTYUNLK, 0)
-	}
-	if err == nil {
-		err = ioctl(fd, unix.TIOCPTYGNAME, uintptr(unsafe.Pointer(&name[0])))
-	}
+	ctl(m, func(f int) {
+		fd := uintptr(f)
+		err = ioctl(fd, unix.TIOCPTYGRANT, 0)
+		if err == nil {
+			err = ioctl(fd, unix.TIOCPTYUNLK, 0)
+		}
+		if err == nil {
+			err = ioctl(fd, unix.TIOCPTYGNAME, uintptr(unsafe.Pointer(&name[0])))
+		}
+	})
 	if i := bytes.IndexByte(name[:], 0); err == nil && i > 0 {
 		return m, string(name[:i]), nil
 	}

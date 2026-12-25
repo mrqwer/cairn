@@ -43,7 +43,7 @@ func startTerm(o termOptions) (*term, error) {
 			ws = w
 		}
 	}
-	_ = unix.IoctlSetWinsize(int(ptm.Fd()), unix.TIOCSWINSZ, ws)
+	ctl(ptm, func(fd int) { _ = unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, ws) })
 	cmd := exec.Command(o.Bin, o.Args...)
 	cmd.Env, cmd.Dir = o.Env, o.Dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = pts, pts, pts
@@ -120,7 +120,7 @@ func (t *term) follow() (stop func()) {
 				return
 			case <-ch:
 				if w, err := unix.IoctlGetWinsize(int(os.Stdout.Fd()), unix.TIOCGWINSZ); err == nil {
-					_ = unix.IoctlSetWinsize(int(t.ptm.Fd()), unix.TIOCSWINSZ, w)
+					ctl(t.ptm, func(fd int) { _ = unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, w) })
 				}
 			}
 		}
@@ -157,6 +157,14 @@ func rawTerminal() (restore func()) {
 		// Modes a killed tool leaves on: mouse, paste, alternate screen, hidden cursor.
 		_, _ = os.Stdout.WriteString("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1049l\x1b[?25h\x1b[0m")
 		_ = unix.IoctlSetTermios(fd, ioctlSetTermios, old)
+	}
+}
+
+// ctl runs fn on f's descriptor without taking f out of the poller (as
+// f.Fd would: a blocked Read could then not be woken by Close).
+func ctl(f *os.File, fn func(fd int)) {
+	if rc, err := f.SyscallConn(); err == nil {
+		_ = rc.Control(func(fd uintptr) { fn(int(fd)) })
 	}
 }
 

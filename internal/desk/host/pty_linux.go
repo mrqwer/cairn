@@ -18,11 +18,12 @@ func openPty() (*os.File, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if err := unix.IoctlSetPointerInt(int(m.Fd()), unix.TIOCSPTLCK, 0); err != nil { // unlockpt
-		_ = m.Close()
-		return nil, "", err
-	}
-	n, err := unix.IoctlGetUint32(int(m.Fd()), unix.TIOCGPTN) // ptsname
+	var n uint32
+	ctl(m, func(fd int) {
+		if err = unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err == nil { // unlockpt
+			n, err = unix.IoctlGetUint32(fd, unix.TIOCGPTN) // ptsname
+		}
+	})
 	if err != nil {
 		_ = m.Close()
 		return nil, "", err
