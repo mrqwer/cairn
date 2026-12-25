@@ -40,7 +40,7 @@ function body() {
   if (!window.cairnInbox) return empty('alert', 'The hub inbox did not load', 'Reload the page.', null, 'crit');
   const id = S.route.id || '';
   // cairn-desk joins from the page, and starts its own agents on a handoff.
-  if (cap('desk') && HUB.polled && !HUB.joined) return hubJoin(() => { HUB.polled = false; pollHub(); });
+  if (cap('desk') && HUB.polled && !HUB.joined) return h('div', { class: 'cards' }, hubJoin(() => { HUB.polled = false; pollHub(); }));
   if (!ui) ui = window.cairnInbox.mount(node, API, { headers: { 'X-Cairn-Csrf': CSRF }, onUnread: (n) => { HUB.unread = n; }, onStartWork: cap('desk') ? startWork : undefined });
   if (id && id !== opened) ui.open(id);
   opened = id;

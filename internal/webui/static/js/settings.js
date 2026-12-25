@@ -42,7 +42,7 @@ let pick = null;
 export function hubJoin(done) {
   const url = h('input', { type: 'text', class: 'mono', required: true, placeholder: 'the URL from hub invite', 'aria-label': 'Hub URL' });
   const code = h('input', { type: 'text', class: 'mono', required: true, placeholder: 'ABCDE-FGHIJ', 'aria-label': 'Join code', autocomplete: 'off' });
-  return card('send', 'Join a team hub', [h('p', { class: 'muted small' }, 'Handoffs between you and your teammates: specs, bugs, verify requests. Your agents only draft; you send, accept and decide.'),
+  return card('send', 'Join a team hub', [h('p', { class: 'muted small wrap' }, 'Handoffs between you and your teammates: specs, bugs, verify requests. Your agents only draft; you send, accept and decide.'),
     h('form', { class: 'form', onsubmit: guard(async () => {
       const r = await api('POST', '/api/hub/join', { url: url.value, code: code.value });
       toast('ok', 'Joined as ' + r.member + (r.role ? ' (' + r.role + ')' : '') + (r.warning ? ' — ' + r.warning : ''));
@@ -65,7 +65,7 @@ export async function startWork(v) {
 export function reviewCard(open) {
   pick = pickers();
   const id = h('input', { type: 'text', class: 'mono', required: true, placeholder: 'id', 'aria-label': 'Handoff id', size: 6, value: /^\d+$/.test(open || '') ? open : null });
-  return card('chat', 'Agent first pass', [h('p', { class: 'muted small' }, 'Opens a conversation in the project with a prompt asking your agent to check the handoff against your code. You read the prompt and send it. Start work on a completed handoff uses the same project and tool.'),
+  return card('chat', 'Agent first pass', [h('p', { class: 'muted small wrap' }, 'Opens a conversation in the project with a prompt asking your agent to check the handoff against your code. You read the prompt and send it. Start work on a completed handoff uses the same project and tool.'),
     h('form', { class: 'row', onsubmit: guard(async () => {
       const s = await api('POST', '/api/projects/' + encodeURIComponent(pick.proj.value) + '/review', { tool: pick.tool.value, handoff: id.value });
       refreshSoon(0);
@@ -83,7 +83,7 @@ async function load() {
   const quiet = h('input', { type: 'text', class: 'mono', value: s.hub.quiet, placeholder: '19:00-09:00', 'aria-label': 'Quiet hours' });
   const mode = h('select', { 'aria-label': 'Default mode' }, [['facts-auto', 'facts-auto: agents settle facts'], ['review', 'review: I send every agent reply'], ['manual', 'manual: agents only draft']]
     .map(([v, l]) => h('option', { value: v, selected: v === s.hub.mode }, l)));
-  form.replaceChildren(card('bell', 'Hub notifications', [h('p', { class: 'muted small' }, 'At once only when you block someone: a point needs you, a final call, a new handoff due within a day. The rest comes in the digest. Quiet hours hold even those.'),
+  form.replaceChildren(card('bell', 'Hub notifications', [h('p', { class: 'muted small wrap' }, 'At once only when you block someone: a point needs you, a final call, a new handoff due within a day. The rest comes in the digest. Quiet hours hold even those.'),
     h('form', { class: 'form', onsubmit: guard(async () => { await api('PUT', '/api/settings', { hub: { digest: digest.value, quiet: quiet.value, mode: mode.value } }); toast('ok', 'Settings saved'); }) },
       field('Digest times (HH:MM, comma-separated; empty = no digest)', digest), field('Quiet hours (HH:MM-HH:MM; empty = none)', quiet),
       field('Mode for handoffs your agent drafted', mode), h('button', { class: 'btn primary' }, 'Save'))], 'wide'));

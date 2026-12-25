@@ -72,6 +72,7 @@ function open(id) {
     btn: h('span', { class: 'sendslot' }), jump: h('button', { class: 'jump', type: 'button', hidden: true, 'aria-label': 'newest', onclick: () => bottom(true) }, icon('chevD')) };
   // The Screen tab is a tmux pane's text: only where the server has one (caps.screen).
   c.tabs = h('nav', { class: 'ctabs', 'aria-label': 'view' }, ...[['chat', 'Chat', ''], ['screen', 'Screen', '/screen']].filter(([t]) => t === 'chat' || cap('screen')).map(([t, l, p]) => h('a', { href: '#/c/' + id + p, 'data-t': t }, l)));
+  c.tabs.hidden = c.tabs.childElementCount < 2;
   c.cards = h('div', { class: 'ccards', 'aria-live': 'polite' });
   c.pre = h('pre', { class: 'scrtext', tabindex: '0', 'aria-label': 'pane', 'aria-live': 'off' }, '');
   c.snote = h('div', { class: 'cnote snote', role: 'status' });
@@ -114,6 +115,7 @@ async function refresh() {
       bottom();
       if (c.list.scrollHeight <= c.list.clientHeight) older();
     } else append(d.msgs.slice(i + 1));
+    drawOlder();
     drawCards(d);
     // A prefilled first message (cairn-desk's Start review / Start work):
     // into the composer once, never sent by itself.

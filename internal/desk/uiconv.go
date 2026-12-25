@@ -430,6 +430,9 @@ func (s *Server) rowOf(ctx context.Context, id string) (convRow, error) {
 		r := convRow{project: p, sess: ss, native: si.ID}
 		r.c = uiConv{ID: si.Key, Tool: si.Tool, Label: si.Title, Live: si.Running, Project: uiProjectIDs(s.store.projects())[p.ID]}
 		r.c.State = map[bool]string{true: "idle", false: "stopped"}[si.Running]
+		if r.c.Label == "" {
+			r.c.Label = "new " + si.Tool + " conversation"
+		}
 		return r, nil
 	}
 	_, _, rows := s.rows(ctx)

@@ -339,10 +339,10 @@ func TestBrowserRunsAPlanAction(t *testing.T) {
 // screenRail is the rail the app draws (projects aside), from the screens
 // in internal/webui/static/js/screens.js: the "top" items, then the
 // "system" ones, each by its order, then the built-in Doctor and Classic
-// pages. /ui/state names no modules, so no module gate hides an item.
+// pages. cairn web's caps turn every module on but the desk's own.
 func screenRail(t *testing.T) string {
 	t.Helper()
-	dir := filepath.Join("..", "web", "static", "js")
+	dir := filepath.Join("..", "webui", "static", "js")
 	list, err := os.ReadFile(filepath.Join(dir, "screens.js"))
 	if err != nil {
 		t.Fatal(err)
@@ -358,7 +358,7 @@ func screenRail(t *testing.T) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if r := railRE.FindStringSubmatch(string(src)); r != nil {
+		if r := railRE.FindStringSubmatch(string(src)); r != nil && !strings.Contains(string(src), "section: '"+r[3]+"', module: 'desk'") {
 			var o int
 			_, _ = fmt.Sscan(r[2], &o)
 			items = append(items, item{r[1], r[3], o})

@@ -2,13 +2,14 @@
 // the event stream, the page shell (top bar) and small shared widgets.
 // The DOM is built with createElement and text nodes only: no markup is
 // ever parsed from data.
+// safe.js first: modules evaluated before core's end (screens) build DOM with h().
+import { clean } from './safe.js';
 import * as SCREENS from './screens.js';
 import { onRoute, renderRail, restoreLast } from './router.js';
 import { filterKey } from './keys.js';
 import { renderMain } from './table.js';
 import { help, palette } from './palette.js';
 import { jobDone, renderDock, setDockHeight, toast, toggleDock } from './commands.js';
-import { clean } from './safe.js';
 export const SVGNS = 'http://www.w3.org/2000/svg';
 export const meta = (n) => document.querySelector('meta[name="' + n + '"]').content;
 export const CSRF = meta('cairn-csrf');
@@ -218,12 +219,12 @@ export const S = {
 // cairn web has tmux (a pane's screen, keys, windows), cairn-desk has
 // approval cards, the message queue and its folders as projects. cap(n)
 // is one of them; can(id) whether the server runs action id.
-export const caps = () => (S.data && S.data.caps) || {};
-export const cap = (n) => caps()[n] === true;
-export const can = (id) => { const a = caps().actions; return !a || a.includes(id); };
+export function caps() { return (S.data && S.data.caps) || {}; }
+export function cap(n) { return caps()[n] === true; }
+export function can(id) { const a = caps().actions; return !a || a.includes(id); }
 // modulesOf are the rail's modules (nav.js): the state's, else the caps
 // that are on (a screen of module "history" shows where caps.history is).
-export const modulesOf = (d) => (d && d.modules) || (d && d.caps ? Object.keys(d.caps).filter((k) => d.caps[k] === true) : null);
+export function modulesOf(d) { return (d && d.modules) || (d && d.caps ? Object.keys(d.caps).filter((k) => d.caps[k] === true) : null); }
 
 // ---------- server ----------
 export async function getJSON(path) {

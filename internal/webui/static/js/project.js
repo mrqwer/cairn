@@ -24,7 +24,6 @@ export function projectHead() {
   const p = projectOf(r.id);
   if (!p) return head(r.id, icon('folder'), 'No project ' + r.id, null, []);
   const facts = [cap('tmux') ? h('span', {}, icon('win', 'sm'), h('b', {}, p.live + '/' + p.total), ' windows live') : h('span', {}, icon('play', 'sm'), h('b', {}, p.live), ' running'), h('span', {}, icon('chat', 'sm'), h('b', {}, p.convs.length), ' conversations')];
-  if (!cap('tmux')) facts.push(h('span', { class: 'mono' }, icon('folder', 'sm'), p.root));
   if (p.git) facts.push(h('span', { class: 'mono' }, icon('branch', 'sm'), h('b', {}, p.git.branch), p.git.changed ? h('span', { class: 'warn' }, ' · ' + p.git.changed + ' changed') : ''));
   if (p.changes) facts.push(h('span', {}, icon('plan', 'sm'), 'plan ', h('b', { class: 'warn' }, p.changes + ' changes')));
   for (const a of projectAccounts(p.id)) facts.push(h('span', {}, icon('key', 'sm'), a.tool + ' account ', h('b', {}, a.name)));
@@ -77,7 +76,8 @@ export default {
   load: () => { if (S.route.tab === 'history') loadHistory(); loadAccounts(); },
   onEvent: (kind) => { if (kind === 'accounts') S.mainKey = ''; },
   preview: () => S.route.tab === 'overview' || S.route.tab === 'conversations',
-  below: () => (S.route.tab === 'overview' ? summary(projectOf(S.route.id)) : null),
+  // Git and windows are the tmux session's (cairn web); the desk shows its changes on Changes.
+  below: () => (S.route.tab === 'overview' && cap('tmux') ? summary(projectOf(S.route.id)) : null),
   sortable: () => S.route.tab !== 'windows',
   panel: () => ['board', 'git', 'history'].includes(S.route.tab), panelBody: projectPanel,
 };
