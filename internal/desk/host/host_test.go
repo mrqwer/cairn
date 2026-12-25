@@ -1,0 +1,317 @@
+//go:build linux || darwin
+
+package host
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+type session struct {
+	t     *testing.T
+	state string
+	out   *syncBuf
+	keys  *io.PipeWriter
+	info  Info
+	c     *Client
+	done  chan int
+	stop  context.CancelFunc
+	err   error
+}
+
+// start hosts the fake tool.
+func start(t *testing.T, kind string, turn time.Duration, quiet time.Duration) *session {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	s := &session{t: t, state: filepath.Join(home, "state"), out: &syncBuf{}, done: make(chan int, 1)}
+	pr, pw := io.Pipe()
+	s.keys = pw
+	ready := make(chan Info, 1)
+	env := []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "HOST_TEST_ROLE=tool", "FAKE_KIND=" + kind,
+		"FAKE_TURN=" + strconv.Itoa(int(turn/time.Millisecond))}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.stop = cancel
+	t.Cleanup(func() {
+		cancel()
+		_ = pw.Close()
+		select {
+		case <-s.done:
+		case <-time.After(5 * time.Second):
+			t.Error("host did not end")
+		}
+	})
+	go func() {
+		code, err := Run(ctx, Options{State: s.state, Tool: kind, Bin: self, Env: env, Dir: home, Self: self,
+			Stdin: pr, Stdout: s.out, Quiet: quiet, Settle: 20 * time.Millisecond, Grace: 5 * time.Second,
+			Ready: func(i Info) { ready <- i }})
+		s.err = err
+		s.done <- code
+	}()
+	select {
+	case s.info = <-ready:
+	case code := <-s.done:
+		t.Fatalf("host ended early: %d %v", code, s.err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("host not ready")
+	}
+	s.c, err = Dial(s.info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.waitOut("fake ready")
+	return s
+}
+
+
+func (s *session) waitOut(sub string) {
+	s.t.Helper()
+	s.waitFor(sub, func() bool { return strings.Contains(s.out.String(), sub) })
+}
+
+func (s *session) waitFor(what string, ok func() bool) {
+	s.t.Helper()
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	s.t.Fatalf("timed out waiting for %s; output:\n%s", what, s.out.String())
+}
+
+func (s *session) key(k string) {
+	s.t.Helper()
+	if _, err := s.keys.Write([]byte(k)); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func (s *session) send(text, from string) Item {
+	s.t.Helper()
+	it, _, err := s.c.Send(context.Background(), text, from)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return it
+}
+
+func (s *session) state0() Status {
+	s.t.Helper()
+	st, err := s.c.Status(context.Background())
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return st
+}
+
+func TestTerminalPassthrough(t *testing.T) {
+	s := start(t, "claude", 50*time.Millisecond, 100*time.Millisecond)
+	s.key("hello\r")
+	s.waitOut(`got: "hello"`)
+	s.waitFor("idle", func() bool { return s.state0().State == StateIdle })
+	if st := s.state0(); st.Conversation != "sess-1" {
+		t.Fatalf("conversation %q", st.Conversation)
+	}
+	infos, err := List(s.state)
+	if err != nil || len(infos) != 1 || infos[0].Conversation != "sess-1" || infos[0].Child <= 0 {
+		t.Fatalf("List = %+v, %v", infos, err)
+	}
+}
+
+func TestQueueInOrderAfterIdle(t *testing.T) {
+	s := start(t, "claude", 300*time.Millisecond, 100*time.Millisecond)
+	s.send("one", "ui")
+	s.send("two\nlines", "cli")
+	_, pos, err := s.c.Send(context.Background(), "three", "ui")
+	if err != nil || pos < 1 {
+		t.Fatal(pos, err)
+	}
+	s.waitOut(`got: "three"`)
+	out := s.out.String()
+	i1, i2, i3 := strings.Index(out, `got: "one"`), strings.Index(out, `got: "two\nlines"`), strings.Index(out, `got: "three"`)
+	if i1 < 0 || i2 < i1 || i3 < i2 || strings.Contains(out, "OVERLAP") {
+		t.Fatalf("order or overlap wrong:\n%s", out)
+	}
+}
+
+func TestQueueWaitsForQuietTerminal(t *testing.T) {
+	s := start(t, "claude", 50*time.Millisecond, time.Second)
+	s.waitFor("idle", func() bool { return s.state0().State == StateIdle })
+	s.key("draft ")
+	at := time.Now()
+	s.send("queued", "cli")
+	s.waitOut(`got: "draft queued"`)
+	if d := time.Since(at); d < 900*time.Millisecond {
+		t.Fatalf("typed %v after a keystroke, want ≥ 1s", d)
+	}
+}
+
+func TestDropAndMove(t *testing.T) {
+	s := start(t, "claude", 1500*time.Millisecond, 50*time.Millisecond)
+	s.send("first", "ui")
+	s.waitOut(`got: "first"`)
+	a, b, c := s.send("a", "ui"), s.send("b", "cli"), s.send("c", "ui")
+	ctx := context.Background()
+	if err := s.c.Drop(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.c.Move(ctx, c.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.c.Move(ctx, a.ID, 5); err == nil {
+		t.Fatal("move past the end worked")
+	}
+	if err := s.c.Drop(ctx, b.ID); err == nil {
+		t.Fatal("second drop worked")
+	}
+	q, err := s.c.Queue(ctx)
+	if err != nil || len(q) != 2 || q[0].ID != c.ID || q[1].ID != a.ID || q[0].From != "ui" {
+		t.Fatalf("queue %+v %v", q, err)
+	}
+	s.waitOut(`got: "a"`)
+	out := s.out.String()
+	if strings.Index(out, `got: "c"`) > strings.Index(out, `got: "a"`) || strings.Contains(out, `got: "b"`) {
+		t.Fatalf("wrong order:\n%s", out)
+	}
+}
+
+func TestApprovalFromAPI(t *testing.T) {
+	s := start(t, "claude", 50*time.Millisecond, 50*time.Millisecond)
+	ctx := context.Background()
+	s.send("perm ls -la", "ui")
+	var ap []Approval
+	s.waitFor("approval", func() bool { ap, _ = s.c.Approvals(ctx); return len(ap) == 1 })
+	if ap[0].Tool != "Bash" || ap[0].Summary != "ls -la" || s.state0().State != StateWaits {
+		t.Fatalf("approval %+v state %v", ap, s.state0())
+	}
+	s.send("after", "cli") // waits for the prompt to be answered
+	time.Sleep(200 * time.Millisecond)
+	if strings.Contains(s.out.String(), `"after"`) {
+		t.Fatal("typed while a prompt was open")
+	}
+	if err := s.c.Answer(ctx, ap[0].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.c.Answer(ctx, ap[0].ID, false); !errors.Is(err, ErrAnswered) {
+		t.Fatalf("second answer: %v", err)
+	}
+	s.waitOut("allowed")
+	s.waitOut(`got: "after"`)
+	if err := s.c.Answer(ctx, "deadbeef", true); err == nil || errors.Is(err, ErrAnswered) {
+		t.Fatalf("unknown id: %v", err)
+	}
+}
+
+func TestApprovalFromTerminalFirst(t *testing.T) {
+	s := start(t, "claude", 50*time.Millisecond, 50*time.Millisecond)
+	ctx := context.Background()
+	s.send("perm rm x", "ui")
+	var ap []Approval
+	s.waitFor("approval", func() bool { ap, _ = s.c.Approvals(ctx); return len(ap) == 1 })
+	s.key("\x1b")
+	s.waitOut("denied")
+	if err := s.c.Answer(ctx, ap[0].ID, true); !errors.Is(err, ErrAnswered) {
+		t.Fatalf("answer after the terminal: %v", err)
+	}
+	if l, _ := s.c.Approvals(ctx); len(l) != 0 {
+		t.Fatalf("still listed: %+v", l)
+	}
+	if strings.Contains(s.out.String(), "allowed") {
+		t.Fatal("allowed after deny")
+	}
+}
+
+func TestExitCodeAndCleanup(t *testing.T) {
+	s := start(t, "claude", 50*time.Millisecond, 50*time.Millisecond)
+	s.key("exit 7\r")
+	select {
+	case code := <-s.done:
+		s.done <- code // for Cleanup
+		if code != 7 || s.err != nil {
+			t.Fatalf("code %d err %v", code, s.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no exit")
+	}
+	es, _ := os.ReadDir(HostsDir(s.state))
+	if len(es) != 0 {
+		t.Fatalf("left %v", es)
+	}
+	if infos, _ := List(s.state); len(infos) != 0 {
+		t.Fatalf("listed %+v", infos)
+	}
+}
+
+func TestHangupEndsSession(t *testing.T) {
+	s := start(t, "claude", 50*time.Millisecond, 50*time.Millisecond)
+	s.stop()
+	select {
+	case code := <-s.done:
+		s.done <- code
+		if code != 129 {
+			t.Fatalf("code %d, want 129 (SIGHUP)", code)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no exit")
+	}
+}
+
+func TestCodexNotify(t *testing.T) {
+	s := start(t, "codex", 300*time.Millisecond, 50*time.Millisecond)
+	s.send("hi", "cli")
+	s.waitOut(`got: "hi"`)
+	if st := s.state0(); st.State != StateWorking {
+		t.Fatalf("state %+v during the turn", st)
+	}
+	s.waitFor("idle", func() bool { st := s.state0(); return st.State == StateIdle && st.Conversation == "thread-9" })
+}
+
+func TestChannelPrivate(t *testing.T) {
+	s := start(t, "claude", 50*time.Millisecond, 50*time.Millisecond)
+	for p, want := range map[string]os.FileMode{HostsDir(s.state): 0o700, s.info.Endpoint: 0o600,
+		filepath.Join(HostsDir(s.state), s.info.ID+".json"): 0o600} {
+		fi, err := os.Stat(p)
+		if err != nil || fi.Mode().Perm() != want {
+			t.Fatalf("%s: %v %v", p, fi.Mode(), err)
+		}
+	}
+	bad := s.info
+	bad.Secret = "nope"
+	if _, err := Dial(bad); err == nil || !strings.Contains(err.Error(), "wrong secret") {
+		t.Fatalf("wrong secret: %v", err)
+	}
+	if _, _, err := s.c.Send(context.Background(), "x", "web"); err == nil {
+		t.Fatal("bad from accepted")
+	}
+	if _, _, err := s.c.Send(context.Background(), " \n", "ui"); err == nil {
+		t.Fatal("empty text accepted")
+	}
+}
