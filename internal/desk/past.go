@@ -14,7 +14,10 @@ import (
 // transcriptParser is the index parser of each tool's transcripts.
 var transcriptParser = map[string]string{"claude": "claude-jsonl@1", "codex": "codex-jsonl@1"}
 
-const pastPage = 60
+const (
+	pastPage = 60
+	freshFor = time.Minute
+)
 
 // pastMsg is one item of a saved conversation: redacted, capped text.
 type pastMsg struct {
@@ -32,6 +35,8 @@ type pastPageJSON struct {
 	Account string    `json:"account,omitempty"`
 	Found   bool      `json:"found"`
 	Running string    `json:"running,omitempty"` // key of the live session, if any
+	openIn            // where else it is open
+	Fresh   bool      `json:"fresh,omitempty"` // written within freshFor, by a program we do not know
 	Msgs    []pastMsg `json:"msgs"`
 	Prev    int64     `json:"prev"`
 }
@@ -55,8 +60,12 @@ func readPast(tool, path string, before int64) ([]pastMsg, int64, error) {
 	return out, prev, nil
 }
 
-// title is the title of the transcript at path, or "".
+// title is the title of the transcript at path (claude's own, else its first
+// prompt), or "".
 func (h *history) title(tool, path string) string {
+	if t := h.aiTitle(tool, path); t != "" {
+		return t
+	}
 	hp, ok := index.Parsers()[transcriptParser[tool]].(headParser)
 	if !ok {
 		return ""
@@ -111,6 +120,10 @@ func (s *Server) pastConversation(w http.ResponseWriter, r *http.Request) {
 	if path := findConversation(tool, dir, id, p.Path); path != "" {
 		out.Found = true
 		out.Title = s.hist.title(tool, path)
+		out.openIn = openElsewhere(tool, dir)[id]
+		if fi, err := os.Stat(path); err == nil && out.Where == "" {
+			out.Fresh = s.now().Sub(fi.ModTime()) < freshFor
+		}
 		if out.Msgs, out.Prev, err = readPast(tool, path, before); err != nil {
 			fail(w, http.StatusInternalServerError, err)
 			return

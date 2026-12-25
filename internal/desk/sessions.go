@@ -71,7 +71,7 @@ type session struct {
 	// A resumed conversation's transcript and its size at the start.
 	pastFile string
 	pastEnd  int64
-	pumped  chan struct{} // closed when pump has finished (log final, mcpFile gone)
+	pumped   chan struct{} // closed when pump has finished (log final, mcpFile gone)
 
 	// gate is held by approve while it forwards an answer and logs it, so
 	// what the tool does in response is never logged before the answer.
@@ -84,6 +84,7 @@ type session struct {
 	dropped int           // entries dropped so far
 	wake    chan struct{} // closed and replaced on every append
 	ended   bool
+	working bool // a turn is running
 	id      string
 	title   string
 	pending map[string]bool // open approval ids
@@ -100,6 +101,7 @@ type sessionInfo struct {
 	Title   string    `json:"title"`
 	Running bool      `json:"running"`
 	Pending int       `json:"pending"`
+	Working bool      `json:"working"`
 	Started time.Time `json:"started"`
 	Draft   string    `json:"draft,omitempty"`
 	Past    bool      `json:"past,omitempty"` // it has earlier messages (GET …/history)
@@ -109,7 +111,7 @@ func (s *session) info() sessionInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return sessionInfo{Key: s.Key, Project: s.Project, Tool: s.Tool, Account: s.Account, ID: s.id, Title: s.title,
-		Running: !s.ended, Pending: len(s.pending), Started: s.started, Draft: s.draft, Past: s.pastEnd > 0}
+		Running: !s.ended, Pending: len(s.pending), Working: s.working && !s.ended, Started: s.started, Draft: s.draft, Past: s.pastEnd > 0}
 }
 
 func (s *session) appendLocked(e entry) {
@@ -186,6 +188,7 @@ func (m *sessions) pump(s *session) {
 		case "approval":
 			s.pending[ev.ApprovalID] = true
 		case "turn-end", "exit":
+			s.working = false
 			// codex drops a turn's open approvals at turn end; claude's
 			// end with the process.
 			if ev.Kind == "exit" || s.Tool == "codex" {
@@ -279,7 +282,10 @@ func (m *sessions) remember(s *session, id, title string) {
 
 var maxRunning = 32 // a var for tests
 
-var errTooMany = errors.New("too many conversations")
+var (
+	errTooMany = errors.New("too many conversations")
+	errRunning = errors.New("this conversation is already running here; open it from the list")
+)
 
 // start launches tool in project p (resuming resume when set) with the config
 // folder account ("": see resolveAccount).
@@ -299,8 +305,14 @@ func (m *sessions) start(p Project, tool, account, resume, model string) (*sessi
 	m.mu.Lock()
 	running := m.starting
 	for _, s := range m.m {
-		if s.info().Running {
-			running++
+		si := s.info()
+		if !si.Running {
+			continue
+		}
+		running++
+		if resume != "" && si.Tool == tool && si.ID == resume {
+			m.mu.Unlock()
+			return nil, errRunning
 		}
 	}
 	if running >= maxRunning {
@@ -331,7 +343,7 @@ func (m *sessions) start(p Project, tool, account, resume, model string) (*sessi
 			}
 			s.title = m.srv.hist.title(tool, f)
 		}
-		if i := slices.IndexFunc(p.Recent, func(r Recent) bool { return r.ID == resume && r.Tool == tool && r.Title != "" }); i >= 0 {
+		if i := slices.IndexFunc(p.Recent, func(r Recent) bool { return r.ID == resume && r.Tool == tool }); i >= 0 && s.title == "" {
 			s.title = p.Recent[i].Title
 		}
 	}
@@ -395,6 +407,7 @@ func (m *sessions) send(ctx context.Context, s *session, prompt string) error {
 		return errors.New("this conversation has ended; resume it to continue")
 	}
 	s.draft = ""
+	s.working = true
 	first := s.title == ""
 	if first {
 		s.title = shorten(prompt, 80)
@@ -406,7 +419,10 @@ func (m *sessions) send(ctx context.Context, s *session, prompt string) error {
 		m.remember(s, id, title)
 	}
 	if err := s.rs.Send(ctx, prompt); err != nil {
-		s.add(entry{Kind: "error", Text: "send: " + err.Error()})
+		s.mu.Lock()
+		s.working = false
+		s.appendLocked(entry{Kind: "error", Text: "send: " + err.Error()})
+		s.mu.Unlock()
 		return err
 	}
 	return nil

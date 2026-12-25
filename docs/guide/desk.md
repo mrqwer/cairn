@@ -48,18 +48,24 @@ On **Projects**, type the full path of a folder (`C:\code\app` or `/home/me/app`
 ## Conversations and chat
 
 Open a project. In **Start**, choose `claude` or `codex`, optionally a model, and press **New
-conversation**. **Open by id** opens a saved one.
+conversation**. **Connect** opens an existing one by its id: you see its saved messages, and nothing starts
+until you continue it.
 
-The page also lists:
+**Conversations** lists every conversation of this folder, started here or in a terminal, newest first. It
+refreshes every 10 seconds. A row shows:
 
-- **This run**: conversations running now.
-- **Recent**: conversations you started from cairn-desk.
-- **Earlier in claude / codex**: conversations the tools themselves saved for this folder, newest
-  first.
+- the title claude gave the conversation, else its first prompt;
+- what it does: `working`, `waiting for you` or `idle` when it runs here, the same after `in terminal` or
+  `in background` when claude runs it elsewhere (codex does not say), nothing when it is not running;
+- how much of the context window is used: amber from 80 %, red from 95 %. Blank when unknown, for example right
+  after a compaction;
+- when it was last active.
 
-Opening a conversation from **Recent** or **Earlier** shows its saved messages and starts nothing; scroll up for
+Opening one that does not run here shows its saved messages and starts nothing; scroll up for
 older ones. To go on, write a message and press **Continue**: the tool starts then, and the new messages follow
 the old ones. Text that looks like a key or a password is masked in saved messages, and a very long one is cut.
+Close a conversation in the terminal before you continue it here: two programs would write to one history.
+cairn-desk asks first when claude reports it open, and warns when its file changed within the last minute.
 
 In the chat, replies and tool calls appear as they happen. **Ctrl+Enter** sends. **Stop** ends the
 process (it is given a moment, then killed).
@@ -72,14 +78,14 @@ claude and one for codex; add as many other folders as you use, choosing the too
 The folder must exist: log in once with the tool itself
 (`CLAUDE_CONFIG_DIR=~/.claude-work claude`; in PowerShell `$env:CLAUDE_CONFIG_DIR="$HOME\.claude-work"; claude`).
 
-- **Earlier in claude / codex** lists the conversations of every folder, with the account's name.
+- **Conversations** lists those of every folder, with the account's name.
 - With more than one folder for a tool, **Start** (and **Start review** in the Hub) lets you choose the
-  account. A resumed conversation runs with the folder it came from; **Open by id** looks for it in all of them.
+  account. A resumed conversation runs with the folder it came from; **Connect** looks for it in all of them.
 - **Make default** chooses the default folder of a tool; it is kept between runs. Until you choose, it is the
   folder from the environment cairn-desk was started in, else the tool's own. These two are always listed; add
   the first one too if you want it kept when you start cairn-desk elsewhere.
-- The checkbox switches a folder off, the two standard ones included: its conversations leave **Earlier**, it is
-  not offered or searched, and a conversation in **Recent** from it does not resume until it is on again. When
+- The checkbox switches a folder off, the two standard ones included: its conversations leave the list and it
+  is not offered or searched until it is on again. When
   the default is off, another folder that is on is used until you switch it on again. With every folder of a tool
   off, that tool does not start.
 - Removing an account does not touch its folder. A running conversation cannot change its account.
@@ -147,7 +153,7 @@ at the digest times, nothing during quiet hours.
 - claude and codex only. agy has no structured protocol.
 - A conversation stays on the account it started with. No switching, no plan limits.
 - No phone access: the page listens on 127.0.0.1 only.
-- Running conversations live in memory. After a restart, resume them from **Recent**.
+- Running conversations live in memory. After a restart, open them from the list.
 - No declared projects, tasks, worktrees or terminal UI. Those are `cairn`.
 
 ## Where its state is

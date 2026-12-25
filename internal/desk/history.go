@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
 	"github.com/mrqwer/cairn/v4/internal/agents/index"
 )
 
@@ -29,9 +30,14 @@ const (
 // tools' own transcripts (read with the shared index parsers; titles are
 // redacted with index.Title). Heads are cached by path, size and mtime.
 type history struct {
-	home string
-	mu   sync.Mutex
-	seen map[string]headInfo
+	home  string
+	state string // the desk's state dir, for the context cache
+	mu    sync.Mutex
+	seen  map[string]headInfo
+	ai    map[string]aiTitle
+
+	ctxMu    sync.Mutex // one reader of the context cache at a time
+	adapters map[string]adapter.Adapter
 }
 
 type headInfo struct {
@@ -152,7 +158,7 @@ func (h *history) scan(tool string, p index.Parser, files []string, dir string, 
 	for _, f := range found {
 		hi, ok := h.head(hp, f.path, f.fi)
 		if ok && hi.id != "" && samePath(hi.cwd, dir) {
-			out = append(out, Recent{ID: hi.id, Tool: tool, Title: hi.title, At: f.fi.ModTime().UTC()})
+			out = append(out, Recent{ID: hi.id, Tool: tool, Title: hi.title, At: f.fi.ModTime().UTC(), path: f.path})
 		}
 	}
 	return out

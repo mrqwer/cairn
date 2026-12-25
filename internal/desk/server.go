@@ -125,7 +125,7 @@ func New(o Options) (*Server, error) {
 	s.csrf = randHex(32)
 	s.board, s.boardErr = newBoard(o.State)
 	s.sess = &sessions{srv: s, m: map[string]*session{}}
-	s.hist = &history{home: o.Home}
+	s.hist = &history{home: o.Home, state: o.State}
 	var serr error
 	if s.settings, serr = openSettings(o.State); serr != nil {
 		s.logf("cairn-desk: settings: %v (using defaults until saved)", serr)

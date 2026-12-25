@@ -167,12 +167,14 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	// history: the tools' own transcripts of this folder, minus what
 	// recent already lists.
 	hist := []Recent{}
-	for _, h := range s.hist.list(p.Path, append(s.enabledAccounts("claude"), s.enabledAccounts("codex")...)) {
+	saved := s.hist.list(p.Path, append(s.enabledAccounts("claude"), s.enabledAccounts("codex")...))
+	for _, h := range saved {
 		if !slices.ContainsFunc(p.Recent, func(r Recent) bool { return r.ID == h.ID && r.Tool == h.Tool }) {
 			hist = append(hist, h)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"running": s.sess.list(p.ID), "recent": p.Recent, "history": hist})
+	writeJSON(w, http.StatusOK, map[string]any{"running": s.sess.list(p.ID), "recent": p.Recent, "history": hist,
+		"conversations": s.conversations(p, saved)})
 }
 
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {

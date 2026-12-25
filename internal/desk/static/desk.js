@@ -8,6 +8,7 @@
   let pending = 0; // approvals waiting in the open chat
   let unread = 0; // hub inbox updates not seen yet
   let inboxUI = null; // the mounted hub inbox
+  let refresh = 0; // timer of the open conversation list
   let carry = ''; // a message that could not be sent, for the chat opened next
   let agentPick = null; // the Hub screen's project and tool selects (Start review, Start work)
 
@@ -170,6 +171,26 @@
   }
 
   // ---- Conversations ----
+  function ago(at) {
+    const m = Math.floor((Date.now() - new Date(at)) / 60000);
+    if (m < 1) return 'now';
+    if (m < 60) return m + ' min ago';
+    if (m < 60 * 24) return Math.floor(m / 60) + ' h ago';
+    return Math.floor(m / 60 / 24) + ' d ago';
+  }
+  const places = { terminal: 'in terminal', background: 'in background' };
+  function statePill(r) {
+    if (!r.where) return null;
+    const state = r.state === 'waiting' ? 'waiting for you' : r.state;
+    const tone = r.state === 'waiting' ? ' warn' : r.state === 'working' ? ' ok' : '';
+    return h('span', { class: 'pill' + tone }, [places[r.where], state].filter(Boolean).join(' · '));
+  }
+  // The same limits as in cairn: amber from 80 %, red from 95 %.
+  function ctxPill(pct) {
+    if (pct === undefined) return null;
+    return h('span', { class: 'pill' + (pct >= 95 ? ' crit' : pct >= 80 ? ' warn' : ''), title: 'context window used' }, 'ctx ' + pct + '%');
+  }
+
   async function project(id) {
     tab('projects');
     const p = await findProject(id);
@@ -187,34 +208,28 @@
     const rid = h('input', { type: 'text', class: 'grow mono', placeholder: 'session or thread id', 'aria-label': 'Conversation id', required: true });
     const racct = accountSelect(accts, rtool, 'find account');
     const resumeForm = h('form', { class: 'row', onsubmit: guard(() => { location.hash = pastHref(id, rtool.value, rid.value.trim(), racct.value); }) },
-      rtool, racct, rid, h('button', { class: 'btn' }, 'Open by id'));
+      rtool, racct, rid, h('button', { class: 'btn' }, 'Connect'));
     const label = (x) => x.tool + (x.account ? ' · ' + accountName(accts, x.tool, x.account) : '');
-    const running = h('ul', { class: 'list' });
-    for (const s of ss.running) {
-      running.append(h('li', {},
-        h('div', { class: 'grow' }, h('a', { href: '#/c/' + s.key }, s.title || '(no prompt yet)'),
-          h('div', { class: 'muted small mono' }, label(s) + (s.id ? ' · ' + s.id : ''))),
-        s.pending ? h('span', { class: 'pill warn' }, s.pending + ' waiting for you') : null,
-        h('span', { class: 'pill' + (s.running ? ' ok' : '') }, s.running ? 'running' : 'ended'),
-        h('a', { class: 'btn sm', href: '#/c/' + s.key }, 'Open')));
-    }
-    const resumeList = (rs) => {
-      const ul = h('ul', { class: 'list' });
-      for (const r of rs) {
-        ul.append(h('li', {},
-          h('div', { class: 'grow' }, h('a', { href: pastHref(id, r.tool, r.id, r.account) }, r.title || '(untitled)'), h('div', { class: 'muted small mono' }, label(r) + ' · ' + r.id)),
-          h('a', { class: 'btn sm', href: pastHref(id, r.tool, r.id, r.account) }, 'Open')));
-      }
-      return ul;
+    const list = h('div', {});
+    const show = (rows) => {
+      list.replaceChildren(rows.length ? h('ul', { class: 'list' }, rows.map((r) => h('li', {},
+        h('div', { class: 'grow' },
+          h('a', { href: r.key ? '#/c/' + r.key : pastHref(id, r.tool, r.id, r.account) }, r.title || '(no prompt yet)'),
+          h('div', { class: 'muted small mono' }, label(r) + (r.id ? ' · ' + r.id : ''))),
+        statePill(r), ctxPill(r.ctx),
+        h('span', { class: 'when muted small', title: new Date(r.at).toLocaleString() }, ago(r.at)))))
+        : h('p', { class: 'empty' }, 'No conversations in this folder yet.'));
     };
-    const recent = resumeList(ss.recent || []);
-    const hist = ss.history || [];
+    show(ss.conversations);
     view.replaceChildren(
       projectTabs(p, 'conv'),
-      h('div', { class: 'card' }, h('h2', {}, 'Start'), newForm, resumeForm),
-      h('div', { class: 'card' }, h('h2', {}, 'This run'), ss.running.length ? running : h('p', { class: 'empty' }, 'No conversations in this run.')),
-      h('div', { class: 'card' }, h('h2', {}, 'Recent'), (ss.recent || []).length ? recent : h('p', { class: 'empty' }, 'Nothing here yet.')),
-      hist.length ? h('div', { class: 'card' }, h('h2', {}, 'Earlier in claude / codex'), resumeList(hist)) : null);
+      h('div', { class: 'card' }, h('h2', {}, 'Start'), newForm),
+      h('div', { class: 'card' }, h('h2', {}, 'Connect'), resumeForm),
+      h('div', { class: 'card' }, h('h2', {}, 'Conversations'), list));
+    refresh = setInterval(async () => {
+      if (document.hidden || !list.isConnected || list.contains(document.activeElement)) return;
+      try { show((await api('GET', '/api/projects/' + id + '/sessions')).conversations); } catch (_) { /* the next one tries again */ }
+    }, 10000);
   }
 
   // ---- Saved messages ----
@@ -259,6 +274,9 @@
     const log = h('div', { class: 'log', role: 'log' });
     const block = pastBlock(log, url);
     log.append(block.box);
+    const place = places[first.where];
+    const warning = place ? 'Open ' + place + '. Close it there before you continue here: two programs would write to one history.'
+      : first.fresh ? 'Changed less than a minute ago. If another program has it open, close it there before you continue here.' : '';
     if (!first.found) log.append(h('div', { class: 'msg note' }, 'No saved messages found for this id in this project.'));
     const prompt = h('textarea', { rows: 2, placeholder: 'Message to continue (Ctrl+Enter to send)', 'aria-label': 'Message' });
     const sendBtn = h('button', { class: 'btn primary' }, 'Continue');
@@ -266,6 +284,7 @@
       ev.preventDefault();
       const text = prompt.value.trim();
       if (!text || sendBtn.disabled) return;
+      if (place && !confirm('This conversation is open ' + place + '. Two programs would write to one history. Continue here anyway?')) return;
       sendBtn.disabled = true;
       sendBtn.textContent = 'Starting…';
       try {
@@ -278,9 +297,10 @@
     view.replaceChildren(h('section', { class: 'chat' },
       h('div', { class: 'chathead' }, h('a', { href: '#/p/' + project, class: 'btn sm' }, '← ' + tool),
         first.account ? h('span', { class: 'pill', title: first.account }, accountName(accts, tool, first.account)) : null,
-        h('span', { class: 'pill' }, 'saved'), h('strong', { class: 'grow' }, first.title || ''),
+        place ? statePill(first) : h('span', { class: 'pill' }, 'saved'), h('strong', { class: 'grow' }, first.title || ''),
         h('span', { class: 'muted small mono' }, id)),
       log,
+      warning ? h('p', { class: 'warnline small' }, warning) : null,
       h('form', { class: 'composer', onsubmit: send }, prompt, sendBtn)));
     block.show(first);
     log.scrollTop = log.scrollHeight;
@@ -573,6 +593,7 @@
   async function route() {
     if (es && !location.hash.startsWith('#/c/')) { es.close(); es = null; }
     if (inboxUI) { inboxUI.unmount(); inboxUI = null; }
+    clearInterval(refresh);
     if (!location.hash.startsWith('#/c/')) { pending = 0; setTitle(); }
     const parts = (location.hash.replace(/^#\/?/, '') || '').split('/');
     try {

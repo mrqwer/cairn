@@ -47,6 +47,9 @@ textarea{width:100%;resize:vertical}
 .list li:first-child{border-top:0}
 .pill{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:999px;font-size:12px;border:1px solid var(--line);color:var(--muted)}
 .pill.ok{color:var(--ok)} .pill.warn{color:var(--warn);background:var(--warn-soft);border-color:var(--warn-line)}
+.pill.crit{color:var(--crit);background:var(--crit-soft);border-color:var(--crit-line)}
+.when{min-width:84px;text-align:right}
+.warnline{color:var(--warn);margin:8px 0 0}
 .subtabs{display:flex;gap:4px;margin:0 0 16px}
 .empty{color:var(--muted);padding:8px 0}
 .err{color:var(--crit)}

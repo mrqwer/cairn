@@ -64,6 +64,7 @@ type Recent struct {
 	// Account is the config folder it lives in; "" (older entries): looked
 	// up when resumed.
 	Account string `json:"account,omitempty"`
+	path    string // its transcript, while listing
 }
 
 const (
