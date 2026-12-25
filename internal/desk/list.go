@@ -34,6 +34,9 @@ type convRow struct {
 type openIn struct {
 	Where string `json:"where,omitempty"` // desk|terminal|background; "": nowhere we know of
 	State string `json:"state,omitempty"` // working|waiting|idle|ended; "": unknown
+
+	pid     int
+	started string
 }
 
 // conversations merges the tools' own transcripts (saved, newest first), the
@@ -113,7 +116,8 @@ func (si sessionInfo) state() string {
 
 // openElsewhere is what claude itself says of its running processes, by
 // conversation id: one <pid>.json each in <config folder>/sessions. The format
-// is claude's own and undocumented, so anything unexpected is skipped. codex
+// is claude's own and undocumented, so anything unexpected is skipped, and so
+// are the ones this desk started. codex
 // keeps nothing like it.
 func openElsewhere(tool, account string) map[string]openIn {
 	out := map[string]openIn{}
@@ -136,10 +140,11 @@ func openElsewhere(tool, account string) map[string]openIn {
 			Status    string `json:"status"`
 			ProcStart string `json:"procStart"`
 		}
-		if json.Unmarshal(b, &x) != nil || x.SessionID == "" || x.PID <= 0 || !processLive(x.PID, x.ProcStart) {
+		if json.Unmarshal(b, &x) != nil || x.SessionID == "" || x.PID <= 0 || !processLive(x.PID, x.ProcStart) || startedHere(x.PID) {
 			continue
 		}
-		o := openIn{Where: "terminal", State: map[string]string{"busy": "working", "waiting": "waiting", "idle": "idle"}[x.Status]}
+		o := openIn{Where: "terminal", State: map[string]string{"busy": "working", "waiting": "waiting", "idle": "idle"}[x.Status],
+			pid: x.PID, started: x.ProcStart}
 		if x.Kind == "bg" {
 			o.Where = "background"
 		}

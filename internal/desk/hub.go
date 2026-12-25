@@ -251,7 +251,7 @@ func startStatus(err error) int {
 	if errors.Is(err, errTooMany) {
 		return http.StatusTooManyRequests
 	}
-	if errors.Is(err, errRunning) {
+	if errors.Is(err, errRunning) || errors.Is(err, errElsewhere) {
 		return http.StatusConflict
 	}
 	return http.StatusBadRequest

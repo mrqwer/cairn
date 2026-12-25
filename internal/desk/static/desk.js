@@ -274,9 +274,24 @@
     const log = h('div', { class: 'log', role: 'log' });
     const block = pastBlock(log, url);
     log.append(block.box);
-    const place = places[first.where];
-    const warning = place ? 'Open ' + place + '. Close it there before you continue here: two programs would write to one history.'
-      : first.fresh ? 'Changed less than a minute ago. If another program has it open, close it there before you continue here.' : '';
+    const pill = h('span', {});
+    const warning = h('span', { class: 'grow' });
+    const takeBtn = h('button', { class: 'btn', type: 'button' }, 'Take over');
+    const warnRow = h('div', { class: 'row warnline small' }, warning, takeBtn);
+    let place = '';
+    // Open elsewhere: read only, and only an idle terminal can be taken over.
+    const setOpen = (o) => {
+      place = places[o.where] || '';
+      pill.replaceChildren(place ? statePill(o) : h('span', { class: 'pill' }, 'saved'));
+      warning.textContent = !place
+        ? (o.fresh ? 'Changed less than a minute ago. If another program has it open, close it there before you continue here.' : '')
+        : 'Open ' + place + ', so you cannot write here. ' + (o.where !== 'terminal' ? 'Stop it there to continue here.'
+          : o.state === 'idle' ? 'Close it there, or take it over.' : 'You can take it over when it is idle.');
+      warnRow.hidden = !warning.textContent;
+      takeBtn.hidden = o.where !== 'terminal';
+      takeBtn.disabled = o.state !== 'idle';
+      prompt.disabled = sendBtn.disabled = !!place;
+    };
     if (!first.found) log.append(h('div', { class: 'msg note' }, 'No saved messages found for this id in this project.'));
     const prompt = h('textarea', { rows: 2, placeholder: 'Message to continue (Ctrl+Enter to send)', 'aria-label': 'Message' });
     const sendBtn = h('button', { class: 'btn primary' }, 'Continue');
@@ -284,27 +299,45 @@
       ev.preventDefault();
       const text = prompt.value.trim();
       if (!text || sendBtn.disabled) return;
-      if (place && !confirm('This conversation is open ' + place + '. Two programs would write to one history. Continue here anyway?')) return;
       sendBtn.disabled = true;
       sendBtn.textContent = 'Starting…';
       try {
         const s = await api('POST', '/api/projects/' + encodeURIComponent(project) + '/sessions', { tool, account: first.account || '', resume: id, model: '' });
         try { await api('POST', '/api/sessions/' + s.key + '/send', { prompt: text }); } catch (e) { carry = text; say(e.message); }
         location.replace('#/c/' + s.key);
-      } finally { sendBtn.disabled = false; sendBtn.textContent = 'Continue'; }
+      } finally { sendBtn.disabled = !!place; sendBtn.textContent = 'Continue'; }
     });
+    const reload = () => { carry = prompt.value; return route(); };
+    takeBtn.addEventListener('click', guard(async () => {
+      if (!confirm('This ends claude in the terminal. Text typed there but not sent is lost. Take over?')) return;
+      takeBtn.disabled = true;
+      await api('POST', '/api/projects/' + encodeURIComponent(project) + '/takeover', { tool, id, account: first.account || '' });
+      await reload();
+    }));
     prompt.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(e); });
     view.replaceChildren(h('section', { class: 'chat' },
       h('div', { class: 'chathead' }, h('a', { href: '#/p/' + project, class: 'btn sm' }, '← ' + tool),
         first.account ? h('span', { class: 'pill', title: first.account }, accountName(accts, tool, first.account)) : null,
-        place ? statePill(first) : h('span', { class: 'pill' }, 'saved'), h('strong', { class: 'grow' }, first.title || ''),
+        pill, h('strong', { class: 'grow' }, first.title || ''),
         h('span', { class: 'muted small mono' }, id)),
       log,
-      warning ? h('p', { class: 'warnline small' }, warning) : null,
+      warnRow,
       h('form', { class: 'composer', onsubmit: send }, prompt, sendBtn)));
+    setOpen(first);
+    if (carry) { prompt.value = carry; carry = ''; }
     block.show(first);
     log.scrollTop = log.scrollHeight;
     prompt.focus();
+    clearInterval(refresh);
+    refresh = setInterval(async () => {
+      if (document.hidden || !log.isConnected || sendBtn.textContent !== 'Continue') return;
+      try {
+        const o = await api('GET', '/api/projects/' + encodeURIComponent(project) + '/open?' + new URLSearchParams({ tool, id, account: first.account || '' }));
+        if (!log.isConnected || sendBtn.textContent !== 'Continue') return;
+        if (o.running || (place && !o.where)) await reload(); // closed there: show what it wrote last
+        else if (o.where) setOpen(o);
+      } catch (_) { /* the next one tries again */ }
+    }, 3000);
   }
 
   // ---- Chat ----

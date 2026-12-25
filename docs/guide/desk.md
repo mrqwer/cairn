@@ -64,8 +64,11 @@ refreshes every 10 seconds. A row shows:
 Opening one that does not run here shows its saved messages and starts nothing; scroll up for
 older ones. To go on, write a message and press **Continue**: the tool starts then, and the new messages follow
 the old ones. Text that looks like a key or a password is masked in saved messages, and a very long one is cut.
-Close a conversation in the terminal before you continue it here: two programs would write to one history.
-cairn-desk asks first when claude reports it open, and warns when its file changed within the last minute.
+
+A claude conversation that is open in a terminal or in the background is read only here: two programs would write
+to one history. Close it there, or press **Take over** when it is `idle` in a terminal: cairn-desk ends that claude
+(text typed there but not sent is lost) and you continue here. codex does not say what it has open, so for it
+cairn-desk only warns when the file changed within the last minute.
 
 In the chat, replies and tool calls appear as they happen. **Ctrl+Enter** sends. **Stop** ends the
 process (it is given a moment, then killed).

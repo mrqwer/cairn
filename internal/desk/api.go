@@ -37,6 +37,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{key}/events", s.events)
 	mux.HandleFunc("GET /api/sessions/{key}/history", s.sessionPast)
 	mux.HandleFunc("GET /api/projects/{id}/history", s.pastConversation)
+	mux.HandleFunc("GET /api/projects/{id}/open", s.openState)
+	mux.HandleFunc("POST /api/projects/{id}/takeover", s.takeOver)
 	mux.HandleFunc("POST /api/sessions/{key}/send", s.sendPrompt)
 	mux.HandleFunc("POST /api/sessions/{key}/approve", s.approve)
 	mux.HandleFunc("POST /api/sessions/{key}/stop", s.stopSession)
@@ -227,7 +229,7 @@ func (s *Server) sendPrompt(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	if err := s.sess.send(ctx, ss, in.Prompt); err != nil {
-		fail(w, http.StatusBadRequest, err)
+		fail(w, startStatus(err), err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

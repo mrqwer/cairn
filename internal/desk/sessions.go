@@ -300,6 +300,7 @@ func (m *sessions) start(p Project, tool, account, resume, model string) (*sessi
 	if err != nil {
 		return nil, err
 	}
+	elsewhere := resume != "" && openElsewhere(tool, account)[resume].Where != ""
 	// Check and reserve under one lock so concurrent starts cannot pass
 	// the limit together.
 	m.mu.Lock()
@@ -314,6 +315,10 @@ func (m *sessions) start(p Project, tool, account, resume, model string) (*sessi
 			m.mu.Unlock()
 			return nil, errRunning
 		}
+	}
+	if elsewhere {
+		m.mu.Unlock()
+		return nil, errElsewhere
 	}
 	if running >= maxRunning {
 		m.mu.Unlock()
@@ -400,6 +405,9 @@ const maxPrompt = 256 << 10
 func (m *sessions) send(ctx context.Context, s *session, prompt string) error {
 	if prompt == "" || len(prompt) > maxPrompt || !utf8.ValidString(prompt) {
 		return fmt.Errorf("prompt must be 1..%d bytes of UTF-8", maxPrompt)
+	}
+	if id := s.info().ID; id != "" && openElsewhere(s.Tool, s.Account)[id].Where != "" {
+		return errElsewhere
 	}
 	s.mu.Lock()
 	if s.ended {
