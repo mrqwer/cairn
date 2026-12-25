@@ -8,6 +8,7 @@
   let pending = 0; // approvals waiting in the open chat
   let unread = 0; // hub inbox updates not seen yet
   let inboxUI = null; // the mounted hub inbox
+  let carry = ''; // a message that could not be sent, for the chat opened next
   let agentPick = null; // the Hub screen's project and tool selects (Start review, Start work)
 
   // BEGIN text-safety (run by TestDeskJSTextSafety)
@@ -173,20 +174,20 @@
     tab('projects');
     const p = await findProject(id);
     const [ss, accts] = await Promise.all([api('GET', '/api/projects/' + id + '/sessions'), api('GET', '/api/accounts')]);
-    const start = async (tool, account, resume, model) => {
-      const s = await api('POST', '/api/projects/' + id + '/sessions', { tool, account: account || '', resume: resume || '', model: model || '' });
+    const start = async (tool, account, model) => {
+      const s = await api('POST', '/api/projects/' + id + '/sessions', { tool, account, resume: '', model });
       location.hash = '#/c/' + s.key;
     };
     const tool = h('select', { 'aria-label': 'Tool' }, h('option', { value: 'claude' }, 'claude'), h('option', { value: 'codex' }, 'codex'));
     const model = h('input', { type: 'text', placeholder: 'model (optional)', 'aria-label': 'Model', class: 'mono' });
     const acct = accountSelect(accts, tool);
-    const newForm = h('form', { class: 'row', onsubmit: guard(() => start(tool.value, acct.value, '', model.value)) },
+    const newForm = h('form', { class: 'row', onsubmit: guard(() => start(tool.value, acct.value, model.value)) },
       tool, acct, model, h('button', { class: 'btn primary' }, 'New conversation'));
-    const rtool = h('select', { 'aria-label': 'Tool to resume' }, h('option', { value: 'claude' }, 'claude'), h('option', { value: 'codex' }, 'codex'));
+    const rtool = h('select', { 'aria-label': 'Tool of the conversation' }, h('option', { value: 'claude' }, 'claude'), h('option', { value: 'codex' }, 'codex'));
     const rid = h('input', { type: 'text', class: 'grow mono', placeholder: 'session or thread id', 'aria-label': 'Conversation id', required: true });
     const racct = accountSelect(accts, rtool, 'find account');
-    const resumeForm = h('form', { class: 'row', onsubmit: guard(() => start(rtool.value, racct.value, rid.value)) },
-      rtool, racct, rid, h('button', { class: 'btn' }, 'Resume by id'));
+    const resumeForm = h('form', { class: 'row', onsubmit: guard(() => { location.hash = pastHref(id, rtool.value, rid.value.trim(), racct.value); }) },
+      rtool, racct, rid, h('button', { class: 'btn' }, 'Open by id'));
     const label = (x) => x.tool + (x.account ? ' · ' + accountName(accts, x.tool, x.account) : '');
     const running = h('ul', { class: 'list' });
     for (const s of ss.running) {
@@ -201,8 +202,8 @@
       const ul = h('ul', { class: 'list' });
       for (const r of rs) {
         ul.append(h('li', {},
-          h('div', { class: 'grow' }, r.title || '(untitled)', h('div', { class: 'muted small mono' }, label(r) + ' · ' + r.id)),
-          h('button', { class: 'btn sm', onclick: guard(() => start(r.tool, r.account, r.id)) }, 'Resume')));
+          h('div', { class: 'grow' }, h('a', { href: pastHref(id, r.tool, r.id, r.account) }, r.title || '(untitled)'), h('div', { class: 'muted small mono' }, label(r) + ' · ' + r.id)),
+          h('a', { class: 'btn sm', href: pastHref(id, r.tool, r.id, r.account) }, 'Open')));
       }
       return ul;
     };
@@ -212,8 +213,78 @@
       projectTabs(p, 'conv'),
       h('div', { class: 'card' }, h('h2', {}, 'Start'), newForm, resumeForm),
       h('div', { class: 'card' }, h('h2', {}, 'This run'), ss.running.length ? running : h('p', { class: 'empty' }, 'No conversations in this run.')),
-      h('div', { class: 'card' }, h('h2', {}, 'Recent'), (ss.recent || []).length ? recent : h('p', { class: 'empty' }, 'Nothing to resume yet.')),
+      h('div', { class: 'card' }, h('h2', {}, 'Recent'), (ss.recent || []).length ? recent : h('p', { class: 'empty' }, 'Nothing here yet.')),
       hist.length ? h('div', { class: 'card' }, h('h2', {}, 'Earlier in claude / codex'), resumeList(hist)) : null);
+  }
+
+  // ---- Saved messages ----
+  const pastHref = (project, tool, id, account) => '#/h/' + [project, tool, id, account || ''].map(encodeURIComponent).join('/');
+
+  function pastMsg(m) {
+    if (m.kind === 'text') return h('div', { class: 'msg ' + (m.role === 'user' ? 'user' : 'text') }, m.text);
+    return h('details', { class: 'tool' }, h('summary', {}, (m.kind === 'tool_use' ? '⚙ ' : '↳ ') + (m.summary || 'tool')),
+      h('pre', {}, shown(m.text)));
+  }
+
+  // pastBlock is the saved part of a conversation at the top of log; older
+  // pages come in on scrolling up. show(page) adds a page above the others.
+  function pastBlock(log, url) {
+    const more = h('button', { class: 'btn sm older', type: 'button', hidden: true }, 'Older messages');
+    const box = h('div', { class: 'past' }, more);
+    let prev = 0;
+    let busy = false;
+    const show = (page) => {
+      const below = log.scrollHeight - log.scrollTop;
+      more.after(...page.msgs.map(pastMsg));
+      prev = page.prev;
+      more.hidden = !prev;
+      log.scrollTop = log.scrollHeight - below;
+    };
+    const older = guard(async () => {
+      if (busy || !prev) return;
+      busy = true;
+      try { show(await api('GET', url + (url.includes('?') ? '&' : '?') + 'before=' + prev)); } finally { busy = false; }
+    });
+    more.addEventListener('click', older);
+    log.addEventListener('scroll', () => { if (log.scrollTop < 60) older(); });
+    return { box, show };
+  }
+
+  // past shows a saved conversation; its process starts with the first message.
+  async function past(project, tool, id, account) {
+    tab('projects');
+    const url = '/api/projects/' + encodeURIComponent(project) + '/history?' + new URLSearchParams({ tool, id, account });
+    const [first, accts] = await Promise.all([api('GET', url), api('GET', '/api/accounts')]);
+    if (first.running) { location.replace('#/c/' + first.running); return; }
+    const log = h('div', { class: 'log', role: 'log' });
+    const block = pastBlock(log, url);
+    log.append(block.box);
+    if (!first.found) log.append(h('div', { class: 'msg note' }, 'No saved messages found for this id in this project.'));
+    const prompt = h('textarea', { rows: 2, placeholder: 'Message to continue (Ctrl+Enter to send)', 'aria-label': 'Message' });
+    const sendBtn = h('button', { class: 'btn primary' }, 'Continue');
+    const send = guard(async (ev) => {
+      ev.preventDefault();
+      const text = prompt.value.trim();
+      if (!text || sendBtn.disabled) return;
+      sendBtn.disabled = true;
+      sendBtn.textContent = 'Starting…';
+      try {
+        const s = await api('POST', '/api/projects/' + encodeURIComponent(project) + '/sessions', { tool, account: first.account || '', resume: id, model: '' });
+        try { await api('POST', '/api/sessions/' + s.key + '/send', { prompt: text }); } catch (e) { carry = text; say(e.message); }
+        location.replace('#/c/' + s.key);
+      } finally { sendBtn.disabled = false; sendBtn.textContent = 'Continue'; }
+    });
+    prompt.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(e); });
+    view.replaceChildren(h('section', { class: 'chat' },
+      h('div', { class: 'chathead' }, h('a', { href: '#/p/' + project, class: 'btn sm' }, '← ' + tool),
+        first.account ? h('span', { class: 'pill', title: first.account }, accountName(accts, tool, first.account)) : null,
+        h('span', { class: 'pill' }, 'saved'), h('strong', { class: 'grow' }, first.title || ''),
+        h('span', { class: 'muted small mono' }, id)),
+      log,
+      h('form', { class: 'composer', onsubmit: send }, prompt, sendBtn)));
+    block.show(first);
+    log.scrollTop = log.scrollHeight;
+    prompt.focus();
   }
 
   // ---- Chat ----
@@ -225,6 +296,7 @@
     const sid = h('span', { class: 'muted small mono' }, info.id || '');
     const prompt = h('textarea', { rows: info.draft ? 8 : 2, placeholder: 'Message (Ctrl+Enter to send)', 'aria-label': 'Message' });
     if (info.draft) prompt.value = info.draft; // Start review: read, edit, then send
+    if (carry) { prompt.value = carry; carry = ''; }
     const sendBtn = h('button', { class: 'btn primary' }, 'Send');
     const stopBtn = h('button', { class: 'btn danger', type: 'button' }, 'Stop');
     const cards = new Map(); // approval id -> card
@@ -312,6 +384,11 @@
       scroll();
     }
 
+    const pastURL = '/api/sessions/' + key + '/history';
+    const saved = info.past ? await api('GET', pastURL).catch((e) => { say('Earlier messages: ' + e.message); return null; }) : null;
+    const block = saved ? pastBlock(log, pastURL) : null;
+    if (block) log.append(block.box, h('div', { class: 'msg note' }, '— continued here'));
+
     if (es) es.close();
     es = new EventSource('/api/sessions/' + key + '/events');
     es.onmessage = (m) => { try { render(JSON.parse(m.data)); } catch (_) { /* ignore a bad line */ } };
@@ -320,6 +397,7 @@
       status.className = 'pill'; status.textContent = 'ended';
       sendBtn.disabled = true; prompt.disabled = true;
       for (const c of cards.values()) c._btns.remove();
+      if (sid.textContent) stopBtn.replaceWith(h('a', { class: 'btn', href: pastHref(info.project, info.tool, sid.textContent, info.account) }, 'Continue'));
     });
     es.onerror = () => { if (es && es.readyState === EventSource.CLOSED) say('Lost the conversation stream.'); };
 
@@ -329,6 +407,10 @@
         status, sid, h('span', { class: 'grow' }), stopBtn),
       log,
       h('form', { class: 'composer', onsubmit: send }, prompt, sendBtn)));
+    if (block) {
+      block.show(saved);
+      log.scrollTop = log.scrollHeight;
+    }
     prompt.focus();
   }
 
@@ -497,6 +579,7 @@
       switch (parts[0]) {
         case 'p': await project(decodeURIComponent(parts[1] || '')); break;
         case 'c': await chat(decodeURIComponent(parts[1] || '')); break;
+        case 'h': await past(...[1, 2, 3, 4].map((i) => decodeURIComponent(parts[i] || ''))); break;
         case 'b': await boardView(decodeURIComponent(parts[1] || '')); break;
         case 'hub': await hub(decodeURIComponent(parts[1] || '')); break;
         case 'settings': await settings(); break;

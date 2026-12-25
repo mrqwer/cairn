@@ -48,14 +48,18 @@ On **Projects**, type the full path of a folder (`C:\code\app` or `/home/me/app`
 ## Conversations and chat
 
 Open a project. In **Start**, choose `claude` or `codex`, optionally a model, and press **New
-conversation**. You can also **Resume by id**.
+conversation**. **Open by id** opens a saved one.
 
 The page also lists:
 
 - **This run**: conversations running now.
 - **Recent**: conversations you started from cairn-desk.
 - **Earlier in claude / codex**: conversations the tools themselves saved for this folder, newest
-  first. Press **Resume**.
+  first.
+
+Opening a conversation from **Recent** or **Earlier** shows its saved messages and starts nothing; scroll up for
+older ones. To go on, write a message and press **Continue**: the tool starts then, and the new messages follow
+the old ones. Text that looks like a key or a password is masked in saved messages, and a very long one is cut.
 
 In the chat, replies and tool calls appear as they happen. **Ctrl+Enter** sends. **Stop** ends the
 process (it is given a moment, then killed).
@@ -70,7 +74,7 @@ The folder must exist: log in once with the tool itself
 
 - **Earlier in claude / codex** lists the conversations of every folder, with the account's name.
 - With more than one folder for a tool, **Start** (and **Start review** in the Hub) lets you choose the
-  account. A resumed conversation runs with the folder it came from; **Resume by id** looks for it in all of them.
+  account. A resumed conversation runs with the folder it came from; **Open by id** looks for it in all of them.
 - **Make default** chooses the default folder of a tool; it is kept between runs. Until you choose, it is the
   folder from the environment cairn-desk was started in, else the tool's own. These two are always listed; add
   the first one too if you want it kept when you start cairn-desk elsewhere.

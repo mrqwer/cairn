@@ -68,6 +68,9 @@ type session struct {
 	mcpFile string
 	secret  string // this session's approve-channel bearer (in its MCP config only)
 	started time.Time
+	// A resumed conversation's transcript and its size at the start.
+	pastFile string
+	pastEnd  int64
 	pumped  chan struct{} // closed when pump has finished (log final, mcpFile gone)
 
 	// gate is held by approve while it forwards an answer and logs it, so
@@ -99,13 +102,14 @@ type sessionInfo struct {
 	Pending int       `json:"pending"`
 	Started time.Time `json:"started"`
 	Draft   string    `json:"draft,omitempty"`
+	Past    bool      `json:"past,omitempty"` // it has earlier messages (GET …/history)
 }
 
 func (s *session) info() sessionInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return sessionInfo{Key: s.Key, Project: s.Project, Tool: s.Tool, Account: s.Account, ID: s.id, Title: s.title,
-		Running: !s.ended, Pending: len(s.pending), Started: s.started, Draft: s.draft}
+		Running: !s.ended, Pending: len(s.pending), Started: s.started, Draft: s.draft, Past: s.pastEnd > 0}
 }
 
 func (s *session) appendLocked(e entry) {
@@ -320,6 +324,17 @@ func (m *sessions) start(p Project, tool, account, resume, model string) (*sessi
 		Env: append(slices.Clone(o.ChildEnv), set...), Unset: unset}
 	s := &session{Key: key, Project: p.ID, Tool: tool, Account: account, started: m.srv.now(), wake: make(chan struct{}),
 		pending: map[string]bool{}, id: resume, pumped: make(chan struct{}), secret: randHex(32)}
+	if resume != "" {
+		if f := findConversation(tool, account, resume, p.Path); f != "" {
+			if fi, err := os.Stat(f); err == nil {
+				s.pastFile, s.pastEnd = f, fi.Size()
+			}
+			s.title = m.srv.hist.title(tool, f)
+		}
+		if i := slices.IndexFunc(p.Recent, func(r Recent) bool { return r.ID == resume && r.Tool == tool && r.Title != "" }); i >= 0 {
+			s.title = p.Recent[i].Title
+		}
+	}
 	switch tool {
 	case "claude":
 		sp.Binary = o.Claude
@@ -361,7 +376,7 @@ func (m *sessions) start(p Project, tool, account, resume, model string) (*sessi
 	m.mu.Unlock()
 	go m.pump(s)
 	if s.id != "" {
-		m.remember(s, s.id, "")
+		m.remember(s, s.id, s.title)
 	}
 	return s, nil
 }

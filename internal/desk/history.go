@@ -97,19 +97,25 @@ func claudeProject(account, dir string) string {
 	return filepath.Join(account, "projects", claudeDirName(dir))
 }
 
-// hasConversation says whether the config folder account holds conversation id
-// (for claude: of the project folder dir, the only place it resumes from).
-func hasConversation(tool, account, id, dir string) bool {
+// findConversation is the transcript of conversation id in the config folder
+// account, or "" (for claude: of the project folder dir, the only place it
+// resumes from).
+func findConversation(tool, account, id, dir string) string {
 	if strings.ContainsFunc(id, func(r rune) bool {
 		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_')
 	}) {
-		return false
+		return ""
 	}
-	if tool == "claude" {
-		fi, err := os.Stat(filepath.Join(claudeProject(account, dir), id+".jsonl"))
-		return err == nil && fi.Mode().IsRegular()
+	files := []string{filepath.Join(claudeProject(account, dir), id+".jsonl")}
+	if tool == "codex" {
+		files = globIn(account, codexGlob+"*-"+id+".jsonl")
 	}
-	return len(globIn(account, codexGlob+"*-"+id+".jsonl")) > 0
+	for _, f := range files {
+		if fi, err := os.Stat(f); err == nil && fi.Mode().IsRegular() {
+			return f
+		}
+	}
+	return ""
 }
 
 // claudeDirName is how claude names a folder's project directory: every

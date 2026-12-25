@@ -142,7 +142,7 @@ func (s *Server) resolveAccount(tool, account, resume, project string) (string, 
 	on := s.enabledAccounts(tool)
 	if resume != "" {
 		for _, a := range on {
-			if hasConversation(tool, a.Dir, resume, project) {
+			if findConversation(tool, a.Dir, resume, project) != "" {
 				return a.Dir, nil
 			}
 		}
