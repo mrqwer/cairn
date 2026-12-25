@@ -48,17 +48,72 @@ On **Projects**, type the full path of a folder (`C:\code\app` or `/home/me/app`
 ## Conversations and chat
 
 Open a project. In **Start**, choose `claude` or `codex`, optionally a model, and press **New
-conversation**. You can also **Resume by id**.
+conversation**. **Connect** opens an existing one by its id: you see its saved messages, and nothing starts
+until you continue it.
 
-The page also lists:
+**Conversations** lists every conversation of this folder, started here or in a terminal, newest first. It
+refreshes every 10 seconds. A row shows:
 
-- **This run**: conversations running now.
-- **Recent**: conversations you started from cairn-desk.
-- **Earlier in claude / codex**: conversations the tools themselves saved for this folder, newest
-  first. Press **Resume**.
+- the title claude gave the conversation, else its first prompt;
+- what it does: `working`, `waiting for you` or `idle` when it runs here, the same after `in terminal` or
+  `in background` when claude runs it elsewhere (codex does not say), nothing when it is not running;
+- how much of the context window is used: amber from 80 %, red from 95 %. Blank when unknown, for example right
+  after a compaction;
+- when it was last active.
+
+Opening one that does not run here shows its saved messages and starts nothing; scroll up for
+older ones. To go on, write a message and press **Continue**: the tool starts then, and the new messages follow
+the old ones. Text that looks like a key or a password is masked in saved messages, and a very long one is cut.
+The summary claude writes when it compacts a conversation is folded.
+
+A claude conversation that is open in a terminal or in the background is read only here: two programs would write
+to one history. Close it there, or press **Take over** when it is `idle` in a terminal: cairn-desk ends that claude
+(text typed there but not sent is lost) and you continue here. codex does not say what it has open, so for it
+cairn-desk only warns when the file changed within the last minute. New messages of an open conversation appear
+within a few seconds.
+
+### A terminal you can also write to from here (Windows, trial)
+
+`cairn-desk run claude` starts claude in the current terminal and folder as usual, but lets cairn-desk type into it.
+Open that conversation in cairn-desk (it is listed after its first message) and press **Send** when it is `idle`.
+Permission prompts are answered in the terminal.
+
+What you sent shows at once, dashed, until claude writes it to its history. That can take minutes, for example while
+it compacts the conversation; the note under the message says what it waits for. If claude is idle again and the
+message is not in the history, look at the terminal; **Put the text back** returns it to the box. cairn-desk never
+sends it again by itself.
+
+    cairn-desk run claude
+    cairn-desk run --account work claude --resume <id>
+    cairn-desk run codex
+
+`--account` is an account's name (or folder) from **Settings**; without it, a resumed conversation runs with its own
+account and a new one with the default. What follows the tool's name goes to the tool. For codex this only starts it
+with the account: it does not say which conversation is open, so cairn-desk cannot type into it. Closing the window
+ends the tool.
 
 In the chat, replies and tool calls appear as they happen. **Ctrl+Enter** sends. **Stop** ends the
 process (it is given a moment, then killed).
+
+## Several accounts
+
+claude and codex keep their login, settings and conversations in a config folder: `~/.claude` and
+`~/.codex`, or the one named by `CLAUDE_CONFIG_DIR` / `CODEX_HOME`. In **Settings**, **Accounts** has a list for
+claude and one for codex; add as many other folders as you use, choosing the tool (`~/.claude-work`, `C:\Users\me\.codex-personal`).
+The folder must exist: log in once with the tool itself
+(`CLAUDE_CONFIG_DIR=~/.claude-work claude`; in PowerShell `$env:CLAUDE_CONFIG_DIR="$HOME\.claude-work"; claude`).
+
+- **Conversations** lists those of every folder, with the account's name.
+- With more than one folder for a tool, **Start** (and **Start review** in the Hub) lets you choose the
+  account. A resumed conversation runs with the folder it came from; **Connect** looks for it in all of them.
+- **Make default** chooses the default folder of a tool; it is kept between runs. Until you choose, it is the
+  folder from the environment cairn-desk was started in, else the tool's own. These two are always listed; add
+  the first one too if you want it kept when you start cairn-desk elsewhere.
+- The checkbox switches a folder off, the two standard ones included: its conversations leave the list and it
+  is not offered or searched until it is on again. When
+  the default is off, another folder that is on is used until you switch it on again. With every folder of a tool
+  off, that tool does not start.
+- Removing an account does not touch its folder. A running conversation cannot change its account.
 
 ## Approval cards
 
@@ -121,9 +176,9 @@ at the digest times, nothing during quiet hours.
 ## Limits
 
 - claude and codex only. agy has no structured protocol.
-- Each tool's default login only. No account switching.
+- A conversation stays on the account it started with. No switching, no plan limits.
 - No phone access: the page listens on 127.0.0.1 only.
-- Running conversations live in memory. After a restart, resume them from **Recent**.
+- Running conversations live in memory. After a restart, open them from the list.
 - No declared projects, tasks, worktrees or terminal UI. Those are `cairn`.
 
 ## Where its state is
@@ -134,7 +189,7 @@ at the digest times, nothing during quiet hours.
 | macOS | `~/Library/Application Support/cairn-desk` |
 | Windows | `%LOCALAPPDATA%\cairn-desk` |
 
-It holds the project list (`state.json`), the board, `settings.json` and, after a join, the hub
+It holds the project and account lists (`state.json`), the board, `settings.json` and, after a join, the hub
 tokens and your agents' drafts (`hub/`).
 The conversations stay where claude and codex keep them.
 
@@ -146,7 +201,7 @@ The conversations stay where claude and codex keep them.
 | Runs agents in | tmux panes you can attach to | background processes it owns |
 | Interface | terminal, web, phone | web on this computer |
 | Tools | claude, codex, agy | claude, codex |
-| Accounts | several, switchable | the default login |
+| Accounts | several, switchable | several, chosen at the start |
 | State | cairn's own | separate; nothing is shared |
 
 Both can run on one machine. Each joins a hub on its own.

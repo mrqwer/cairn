@@ -39,9 +39,12 @@ type Options struct {
 	MCPCommand []string
 	// Toast shows an OS notification (default Toast); for the hub inbox.
 	Toast func(title, body string) error
-	// Home is where the tools' default logins keep their transcripts
-	// (~/.claude, ~/.codex); "" lists no tool history.
+	// Home is where the tools' own config folders are (~/.claude, ~/.codex);
+	// "" means none.
 	Home string
+	// Getenv reads CLAUDE_CONFIG_DIR and CODEX_HOME, the default accounts
+	// when set (nil: not set).
+	Getenv func(string) string
 	// Now and Log are test seams.
 	Now func() time.Time
 	Log io.Writer
@@ -122,7 +125,7 @@ func New(o Options) (*Server, error) {
 	s.csrf = randHex(32)
 	s.board, s.boardErr = newBoard(o.State)
 	s.sess = &sessions{srv: s, m: map[string]*session{}}
-	s.hist = &history{home: o.Home}
+	s.hist = &history{home: o.Home, state: o.State}
 	var serr error
 	if s.settings, serr = openSettings(o.State); serr != nil {
 		s.logf("cairn-desk: settings: %v (using defaults until saved)", serr)

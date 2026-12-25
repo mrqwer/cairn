@@ -77,6 +77,41 @@ func TestHistoryFromToolTranscripts(t *testing.T) {
 	}
 }
 
+func TestHistoryAcrossAccounts(t *testing.T) {
+	ts := newServer(t)
+	ts.hist.home = t.TempDir()
+	p := ts.addProject()
+	work := filepath.Join(t.TempDir(), "[work] claude") // glob characters are literal
+	cx := filepath.Join(t.TempDir(), "codex-2")
+	writeLines(t, filepath.Join(ts.hist.home, ".claude", "projects", claudeDirName(p.Path), "c-1.jsonl"), claudeLine("c-1", p.Path, "main"))
+	writeLines(t, filepath.Join(work, "projects", claudeDirName(p.Path), "c-1.jsonl"), claudeLine("c-1", p.Path, "shared"))
+	writeLines(t, filepath.Join(work, "projects", claudeDirName(p.Path), "c-2.jsonl"), claudeLine("c-2", p.Path, "work"))
+	writeLines(t, filepath.Join(cx, "sessions", "2026", "12", "01", "rollout-2026-12-01T09-00-00-x-1.jsonl"), codexLines("x-1", p.Path, "codex")...)
+	ts.must(201, "POST", "/api/accounts", map[string]string{"tool": "claude", "dir": work, "name": "work"}, nil)
+	ts.must(201, "POST", "/api/accounts", map[string]string{"tool": "codex", "dir": cx}, nil)
+
+	var ss struct{ History []Recent }
+	ts.must(200, "GET", "/api/projects/"+p.ID+"/sessions", nil, &ss)
+	got := map[string]string{}
+	for _, r := range ss.History {
+		got[r.ID] = r.Account
+	}
+	if len(ss.History) != 3 || got["c-2"] != work || got["x-1"] != cx || got["c-1"] == "" {
+		t.Fatalf("history = %+v", ss.History)
+	}
+	for _, c := range []struct{ tool, id, want string }{
+		{"claude", "c-2", work}, {"codex", "x-1", cx},
+		{"claude", "c-1", filepath.Join(ts.hist.home, ".claude")},
+		{"claude", "unknown", filepath.Join(ts.hist.home, ".claude")},
+		{"claude", "../c-2", filepath.Join(ts.hist.home, ".claude")},
+		{"codex", "*", filepath.Join(ts.hist.home, ".codex")},
+	} {
+		if dir, err := ts.resolveAccount(c.tool, "", c.id, p.Path); err != nil || dir != c.want {
+			t.Errorf("resume %s %s: %q %v, want %q", c.tool, c.id, dir, err, c.want)
+		}
+	}
+}
+
 func TestClaudeDirName(t *testing.T) {
 	for in, want := range map[string]string{
 		"/home/u/my.app": "-home-u-my-app",

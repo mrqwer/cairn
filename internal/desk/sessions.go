@@ -62,12 +62,16 @@ type session struct {
 	Key     string `json:"key"`
 	Project string `json:"project"`
 	Tool    string `json:"tool"`
+	Account string `json:"account"` // config folder; "" when unknown
 
 	rs      runner.Session
 	mcpFile string
 	secret  string // this session's approve-channel bearer (in its MCP config only)
 	started time.Time
-	pumped  chan struct{} // closed when pump has finished (log final, mcpFile gone)
+	// A resumed conversation's transcript and its size at the start.
+	pastFile string
+	pastEnd  int64
+	pumped   chan struct{} // closed when pump has finished (log final, mcpFile gone)
 
 	// gate is held by approve while it forwards an answer and logs it, so
 	// what the tool does in response is never logged before the answer.
@@ -80,6 +84,7 @@ type session struct {
 	dropped int           // entries dropped so far
 	wake    chan struct{} // closed and replaced on every append
 	ended   bool
+	working bool // a turn is running
 	id      string
 	title   string
 	pending map[string]bool // open approval ids
@@ -91,19 +96,22 @@ type sessionInfo struct {
 	Key     string    `json:"key"`
 	Project string    `json:"project"`
 	Tool    string    `json:"tool"`
+	Account string    `json:"account,omitempty"`
 	ID      string    `json:"id"`
 	Title   string    `json:"title"`
 	Running bool      `json:"running"`
 	Pending int       `json:"pending"`
+	Working bool      `json:"working"`
 	Started time.Time `json:"started"`
 	Draft   string    `json:"draft,omitempty"`
+	Past    bool      `json:"past,omitempty"` // it has earlier messages (GET …/history)
 }
 
 func (s *session) info() sessionInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return sessionInfo{Key: s.Key, Project: s.Project, Tool: s.Tool, ID: s.id, Title: s.title,
-		Running: !s.ended, Pending: len(s.pending), Started: s.started, Draft: s.draft}
+	return sessionInfo{Key: s.Key, Project: s.Project, Tool: s.Tool, Account: s.Account, ID: s.id, Title: s.title,
+		Running: !s.ended, Pending: len(s.pending), Working: s.working && !s.ended, Started: s.started, Draft: s.draft, Past: s.pastEnd > 0}
 }
 
 func (s *session) appendLocked(e entry) {
@@ -180,6 +188,7 @@ func (m *sessions) pump(s *session) {
 		case "approval":
 			s.pending[ev.ApprovalID] = true
 		case "turn-end", "exit":
+			s.working = false
 			// codex drops a turn's open approvals at turn end; claude's
 			// end with the process.
 			if ev.Kind == "exit" || s.Tool == "codex" {
@@ -266,31 +275,50 @@ func (m *sessions) list(project string) []sessionInfo {
 }
 
 func (m *sessions) remember(s *session, id, title string) {
-	if err := m.srv.store.remember(s.Project, Recent{ID: id, Tool: s.Tool, Title: title, At: m.srv.now().UTC()}); err != nil {
+	if err := m.srv.store.remember(s.Project, Recent{ID: id, Tool: s.Tool, Title: title, At: m.srv.now().UTC(), Account: s.Account}); err != nil {
 		m.srv.logf("cairn-desk: save recent conversation: %v", err)
 	}
 }
 
 var maxRunning = 32 // a var for tests
 
-var errTooMany = errors.New("too many conversations")
+var (
+	errTooMany = errors.New("too many conversations")
+	errRunning = errors.New("this conversation is already running here; open it from the list")
+)
 
-// start launches tool in project p (resuming resume when set).
-func (m *sessions) start(p Project, tool, resume, model string) (*session, error) {
+// start launches tool in project p (resuming resume when set) with the config
+// folder account ("": see resolveAccount).
+func (m *sessions) start(p Project, tool, account, resume, model string) (*session, error) {
 	if tool != "claude" && tool != "codex" {
 		return nil, fmt.Errorf("unknown tool %q (claude or codex)", tool)
 	}
 	if len(resume) > 200 || len(model) > 100 {
 		return nil, errors.New("resume id or model too long")
 	}
+	account, err := m.srv.resolveAccount(tool, account, resume, p.Path)
+	if err != nil {
+		return nil, err
+	}
+	elsewhere := resume != "" && openElsewhere(tool, account)[resume].Where != ""
 	// Check and reserve under one lock so concurrent starts cannot pass
 	// the limit together.
 	m.mu.Lock()
 	running := m.starting
 	for _, s := range m.m {
-		if s.info().Running {
-			running++
+		si := s.info()
+		if !si.Running {
+			continue
 		}
+		running++
+		if resume != "" && si.Tool == tool && si.ID == resume {
+			m.mu.Unlock()
+			return nil, errRunning
+		}
+	}
+	if elsewhere {
+		m.mu.Unlock()
+		return nil, errElsewhere
 	}
 	if running >= maxRunning {
 		m.mu.Unlock()
@@ -308,9 +336,22 @@ func (m *sessions) start(p Project, tool, resume, model string) (*session, error
 	}()
 	o := m.srv.o
 	key := "s" + randHex(8)
-	sp := runner.Spec{Tool: tool, Dir: p.Path, Resume: resume, Model: model, Env: o.ChildEnv}
-	s := &session{Key: key, Project: p.ID, Tool: tool, started: m.srv.now(), wake: make(chan struct{}),
+	set, unset := m.srv.accountEnv(tool, account)
+	sp := runner.Spec{Tool: tool, Dir: p.Path, Resume: resume, Model: model,
+		Env: append(slices.Clone(o.ChildEnv), set...), Unset: unset}
+	s := &session{Key: key, Project: p.ID, Tool: tool, Account: account, started: m.srv.now(), wake: make(chan struct{}),
 		pending: map[string]bool{}, id: resume, pumped: make(chan struct{}), secret: randHex(32)}
+	if resume != "" {
+		if f := findConversation(tool, account, resume, p.Path); f != "" {
+			if fi, err := os.Stat(f); err == nil {
+				s.pastFile, s.pastEnd = f, fi.Size()
+			}
+			s.title = m.srv.hist.title(tool, f)
+		}
+		if i := slices.IndexFunc(p.Recent, func(r Recent) bool { return r.ID == resume && r.Tool == tool }); i >= 0 && s.title == "" {
+			s.title = p.Recent[i].Title
+		}
+	}
 	switch tool {
 	case "claude":
 		sp.Binary = o.Claude
@@ -352,7 +393,7 @@ func (m *sessions) start(p Project, tool, resume, model string) (*session, error
 	m.mu.Unlock()
 	go m.pump(s)
 	if s.id != "" {
-		m.remember(s, s.id, "")
+		m.remember(s, s.id, s.title)
 	}
 	return s, nil
 }
@@ -365,12 +406,16 @@ func (m *sessions) send(ctx context.Context, s *session, prompt string) error {
 	if prompt == "" || len(prompt) > maxPrompt || !utf8.ValidString(prompt) {
 		return fmt.Errorf("prompt must be 1..%d bytes of UTF-8", maxPrompt)
 	}
+	if id := s.info().ID; id != "" && openElsewhere(s.Tool, s.Account)[id].Where != "" {
+		return errElsewhere
+	}
 	s.mu.Lock()
 	if s.ended {
 		s.mu.Unlock()
 		return errors.New("this conversation has ended; resume it to continue")
 	}
 	s.draft = ""
+	s.working = true
 	first := s.title == ""
 	if first {
 		s.title = shorten(prompt, 80)
@@ -382,7 +427,10 @@ func (m *sessions) send(ctx context.Context, s *session, prompt string) error {
 		m.remember(s, id, title)
 	}
 	if err := s.rs.Send(ctx, prompt); err != nil {
-		s.add(entry{Kind: "error", Text: "send: " + err.Error()})
+		s.mu.Lock()
+		s.working = false
+		s.appendLocked(entry{Kind: "error", Text: "send: " + err.Error()})
+		s.mu.Unlock()
 		return err
 	}
 	return nil

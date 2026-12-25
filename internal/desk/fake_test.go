@@ -23,11 +23,22 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if f := os.Getenv("DESK_ENV_OUT"); f != "" {
+		got := "unset"
+		for _, k := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME"} {
+			if v := os.Getenv(k); v != "" && strings.HasPrefix(strings.ToLower(k), os.Getenv("DESK_FAKE")) {
+				got = k + "=" + v
+			}
+		}
+		_ = os.WriteFile(f, []byte(got), 0o600)
+	}
 	switch os.Getenv("DESK_FAKE") {
 	case "claude":
 		os.Exit(fakeClaude())
 	case "codex":
 		os.Exit(fakeCodex())
+	case "term":
+		os.Exit(fakeTerm())
 	case "exit": // ends on its own at once
 		os.Exit(0)
 	case "deaf": // a hung agent: never reads stdin

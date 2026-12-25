@@ -2,6 +2,7 @@ package desk
 
 import (
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,16 +11,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
 	"github.com/mrqwer/cairn/v4/internal/agents/index"
 )
 
-// The default logins' transcript locations, as in the builtin adapters
-// (internal/agents/adapter/builtin/{claude,codex}.toml).
 const (
-	claudeGlob = ".claude/projects/*/*.jsonl"
-	codexGlob  = ".codex/sessions/*/*/*/*.jsonl"
+	// codexGlob is where codex keeps transcripts inside its config folder,
+	// as in internal/agents/adapter/builtin/codex.toml.
+	codexGlob = "sessions/*/*/*/"
 	// maxCodexScan bounds how many codex transcripts (newest first) a
-	// listing reads the head of; maxHistory bounds the answer.
+	// listing reads the head of per account; maxHistory bounds the answer.
 	maxCodexScan = 400
 	maxHistory   = 50
 	headLimit    = 128 << 10
@@ -29,9 +30,14 @@ const (
 // tools' own transcripts (read with the shared index parsers; titles are
 // redacted with index.Title). Heads are cached by path, size and mtime.
 type history struct {
-	home string
-	mu   sync.Mutex
-	seen map[string]headInfo
+	home  string
+	state string // the desk's state dir, for the context cache
+	mu    sync.Mutex
+	seen  map[string]headInfo
+	ai    map[string]aiTitle
+
+	ctxMu    sync.Mutex // one reader of the context cache at a time
+	adapters map[string]adapter.Adapter
 }
 
 type headInfo struct {
@@ -47,24 +53,75 @@ type headParser interface {
 }
 
 // list returns the conversations whose working directory is dir, newest
-// first. Unreadable files are skipped.
-func (h *history) list(dir string) []Recent {
-	if h.home == "" {
-		return nil
-	}
+// first, across the given accounts. Unreadable files are skipped; accounts
+// that share their history (links) list a conversation once, under the first.
+func (h *history) list(dir string, accounts []accountInfo) []Recent {
 	ps := index.Parsers()
+	var all []Recent
+	for _, a := range accounts {
+		var rs []Recent
+		switch a.Tool {
+		case "claude":
+			files := globIn(claudeProject(a.Dir, dir), "*.jsonl")
+			rs = h.scan("claude", ps["claude-jsonl@1"], files, dir, len(files))
+		case "codex":
+			rs = h.scan("codex", ps["codex-jsonl@1"], globIn(a.Dir, codexGlob+"*.jsonl"), dir, maxCodexScan)
+		}
+		for i := range rs {
+			rs[i].Account = a.Dir
+		}
+		all = append(all, rs...)
+	}
+	slices.SortStableFunc(all, func(a, b Recent) int { return b.At.Compare(a.At) })
+	type key struct{ tool, id string }
+	seen := map[key]bool{}
 	var out []Recent
-	// claude keeps a folder's sessions in one directory named after it.
-	claudeDir := filepath.Join(h.home, ".claude", "projects", claudeDirName(dir))
-	cl, _ := filepath.Glob(filepath.Join(claudeDir, "*.jsonl"))
-	out = append(out, h.scan("claude", ps["claude-jsonl@1"], cl, dir, len(cl))...)
-	cx, _ := filepath.Glob(filepath.Join(h.home, filepath.FromSlash(codexGlob)))
-	out = append(out, h.scan("codex", ps["codex-jsonl@1"], cx, dir, maxCodexScan)...)
-	slices.SortFunc(out, func(a, b Recent) int { return b.At.Compare(a.At) })
+	for _, r := range all {
+		if k := (key{r.Tool, r.ID}); !seen[k] {
+			seen[k] = true
+			out = append(out, r)
+		}
+	}
 	if len(out) > maxHistory {
 		out = out[:maxHistory]
 	}
 	return out
+}
+
+// globIn is the files under dir matching pattern (slashes); dir itself is
+// taken literally, unlike in filepath.Glob.
+func globIn(dir, pattern string) []string {
+	ms, _ := fs.Glob(os.DirFS(dir), pattern)
+	for i, m := range ms {
+		ms[i] = filepath.Join(dir, filepath.FromSlash(m))
+	}
+	return ms
+}
+
+// claudeProject is where claude keeps a folder's sessions in a config folder.
+func claudeProject(account, dir string) string {
+	return filepath.Join(account, "projects", claudeDirName(dir))
+}
+
+// findConversation is the transcript of conversation id in the config folder
+// account, or "" (for claude: of the project folder dir, the only place it
+// resumes from).
+func findConversation(tool, account, id, dir string) string {
+	if strings.ContainsFunc(id, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_')
+	}) {
+		return ""
+	}
+	files := []string{filepath.Join(claudeProject(account, dir), id+".jsonl")}
+	if tool == "codex" {
+		files = globIn(account, codexGlob+"*-"+id+".jsonl")
+	}
+	for _, f := range files {
+		if fi, err := os.Stat(f); err == nil && fi.Mode().IsRegular() {
+			return f
+		}
+	}
+	return ""
 }
 
 // claudeDirName is how claude names a folder's project directory: every
@@ -87,21 +144,21 @@ func (h *history) scan(tool string, p index.Parser, files []string, dir string, 
 		path string
 		fi   os.FileInfo
 	}
-	fs := make([]file, 0, len(files))
+	found := make([]file, 0, len(files))
 	for _, f := range files {
 		if fi, err := os.Stat(f); err == nil && fi.Mode().IsRegular() {
-			fs = append(fs, file{f, fi})
+			found = append(found, file{f, fi})
 		}
 	}
-	slices.SortFunc(fs, func(a, b file) int { return b.fi.ModTime().Compare(a.fi.ModTime()) })
-	if len(fs) > limit {
-		fs = fs[:limit]
+	slices.SortFunc(found, func(a, b file) int { return b.fi.ModTime().Compare(a.fi.ModTime()) })
+	if len(found) > limit {
+		found = found[:limit]
 	}
 	var out []Recent
-	for _, f := range fs {
+	for _, f := range found {
 		hi, ok := h.head(hp, f.path, f.fi)
 		if ok && hi.id != "" && samePath(hi.cwd, dir) {
-			out = append(out, Recent{ID: hi.id, Tool: tool, Title: hi.title, At: f.fi.ModTime().UTC()})
+			out = append(out, Recent{ID: hi.id, Tool: tool, Title: hi.title, At: f.fi.ModTime().UTC(), path: f.path})
 		}
 	}
 	return out

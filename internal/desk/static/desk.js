@@ -8,6 +8,9 @@
   let pending = 0; // approvals waiting in the open chat
   let unread = 0; // hub inbox updates not seen yet
   let inboxUI = null; // the mounted hub inbox
+  let refresh = 0; // timer of the open conversation list
+  const sentTo = new Map(); // conversation -> the message typed into its terminal, until it is in the history
+  let carry = ''; // a message that could not be sent, for the chat opened next
   let agentPick = null; // the Hub screen's project and tool selects (Start review, Start work)
 
   // BEGIN text-safety (run by TestDeskJSTextSafety)
@@ -28,6 +31,42 @@
     if (typeof c === 'string') return c;
     if (Array.isArray(c) && c.every((x) => typeof x === 'string')) return c.join(' ');
     return null;
+  }
+  // jsonParts splits JSON text into indented [class, text] parts. The text may
+  // be cut short. lines: a string of several lines shows as such ('text').
+  function jsonParts(text, lines) {
+    const toks = str(text).match(/"(?:[^"\\]|\\[^])*"?|[{}[\],:]|[^\s{}[\],:"]+/g) || [];
+    const out = [];
+    let depth = 0;
+    // A 'text' part is a block of its own: no comma or line break after it.
+    const block = () => out.length > 0 && out[out.length - 1][0] === 'text';
+    const nl = () => out.push(['', (block() ? '' : '\n') + '  '.repeat(Math.min(depth, 40))]);
+    toks.forEach((t, i) => {
+      if (t === '{' || t === '[') {
+        out.push(['p', t]);
+        depth++;
+        if (toks[i + 1] !== '}' && toks[i + 1] !== ']') nl();
+      } else if (t === '}' || t === ']') {
+        depth = Math.max(0, depth - 1);
+        if (toks[i - 1] !== '{' && toks[i - 1] !== '[') nl();
+        out.push(['p', t]);
+      } else if (t === ',') {
+        if (!block()) out.push(['p', t]);
+        nl();
+      } else if (t === ':') out.push(['p', ': ']);
+      else if (t[0] === '"') {
+        let v = null;
+        try { v = JSON.parse(t); } catch (_) { try { v = JSON.parse(t + '"'); } catch (__) { /* cut inside an escape */ } }
+        const key = toks[i + 1] === ':';
+        if (lines && !key && v !== null && v.includes('\n')) out.push(['text', shown(v.replace(/\r\n/g, '\n'))]);
+        else out.push([key ? 'key' : 'str', shown(v === null ? t : JSON.stringify(v))]);
+      } else out.push([/^-?\d/.test(t) ? 'num' : 'lit', shown(t)]);
+    });
+    return out;
+  }
+  function isJSON(s) {
+    if (!/^\s*[{[]/.test(s)) return false;
+    try { JSON.parse(s); return true; } catch (_) { return false; }
   }
   // END text-safety
 
@@ -105,6 +144,26 @@
     };
   }
 
+  // ---- Accounts (config folders of claude and codex) ----
+  const accountName = (as, tool, dir) => {
+    const a = as.find((x) => x.tool === tool && x.dir === dir);
+    return a ? a.name : str(dir);
+  };
+  // accountSelect lists the accounts of the tool chosen in toolSel; hidden
+  // while there is no choice. extra is an optional first entry (value '').
+  function accountSelect(as, toolSel, extra) {
+    const sel = h('select', { 'aria-label': 'Account' });
+    const fill = () => {
+      const mine = as.filter((a) => a.tool === toolSel.value && a.enabled);
+      sel.replaceChildren(...(extra ? [h('option', { value: '' }, extra)] : []),
+        ...mine.map((a) => h('option', { value: a.dir, title: a.dir, selected: !extra && a.default }, a.name)));
+      sel.hidden = mine.length < 2;
+    };
+    toolSel.addEventListener('change', fill);
+    fill();
+    return sel;
+  }
+
   // ---- Projects ----
   async function projects() {
     tab('projects');
@@ -149,59 +208,289 @@
   }
 
   // ---- Conversations ----
+  function ago(at) {
+    const m = Math.floor((Date.now() - new Date(at)) / 60000);
+    if (m < 1) return 'now';
+    if (m < 60) return m + ' min ago';
+    if (m < 60 * 24) return Math.floor(m / 60) + ' h ago';
+    return Math.floor(m / 60 / 24) + ' d ago';
+  }
+  const places = { terminal: 'in terminal', background: 'in background' };
+  function statePill(r) {
+    if (!r.where) return null;
+    const state = r.state === 'waiting' ? 'waiting for you' : r.state;
+    const tone = r.state === 'waiting' ? ' warn' : r.state === 'working' ? ' ok' : '';
+    return h('span', { class: 'pill' + tone }, [places[r.where], state].filter(Boolean).join(' · '));
+  }
+  // The same limits as in cairn: amber from 80 %, red from 95 %.
+  function ctxPill(pct) {
+    if (pct === undefined) return null;
+    return h('span', { class: 'pill' + (pct >= 95 ? ' crit' : pct >= 80 ? ' warn' : ''), title: 'context window used' }, 'ctx ' + pct + '%');
+  }
+
   async function project(id) {
     tab('projects');
     const p = await findProject(id);
-    const ss = await api('GET', '/api/projects/' + id + '/sessions');
-    const start = async (tool, resume, model) => {
-      const s = await api('POST', '/api/projects/' + id + '/sessions', { tool, resume: resume || '', model: model || '' });
+    const [ss, accts] = await Promise.all([api('GET', '/api/projects/' + id + '/sessions'), api('GET', '/api/accounts')]);
+    const start = async (tool, account, model) => {
+      const s = await api('POST', '/api/projects/' + id + '/sessions', { tool, account, resume: '', model });
       location.hash = '#/c/' + s.key;
     };
     const tool = h('select', { 'aria-label': 'Tool' }, h('option', { value: 'claude' }, 'claude'), h('option', { value: 'codex' }, 'codex'));
     const model = h('input', { type: 'text', placeholder: 'model (optional)', 'aria-label': 'Model', class: 'mono' });
-    const newForm = h('form', { class: 'row', onsubmit: guard(() => start(tool.value, '', model.value)) },
-      tool, model, h('button', { class: 'btn primary' }, 'New conversation'));
-    const rtool = h('select', { 'aria-label': 'Tool to resume' }, h('option', { value: 'claude' }, 'claude'), h('option', { value: 'codex' }, 'codex'));
+    const acct = accountSelect(accts, tool);
+    const newForm = h('form', { class: 'row', onsubmit: guard(() => start(tool.value, acct.value, model.value)) },
+      tool, acct, model, h('button', { class: 'btn primary' }, 'New conversation'));
+    const rtool = h('select', { 'aria-label': 'Tool of the conversation' }, h('option', { value: 'claude' }, 'claude'), h('option', { value: 'codex' }, 'codex'));
     const rid = h('input', { type: 'text', class: 'grow mono', placeholder: 'session or thread id', 'aria-label': 'Conversation id', required: true });
-    const resumeForm = h('form', { class: 'row', onsubmit: guard(() => start(rtool.value, rid.value)) },
-      rtool, rid, h('button', { class: 'btn' }, 'Resume by id'));
-    const running = h('ul', { class: 'list' });
-    for (const s of ss.running) {
-      running.append(h('li', {},
-        h('div', { class: 'grow' }, h('a', { href: '#/c/' + s.key }, s.title || '(no prompt yet)'),
-          h('div', { class: 'muted small mono' }, s.tool + (s.id ? ' · ' + s.id : ''))),
-        s.pending ? h('span', { class: 'pill warn' }, s.pending + ' waiting for you') : null,
-        h('span', { class: 'pill' + (s.running ? ' ok' : '') }, s.running ? 'running' : 'ended'),
-        h('a', { class: 'btn sm', href: '#/c/' + s.key }, 'Open')));
-    }
-    const resumeList = (rs) => {
-      const ul = h('ul', { class: 'list' });
-      for (const r of rs) {
-        ul.append(h('li', {},
-          h('div', { class: 'grow' }, r.title || '(untitled)', h('div', { class: 'muted small mono' }, r.tool + ' · ' + r.id)),
-          h('button', { class: 'btn sm', onclick: guard(() => start(r.tool, r.id)) }, 'Resume')));
-      }
-      return ul;
+    const racct = accountSelect(accts, rtool, 'find account');
+    const resumeForm = h('form', { class: 'row', onsubmit: guard(() => { location.hash = pastHref(id, rtool.value, rid.value.trim(), racct.value); }) },
+      rtool, racct, rid, h('button', { class: 'btn' }, 'Connect'));
+    const label = (x) => x.tool + (x.account ? ' · ' + accountName(accts, x.tool, x.account) : '');
+    const list = h('div', {});
+    const show = (rows) => {
+      list.replaceChildren(rows.length ? h('ul', { class: 'list' }, rows.map((r) => h('li', {},
+        h('div', { class: 'grow' },
+          h('a', { href: r.key ? '#/c/' + r.key : pastHref(id, r.tool, r.id, r.account) }, r.title || '(no prompt yet)'),
+          h('div', { class: 'muted small mono' }, label(r) + (r.id ? ' · ' + r.id : ''))),
+        statePill(r), ctxPill(r.ctx),
+        h('span', { class: 'when muted small', title: new Date(r.at).toLocaleString() }, ago(r.at)))))
+        : h('p', { class: 'empty' }, 'No conversations in this folder yet.'));
     };
-    const recent = resumeList(ss.recent || []);
-    const hist = ss.history || [];
+    show(ss.conversations);
     view.replaceChildren(
       projectTabs(p, 'conv'),
-      h('div', { class: 'card' }, h('h2', {}, 'Start'), newForm, resumeForm),
-      h('div', { class: 'card' }, h('h2', {}, 'This run'), ss.running.length ? running : h('p', { class: 'empty' }, 'No conversations in this run.')),
-      h('div', { class: 'card' }, h('h2', {}, 'Recent'), (ss.recent || []).length ? recent : h('p', { class: 'empty' }, 'Nothing to resume yet.')),
-      hist.length ? h('div', { class: 'card' }, h('h2', {}, 'Earlier in claude / codex'), resumeList(hist)) : null);
+      h('div', { class: 'card' }, h('h2', {}, 'Start'), newForm),
+      h('div', { class: 'card' }, h('h2', {}, 'Connect'), resumeForm),
+      h('div', { class: 'card' }, h('h2', {}, 'Conversations'), list));
+    refresh = setInterval(async () => {
+      if (document.hidden || !list.isConnected || list.contains(document.activeElement)) return;
+      try { show((await api('GET', '/api/projects/' + id + '/sessions')).conversations); } catch (_) { /* the next one tries again */ }
+    }, 10000);
+  }
+
+  // chatHead is the title of a conversation with its statuses below.
+  function chatHead(accts, project, tool, account, title, action, ...statuses) {
+    return h('div', { class: 'chathead' },
+      h('div', { class: 'chattitle' },
+        h('a', { href: '#/p/' + project, class: 'btn sm', 'aria-label': 'Back to the project', title: 'Back to the project' }, '←'), title, action),
+      h('div', { class: 'chatstatus' }, h('span', { class: 'pill' }, tool),
+        account ? h('span', { class: 'pill', title: account }, accountName(accts, tool, account)) : null, ...statuses));
+  }
+
+  // ---- Saved messages ----
+  const pastHref = (project, tool, id, account) => '#/h/' + [project, tool, id, account || ''].map(encodeURIComponent).join('/');
+
+  const jsonPre = (text, lines) => h('pre', { class: 'json' }, jsonParts(text, lines).map(([c, t]) => c ? h('span', { class: 'j-' + c }, t) : t));
+  // fold is a closed block; its body is made when it is first opened.
+  function fold(summary, body) {
+    const d = h('details', { class: 'tool' }, h('summary', {}, summary));
+    d.addEventListener('toggle', () => { if (d.open && d.children.length === 1) d.append(...[body()].flat().filter(Boolean)); });
+    return d;
+  }
+
+  function pastMsg(m) {
+    if (m.kind === 'text') return h('div', { class: 'msg ' + (m.role === 'user' ? 'user' : 'text') }, m.text);
+    if (m.kind === 'compact') return h('details', { class: 'tool' }, h('summary', {}, '⟲ Context compacted, summary'), h('pre', {}, shown(m.text)));
+    // A long input is cut, so it may not parse.
+    const json = isJSON(m.text) || m.kind === 'tool_use' && /^\s*\{\s*"/.test(m.text);
+    const d = fold((m.kind === 'tool_use' ? '⚙ ' : '↳ ') + (m.summary || 'tool'), () => json ? jsonPre(m.text, true) : h('pre', {}, shown(m.text)));
+    d.dataset.key = m.at + m.kind + m.summary;
+    return d;
+  }
+
+  // pastBlock is the saved part of a conversation at the top of log; older
+  // pages come in on scrolling up. show(page) adds a page above the others.
+  function pastBlock(log, url) {
+    const more = h('button', { class: 'btn sm older', type: 'button', hidden: true }, 'Older messages');
+    const box = h('div', { class: 'past' }, more);
+    let prev = 0;
+    let busy = false;
+    const show = (page) => {
+      const below = log.scrollHeight - log.scrollTop;
+      more.after(...page.msgs.map(pastMsg));
+      prev = page.prev;
+      more.hidden = !prev;
+      log.scrollTop = log.scrollHeight - below;
+    };
+    const older = guard(async () => {
+      if (busy || !prev) return;
+      busy = true;
+      try { show(await api('GET', url + (url.includes('?') ? '&' : '?') + 'before=' + prev)); } finally { busy = false; }
+    });
+    // renew shows the newest page again, for a reader who is at the end.
+    const atEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+    const renew = (page) => {
+      log.querySelectorAll('.msg.shown').forEach((x) => x.remove()); // in the page now
+      const open = new Set([...box.querySelectorAll('details[open]')].map((x) => x.dataset.key));
+      box.replaceChildren(more);
+      show(page);
+      box.querySelectorAll('details').forEach((x) => { if (x.dataset.key && open.has(x.dataset.key)) x.open = true; });
+      log.scrollTop = log.scrollHeight;
+    };
+    more.addEventListener('click', older);
+    log.addEventListener('scroll', () => { if (log.scrollTop < 60) older(); });
+    return { box, show, renew, atEnd };
+  }
+
+  // past shows a saved conversation; its process starts with the first message.
+  async function past(project, tool, id, account) {
+    tab('projects');
+    const url = '/api/projects/' + encodeURIComponent(project) + '/history?' + new URLSearchParams({ tool, id, account });
+    const [first, accts] = await Promise.all([api('GET', url), api('GET', '/api/accounts')]);
+    if (first.running) { location.replace('#/c/' + first.running); return; }
+    const log = h('div', { class: 'log', role: 'log' });
+    const block = pastBlock(log, url);
+    log.append(block.box);
+    const pill = h('span', {});
+    const warning = h('span', { class: 'grow' });
+    const takeBtn = h('button', { class: 'btn', type: 'button' }, 'Take over');
+    const warnRow = h('div', { class: 'row warnline small' }, warning, takeBtn);
+    let place = '';
+    let reply = false; // the terminal takes messages from here
+    let busy = false;
+    let size = first.size;
+    const sentKey = tool + '/' + id;
+    let sent = sentTo.get(sentKey) || null; // { text, after, sum, idle, lost }
+    let sentNode = null;
+    // A message typed into the terminal shows at once: claude may write it to
+    // the history much later, after compacting for example.
+    const sentNote = (text, ...more) => sentNode.querySelector('.sentnote').replaceChildren(text, ...more);
+    const showSent = () => {
+      sentNode = h('div', { class: 'msg user sending' }, sent.text, h('div', { class: 'sentnote small' }, 'Sent to the terminal'));
+      log.append(sentNode);
+      log.scrollTop = log.scrollHeight;
+    };
+    const endSent = () => { sent = null; sentTo.delete(sentKey); };
+    const checkSent = (o) => {
+      if (o.sent === 'seen') {
+        sentNode.classList.remove('sending');
+        sentNode.querySelector('.sentnote').remove();
+        sentNode.classList.add('shown'); // the next page has it
+        endSent();
+        return;
+      }
+      sent.idle = o.state === 'idle' ? sent.idle + 1 : 0;
+      const command = sent.text.startsWith('/');
+      const lost = sent.idle >= 3;
+      if (lost && !sent.lost) {
+        if (command) sentNote('Sent to the terminal. Commands may not show here: look there.');
+        else {
+          sentNote('Not in the history. Look at the terminal before you send it again. ', h('button', { class: 'btn sm', type: 'button', onclick: () => {
+            prompt.value = sent.text + (prompt.value ? '\n' + prompt.value : '');
+            sentNode.remove();
+            endSent();
+            prompt.focus();
+          } }, 'Put the text back'));
+        }
+      } else if (!lost) {
+        sentNote(o.sent === 'queued' ? 'In the queue: claude is busy and takes it next'
+          : o.state === 'waiting' ? 'Sent to the terminal, where claude waits for your answer'
+            : o.state === 'working' ? 'Sent to the terminal: claude is busy and has not written it to the history yet' : 'Sent to the terminal');
+      }
+      sent.lost = lost;
+    };
+    // Open elsewhere: read only, and only an idle terminal can be taken over.
+    const setOpen = (o) => {
+      place = places[o.where] || '';
+      reply = !!o.reply;
+      pill.replaceChildren(place ? statePill(o) : h('span', { class: 'pill' }, 'saved'));
+      warning.textContent = !place
+        ? (o.fresh ? 'Changed less than a minute ago. If another program has it open, close it there before you continue here.' : '')
+        : reply ? 'Open in a terminal with cairn-desk run: what you send is typed there. '
+          + (o.state === 'waiting' ? 'It waits for your answer in the terminal.' : o.state === 'idle' ? '' : 'You can send when it is idle.')
+        : 'Open ' + place + ', so you cannot write here. ' + (o.where !== 'terminal' ? 'Stop it there to continue here.'
+          : o.state === 'idle' ? 'Close it there, or take it over.' : 'You can take it over when it is idle.');
+      warnRow.hidden = !warning.textContent;
+      takeBtn.hidden = o.where !== 'terminal';
+      takeBtn.disabled = o.state !== 'idle';
+      prompt.disabled = !!place && !reply;
+      sendBtn.disabled = busy || !!(sent && !sent.lost) || !!place && !(reply && o.state === 'idle');
+      if (!busy) sendBtn.textContent = reply ? 'Send' : 'Continue';
+    };
+    if (!first.found) log.append(h('div', { class: 'msg note' }, 'No saved messages found for this id in this project.'));
+    const prompt = h('textarea', { rows: 2, placeholder: 'Message to continue (Ctrl+Enter to send)', 'aria-label': 'Message' });
+    const sendBtn = h('button', { class: 'btn primary' }, 'Continue');
+    const send = guard(async (ev) => {
+      ev.preventDefault();
+      const text = prompt.value.trim();
+      if (!text || sendBtn.disabled) return;
+      busy = sendBtn.disabled = true;
+      if (reply) {
+        try {
+          const mark = await api('POST', '/api/projects/' + encodeURIComponent(project) + '/type', { tool, id, account: first.account || '', prompt: text });
+          prompt.value = '';
+          if (sentNode) sentNode.classList.add('shown'); // an earlier one that was given up
+          sent = { text, after: mark.after, sum: mark.sum, idle: 0, lost: false };
+          sentTo.set(sentKey, sent);
+          showSent();
+        } finally { busy = false; }
+        return; // the next check enables the button again
+      }
+      sendBtn.textContent = 'Starting…';
+      try {
+        const s = await api('POST', '/api/projects/' + encodeURIComponent(project) + '/sessions', { tool, account: first.account || '', resume: id, model: '' });
+        try { await api('POST', '/api/sessions/' + s.key + '/send', { prompt: text }); } catch (e) { carry = text; say(e.message); }
+        location.replace('#/c/' + s.key);
+      } finally { busy = false; sendBtn.disabled = !!place; sendBtn.textContent = 'Continue'; }
+    });
+    const reload = () => {
+      carry = prompt.value;
+      if (sent && !sent.text.startsWith('/')) carry = sent.text + (carry ? '\n' + carry : ''); // the terminal closed without taking it
+      endSent();
+      return route();
+    };
+    takeBtn.addEventListener('click', guard(async () => {
+      if (!confirm('This ends claude in the terminal. Text typed there but not sent is lost. Take over?')) return;
+      takeBtn.disabled = true;
+      await api('POST', '/api/projects/' + encodeURIComponent(project) + '/takeover', { tool, id, account: first.account || '' });
+      await reload();
+    }));
+    prompt.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(e); });
+    view.replaceChildren(h('section', { class: 'chat' },
+      chatHead(accts, project, tool, first.account, h('h1', {}, first.title || '(untitled)'), null,
+        pill, h('span', { class: 'muted small mono' }, id)),
+      log,
+      warnRow,
+      h('form', { class: 'composer', onsubmit: send }, prompt, sendBtn)));
+    setOpen(first);
+    if (carry) { prompt.value = carry; carry = ''; }
+    block.show(first);
+    log.scrollTop = log.scrollHeight;
+    if (sent) showSent();
+    prompt.focus();
+    clearInterval(refresh);
+    refresh = setInterval(async () => {
+      if (document.hidden || !log.isConnected || busy) return;
+      const asked = sent;
+      try {
+        const o = await api('GET', '/api/projects/' + encodeURIComponent(project) + '/open?' + new URLSearchParams({ tool, id, account: first.account || '', ...(asked ? { after: asked.after, sum: asked.sum } : {}) }));
+        if (!log.isConnected || busy || asked !== sent) return;
+        if (sent) checkSent(o);
+        if (o.running || (place && !o.where)) { await reload(); return; } // closed there: show what it wrote last
+        if (o.where) setOpen(o);
+        if (o.size !== size && block.atEnd()) {
+          const page = await api('GET', url);
+          if (!log.isConnected) return;
+          size = page.size;
+          block.renew(page);
+        }
+      } catch (_) { /* the next one tries again */ }
+    }, 3000);
   }
 
   // ---- Chat ----
   async function chat(key) {
     tab('projects');
-    const info = await api('GET', '/api/sessions/' + encodeURIComponent(key));
+    const [info, accts] = await Promise.all([api('GET', '/api/sessions/' + encodeURIComponent(key)), api('GET', '/api/accounts')]);
     const log = h('div', { class: 'log', role: 'log' });
+    const title = h('h1', {}, info.title || 'New conversation');
+    let titled = !!info.title;
     const status = h('span', { class: 'pill ok' }, 'running');
     const sid = h('span', { class: 'muted small mono' }, info.id || '');
     const prompt = h('textarea', { rows: info.draft ? 8 : 2, placeholder: 'Message (Ctrl+Enter to send)', 'aria-label': 'Message' });
     if (info.draft) prompt.value = info.draft; // Start review: read, edit, then send
+    if (carry) { prompt.value = carry; carry = ''; }
     const sendBtn = h('button', { class: 'btn primary' }, 'Send');
     const stopBtn = h('button', { class: 'btn danger', type: 'button' }, 'Stop');
     const cards = new Map(); // approval id -> card
@@ -231,9 +520,11 @@
     function json(v) { try { return JSON.stringify(v, null, 2); } catch (_) { return String(v); } }
     // A tool call's raw command in its own monospace block, then the whole
     // input; both with hidden characters spelled out.
-    function toolBody(input) {
+    // An approval shows strict JSON (lines off): a text of several lines
+    // could pass for other fields.
+    function toolBody(input, lines) {
       const c = command(input);
-      return [c === null ? null : h('pre', { class: 'cmd' }, shown(c)), h('pre', {}, shown(json(input)))];
+      return [c === null ? null : h('pre', { class: 'cmd' }, shown(c)), jsonPre(json(input), lines)];
     }
 
     function approvalCard(e) {
@@ -255,9 +546,11 @@
 
     function render(e) {
       switch (e.kind) {
-        case 'user': log.append(h('div', { class: 'msg user' }, e.text)); break;
+        case 'user':
+          if (!titled) { title.textContent = e.text.slice(0, 80); titled = true; }
+          log.append(h('div', { class: 'msg user' }, e.text)); break;
         case 'text': log.append(h('div', { class: 'msg text' }, e.text)); break;
-        case 'tool': log.append(h('details', { class: 'tool' }, h('summary', {}, '⚙ ' + e.tool), toolBody(e.input))); break;
+        case 'tool': log.append(fold('⚙ ' + e.tool, () => toolBody(e.input, true))); break;
         case 'approval': {
           const c = approvalCard(e);
           cards.set(e.approval_id, c);
@@ -289,6 +582,11 @@
       scroll();
     }
 
+    const pastURL = '/api/sessions/' + key + '/history';
+    const saved = info.past ? await api('GET', pastURL).catch((e) => { say('Earlier messages: ' + e.message); return null; }) : null;
+    const block = saved ? pastBlock(log, pastURL) : null;
+    if (block) log.append(block.box, h('div', { class: 'msg note' }, '— continued here'));
+
     if (es) es.close();
     es = new EventSource('/api/sessions/' + key + '/events');
     es.onmessage = (m) => { try { render(JSON.parse(m.data)); } catch (_) { /* ignore a bad line */ } };
@@ -297,14 +595,18 @@
       status.className = 'pill'; status.textContent = 'ended';
       sendBtn.disabled = true; prompt.disabled = true;
       for (const c of cards.values()) c._btns.remove();
+      if (sid.textContent) stopBtn.replaceWith(h('a', { class: 'btn', href: pastHref(info.project, info.tool, sid.textContent, info.account) }, 'Continue'));
     });
     es.onerror = () => { if (es && es.readyState === EventSource.CLOSED) say('Lost the conversation stream.'); };
 
     view.replaceChildren(h('section', { class: 'chat' },
-      h('div', { class: 'chathead' }, h('a', { href: '#/p/' + info.project, class: 'btn sm' }, '← ' + info.tool),
-        status, sid, h('span', { class: 'grow' }), stopBtn),
+      chatHead(accts, info.project, info.tool, info.account, title, stopBtn, status, sid),
       log,
       h('form', { class: 'composer', onsubmit: send }, prompt, sendBtn)));
+    if (block) {
+      block.show(saved);
+      log.scrollTop = log.scrollHeight;
+    }
     prompt.focus();
   }
 
@@ -377,7 +679,7 @@
   // conversation in the chosen project whose message holds the build prompt.
   async function startWork(v) {
     if (!agentPick) throw new Error('Add a project first: Start work opens a conversation in one.');
-    const s = await api('POST', '/api/projects/' + agentPick.proj.value + '/work', { tool: agentPick.tool.value, handoff: v.id });
+    const s = await api('POST', '/api/projects/' + agentPick.proj.value + '/work', { tool: agentPick.tool.value, account: agentPick.acct.value, handoff: v.id });
     say(s.task ? 'Board task #' + s.task.id + ' added' : 'No board task: ' + (s.task_error || 'board unavailable'));
     location.hash = '#/c/' + s.key;
   }
@@ -385,26 +687,66 @@
   // Agent first pass: the person starts their own agent on a handoff.
   async function reviewCard(open) {
     agentPick = null;
-    const [ps, hs] = await Promise.all([api('GET', '/api/projects'), api('GET', '/api/hub/handoffs?filter=inbox').catch(() => [])]);
+    const [ps, accts, hs] = await Promise.all([api('GET', '/api/projects'), api('GET', '/api/accounts'), api('GET', '/api/hub/handoffs?filter=inbox').catch(() => [])]);
     if (!ps.length) return h('div', { class: 'card' }, h('p', { class: 'empty' }, 'Add a project to have your agent review handoffs in it.'));
     const list = h('datalist', { id: 'desk-handoffs' }, (hs || []).map((v) => h('option', { value: v.id }, '#' + v.id + ' ' + v.title)));
     const id = h('input', { type: 'text', class: 'mono', required: true, list: 'desk-handoffs', placeholder: 'id', 'aria-label': 'Handoff id', size: 6, value: /^\d+$/.test(open || '') ? open : null });
     const proj = h('select', { 'aria-label': 'Project' }, ps.map((p) => h('option', { value: p.id }, p.name)));
     const tool = h('select', { 'aria-label': 'Tool' }, h('option', { value: 'claude' }, 'claude'), h('option', { value: 'codex' }, 'codex'));
-    agentPick = { proj, tool };
+    const acct = accountSelect(accts, tool);
+    agentPick = { proj, tool, acct };
     const form = h('form', { class: 'row', onsubmit: guard(async () => {
-      const s = await api('POST', '/api/projects/' + proj.value + '/review', { tool: tool.value, handoff: id.value });
+      const s = await api('POST', '/api/projects/' + proj.value + '/review', { tool: tool.value, account: acct.value, handoff: id.value });
       location.hash = '#/c/' + s.key;
-    }) }, id, list, proj, tool, h('button', { class: 'btn' }, 'Start review'));
+    }) }, id, list, proj, tool, acct, h('button', { class: 'btn' }, 'Start review'));
     return h('div', { class: 'card' }, h('h2', {}, 'Agent first pass'),
-      h('p', { class: 'muted small' }, 'Opens a conversation in the project with a prompt asking your agent to check the handoff against your code with the handoff tools. You read the prompt and send it. Start work on a completed handoff uses the same project and tool.'),
+      h('p', { class: 'muted small' }, 'Opens a conversation in the project with a prompt asking your agent to check the handoff against your code with the handoff tools. You read the prompt and send it. Start work on a completed handoff uses the same project, tool and account.'),
       form);
   }
 
   // ---- Settings ----
+  // accountGroup is one tool's folders in the Accounts section.
+  function accountGroup(accts, tool, env) {
+    const list = h('ul', { class: 'list' }, accts.filter((a) => a.tool === tool).map((a) => h('li', {},
+      h('input', { type: 'checkbox', checked: a.enabled, 'aria-label': 'Use ' + a.tool + ' ' + a.name, onchange: async (ev) => {
+        try { await api('POST', '/api/accounts/enable', { tool: a.tool, dir: a.dir, enabled: ev.target.checked }); } catch (e) { say(e.message); }
+        route();
+      } }),
+      h('div', { class: 'grow' }, a.name, h('div', { class: 'muted small mono' }, a.dir)),
+      a.default ? h('span', { class: 'pill ok' }, 'default') : null,
+      a.enabled && !a.default ? h('button', { class: 'btn sm', onclick: guard(async () => {
+        await api('POST', '/api/accounts/default', { tool: a.tool, dir: a.dir });
+        route();
+      }) }, 'Make default') : null,
+      a.builtin ? null : h('button', { class: 'btn sm danger', onclick: guard(async () => {
+        if (!confirm('Remove ' + a.name + ' from cairn-desk? (The folder itself is not touched.)')) return;
+        await api('POST', '/api/accounts/remove', { tool: a.tool, dir: a.dir });
+        route();
+      }) }, 'Remove'))));
+    return h('div', { class: 'acctgroup' }, h('h3', {}, tool, h('span', { class: 'muted small mono' }, ' ' + env)), list);
+  }
+
+  function accountsCard(accts) {
+    const tool = h('select', { 'aria-label': 'Tool' }, h('option', { value: 'claude' }, 'claude'), h('option', { value: 'codex' }, 'codex'));
+    const dir = h('input', { type: 'text', class: 'grow mono', required: true, placeholder: '~/.claude-work or ~/.codex-work', 'aria-label': 'Config folder' });
+    const name = h('input', { type: 'text', placeholder: 'name (optional)', 'aria-label': 'Account name', maxlength: 40 });
+    // The folder's own name picks the tool; the person can still change it.
+    dir.addEventListener('input', () => {
+      const m = /(claude|codex)[^\\/]*[\\/]*$/i.exec(dir.value.trim());
+      if (m) tool.value = m[1].toLowerCase();
+    });
+    const form = h('form', { class: 'row acctadd', onsubmit: guard(async () => {
+      await api('POST', '/api/accounts', { tool: tool.value, dir: dir.value, name: name.value });
+      route();
+    }) }, tool, dir, name, h('button', { class: 'btn primary' }, 'Add folder'));
+    return h('div', { class: 'card' }, h('h2', {}, 'Accounts'),
+      h('p', { class: 'muted small' }, 'Config folders, each with its own login. Add as many as you use: their conversations are listed in every project, and you choose one when you start a conversation. Clear the box of a folder to leave it out.'),
+      accountGroup(accts, 'claude', 'CLAUDE_CONFIG_DIR'), accountGroup(accts, 'codex', 'CODEX_HOME'), form);
+  }
+
   async function settings() {
     tab('settings');
-    const s = await api('GET', '/api/settings');
+    const [s, accts] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/accounts')]);
     const digest = h('input', { type: 'text', class: 'mono', value: s.hub.digest, placeholder: '09:00,14:00', 'aria-label': 'Digest times' });
     const quiet = h('input', { type: 'text', class: 'mono', value: s.hub.quiet, placeholder: '19:00-09:00', 'aria-label': 'Quiet hours' });
     const mode = h('select', { 'aria-label': 'Default mode' },
@@ -418,7 +760,7 @@
     h('label', { class: 'field' }, h('span', { class: 'small muted' }, 'Quiet hours (HH:MM-HH:MM; empty = none)'), quiet),
     h('label', { class: 'field' }, h('span', { class: 'small muted' }, 'Mode for handoffs your agent drafted'), mode),
     h('button', { class: 'btn primary' }, 'Save'));
-    view.replaceChildren(h('h1', {}, 'Settings'), h('div', { class: 'card' },
+    view.replaceChildren(h('h1', {}, 'Settings'), accountsCard(accts), h('div', { class: 'card' },
       h('h2', {}, 'Hub'),
       h('p', { class: 'muted small' }, 'At once only when you block someone: a point needs you, a final call, a new handoff due within a day. The rest comes in the digest. Quiet hours hold even those.'),
       form));
@@ -427,12 +769,14 @@
   async function route() {
     if (es && !location.hash.startsWith('#/c/')) { es.close(); es = null; }
     if (inboxUI) { inboxUI.unmount(); inboxUI = null; }
+    clearInterval(refresh);
     if (!location.hash.startsWith('#/c/')) { pending = 0; setTitle(); }
     const parts = (location.hash.replace(/^#\/?/, '') || '').split('/');
     try {
       switch (parts[0]) {
         case 'p': await project(decodeURIComponent(parts[1] || '')); break;
         case 'c': await chat(decodeURIComponent(parts[1] || '')); break;
+        case 'h': await past(...[1, 2, 3, 4].map((i) => decodeURIComponent(parts[i] || ''))); break;
         case 'b': await boardView(decodeURIComponent(parts[1] || '')); break;
         case 'hub': await hub(decodeURIComponent(parts[1] || '')); break;
         case 'settings': await settings(); break;
