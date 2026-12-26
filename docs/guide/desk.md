@@ -85,7 +85,9 @@ state, and its chat is the tool's own log.
 queue. The next one is typed only when the tool's turn has ended, no permission prompt is open and the
 terminal has had no keystroke for 3 seconds; then the next waits for the next turn end. The page shows
 the queue under the chat, where you can move a message up or drop it. Nothing is ever typed into the
-middle of a turn or into a prompt.
+middle of a turn or into a prompt, and never onto text you started typing in the terminal: while
+the terminal's input line may hold a draft, the queue is *held* (the page, `cairn-desk send` and
+`cairn-desk queue` say "held: unsent text in the terminal") until you send it or clear it (Ctrl-U).
 
 **Permission prompts** (claude). The prompt shows in the terminal at once, and as a card on the page.
 The first answer wins: a key you press in the terminal takes the prompt there (the card goes away); a
