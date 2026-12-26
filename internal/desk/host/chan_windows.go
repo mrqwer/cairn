@@ -20,8 +20,10 @@ type pipeListener struct {
 	path   string
 	sa     *windows.SecurityAttributes
 	mu     sync.Mutex
-	next   windows.Handle // the instance the next Accept connects
+	next   windows.Handle // the instance the next Accept connects (0: none yet)
 	closed bool
+	// accepting: an Accept waits in ConnectNamedPipe on an instance.
+	accepting bool
 }
 
 // listen opens the host's channel: a named pipe whose DACL grants only
@@ -60,29 +62,49 @@ func (l *pipeListener) instance(first bool) (windows.Handle, error) {
 		windows.PIPE_UNLIMITED_INSTANCES, 64<<10, 64<<10, 0, l.sa)
 }
 
+// Accept connects the waiting instance to the next client. An instance
+// whose client left before it was connected (ERROR_NO_DATA) or that broke
+// is closed and a fresh one waits instead; l.next never names a closed
+// handle.
 func (l *pipeListener) Accept() (net.Conn, error) {
-	l.mu.Lock()
-	h := l.next
-	closed := l.closed
-	l.mu.Unlock()
-	if closed {
-		return nil, net.ErrClosed
+	for {
+		l.mu.Lock()
+		if l.closed {
+			l.mu.Unlock()
+			return nil, net.ErrClosed
+		}
+		if l.next == 0 { // the last instance could not be made: try again
+			h, err := l.instance(false)
+			if err != nil {
+				l.mu.Unlock()
+				return nil, err
+			}
+			l.next = h
+		}
+		h := l.next
+		l.accepting = true
+		l.mu.Unlock()
+
+		err := windows.ConnectNamedPipe(h, nil)
+
+		l.mu.Lock()
+		l.accepting = false
+		l.next = 0 // h is this call's now
+		if l.closed {
+			l.mu.Unlock()
+			_ = windows.CloseHandle(h)
+			return nil, net.ErrClosed
+		}
+		if next, nerr := l.instance(false); nerr == nil {
+			l.next = next
+		}
+		l.mu.Unlock()
+		if err != nil && !errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
+			_ = windows.CloseHandle(h)
+			continue
+		}
+		return &pipeConn{File: os.NewFile(uintptr(h), l.path)}, nil
 	}
-	err := windows.ConnectNamedPipe(h, nil)
-	if err != nil && !errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
-		_ = windows.CloseHandle(h)
-		return nil, err
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.closed {
-		_ = windows.CloseHandle(h)
-		return nil, net.ErrClosed
-	}
-	if l.next, err = l.instance(false); err != nil {
-		l.closed = true
-	}
-	return &pipeConn{File: os.NewFile(uintptr(h), l.path)}, nil
 }
 
 func (l *pipeListener) Close() error {
@@ -92,8 +114,14 @@ func (l *pipeListener) Close() error {
 		return nil
 	}
 	l.closed = true
+	if !l.accepting && l.next != 0 {
+		_ = windows.CloseHandle(l.next)
+		l.next = 0
+		l.mu.Unlock()
+		return nil
+	}
 	l.mu.Unlock()
-	// Wake a blocked ConnectNamedPipe; Accept then closes the instance.
+	// Wake the blocked ConnectNamedPipe; Accept then closes the instance.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if c, err := dial(ctx, l.path); err == nil {
