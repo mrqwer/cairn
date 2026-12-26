@@ -27,6 +27,19 @@
 // — as cairn's tmux PasteText does. The state turns working at once, so a
 // second message waits for the next turn end.
 //
+// A queued message is never typed onto a half-typed draft. The host
+// follows the terminal's input line: printable keys (and pasted text) add
+// to it, Backspace takes away, Enter, Ctrl-U, Ctrl-C and claude's
+// UserPromptSubmit empty it; any other key (arrows: history, Tab:
+// completion, Alt+key) makes it unsure. While the line may hold text the
+// queue is held and Status.Held says "unsent text in the terminal" (the
+// UI and `cairn-desk queue` show it): when unsure, hold.
+//
+// Terminal reports are not keystrokes: focus in/out, mouse, cursor
+// position, device attributes, OSC replies and the paste markers
+// themselves neither reset the quiet time, nor start a draft, nor answer
+// a prompt. win32-input-mode keys (Windows) are decoded as keys.
+//
 // # State and conversation
 //
 // From hooks the host adds for its child only (the person's settings are
@@ -40,9 +53,10 @@
 // session_id or codex's thread-id. Stop does not run when the person
 // interrupts claude, so a lone Esc or Ctrl-C from the terminal while
 // working or waiting makes the state idle too. If claude reports nothing
-// within Options.Grace after the host typed (or started it), the state
-// falls back to idle; codex, which has no turn-start hook, stays working
-// until its turn-complete notify.
+// within Options.Grace after the host typed (or started it, or a prompt
+// was answered) and has drawn nothing for 2 s (its spinner keeps it
+// working), the state falls back to idle; codex, which has no turn-start
+// hook, stays working until its turn-complete notify.
 //
 // # Approvals (claude)
 //
@@ -51,10 +65,13 @@
 // right away. The host lists the prompt (Approvals). The first answer
 // wins:
 //
-//   - In the terminal: the person's first keystroke after the prompt
-//     appeared hands the prompt to the terminal; it leaves Approvals and
-//     Answer returns ErrAnswered. A later hook (PostToolUse,
-//     UserPromptSubmit, Stop) also closes it.
+//   - In the terminal: the person's first key in the prompt (not a
+//     terminal report) hands it to the terminal; it leaves Approvals and
+//     Answer returns ErrAnswered. A digit or Enter answers it: working,
+//     with the grace fallback above (a "No" ends the turn without a
+//     hook); Esc or Ctrl-C says no and makes the state idle. PostToolUse
+//     closes only the prompt of the call that finished; UserPromptSubmit
+//     and Stop close all.
 //   - From the UI or CLI: Answer types what cairn's tmux approve types,
 //     "1" (the one-time "Yes", never "don't ask again") or Escape (no), as
 //     long as the prompt is still open and untouched; a second Answer

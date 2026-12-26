@@ -104,3 +104,36 @@ func TestListIgnoresStale(t *testing.T) {
 		t.Fatal(l, err)
 	}
 }
+
+func TestInputParser(t *testing.T) {
+	var p inputParser
+	kinds := func(b string) []keyKind {
+		var out []keyKind
+		for _, e := range p.parse([]byte(b)) {
+			out = append(out, e.kind)
+		}
+		return out
+	}
+	eq := func(got []keyKind, want ...keyKind) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("got %v want %v", got, want)
+		}
+		for i := range got {
+			if got[i] != want[i] {
+				t.Fatalf("got %v want %v", got, want)
+			}
+		}
+	}
+	eq(kinds("aé\r"), keyText, keyText, keyEnter)
+	eq(kinds("\x1b"), keyEsc)
+	eq(kinds("\x1b[A\x1bOP\x1bx\t"), keyOther, keyOther, keyOther, keyOther)
+	eq(kinds("\x1b[I\x1b[O\x1b[M !!\x1b[<0;1;2m\x1b[3;4R\x1b[?1;2c\x1b]10;rgb:1/2/3\x1b\\"),
+		keyReport, keyReport, keyReport, keyReport, keyReport, keyReport, keyReport)
+	eq(kinds("\x7f\x08\x15\x03"), keyBackspace, keyBackspace, keyClear, keyInterrupt)
+	eq(kinds("\x1b[200~a\r"), keyReport, keyText, keyText)
+	eq(kinds("b\x1b[201~\r"), keyText, keyEnter) // a paste spans reads; \r inside it is text
+	// win32 input mode: 'a' down, 'a' up, Enter down, Ctrl alone.
+	eq(kinds("\x1b[65;30;97;1;0;1_\x1b[65;30;97;0;0;1_\x1b[13;28;13;1;0;1_\x1b[17;29;0;1;8;1_"),
+		keyText, keyReport, keyEnter, keyReport)
+}

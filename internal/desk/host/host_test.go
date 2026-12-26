@@ -4,6 +4,7 @@ package host
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -164,12 +165,115 @@ func TestQueueInOrderAfterIdle(t *testing.T) {
 func TestQueueWaitsForQuietTerminal(t *testing.T) {
 	s := start(t, "claude", 50*time.Millisecond, time.Second)
 	s.waitFor("idle", func() bool { return s.state0().State == StateIdle })
-	s.key("draft ")
+	s.key("ab\x7f\x7f") // typed and erased: the line is empty again
 	at := time.Now()
 	s.send("queued", "cli")
-	s.waitOut(`got: "draft queued"`)
+	s.waitOut(`got: "queued"`)
 	if d := time.Since(at); d < 900*time.Millisecond {
 		t.Fatalf("typed %v after a keystroke, want ≥ 1s", d)
+	}
+}
+
+// A half-typed draft is never merged with a queued message: the queue is
+// held (and says so) until the line is sent or emptied.
+func TestQueueHeldWhileDraft(t *testing.T) {
+	s := start(t, "claude", 50*time.Millisecond, 100*time.Millisecond)
+	s.waitFor("idle", func() bool { return s.state0().State == StateIdle })
+	s.key("please do not ")
+	s.send("rm -rf build", "cli")
+	time.Sleep(600 * time.Millisecond)
+	if st := s.state0(); st.Held != heldDraft || st.QueueLen != 1 || strings.Contains(s.out.String(), "rm -rf") {
+		t.Fatalf("not held: %+v\n%s", st, s.out.String())
+	}
+	s.key("\r") // the person sends the draft
+	s.waitOut(`got: "please do not "`)
+	s.waitOut(`got: "rm -rf build"`)
+
+	s.waitFor("idle", func() bool { return s.state0().State == StateIdle })
+	s.key("x\x1b[A") // an arrow (history?): unsure, hold
+	s.send("second", "ui")
+	time.Sleep(400 * time.Millisecond)
+	if st := s.state0(); st.Held == "" || strings.Contains(s.out.String(), "second") {
+		t.Fatalf("not held after an arrow: %+v", st)
+	}
+	s.key("\x15") // ^U empties the line
+	s.waitOut(`got: "second"`)
+	if st := s.state0(); st.Held != "" {
+		t.Fatalf("still held: %+v", st)
+	}
+}
+
+// Terminal reports are not the person: they neither answer a prompt nor
+// start a draft nor reset the quiet timer.
+func TestTerminalReportsIgnored(t *testing.T) {
+	s := start(t, "claude", 50*time.Millisecond, 100*time.Millisecond)
+	ctx := context.Background()
+	s.send("perm ls", "ui")
+	var ap []Approval
+	s.waitFor("approval", func() bool { ap, _ = s.c.Approvals(ctx); return len(ap) == 1 })
+	s.key("\x1b[O\x1b[I\x1b[<0;10;5M\x1b[12;40R\x1b[?62;22c\x1b]11;rgb:0000/0000/0000\x07")
+	if l, _ := s.c.Approvals(ctx); len(l) != 1 {
+		t.Fatalf("reports hid the card: %+v", l)
+	}
+	if err := s.c.Answer(ctx, ap[0].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	s.waitOut("allowed")
+	s.waitFor("idle", func() bool { return s.state0().State == StateIdle })
+	if st := s.state0(); st.Held != "" {
+		t.Fatalf("reports made a draft: %+v", st)
+	}
+}
+
+// claude's prompt answered "No" in the terminal with "3" (or arrows and
+// Enter): no Stop hook runs, yet the queue goes on after the grace.
+func TestTerminalNoDoesNotBlockQueue(t *testing.T) {
+	s := start(t, "claude", 50*time.Millisecond, 50*time.Millisecond)
+	ctx := context.Background()
+	s.waitFor("idle", func() bool { return s.state0().State == StateIdle })
+	bash := map[string]any{"session_id": "sess-1", "tool_name": "Bash", "tool_input": map[string]any{"command": "rm x"}}
+	s.hookEv("PreToolUse", bash)
+	s.hookEv("PermissionRequest", bash)
+	ap, _ := s.c.Approvals(ctx)
+	if len(ap) != 1 {
+		t.Fatalf("approvals %+v", ap)
+	}
+	s.key("\x1b[B") // an arrow: the prompt is the terminal's now
+	if err := s.c.Answer(ctx, ap[0].ID, true); !errors.Is(err, ErrAnswered) {
+		t.Fatalf("answer after a terminal key: %v", err)
+	}
+	s.key("\r")
+	if st := s.state0(); st.State != StateWorking || st.Held != "" {
+		t.Fatalf("state after the terminal answered: %+v", st)
+	}
+	s.send("after", "ui")
+	s.waitOut(`got: "after"`) // after Grace (5 s) without a hook
+}
+
+// Parallel calls: an auto-allowed Read finishing leaves the Bash prompt.
+func TestPostToolUseClosesOnlyItsPrompt(t *testing.T) {
+	s := start(t, "claude", 50*time.Millisecond, 50*time.Millisecond)
+	ctx := context.Background()
+	s.waitFor("idle", func() bool { return s.state0().State == StateIdle })
+	bash := map[string]any{"session_id": "sess-1", "tool_name": "Bash", "tool_input": map[string]any{"command": "make"}}
+	s.hookEv("PreToolUse", map[string]any{"session_id": "sess-1", "tool_name": "Read", "tool_input": map[string]any{"file_path": "/a"}})
+	s.hookEv("PreToolUse", bash)
+	s.hookEv("PermissionRequest", bash)
+	s.hookEv("PostToolUse", map[string]any{"session_id": "sess-1", "tool_name": "Read", "tool_input": map[string]any{"file_path": "/a"}})
+	if l, _ := s.c.Approvals(ctx); len(l) != 1 || s.state0().State != StateWaits {
+		t.Fatalf("Bash prompt gone: %+v %+v", l, s.state0())
+	}
+	s.hookEv("PostToolUse", bash)
+	if l, _ := s.c.Approvals(ctx); len(l) != 0 || s.state0().State != StateWorking {
+		t.Fatalf("Bash prompt kept: %+v %+v", l, s.state0())
+	}
+}
+
+func (s *session) hookEv(ev string, in map[string]any) {
+	s.t.Helper()
+	b, _ := json.Marshal(in)
+	if _, err := s.c.call(context.Background(), request{Op: "hook", Event: ev, Payload: b}); err != nil {
+		s.t.Fatal(err)
 	}
 }
 

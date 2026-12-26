@@ -89,22 +89,34 @@ func (h *host) hook(event string, payload json.RawMessage) {
 		h.info.Conversation = conv
 		_ = writeInfo(h.dir, h.info)
 	}
-	working := func() { h.state, h.graceAt = StateWorking, time.Time{} }
+	working := func() {
+		h.state, h.graceAt = StateWorking, time.Time{}
+		if len(h.approvals) > 0 { // a prompt is still on screen
+			h.state = StateWaits
+		}
+	}
 	idle := func() { h.state, h.graceAt, h.approvals = StateIdle, time.Time{}, nil }
 	switch event {
 	case "SessionStart", "Stop":
 		idle()
 	case "UserPromptSubmit":
-		working()
 		h.approvals = nil
+		working()
+		h.draft, h.unsure = 0, false // the input line was sent
 	case "PreToolUse":
 		working()
 		h.lastTool.name, h.lastTool.input = in.ToolName, in.ToolInput
 	case "PostToolUse":
-		working()
-		if len(h.approvals) > 0 {
-			h.approvals = h.approvals[1:]
+		// Only the prompt of the call that finished (parallel calls, or
+		// one the UI answered already, leave the others open).
+		sum := hooks.ToolSummary(in.ToolName, in.ToolInput).Summary
+		for i, a := range h.approvals {
+			if a.Tool == hooks.CleanReason(in.ToolName) && (sum == "" || a.Summary == sum) {
+				h.approvals = append(h.approvals[:i], h.approvals[i+1:]...)
+				break
+			}
 		}
+		working()
 	case "PermissionRequest":
 		h.addApproval(in.ToolName, in.ToolInput)
 	case "Notification":

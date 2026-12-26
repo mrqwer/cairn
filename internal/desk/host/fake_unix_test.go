@@ -126,6 +126,18 @@ func fakeTool() {
 				pasting, b = false, b[6:]
 			case pasting:
 				line, b = append(line, b[0]), b[1:]
+			case len(b) > 1 && b[0] == 0x1b && (b[1] == '[' || b[1] == ']'): // a report or an arrow: not text
+				end := func(c byte) bool {
+					if b[1] == '[' {
+						return c >= 0x40 && c <= 0x7e
+					}
+					return c == 0x07
+				}
+				i := 2
+				for i < len(b) && !end(b[i]) {
+					i++
+				}
+				b = b[min(i+1, len(b)):]
 			case perm && (b[0] == '1' || b[0] == 0x1b):
 				perm = false
 				if b[0] == '1' {
@@ -142,6 +154,14 @@ func fakeTool() {
 			case b[0] == '\r':
 				submit(string(line))
 				line, b = nil, b[1:]
+			case b[0] == 0x15: // ^U empties the line
+				line, b = nil, b[1:]
+			case b[0] == 0x7f:
+				if len(line) > 0 {
+					line = line[:len(line)-1]
+				}
+				b = b[1:]
+
 			default:
 				line, b = append(line, b[0]), b[1:]
 			}

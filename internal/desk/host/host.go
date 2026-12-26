@@ -51,7 +51,7 @@ const (
 
 type approval struct {
 	Approval
-	touched bool // the person pressed a key since it appeared
+	touched bool // the person pressed a key in it (it is the terminal's now)
 }
 
 // host is one running session.
@@ -74,7 +74,21 @@ type host struct {
 		input map[string]any
 	}
 	paste bool // the tool turned bracketed paste on
+
+	parser inputParser // terminal input (the key goroutine only)
+	// The terminal's input line: draft printable characters typed since
+	// the last Enter (or ^U, ^C, a submitted prompt); unsure after keys
+	// that may have put text there (history, completion, cursor moves).
+	draft  int
+	unsure bool
 }
+
+// heldDraft is Status.Held while the terminal's input line may hold text.
+const heldDraft = "unsent text in the terminal"
+
+// outputQuiet: while the tool keeps drawing (claude's spinner), the
+// grace fallback to idle waits.
+const outputQuiet = 2 * time.Second
 
 func randHex(n int) string {
 	b := make([]byte, n)
@@ -208,19 +222,70 @@ func (h *host) poke() {
 
 // key passes terminal input on, noting it.
 func (h *host) key(b []byte) error {
+	evs := h.parser.parse(b)
 	h.mu.Lock()
-	h.lastKey = time.Now()
-	for _, a := range h.approvals {
-		a.touched = true
-	}
-	if len(b) == 1 && (b[0] == 0x1b || b[0] == 0x03) && h.state != StateIdle {
-		// Esc / Ctrl-C interrupts claude (or says no to its prompt), and
-		// its Stop hook does not run then.
-		h.state, h.graceAt, h.approvals = StateIdle, time.Time{}, nil
+	now := time.Now()
+	for _, e := range evs {
+		h.fold(e, now)
 	}
 	h.mu.Unlock()
 	h.poke()
 	return h.t.write(b)
+}
+
+// fold notes one terminal key (caller holds mu).
+func (h *host) fold(e keyEv, now time.Time) {
+	if e.kind == keyReport {
+		return
+	}
+	h.lastKey = now
+	if len(h.approvals) > 0 { // claude's prompt has the keys
+		a := h.approvals[0]
+		a.touched = true
+		switch {
+		case e.kind == keyEsc || e.kind == keyInterrupt:
+			// No / interrupt: the turn ends and Stop does not run.
+			h.state, h.graceAt, h.approvals = StateIdle, time.Time{}, nil
+		case e.kind == keyEnter || (e.kind == keyText && e.r >= '1' && e.r <= '9'):
+			// Answered: yes runs the tool (a hook follows), no ends the
+			// turn without one; the grace fallback covers that.
+			h.approvals = h.approvals[1:]
+			h.state, h.graceAt = StateWorking, now.Add(h.o.Grace)
+			if len(h.approvals) > 0 {
+				h.state, h.graceAt = StateWaits, time.Time{}
+			}
+		}
+		return
+	}
+	switch e.kind {
+	case keyText:
+		h.draft++
+	case keyBackspace:
+		if h.draft > 0 {
+			h.draft--
+		}
+	case keyEnter, keyClear:
+		h.draft, h.unsure = 0, false
+	case keyInterrupt:
+		h.draft, h.unsure = 0, false
+		if h.state != StateIdle { // interrupts the turn; Stop does not run
+			h.state, h.graceAt = StateIdle, time.Time{}
+		}
+	case keyEsc:
+		if h.state != StateIdle {
+			h.state, h.graceAt = StateIdle, time.Time{}
+		}
+	case keyOther:
+		h.unsure = true
+	}
+}
+
+// held is why queued messages wait although the tool is idle, or "".
+func (h *host) held() string {
+	if h.draft > 0 || h.unsure {
+		return heldDraft
+	}
+	return ""
 }
 
 // typer types queued messages when the tool is idle and the terminal quiet.
@@ -235,7 +300,7 @@ func (h *host) typer(done <-chan struct{}) {
 		}
 		wait := time.Hour
 		var next *Item
-		if len(h.queue) > 0 && h.state == StateIdle && h.openApprovals() == 0 {
+		if len(h.queue) > 0 && h.state == StateIdle && len(h.approvals) == 0 && h.held() == "" {
 			if q := h.lastKey.Add(h.o.Quiet); now.Before(q) {
 				wait = q.Sub(now)
 			} else {
@@ -317,11 +382,14 @@ var (
 func (o *outWatch) Write(p []byte) (int, error) {
 	buf := append(o.tail, p...)
 	on, off := bytes.LastIndex(buf, pasteOn), bytes.LastIndex(buf, pasteOff)
+	o.h.mu.Lock()
 	if on >= 0 || off >= 0 {
-		o.h.mu.Lock()
 		o.h.paste = on > off
-		o.h.mu.Unlock()
 	}
+	if g := time.Now().Add(outputQuiet); !o.h.graceAt.IsZero() && o.h.graceAt.Before(g) {
+		o.h.graceAt = g // still drawing: not idle yet
+	}
+	o.h.mu.Unlock()
 	keep := len(pasteOn) - 1
 	if len(buf) < keep {
 		keep = len(buf)
@@ -413,7 +481,7 @@ func (h *host) do(req request) response {
 		}
 	case "status":
 		h.mu.Lock()
-		r.Status = &Status{State: h.state, Conversation: h.info.Conversation, QueueLen: len(h.queue)}
+		r.Status = &Status{State: h.state, Conversation: h.info.Conversation, QueueLen: len(h.queue), Held: h.held()}
 		h.mu.Unlock()
 	case "approvals":
 		h.mu.Lock()
@@ -443,8 +511,6 @@ func (h *host) find(id string) int {
 	return -1
 }
 
-func (h *host) openApprovals() int { return len(h.approvals) }
-
 // answer answers the oldest open prompt by typing claude's keys for it.
 func (h *host) answer(id string, allow bool) response {
 	h.mu.Lock()
@@ -466,12 +532,16 @@ func (h *host) answer(id string, allow bool) response {
 		h.mu.Unlock()
 		return response{Error: ErrAnswered.Error(), Answered: true}
 	}
-	h.approvals = h.approvals[1:]
-	keys := "\x1b"
-	h.state, h.graceAt = StateIdle, time.Time{}
+	open := h.approvals
+	keys := "\x1b" // no: claude ends the turn (its other prompts go too)
+	h.state, h.graceAt, h.approvals = StateIdle, time.Time{}, nil
 	if allow {
 		keys = "1" // the one-time yes; no Enter: the digit chooses at once
+		h.approvals = open[1:]
 		h.state, h.graceAt = StateWorking, time.Now().Add(h.o.Grace)
+		if len(h.approvals) > 0 {
+			h.state, h.graceAt = StateWaits, time.Time{}
+		}
 	}
 	t := h.t
 	h.mu.Unlock()

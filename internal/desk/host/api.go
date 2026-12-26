@@ -53,6 +53,10 @@ type Status struct {
 	State        string `json:"state"`
 	Conversation string `json:"conversation,omitempty"`
 	QueueLen     int    `json:"queue_len"`
+	// Held says why queued messages wait although the tool is idle:
+	// "unsent text in the terminal" while its input line may hold a draft
+	// (they are never typed onto one); "" otherwise.
+	Held string `json:"held,omitempty"`
 }
 
 // Approval is a permission prompt of the tool that can still be answered
