@@ -29,11 +29,15 @@ func TestSafeJS(t *testing.T) {
 const assert = (c, m) => { if (!c) { console.error('FAIL', m); process.exit(1); } };
 const evil = 'rm -rf /tmp/x \u202e\u2066gnp.\u2069\u200b\ufeff\u0007\u009b\r# ok\tz\n';
 const c = clean(evil);
-assert(!/[\u202a-\u202e\u2066-\u2069\u200b-\u200f\ufeff\u0007\u009b\r]/.test(c), 'clean left: ' + JSON.stringify(c));
+assert(!/[\u202a-\u202e\u2066-\u2069\u200b\u200e\u200f\ufeff\u0007\u009b\r]/.test(c), 'clean left: ' + JSON.stringify(c));
 assert(c.includes('\t') && c.includes('\n'), 'clean dropped tab/newline');
 const s = shown(evil);
 for (const esc of ['\\u202e', '\\u2066', '\\u2069', '\\u200b', '\\ufeff', '\\u0007', '\\u009b', '\\u000d']) assert(s.includes(esc), 'shown lacks ' + esc + ': ' + s);
 assert(clean(s) === s, 'shown output still has hidden characters');
+const joined = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467} \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645';
+assert(clean(joined) === joined, 'clean broke ZWJ/ZWNJ: ' + JSON.stringify(clean(joined)));
+assert(shown(joined) === joined, 'shown spelled out ZWJ/ZWNJ');
+assert(clean('a\u200bb\u200ec\u200fd') === 'abcd', 'clean kept ZWSP/LRM/RLM');
 assert(command({ command: 'ls' }) === 'ls', 'string command');
 assert(command({ command: ['git', 'status'] }) === 'git status', 'array command');
 assert(command({ file_path: 'x' }) === null && command(null) === null, 'no command');
