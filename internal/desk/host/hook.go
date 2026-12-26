@@ -102,7 +102,7 @@ func (h *host) hook(event string, payload json.RawMessage) {
 	case "UserPromptSubmit":
 		h.approvals = nil
 		working()
-		h.draft, h.unsure = 0, false // the input line was sent
+		h.draft = 0 // the input line was sent
 	case "PreToolUse":
 		working()
 		h.lastTool.name, h.lastTool.input = in.ToolName, in.ToolInput

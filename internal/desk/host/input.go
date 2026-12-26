@@ -27,10 +27,16 @@ type keyEv struct {
 	r    rune // keyText
 }
 
-// inputParser splits terminal input into key events. Sequences are taken
-// to arrive whole in one read (terminals write them so); only a paste may
-// span reads.
-type inputParser struct{ pasting bool }
+// inputParser splits terminal input into key events. A sequence (or a
+// character) cut by a read boundary is kept until the next read
+// completes it; flush ends one that never did (a lone Esc is the key).
+type inputParser struct {
+	pasting bool
+	pend    []byte
+}
+
+// maxPend bounds a kept unfinished sequence.
+const maxPend = 256
 
 var pasteEnd = []byte("\x1b[201~")
 
@@ -41,11 +47,23 @@ func (p *inputParser) parse(b []byte) []keyEv {
 			out = append(out, keyEv{kind: keyText, r: r})
 		}
 	}
+	if len(p.pend) > 0 {
+		b = append(p.pend, b...)
+		p.pend = nil
+	}
 	for len(b) > 0 {
 		if p.pasting {
 			i := bytes.Index(b, pasteEnd)
 			if i < 0 {
-				text(b)
+				k := len(b) // keep a tail that may start the end marker
+				for j := max(0, len(b)-len(pasteEnd)+1); j < len(b); j++ {
+					if bytes.HasPrefix(pasteEnd, b[j:]) {
+						k = j
+						break
+					}
+				}
+				text(b[:k])
+				p.keep(b[k:])
 				return out
 			}
 			text(b[:i])
@@ -55,6 +73,10 @@ func (p *inputParser) parse(b []byte) []keyEv {
 		c := b[0]
 		switch {
 		case c == 0x1b:
+			if !complete(b) && len(b) < maxPend {
+				p.keep(b)
+				return out
+			}
 			ev, n, paste := escape(b)
 			out = append(out, ev)
 			p.pasting, b = paste, b[n:]
@@ -72,6 +94,10 @@ func (p *inputParser) parse(b []byte) []keyEv {
 		case c < 0x20:
 			out = append(out, keyEv{kind: keyOther})
 		default:
+			if !utf8.FullRune(b) && len(b) < utf8.UTFMax {
+				p.keep(b)
+				return out
+			}
 			r, n := utf8.DecodeRune(b)
 			if r == utf8.RuneError || !unicode.IsPrint(r) {
 				out = append(out, keyEv{kind: keyOther})
@@ -84,6 +110,63 @@ func (p *inputParser) parse(b []byte) []keyEv {
 		b = b[1:]
 	}
 	return out
+}
+
+func (p *inputParser) keep(b []byte) {
+	if len(b) > 0 {
+		p.pend = append([]byte(nil), b...)
+	}
+}
+
+// waiting reports whether an unfinished sequence is kept.
+func (p *inputParser) waiting() bool { return len(p.pend) > 0 }
+
+// flush ends the kept sequence: a lone Esc is the Esc key; anything else
+// unfinished is not a key the person pressed as such.
+func (p *inputParser) flush() []keyEv {
+	b := p.pend
+	p.pend = nil
+	switch {
+	case len(b) == 0:
+		return nil
+	case p.pasting:
+		return p.parseText(b)
+	case len(b) == 1 && b[0] == 0x1b:
+		return []keyEv{{kind: keyEsc}}
+	}
+	return []keyEv{{kind: keyReport}}
+}
+
+func (p *inputParser) parseText(b []byte) []keyEv {
+	var out []keyEv
+	for _, r := range string(b) {
+		out = append(out, keyEv{kind: keyText, r: r})
+	}
+	return out
+}
+
+// complete reports whether b (b[0] is Esc) holds a whole sequence.
+func complete(b []byte) bool {
+	if len(b) < 2 {
+		return false
+	}
+	switch b[1] {
+	case '[':
+		if len(b) >= 3 && b[2] == 'M' {
+			return len(b) >= 6
+		}
+		for _, c := range b[2:] {
+			if c >= 0x40 && c <= 0x7e {
+				return true
+			}
+		}
+		return false
+	case ']':
+		return bytes.IndexByte(b, 0x07) > 0 || bytes.Contains(b[2:], []byte("\x1b\\"))
+	case 'O':
+		return len(b) >= 3
+	}
+	return utf8.FullRune(b[1:])
 }
 
 // escape reads the sequence at b (b[0] is Esc): its event, its length,

@@ -126,7 +126,26 @@ func TestInputParser(t *testing.T) {
 		}
 	}
 	eq(kinds("aé\r"), keyText, keyText, keyEnter)
-	eq(kinds("\x1b"), keyEsc)
+	eq(kinds("\x1b")) // waits for the rest of a sequence
+	if !p.waiting() {
+		t.Fatal("lone Esc not kept")
+	}
+	eq(func() []keyKind {
+		var out []keyKind
+		for _, e := range p.flush() {
+			out = append(out, e.kind)
+		}
+		return out
+	}(), keyEsc)
+	// Sequences and characters cut by a read boundary are joined.
+	eq(kinds("\x1b[65;30;9"))
+	eq(kinds("7;1;0;1_"), keyText)
+	eq(kinds("\x1b["))
+	eq(kinds("Z"), keyOther)
+	eq(kinds("\xd0"))
+	eq(kinds("\xb6"), keyText)
+	eq(kinds("\x1b[200~ab\x1b[20"), keyReport, keyText, keyText)
+	eq(kinds("1~\r"), keyEnter)
 	eq(kinds("\x1b[A\x1bOP\x1bx\t"), keyOther, keyOther, keyOther, keyOther)
 	eq(kinds("\x1b[I\x1b[O\x1b[M !!\x1b[<0;1;2m\x1b[3;4R\x1b[?1;2c\x1b]10;rgb:1/2/3\x1b\\"),
 		keyReport, keyReport, keyReport, keyReport, keyReport, keyReport, keyReport)

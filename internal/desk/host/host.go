@@ -75,13 +75,25 @@ type host struct {
 	}
 	paste bool // the tool turned bracketed paste on
 
-	parser inputParser // terminal input (the key goroutine only)
-	// The terminal's input line: draft printable characters typed since
-	// the last Enter (or ^U, ^C, a submitted prompt); unsure after keys
-	// that may have put text there (history, completion, cursor moves).
-	draft  int
-	unsure bool
+	parser   inputParser // terminal input
+	escTimer *time.Timer // flushes a sequence cut by a read boundary
+	// The terminal's input line: draft printable characters typed (or
+	// pasted) since the last Enter (or ^U, ^C, Esc Esc, a submitted
+	// prompt). Other keys (arrows, Tab, Shift+Tab, ^O, modifiers) do not
+	// count.
+	draft   int
+	prev    keyEv     // the last key the person pressed
+	lastEsc time.Time // when that was a lone Esc
+	// release: the person said "type anyway": the next queued message
+	// is typed despite a draft (and without the quiet wait), once.
+	release bool
 }
+
+// escWait is how long a lone Esc (or a cut sequence) waits for the rest.
+const escWait = 50 * time.Millisecond
+
+// escEscClear: claude empties its input line on two Esc within this.
+const escEscClear = time.Second
 
 // heldDraft is Status.Held while the terminal's input line may hold text.
 const heldDraft = "unsent text in the terminal"
@@ -222,15 +234,31 @@ func (h *host) poke() {
 
 // key passes terminal input on, noting it.
 func (h *host) key(b []byte) error {
-	evs := h.parser.parse(b)
 	h.mu.Lock()
+	if h.escTimer != nil {
+		h.escTimer.Stop()
+	}
 	now := time.Now()
-	for _, e := range evs {
+	for _, e := range h.parser.parse(b) {
 		h.fold(e, now)
+	}
+	if h.parser.waiting() {
+		h.escTimer = time.AfterFunc(escWait, h.flushKeys)
 	}
 	h.mu.Unlock()
 	h.poke()
 	return h.t.write(b)
+}
+
+// flushKeys ends a sequence the next read did not complete.
+func (h *host) flushKeys() {
+	h.mu.Lock()
+	now := time.Now()
+	for _, e := range h.parser.flush() {
+		h.fold(e, now)
+	}
+	h.mu.Unlock()
+	h.poke()
 }
 
 // fold notes one terminal key (caller holds mu).
@@ -257,6 +285,8 @@ func (h *host) fold(e keyEv, now time.Time) {
 		}
 		return
 	}
+	prev := h.prev
+	h.prev = e
 	switch e.kind {
 	case keyText:
 		h.draft++
@@ -264,25 +294,33 @@ func (h *host) fold(e keyEv, now time.Time) {
 		if h.draft > 0 {
 			h.draft--
 		}
-	case keyEnter, keyClear:
-		h.draft, h.unsure = 0, false
+	case keyEnter:
+		if prev.kind == keyText && prev.r == '\\' {
+			h.draft++ // claude: backslash Enter is a newline, not a send
+		} else {
+			h.draft = 0
+		}
+	case keyClear:
+		h.draft = 0
 	case keyInterrupt:
-		h.draft, h.unsure = 0, false
+		h.draft = 0
 		if h.state != StateIdle { // interrupts the turn; Stop does not run
 			h.state, h.graceAt = StateIdle, time.Time{}
 		}
 	case keyEsc:
+		if prev.kind == keyEsc && now.Sub(h.lastEsc) <= escEscClear {
+			h.draft = 0 // claude: Esc Esc empties the input line
+		}
+		h.lastEsc = now
 		if h.state != StateIdle {
 			h.state, h.graceAt = StateIdle, time.Time{}
 		}
-	case keyOther:
-		h.unsure = true
 	}
 }
 
 // held is why queued messages wait although the tool is idle, or "".
 func (h *host) held() string {
-	if h.draft > 0 || h.unsure {
+	if h.draft > 0 {
 		return heldDraft
 	}
 	return ""
@@ -300,13 +338,14 @@ func (h *host) typer(done <-chan struct{}) {
 		}
 		wait := time.Hour
 		var next *Item
-		if len(h.queue) > 0 && h.state == StateIdle && len(h.approvals) == 0 && h.held() == "" {
-			if q := h.lastKey.Add(h.o.Quiet); now.Before(q) {
+		if len(h.queue) > 0 && h.state == StateIdle && len(h.approvals) == 0 && (h.held() == "" || h.release) {
+			if q := h.lastKey.Add(h.o.Quiet); now.Before(q) && !h.release {
 				wait = q.Sub(now)
 			} else {
 				it := h.queue[0]
 				h.queue = h.queue[1:]
 				next = &it
+				h.release, h.draft = false, 0 // its Enter sends the line
 				h.state = StateWorking
 				if h.o.Tool == "claude" {
 					h.graceAt = now.Add(h.o.Grace)
@@ -464,6 +503,17 @@ func (h *host) do(req request) response {
 		h.mu.Lock()
 		r.Items = append([]Item{}, h.queue...)
 		h.mu.Unlock()
+	case "release":
+		h.mu.Lock()
+		n := len(h.queue)
+		if n > 0 {
+			h.release = true
+		}
+		h.mu.Unlock()
+		if n == 0 {
+			return fail("host: nothing queued")
+		}
+		h.poke()
 	case "drop", "move":
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -528,7 +578,7 @@ func (h *host) answer(id string, allow bool) response {
 		h.mu.Unlock()
 		return response{Error: ErrAnswered.Error(), Answered: true}
 	}
-	if h.approvals[0].touched {
+	if h.approvals[0].touched || h.parser.waiting() { // a key (Esc?) from the terminal is on its way
 		h.mu.Unlock()
 		return response{Error: ErrAnswered.Error(), Answered: true}
 	}

@@ -203,6 +203,67 @@ func TestQueueHeldWhileDraft(t *testing.T) {
 	}
 }
 
+// Keys that do not edit the input line (Shift+Tab, ^O, Tab, arrows) do
+// not hold the queue; Esc Esc (claude empties the line) releases it.
+func TestNonEditingKeysDoNotHold(t *testing.T) {
+	s := start(t, "claude", 50*time.Millisecond, 50*time.Millisecond)
+	s.waitFor("idle", func() bool { return s.state0().State == StateIdle })
+	s.key("\x1b[Z")
+	s.key("\x0f")
+	s.key("\t\x1b[A\x1b[B")
+	if st := s.state0(); st.Held != "" {
+		t.Fatalf("held by non-editing keys: %+v", st)
+	}
+	s.send("from phone", "ui")
+	s.waitOut("from phone")
+
+	s.waitFor("idle", func() bool { return s.state0().State == StateIdle })
+	s.key("abc")
+	s.send("x2", "ui")
+	s.waitFor("held", func() bool { return s.state0().Held != "" })
+	s.key("\x1b")
+	time.Sleep(100 * time.Millisecond)
+	s.key("\x1b")
+	s.waitOut(`got: "x2"`)
+}
+
+// claude's backslash-Enter is a newline: the draft stays.
+func TestBackslashEnterKeepsDraft(t *testing.T) {
+	var p inputParser
+	h := &host{}
+	for _, e := range p.parse([]byte("please do not \\\r")) {
+		h.fold(e, time.Now())
+	}
+	if h.held() == "" {
+		t.Fatalf("draft after backslash-Enter not held (draft=%d)", h.draft)
+	}
+	for _, e := range p.parse([]byte("x\r")) {
+		h.fold(e, time.Now())
+	}
+	if h.held() != "" {
+		t.Fatal("Enter did not send the line")
+	}
+}
+
+// "Type anyway": the person releases a held queue from the UI or CLI.
+func TestReleaseTypesDespiteDraft(t *testing.T) {
+	s := start(t, "claude", 50*time.Millisecond, 50*time.Millisecond)
+	ctx := context.Background()
+	s.waitFor("idle", func() bool { return s.state0().State == StateIdle })
+	if err := s.c.Release(ctx); err == nil {
+		t.Fatal("release of an empty queue worked")
+	}
+	s.key("keep ")
+	s.send("one", "cli")
+	s.send("two", "cli")
+	s.waitFor("held", func() bool { return s.state0().Held != "" })
+	if err := s.c.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.waitOut(`got: "keep one"`) // the person chose to send the line with it
+	s.waitOut(`got: "two"`)      // the line is empty after that Enter
+}
+
 // Terminal reports are not the person: they neither answer a prompt nor
 // start a draft nor reset the quiet timer.
 func TestTerminalReportsIgnored(t *testing.T) {
@@ -344,9 +405,7 @@ func TestApprovalFromTerminalFirst(t *testing.T) {
 	if err := s.c.Answer(ctx, ap[0].ID, true); !errors.Is(err, ErrAnswered) {
 		t.Fatalf("answer after the terminal: %v", err)
 	}
-	if l, _ := s.c.Approvals(ctx); len(l) != 0 {
-		t.Fatalf("still listed: %+v", l)
-	}
+	s.waitFor("card gone", func() bool { l, _ := s.c.Approvals(ctx); return len(l) == 0 })
 	if strings.Contains(s.out.String(), "allowed") {
 		t.Fatal("allowed after deny")
 	}

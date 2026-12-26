@@ -28,17 +28,22 @@
 // second message waits for the next turn end.
 //
 // A queued message is never typed onto a half-typed draft. The host
-// follows the terminal's input line: printable keys (and pasted text) add
-// to it, Backspace takes away, Enter, Ctrl-U, Ctrl-C and claude's
-// UserPromptSubmit empty it; any other key (arrows: history, Tab:
-// completion, Alt+key) makes it unsure. While the line may hold text the
-// queue is held and Status.Held says "unsent text in the terminal" (the
-// UI and `cairn-desk queue` show it): when unsure, hold.
+// follows the terminal's input line: printable keys and pasted text add
+// to it, Backspace takes away; Enter (but not claude's backslash-Enter
+// newline), Ctrl-U, Ctrl-C, Esc Esc and claude's UserPromptSubmit empty
+// it. Keys that do not type (arrows, Tab, Shift+Tab, Ctrl-O, modifiers)
+// do not count. While the line holds text the queue is held and
+// Status.Held says "unsent text in the terminal" (the UI and `cairn-desk
+// queue` show it). The person can release it from elsewhere (Release:
+// the UI's "Type anyway", `cairn-desk queue SESSION --release`): the next
+// message is typed once the tool is idle, and the line goes with it.
 //
 // Terminal reports are not keystrokes: focus in/out, mouse, cursor
 // position, device attributes, OSC replies and the paste markers
 // themselves neither reset the quiet time, nor start a draft, nor answer
-// a prompt. win32-input-mode keys (Windows) are decoded as keys.
+// a prompt. win32-input-mode keys (Windows) are decoded as keys. A
+// sequence or character cut by a read boundary waits for the next read
+// (a lone Esc for 50 ms), so its tail is never read as typed text.
 //
 // # State and conversation
 //

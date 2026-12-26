@@ -110,7 +110,7 @@ func fakeTool() {
 	fmt.Print("\x1b[?2004hfake ready\r\n")
 	hook("SessionStart", map[string]any{"session_id": "sess-1"})
 	var line []byte
-	pasting := false
+	pasting, lastEsc := false, false
 	buf := make([]byte, 4096)
 	for {
 		n, err := os.Stdin.Read(buf)
@@ -151,6 +151,12 @@ func fakeTool() {
 					mu.Unlock()
 				}
 				b = b[1:]
+			case len(b) == 1 && b[0] == 0x1b: // a lone Esc; two empty the line
+				if lastEsc {
+					line = nil
+				}
+				lastEsc, b = !lastEsc, b[1:]
+				continue
 			case b[0] == '\r':
 				submit(string(line))
 				line, b = nil, b[1:]

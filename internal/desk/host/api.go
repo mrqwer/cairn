@@ -168,6 +168,15 @@ func (c *Client) Move(ctx context.Context, id string, pos int) error {
 	return err
 }
 
+// Release types the next queued message although the terminal's input
+// line may hold a draft (Status.Held), as soon as the tool is idle and no
+// prompt is open, without the quiet wait; once. The person asks for it
+// ("type anyway"); whatever is in the line is sent with it.
+func (c *Client) Release(ctx context.Context) error {
+	_, err := c.call(ctx, request{Op: "release"})
+	return err
+}
+
 // Status is the tool's state.
 func (c *Client) Status(ctx context.Context) (Status, error) {
 	r, err := c.call(ctx, request{Op: "status"})
