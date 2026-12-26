@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrqwer/cairn/v4/internal/webui"
+
 	"github.com/mrqwer/cairn/v4/internal/handoff"
 	"github.com/mrqwer/cairn/v4/internal/hub"
 	"github.com/mrqwer/cairn/v4/internal/hub/client"
@@ -94,8 +96,9 @@ func TestHubRoutesSecurity(t *testing.T) {
 		{"work without csrf", "POST", "/api/projects/x/work", "", without("X-Cairn-Csrf"), true, 403},
 		{"seen from the page", "POST", "/api/hub/seen", "", page, true, 200},
 		{"status from the page", "GET", "/api/hub/status", "", nil, true, 200},
-		{"inbox js from the page", "GET", "/static/hub/inbox.js", "", nil, true, 200},
-		{"inbox css from the page", "GET", "/static/hub/inbox.css", "", nil, true, 200},
+		{"inbox js from the page", "GET", webui.Path("hub/inbox.js"), "", nil, true, 200},
+		{"inbox css from the page", "GET", webui.Path("hub/inbox.css"), "", nil, true, 200},
+		{"inbox js without the cookie", "GET", webui.Path("hub/inbox.js"), "", nil, false, 401},
 	}
 	for _, c := range cases {
 		if got := do(c.method, c.path, c.host, c.hdr, c.cookie); got != c.want {
@@ -115,9 +118,9 @@ func TestHubRoutesSecurity(t *testing.T) {
 	if code != 409 || !strings.Contains(string(b), "cairn-desk hub join") {
 		t.Errorf("handoffs not joined = %d %s", code, b)
 	}
-	// The page loads the inbox assets.
+	// The page (the shared app) loads the inbox assets.
 	_, page2 := ts.call("GET", "/", nil)
-	for _, want := range []string{`src="/static/hub/inbox.js"`, `href="/static/hub/inbox.css"`, `href="#/settings"`} {
+	for _, want := range []string{`src="` + webui.Path("hub/inbox.js") + `"`, `href="` + webui.Path("hub/inbox.css") + `"`, `src="` + webui.Path("app.js") + `"`} {
 		if !strings.Contains(string(page2), want) {
 			t.Errorf("index.html lacks %s", want)
 		}

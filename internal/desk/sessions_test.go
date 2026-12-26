@@ -7,7 +7,7 @@ import (
 )
 
 func newLogSession() *session {
-	return &session{wake: make(chan struct{}), pending: map[string]bool{}}
+	return &session{wake: make(chan struct{}), pending: map[string]entry{}}
 }
 
 // TestLogDropsOldestWithMarker: past the entry or byte cap the oldest

@@ -59,7 +59,7 @@ when it works.
 - **No personal data** in code, tests or examples: no real paths, names, hosts or tokens. Something
   specific to one person or machine belongs in a profile, not in the product (principle 13).
 - **No new runtime dependency** and no external web asset (fonts, CDNs, analytics) without an issue
-  agreeing to it first. The web UI uses the palette in `internal/web/static/app.css`; a test checks it.
+  agreeing to it first. The web UI uses the palette in `internal/webui/static/app.css`; a test checks it.
 - **Commit messages** that say what changed and why, in the present tense, one line where it fits.
 - `go build`, `go vet`, both test runs and `golangci-lint run` pass.
 

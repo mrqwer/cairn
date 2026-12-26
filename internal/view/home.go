@@ -145,22 +145,6 @@ func ShortAge(d time.Duration) string {
 	return strconv.Itoa(int(d/(24*time.Hour))) + "d"
 }
 
-// ConvGlyph is the state mark of a conversation and its tone: ● waiting,
-// ◐ working, ◌ starting, · idle, ○ stopped.
-func ConvGlyph(state string) (string, Tone) {
-	switch state {
-	case conv.StateWaiting:
-		return "●", ToneWarn
-	case conv.StateWorking:
-		return "◐", ToneInfo
-	case conv.StateStarting:
-		return "◌", ToneInfo
-	case conv.StateIdle:
-		return "·", ToneOK
-	}
-	return "○", ToneIdle
-}
-
 // convRank orders conversations on a home row: waiting, working, those
 // marked important or open, then the rest.
 func convRank(c HomeConv) int {
