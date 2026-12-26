@@ -130,6 +130,7 @@ func (s *Server) uiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /ui/note", s.uiNote)
 	mux.HandleFunc("POST /ui/queue/drop", s.uiQueueDrop)
 	mux.HandleFunc("POST /ui/queue/move", s.uiQueueMove)
+	mux.HandleFunc("POST /ui/queue/release", s.uiQueueRelease)
 }
 
 // appPage is the app's page (no classic pages on the desk).

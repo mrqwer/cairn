@@ -29,6 +29,9 @@ type hostClient interface {
 	// Move puts item id at position pos (0: next).
 	Move(ctx context.Context, id string, pos int) error
 	Status(ctx context.Context) (HostStatus, error)
+	// Release types the next queued message although the terminal may
+	// hold a draft (the person's "type anyway"), once.
+	Release(ctx context.Context) error
 	Approvals(ctx context.Context) ([]HostApproval, error)
 	// Answer answers an open approval; the second answer (terminal or UI)
 	// gets an error.
@@ -117,6 +120,8 @@ func (h hostConn) Drop(ctx context.Context, id string) error { return h.c.Drop(c
 func (h hostConn) Move(ctx context.Context, id string, pos int) error {
 	return h.c.Move(ctx, id, pos+1)
 }
+
+func (h hostConn) Release(ctx context.Context) error { return h.c.Release(ctx) }
 
 func (h hostConn) Status(ctx context.Context) (HostStatus, error) {
 	st, err := h.c.Status(ctx)

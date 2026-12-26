@@ -96,4 +96,5 @@ func TestSendAndQueueToHostedSession(t *testing.T) {
 	if q := runOK(t, "queue", info.ID[:8], "--drop", id); strings.Contains(q, "third") {
 		t.Fatal(q)
 	}
+	runOK(t, "queue", info.ID[:8], "--release") // codex still works: it waits for the turn end
 }

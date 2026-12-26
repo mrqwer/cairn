@@ -272,7 +272,9 @@ function drawCards(d) {
   if (cap('queue') && (d.queue || []).length) {
     const move = (it, pos) => postForm('/ui/queue/move', { conv: c.id, item: it.id, pos }).then(refresh, (e) => note(e.message, 'crit'));
     const drop = (it) => postForm('/ui/queue/drop', { conv: c.id, item: it.id }).then(refresh, (e) => note(e.message, 'crit'));
-    out.push(h('div', { class: 'queue' }, h('div', { class: 'qh muted small' }, icon('clock', 'sm'), d.queue.length + (d.held ? ' queued, held: ' + d.held + ' (send or clear it there)' : ' queued: typed when the turn ends and the terminal is quiet')),
+    const release = () => postForm('/ui/queue/release', { conv: c.id }).then(refresh, (e) => note(e.message, 'crit'));
+    out.push(h('div', { class: 'queue' }, h('div', { class: 'qh muted small' }, icon('clock', 'sm'), d.queue.length + (d.held ? ' queued, held: ' + d.held + ' (send or clear it there)' : ' queued: typed when the turn ends and the terminal is quiet'),
+      d.held ? h('button', { class: 'btn sm', type: 'button', title: 'type the next message now; what is in the terminal is sent with it', onclick: release }, 'Type anyway') : null),
       h('ol', {}, d.queue.map((it, i) => h('li', {}, h('span', { class: 'qt' }, it.text), h('span', { class: 'muted small' }, it.from),
         i ? iconBtn('chevU', 'Move up', () => move(it, i - 1), '', 'sm') : null, iconBtn('x', 'Drop', () => drop(it), '', 'sm'))))));
   }

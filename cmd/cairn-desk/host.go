@@ -152,7 +152,7 @@ func runSend(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return 1
 	}
 	if st, err := c.Status(ctx); err == nil && st.Held != "" {
-		printf(stdout, "queued %s at %d, held: %s (send or clear it there)\n", it.ID, pos, st.Held)
+		printf(stdout, "queued %s at %d, held: %s (send or clear it there, or: cairn-desk queue %s --release)\n", it.ID, pos, st.Held, args[0])
 		return 0
 	}
 	printf(stdout, "queued %s at %d (typed when the turn ends and the terminal is quiet)\n", it.ID, pos)
@@ -161,10 +161,11 @@ func runSend(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 
 // runQueue is `cairn-desk queue SESSION [--drop ID | --move ID POS]`.
 func runQueue(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	usage := "usage: cairn-desk queue SESSION [--drop ID | --move ID POS]"
+	usage := "usage: cairn-desk queue SESSION [--drop ID | --move ID POS | --release]"
 	drop := len(args) == 3 && args[1] == "--drop"
 	move := len(args) == 4 && args[1] == "--move"
-	if len(args) != 1 && !drop && !move {
+	release := len(args) == 2 && args[1] == "--release"
+	if len(args) != 1 && !drop && !move && !release {
 		say(stderr, usage)
 		return 2
 	}
@@ -175,6 +176,8 @@ func runQueue(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	defer c.Close()
 	switch {
+	case release: // "type anyway": the next one now, despite a draft in the terminal
+		err = c.Release(ctx)
 	case drop:
 		err = c.Drop(ctx, args[2])
 	case move:
@@ -197,7 +200,7 @@ func runQueue(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if len(items) == 0 {
 		say(stdout, "queue is empty")
 	} else if st, err := c.Status(ctx); err == nil && st.Held != "" {
-		printf(stdout, "held: %s (send or clear it there)\n", st.Held)
+		printf(stdout, "held: %s (send or clear it there, or: cairn-desk queue %s --release)\n", st.Held, args[0])
 	}
 	for n, it := range items {
 		first, _, more := strings.Cut(it.Text, "\n")

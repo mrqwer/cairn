@@ -643,7 +643,7 @@ func (s *Server) uiSend(w http.ResponseWriter, r *http.Request) {
 		_, pos, serr := cl.Send(ctx, text, "ui")
 		note := fmt.Sprintf("queued at %d: typed when the turn ends and the terminal is quiet", pos)
 		if st, err := cl.Status(ctx); err == nil && st.Held != "" {
-			note = fmt.Sprintf("queued at %d, held: %s (send or clear it there)", pos, st.Held)
+			note = fmt.Sprintf("queued at %d, held: %s (send or clear it there, or Type anyway)", pos, st.Held)
 		}
 		s.ui.changed()
 		writeJSON(w, http.StatusOK, s.ui.done(s.now(), cmd, serr, note))
@@ -801,6 +801,18 @@ func (s *Server) uiQueueMove(w http.ResponseWriter, r *http.Request) {
 	}
 	s.ui.changed()
 	writeJSON(w, http.StatusOK, s.ui.done(s.now(), "move a queued message", err))
+}
+
+// uiQueueRelease answers POST /ui/queue/release (conv): "type anyway",
+// the next queued message although the terminal holds a draft.
+func (s *Server) uiQueueRelease(w http.ResponseWriter, r *http.Request) {
+	f := formOf(r)
+	cl, err := s.hostOf(r, f)
+	if err == nil {
+		err = cl.Release(r.Context())
+	}
+	s.ui.changed()
+	writeJSON(w, http.StatusOK, s.ui.done(s.now(), "type the next queued message anyway", err))
 }
 
 // uiChanges answers GET /ui/changes?project=: the project folder's git

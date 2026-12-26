@@ -549,6 +549,15 @@ func (f *fakeHost) Status(context.Context) (HostStatus, error) {
 	defer f.mu.Unlock()
 	return HostStatus{State: f.state, Conversation: "h-conv", QueueLen: len(f.queue), Held: f.held}, nil
 }
+func (f *fakeHost) Release(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.queue) == 0 {
+		return errors.New("host: nothing queued")
+	}
+	f.held, f.queue = "", f.queue[1:]
+	return nil
+}
 func (f *fakeHost) Approvals(context.Context) ([]HostApproval, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -612,9 +621,12 @@ func TestUIHostedSessionQueueAndApproval(t *testing.T) {
 	if h := ts.chat("t-h1").Held; h != "unsent text in the terminal" {
 		t.Fatalf("chat held = %q", h)
 	}
-	fh.mu.Lock()
-	fh.held, fh.queue = "", fh.queue[:2]
-	fh.mu.Unlock()
+	if j := ts.job("/ui/queue/release", map[string]string{"conv": "t-h1"}); j.Code != 0 {
+		t.Fatalf("release = %+v", j)
+	}
+	if d := ts.chat("t-h1"); d.Held != "" || len(d.Queue) != 2 {
+		t.Fatalf("after release: held %q queue %+v", d.Held, d.Queue)
+	}
 	// A permission request: a card; the first answer wins.
 	fh.mu.Lock()
 	fh.state, fh.approvals = "waits", []HostApproval{{ID: "a1", Tool: "Bash", Input: json.RawMessage(`{"command":"rm -rf \u202e/tmp/x"}`)}}

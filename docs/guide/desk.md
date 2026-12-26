@@ -74,7 +74,7 @@ cairn-desk run --account work claude  # on a cairn account (cairn account add â€
 cairn-desk sessions                   # the running ones
 cairn-desk send . "run the tests"     # SESSION: an id prefix, the folder name, or . (this folder)
 echo "long prompt" | cairn-desk send shop-api -
-cairn-desk queue shop-api             # what waits; --drop ID, --move ID POS (1: next)
+cairn-desk queue shop-api             # what waits; --drop ID, --move ID POS (1: next), --release
 ```
 
 The terminal is the tool's own screen: you type in it as always, and your keys go straight through.
@@ -87,7 +87,10 @@ terminal has had no keystroke for 3 seconds; then the next waits for the next tu
 the queue under the chat, where you can move a message up or drop it. Nothing is ever typed into the
 middle of a turn or into a prompt, and never onto text you started typing in the terminal: while
 the terminal's input line may hold a draft, the queue is *held* (the page, `cairn-desk send` and
-`cairn-desk queue` say "held: unsent text in the terminal") until you send it or clear it (Ctrl-U).
+`cairn-desk queue` say "held: unsent text in the terminal") until you send it or clear it (Ctrl-U,
+or Esc Esc). Keys that do not type (arrows, Tab, Shift+Tab, Ctrl-O) do not hold it. Away from the
+terminal, **Type anyway** on the page (or `cairn-desk queue SESSION --release`) types the next message
+now; whatever is in the terminal's line is sent with it.
 
 **Permission prompts** (claude). The prompt shows in the terminal at once, and as a card on the page.
 The first answer wins: a key you press in the terminal takes the prompt there (the card goes away); a

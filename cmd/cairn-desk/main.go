@@ -8,7 +8,7 @@
 //	cairn-desk run [--account NAME] claude|codex [args…]
 //	                                       the tool in this terminal, shared with the UI and send
 //	cairn-desk send SESSION TEXT…          queue a message for a running session
-//	cairn-desk queue SESSION [--drop ID | --move ID POS]
+//	cairn-desk queue SESSION [--drop ID | --move ID POS | --release]
 //	cairn-desk sessions                    the running sessions
 //	cairn-desk hook …                      (internal: the tool's hooks report here)
 //	cairn-desk --version
