@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrqwer/cairn/v4/internal/desk/host"
 	"github.com/mrqwer/cairn/v4/internal/webui"
 	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
@@ -504,6 +505,7 @@ type fakeHost struct {
 	approvals []HostApproval
 	answered  map[string]bool
 	n         int
+	held      string
 }
 
 func (f *fakeHost) List() ([]HostInfo, error)         { return []HostInfo{f.info}, nil }
@@ -545,7 +547,7 @@ func (f *fakeHost) Move(_ context.Context, id string, pos int) error {
 func (f *fakeHost) Status(context.Context) (HostStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return HostStatus{State: f.state, Conversation: "h-conv"}, nil
+	return HostStatus{State: f.state, Conversation: "h-conv", QueueLen: len(f.queue), Held: f.held}, nil
 }
 func (f *fakeHost) Approvals(context.Context) ([]HostApproval, error) {
 	f.mu.Lock()
@@ -555,8 +557,11 @@ func (f *fakeHost) Approvals(context.Context) ([]HostApproval, error) {
 func (f *fakeHost) Answer(_ context.Context, id string, _ bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if id == "early" {
+		return errors.New("host: answer the earlier permission prompt first")
+	}
 	if f.answered[id] || !slices.ContainsFunc(f.approvals, func(a HostApproval) bool { return a.ID == id }) {
-		return errors.New("already answered")
+		return host.ErrAnswered
 	}
 	f.answered[id] = true
 	f.approvals = nil
@@ -596,6 +601,20 @@ func TestUIHostedSessionQueueAndApproval(t *testing.T) {
 	if j := ts.job("/ui/queue/move", map[string]string{"conv": "t-h1", "item": q[0].ID, "pos": "-1"}); j.Code == 0 {
 		t.Error("negative position taken")
 	}
+	// A draft in the terminal holds the queue: the note and the chat say so.
+	fh.mu.Lock()
+	fh.held = "unsent text in the terminal"
+	fh.mu.Unlock()
+	j := ts.job("/ui/send", map[string]string{"conv": "t-h1", "text": "fourth"})
+	if l := strings.Join(j.Lines, " "); j.Code != 0 || !strings.Contains(l, "queued at 3, held: unsent text in the terminal") {
+		t.Fatalf("held send = %+v", j)
+	}
+	if h := ts.chat("t-h1").Held; h != "unsent text in the terminal" {
+		t.Fatalf("chat held = %q", h)
+	}
+	fh.mu.Lock()
+	fh.held, fh.queue = "", fh.queue[:2]
+	fh.mu.Unlock()
 	// A permission request: a card; the first answer wins.
 	fh.mu.Lock()
 	fh.state, fh.approvals = "waits", []HostApproval{{ID: "a1", Tool: "Bash", Input: json.RawMessage(`{"command":"rm -rf \u202e/tmp/x"}`)}}
@@ -613,6 +632,9 @@ func TestUIHostedSessionQueueAndApproval(t *testing.T) {
 	}
 	if j := ts.job("/ui/answer", map[string]string{"conv": "t-h1", "verb": "approve", "prompt": "a1"}); j.Code == 0 || !strings.Contains(strings.Join(j.Lines, " "), "already answered") {
 		t.Errorf("second answer = %+v", j)
+	}
+	if j := ts.job("/ui/answer", map[string]string{"conv": "t-h1", "verb": "approve", "prompt": "early"}); j.Code == 0 || strings.Contains(strings.Join(j.Lines, " "), "already answered") || !strings.Contains(strings.Join(j.Lines, " "), "earlier permission prompt") {
+		t.Errorf("other answer error = %+v", j)
 	}
 	// Not the desk's: no stop from here.
 	if code, _ := ts.post("/ui/action/agents.stop", map[string]string{"conv": "t-h1"}); code != 400 {

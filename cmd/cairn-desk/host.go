@@ -151,6 +151,10 @@ func runSend(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		say(stderr, "cairn-desk send:", err)
 		return 1
 	}
+	if st, err := c.Status(ctx); err == nil && st.Held != "" {
+		printf(stdout, "queued %s at %d, held: %s (send or clear it there)\n", it.ID, pos, st.Held)
+		return 0
+	}
 	printf(stdout, "queued %s at %d (typed when the turn ends and the terminal is quiet)\n", it.ID, pos)
 	return 0
 }
@@ -192,6 +196,8 @@ func runQueue(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	if len(items) == 0 {
 		say(stdout, "queue is empty")
+	} else if st, err := c.Status(ctx); err == nil && st.Held != "" {
+		printf(stdout, "held: %s (send or clear it there)\n", st.Held)
 	}
 	for n, it := range items {
 		first, _, more := strings.Cut(it.Text, "\n")

@@ -17,6 +17,7 @@ import (
 
 	"github.com/mrqwer/cairn/v4/internal/agents/index"
 	"github.com/mrqwer/cairn/v4/internal/board"
+	"github.com/mrqwer/cairn/v4/internal/desk/host"
 	"github.com/mrqwer/cairn/v4/internal/ui"
 	"github.com/mrqwer/cairn/v4/internal/viewdoc"
 )
@@ -294,6 +295,9 @@ func (s *Server) hostedRow(ctx context.Context, h *HostInfo, p Project) convRow 
 	if validNative(st.Conversation) {
 		r.native = st.Conversation
 	}
+	if st.Held != "" && st.QueueLen > 0 {
+		r.c.Need = fmt.Sprintf("%d queued, held: %s", st.QueueLen, ui.SafeLine(st.Held))
+	}
 	switch st.State {
 	case "working":
 		r.c.State = "working"
@@ -464,6 +468,8 @@ type uiChatJSON struct {
 	viewdoc.ChatJSON
 	Approvals []uiApproval `json:"approvals"`
 	Queue     []uiQueued   `json:"queue"`
+	// Held says why the queue waits although the tool is idle.
+	Held string `json:"held,omitempty"`
 	// Draft is a prefilled first message (Start review, Start work).
 	Draft string `json:"draft,omitempty"`
 }
@@ -539,6 +545,9 @@ func (s *Server) uiChat(w http.ResponseWriter, r *http.Request) {
 				for _, a := range as {
 					out.Approvals = append(out.Approvals, approvalOf(a.ID, a.Tool, a.Input))
 				}
+			}
+			if st, err := cl.Status(ctx); err == nil {
+				out.Held = ui.SafeLine(st.Held)
 			}
 			if qs, err := cl.Queue(ctx); err == nil {
 				for _, it := range qs {
@@ -632,9 +641,9 @@ func (s *Server) uiSend(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, pos, serr := cl.Send(ctx, text, "ui")
-		note := "typed into the terminal"
-		if pos > 0 {
-			note = fmt.Sprintf("queued (#%d): typed when the turn ends and the terminal is quiet", pos)
+		note := fmt.Sprintf("queued at %d: typed when the turn ends and the terminal is quiet", pos)
+		if st, err := cl.Status(ctx); err == nil && st.Held != "" {
+			note = fmt.Sprintf("queued at %d, held: %s (send or clear it there)", pos, st.Held)
 		}
 		s.ui.changed()
 		writeJSON(w, http.StatusOK, s.ui.done(s.now(), cmd, serr, note))
@@ -725,8 +734,8 @@ func (s *Server) uiAnswer(w http.ResponseWriter, r *http.Request) {
 		if cl, err = s.host().Dial(*row.host); err == nil {
 			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 			defer cancel()
-			if err = cl.Answer(ctx, id, allow); err != nil {
-				err = fmt.Errorf("already answered (%w)", err)
+			if err = cl.Answer(ctx, id, allow); errors.Is(err, host.ErrAnswered) {
+				err = errors.New("already answered (in the terminal or by an earlier answer)")
 			}
 		}
 	default:

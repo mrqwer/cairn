@@ -22,7 +22,7 @@ type hostSource interface {
 // hostClient is one hosted session's channel.
 type hostClient interface {
 	// Send queues text from "ui" or "cli"; it returns the item and its
-	// place in the queue (0: typed at once).
+	// place in the queue (1: next).
 	Send(ctx context.Context, text, from string) (HostItem, int, error)
 	Queue(ctx context.Context) ([]HostItem, error)
 	Drop(ctx context.Context, id string) error
@@ -58,6 +58,10 @@ type HostItem struct {
 type HostStatus struct {
 	State        string
 	Conversation string
+	QueueLen     int
+	// Held: why the queue waits although the tool is idle ("unsent text
+	// in the terminal"), or "".
+	Held string
 }
 
 // HostApproval is one open permission request.
@@ -116,7 +120,7 @@ func (h hostConn) Move(ctx context.Context, id string, pos int) error {
 
 func (h hostConn) Status(ctx context.Context) (HostStatus, error) {
 	st, err := h.c.Status(ctx)
-	return HostStatus{State: st.State, Conversation: st.Conversation}, err
+	return HostStatus{State: st.State, Conversation: st.Conversation, QueueLen: st.QueueLen, Held: st.Held}, err
 }
 
 // Approvals: the host summarises the call (command, path or URL); the
