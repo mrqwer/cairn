@@ -14,21 +14,50 @@ use `cairn`.
 You need claude and/or codex installed and logged in. cairn-desk runs the `claude` and `codex` it
 finds on your `PATH`.
 
-Download the archive for your system from the
-[releases page](https://github.com/mrqwer/cairn/releases): `cairn-desk_windows_amd64.zip`
-(or `_arm64`), `cairn-desk_darwin_arm64.tar.gz` (or `_amd64`), `cairn-desk_linux_amd64.tar.gz` (or
-`_arm64`). Each holds the binary, this guide and the [hub guide](hub.md). Check it against the
-release's `checksums.txt` (`sha256sum -c checksums.txt --ignore-missing`; on Windows
-`certutil -hashfile cairn-desk_windows_amd64.zip SHA256`). Homebrew, the AUR package and
-`install.sh` install `cairn` only. Or build it with Go:
+macOS and Linux (amd64, arm64):
+
+```
+brew install mrqwer/tap/cairn-desk
+curl -fsSL https://raw.githubusercontent.com/mrqwer/cairn/main/install.sh | sh -s -- --desk
+```
+
+`install.sh --desk` (or `CAIRN_TOOL=cairn-desk`) works as for cairn ([install.md](install.md)): it
+checks the archive against the release's `checksums.txt` (and its cosign signature when cosign is
+installed) and puts `cairn-desk` in `~/.local/bin`, without sudo.
+
+Windows (amd64, arm64), in PowerShell; no admin:
+
+```
+irm https://raw.githubusercontent.com/mrqwer/cairn/main/install.ps1 | iex
+```
+
+It downloads `cairn-desk_windows_<arch>.zip` and `checksums.txt`, refuses a zip whose SHA256 does not
+match, unpacks `cairn-desk.exe` into `%LOCALAPPDATA%\Programs\cairn-desk` and adds that folder to
+your user `PATH` (open a new terminal). `CAIRN_VERSION` (such as `v4.1.0`) and `CAIRN_INSTALL_DIR`
+change the release and the folder. The same by hand:
+
+```
+$base = "https://github.com/mrqwer/cairn/releases/latest/download"
+Invoke-WebRequest "$base/cairn-desk_windows_amd64.zip" -OutFile cairn-desk_windows_amd64.zip
+Invoke-WebRequest "$base/checksums.txt" -OutFile checksums.txt
+(Get-FileHash cairn-desk_windows_amd64.zip).Hash.ToLower()          # must equal the zip's line:
+Select-String cairn-desk_windows_amd64.zip checksums.txt
+Expand-Archive cairn-desk_windows_amd64.zip "$env:LOCALAPPDATA\Programs\cairn-desk"
+```
+
+then add that folder to your `PATH` (Settings, *Edit environment variables for your account*).
+
+Each archive holds the binary, this guide and the [hub guide](hub.md); all are on the
+[releases page](https://github.com/mrqwer/cairn/releases). Or build it with Go:
 
 ```
 go install github.com/mrqwer/cairn/v4/cmd/cairn-desk@latest
 ```
 
-It is one static binary. Put it anywhere on your `PATH`. The release binaries are not signed by
-Apple or Microsoft: on macOS clear the download quarantine once (`xattr -d com.apple.quarantine
-cairn-desk`); on Windows SmartScreen may ask you to confirm the first run.
+It is one static binary. The release binaries are not signed by Apple or Microsoft: a binary
+downloaded by a browser on macOS needs its quarantine cleared once (`xattr -d com.apple.quarantine
+cairn-desk`; Homebrew and `install.sh` need nothing); on Windows SmartScreen may ask you to confirm
+the first run.
 
 ## First run
 
@@ -40,7 +69,9 @@ cairn-desk --version
 ```
 
 The terminal prints an address with a token. That address is your password: keep it private. Press
-Ctrl-C to stop; running conversations stop too.
+Ctrl-C to stop; conversations started from the page stop too (terminal sessions, below, go on).
+`cairn-desk --help` and `cairn-desk run --help` (also `send`, `queue`, `hub`, `handoff`) list the
+rest.
 
 ## Projects
 
@@ -77,7 +108,9 @@ echo "long prompt" | cairn-desk send shop-api -
 cairn-desk queue shop-api             # what waits; --drop ID, --move ID POS (1: next), --release
 ```
 
-The terminal is the tool's own screen: you type in it as always, and your keys go straight through.
+It works in any terminal: Windows Terminal, the Windows console (Windows 10 1809 or later), macOS
+Terminal, iTerm2, and the usual Linux ones. The terminal is the tool's own screen: you type in it as
+always, and your keys go straight through.
 The page shows the session in the conversation list (in the project whose folder it runs in), with its
 state, and its chat is the tool's own log.
 
@@ -87,8 +120,9 @@ terminal has had no keystroke for 3 seconds; then the next waits for the next tu
 the queue under the chat, where you can move a message up or drop it. Nothing is ever typed into the
 middle of a turn or into a prompt, and never onto text you started typing in the terminal: while
 the terminal's input line may hold a draft, the queue is *held* (the page, `cairn-desk send` and
-`cairn-desk queue` say "held: unsent text in the terminal") until you send it or clear it (Ctrl-U,
-or Esc Esc). Keys that do not type (arrows, Tab, Shift+Tab, Ctrl-O) do not hold it. Away from the
+`cairn-desk queue` say "held: unsent text in the terminal (5 characters typed at 14:02:31)") until
+you send it or clear it (Ctrl-U, or Esc Esc). Keys that do not type (arrows, Tab, Shift+Tab, Ctrl-O)
+and the terminal's own replies (colours, version, cursor position) do not hold it. Away from the
 terminal, **Type anyway** on the page (or `cairn-desk queue SESSION --release`) types the next message
 now; whatever is in the terminal's line is sent with it.
 
@@ -160,12 +194,28 @@ at the digest times, nothing during quiet hours.
 | Quiet hours | `19:00-09:00` | `HH:MM-HH:MM`, may cross midnight; empty = none |
 | Mode for agent drafts | `facts-auto` | the mode a drafted handoff gets when you send it, unless the draft names one |
 
+## Troubleshooting
+
+**The queue says "held" but you typed nothing.** Some key or terminal reply was taken for typing.
+Clear the line in the terminal (Ctrl-U) or use **Type anyway**. To see what it was, start the session
+with the input log on and send the log with a bug report:
+
+```
+CAIRN_DESK_DEBUG_INPUT=1 cairn-desk run claude          # Linux, macOS
+$env:CAIRN_DESK_DEBUG_INPUT=1; cairn-desk run claude    # Windows PowerShell
+```
+
+It writes `hosts/<id>-input.log` in the state directory (below; mode 0600, kept after the session):
+one line each time the terminal's input line turns from empty to text or back, with the reason and
+the bytes that did it. Typed text is logged as its length only (`<text:5>`); `=2` logs the text
+itself, so do not share that one. `<id>` starts with the id `cairn-desk sessions` shows.
+
 ## Limits
 
 - claude and codex only. agy has no structured protocol.
-- Accounts are cairn's (`cairn account add` / `login` on Linux and macOS, or the tool's own folder):
-  the page lists them and starts conversations on them; it does not add or log in accounts, and it
-  shows no plan usage.
+- Accounts: the tool's own login (`claude` / `codex` as you set them up), plus, on Linux and macOS,
+  any accounts added with `cairn account add`. The page lists them and starts conversations on them;
+  it does not add or log in accounts, and it shows no plan usage.
 - No phone access: the page listens on 127.0.0.1 only.
 - Conversations started from the page live in memory. After a restart, resume them from the list.
   Terminal sessions are not affected by a desk restart.
@@ -182,7 +232,8 @@ at the digest times, nothing during quiet hours.
 | Windows | `%LOCALAPPDATA%\cairn-desk` |
 
 It holds the project list (`state.json`), the board, `settings.json`, the running terminal sessions
-(`hosts/`: one file each, 0600, removed when the session ends) and, after a join, the hub tokens and
+(`hosts/`: one file each, 0600, removed when the session ends; and the input logs of the
+troubleshooting section, kept) and, after a join, the hub tokens and
 your agents' drafts (`hub/`).
 The conversations stay where claude and codex keep them.
 

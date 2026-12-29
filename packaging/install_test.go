@@ -6,10 +6,14 @@ package packaging
 
 import (
 	"archive/tar"
+	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,53 +23,71 @@ import (
 	"testing"
 )
 
-const fakeCairn = "#!/bin/sh\necho 'cairn 9.9.9'\n"
+const (
+	fakeCairn = "#!/bin/sh\necho 'cairn 9.9.9'\n"
+	fakeDesk  = "#!/bin/sh\necho 'cairn-desk 9.9.9'\n"
+)
 
-// release writes a release directory: the archive of each platform
-// (a stand-in binary) and checksums.txt.
+// release writes a release directory as goreleaser lays it out: cairn's
+// and cairn-desk's archive of each platform (stand-in binaries; a zip for
+// cairn-desk on windows) and one checksums.txt listing them all, cairn's
+// linux_amd64 first.
 func release(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	var sums strings.Builder
-	for _, p := range []string{"linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"} {
-		name := "cairn_" + p + ".tar.gz"
-		f, err := os.Create(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		gz := gzip.NewWriter(f)
-		tw := tar.NewWriter(gz)
-		for _, e := range []struct{ name, body string }{{"README.md", "# cairn\n"}, {"cairn", fakeCairn}} {
-			if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: 0o755, Size: int64(len(e.body)), Typeflag: tar.TypeReg}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := tw.Write([]byte(e.body)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := tw.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if err := gz.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.Close(); err != nil {
-			t.Fatal(err)
-		}
-		b, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		h := sha256.Sum256(b)
+	add := func(name string, body []byte) {
+		write(t, filepath.Join(dir, name), string(body), 0o644)
+		h := sha256.Sum256(body)
 		fmt.Fprintf(&sums, "%s  %s\n", hex.EncodeToString(h[:]), name)
 	}
-	// cairn-desk's archives share checksums.txt; the cairn scripts must pick their own lines.
-	for _, n := range []string{"cairn-desk_linux_amd64.tar.gz", "cairn-desk_darwin_arm64.tar.gz", "cairn-desk_windows_amd64.zip"} {
-		h := sha256.Sum256([]byte(n))
-		fmt.Fprintf(&sums, "%s  %s\n", hex.EncodeToString(h[:]), n)
+	unix := []string{"linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"}
+	for _, p := range unix {
+		add("cairn_"+p+".tar.gz", tgz(t, "cairn", fakeCairn))
+	}
+	for _, p := range unix {
+		add("cairn-desk_"+p+".tar.gz", tgz(t, "cairn-desk", fakeDesk))
+	}
+	for _, a := range []string{"amd64", "arm64"} {
+		var b bytes.Buffer
+		zw := zip.NewWriter(&b)
+		for _, e := range []struct{ name, body string }{{"README.md", "# cairn\n"}, {"cairn-desk.exe", "MZ"}} {
+			w, err := zw.Create(e.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = w.Write([]byte(e.body))
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		add("cairn-desk_windows_"+a+".zip", b.Bytes())
 	}
 	write(t, filepath.Join(dir, "checksums.txt"), sums.String(), 0o644)
 	return dir
+}
+
+// tgz is a tar.gz holding a README and the binary bin.
+func tgz(t *testing.T, bin, body string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	gz := gzip.NewWriter(&b)
+	tw := tar.NewWriter(gz)
+	for _, e := range []struct{ name, body string }{{"README.md", "# cairn\n"}, {bin, body}} {
+		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: 0o755, Size: int64(len(e.body)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(e.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
 }
 
 func write(t *testing.T, p, body string, mode os.FileMode) {
@@ -102,6 +124,7 @@ func shells(t *testing.T) [][]string {
 type installEnv struct {
 	home, bin string
 	extra     []string
+	args      []string // install.sh's arguments
 }
 
 func newInstallEnv(t *testing.T) *installEnv {
@@ -117,7 +140,7 @@ func (e *installEnv) run(t *testing.T, shell []string, env ...string) (string, e
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := exec.Command(shell[0], append(shell[1:], script)...)
+	c := exec.Command(shell[0], append(append(shell[1:len(shell):len(shell)], script), e.args...)...)
 	c.Env = append([]string{"HOME=" + e.home, "PATH=" + e.bin + ":/usr/local/bin:/usr/bin:/bin"}, append(e.extra, env...)...)
 	c.Dir = e.home
 	out, err := c.CombinedOutput()
@@ -129,7 +152,12 @@ func (e *installEnv) run(t *testing.T, shell []string, env ...string) (string, e
 
 func (e *installEnv) installed(t *testing.T) bool {
 	t.Helper()
-	fi, err := os.Stat(filepath.Join(e.home, ".local", "bin", "cairn"))
+	return e.installedAs(t, "cairn")
+}
+
+func (e *installEnv) installedAs(t *testing.T, bin string) bool {
+	t.Helper()
+	fi, err := os.Stat(filepath.Join(e.home, ".local", "bin", bin))
 	if err != nil {
 		return false
 	}
@@ -350,5 +378,159 @@ func TestInstallTruncated(t *testing.T) {
 				t.Fatalf("%v cut at byte %d of %d: left %v\n%s", sh, n, len(script), left, out)
 			}
 		}
+	}
+}
+
+// TestInstallDesk: --desk, or CAIRN_TOOL=cairn-desk, installs cairn-desk
+// from its own archive with the same checks, and leaves cairn alone; an
+// unknown argument or tool is refused, and so is a changed archive.
+func TestInstallDesk(t *testing.T) {
+	rel := release(t)
+	for _, sh := range shells(t) {
+		for _, how := range []struct {
+			args, env []string
+		}{{args: []string{"--desk"}}, {env: []string{"CAIRN_TOOL=cairn-desk"}}} {
+			e := newInstallEnv(t)
+			e.args = how.args
+			out, err := e.run(t, sh, append([]string{"CAIRN_RELEASE_URL=" + rel}, how.env...)...)
+			if err != nil || !e.installedAs(t, "cairn-desk") || e.installedAs(t, "cairn") {
+				t.Fatalf("%v %v: %v\n%s", sh, how, err, out)
+			}
+			for _, w := range []string{"cairn-desk_" + runtime.GOOS + "_" + runtime.GOARCH + ".tar.gz", "sha256 verified",
+				"installed cairn-desk 9.9.9", "run: cairn-desk"} {
+				if !strings.Contains(out, w) {
+					t.Fatalf("%v %v: output lacks %q:\n%s", sh, how, w, out)
+				}
+			}
+		}
+	}
+	for _, tc := range []struct {
+		args, env []string
+		want      string
+	}{
+		{args: []string{"--dsk"}, want: "unknown argument: --dsk"},
+		{env: []string{"CAIRN_TOOL=cairn-web"}, want: "CAIRN_TOOL is cairn-web"},
+	} {
+		e := newInstallEnv(t)
+		e.args = tc.args
+		out, err := e.run(t, []string{"sh"}, append([]string{"CAIRN_RELEASE_URL=" + rel}, tc.env...)...)
+		if err == nil || !strings.Contains(out, tc.want) || e.installedAs(t, "cairn") || e.installedAs(t, "cairn-desk") {
+			t.Fatalf("%v %v: %v\n%s", tc.args, tc.env, err, out)
+		}
+	}
+	bad := release(t)
+	f, err := os.OpenFile(filepath.Join(bad, "cairn-desk_"+runtime.GOOS+"_"+runtime.GOARCH+".tar.gz"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("x")
+	_ = f.Close()
+	e := newInstallEnv(t)
+	e.args = []string{"--desk"}
+	if out, err := e.run(t, []string{"sh"}, "CAIRN_RELEASE_URL="+bad); err == nil || !strings.Contains(out, "checksum mismatch") || e.installedAs(t, "cairn-desk") {
+		t.Fatalf("changed cairn-desk archive: %v\n%s", err, out)
+	}
+	// cairn's own archive still installs from that release: its line is intact.
+	e = newInstallEnv(t)
+	if out, err := e.run(t, []string{"sh"}, "CAIRN_RELEASE_URL="+bad); err != nil || !e.installed(t) {
+		t.Fatalf("cairn next to a bad cairn-desk archive: %v\n%s", err, out)
+	}
+	// Windows shells (Git Bash, MSYS, Cygwin) are pointed to install.ps1.
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{{[]string{"--desk"}, "install.ps1"}, {nil, "or cairn-desk"}} {
+		e := newInstallEnv(t)
+		e.args = tc.args
+		write(t, filepath.Join(e.bin, "uname"), "#!/bin/sh\ncase \"$1\" in -s) echo MINGW64_NT-10.0;; -m) echo x86_64;; esac\n", 0o755)
+		if out, err := e.run(t, []string{"sh"}, "CAIRN_RELEASE_URL="+rel); err == nil || !strings.Contains(out, tc.want) {
+			t.Fatalf("MINGW %v: %v\n%s", tc.args, err, out)
+		}
+	}
+}
+
+// TestInstallPS1: install.ps1 parses (where pwsh is installed), is wrapped
+// in one script block (a download cut short runs nothing), and checks the
+// zip's SHA256 against checksums.txt before it unpacks anything.
+func TestInstallPS1(t *testing.T) {
+	p, err := filepath.Abs(filepath.Join("..", "install.ps1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := read(t, p)
+	var code []string
+	for _, l := range strings.Split(strings.TrimRight(src, "\n"), "\n") {
+		if !strings.HasPrefix(l, "#") {
+			code = append(code, l)
+		}
+	}
+	if len(code) < 2 || code[0] != "& {" || code[len(code)-1] != "}" {
+		t.Errorf("install.ps1 is not one & { … } block")
+	}
+	order := []string{"releases/latest/download", "checksums.txt", "Get-FileHash -Algorithm SHA256", "checksum mismatch", "Expand-Archive",
+		"cairn-desk.exe", "SetEnvironmentVariable('Path'"}
+	at := 0
+	for _, w := range order {
+		i := strings.Index(src[at:], w)
+		if i < 0 {
+			t.Fatalf("install.ps1 lacks %q after byte %d", w, at)
+		}
+		at += i
+	}
+	if strings.Contains(src, "RunAs") || strings.Contains(src, "'Machine'") {
+		t.Error("install.ps1 asks for admin or writes the machine PATH")
+	}
+	pwsh, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("pwsh is not installed: install.ps1 is not parsed")
+	}
+	out, err := exec.Command(pwsh, "-NoProfile", "-NonInteractive", "-Command",
+		`$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('`+strings.ReplaceAll(p, "'", "''")+
+			`', [ref]$null, [ref]$e); if ($e.Count) { $e | ForEach-Object { $_.ToString() }; exit 1 }`).CombinedOutput()
+	if err != nil {
+		t.Fatalf("install.ps1 does not parse: %v\n%s", err, out)
+	}
+
+	// Run it against a release served over HTTP, in a temp LOCALAPPDATA.
+	rel := release(t)
+	srv := httptest.NewServer(http.FileServer(http.Dir(rel)))
+	defer srv.Close()
+	// Off Windows the stand-in cairn-desk.exe is not a program: pwsh hands
+	// it to xdg-open, so a stub xdg-open first on PATH opens nothing.
+	stub := t.TempDir()
+	write(t, filepath.Join(stub, "xdg-open"), "#!/bin/sh\nexit 1\n", 0o755)
+	write(t, filepath.Join(stub, "open"), "#!/bin/sh\nexit 1\n", 0o755)
+	ps := func(rel string, env ...string) (string, string, error) {
+		home := t.TempDir()
+		c := exec.Command(pwsh, "-NoProfile", "-NonInteractive", "-Command", "Get-Content -Raw '"+strings.ReplaceAll(p, "'", "''")+"' | Invoke-Expression")
+		c.Env = append([]string{"HOME=" + home, "LOCALAPPDATA=" + home, "PATH=" + stub + ":/usr/local/bin:/usr/bin:/bin", "CAIRN_RELEASE_URL=" + rel, "TMPDIR=" + home}, env...)
+		out, err := c.CombinedOutput()
+		return home, string(out), err
+	}
+	home, got, err := ps(srv.URL, "PROCESSOR_ARCHITECTURE=ARM64")
+	if err != nil {
+		t.Fatalf("install.ps1: %v\n%s", err, got)
+	}
+	if b, err := os.ReadFile(filepath.Join(home, "Programs", "cairn-desk", "cairn-desk.exe")); err != nil || string(b) != "MZ" {
+		t.Fatalf("cairn-desk.exe not installed (%v):\n%s", err, got)
+	}
+	for _, w := range []string{"cairn-desk_windows_arm64.zip", "sha256 verified", "installed cairn-desk to", "run: cairn-desk"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("install.ps1 output lacks %q:\n%s", w, got)
+		}
+	}
+	bad := release(t)
+	write(t, filepath.Join(bad, "cairn-desk_windows_amd64.zip"), "PK", 0o644)
+	badSrv := httptest.NewServer(http.FileServer(http.Dir(bad)))
+	defer badSrv.Close()
+	home, got, _ = ps(badSrv.URL, "PROCESSOR_ARCHITECTURE=AMD64")
+	if !strings.Contains(got, "checksum mismatch") {
+		t.Fatalf("a changed zip did not fail its checksum:\n%s", got)
+	}
+	if _, err := os.Stat(filepath.Join(home, "Programs", "cairn-desk")); err == nil {
+		t.Fatalf("a changed zip created the install dir:\n%s", got)
+	}
+	if _, out, _ := ps(srv.URL, "PROCESSOR_ARCHITECTURE=x86"); !strings.Contains(out, "no release for the x86 CPU") {
+		t.Fatalf("x86:\n%s", out)
 	}
 }

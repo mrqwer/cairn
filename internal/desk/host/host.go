@@ -82,11 +82,20 @@ type host struct {
 	// prompt). Other keys (arrows, Tab, Shift+Tab, ^O, modifiers) do not
 	// count.
 	draft   int
-	prev    keyEv     // the last key the person pressed
-	lastEsc time.Time // when that was a lone Esc
+	draftAt time.Time // when the line last went from empty to text
+	// starting: claude has not said SessionStart yet (nor has the grace
+	// run out): what the terminal sends is its replies to the tool's
+	// startup queries, or keys pressed before there is an input line,
+	// and starts no draft.
+	starting bool
+	prev     keyEv     // the last key the person pressed
+	lastEsc  time.Time // when that was a lone Esc
 	// release: the person said "type anyway": the next queued message
 	// is typed despite a draft (and without the quiet wait), once.
 	release bool
+
+	dbg    *inputLog // CAIRN_DESK_DEBUG_INPUT: draft changes, or nil
+	curEvs []keyEv   // the read being folded (for dbg)
 }
 
 // escWait is how long a lone Esc (or a cut sequence) waits for the rest.
@@ -95,8 +104,17 @@ const escWait = 50 * time.Millisecond
 // escEscClear: claude empties its input line on two Esc within this.
 const escEscClear = time.Second
 
-// heldDraft is Status.Held while the terminal's input line may hold text.
+// heldDraft starts Status.Held while the terminal's input line may hold
+// text; heldText is all of it.
 const heldDraft = "unsent text in the terminal"
+
+func heldText(n int, at time.Time) string {
+	s := "s"
+	if n == 1 {
+		s = ""
+	}
+	return fmt.Sprintf("%s (%d character%s typed at %s)", heldDraft, n, s, at.Local().Format("15:04:05"))
+}
 
 // outputQuiet: while the tool keeps drawing (claude's spinner), the
 // grace fallback to idle waits.
@@ -150,6 +168,10 @@ func Run(ctx context.Context, o Options) (int, error) {
 		return 1, err
 	}
 	id := randHex(8)
+	if lv := debugInputLevel(o.Env); lv > 0 {
+		h.dbg = &inputLog{path: inputLogPath(h.dir, id), level: lv}
+		defer h.dbg.close()
+	}
 	ln, ep, err := listen(h.dir, id)
 	if err != nil {
 		return 1, fmt.Errorf("host: listen: %w", err)
@@ -170,7 +192,7 @@ func Run(ctx context.Context, o Options) (int, error) {
 	now := time.Now()
 	h.lastKey, h.state = now, StateIdle
 	if o.Tool == "claude" { // idle once SessionStart says so
-		h.state, h.graceAt = StateWorking, now.Add(o.Grace)
+		h.state, h.graceAt, h.starting = StateWorking, now.Add(o.Grace), true
 	}
 	env := append(append([]string{}, o.Env...), "CAIRN_DESK_HOST="+id)
 	t, err := startTerm(termOptions{Bin: o.Bin, Args: append(args, o.Args...), Env: env, Dir: o.Dir,
@@ -235,14 +257,20 @@ func (h *host) poke() {
 // key passes terminal input on, noting it.
 func (h *host) key(b []byte) error {
 	h.mu.Lock()
-	if h.escTimer != nil {
-		h.escTimer.Stop()
-	}
 	now := time.Now()
-	for _, e := range h.parser.parse(b) {
-		h.fold(e, now)
-	}
-	if h.parser.waiting() {
+	h.foldAll(h.parser.parse(b), now)
+	switch {
+	case !h.parser.waiting():
+		if h.escTimer != nil {
+			h.escTimer.Stop()
+		}
+	case h.parser.fresh || h.escTimer == nil:
+		// A cut sequence waits escWait from where it started, however
+		// many reads follow (a string reply that never ends cannot keep
+		// keys from being counted for long).
+		if h.escTimer != nil {
+			h.escTimer.Stop()
+		}
 		h.escTimer = time.AfterFunc(escWait, h.flushKeys)
 	}
 	h.mu.Unlock()
@@ -253,12 +281,32 @@ func (h *host) key(b []byte) error {
 // flushKeys ends a sequence the next read did not complete.
 func (h *host) flushKeys() {
 	h.mu.Lock()
-	now := time.Now()
-	for _, e := range h.parser.flush() {
-		h.fold(e, now)
-	}
+	h.foldAll(h.parser.flush(), time.Now())
+	h.escTimer = nil
 	h.mu.Unlock()
 	h.poke()
+}
+
+// foldAll notes the keys of one read (caller holds mu).
+func (h *host) foldAll(evs []keyEv, now time.Time) {
+	h.curEvs = evs
+	for _, e := range evs {
+		h.fold(e, now)
+	}
+	h.curEvs = nil
+}
+
+// setDraft sets the input line's length (caller holds mu), noting why
+// in the debug log when it turns from empty to text or back.
+func (h *host) setDraft(n int, why string, now time.Time) {
+	was := h.draft > 0
+	if n > 0 && !was {
+		h.draftAt = now
+	}
+	h.draft = n
+	if h.dbg != nil && was != (n > 0) {
+		h.dbg.write(now, why, n, h.state, h.curEvs)
+	}
 }
 
 // fold notes one terminal key (caller holds mu).
@@ -289,27 +337,31 @@ func (h *host) fold(e keyEv, now time.Time) {
 	h.prev = e
 	switch e.kind {
 	case keyText:
-		h.draft++
+		if !h.starting {
+			h.setDraft(h.draft+1, "typed", now)
+		}
 	case keyBackspace:
 		if h.draft > 0 {
-			h.draft--
+			h.setDraft(h.draft-1, "backspace", now)
 		}
 	case keyEnter:
 		if prev.kind == keyText && prev.r == '\\' {
-			h.draft++ // claude: backslash Enter is a newline, not a send
+			if !h.starting {
+				h.setDraft(h.draft+1, "backslash-enter", now) // claude: a newline, not a send
+			}
 		} else {
-			h.draft = 0
+			h.setDraft(0, "enter", now)
 		}
 	case keyClear:
-		h.draft = 0
+		h.setDraft(0, "ctrl-u", now)
 	case keyInterrupt:
-		h.draft = 0
+		h.setDraft(0, "ctrl-c", now)
 		if h.state != StateIdle { // interrupts the turn; Stop does not run
 			h.state, h.graceAt = StateIdle, time.Time{}
 		}
 	case keyEsc:
 		if prev.kind == keyEsc && now.Sub(h.lastEsc) <= escEscClear {
-			h.draft = 0 // claude: Esc Esc empties the input line
+			h.setDraft(0, "esc-esc", now) // claude: Esc Esc empties the input line
 		}
 		h.lastEsc = now
 		if h.state != StateIdle {
@@ -321,7 +373,7 @@ func (h *host) fold(e keyEv, now time.Time) {
 // held is why queued messages wait although the tool is idle, or "".
 func (h *host) held() string {
 	if h.draft > 0 {
-		return heldDraft
+		return heldText(h.draft, h.draftAt)
 	}
 	return ""
 }
@@ -334,7 +386,7 @@ func (h *host) typer(done <-chan struct{}) {
 		h.mu.Lock()
 		now := time.Now()
 		if h.state == StateWorking && !h.graceAt.IsZero() && !now.Before(h.graceAt) {
-			h.state, h.graceAt = StateIdle, time.Time{}
+			h.state, h.graceAt, h.starting = StateIdle, time.Time{}, false
 		}
 		wait := time.Hour
 		var next *Item
@@ -345,7 +397,12 @@ func (h *host) typer(done <-chan struct{}) {
 				it := h.queue[0]
 				h.queue = h.queue[1:]
 				next = &it
-				h.release, h.draft = false, 0 // its Enter sends the line
+				why := "queue typed"
+				if h.release {
+					why = "type anyway"
+				}
+				h.release = false
+				h.setDraft(0, why, now) // its Enter sends the line
 				h.state = StateWorking
 				if h.o.Tool == "claude" {
 					h.graceAt = now.Add(h.o.Grace)

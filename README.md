@@ -104,10 +104,23 @@ conversation list with state and context use, chat, approval cards, a board and 
 `cairn-desk send`: one queue, typed when the turn ends.
 
 ```
+# macOS, Linux
+brew install mrqwer/tap/cairn-desk
+curl -fsSL https://raw.githubusercontent.com/mrqwer/cairn/main/install.sh | sh -s -- --desk
+# Windows, in PowerShell
+irm https://raw.githubusercontent.com/mrqwer/cairn/main/install.ps1 | iex
+# anywhere, from source
 go install github.com/mrqwer/cairn/v4/cmd/cairn-desk@latest
+
 cairn-desk
 cairn-desk run claude        # in another terminal: the same session in the page
 ```
+
+Homebrew and both scripts check the archive against the release's `checksums.txt`. On Windows by hand: download
+`cairn-desk_windows_amd64.zip` and `checksums.txt` from the
+[latest release](https://github.com/mrqwer/cairn/releases/latest), compare
+`(Get-FileHash cairn-desk_windows_amd64.zip).Hash` with its line, then `Expand-Archive` it to a folder
+on your `PATH` ([steps](docs/guide/desk.md#install)).
 
 [docs/guide/desk.md](docs/guide/desk.md). Upgrading to 4.1: [docs/guide/upgrade-v4.1.md](docs/guide/upgrade-v4.1.md).
 

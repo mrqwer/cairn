@@ -99,10 +99,11 @@ func (h *host) hook(event string, payload json.RawMessage) {
 	switch event {
 	case "SessionStart", "Stop":
 		idle()
+		h.starting = false
 	case "UserPromptSubmit":
 		h.approvals = nil
 		working()
-		h.draft = 0 // the input line was sent
+		h.setDraft(0, "UserPromptSubmit", time.Now()) // the input line was sent
 	case "PreToolUse":
 		working()
 		h.lastTool.name, h.lastTool.input = in.ToolName, in.ToolInput

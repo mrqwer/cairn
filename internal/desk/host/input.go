@@ -24,7 +24,8 @@ const (
 
 type keyEv struct {
 	kind keyKind
-	r    rune // keyText
+	r    rune   // keyText
+	raw  []byte // the bytes it came from (valid until the next parse; for the debug log)
 }
 
 // inputParser splits terminal input into key events. A sequence (or a
@@ -33,24 +34,27 @@ type keyEv struct {
 type inputParser struct {
 	pasting bool
 	pend    []byte
+	// fresh: the last parse kept a sequence that started in it (not the
+	// rest of one kept before), so its wait starts now.
+	fresh bool
 }
 
-// maxPend bounds a kept unfinished sequence.
-const maxPend = 256
+// maxPend bounds a kept unfinished sequence (a terminal's string reply,
+// such as XTGETTCAP's, can be long).
+const maxPend = 4096
 
 var pasteEnd = []byte("\x1b[201~")
 
 func (p *inputParser) parse(b []byte) []keyEv {
 	var out []keyEv
-	text := func(s []byte) {
-		for _, r := range string(s) {
-			out = append(out, keyEv{kind: keyText, r: r})
-		}
-	}
-	if len(p.pend) > 0 {
+	text := func(s []byte) { out = append(out, textEvs(s)...) }
+	old := len(p.pend)
+	if old > 0 {
 		b = append(p.pend, b...)
 		p.pend = nil
 	}
+	all := len(b)
+	defer func() { p.fresh = len(p.pend) > 0 && all-len(p.pend) >= old }()
 	for len(b) > 0 {
 		if p.pasting {
 			i := bytes.Index(b, pasteEnd)
@@ -78,21 +82,22 @@ func (p *inputParser) parse(b []byte) []keyEv {
 				return out
 			}
 			ev, n, paste := escape(b)
+			ev.raw = b[:n]
 			out = append(out, ev)
 			p.pasting, b = paste, b[n:]
 			continue
 		case c == '\r':
-			out = append(out, keyEv{kind: keyEnter})
+			out = append(out, keyEv{kind: keyEnter, raw: b[:1]})
 		case c == 0x7f || c == 0x08:
-			out = append(out, keyEv{kind: keyBackspace})
+			out = append(out, keyEv{kind: keyBackspace, raw: b[:1]})
 		case c == 0x15:
-			out = append(out, keyEv{kind: keyClear})
+			out = append(out, keyEv{kind: keyClear, raw: b[:1]})
 		case c == 0x03:
-			out = append(out, keyEv{kind: keyInterrupt})
+			out = append(out, keyEv{kind: keyInterrupt, raw: b[:1]})
 		case c == '\n': // ^J: a newline in the input line
-			out = append(out, keyEv{kind: keyText, r: '\n'})
+			out = append(out, keyEv{kind: keyText, r: '\n', raw: b[:1]})
 		case c < 0x20:
-			out = append(out, keyEv{kind: keyOther})
+			out = append(out, keyEv{kind: keyOther, raw: b[:1]})
 		default:
 			if !utf8.FullRune(b) && len(b) < utf8.UTFMax {
 				p.keep(b)
@@ -100,9 +105,9 @@ func (p *inputParser) parse(b []byte) []keyEv {
 			}
 			r, n := utf8.DecodeRune(b)
 			if r == utf8.RuneError || !unicode.IsPrint(r) {
-				out = append(out, keyEv{kind: keyOther})
+				out = append(out, keyEv{kind: keyOther, raw: b[:n]})
 			} else {
-				out = append(out, keyEv{kind: keyText, r: r})
+				out = append(out, keyEv{kind: keyText, r: r, raw: b[:n]})
 			}
 			b = b[n:]
 			continue
@@ -130,25 +135,51 @@ func (p *inputParser) flush() []keyEv {
 	case len(b) == 0:
 		return nil
 	case p.pasting:
-		return p.parseText(b)
+		return textEvs(b)
 	case len(b) == 1 && b[0] == 0x1b:
-		return []keyEv{{kind: keyEsc}}
+		return []keyEv{{kind: keyEsc, raw: b}}
 	}
-	return []keyEv{{kind: keyReport}}
+	return []keyEv{{kind: keyReport, raw: b}}
 }
 
-func (p *inputParser) parseText(b []byte) []keyEv {
+// textEvs is b as typed (or pasted) characters.
+func textEvs(b []byte) []keyEv {
 	var out []keyEv
-	for _, r := range string(b) {
-		out = append(out, keyEv{kind: keyText, r: r})
+	for len(b) > 0 {
+		r, n := utf8.DecodeRune(b)
+		out = append(out, keyEv{kind: keyText, r: r, raw: b[:n]})
+		b = b[n:]
 	}
 	return out
+}
+
+// isString reports whether c, after Esc, starts a control string a
+// terminal answers with: OSC (colours, clipboard), DCS (XTVERSION,
+// DECRPSS, XTGETTCAP, DA3), APC (kitty graphics), PM or SOS. Each runs to
+// BEL or ST (Esc \).
+func isString(c byte) bool { return c == ']' || c == 'P' || c == '_' || c == '^' || c == 'X' }
+
+// stringEnd is the length of the control string at b (b[0] is Esc), or
+// -1 while its BEL or ST has not come.
+func stringEnd(b []byte) int {
+	for i := 2; i < len(b); i++ {
+		if b[i] == 0x07 {
+			return i + 1
+		}
+		if b[i] == 0x1b && i+1 < len(b) && b[i+1] == '\\' {
+			return i + 2
+		}
+	}
+	return -1
 }
 
 // complete reports whether b (b[0] is Esc) holds a whole sequence.
 func complete(b []byte) bool {
 	if len(b) < 2 {
 		return false
+	}
+	if isString(b[1]) {
+		return stringEnd(b) > 0
 	}
 	switch b[1] {
 	case '[':
@@ -161,8 +192,6 @@ func complete(b []byte) bool {
 			}
 		}
 		return false
-	case ']':
-		return bytes.IndexByte(b, 0x07) > 0 || bytes.Contains(b[2:], []byte("\x1b\\"))
 	case 'O':
 		return len(b) >= 3
 	}
@@ -175,19 +204,15 @@ func escape(b []byte) (keyEv, int, bool) {
 	if len(b) == 1 {
 		return keyEv{kind: keyEsc}, 1, false
 	}
+	if isString(b[1]) { // a terminal's reply to a query, up to BEL or ST
+		if n := stringEnd(b); n > 0 {
+			return keyEv{kind: keyReport}, n, false
+		}
+		return keyEv{kind: keyReport}, len(b), false
+	}
 	switch b[1] {
 	case '[':
 		return csi(b)
-	case ']': // OSC: a terminal's reply to a query, up to BEL or ST
-		for i := 2; i < len(b); i++ {
-			if b[i] == 0x07 {
-				return keyEv{kind: keyReport}, i + 1, false
-			}
-			if b[i] == 0x1b && i+1 < len(b) && b[i+1] == '\\' {
-				return keyEv{kind: keyReport}, i + 2, false
-			}
-		}
-		return keyEv{kind: keyReport}, len(b), false
 	case 'O': // SS3: F1-F4, arrows in application mode
 		return keyEv{kind: keyOther}, min(3, len(b)), false
 	}
@@ -215,14 +240,19 @@ func csi(b []byte) (keyEv, int, bool) {
 		return keyEv{kind: keyReport}, n, false
 	case params == "" && (final == 'I' || final == 'O'): // focus in / out
 		return keyEv{kind: keyReport}, n, false
-	case strings.HasPrefix(params, "<") && (final == 'M' || final == 'm'): // SGR mouse
+	case params != "" && strings.IndexByte("<=>?", params[0]) >= 0:
+		// A private marker: SGR mouse (<), device attributes (? and >
+		// c), kitty keyboard flags (? u), DECRQM (? $ y), DECXCPR (? R),
+		// XTVERSION-style (> q). Keys never carry one.
+		return keyEv{kind: keyReport}, n, false
+	case strings.ContainsFunc(params, func(r rune) bool { return r >= 0x20 && r <= 0x2f }):
+		// An intermediate byte (ANSI DECRQM $ y, DECRQSS-style): keys
+		// never carry one either.
 		return keyEv{kind: keyReport}, n, false
 	case final == 'R' && strings.Contains(params, ";"): // cursor position report
 		return keyEv{kind: keyReport}, n, false
-	case final == 'c' && (strings.HasPrefix(params, "?") || strings.HasPrefix(params, ">")): // device attributes
-		return keyEv{kind: keyReport}, n, false
-	case final == 'n' || final == 'y' || (final == 't' && strings.HasPrefix(params, "4;")) || (final == 'u' && strings.HasPrefix(params, "?")):
-		return keyEv{kind: keyReport}, n, false // status, mode, size and keyboard-flag reports
+	case final == 'n' || final == 'y' || final == 't':
+		return keyEv{kind: keyReport}, n, false // status, mode and window reports
 	case final == '_': // win32 input mode: Vk;Sc;Uc;Kd;Cs;Rc
 		return win32Key(params), n, false
 	}

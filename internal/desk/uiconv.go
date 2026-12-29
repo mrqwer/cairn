@@ -643,7 +643,7 @@ func (s *Server) uiSend(w http.ResponseWriter, r *http.Request) {
 		_, pos, serr := cl.Send(ctx, text, "ui")
 		note := fmt.Sprintf("queued at %d: typed when the turn ends and the terminal is quiet", pos)
 		if st, err := cl.Status(ctx); err == nil && st.Held != "" {
-			note = fmt.Sprintf("queued at %d, held: %s (send or clear it there, or Type anyway)", pos, st.Held)
+			note = fmt.Sprintf("queued at %d, held: %s; send or clear it there, or Type anyway", pos, st.Held)
 		}
 		s.ui.changed()
 		writeJSON(w, http.StatusOK, s.ui.done(s.now(), cmd, serr, note))

@@ -1,9 +1,10 @@
 # Release (spec v3 §9.1). A v* tag builds a draft release with goreleaser
 # (.goreleaser.yaml): archives, checksums.txt signed keyless with cosign
 # (GitHub's OIDC token; install.sh checks it when cosign is installed),
-# SBOMs, changelog. Publishing the draft renders the Homebrew formula from
-# the published checksums.txt and pushes it to mrqwer/homebrew-tap (needs
-# the HOMEBREW_TAP_TOKEN secret; skipped without it).
+# SBOMs, changelog. Publishing the draft renders the Homebrew formulas
+# (cairn and cairn-desk) from the published checksums.txt and pushes them to
+# mrqwer/homebrew-tap in one commit (needs the HOMEBREW_TAP_TOKEN secret;
+# skipped without it).
 #
 # Actions are pinned by commit; the release tools are pinned by version
 # and installed with go install, so the Go checksum database verifies them.
@@ -76,7 +77,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Render and push the formula
+      - name: Render and push the formulas
         env:
           GH_TOKEN: ${{ github.token }}
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
@@ -87,13 +88,15 @@ jobs:
             exit 0
           fi
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern checksums.txt --dir dist
-          sh packaging/homebrew/formula.sh "${TAG#v}" dist/checksums.txt > cairn.rb
+          sh packaging/homebrew/formula.sh "${TAG#v}" dist/checksums.txt cairn > cairn.rb
+          sh packaging/homebrew/formula.sh "${TAG#v}" dist/checksums.txt cairn-desk > cairn-desk.rb
           git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/mrqwer/homebrew-tap.git" tap
           mkdir -p tap/Formula
           cp cairn.rb tap/Formula/cairn.rb
+          cp cairn-desk.rb tap/Formula/cairn-desk.rb
           cd tap
           git config user.name "cairn release"
           git config user.email "cairn-release@users.noreply.github.com"
-          git add Formula/cairn.rb
+          git add Formula/cairn.rb Formula/cairn-desk.rb
           git diff --cached --quiet || git commit -m "cairn ${TAG#v}"
           git push

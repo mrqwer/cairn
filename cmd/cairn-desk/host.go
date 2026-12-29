@@ -19,6 +19,14 @@ import (
 	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
+// hostUsage is each terminal-session command's usage (--help prints it).
+var hostUsage = map[string]string{
+	"run":      "usage: cairn-desk run [--account NAME] claude|codex [tool args...]",
+	"send":     "usage: cairn-desk send SESSION TEXT... (TEXT - reads stdin)\nSESSION: an id prefix, the folder name, or . (this folder)",
+	"queue":    "usage: cairn-desk queue SESSION [--drop ID | --move ID POS | --release]\n--move POS 1 is next; --release types the next message despite text in the terminal",
+	"sessions": "usage: cairn-desk sessions",
+}
+
 // accountEnv is the variable that points each tool at an account's dir.
 var accountEnv = map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 
@@ -152,7 +160,7 @@ func runSend(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return 1
 	}
 	if st, err := c.Status(ctx); err == nil && st.Held != "" {
-		printf(stdout, "queued %s at %d, held: %s (send or clear it there, or: cairn-desk queue %s --release)\n", it.ID, pos, st.Held, args[0])
+		printf(stdout, "queued %s at %d, held: %s; send or clear it there, or: cairn-desk queue %s --release\n", it.ID, pos, st.Held, args[0])
 		return 0
 	}
 	printf(stdout, "queued %s at %d (typed when the turn ends and the terminal is quiet)\n", it.ID, pos)
@@ -200,7 +208,7 @@ func runQueue(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if len(items) == 0 {
 		say(stdout, "queue is empty")
 	} else if st, err := c.Status(ctx); err == nil && st.Held != "" {
-		printf(stdout, "held: %s (send or clear it there, or: cairn-desk queue %s --release)\n", st.Held, args[0])
+		printf(stdout, "held: %s; send or clear it there, or: cairn-desk queue %s --release\n", st.Held, args[0])
 	}
 	for n, it := range items {
 		first, _, more := strings.Cut(it.Text, "\n")
