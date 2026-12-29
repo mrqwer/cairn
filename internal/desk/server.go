@@ -17,11 +17,14 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/mrqwer/cairn/v4/internal/agents/adapter"
 	"github.com/mrqwer/cairn/v4/internal/hub/drafts"
 	"github.com/mrqwer/cairn/v4/internal/hub/inbox"
+	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
 // Options configure a desk server.
@@ -42,6 +45,12 @@ type Options struct {
 	// Home is where the tools' default logins keep their transcripts
 	// (~/.claude, ~/.codex); "" lists no tool history.
 	Home string
+	// Dirs are cairn's folders (accounts registry, tool files); zero:
+	// only the tools' own folders ("main").
+	Dirs xdg.Dirs
+	// Host is the terminal session host (nil: the sessions `cairn-desk run`
+	// registered under State).
+	Host hostSource
 	// Now and Log are test seams.
 	Now func() time.Time
 	Log io.Writer
@@ -69,6 +78,10 @@ type Server struct {
 
 	cmu   sync.Mutex
 	codes map[string]time.Time // single-use launch codes → expiry
+
+	adOnce sync.Once
+	ads    map[string]adapter.Adapter
+	ui     *uiState // the shared frontend's jobs and change feed (ui.go)
 }
 
 // Env names of the approve channel (set in the MCP config of a session).
@@ -101,6 +114,9 @@ func New(o Options) (*Server, error) {
 	if o.Toast == nil {
 		o.Toast = Toast
 	}
+	if o.Host == nil {
+		o.Host = hostRegistry{state: o.State}
+	}
 	st, err := openStore(o.State)
 	if err != nil {
 		return nil, err
@@ -123,6 +139,7 @@ func New(o Options) (*Server, error) {
 	s.board, s.boardErr = newBoard(o.State)
 	s.sess = &sessions{srv: s, m: map[string]*session{}}
 	s.hist = &history{home: o.Home}
+	s.ui = newUIState()
 	var serr error
 	if s.settings, serr = openSettings(o.State); serr != nil {
 		s.logf("cairn-desk: settings: %v (using defaults until saved)", serr)
@@ -236,7 +253,7 @@ func (s *Server) Serve(ctx context.Context) error {
 }
 
 // securityHeaders go on every response.
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; " +
 	"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 // Handler is the whole HTTP surface: headers → Host → (approve channel |
@@ -263,11 +280,11 @@ func (s *Server) Handler() http.Handler {
 		if !s.authenticate(w, r) {
 			return
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !s.writeOK(r) {
 			http.Error(w, "forbidden: this request did not come from the cairn-desk page", http.StatusForbidden)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		api.ServeHTTP(w, r)
 	})
 }
@@ -312,14 +329,26 @@ func unauthorized(w http.ResponseWriter) {
 }
 
 // writeOK: a write needs Origin equal to this server, Sec-Fetch-Site absent
-// or same-origin, a JSON body and the X-Cairn-Csrf header (a custom header
-// a cross-site form cannot send; no CORS is ever answered).
+// or same-origin, and then either a JSON body and the X-Cairn-Csrf header
+// (a custom header a cross-site form cannot send; no CORS is ever
+// answered), or, on the shared frontend's /ui/ routes, a urlencoded form
+// whose csrf field is the token (as cairn web takes them).
 func (s *Server) writeOK(r *http.Request) bool {
 	if !s.originOK(r) {
 		return false
 	}
 	if sf := r.Header.Values("Sec-Fetch-Site"); len(sf) > 1 || len(sf) == 1 && sf[0] != "same-origin" {
 		return false
+	}
+	if strings.HasPrefix(r.URL.Path, "/ui/") {
+		if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/x-www-form-urlencoded" {
+			return false
+		}
+		if err := r.ParseForm(); err != nil {
+			return false
+		}
+		c := r.PostForm["csrf"]
+		return len(c) == 1 && tokenEqual(c[0], s.csrf)
 	}
 	if r.ContentLength != 0 || r.Header.Get("Content-Type") != "" {
 		if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {

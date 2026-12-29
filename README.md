@@ -98,12 +98,15 @@ cairn handoff send --to backend --kind bug --ref SHOP-42 --title "Cart total off
 
 ## cairn-desk
 
-claude and codex in a local web page on Windows, macOS and Linux, without tmux: projects, chat,
-approval cards, a board and the hub inbox.
+claude and codex on Windows, macOS and Linux, without tmux, in cairn web's app: projects, one
+conversation list with state and context use, chat, approval cards, a board and the hub inbox.
+`cairn-desk run claude` runs the tool in your terminal and shares it with the page and with
+`cairn-desk send`: one queue, typed when the turn ends.
 
 ```
 go install github.com/mrqwer/cairn/v4/cmd/cairn-desk@latest
 cairn-desk
+cairn-desk run claude        # in another terminal: the same session in the page
 ```
 
 [docs/guide/desk.md](docs/guide/desk.md). Upgrading to 4.1: [docs/guide/upgrade-v4.1.md](docs/guide/upgrade-v4.1.md).

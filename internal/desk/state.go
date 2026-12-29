@@ -61,6 +61,10 @@ type Recent struct {
 	Tool  string    `json:"tool"`
 	Title string    `json:"title"`
 	At    time.Time `json:"at"`
+	// Account is the cairn account it ran on ("": main).
+	Account string `json:"account,omitempty"`
+	// Path is its transcript, when listed from one.
+	Path string `json:"-"`
 }
 
 const (

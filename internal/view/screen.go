@@ -13,16 +13,6 @@ import (
 )
 
 // Tone is the colour class of a state: the prototype's pill classes.
-type Tone string
-
-// Tones.
-const (
-	ToneOK   Tone = "ok"
-	ToneWarn Tone = "warn"
-	ToneCrit Tone = "crit"
-	ToneInfo Tone = "info"
-	ToneIdle Tone = "idle"
-)
 
 // State is a state word as the CLI prints it, with its tone.
 type State struct {

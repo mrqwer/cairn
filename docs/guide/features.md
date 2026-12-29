@@ -325,7 +325,7 @@ More: [ui.md](ui.md#security-in-short), [SECURITY.md](../../SECURITY.md).
 - The history readers only read the tools' transcripts; cairn's own records are append-only files
   under `~/.local/state/cairn`.
 - The web is the CLI: `internal/web` serves the page and runs the `cairn` binary with the previewed
-  argv; the app is ES modules in `internal/web/static/` with one file per screen.
+  argv; the app is ES modules in `internal/webui/static/` with one file per screen.
 - tmux is the process layer: agents run in tmux panes; approve, send and keys are tmux key presses
   checked against a capture of the pane.
 
