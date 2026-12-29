@@ -7,8 +7,9 @@
 #
 # Archive names carry no version (cairn_<os>_<arch>.tar.gz,
 # cairn-desk_<os>_<arch>.tar.gz|zip), so install.sh downloads the latest
-# release without asking the GitHub API. Homebrew, AUR and install.sh ship
-# cairn only; cairn-desk is a download (docs/guide/desk.md).
+# release without asking the GitHub API. Homebrew (mrqwer/tap/cairn and
+# mrqwer/tap/cairn-desk) and install.sh (--desk) ship both; the AUR package
+# ships cairn only; install.ps1 installs cairn-desk on Windows.
 version: 2
 project_name: cairn
 
@@ -99,4 +100,7 @@ release:
   draft: true
   footer: |
     Install: `curl -fsSL https://raw.githubusercontent.com/mrqwer/cairn/main/install.sh | sh`
-    or `brew install mrqwer/tap/cairn`. Verify by hand: `sha256sum -c checksums.txt --ignore-missing`.
+    or `brew install mrqwer/tap/cairn`. cairn-desk: `brew install mrqwer/tap/cairn-desk`,
+    `curl -fsSL https://raw.githubusercontent.com/mrqwer/cairn/main/install.sh | sh -s -- --desk`,
+    or on Windows `irm https://raw.githubusercontent.com/mrqwer/cairn/main/install.ps1 | iex`.
+    Verify by hand: `sha256sum -c checksums.txt --ignore-missing`.

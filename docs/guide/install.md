@@ -26,6 +26,7 @@ directory it cannot write is an error. Settings, as environment variables:
 
 | Variable | Default | What |
 |---|---|---|
+| `CAIRN_TOOL` | `cairn` | `cairn-desk` installs cairn-desk instead (same as `--desk`; [desk.md](desk.md#install)) |
 | `CAIRN_VERSION` | latest | a release such as `v3.0.0` |
 | `CAIRN_INSTALL_DIR` | `~/.local/bin` | where the binary goes |
 | `CAIRN_RELEASE_URL` | the GitHub release | a URL or a local directory holding the release files |
@@ -52,8 +53,8 @@ A `v*` tag runs `.github/workflows/release.yml`: vet and tests, then goreleaser
 the changelog from the commits, and signs `checksums.txt` keyless with cosign (the workflow's
 GitHub OIDC identity). The release is a **draft**: check it, then publish it. Publishing runs the
 `tap` job: it downloads the published `checksums.txt`, renders the formula with
-`packaging/homebrew/formula.sh <version> checksums.txt` and pushes `Formula/cairn.rb` to
-`mrqwer/homebrew-tap` (needs the `HOMEBREW_TAP_TOKEN` secret, a token that can push to the tap;
+`packaging/homebrew/formula.sh <version> checksums.txt [cairn|cairn-desk]` and pushes
+`Formula/cairn.rb` and `Formula/cairn-desk.rb` to `mrqwer/homebrew-tap` in one commit (needs the `HOMEBREW_TAP_TOKEN` secret, a token that can push to the tap;
 without it the job says so and does nothing).
 
 The AUR package `cairn-cli-bin` is pushed by hand after publishing (pacman versions take no hyphen, so a

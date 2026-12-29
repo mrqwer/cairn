@@ -1,14 +1,17 @@
 #!/bin/sh
-# Install cairn from its GitHub release:
+# Install cairn (or cairn-desk) from its GitHub release:
 #
 #   curl -fsSL https://raw.githubusercontent.com/mrqwer/cairn/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/mrqwer/cairn/main/install.sh | sh -s -- --desk
 #
+# (cairn-desk on Windows: install.ps1.)
 # It picks the archive for this OS and CPU, checks it against the release's
 # checksums.txt (sha256) before anything is installed, checks the signature
 # of checksums.txt too when cosign is installed, and puts the binary in
 # ~/.local/bin. It never uses sudo and writes nothing else.
 #
 # Settings (environment):
+#   CAIRN_TOOL         cairn (default) or cairn-desk; --desk is CAIRN_TOOL=cairn-desk
 #   CAIRN_VERSION      a release such as v3.0.0 (default: the latest)
 #   CAIRN_INSTALL_DIR  where the binary goes (default: ~/.local/bin)
 #   CAIRN_RELEASE_URL  where the release files are: a URL or a local
@@ -60,10 +63,26 @@ sha256() {
 }
 
 main() {
+	tool="${CAIRN_TOOL:-cairn}"
+	for a in "$@"; do
+		case "$a" in
+		--desk) tool=cairn-desk ;;
+		*) die "unknown argument: $a (--desk installs cairn-desk)" ;;
+		esac
+	done
+	case "$tool" in
+	cairn | cairn-desk) ;;
+	*) die "CAIRN_TOOL is $tool: cairn or cairn-desk" ;;
+	esac
+
 	os=$(uname -s)
 	case "$os" in
 	Linux) os=linux ;;
 	Darwin) os=darwin ;;
+	MINGW* | MSYS* | CYGWIN*)
+		[ "$tool" = cairn-desk ] || die "no release for $os (linux and darwin only; on Windows use WSL2, or cairn-desk)"
+		die "on Windows install cairn-desk with install.ps1 in PowerShell: irm https://raw.githubusercontent.com/$repo/main/install.ps1 | iex"
+		;;
 	*) die "no release for $os (linux and darwin only; on Windows use WSL2)" ;;
 	esac
 	arch=$(uname -m)
@@ -82,7 +101,7 @@ main() {
 		case "$version" in v*) ;; *) version="v$version" ;; esac
 		base="https://github.com/$repo/releases/download/$version"
 	fi
-	asset="cairn_${os}_${arch}.tar.gz"
+	asset="${tool}_${os}_${arch}.tar.gz"
 	dir="${CAIRN_INSTALL_DIR:-${HOME:?HOME is not set}/.local/bin}"
 
 	tmp=$(mktemp -d 2>/dev/null || mktemp -d -t cairn-install)
@@ -113,23 +132,27 @@ main() {
 	say "sha256 verified"
 
 	mkdir "$tmp/x"
-	tar -xzf "$tmp/$asset" -C "$tmp/x" cairn || die "$asset holds no cairn binary"
+	tar -xzf "$tmp/$asset" -C "$tmp/x" "$tool" || die "$asset holds no $tool binary"
 
 	if ! mkdir -p "$dir" 2>/dev/null || [ ! -w "$dir" ]; then
 		die "cannot write to $dir; pick a directory of yours with CAIRN_INSTALL_DIR=... (this script never uses sudo)"
 	fi
-	new="$dir/.cairn.new.$$"
-	cp "$tmp/x/cairn" "$new"
+	new="$dir/.$tool.new.$$"
+	cp "$tmp/x/$tool" "$new"
 	chmod 755 "$new"
-	mv -f "$new" "$dir/cairn"
+	mv -f "$new" "$dir/$tool"
 	new=""
-	say "installed $("$dir/cairn" --version 2>/dev/null || echo cairn) to $dir/cairn"
+	say "installed $("$dir/$tool" --version 2>/dev/null || echo "$tool") to $dir/$tool"
 
 	case ":${PATH:-}:" in
 	*":$dir:"*) ;;
 	*) say "$dir is not on your PATH; add it: export PATH=\"$dir:\$PATH\"" ;;
 	esac
-	say "run: cairn"
+	if [ "$tool" = cairn-desk ]; then
+		say "run: cairn-desk (claude and codex must be on your PATH)"
+	else
+		say "run: cairn"
+	fi
 }
 
 main "$@"

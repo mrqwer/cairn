@@ -14,21 +14,50 @@ use `cairn`.
 You need claude and/or codex installed and logged in. cairn-desk runs the `claude` and `codex` it
 finds on your `PATH`.
 
-Download the archive for your system from the
-[releases page](https://github.com/mrqwer/cairn/releases): `cairn-desk_windows_amd64.zip`
-(or `_arm64`), `cairn-desk_darwin_arm64.tar.gz` (or `_amd64`), `cairn-desk_linux_amd64.tar.gz` (or
-`_arm64`). Each holds the binary, this guide and the [hub guide](hub.md). Check it against the
-release's `checksums.txt` (`sha256sum -c checksums.txt --ignore-missing`; on Windows
-`certutil -hashfile cairn-desk_windows_amd64.zip SHA256`). Homebrew, the AUR package and
-`install.sh` install `cairn` only. Or build it with Go:
+macOS and Linux (amd64, arm64):
+
+```
+brew install mrqwer/tap/cairn-desk
+curl -fsSL https://raw.githubusercontent.com/mrqwer/cairn/main/install.sh | sh -s -- --desk
+```
+
+`install.sh --desk` (or `CAIRN_TOOL=cairn-desk`) works as for cairn ([install.md](install.md)): it
+checks the archive against the release's `checksums.txt` (and its cosign signature when cosign is
+installed) and puts `cairn-desk` in `~/.local/bin`, without sudo.
+
+Windows (amd64, arm64), in PowerShell; no admin:
+
+```
+irm https://raw.githubusercontent.com/mrqwer/cairn/main/install.ps1 | iex
+```
+
+It downloads `cairn-desk_windows_<arch>.zip` and `checksums.txt`, refuses a zip whose SHA256 does not
+match, unpacks `cairn-desk.exe` into `%LOCALAPPDATA%\Programs\cairn-desk` and adds that folder to
+your user `PATH` (open a new terminal). `CAIRN_VERSION` (such as `v4.1.0`) and `CAIRN_INSTALL_DIR`
+change the release and the folder. The same by hand:
+
+```
+$base = "https://github.com/mrqwer/cairn/releases/latest/download"
+Invoke-WebRequest "$base/cairn-desk_windows_amd64.zip" -OutFile cairn-desk_windows_amd64.zip
+Invoke-WebRequest "$base/checksums.txt" -OutFile checksums.txt
+(Get-FileHash cairn-desk_windows_amd64.zip).Hash.ToLower()          # must equal the zip's line:
+Select-String cairn-desk_windows_amd64.zip checksums.txt
+Expand-Archive cairn-desk_windows_amd64.zip "$env:LOCALAPPDATA\Programs\cairn-desk"
+```
+
+then add that folder to your `PATH` (Settings, *Edit environment variables for your account*).
+
+Each archive holds the binary, this guide and the [hub guide](hub.md); all are on the
+[releases page](https://github.com/mrqwer/cairn/releases). Or build it with Go:
 
 ```
 go install github.com/mrqwer/cairn/v4/cmd/cairn-desk@latest
 ```
 
-It is one static binary. Put it anywhere on your `PATH`. The release binaries are not signed by
-Apple or Microsoft: on macOS clear the download quarantine once (`xattr -d com.apple.quarantine
-cairn-desk`); on Windows SmartScreen may ask you to confirm the first run.
+It is one static binary. The release binaries are not signed by Apple or Microsoft: a binary
+downloaded by a browser on macOS needs its quarantine cleared once (`xattr -d com.apple.quarantine
+cairn-desk`; Homebrew and `install.sh` need nothing); on Windows SmartScreen may ask you to confirm
+the first run.
 
 ## First run
 

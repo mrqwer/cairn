@@ -56,6 +56,69 @@ func TestFormula(t *testing.T) {
 	if out, err := exec.Command("sh", filepath.Join("homebrew", "formula.sh"), `3.0"; system "x`, sums).CombinedOutput(); err == nil {
 		t.Fatalf("a bad version rendered:\n%s", out)
 	}
+	if out, err := exec.Command("sh", filepath.Join("homebrew", "formula.sh"), "3.0.0", sums, "cairn-x").CombinedOutput(); err == nil {
+		t.Fatalf("an unknown program rendered:\n%s", out)
+	}
+	if out, err := exec.Command("sh", filepath.Join("homebrew", "formula.sh"), "v3.0.0", sums, "cairn").CombinedOutput(); err != nil || string(out) != rb {
+		t.Fatalf("formula.sh … cairn differs from the two-argument call (%v):\n%s", err, out)
+	}
+}
+
+// TestFormulaDesk: formula.sh VERSION CHECKSUMS cairn-desk renders the
+// cairn-desk formula from the same checksums.txt: cairn-desk's four
+// darwin and linux archives only, and refuses a missing one.
+func TestFormulaDesk(t *testing.T) {
+	rel := release(t)
+	sums := filepath.Join(rel, "checksums.txt")
+	out, err := exec.Command("sh", filepath.Join("homebrew", "formula.sh"), "v3.0.0", sums, "cairn-desk").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	rb := string(out)
+	n := 0
+	for _, l := range strings.Split(read(t, sums), "\n") {
+		f := strings.Fields(l)
+		if len(f) != 2 || !strings.HasPrefix(f[1], "cairn-desk_") || !strings.HasSuffix(f[1], ".tar.gz") {
+			continue
+		}
+		n++
+		u := `url "https://github.com/mrqwer/cairn/releases/download/v3.0.0/` + f[1] + `"` + "\n      sha256 \"" + f[0] + `"`
+		if !strings.Contains(rb, u) {
+			t.Errorf("formula lacks %s:\n%s", u, rb)
+		}
+	}
+	if n != 4 {
+		t.Fatalf("the release fixture has %d cairn-desk tar.gz archives, want 4", n)
+	}
+	for _, w := range []string{"cairn_", "windows", ".zip", "generate_completions", "tmux 3.2"} {
+		if strings.Contains(rb, w) {
+			t.Errorf("the cairn-desk formula names %q:\n%s", w, rb)
+		}
+	}
+	for _, w := range []string{"class CairnDesk < Formula", `version "3.0.0"`, `bin.install "cairn-desk"`,
+		`assert_match "cairn-desk", shell_output("#{bin}/cairn-desk --version")`} {
+		if !strings.Contains(rb, w) {
+			t.Errorf("formula lacks %q:\n%s", w, rb)
+		}
+	}
+	// cairn-desk --version prints "cairn-desk <version>", which the test matches.
+	if !strings.Contains(read(t, filepath.Join("..", "cmd", "cairn-desk", "main.go")), `say(stdout, "cairn-desk", version)`) {
+		t.Error("cmd/cairn-desk --version no longer prints \"cairn-desk <version>\"")
+	}
+	var keep []string
+	for _, l := range strings.Split(read(t, sums), "\n") {
+		if !strings.HasSuffix(l, "cairn-desk_darwin_arm64.tar.gz") {
+			keep = append(keep, l)
+		}
+	}
+	cut := filepath.Join(t.TempDir(), "sums")
+	write(t, cut, strings.Join(keep, "\n"), 0o644)
+	if out, err := exec.Command("sh", filepath.Join("homebrew", "formula.sh"), "3.0.0", cut, "cairn-desk").CombinedOutput(); err == nil {
+		t.Fatalf("a missing cairn-desk archive rendered:\n%s", out)
+	}
+	if out, err := exec.Command("sh", filepath.Join("homebrew", "formula.sh"), "3.0.0", cut).CombinedOutput(); err != nil {
+		t.Fatalf("cairn's formula needs cairn-desk's archive: %v\n%s", err, out)
+	}
 }
 
 // TestReleaseNamesAgree: goreleaser's archive name, install.sh and the
@@ -86,11 +149,14 @@ func TestReleaseNamesAgree(t *testing.T) {
 	if strings.Contains(gr, "\t") {
 		t.Error(".goreleaser.yaml has a tab")
 	}
-	if !strings.Contains(read(t, filepath.Join("..", "install.sh")), `asset="cairn_${os}_${arch}.tar.gz"`) {
+	if !strings.Contains(read(t, filepath.Join("..", "install.sh")), `asset="${tool}_${os}_${arch}.tar.gz"`) {
 		t.Error("install.sh names the archive differently")
 	}
-	if !strings.Contains(read(t, filepath.Join("homebrew", "formula.sh")), `"cairn_$1.tar.gz"`) {
+	if !strings.Contains(read(t, filepath.Join("homebrew", "formula.sh")), `"${prog}_$1.tar.gz"`) {
 		t.Error("formula.sh names the archive differently")
+	}
+	if !strings.Contains(read(t, filepath.Join("..", "install.ps1")), `$asset = "cairn-desk_windows_$arch.zip"`) {
+		t.Error("install.ps1 names the archive differently")
 	}
 	for _, f := range []string{"LICENSE", "README.md", "docs/guide", "docs/guide/desk.md", "docs/guide/hub.md"} {
 		if _, err := os.Stat(filepath.Join("..", f)); err != nil {
@@ -121,7 +187,9 @@ func TestWorkflowsPinned(t *testing.T) {
 			t.Errorf("release tool %s is not pinned by version", m[1])
 		}
 	}
-	for _, w := range []string{`tags: ["v*"]`, "id-token: write", "goreleaser release --clean", "packaging/homebrew/formula.sh", "HOMEBREW_TAP_TOKEN"} {
+	for _, w := range []string{`tags: ["v*"]`, "id-token: write", "goreleaser release --clean", "packaging/homebrew/formula.sh", "HOMEBREW_TAP_TOKEN",
+		`dist/checksums.txt cairn > cairn.rb`, `dist/checksums.txt cairn-desk > cairn-desk.rb`,
+		"cp cairn-desk.rb tap/Formula/cairn-desk.rb", "git add Formula/cairn.rb Formula/cairn-desk.rb"} {
 		if !strings.Contains(rel, w) {
 			t.Errorf("release.yml lacks %q", w)
 		}
