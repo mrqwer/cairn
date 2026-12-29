@@ -18,6 +18,11 @@ func TestHostCommandsWithoutSessions(t *testing.T) {
 	if out := runOK(t, "sessions"); !strings.Contains(out, "no session runs") {
 		t.Fatal(out)
 	}
+	for _, c := range []string{"run", "send", "queue", "sessions"} {
+		if out := runOK(t, c, "--help"); !strings.HasPrefix(out, "usage: cairn-desk "+c) {
+			t.Errorf("%s --help = %q", c, out)
+		}
+	}
 	for _, c := range []struct {
 		args []string
 		code int

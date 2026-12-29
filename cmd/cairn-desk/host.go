@@ -19,6 +19,14 @@ import (
 	"github.com/mrqwer/cairn/v4/internal/xdg"
 )
 
+// hostUsage is each terminal-session command's usage (--help prints it).
+var hostUsage = map[string]string{
+	"run":      "usage: cairn-desk run [--account NAME] claude|codex [tool args...]",
+	"send":     "usage: cairn-desk send SESSION TEXT... (TEXT - reads stdin)\nSESSION: an id prefix, the folder name, or . (this folder)",
+	"queue":    "usage: cairn-desk queue SESSION [--drop ID | --move ID POS | --release]\n--move POS 1 is next; --release types the next message despite text in the terminal",
+	"sessions": "usage: cairn-desk sessions",
+}
+
 // accountEnv is the variable that points each tool at an account's dir.
 var accountEnv = map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 

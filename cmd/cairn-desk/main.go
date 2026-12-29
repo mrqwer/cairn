@@ -52,6 +52,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && (args[0] == "hub" || args[0] == "handoff") {
 		return runHub(ctx, args, stdout, stderr)
 	}
+	if len(args) > 1 && hostUsage[args[0]] != "" && (args[1] == "-h" || args[1] == "--help" || args[1] == "help") {
+		say(stdout, hostUsage[args[0]])
+		return 0
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "run":
@@ -72,7 +76,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	noBrowser := fs.Bool("no-browser", false, "do not open the browser")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	fs.Usage = func() {
-		say(stderr, "usage: cairn-desk [--port N] [--no-browser] | cairn-desk run|send|queue|sessions … | cairn-desk mcp | cairn-desk --version")
+		say(stderr, "usage: cairn-desk [--port N] [--no-browser] | cairn-desk run|send|queue|sessions … | cairn-desk hub|handoff … | cairn-desk mcp | cairn-desk --version")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {

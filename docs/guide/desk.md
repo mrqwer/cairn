@@ -40,7 +40,9 @@ cairn-desk --version
 ```
 
 The terminal prints an address with a token. That address is your password: keep it private. Press
-Ctrl-C to stop; running conversations stop too.
+Ctrl-C to stop; conversations started from the page stop too (terminal sessions, below, go on).
+`cairn-desk --help` and `cairn-desk run --help` (also `send`, `queue`, `hub`, `handoff`) list the
+rest.
 
 ## Projects
 
@@ -77,7 +79,9 @@ echo "long prompt" | cairn-desk send shop-api -
 cairn-desk queue shop-api             # what waits; --drop ID, --move ID POS (1: next), --release
 ```
 
-The terminal is the tool's own screen: you type in it as always, and your keys go straight through.
+It works in any terminal: Windows Terminal, the Windows console (Windows 10 1809 or later), macOS
+Terminal, iTerm2, and the usual Linux ones. The terminal is the tool's own screen: you type in it as
+always, and your keys go straight through.
 The page shows the session in the conversation list (in the project whose folder it runs in), with its
 state, and its chat is the tool's own log.
 
@@ -180,9 +184,9 @@ itself, so do not share that one. `<id>` starts with the id `cairn-desk sessions
 ## Limits
 
 - claude and codex only. agy has no structured protocol.
-- Accounts are cairn's (`cairn account add` / `login` on Linux and macOS, or the tool's own folder):
-  the page lists them and starts conversations on them; it does not add or log in accounts, and it
-  shows no plan usage.
+- Accounts: the tool's own login (`claude` / `codex` as you set them up), plus, on Linux and macOS,
+  any accounts added with `cairn account add`. The page lists them and starts conversations on them;
+  it does not add or log in accounts, and it shows no plan usage.
 - No phone access: the page listens on 127.0.0.1 only.
 - Conversations started from the page live in memory. After a restart, resume them from the list.
   Terminal sessions are not affected by a desk restart.
