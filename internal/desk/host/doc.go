@@ -32,18 +32,30 @@
 // to it, Backspace takes away; Enter (but not claude's backslash-Enter
 // newline), Ctrl-U, Ctrl-C, Esc Esc and claude's UserPromptSubmit empty
 // it. Keys that do not type (arrows, Tab, Shift+Tab, Ctrl-O, modifiers)
-// do not count. While the line holds text the queue is held and
-// Status.Held says "unsent text in the terminal" (the UI and `cairn-desk
+// do not count. Until claude's SessionStart (or the grace below) nothing
+// starts a draft: there is no input line yet, and what comes is the
+// terminal's replies to the tool's startup queries. While the line holds
+// text the queue is held and Status.Held says "unsent text in the
+// terminal (N characters typed at HH:MM:SS)" (the UI and `cairn-desk
 // queue` show it). The person can release it from elsewhere (Release:
 // the UI's "Type anyway", `cairn-desk queue SESSION --release`): the next
 // message is typed once the tool is idle, and the line goes with it.
 //
 // Terminal reports are not keystrokes: focus in/out, mouse, cursor
-// position, device attributes, OSC replies and the paste markers
+// position, any CSI with a private marker (< = > ?: device attributes,
+// kitty keyboard flags, DECRQM) or an intermediate byte ($ y), status
+// and window reports, control strings up to BEL or ST (OSC colours, DCS
+// XTVERSION, DECRPSS, XTGETTCAP, DA3; APC, PM, SOS) and the paste markers
 // themselves neither reset the quiet time, nor start a draft, nor answer
 // a prompt. win32-input-mode keys (Windows) are decoded as keys. A
-// sequence or character cut by a read boundary waits for the next read
-// (a lone Esc for 50 ms), so its tail is never read as typed text.
+// sequence or character cut by a read boundary waits for the next reads,
+// up to 50 ms from its start (a lone Esc is then the key), so its tail is
+// never read as typed text.
+//
+// With CAIRN_DESK_DEBUG_INPUT=1 in its environment the host appends to
+// <state>/hosts/<id>-input.log (0600, kept) a line each time the draft
+// flag changes: time, reason, length, state and the read's bytes, typed
+// text as <text:N> (=2: as typed).
 //
 // # State and conversation
 //

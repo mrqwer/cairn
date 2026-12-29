@@ -87,8 +87,9 @@ terminal has had no keystroke for 3 seconds; then the next waits for the next tu
 the queue under the chat, where you can move a message up or drop it. Nothing is ever typed into the
 middle of a turn or into a prompt, and never onto text you started typing in the terminal: while
 the terminal's input line may hold a draft, the queue is *held* (the page, `cairn-desk send` and
-`cairn-desk queue` say "held: unsent text in the terminal") until you send it or clear it (Ctrl-U,
-or Esc Esc). Keys that do not type (arrows, Tab, Shift+Tab, Ctrl-O) do not hold it. Away from the
+`cairn-desk queue` say "held: unsent text in the terminal (5 characters typed at 14:02:31)") until
+you send it or clear it (Ctrl-U, or Esc Esc). Keys that do not type (arrows, Tab, Shift+Tab, Ctrl-O)
+and the terminal's own replies (colours, version, cursor position) do not hold it. Away from the
 terminal, **Type anyway** on the page (or `cairn-desk queue SESSION --release`) types the next message
 now; whatever is in the terminal's line is sent with it.
 
@@ -160,6 +161,22 @@ at the digest times, nothing during quiet hours.
 | Quiet hours | `19:00-09:00` | `HH:MM-HH:MM`, may cross midnight; empty = none |
 | Mode for agent drafts | `facts-auto` | the mode a drafted handoff gets when you send it, unless the draft names one |
 
+## Troubleshooting
+
+**The queue says "held" but you typed nothing.** Some key or terminal reply was taken for typing.
+Clear the line in the terminal (Ctrl-U) or use **Type anyway**. To see what it was, start the session
+with the input log on and send the log with a bug report:
+
+```
+CAIRN_DESK_DEBUG_INPUT=1 cairn-desk run claude          # Linux, macOS
+$env:CAIRN_DESK_DEBUG_INPUT=1; cairn-desk run claude    # Windows PowerShell
+```
+
+It writes `hosts/<id>-input.log` in the state directory (below; mode 0600, kept after the session):
+one line each time the terminal's input line turns from empty to text or back, with the reason and
+the bytes that did it. Typed text is logged as its length only (`<text:5>`); `=2` logs the text
+itself, so do not share that one. `<id>` starts with the id `cairn-desk sessions` shows.
+
 ## Limits
 
 - claude and codex only. agy has no structured protocol.
@@ -182,7 +199,8 @@ at the digest times, nothing during quiet hours.
 | Windows | `%LOCALAPPDATA%\cairn-desk` |
 
 It holds the project list (`state.json`), the board, `settings.json`, the running terminal sessions
-(`hosts/`: one file each, 0600, removed when the session ends) and, after a join, the hub tokens and
+(`hosts/`: one file each, 0600, removed when the session ends; and the input logs of the
+troubleshooting section, kept) and, after a join, the hub tokens and
 your agents' drafts (`hub/`).
 The conversations stay where claude and codex keep them.
 

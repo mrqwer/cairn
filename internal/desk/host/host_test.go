@@ -46,7 +46,7 @@ type session struct {
 }
 
 // start hosts the fake tool.
-func start(t *testing.T, kind string, turn time.Duration, quiet time.Duration) *session {
+func start(t *testing.T, kind string, turn time.Duration, quiet time.Duration, extraEnv ...string) *session {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -59,6 +59,7 @@ func start(t *testing.T, kind string, turn time.Duration, quiet time.Duration) *
 	ready := make(chan Info, 1)
 	env := []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "HOST_TEST_ROLE=tool", "FAKE_KIND=" + kind,
 		"FAKE_TURN=" + strconv.Itoa(int(turn/time.Millisecond))}
+	env = append(env, extraEnv...)
 	ctx, cancel := context.WithCancel(context.Background())
 	s.stop = cancel
 	t.Cleanup(func() {
@@ -182,7 +183,7 @@ func TestQueueHeldWhileDraft(t *testing.T) {
 	s.key("please do not ")
 	s.send("rm -rf build", "cli")
 	time.Sleep(600 * time.Millisecond)
-	if st := s.state0(); st.Held != heldDraft || st.QueueLen != 1 || strings.Contains(s.out.String(), "rm -rf") {
+	if st := s.state0(); !strings.HasPrefix(st.Held, heldDraft+" (14 characters typed at ") || st.QueueLen != 1 || strings.Contains(s.out.String(), "rm -rf") {
 		t.Fatalf("not held: %+v\n%s", st, s.out.String())
 	}
 	s.key("\r") // the person sends the draft
@@ -475,5 +476,23 @@ func TestChannelPrivate(t *testing.T) {
 	}
 	if _, _, err := s.c.Send(context.Background(), " \n", "ui"); err == nil {
 		t.Fatal("empty text accepted")
+	}
+}
+
+// A real host with CAIRN_DESK_DEBUG_INPUT=1 in its environment writes
+// <state>/hosts/<id>-input.log; terminal replies add nothing to it.
+func TestInputDebugLogFromRun(t *testing.T) {
+	s := start(t, "claude", 50*time.Millisecond, 50*time.Millisecond, "CAIRN_DESK_DEBUG_INPUT=1")
+	s.waitFor("idle", func() bool { return s.state0().State == StateIdle })
+	s.key(replies["XTVERSION"] + replies["DECRPSS"] + replies["OSC 11 ST"])
+	s.key("draft")
+	s.waitFor("held", func() bool { return s.state0().Held != "" })
+	p := inputLogPath(HostsDir(s.state), s.info.ID)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := strings.TrimSpace(string(b)); strings.Count(l, "\n") != 0 || !strings.Contains(l, `draft on reason="typed" chars=1 state=idle input="<text:5>"`) {
+		t.Fatalf("log:\n%s", b)
 	}
 }
