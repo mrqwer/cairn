@@ -96,5 +96,19 @@ func TestSendAndQueueToHostedSession(t *testing.T) {
 	if q := runOK(t, "queue", info.ID[:8], "--drop", id); strings.Contains(q, "third") {
 		t.Fatal(q)
 	}
+	// A draft in the terminal: queue says how much was typed and when.
+	if _, err := pw.Write([]byte("ab")); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		q := runOK(t, "queue", info.ID[:8])
+		if strings.Contains(q, "held: unsent text in the terminal (2 characters typed at ") &&
+			strings.Contains(q, "; send or clear it there, or: cairn-desk queue "+info.ID[:8]+" --release") {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("not held:\n%s", q)
+		}
+	}
 	runOK(t, "queue", info.ID[:8], "--release") // codex still works: it waits for the turn end
 }

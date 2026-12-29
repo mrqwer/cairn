@@ -612,13 +612,13 @@ func TestUIHostedSessionQueueAndApproval(t *testing.T) {
 	}
 	// A draft in the terminal holds the queue: the note and the chat say so.
 	fh.mu.Lock()
-	fh.held = "unsent text in the terminal"
+	fh.held = "unsent text in the terminal (3 characters typed at 14:02:31)"
 	fh.mu.Unlock()
 	j := ts.job("/ui/send", map[string]string{"conv": "t-h1", "text": "fourth"})
-	if l := strings.Join(j.Lines, " "); j.Code != 0 || !strings.Contains(l, "queued at 3, held: unsent text in the terminal") {
+	if l := strings.Join(j.Lines, " "); j.Code != 0 || !strings.Contains(l, "queued at 3, held: unsent text in the terminal (3 characters typed at 14:02:31); send or clear it there, or Type anyway") {
 		t.Fatalf("held send = %+v", j)
 	}
-	if h := ts.chat("t-h1").Held; h != "unsent text in the terminal" {
+	if h := ts.chat("t-h1").Held; h != "unsent text in the terminal (3 characters typed at 14:02:31)" {
 		t.Fatalf("chat held = %q", h)
 	}
 	if j := ts.job("/ui/queue/release", map[string]string{"conv": "t-h1"}); j.Code != 0 {
